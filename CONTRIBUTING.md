@@ -27,6 +27,7 @@ scripts/setup-dev.sh     # hooks, git defaults, Python + web dependencies
 
 ```bash
 wt switch -c feat/short-name            # new branch from main, in its own worktree
+scripts/setup-dev.sh                    # in the new worktree: links .env, installs dependencies
 # ...edit, commit small steps...
 git push                                # first push sets the upstream
 gh pr create --fill                     # the PR template asks for what, why, risk, evidence
