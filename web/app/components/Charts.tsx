@@ -10,7 +10,7 @@ function shortDate(iso: string): string {
 function niceMax(n: number): number {
   if (n <= 4) return 4;
   const pow = 10 ** Math.floor(Math.log10(n));
-  const steps = [1, 2, 2.5, 5, 10];
+  const steps = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
   for (const s of steps) if (s * pow >= n) return s * pow;
   return 10 * pow;
 }

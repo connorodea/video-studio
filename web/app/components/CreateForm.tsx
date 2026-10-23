@@ -128,19 +128,19 @@ export function CreateForm({ initialTemplates }: { initialTemplates: Template[] 
           placeholder="e.g. Why the ocean is salty"
           className="mt-4 block w-full resize-none rounded-2xl bg-sunken px-4 py-3.5 text-lg leading-relaxed text-ink placeholder:text-faint focus:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-xl"
         />
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="mr-1 text-sm text-muted">Try</span>
+        <div className="-mx-5 mt-3 flex items-center gap-2 overflow-x-auto px-5 pb-1 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
+          <span className="mr-1 shrink-0 text-sm text-muted">Try</span>
           {EXAMPLES.map((ex) => (
             <button
               key={ex}
               type="button"
               onClick={() => applyExample(ex)}
-              className="rounded-full bg-sunken px-3 py-1.5 text-sm text-ink/80 transition-colors hover:bg-accent hover:text-on-accent"
+              className="shrink-0 rounded-full bg-sunken px-3 py-1.5 text-sm text-ink/80 transition-colors hover:bg-accent hover:text-on-accent"
             >
               {ex}
             </button>
           ))}
-          <span id="topic-count" className={`tabular ml-auto text-xs ${count > MAX - 50 ? "text-warn" : "text-faint"}`}>
+          <span id="topic-count" className={`tabular ml-auto shrink-0 pl-2 text-xs ${count > MAX - 50 ? "text-warn" : "text-faint"}`}>
             {count}/{MAX}
           </span>
         </div>
@@ -155,7 +155,7 @@ export function CreateForm({ initialTemplates }: { initialTemplates: Template[] 
             "Caption style, pacing and voice speed. You can export other sizes later."
           )}
         </p>
-        <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <div className="mt-5 grid max-w-[920px] grid-cols-2 gap-4 sm:grid-cols-4">
           {templates.map((t) => {
             const checked = t.id === template;
             const isRec = recommended?.template === t.id;
@@ -192,7 +192,7 @@ export function CreateForm({ initialTemplates }: { initialTemplates: Template[] 
                 </TemplateFrame>
                 <span className="mt-3 block px-1 text-[15px] font-semibold">{t.name}</span>
                 {t.description ? (
-                  <span id={`tpl-${t.id}-desc`} className="mt-0.5 block px-1 pb-1 text-[13px] leading-snug text-muted">
+                  <span id={`tpl-${t.id}-desc`} className="mt-0.5 block px-1 pb-1 text-[13px] leading-snug text-muted max-sm:line-clamp-2">
                     {t.description}
                   </span>
                 ) : null}
@@ -206,7 +206,7 @@ export function CreateForm({ initialTemplates }: { initialTemplates: Template[] 
 
       <div className="sticky bottom-0 z-10 -mx-4 border-t border-line bg-canvas/90 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
         <div className="flex items-center justify-between gap-4 sm:justify-start">
-          <button type="submit" disabled={busy} className={`${button.primary} min-w-48`}>
+          <button type="submit" disabled={busy} className={`${button.primary} w-full sm:w-auto sm:min-w-48`}>
             {busy ? (
               <>
                 <span aria-hidden className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
@@ -219,7 +219,7 @@ export function CreateForm({ initialTemplates }: { initialTemplates: Template[] 
               </>
             )}
           </button>
-          <p className="text-sm text-muted">
+          <p className="hidden text-sm text-muted sm:block">
             <span className="font-medium text-ink">{selected?.name ?? "Bold"}</span> · 9:16 · 1080×1920
           </p>
         </div>

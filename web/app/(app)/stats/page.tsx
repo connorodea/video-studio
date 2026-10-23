@@ -138,7 +138,7 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
 
   const kpis: { label: string; value: string; note?: string }[] = [
     { label: "Videos made", value: data.jobs_total.toLocaleString(), note: data.edits ? `${data.edits} from edits or exports` : undefined },
-    { label: "Minutes rendered", value: (data.rendered_seconds / 60).toFixed(1), note: `${formatDuration(data.rendered_seconds)} of video` },
+    { label: "Minutes rendered", value: (data.rendered_seconds / 60).toFixed(1), note: "Total length of finished videos" },
     { label: "Median turnaround", value: formatDuration(data.median_turnaround_s), note: "From queue to ready" },
     { label: "Slowest 5%", value: formatDuration(data.p95_turnaround_s), note: "p95 turnaround" },
   ];

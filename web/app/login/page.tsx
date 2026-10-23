@@ -66,7 +66,7 @@ export default function LoginPage() {
               placeholder="vs_…"
               aria-invalid={error ? true : undefined}
               aria-describedby={error ? "login-error" : undefined}
-              className="h-12 min-w-0 flex-1 rounded-xl bg-transparent px-4 font-mono text-sm text-ink placeholder:text-faint focus:outline-none"
+              className="h-12 min-w-0 flex-1 rounded-xl bg-transparent px-4 font-mono text-sm text-ink placeholder:text-faint outline-none focus-visible:outline-none"
             />
             <button
               type="button"

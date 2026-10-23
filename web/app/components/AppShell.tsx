@@ -36,7 +36,7 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
   const current = pathname.startsWith("/jobs/") ? "/library" : pathname;
 
   return (
-    <div className="min-h-dvh lg:pl-64">
+    <div className="min-h-dvh lg:grid lg:grid-cols-[16rem_minmax(0,1fr)]">
       <a
         href="#main"
         className="sr-only z-50 rounded-lg bg-accent px-4 py-2 font-medium text-on-accent focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
@@ -51,10 +51,11 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
       <aside
         id="sidebar"
         aria-label="Main"
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-line bg-surface transition-transform duration-200 lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-64 border-r border-line bg-surface transition-transform duration-200 lg:relative lg:inset-auto lg:w-auto lg:translate-x-0 ${
           open ? "translate-x-0" : "max-lg:invisible max-lg:-translate-x-full"
         }`}
       >
+        <div className="flex h-full flex-col lg:sticky lg:top-0 lg:h-dvh">
         <div className="flex h-16 items-center justify-between px-5">
           <Link href="/" className="flex items-center gap-2.5 rounded-lg">
             <LogoMark />
@@ -119,8 +120,10 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
             </form>
           </div>
         </div>
+        </div>
       </aside>
 
+      <div className="min-w-0">
       <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-line bg-canvas/85 px-4 backdrop-blur sm:px-6 lg:px-10">
         <button
           type="button"
@@ -154,6 +157,7 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
       <main id="main" className="mx-auto w-full max-w-[1200px] px-4 py-8 sm:px-6 lg:px-10 lg:py-10">
         {children}
       </main>
+      </div>
     </div>
   );
 }
