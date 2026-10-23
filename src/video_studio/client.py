@@ -13,7 +13,13 @@ CONFIG_PATH = Path(os.environ.get("VS_CLI_CONFIG", Path.home() / ".config" / "vi
 
 
 class ClientError(RuntimeError):
-    pass
+    """An API or transport failure. `status` is the HTTP status (None for network errors); `retry_after` is the
+    server's Retry-After hint in seconds, when it sent one."""
+
+    def __init__(self, message: str, status: int | None = None, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.retry_after = retry_after
 
 
 @dataclass
@@ -44,8 +50,9 @@ class ClientConfig:
 class Client:
     def __init__(self, cfg: ClientConfig, http: httpx.Client | None = None) -> None:
         self.cfg = cfg
-        self.http = http or httpx.Client(base_url=cfg.url, timeout=30,
-                                         headers={"Authorization": f"Bearer {cfg.api_key}"})
+        self.http = http or httpx.Client(
+            base_url=cfg.url, timeout=30, headers={"Authorization": f"Bearer {cfg.api_key}"}
+        )
 
     def _get(self, path: str, **kw) -> httpx.Response:
         """GETs are idempotent, so retry transport errors (e.g. a keep-alive connection the server just closed)."""
@@ -64,11 +71,39 @@ class Client:
                 detail = r.json().get("detail")
             except ValueError:
                 detail = r.text[:200]
-            raise ClientError(f"HTTP {r.status_code}: {detail}")
+            retry = r.headers.get("Retry-After")
+            raise ClientError(
+                f"HTTP {r.status_code}: {detail}",
+                status=r.status_code,
+                retry_after=float(retry) if retry and retry.replace(".", "", 1).isdigit() else None,
+            )
         return r.json()
 
     def health(self) -> dict:
         return self._check(self._get("/health"))
+
+    def ready(self) -> dict:
+        """Readiness of the API and its dependencies. A 503 still carries the per-dependency body, so return it."""
+        r = self._get("/ready")
+        if r.status_code == 503:
+            return r.json()
+        return self._check(r)
+
+    def probe(self) -> tuple[dict, float, str | None]:
+        """GET /health and return (body, round-trip seconds, the server's Date header) for latency/clock checks."""
+        started = time.perf_counter()
+        r = self._get("/health")
+        elapsed = time.perf_counter() - started
+        return self._check(r), elapsed, r.headers.get("Date")
+
+    def account(self) -> dict:
+        return self._check(self._get("/v1/account"))
+
+    def edit(self, job_id: str, captions: list[dict], caption_style: dict | None = None) -> dict:
+        body: dict = {"captions": captions}
+        if caption_style:
+            body["caption_style"] = caption_style
+        return self._check(self.http.post(f"/v1/jobs/{job_id}/edits", json=body))
 
     def create_job(self, topic: str, idempotency_key: str | None = None, template: str = "bold") -> dict:
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
@@ -104,8 +139,11 @@ class Client:
     def job(self, job_id: str) -> dict:
         return self._check(self._get(f"/v1/jobs/{job_id}"))
 
-    def jobs(self, limit: int = 20) -> list:
-        return self._check(self._get("/v1/jobs", params={"limit": limit}))
+    def jobs(self, limit: int = 20, before: str | None = None) -> list:
+        params: dict = {"limit": limit}
+        if before:
+            params["before"] = before
+        return self._check(self._get("/v1/jobs", params=params))
 
     def cancel(self, job_id: str) -> dict:
         return self._check(self.http.post(f"/v1/jobs/{job_id}/cancel"))

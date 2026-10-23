@@ -25,6 +25,9 @@ Set `VS_SCRIPT_PROVIDER=openrouter` + `VS_OPENROUTER_API_KEY` for LLM scripts, a
 
 ## CLI
 
+`video-studio` with no command opens the interactive full-screen app: dashboard, create, live job view, library,
+batches, A/B experiments, analytics, templates, account and doctor — see [`docs/CLI.md`](docs/CLI.md).
+
 ```bash
 video-studio login --url http://localhost:8080      # prompts for the API key; saved with mode 600
 video-studio make "How tides work" --open           # live progress, then downloads + storyboard
@@ -39,12 +42,15 @@ Set `VS_CLI_RECORD=run.svg` to save the terminal output as an SVG.
 
 ## Develop
 
+Workflow rules (worktrees, Conventional Commits, gate, squash merges, releases): [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ```bash
+scripts/setup-dev.sh       # once per clone: git hooks + dependencies
 uv sync
 docker compose up -d --wait postgres redis
 uv run alembic upgrade head
 uv run video-studio render "Why sleep matters" --out var/demo     # one job, no API
-scripts/gate.sh            # merge gate: ruff + tests (add --docker for a full stack render)
+scripts/gate.sh            # merge gate: ruff + tests (--web, --docker; --post-status marks the PR green)
 ```
 
 Needs `ffmpeg` and `espeak-ng` on PATH for local renders.
@@ -62,6 +68,7 @@ Needs `ffmpeg` and `espeak-ng` on PATH for local renders.
 
 ## Docs
 
+- `docs/CLI.md` — the interactive terminal app: every screen, key and example.
 - `docs/API.md` — full API reference (a test fails if a route is undocumented).
 - `docs/ARCHITECTURE.md` — how it works and which rules the code enforces.
 - `docs/OPERATIONS.md` — monitoring, alerts, backup/restore, load testing.
