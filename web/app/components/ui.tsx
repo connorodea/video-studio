@@ -18,16 +18,15 @@ export const card = "rounded-2xl bg-surface ring-1 ring-line";
 export const input =
   "w-full rounded-lg bg-surface px-3 py-2 text-sm text-ink ring-1 ring-line-strong placeholder:text-faint focus:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-export function StatusChip({ status }: { status: JobStatus }) {
+export function StatusChip({ status, purged = false }: { status: JobStatus; purged?: boolean }) {
+  const tone = purged ? "bg-sunken text-muted ring-line-strong" : STATUS_STYLES[status];
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${STATUS_STYLES[status]}`}
-    >
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${tone}`}>
       <span
         aria-hidden
-        className={`size-1.5 rounded-full bg-current ${status === "running" ? "animate-pulse motion-reduce:animate-none" : ""}`}
+        className={`size-1.5 rounded-full bg-current ${status === "running" && !purged ? "animate-pulse motion-reduce:animate-none" : ""}`}
       />
-      {STATUS_LABEL[status]}
+      {purged ? "Deleted" : STATUS_LABEL[status]}
     </span>
   );
 }

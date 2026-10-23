@@ -75,7 +75,7 @@ export function JobCard({ job, template }: { job: Job; template: Template | unde
       <TemplateFrame
         templateId={job.template ?? "bold"}
         style={template?.caption_style ?? null}
-        text={job.topic.length > 48 ? `${job.topic.slice(0, 46)}…` : job.topic}
+        text={job.purged_at ? "" : job.topic.length > 48 ? `${job.topic.slice(0, 46)}…` : job.topic}
         className="ring-1 ring-black/5 dark:ring-white/5"
       >
         {poster && !videoFailed ? (
@@ -92,8 +92,8 @@ export function JobCard({ job, template }: { job: Job; template: Template | unde
           />
         ) : null}
 
-        <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-2">
-          <StatusChip status={job.status} />
+        <div className="absolute inset-x-2 top-2 z-10 flex items-start justify-between gap-2">
+          <StatusChip status={job.status} purged={Boolean(job.purged_at)} />
           {aspect && aspect !== "9:16" ? (
             <span className="rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur">
               {aspect}

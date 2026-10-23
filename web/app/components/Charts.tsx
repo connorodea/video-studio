@@ -15,9 +15,18 @@ function niceMax(n: number): number {
   return 10 * pow;
 }
 
+// Two widths so axis text stays ~11px: the SVG scales with its container, and a 720-wide viewBox on a phone
+// shrinks labels to about 5px.
 export function DailyBars({ days }: { days: Day[] }) {
-  const W = 720;
-  const H = 220;
+  return (
+    <>
+      <BarsSvg days={days} W={360} H={240} className="sm:hidden" />
+      <BarsSvg days={days} W={720} H={220} className="max-sm:hidden" />
+    </>
+  );
+}
+
+function BarsSvg({ days, W, H, className }: { days: Day[]; W: number; H: number; className: string }) {
   const pad = { l: 32, r: 8, t: 12, b: 28 };
   const max = niceMax(Math.max(0, ...days.map((d) => d.created)));
   const n = Math.max(1, days.length);
@@ -31,7 +40,7 @@ export function DailyBars({ days }: { days: Day[] }) {
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
-      className="h-auto w-full"
+      className={`h-auto w-full ${className}`}
       role="img"
       aria-label={`Videos created per day over ${days.length} days, ${total} in total`}
     >

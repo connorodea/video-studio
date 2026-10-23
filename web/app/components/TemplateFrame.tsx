@@ -54,15 +54,17 @@ export function TemplateFrame({
             "radial-gradient(60% 40% at 50% 38%, rgb(255 255 255 / 0.10), transparent 70%), linear-gradient(to bottom, transparent 55%, rgb(0 0 0 / 0.45))",
         }}
       />
-      <div
-        aria-hidden
-        className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 text-center"
-        style={{ top: `${s.y_ratio * 100}%`, width: `${s.max_width_ratio * 100}%` }}
-      >
-        <span className="caption-sample" style={captionStyle}>
-          {text}
-        </span>
-      </div>
+      {text ? (
+        <div
+          aria-hidden
+          className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 text-center"
+          style={{ top: `${s.y_ratio * 100}%`, width: `${s.max_width_ratio * 100}%` }}
+        >
+          <span className="caption-sample" style={captionStyle}>
+            {text}
+          </span>
+        </div>
+      ) : null}
       {children}
     </div>
   );

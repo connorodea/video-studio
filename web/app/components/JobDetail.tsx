@@ -143,7 +143,7 @@ export function JobDetail({ initial, template }: { initial: Job; template: Templ
           {job.topic}
         </h1>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted">
-          <StatusChip status={job.status} />
+          <StatusChip status={job.status} purged={Boolean(job.purged_at)} />
           <span>{template?.name ?? job.template ?? "Bold"}</span>
           {aspect ? <span>{aspect}</span> : null}
           <time dateTime={job.created_at} suppressHydrationWarning>
@@ -173,7 +173,7 @@ export function JobDetail({ initial, template }: { initial: Job; template: Templ
             <TemplateFrame
               templateId={job.template ?? "bold"}
               style={template?.caption_style ?? null}
-              text={active ? "" : job.topic.slice(0, 60)}
+              text={active || job.purged_at ? "" : job.topic.slice(0, 60)}
               className="mx-auto max-w-[400px] shadow-xl shadow-black/15"
             >
               {active ? (
