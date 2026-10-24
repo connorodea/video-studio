@@ -46,7 +46,7 @@ AI video clips (fal.ai) stay metered by credits because they cost real money per
 
 | # | Task | Feature | Why first |
 |---|---|---|---|
-| 1 | VS-07-001 | Script-to-video with markup | Revid's most-used workflow; S effort; unlocks dialogue and drafts |
+| 1 | VS-07-001 | Script-to-video with markup | Revid's first-listed workflow (`script-to-video`); S effort; unlocks dialogue and drafts |
 | 2 | VS-07-002 | Voice picker and speed | Kokoro already ships ~50 voices; one voice for all users looks generic |
 | 3 | VS-07-003 | Long video to shorts in API + dashboard | Submagic sells it as a $19 add-on; we already have the CLI pipeline |
 | 4 | VS-07-004 | Face-tracking reframe | Clips from landscape video are unusable without it |
