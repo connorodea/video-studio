@@ -252,6 +252,8 @@ def snap_edl(edl: Edl, fps: float) -> Edl:
     frame = 1000 / fps
 
     def snap(ms: int) -> int:
+        if ms >= edl.source_duration_ms:  # the end of the file is a valid cut point as it is
+            return edl.source_duration_ms
         return min(edl.source_duration_ms, round(round(ms / frame) * frame))
 
     segments: list[Segment] = []

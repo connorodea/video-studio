@@ -64,8 +64,10 @@ class WhisperAligner:
         self.compute_type = compute_type
         self._model_factory = model_factory or _default_model_factory
         self._model: object | None = None
+        self.language: str | None = None  # language of the last transcription (detected when not given)
 
-    def words(self, wav_path: str | Path, language: str = "en") -> list[Word]:
+    def words(self, wav_path: str | Path, language: str | None = "en", initial_prompt: str | None = None) -> list[Word]:
+        """Word timings for `wav_path`. `language=None` lets Whisper detect it; see `self.language` afterwards."""
         if self._model is None:
             self._model = self._model_factory(self.model_size, self.device, self.compute_type)
         path = Path(wav_path)
@@ -77,13 +79,16 @@ class WhisperAligner:
                 audio = _load_wav_16k(path)
             except (wave.Error, EOFError):
                 pass  # not a PCM WAV we can read; let faster-whisper decode it
-        segments, _info = self._model.transcribe(
+        options = {"initial_prompt": initial_prompt} if initial_prompt else {}
+        segments, info = self._model.transcribe(
             audio,
             language=language,
             word_timestamps=True,
             vad_filter=False,
             beam_size=1,
+            **options,
         )
+        self.language = getattr(info, "language", None) or language
         raw: list[Word] = []
         for segment in segments:
             for w in segment.words or []:

@@ -90,6 +90,8 @@ Every job endpoint returns `JobOut`, and `BatchOut.jobs` nests it.
 | `created_at` | string (date-time) | When the job was queued |
 | `started_at` | string (date-time) or null | When processing began |
 | `finished_at` | string (date-time) or null | When the job reached a terminal status |
+| `source_upload_id` | string (uuid) or null | The upload a captioning job was made from |
+| `options` | object or null | That job's `CaptionOptions` |
 
 ## Endpoints
 
@@ -133,10 +135,31 @@ Request body (`application/json`, required) — `JobCreate`:
 
 | Field | Type | Required | Constraints / default |
 |---|---|---|---|
-| `topic` | string | yes | 3–500 characters |
+| `topic` | string | yes, unless `source_upload_id` is set | 3–500 characters |
 | `template` | string | no | Defaults to `"bold"`; a template name from `GET /v1/templates`, or `"auto"` for the tenant's current `GET /v1/recommendations` pick (resolved once, at creation) |
+| `source_upload_id` | string (uuid) | no | A `ready` upload from `POST /v1/uploads`: caption that video instead of generating one. The job's `topic` becomes the file name and `template` the caption style |
+| `captions` | object | no | Only with `source_upload_id` — `CaptionOptions`, below |
 
-Responses: `202` — `JobOut` for the queued job; `422` — validation error.
+`CaptionOptions` (every field optional):
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `style` | string | `"pop"` | A caption style id from `GET /v1/caption-styles` |
+| `remove_silences` | boolean | `true` | Cut pauses, dead air before the first word and after the last |
+| `silence_threshold_ms` | integer | `400` | 200–3000: pauses at least this long are cut (120 ms of breathing room stays on each side) |
+| `remove_fillers` | boolean | `true` | Cut "um"/"uh"-type fillers and abandoned takes (a phrase restarted within 12 words) |
+| `zoom` | boolean | `true` | Alternate framing on every jump cut and punch in on emphasis words (numbers, superlatives, "!") |
+| `hook_title` | boolean | `true` | Show a title card for the first 2 s |
+| `hook_text` | string or null | null | The hook text (≤ 80 chars). Null: the configured script provider writes one from the transcript, else the first sentence |
+| `language` | string or null | null | ISO 639-1 code of the speech; null lets Whisper detect it |
+
+A captioning job's stages are `upload` (probe, extract audio, find pauses), `transcribe` (Whisper word timings),
+`cut` (edit decision list), `captions` (caption track, hook, zooms) and `render`. Its `result` adds `kind:
+"upload"`, `style`, `language`, `source_duration_ms`, `removed_ms`, `cuts`, `zooms` and `hook`. It cannot be
+edited or exported (`409`). Purging it also deletes its uploaded source unless another unfinished job uses it.
+
+Responses: `202` — `JobOut` for the queued job; `404` — unknown upload; `409` — upload not `ready`;
+`422` — validation error.
 
 ```bash
 curl -s -X POST "$BASE/v1/jobs" \
@@ -144,6 +167,13 @@ curl -s -X POST "$BASE/v1/jobs" \
   -H "Idempotency-Key: $(uuidgen)" \
   -H "Content-Type: application/json" \
   -d '{"topic": "Three ways octopuses escape predators", "template": "bold"}'
+```
+
+Caption an uploaded video (see `POST /v1/uploads` for getting `UPLOAD_ID`):
+
+```bash
+curl -s -X POST "$BASE/v1/jobs" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d "{\"source_upload_id\": \"$UPLOAD_ID\", \"captions\": {\"style\": \"highlight\", \"zoom\": true}}"
 ```
 
 ### `GET /v1/jobs`
@@ -181,7 +211,7 @@ bars). Usage is derived from the jobs table, the same source admission control u
 Parameters: `Authorization` header.
 
 Responses: `200` — `{"tenant_id", "name", "plan", "limits": {"monthly_render_seconds", "max_concurrent_jobs",
-"max_video_seconds"}, "usage": {"period_start", "period_end", "render_seconds_used", "jobs_running"}}`
+"max_video_seconds", "max_upload_bytes", "max_upload_seconds"}, "usage": {"period_start", "period_end", "render_seconds_used", "jobs_running"}}`
 (dates are ISO `YYYY-MM-DD`; `period_end` is the first day of the next period).
 
 ```bash
@@ -200,6 +230,70 @@ Responses: `200` — array of template objects; `422` — validation error.
 ```bash
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/templates"
 ```
+
+### `GET /v1/caption-styles`
+
+Animated caption styles for jobs made from uploads. Same shape as `GET /v1/templates` (`id`, `name`,
+`description`, `caption_style`) plus `animation` (`pop`, `highlight`, `sweep`, `emoji` or `boxed`) and
+`accent_color`. Pass an `id` as `captions.style` in `POST /v1/jobs`.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/caption-styles"
+```
+
+### `POST /v1/uploads`
+
+Start a resumable upload of a source video (MP4, MOV, M4V, WebM or MKV, with an audio track).
+Body: `{"filename": str (display only; never used as a path), "size_bytes": int > 0, "content_type": str?}`.
+
+Returns `201` with an `UploadOut`: `id`, `filename`, `content_type`, `size_bytes`, `received_bytes`, `status`
+(`pending` → `ready` | `rejected`; `deleted` after `DELETE` or a job purge), `error`, `duration_ms`, `width`,
+`height`, `created_at`, `completed_at`, `chunk_size` (send chunks of at most this many bytes; 4 MiB),
+`max_bytes` and `max_duration_s` (this plan's caps).
+
+Errors: `413` — larger than the plan's file cap (free 250 MB, pro 1 GB, business 3 GB); `415` — not a video file
+extension; `429` — five uploads already in progress (unfinished uploads older than 24 h are deleted
+automatically). Upload chunks draw from their own rate-limit bucket, so a large file does not use up the write
+budget.
+
+```bash
+UPLOAD_ID=$(curl -s -X POST "$BASE/v1/uploads" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d "{\"filename\": \"talk.mp4\", \"size_bytes\": $(stat -f%z talk.mp4)}" | jq -r .id)
+```
+
+### `PATCH /v1/uploads/{upload_id}`
+
+Append one chunk: the raw bytes as the body (any content type) and header `Upload-Offset` = the number of bytes
+already received. Returns the `UploadOut` with the new `received_bytes`. A wrong offset answers `409` with the
+expected offset in the `Upload-Offset` response header, so after a dropped connection a client reads
+`received_bytes` (or that header) and continues from there. `413` — chunk larger than `chunk_size` or past the
+declared size; `400` — empty body; `409` — upload no longer `pending`.
+
+```bash
+split -b 4194304 talk.mp4 part_ && offset=0
+for f in part_*; do
+  curl -s -X PATCH "$BASE/v1/uploads/$UPLOAD_ID" -H "Authorization: Bearer $KEY" \
+       -H "Upload-Offset: $offset" --data-binary @"$f" >/dev/null
+  offset=$((offset + $(stat -f%z "$f")))
+done
+```
+
+### `GET /v1/uploads/{upload_id}`
+
+The `UploadOut` (use `received_bytes` to resume). `404` for other tenants' uploads.
+
+### `POST /v1/uploads/{upload_id}/complete`
+
+Check the fully received file and make it usable. The check runs before anything decodes the video: magic bytes
+must be MP4/MOV or Matroska/WebM; `ffprobe` then reads only the local file (protocol whitelist `file`), with a CPU
+limit and a 30 s timeout; the result must have an H.264/HEVC/VP8/VP9/AV1/MPEG-4/ProRes video track, an audio
+track, a size within 16–4096 px and a length between 1 s and the plan's cap (free 120 s, pro 300 s,
+business 1800 s). `200` — `status: "ready"` with `duration_ms`, `width`, `height`. `422` — rejected (the reason is
+in `detail` and in the upload's `error`; the file is deleted). `409` — not all bytes received yet.
+
+### `DELETE /v1/uploads/{upload_id}`
+
+Delete the uploaded file (status becomes `deleted`). `409` while a queued or running job uses it.
 
 ### `GET /v1/jobs/{job_id}`
 
