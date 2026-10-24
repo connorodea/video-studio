@@ -186,7 +186,7 @@ TEMPLATES: dict[str, Template] = {
                 ],
                 luts=_VINTAGE_LUTS,
                 lut_strength=0.8,
-                fonts=["font-juliettbold", "font-printbold", "font-timeburnerbold"],
+                fonts=["font-juliettbold", "font-timeburnerbold"],
                 music=_MUSIC,
                 music_gain_db=-20.0,
             ),
