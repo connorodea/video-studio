@@ -117,7 +117,7 @@ def _report(client, job: dict, out_root: Path, console, open_after: bool) -> dic
         console.print(wave)
     scenes = sorted((i for i in timeline["items"] if i["type"] == "visual"), key=lambda i: i["start_ms"])
     times = [(s["start_ms"] + s["duration_ms"] / 2) / 1000 for s in scenes][:6]
-    if len(times) < 3:  # one long shot (an uploaded video): sample it evenly instead
+    if job.get("source_upload_id"):  # one long shot (an uploaded video): sample it evenly instead
         times = [timeline["duration_ms"] / 1000 * (k + 0.5) / 6 for k in range(6)]
     caps = sorted((i for i in timeline["items"] if i["type"] == "caption"), key=lambda i: i["start_ms"])
     labels = []
