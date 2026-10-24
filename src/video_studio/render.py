@@ -106,9 +106,17 @@ def _check_visual_coverage(tl: Timeline) -> list[VisualClip]:
     return visuals
 
 
+# Every segment carries the same colour tags. Stock clips can be HDR (bt2020/PQ); a segment tagged differently
+# changes the stream parameters mid-way through the concatenated base video, ffmpeg then re-initialises the final
+# filter graph and every caption (and effect) after that point is lost. Tags are relabelled, not tone-mapped.
+BT709 = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+BT709_OUT = ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"]
+
+
 def _segment_cmd(tl: Timeline, clip: VisualClip, src: Path, kind: str, frames: int, out: Path) -> list[str]:
     w, h, fps = tl.width, tl.height, tl.fps
     common_out = [
+        *BT709_OUT,
         "-frames:v",
         str(frames),
         "-an",
@@ -135,10 +143,10 @@ def _segment_cmd(tl: Timeline, clip: VisualClip, src: Path, kind: str, frames: i
         vf = (
             f"scale={w * 2}:{h * 2}:force_original_aspect_ratio=increase,crop={w * 2}:{h * 2},"
             f"zoompan=z='{zoom}':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps={fps},"
-            "setsar=1"
+            f"setsar=1,{BT709}"
         )
         return [_ffmpeg(), "-hide_banner", "-y", "-i", str(src), "-vf", vf, *common_out]
-    vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps},setsar=1"
+    vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps},setsar=1,{BT709}"
     return [_ffmpeg(), "-hide_banner", "-y", "-stream_loop", "-1", "-i", str(src), "-vf", vf, *common_out]
 
 
@@ -266,7 +274,8 @@ def render(
         timeout_s,
     )
 
-    inputs: list[str] = ["-i", str(base)]
+    # The base video never changes parameters on purpose; never rebuild the graph mid-stream (that drops captions).
+    inputs: list[str] = ["-reinit_filter", "0", "-i", str(base)]
     filters: list[str] = []
     audio = tl.audio()
     # Single-threaded decoders for audio and caption stills: each input otherwise spawns one decoder thread
