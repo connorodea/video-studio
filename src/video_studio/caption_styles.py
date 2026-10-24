@@ -479,7 +479,7 @@ def draw_hook(img: Image.Image, hook: Hook, spec: CaptionStyleSpec, t_ms: float,
     words, lines = hook.text.split(), [""]
     for word in words:
         trial = f"{lines[-1]} {word}".strip()
-        if lines[-1] and d.textlength(trial, font=font) > width * 0.78:
+        if lines[-1] and d.textlength(trial, font=font) > width * 0.86:
             lines.append(word)
         else:
             lines[-1] = trial
@@ -499,7 +499,7 @@ def draw_hook(img: Image.Image, hook: Hook, spec: CaptionStyleSpec, t_ms: float,
     card = card.resize((w, h), Image.Resampling.BILINEAR)
     if fade < 1:
         card.putalpha(card.getchannel("A").point(lambda a: round(a * fade)))
-    img.alpha_composite(card, (round(width / 2 - w / 2), round(height * 0.13 - h / 2)))
+    img.alpha_composite(card, (round(width / 2 - w / 2), round(height * 0.09 - h / 2)))
 
 
 # ---------- rasterize a whole caption track ----------
