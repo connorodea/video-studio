@@ -14,10 +14,11 @@ from pathlib import Path
 from video_studio.audio import GAP_MS, concat_wavs, wav_duration_ms
 from video_studio.captions import Cue, cues_for_sentence, merge_short, to_srt
 from video_studio.config import Settings
+from video_studio.effects import load_library, plan_effects
 from video_studio.providers.base import MediaProvider, ProviderError, Script, ScriptProvider, TTSProvider
 from video_studio.render import render, verify_output
 from video_studio.templates import DEFAULT_TEMPLATE, Template, get_template
-from video_studio.timeline import Asset, AudioClip, Caption, Timeline, VisualClip
+from video_studio.timeline import Asset, AudioClip, Caption, Effects, Timeline, VisualClip
 
 TAIL_MS = 600
 STAGES = ("script", "media", "narration", "timeline", "render")
@@ -128,6 +129,7 @@ def plan_timeline(
     height: int = 1920,
     template: Template | None = None,
     cues: list[Cue] | None = None,
+    effects: Effects | None = None,
 ) -> Timeline:
     """Pure function: one scene per sentence, visuals tile the timeline, captions follow speech."""
     if len(spans) != len(script.sentences) or len(media) != len(spans):
@@ -172,7 +174,22 @@ def plan_timeline(
         assets=assets,
         items=items,
         caption_style=template.caption_style,
+        effects=effects,
     )
+
+
+def plan_job_effects(
+    template: Template | None, settings: Settings, seed: str, spans: list[tuple[int, int]]
+) -> Effects | None:
+    """The template's effects for this job, or None when effects are off or the template has none.
+
+    Scene cuts sit where each sentence after the first starts (see plan_timeline)."""
+    template = template or get_template(DEFAULT_TEMPLATE)
+    if template.effects is None or settings.effects_dir is None:
+        return None
+    library = load_library(settings.effects_dir)
+    duration = spans[-1][0] + spans[-1][1] + template.tail_ms
+    return plan_effects(template.effects, library, seed, [start for start, _ in spans[1:]], duration)
 
 
 _ALIGNERS: dict[str, object] = {}
@@ -206,7 +223,10 @@ def run_pipeline(
     on_progress: Callable[[float, str], None] = lambda _f, _d: None,
     template: Template | None = None,
     max_duration_ms: int | None = None,
+    seed: str | None = None,
 ) -> dict:
+    """Run (or resume) every stage. `seed` picks this job's effects; it defaults to the job directory name
+    (the job id), so a job keeps its look across retries while different jobs vary."""
     job_dir.mkdir(parents=True, exist_ok=True)
     done_before = {s: sum(STAGE_WEIGHTS[x] for x in STAGES[: STAGES.index(s)]) for s in STAGES}
 
@@ -280,8 +300,16 @@ def run_pipeline(
         cues = None
         if settings.caption_timing == "whisper":
             cues = _aligned_cues(job_dir, narration, script, spans, settings, template)
+        effects = plan_job_effects(template, settings, seed or job_dir.name, spans)
         tl = plan_timeline(
-            script, media, str(narration.relative_to(job_dir)), narr["sha256"], spans, template=template, cues=cues
+            script,
+            media,
+            str(narration.relative_to(job_dir)),
+            narr["sha256"],
+            spans,
+            template=template,
+            cues=cues,
+            effects=effects,
         )
         _write_json(tl_path, tl.model_dump(mode="json"))
     tl = Timeline.model_validate_json(tl_path.read_text())
@@ -297,6 +325,7 @@ def run_pipeline(
             out,
             timeout_s=settings.render_timeout_s,
             progress=lambda f, d: report("render", f, d),
+            effects_root=settings.effects_dir,
         )
     srt.write_text(to_srt([Cue(c.text, c.start_ms, c.duration_ms) for c in tl.captions()]))
     summary = verify_output(out, tl)

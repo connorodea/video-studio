@@ -1,6 +1,7 @@
 """Timeline -> MP4. The renderer reads only the timeline and the files it references."""
 
 import json
+import logging
 import shutil
 import subprocess
 import tempfile
@@ -15,6 +16,7 @@ from video_studio.timeline import CaptionStyle, Timeline, VisualClip
 
 FONT_PATH = Path(__file__).resolve().parent / "assets" / "fonts" / "DejaVuSans-Bold.ttf"
 MAX_ZOOM = 1.15
+log = logging.getLogger(__name__)
 
 
 def _limits(timeout: int):
@@ -166,8 +168,19 @@ class CaptionImage:
     y: int
 
 
-def render_caption_png(text: str, style: CaptionStyle, width: int, height: int, out: Path) -> CaptionImage:
-    font = ImageFont.truetype(str(FONT_PATH), style.font_size)
+def _load_font(path: Path | None, size: int) -> ImageFont.FreeTypeFont:
+    if path is not None:
+        try:
+            return ImageFont.truetype(str(path), size)
+        except OSError as exc:
+            log.warning("caption font %s unusable (%s); using the bundled font", path.name, exc)
+    return ImageFont.truetype(str(FONT_PATH), size)
+
+
+def render_caption_png(
+    text: str, style: CaptionStyle, width: int, height: int, out: Path, font_path: Path | None = None
+) -> CaptionImage:
+    font = _load_font(font_path, style.font_size)
     probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     max_w = int(width * style.max_width_ratio)
     lines = _wrap(text, font, max_w, probe)
@@ -206,13 +219,18 @@ def render(
     out_path: Path,
     timeout_s: int = 900,
     progress: Progress = lambda _f, _d: None,
+    effects_root: Path | None = None,
 ) -> Path:
-    """Render `tl` to `out_path`. Asset paths in the timeline are relative to `asset_root`.
+    """Render `tl` to `out_path`. Asset paths in the timeline are relative to `asset_root`; effect asset paths
+    (tl.effects) are relative to `effects_root`, and an effect whose file is missing is left out.
 
     `progress(fraction, detail)` is called with fraction in [0, 1] of this render.
     """
+    from video_studio import effects as fxmod
+
     work_dir.mkdir(parents=True, exist_ok=True)
     visuals = _check_visual_coverage(tl)
+    fx = fxmod.usable_effects(tl.effects, effects_root)
     fps = tl.fps
 
     segments: list[Path] = []
@@ -255,8 +273,11 @@ def render(
     # per CPU, and ~20 inputs x 2 concurrent jobs exhausts the worker's pids limit (EAGAIN).
     for a in audio:
         inputs += ["-threads", "1", "-i", str(asset_root / tl.asset(a.asset_id).path)]
+    caption_font = fxmod.font_path(fx, effects_root)
     caption_imgs = [
-        render_caption_png(c.text, tl.caption_style, tl.width, tl.height, work_dir / f"cap_{i:03d}.png")
+        render_caption_png(
+            c.text, tl.caption_style, tl.width, tl.height, work_dir / f"cap_{i:03d}.png", font_path=caption_font
+        )
         for i, c in enumerate(tl.captions())
     ]
     for ci in caption_imgs:
@@ -264,6 +285,12 @@ def render(
 
     v_label = "0:v"
     first_cap = 1 + len(audio)
+    fx_graph = fxmod.Graph()
+    if fx is not None and effects_root is not None and fxmod.has_video(fx):
+        # Grade, transitions and textures go under the captions so the text stays clean and readable.
+        v_label = fxmod.video_graph(tl, fx, effects_root, "0:v", first_cap + len(caption_imgs), fx_graph)
+        filters += fx_graph.filters
+        fx_graph.filters = []
     for i, (cue, ci) in enumerate(zip(tl.captions(), caption_imgs, strict=True)):
         start, end = cue.start_ms / 1000, (cue.start_ms + cue.duration_ms) / 1000
         nxt = f"v{i}"
@@ -282,7 +309,18 @@ def render(
             f"atrim=0:{a.duration_ms / 1000:.3f},adelay={delay}|{delay},volume={a.gain_db}dB[a{i}]"
         )
         a_labels.append(f"[a{i}]")
-    if a_labels:
+    if fx is not None and effects_root is not None and fxmod.has_audio(fx):
+        if a_labels:
+            mix = f"amix=inputs={len(a_labels)}:normalize=0" if len(a_labels) > 1 else "anull"
+            filters.append(f"{''.join(a_labels)}{mix}[speech]")
+        else:
+            filters.append(f"anullsrc=r=44100:cl=stereo,atrim=0:{total_s:.3f}[speech]")
+        # Graph input numbers continue after the video effects' inputs, so the base index is the same.
+        first_fx = first_cap + len(caption_imgs)
+        mixed = fxmod.audio_graph(tl, fx, effects_root, "speech", first_fx, fx_graph)
+        filters += fx_graph.filters
+        filters.append(f"[{mixed}]apad,atrim=0:{total_s:.3f}[aout]")
+    elif a_labels:
         mix = (
             f"{''.join(a_labels)}amix=inputs={len(a_labels)}:normalize=0"
             if len(a_labels) > 1
@@ -291,6 +329,7 @@ def render(
         filters.append(f"{mix},apad,atrim=0:{total_s:.3f}[aout]")
     else:
         filters.append(f"anullsrc=r=44100:cl=stereo,atrim=0:{total_s:.3f}[aout]")
+    inputs += fx_graph.inputs
 
     maps = ["-map", f"[{v_label}]" if v_label != "0:v" else "0:v", "-map", "[aout]"]
     filter_file = work_dir / "filters.txt"
