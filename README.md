@@ -22,7 +22,7 @@ curl localhost:8080/v1/jobs/<id>/files -H "Authorization: Bearer $KEY"    # sign
 Default mode is fully offline and free: template script, generated backgrounds, eSpeak NG voice.
 Set `VS_SCRIPT_PROVIDER=openrouter` + `VS_OPENROUTER_API_KEY` for LLM scripts, and
 `VS_MEDIA_PROVIDER=pexels` + `VS_PEXELS_API_KEY` for stock video.
-Set `VS_EFFECTS_DIR` (or `VS_EFFECTS_HOST_DIR` with Docker) to a FilmFusion effects pack to enable the
+Set `VS_EFFECTS_DIR` (or, with Docker, `VS_EFFECTS_HOST_DIR` plus `-f compose.effects.yaml`) to a FilmFusion effects pack to enable the
 `vintage-film`, `vhs` and `cinematic` looks: see [docs/EFFECTS.md](docs/EFFECTS.md).
 
 ## CLI

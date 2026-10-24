@@ -24,7 +24,8 @@ export VS_EFFECTS_DIR=/Volumes/ToshibaODEA/agent-runs/legacy-effects/pack
 ```
 
 `VS_EFFECTS_DIR` empty (the default) = effects off: offline mode and the tests render plain videos.
-With Docker, set `VS_EFFECTS_HOST_DIR` to the pack; compose mounts it read-only at `/effects`.
+With Docker, set `VS_EFFECTS_HOST_DIR` to the pack and add the override:
+`docker compose -f compose.yaml -f compose.effects.yaml up -d` (mounts it read-only at `/effects`).
 
 ## How a job gets its look
 
