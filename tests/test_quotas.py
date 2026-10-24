@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta, timezone
 import pytest
 
 from video_studio.quotas import (
+    MB,
     PLANS,
     Decision,
     Plan,
@@ -24,9 +25,9 @@ def utc(*args: int) -> datetime:
 
 def test_plans_catalog():
     assert PLANS == {
-        "free": Plan(name="free", monthly_render_seconds=300, max_concurrent_jobs=1, max_video_seconds=60),
-        "pro": Plan(name="pro", monthly_render_seconds=6000, max_concurrent_jobs=3, max_video_seconds=180),
-        "business": Plan(name="business", monthly_render_seconds=60000, max_concurrent_jobs=10, max_video_seconds=600),
+        "free": Plan("free", 300, 1, 60, max_upload_bytes=250 * MB, max_upload_seconds=120),
+        "pro": Plan("pro", 6000, 3, 180, max_upload_bytes=1024 * MB, max_upload_seconds=300),
+        "business": Plan("business", 60000, 10, 600, max_upload_bytes=3072 * MB, max_upload_seconds=1800),
     }
 
 

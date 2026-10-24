@@ -16,18 +16,24 @@ from typing import Final
 CONCURRENCY_RETRY_S: Final = 30
 
 
+MB: Final = 1024 * 1024
+
+
 @dataclass(frozen=True, slots=True)
 class Plan:
     name: str
     monthly_render_seconds: int
     max_concurrent_jobs: int
     max_video_seconds: int
+    # Uploaded source videos (POST /v1/uploads): file size and source length caps.
+    max_upload_bytes: int = 250 * MB
+    max_upload_seconds: int = 120
 
 
 PLANS: dict[str, Plan] = {
-    "free": Plan("free", 300, 1, 60),
-    "pro": Plan("pro", 6000, 3, 180),
-    "business": Plan("business", 60000, 10, 600),
+    "free": Plan("free", 300, 1, 60, 250 * MB, 120),
+    "pro": Plan("pro", 6000, 3, 180, 1024 * MB, 300),
+    "business": Plan("business", 60000, 10, 600, 3072 * MB, 1800),
 }
 
 
@@ -109,6 +115,17 @@ def charge(usage: Usage, video_ms: int) -> Usage:
     """
     seconds = (max(video_ms, 0) + 999) // 1000
     return replace(usage, render_seconds_used=max(usage.render_seconds_used, 0) + seconds)
+
+
+def check_upload(plan: Plan, size_bytes: int) -> Decision:
+    """Whether a new upload of `size_bytes` fits the plan's per-file cap."""
+    if size_bytes <= 0:
+        return Decision(allowed=False, reason="file is empty")
+    if size_bytes > plan.max_upload_bytes:
+        return Decision(
+            allowed=False, reason=f"file is larger than this plan's {plan.max_upload_bytes // MB} MB upload limit"
+        )
+    return Decision(allowed=True)
 
 
 def clamp_target_duration(plan: Plan, requested_s: int) -> int:
