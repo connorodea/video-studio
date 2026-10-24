@@ -25,8 +25,15 @@ Users may **not** upload or request:
 - Anything the destination platform's policies forbid (impersonation, medical misinformation, etc.).
 
 We do not accept "royalty-free" claims at face value for user-supplied media. If a customer needs
-licensed assets, they must clear the license and upload to their own storage; our pipeline only
-consumes Pexels and procedural sources in this build.
+licensed assets, they must clear the license and upload to their own storage.
+
+**Uploaded videos (2026-10-24).** A customer may upload their own footage to be captioned
+(`POST /v1/uploads`). By uploading, the customer asserts they own it or hold the rights to edit and publish
+it; the prohibited-sources list above applies unchanged. The upload is recorded in the job timeline as
+`provenance: {source: "upload", license: "customer-owned"}` with its sha256. We do not scan uploads for
+copyrighted content; takedowns follow the process below, and the customer can delete the source at any time
+(`DELETE /v1/uploads/{id}`, or by purging the job after download). Test assets used to verify this feature are
+public-domain NASA clips listed in `docs/design/upload-captions/README.md`; no media is committed to the repo.
 
 ## Provenance recording
 

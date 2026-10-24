@@ -152,3 +152,14 @@ def test_pipeline_honours_cancellation(tmp_path):
             tmp_path / "missing.mp4", "mov", "d" * 64, tmp_path / "job", get_settings(), cp.CaptionOptions(),
             is_cancelled=lambda: True,
         )  # fmt: skip
+
+
+def test_missing_asr_extra_is_a_clear_error(monkeypatch):
+    import importlib.util
+
+    from video_studio.render import RenderError
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None if name == "faster_whisper" else real(name))
+    with pytest.raises(RenderError, match="asr extra"):
+        cp.whisper_transcriber(get_settings())

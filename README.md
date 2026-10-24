@@ -23,6 +23,18 @@ Default mode is fully offline and free: template script, generated backgrounds, 
 Set `VS_SCRIPT_PROVIDER=openrouter` + `VS_OPENROUTER_API_KEY` for LLM scripts, and
 `VS_MEDIA_PROVIDER=pexels` + `VS_PEXELS_API_KEY` for stock video.
 
+## Caption your own video
+
+Upload a talking-head clip and get back a 1080×1920 short with animated, word-timed captions, pauses and
+filler words cut, punch-in zooms and an opening hook title. Dashboard: **Create → Upload video**. CLI:
+
+```bash
+video-studio caption talk.mp4 --style highlight --open     # styles: pop, highlight, sweep, emoji, boxed
+```
+
+API: `POST /v1/uploads` (resumable chunks) then `POST /v1/jobs {"source_upload_id": ...}` — see
+[`docs/API.md`](docs/API.md). Needs the `asr` extra (faster-whisper) on the worker.
+
 ## CLI
 
 `video-studio` with no command opens the interactive full-screen app: dashboard, create, live job view, library,

@@ -314,7 +314,12 @@ _ALIGNERS: dict[str, object] = {}
 
 
 def whisper_transcriber(settings: Settings) -> Transcriber:
+    from importlib.util import find_spec
+
     from video_studio.align import WhisperAligner
+
+    if find_spec("faster_whisper") is None:
+        raise RenderError("speech recognition is not installed on this server (install the asr extra)")
 
     model = settings.upload_whisper_model
 
