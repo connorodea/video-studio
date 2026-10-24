@@ -65,7 +65,7 @@ _MUSIC = ["music-dark-meditations"]
 _GRAIN = ["overlay-16mm-film-grain", "overlay-real-grain-scratch"]
 _CINEMATIC_LUTS = [f"lut-pgs-cinematic-tones-{i:02d}" for i in range(1, 16)]
 _VINTAGE_LUTS = [f"lut-vintage-lut-{i:02d}" for i in (1, 6, 10, 11)]
-_VHS_LUTS = [f"lut-vintage-lut-{i:02d}" for i in (3, 8, 9)]
+_VHS_LUTS = [f"lut-vintage-lut-{i:02d}" for i in (3, 8)]
 _PASTEL_LUTS = [f"lut-pastel-color-grade-{i:02d}" for i in (1, 4, 8, 10, 14, 17, 20, 24, 26)]
 
 TEMPLATES: dict[str, Template] = {
@@ -163,10 +163,10 @@ TEMPLATES: dict[str, Template] = {
                 "transitions with a projector click, cream serif-style captions over a soft music bed."
             ),
             caption_style=CaptionStyle(
-                font_size=64,
+                font_size=72,
                 text_color="#F4E9D0",
                 stroke_color="#2A1A0E",
-                stroke_width=5,
+                stroke_width=7,
                 box_color=None,
                 y_ratio=0.74,
             ),
@@ -195,11 +195,11 @@ TEMPLATES: dict[str, Template] = {
             id="vhs",
             name="VHS Tape",
             description=(
-                "Home-video nostalgia. Tape noise and chromatic bleed, glitch cuts with a whoosh, "
-                "a washed magenta grade and chunky retro captions in hot pink."
+                "Home-video nostalgia. Tape noise and grain, glitch cuts with a whoosh, a faded "
+                "retro grade and chunky hot-pink captions."
             ),
             caption_style=CaptionStyle(
-                font_size=74,
+                font_size=96,
                 text_color="#FF4FD8",
                 stroke_color="#14001F",
                 stroke_width=8,
@@ -215,11 +215,11 @@ TEMPLATES: dict[str, Template] = {
                 transition_sfx=_WHOOSH,
                 sfx_gain_db=-9.0,
                 overlays=[
-                    OverlayLayer(choices=["overlay-nostalgic-vhs-still-frame-noise"], opacity=0.8),
-                    OverlayLayer(choices=["overlay-vhs-overlay-8mm-chromatic"], opacity=0.5),
+                    OverlayLayer(choices=["overlay-nostalgic-vhs-still-frame-noise"], opacity=0.5),
+                    OverlayLayer(choices=["overlay-real-grain-scratch"], opacity=0.25),
                 ],
                 luts=_VHS_LUTS,
-                lut_strength=0.7,
+                lut_strength=0.5,
                 fonts=["font-jumbo", "font-comicy", "font-luckiestguy"],
                 music=_MUSIC,
                 music_gain_db=-22.0,
