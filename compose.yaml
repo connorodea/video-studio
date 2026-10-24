@@ -78,6 +78,16 @@ services:
   worker:
     <<: *app
     command: ["celery", "-A", "video_studio.worker", "worker", "--loglevel=INFO", "--concurrency=2"]
+    # Optional FilmFusion effects pack: set VS_EFFECTS_HOST_DIR to a pack built by scripts/effects_pack.py.
+    # The default directory is empty, so effects stay off.
+    environment:
+      VS_DATABASE_URL: postgresql+psycopg://video:video@postgres:5432/video_studio
+      VS_REDIS_URL: redis://:${VS_REDIS_PASSWORD:?set VS_REDIS_PASSWORD in .env}@redis:6379/0
+      VS_DATA_DIR: /data
+      VS_EFFECTS_DIR: /effects
+    volumes:
+      - video_data:/data
+      - ${VS_EFFECTS_HOST_DIR:-./var/effects}:/effects:ro
     mem_limit: ${VS_WORKER_MEM_LIMIT:-4g}
     pids_limit: 2048
 
