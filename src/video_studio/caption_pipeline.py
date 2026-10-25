@@ -15,6 +15,7 @@ import logging
 import re
 import shutil
 import subprocess
+import time
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
@@ -35,6 +36,10 @@ STAGE_WEIGHTS = {"upload": 0.05, "transcribe": 0.35, "cut": 0.02, "captions": 0.
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 # Whisper drops "um"/"uh" unless its prompt contains them; this prompt keeps them so they can be cut.
 FILLER_PROMPT = "Umm, let me think like, hmm... Okay, here's what I'm, like, thinking. Uh, so, er, yeah."
+# The extracted audio may differ from the probed length by this much (audio tracks often end a little early).
+AUDIO_TOLERANCE_MS, AUDIO_TOLERANCE_SHARE = 1500, 0.10
+# Speech recognition gets BASE + PER_S x source seconds before the job fails (CPU Whisper runs near real time).
+TRANSCRIBE_TIMEOUT_BASE_S, TRANSCRIBE_TIMEOUT_PER_S = 60, 3.0
 
 
 class CaptionOptions(BaseModel):
@@ -81,19 +86,67 @@ def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
     return proc
 
 
-def _source_input(source: Path, container: str) -> list[str]:
-    """Input options for the untrusted source: local file only, demuxer forced to what the upload check found."""
-    return ["-protocol_whitelist", "file", "-f", container, "-i", str(source)]
+def _source_input(source: Path, container: str, limit_s: float) -> list[str]:
+    """Input options for the untrusted source: local file only, demuxer forced to what the upload check found,
+    and reading stops at `limit_s`. The container's duration field is attacker-controlled (a patched MKV header
+    can claim 30 s for 200 s of streams), so the probed length is enforced on every read, not trusted."""
+    return ["-protocol_whitelist", "file", "-f", container, "-t", f"{max(limit_s, 0.001):.3f}", "-i", str(source)]
 
 
-def extract_audio(source: Path, container: str, out_wav: Path, timeout: int) -> Path:
+def _wav_ms(path: Path) -> int:
+    import wave
+
+    with wave.open(str(path)) as w:
+        return round(w.getnframes() * 1000 / w.getframerate())
+
+
+def extract_audio(source: Path, container: str, out_wav: Path, timeout: int, duration_ms: int) -> Path:
+    """16 kHz mono WAV of the first `duration_ms` of the source. Fails when the audio is much shorter than that,
+    which means the file's duration field does not describe its streams."""
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     _run(
-        [_ffmpeg(), "-hide_banner", "-y", *_source_input(source, container), "-vn", "-ac", "1", "-ar", "16000",
-         "-c:a", "pcm_s16le", str(out_wav)],
+        [_ffmpeg(), "-hide_banner", "-y", *_source_input(source, container, duration_ms / 1000), "-vn", "-ac", "1",
+         "-ar", "16000", "-c:a", "pcm_s16le", str(out_wav)],
         timeout,
     )  # fmt: skip
+    try:
+        got = _wav_ms(out_wav)
+    except (OSError, EOFError, ValueError) as exc:
+        raise RenderError("the video's audio could not be read") from exc
+    if abs(got - duration_ms) > max(AUDIO_TOLERANCE_MS, duration_ms * AUDIO_TOLERANCE_SHARE):
+        out_wav.unlink(missing_ok=True)
+        raise RenderError(
+            f"the video's audio track lasts {got / 1000:.1f} s but the file says it is {duration_ms / 1000:.1f} s "
+            "long; the file may be damaged or mislabelled, so re-export it and upload it again"
+        )
     return out_wav
+
+
+def transcribe_timeout_s(duration_ms: int) -> float:
+    return TRANSCRIBE_TIMEOUT_BASE_S + TRANSCRIBE_TIMEOUT_PER_S * duration_ms / 1000
+
+
+def _transcribe_with_timeout(transcriber, wav: Path, language: str | None, keep: bool, limit_s: float):
+    """Run speech recognition in a helper thread and give up after `limit_s`. The Whisper path also stops itself
+    at the same deadline (between segments), so an abandoned thread does not keep burning CPU for long."""
+    import threading
+
+    box: dict = {}
+
+    def work() -> None:
+        try:
+            box["result"] = transcriber(wav, language, keep)
+        except BaseException as exc:  # re-raised in the caller's thread
+            box["error"] = exc
+
+    thread = threading.Thread(target=work, name="transcribe", daemon=True)
+    thread.start()
+    thread.join(limit_s)
+    if thread.is_alive() or isinstance(box.get("error"), TimeoutError):
+        raise RenderError(f"speech recognition took longer than {limit_s:.0f} s; try a shorter video")
+    if "error" in box:
+        raise box["error"]
+    return box["result"]
 
 
 def detect_silences(wav: Path, duration_ms: int, timeout: int, noise_db: int = -35, min_s: float = 0.2) -> list:
@@ -146,8 +199,9 @@ def subject_center(source: Path, container: str, duration_ms: int, timeout: int,
         t = duration_ms * (k + 1) / (samples + 1) / 1000
         try:
             proc = _run(
-                [_ffmpeg(), "-hide_banner", "-ss", f"{t:.2f}", *_source_input(source, container), "-frames:v", "1",
-                 "-vf", "scale=192:-2", "-f", "image2pipe", "-c:v", "png", "-"],
+                [_ffmpeg(), "-hide_banner", "-ss", f"{t:.2f}",
+                 *_source_input(source, container, duration_ms / 1000 - t),
+                 "-frames:v", "1", "-vf", "scale=192:-2", "-f", "image2pipe", "-c:v", "png", "-"],
                 timeout,
             )  # fmt: skip
             hit = skin_center_x(Image.open(io.BytesIO(proc.stdout)))
@@ -253,6 +307,7 @@ def render_upload(
     work_dir: Path,
     out_path: Path,
     timeout_s: int,
+    source_duration_ms: int,
     progress: Callable[[float], None] = lambda _f: None,
 ) -> Path:
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -262,7 +317,7 @@ def render_upload(
     tmp = out_path.with_suffix(".partial.mp4")
     cmd = [
         _ffmpeg(), "-hide_banner", "-y",
-        *_source_input(source, container),
+        *_source_input(source, container, source_duration_ms / 1000),
         "-protocol_whitelist", "file", "-f", "concat", "-i", str(captions_concat),
         "-/filter_complex", str(graph),
         "-map", "[vout]", "-map", "[aout]",
@@ -313,7 +368,7 @@ Transcriber = Callable[[Path, str | None, bool], tuple[list[eo.Word], str | None
 _ALIGNERS: dict[str, object] = {}
 
 
-def whisper_transcriber(settings: Settings) -> Transcriber:
+def whisper_transcriber(settings: Settings, deadline: float | None = None) -> Transcriber:
     from importlib.util import find_spec
 
     from video_studio.align import WhisperAligner
@@ -328,7 +383,7 @@ def whisper_transcriber(settings: Settings) -> Transcriber:
         if model.endswith(".en"):
             language = "en"
         prompt = FILLER_PROMPT if keep_fillers and language in (None, "en") else None
-        words = aligner.words(wav, language=language, initial_prompt=prompt)
+        words = aligner.words(wav, language=language, initial_prompt=prompt, deadline=deadline)
         return [eo.Word(w.text, w.start_ms, w.end_ms) for w in words], aligner.language
 
     return transcribe
@@ -372,7 +427,7 @@ def run_caption_pipeline(
         except UploadRejected as exc:
             raise RenderError(f"source video unreadable: {exc}") from exc
         report("upload", 0.3, "reading the video")
-        extract_audio(source, container, wav, timeout)
+        extract_audio(source, container, wav, timeout, media.duration_ms)
         report("upload", 0.7, "finding pauses")
         silences = detect_silences(wav, media.duration_ms, timeout)
         center = subject_center(source, container, media.duration_ms, timeout)
@@ -385,9 +440,11 @@ def run_caption_pipeline(
     words_path = job_dir / "words.json"
     if not words_path.exists():
         if not wav.exists():
-            extract_audio(source, container, wav, timeout)
+            extract_audio(source, container, wav, timeout, media["duration_ms"])
         report("transcribe", 0.05, "listening")
-        words, language = (transcriber or whisper_transcriber(settings))(wav, options.language, options.remove_fillers)
+        limit = transcribe_timeout_s(media["duration_ms"])
+        fn = transcriber or whisper_transcriber(settings, deadline=time.monotonic() + limit)
+        words, language = _transcribe_with_timeout(fn, wav, options.language, options.remove_fillers, limit)
         _write_json(words_path, {"language": language, "words": [asdict(w) for w in words]})
     raw = json.loads(words_path.read_text())
     words = [eo.Word(**w) for w in raw["words"]]
@@ -458,6 +515,7 @@ def run_caption_pipeline(
             work,
             out,
             timeout,
+            media["duration_ms"],
             progress=lambda f: report("render", f, f"encoding {f:.0%}"),
         )
     _write_json(job_dir / "timeline.json", tl.model_dump(mode="json"))

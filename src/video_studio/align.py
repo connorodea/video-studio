@@ -1,5 +1,6 @@
 """Word-level caption timing via faster-whisper (imported lazily)."""
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -66,8 +67,16 @@ class WhisperAligner:
         self._model: object | None = None
         self.language: str | None = None  # language of the last transcription (detected when not given)
 
-    def words(self, wav_path: str | Path, language: str | None = "en", initial_prompt: str | None = None) -> list[Word]:
-        """Word timings for `wav_path`. `language=None` lets Whisper detect it; see `self.language` afterwards."""
+    def words(
+        self,
+        wav_path: str | Path,
+        language: str | None = "en",
+        initial_prompt: str | None = None,
+        deadline: float | None = None,
+    ) -> list[Word]:
+        """Word timings for `wav_path`. `language=None` lets Whisper detect it; see `self.language` afterwards.
+
+        `deadline` (a time.monotonic() value) stops transcription between segments with TimeoutError."""
         if self._model is None:
             self._model = self._model_factory(self.model_size, self.device, self.compute_type)
         path = Path(wav_path)
@@ -91,6 +100,8 @@ class WhisperAligner:
         self.language = getattr(info, "language", None) or language
         raw: list[Word] = []
         for segment in segments:
+            if deadline is not None and time.monotonic() > deadline:
+                raise TimeoutError("transcription deadline passed")
             for w in segment.words or []:
                 text = w.word.strip()
                 if not text:

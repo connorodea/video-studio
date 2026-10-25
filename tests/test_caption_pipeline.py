@@ -5,12 +5,12 @@ import pytest
 from PIL import Image, ImageDraw
 from pydantic import ValidationError
 
-from tests.upload_fixtures import SPEECH_WORDS, fake_transcriber, make_video, needs_ffmpeg
+from tests.upload_fixtures import SPEECH_WORDS, fake_transcriber, make_mislabelled_mkv, make_video, needs_ffmpeg
 from video_studio import caption_pipeline as cp
 from video_studio import edit_ops as eo
 from video_studio.config import get_settings
 from video_studio.pipeline import Cancelled
-from video_studio.render import probe
+from video_studio.render import RenderError, probe
 
 
 def test_options_defaults_and_validation():
@@ -163,3 +163,69 @@ def test_missing_asr_extra_is_a_clear_error(monkeypatch):
     monkeypatch.setattr(importlib.util, "find_spec", lambda name: None if name == "faster_whisper" else real(name))
     with pytest.raises(RenderError, match="asr extra"):
         cp.whisper_transcriber(get_settings())
+
+
+class _StopAfterTranscribe(Exception):
+    pass
+
+
+def _wav_seconds(path) -> float:
+    import wave
+
+    with wave.open(str(path)) as w:
+        return w.getnframes() / w.getframerate()
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_patched_duration_mkv_is_read_only_up_to_its_probed_length(tmp_path):
+    """A 200 s MKV whose header claims 30 s passes a 30 s cap; every read of it must stop at 30 s."""
+    source = make_mislabelled_mkv(tmp_path / "long.mkv", real_s=200, claimed_s=30)
+    assert abs(float(probe(source)["format"]["duration"]) - 30) < 0.5
+    heard: list[float] = []
+
+    def transcriber(wav, _lang, _keep):
+        heard.append(_wav_seconds(wav))
+        raise _StopAfterTranscribe
+
+    with pytest.raises(_StopAfterTranscribe):
+        cp.run_caption_pipeline(
+            source, "matroska", "e" * 64, tmp_path / "job", get_settings(), cp.CaptionOptions(), transcriber=transcriber
+        )
+    assert heard and heard[0] <= 30.5, f"extracted {heard[0]:.1f} s of audio from a source probed as 30 s"
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_source_shorter_than_its_header_fails_with_a_clear_error(tmp_path):
+    source = make_mislabelled_mkv(tmp_path / "short.mkv", real_s=4, claimed_s=30)
+    with pytest.raises(RenderError, match="audio track lasts"):
+        cp.run_caption_pipeline(
+            source, "matroska", "f" * 64, tmp_path / "job", get_settings(), cp.CaptionOptions(),
+            transcriber=fake_transcriber(),
+        )  # fmt: skip
+
+
+def test_transcribe_timeout_scales_with_duration():
+    assert cp.transcribe_timeout_s(120_000) > cp.transcribe_timeout_s(10_000) >= cp.TRANSCRIBE_TIMEOUT_BASE_S
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_transcription_that_overruns_its_timeout_fails_the_job(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr(cp, "TRANSCRIBE_TIMEOUT_BASE_S", 0)
+    monkeypatch.setattr(cp, "TRANSCRIBE_TIMEOUT_PER_S", 0.1)
+    source = make_video(tmp_path / "talk.mp4", 4.0, "320x240")
+
+    def slow(_wav, _lang, _keep):
+        time.sleep(3)
+        return list(SPEECH_WORDS), "en"
+
+    started = time.monotonic()
+    with pytest.raises(RenderError, match="speech recognition took longer than"):
+        cp.run_caption_pipeline(
+            source, "mov", "g" * 64, tmp_path / "job", get_settings(), cp.CaptionOptions(), transcriber=slow
+        )
+    assert time.monotonic() - started < 3

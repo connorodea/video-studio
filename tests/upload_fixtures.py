@@ -51,3 +51,26 @@ def fake_transcriber(words=SPEECH_WORDS, language="en"):
 
     transcribe.calls = calls
     return transcribe
+
+
+def make_mislabelled_mkv(path: Path, real_s: float, claimed_s: float) -> Path:
+    """An MKV whose Segment Duration field claims `claimed_s` while the streams really last `real_s`.
+
+    ffmpeg writes Duration (EBML id 0x4489) as an 8-byte float in TimecodeScale units (1 ms); the byte patch
+    below is what an attacker would do to slip a long video past a duration cap that trusts the header.
+    """
+    import struct
+
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size=64x64:rate=5:duration={real_s}",
+         "-f", "lavfi", "-i", f"sine=f=330:sample_rate=16000:d={real_s}",
+         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "libopus", "-b:a", "16k",
+         "-shortest", str(path)],
+        check=True,
+    )  # fmt: skip
+    data = bytearray(path.read_bytes())
+    at = data.find(b"\x44\x89\x88")
+    assert at > 0, "no 8-byte Segment Duration element found"
+    data[at + 3 : at + 11] = struct.pack(">d", claimed_s * 1000)
+    path.write_bytes(bytes(data))
+    return path
