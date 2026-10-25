@@ -32,6 +32,8 @@ manifest). Every other duplicate is removed by sha256 and listed under the kept 
 ## Rules
 
 - Asset files never go into git (size and rights). Only the manifest is committed.
+- `docs/design/effects/*.jpg` are frames taken from our own test renders that use these assets (derived
+  render frames, covered by this attestation). They are not asset files; asset files themselves never go in git.
 - Each manifest entry records: id, kind, original relative path, source sha256, pack-file sha256, duration,
   size and license.
 - Every rendered job records the effect assets it used (id, pack path, sha256, license) in its timeline,
