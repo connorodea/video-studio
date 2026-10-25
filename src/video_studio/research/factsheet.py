@@ -1,0 +1,268 @@
+"""Entity agent -> deterministic evidence fetch -> synthesis agent -> fact sheet (research.json).
+
+The fact sheet is the only material the script writer may use. Its regulatory claims are written by code from
+openFDA results, not by a model; finding claims come from the synthesis agent but are kept only if they cite
+fetched sources, pass the content rules, and their evidence level is recomputed from those sources.
+"""
+
+import re
+from datetime import UTC, datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from video_studio.research.http import CachedHttp
+from video_studio.research.llm import Budget, OpenRouterChat
+from video_studio.research.rules import PRECLINICAL_MARKER, sentence_violations
+from video_studio.research.sources import (
+    LEVEL_RANK,
+    EvidenceLevel,
+    Source,
+    clinical_trials,
+    fda_status,
+    pubmed_fetch,
+    pubmed_queries,
+    pubmed_search,
+)
+
+SubjectKind = Literal["peptide", "drug", "supplement", "condition", "procedure", "other"]
+REGULATED_KINDS = frozenset({"peptide", "drug", "supplement"})
+MAX_PMIDS_PER_SUBJECT = 12
+
+# Topics matching this are medical whatever the entity agent says: a model may switch research on, never off.
+MEDICAL_TOPIC = re.compile(
+    r"\b(peptides?|bpc[- ]?157|tb[- ]?500|thymosin|semaglutide|tirzepatide|retatrutide|liraglutide|ozempic|wegovy|"
+    r"mounjaro|zepbound|ghk[- ]?cu|copper peptide|cjc[- ]?1295|ipamorelin|sermorelin|tesamorelin|mots[- ]?c|"
+    r"epitalon|selank|semax|glp[- ]?1|hgh|growth hormone|sarms?|steroids?|testosterone|insulin|drugs?|medications?|"
+    r"dos(?:e|es|age|ing)|supplements?|vaccines?|cancer|diabetes|obesity|treatment|therapy|disease|clinical)\b",
+    re.I,
+)
+
+
+class Subject(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    kind: SubjectKind = "other"
+    synonyms: list[str] = Field(default_factory=list, max_length=6)
+
+
+class EntityResult(BaseModel):
+    is_medical: bool
+    subjects: list[Subject] = Field(default_factory=list, max_length=3)
+    focus_terms: list[str] = Field(default_factory=list, max_length=4)
+
+
+class Regulatory(BaseModel):
+    subject: str
+    fda_status: Literal["approved", "not_approved"]
+    brands: list[str]
+    claim_id: str
+    sources: list[str]
+
+
+class Claim(BaseModel):
+    id: str
+    text: str
+    sources: list[str]
+    evidence_level: EvidenceLevel
+    kind: Literal["finding", "regulatory"]
+
+
+class FactSheet(BaseModel):
+    version: Literal["1"] = "1"
+    topic: str
+    generated_at: str
+    models: dict[str, str]
+    subjects: list[Subject]
+    focus_terms: list[str]
+    regulatory: list[Regulatory]
+    claims: list[Claim]
+    sources: dict[str, Source]
+    dropped_claims: list[dict] = Field(default_factory=list)
+    usage: list[dict] = Field(default_factory=list)
+    http_requests: int = 0
+
+    def claim_map(self) -> dict[str, tuple[str, str]]:
+        return {c.id: (c.text, c.evidence_level) for c in self.claims}
+
+    def required_claims(self) -> dict[str, list[str]]:
+        return {r.subject: [r.claim_id] for r in self.regulatory}
+
+    def cited_source_ids(self, claim_ids: list[str]) -> list[str]:
+        by_id = {c.id: c for c in self.claims}
+        return list(dict.fromkeys(s for cid in claim_ids if cid in by_id for s in by_id[cid].sources))
+
+
+# ---------- step a: entities ----------
+
+ENTITY_PROMPT = (
+    "You identify what a short educational video topic is about, for a medical fact-checking pipeline. "
+    'Return strict JSON: {"is_medical": bool, "subjects": [{"name": str, "kind": "peptide|drug|supplement|'
+    'condition|procedure|other", "synonyms": [str]}], "focus_terms": [str]}. '
+    "subjects: at most 3, the substances or conditions the topic is about, by their standard scientific name. "
+    "synonyms: other names researchers or regulators use (generic name, brand names, code names, full chemical "
+    "name), at most 4, no guesses. focus_terms: at most 3 short PubMed search phrases for the angle of the topic "
+    '(e.g. "tendon healing", "weight loss"). is_medical: true if the topic concerns health, medicine, drugs, '
+    "peptides, supplements, or the body. JSON only."
+)
+
+
+def identify(topic: str, chat: OpenRouterChat, model: str, budget: Budget) -> EntityResult:
+    result = chat.structured("entities", model, ENTITY_PROMPT, f"Topic: {topic}", EntityResult, budget, 0.0)
+    if MEDICAL_TOPIC.search(topic) and not result.is_medical:
+        result = result.model_copy(update={"is_medical": True})
+    return result
+
+
+# ---------- step b: evidence (no LLM) ----------
+
+
+def gather(entities: EntityResult, http: CachedHttp, email: str = "") -> tuple[dict[str, Source], list[Regulatory]]:
+    sources: dict[str, Source] = {}
+    regulatory: list[Regulatory] = []
+    for i, subj in enumerate(entities.subjects, start=1):
+        names = list(dict.fromkeys([subj.name, *subj.synonyms]))
+        pmids: list[str] = []
+        for term, retmax in pubmed_queries(names, entities.focus_terms):
+            for pmid in pubmed_search(http, term, retmax, email):
+                if pmid not in pmids and len(pmids) < MAX_PMIDS_PER_SUBJECT:
+                    pmids.append(pmid)
+        for s in pubmed_fetch(http, pmids, subj.name, email) + clinical_trials(http, names, subj.name):
+            sources.setdefault(s.id, s)
+        if subj.kind in REGULATED_KINDS:
+            finding = fda_status(http, names, subj.name)
+            for s in finding.sources:
+                sources.setdefault(s.id, s)
+            regulatory.append(
+                Regulatory(
+                    subject=subj.name,
+                    fda_status="approved" if finding.approved else "not_approved",
+                    brands=finding.brands,
+                    claim_id=f"R{i}",
+                    sources=[s.id for s in finding.sources if s.kind in ("fda_approval", "fda_search")],
+                )
+            )
+    return sources, regulatory
+
+
+def regulatory_claim(reg: Regulatory) -> Claim:
+    if reg.fda_status == "approved":
+        brands = f", sold under the brand names {', '.join(reg.brands)}" if reg.brands else ""
+        text = f"{reg.subject} is an FDA-approved drug{brands}."
+    else:
+        text = f"{reg.subject} is not an FDA-approved drug: the FDA has not approved it for any medical use."
+    return Claim(id=reg.claim_id, text=text, sources=reg.sources, evidence_level="regulatory", kind="regulatory")
+
+
+# ---------- step c: synthesis ----------
+
+SYNTHESIS_PROMPT = (
+    "You are a careful medical research analyst. From ONLY the numbered sources given, extract atomic, "
+    "verifiable claims for a short educational video on the topic. Return strict JSON: "
+    '{"claims": [{"text": str, "sources": [source id]}]}. Rules: 6 to 16 claims; one fact per claim; every claim '
+    "must be directly stated in the cited source text (title or excerpt) - never use outside knowledge; cite the "
+    "exact source ids; say who was studied inside the claim text (e.g. 'In rats, ...', 'In a trial of adults "
+    "with obesity, ...', 'In cell studies, ...'); copy numbers exactly as written in the source, with what they "
+    "measure; NEVER include doses, amounts, units, schedules, routes of administration, injection details or "
+    "protocols; no advice; prefer human evidence, then reviews, then animal and cell studies; include safety "
+    "findings and evidence gaps where the sources state them; a registered trial only shows that a study exists, "
+    "not its results. JSON only."
+)
+
+
+class _Synth(BaseModel):
+    class Item(BaseModel):
+        text: str = Field(min_length=5, max_length=400)
+        sources: list[str] = Field(default_factory=list)
+
+    claims: list[Item] = Field(default_factory=list, max_length=24)
+
+
+def _sources_block(sources: dict[str, Source]) -> str:
+    lines = []
+    for s in sources.values():
+        lines.append(f"[{s.id}] ({s.evidence_level}; {s.year or 'n.d.'}) {s.title}\n{s.excerpt}")
+    return "\n\n".join(lines)
+
+
+def _level_for(source_ids: list[str], sources: dict[str, Source]) -> EvidenceLevel:
+    levels = [sources[s].evidence_level for s in source_ids if s in sources]
+    return min(levels, key=lambda lvl: LEVEL_RANK[lvl]) if levels else "unknown"
+
+
+def _label_preclinical(text: str, level: str) -> str:
+    """Prefix animal/cell findings that do not already say who was studied."""
+    if level not in ("animal", "in_vitro") or PRECLINICAL_MARKER.search(text):
+        return text
+    prefix = "In animal studies, " if level == "animal" else "In laboratory cell studies, "
+    return prefix + text[0].lower() + text[1:]
+
+
+def synthesize(
+    topic: str,
+    entities: EntityResult,
+    sources: dict[str, Source],
+    regulatory: list[Regulatory],
+    chat: OpenRouterChat,
+    model: str,
+    budget: Budget,
+) -> tuple[list[Claim], list[dict]]:
+    reg_claims = [regulatory_claim(r) for r in regulatory]
+    evidence = {k: v for k, v in sources.items() if v.kind in ("pubmed", "trial", "fda_label")}
+    claims: list[Claim] = list(reg_claims)
+    dropped: list[dict] = []
+    if not evidence:
+        return claims, dropped
+    user = (
+        f"Topic: {topic}\nSubjects: {', '.join(s.name for s in entities.subjects)}\n\n"
+        f"Sources:\n\n{_sources_block(evidence)}"
+    )
+    out = chat.structured("synthesis", model, SYNTHESIS_PROMPT, user, _Synth, budget, 0.1)
+    n = 0
+    for item in out.claims:
+        cited = [s for s in dict.fromkeys(item.sources) if s in evidence]
+        if not cited:
+            dropped.append({"text": item.text, "reason": f"cites no fetched source ({item.sources})"})
+            continue
+        problems = sentence_violations(item.text)
+        if problems:
+            dropped.append({"text": item.text, "reason": "; ".join(f"{r}: {m}" for r, m in problems)})
+            continue
+        level = _level_for(cited, sources)
+        n += 1
+        claims.append(
+            Claim(
+                id=f"C{n}",
+                text=_label_preclinical(item.text.strip(), level),
+                sources=cited,
+                evidence_level=level,
+                kind="finding",
+            )
+        )
+    return claims, dropped
+
+
+def build_fact_sheet(
+    topic: str,
+    entities: EntityResult,
+    http: CachedHttp,
+    chat: OpenRouterChat,
+    models: dict[str, str],
+    budget: Budget,
+    email: str = "",
+) -> FactSheet:
+    sources, regulatory = gather(entities, http, email)
+    claims, dropped = synthesize(topic, entities, sources, regulatory, chat, models["research"], budget)
+    cited = {s for c in claims for s in c.sources}
+    return FactSheet(
+        topic=topic,
+        generated_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        models=models,
+        subjects=entities.subjects,
+        focus_terms=entities.focus_terms,
+        regulatory=regulatory,
+        claims=claims,
+        # Keep every fetched source the claims cite; uncited ones are noise for downstream agents.
+        sources={k: v for k, v in sources.items() if k in cited},
+        dropped_claims=dropped,
+        http_requests=http.requests,
+    )
