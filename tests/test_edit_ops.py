@@ -162,3 +162,14 @@ def test_zoom_expression():
     edl = Edl(20_000, (Segment(0, 6000, 0), Segment(7000, 20_000, 6000)), ())
     expr = zoom_expression(plan_zooms(edl, [w("NEVER", 3000, 3400)]))
     assert expr.startswith("1+") and "between(it," in expr and "min(1,(it-" in expr
+
+
+def test_limit_edl_caps_the_output_length():
+    from video_studio.edit_ops import Edl, Segment, limit_edl
+
+    edl = Edl(10_000, (Segment(0, 3000, 0), Segment(4000, 8000, 3000), Segment(9000, 10_000, 7000)), ())
+    capped = limit_edl(edl, 5000)
+    assert capped.duration_ms == 5000
+    assert capped.segments == (Segment(0, 3000, 0), Segment(4000, 6000, 3000))
+    assert any(r.reason == "length" and (r.start_ms, r.end_ms) == (6000, 10_000) for r in capped.removals)
+    assert limit_edl(edl, 60_000) == edl

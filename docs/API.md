@@ -49,8 +49,9 @@ sizes scale with your plan.
 `POST /v1/jobs` accepts an optional `Idempotency-Key` header (string, at most 128
 characters), scoped to your API key. Choose a fresh key for each logical job (a UUID
 works) and reuse it only for retries of that same request: a replay of a known key
-returns the job originally created for it instead of queueing a duplicate. Only
-`POST /v1/jobs` honors the header.
+returns the job originally created for it instead of queueing a duplicate. A replay
+with a different `topic`, explicit `template`, `source_upload_id` or `captions` options
+answers `409`. Only `POST /v1/jobs` honors the header.
 
 ## Errors
 
@@ -157,6 +158,9 @@ A captioning job's stages are `upload` (probe, extract audio, find pauses), `tra
 `cut` (edit decision list), `captions` (caption track, hook, zooms) and `render`. Its `result` adds `kind:
 "upload"`, `style`, `language`, `source_duration_ms`, `removed_ms`, `cuts`, `zooms` and `hook`. It cannot be
 edited or exported (`409`). Purging it also deletes its uploaded source unless another unfinished job uses it.
+The finished video is at most the plan's `max_video_seconds` (free 60 s, pro 180 s, business 600 s), the same cap
+as generated videos: whatever remains after the cuts is trimmed from the end (an edit-list removal with reason
+`length`). The source itself may be longer, up to `max_upload_seconds`, because the cuts usually shorten it.
 
 Responses: `202` — `JobOut` for the queued job; `404` — unknown upload; `409` — upload not `ready`;
 `422` — validation error.

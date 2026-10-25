@@ -50,7 +50,7 @@ class CutOptions:
 class Removal:
     start_ms: int
     end_ms: int
-    reason: str  # "silence" | "filler" | "retake" | "lead" | "tail"
+    reason: str  # "silence" | "filler" | "retake" | "lead" | "tail" | "length" (past the plan's video cap)
 
 
 @dataclass(frozen=True)
@@ -243,6 +243,25 @@ def build_edl(
         segments.append(Segment(a, b, out))
         out += b - a
     return Edl(duration_ms, tuple(segments), tuple(Removal(a, b, r) for a, b, r in removals))
+
+
+def limit_edl(edl: Edl, max_ms: int) -> Edl:
+    """Keep at most `max_ms` of output: segments past the limit are dropped and the last one is shortened.
+    The cut-off source range is recorded as a "length" removal."""
+    if edl.duration_ms <= max_ms:
+        return edl
+    segments: list[Segment] = []
+    left = max_ms
+    for s in edl.segments:
+        if left <= 0:
+            break
+        take = min(s.duration_ms, left)
+        segments.append(Segment(s.src_start_ms, s.src_start_ms + take, s.out_start_ms))
+        left -= take
+    cut_from = segments[-1].src_end_ms if segments else 0
+    removals = [r for r in edl.removals if r.end_ms <= cut_from]
+    removals.append(Removal(cut_from, edl.source_duration_ms, "length"))
+    return Edl(edl.source_duration_ms, tuple(segments), tuple(removals))
 
 
 def snap_edl(edl: Edl, fps: float) -> Edl:

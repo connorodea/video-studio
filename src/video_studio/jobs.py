@@ -162,6 +162,7 @@ def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dic
         on_stage=lambda s: _set(job.id, stage=s),
         is_cancelled=lambda: _cancel_requested(job.id),
         on_progress=on_progress,
+        max_output_ms=_max_duration_ms(job.tenant_id),
     )
 
 

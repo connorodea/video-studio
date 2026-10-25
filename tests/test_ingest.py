@@ -142,3 +142,27 @@ def test_delete_upload_files(tmp_path):
     p.write_bytes(b"x")
     ingest.delete_upload_files(SimpleNamespace(data_dir=tmp_path, storage_backend="local"), t, u)
     assert not p.parent.exists()
+
+
+@pytest.mark.parametrize(
+    ("magic", "demuxer"), [(b"\x00\x00\x00\x18ftypisom", "mov"), (b"\x1a\x45\xdf\xa3", "matroska")]
+)
+def test_finalize_forces_the_sniffed_demuxer_on_ffprobe(tmp_path, monkeypatch, magic, demuxer):
+    """ffprobe must not pick its own demuxer from the content: it reads the file as the family the magic bytes say."""
+    import json
+    import subprocess
+
+    cmds = []
+
+    def fake_run(cmd, **_kw):
+        cmds.append(cmd)
+        fmt = "mov,mp4,m4a,3gp,3g2,mj2" if demuxer == "mov" else "matroska,webm"
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(probe(fmt=fmt)).encode(), b"")
+
+    monkeypatch.setattr(ingest.subprocess, "run", fake_run)
+    monkeypatch.setattr(ingest.shutil, "which", lambda _name: "/usr/bin/ffprobe")
+    part = tmp_path / "source.part"
+    part.write_bytes(magic + b"\x00" * 64)
+    ingest.finalize(part, tmp_path / "source", 60)
+    (cmd,) = cmds
+    assert cmd[cmd.index("-f") + 1] == demuxer and cmd.index("-f") < cmd.index(str(part))

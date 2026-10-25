@@ -222,6 +222,10 @@ def create_job(
             if body.source_upload_id is not None or existing.source_upload_id is not None:
                 if existing.source_upload_id != body.source_upload_id:
                     raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different upload")
+                if existing.options != (body.captions or CaptionOptions()).model_dump():
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "idempotency key reused with different caption options"
+                    )
                 return _out(existing)
             if existing.topic != body.topic:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different topic")

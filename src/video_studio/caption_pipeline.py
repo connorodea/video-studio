@@ -401,7 +401,10 @@ def run_caption_pipeline(
     is_cancelled: Callable[[], bool] = lambda: False,
     on_progress: Callable[[float, str], None] = lambda _f, _d: None,
     hook_provider=None,
+    max_output_ms: int | None = None,
 ) -> dict:
+    """Caption `source` into job_dir/output.mp4. `max_output_ms` caps the finished video's length (the plan's
+    max_video_seconds for API jobs): whatever is left after the cuts is trimmed from the end."""
     job_dir.mkdir(parents=True, exist_ok=True)
     work = job_dir / "work"
     timeout = settings.render_timeout_s
@@ -420,10 +423,11 @@ def run_caption_pipeline(
     checkpoint("upload")
     media_path, silences_path, wav = job_dir / "media.json", job_dir / "silences.json", work / "audio.wav"
     if not media_path.exists():
-        from video_studio.ingest import UploadRejected, ffprobe, sniff, validate_probe
+        from video_studio.ingest import FAMILY_DEMUXERS, UploadRejected, ffprobe, sniff, validate_probe
 
         try:
-            media = validate_probe(ffprobe(source), 24 * 3600, sniff(source))
+            family = sniff(source)
+            media = validate_probe(ffprobe(source, demuxer=FAMILY_DEMUXERS[family]), 24 * 3600, family)
         except UploadRejected as exc:
             raise RenderError(f"source video unreadable: {exc}") from exc
         report("upload", 0.3, "reading the video")
@@ -459,7 +463,10 @@ def run_caption_pipeline(
             remove_fillers=options.remove_fillers,
             remove_retakes=options.remove_fillers,
         )
-        edl = eo.snap_edl(eo.build_edl(words, silences, media["duration_ms"], cut), media["fps"])
+        edl = eo.build_edl(words, silences, media["duration_ms"], cut)
+        if max_output_ms:
+            edl = eo.limit_edl(edl, max_output_ms)
+        edl = eo.snap_edl(edl, media["fps"])
         _write_json(edl_path, edl.to_json())
     edl = eo.Edl.from_json(json.loads(edl_path.read_text()))
     out_words = [w for w in eo.remap_words(edl, words) if not eo.is_filler(w)]

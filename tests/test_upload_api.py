@@ -395,3 +395,34 @@ def test_completing_upload_cannot_be_deleted_and_stale_ones_recover(client, make
     with session_scope() as db:
         expire_uploads(db, get_settings())
     assert client.get(f"/v1/uploads/{upload_id}", headers=h).json()["status"] == "pending"
+
+
+@needs_ffmpeg
+def test_idempotency_key_reused_with_different_caption_options_is_a_conflict(client, make_tenant, monkeypatch, video):
+    _, h = make_tenant("idem-opts")
+    up = upload(client, h, video)
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    key = {**h, "Idempotency-Key": "opts"}
+    body = {"source_upload_id": up["id"], "captions": {"style": "boxed"}}
+    first = client.post("/v1/jobs", json=body, headers=key)
+    assert first.status_code == 202
+    assert client.post("/v1/jobs", json=body, headers=key).json()["id"] == first.json()["id"]
+    clash = client.post("/v1/jobs", json={**body, "captions": {"style": "pop"}}, headers=key)
+    assert clash.status_code == 409 and "caption options" in clash.json()["detail"]
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_upload_job_output_is_capped_at_the_plan_video_length(client, make_tenant, monkeypatch, video):
+    from dataclasses import replace
+
+    from video_studio import quotas
+
+    monkeypatch.setitem(quotas.PLANS, "business", replace(quotas.PLANS["business"], max_video_seconds=2))
+    _, h = make_tenant("cap-out")
+    up = upload(client, h, video)
+    opts = {"remove_silences": False, "remove_fillers": False, "zoom": False, "hook_title": False}
+    job = client.post("/v1/jobs", json={"source_upload_id": up["id"], "captions": opts}, headers=h).json()
+    job = client.get(f"/v1/jobs/{job['id']}", headers=h).json()
+    assert job["status"] == "succeeded", job["error"]
+    assert 1800 <= job["result"]["duration_ms"] <= 2150

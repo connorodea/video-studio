@@ -22,6 +22,8 @@ from pathlib import Path
 
 # Demuxers we accept, as ffprobe names them, mapped to the format forced when ffmpeg reads the file later.
 CONTAINERS = {"mov,mp4,m4a,3gp,3g2,mj2": "mov", "matroska,webm": "matroska"}
+# Demuxer ffprobe is forced to use for each family sniff() recognises, so it never guesses from the content.
+FAMILY_DEMUXERS = {"isobmff": "mov", "matroska": "matroska"}
 VIDEO_CODECS = frozenset({"h264", "hevc", "vp8", "vp9", "av1", "mpeg4", "prores"})
 EXTENSIONS = frozenset({".mp4", ".mov", ".m4v", ".webm", ".mkv"})
 MAX_DIMENSION = 4096
@@ -85,8 +87,9 @@ def _limits(timeout: int):
     return render_limits(timeout)
 
 
-def ffprobe(path: Path, timeout: int = PROBE_TIMEOUT_S) -> dict:
-    """ffprobe JSON for a local untrusted file: no network/protocol access, CPU-capped, time-boxed."""
+def ffprobe(path: Path, timeout: int = PROBE_TIMEOUT_S, demuxer: str | None = None) -> dict:
+    """ffprobe JSON for a local untrusted file: no network/protocol access, CPU-capped, time-boxed, and read with
+    `demuxer` (from sniff via FAMILY_DEMUXERS) instead of letting ffprobe probe for one."""
     exe = shutil.which("ffprobe")
     if not exe:
         raise RuntimeError("ffprobe is not installed")
@@ -104,6 +107,7 @@ def ffprobe(path: Path, timeout: int = PROBE_TIMEOUT_S) -> dict:
         "json",
         "-show_format",
         "-show_streams",
+        *(["-f", demuxer] if demuxer else []),
         str(path),
     ]
     try:
@@ -202,7 +206,7 @@ def finalize(part: Path, dest: Path, max_duration_s: int) -> tuple[MediaInfo, st
 
     try:
         family = sniff(part)
-        media = validate_probe(ffprobe(part), max_duration_s, family)
+        media = validate_probe(ffprobe(part, demuxer=FAMILY_DEMUXERS[family]), max_duration_s, family)
     except UploadRejected:
         part.unlink(missing_ok=True)
         raise
