@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copy the FilmFusion effects pack (built by scripts/effects_pack.py) to the production server.
-# Usage: scripts/sync_effects.sh [--dry-run] [PACK_DIR]
+# Usage: scripts/sync_effects.sh [--dry-run] [PACK_DIR]   (--dry-run only prints the commands)
 #   PACK_DIR defaults to /Volumes/ToshibaODEA/agent-runs/legacy-effects/pack (or $VS_EFFECTS_PACK).
 #   Target: $VS_SYNC_HOST (default HetznerVS):/opt/video-studio/effects, mounted read-only into the worker as
 #   /effects (deploy/server/compose.prod.yaml).
@@ -8,8 +8,8 @@
 # that are not there yet. Nothing on the server is deleted: ids are stable and the manifest decides what is used.
 # After the first sync, restart the worker so it sees the mount: vs-deploy.sh <current tag>.
 set -euo pipefail
-dry=()
-if [[ "${1:-}" == "--dry-run" ]]; then dry=(--dry-run); shift; fi
+dry=0
+if [[ "${1:-}" == "--dry-run" ]]; then dry=1; shift; fi
 pack="${1:-${VS_EFFECTS_PACK:-/Volumes/ToshibaODEA/agent-runs/legacy-effects/pack}}"
 host="${VS_SYNC_HOST:-HetznerVS}"
 dest=/opt/video-studio/effects
@@ -27,16 +27,22 @@ if missing:
 print(f"pack ok: {len(m['assets'])} assets, {m['total_bytes'] / 1e6:.0f} MB")
 PY
 
+# --dry-run prints the commands and touches nothing on the server (not even ssh or rsync --dry-run).
+run() {
+  if ((dry)); then printf '%q ' "$@"; echo; else "$@"; fi
+}
 # shellcheck disable=SC2054  # the comma belongs to rsync's --chmod value
-opts=(-a --human-readable --stats --chmod=D755,F644 ${dry[@]+"${dry[@]}"})
+opts=(-a --human-readable --stats --chmod=D755,F644)
 # shellcheck disable=SC2029  # $dest is meant to expand locally
-ssh "$host" "mkdir -p $dest"
-rsync "${opts[@]}" --exclude effects-manifest.json --exclude .build-cache.json --exclude '*.tmp' "$pack/" "$host:$dest/"
-rsync "${opts[@]}" "$manifest" "$host:$dest/effects-manifest.json"
-if [[ -z ${dry[*]+x} || ${#dry[@]} -eq 0 ]]; then
-  local_sha=$(shasum -a 256 "$manifest" | cut -d' ' -f1)
-  # shellcheck disable=SC2029
-  remote_sha=$(ssh "$host" "sha256sum $dest/effects-manifest.json" | cut -d' ' -f1)
-  [[ "$local_sha" == "$remote_sha" ]] || { echo "manifest checksum mismatch after sync" >&2; exit 1; }
-  echo "synced to $host:$dest (manifest sha256 $local_sha)"
+run ssh "$host" "mkdir -p $dest"
+run rsync "${opts[@]}" --exclude effects-manifest.json --exclude .build-cache.json --exclude '*.tmp' "$pack/" "$host:$dest/"
+run rsync "${opts[@]}" "$manifest" "$host:$dest/effects-manifest.json"
+if ((dry)); then
+  echo "dry run: nothing was copied"
+  exit 0
 fi
+local_sha=$(shasum -a 256 "$manifest" | cut -d' ' -f1)
+# shellcheck disable=SC2029
+remote_sha=$(ssh "$host" "sha256sum $dest/effects-manifest.json" | cut -d' ' -f1)
+[[ "$local_sha" == "$remote_sha" ]] || { echo "manifest checksum mismatch after sync" >&2; exit 1; }
+echo "synced to $host:$dest (manifest sha256 $local_sha)"
