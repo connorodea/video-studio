@@ -636,7 +636,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default="videos")
     p.add_argument("--open", action="store_true", help="Open the MP4 when done (macOS)")
     p.add_argument("--idempotency-key")
-    p.add_argument("--template", default="bold", help="bold | minimal | karaoke | calm | auto (= `recommend` pick)")
+    p.add_argument(
+        "--template",
+        default="bold",
+        help="bold | minimal | karaoke | calm | vintage-film | vhs | cinematic | auto (= `recommend` pick)",
+    )
     p.set_defaults(func=_make)
 
     p = sub.add_parser("caption", help="Caption your own talking-head video: cuts pauses, zooms, animated captions")
