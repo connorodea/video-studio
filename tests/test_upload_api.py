@@ -268,3 +268,25 @@ def test_unused_ready_uploads_expire_after_the_ttl(client, make_tenant, data_dir
     assert status == {old: "deleted", fresh: "ready", busy: "ready"}
     assert not (data_dir / "tenants" / tenant_id / "uploads" / str(old)).exists()
     assert (data_dir / "tenants" / tenant_id / "uploads" / str(fresh) / "source").exists()
+
+
+def test_worker_sweep_expires_abandoned_uploads_of_every_tenant(client, make_tenant, data_dir, monkeypatch):
+    """No new create is needed: the worker's periodic pass sweeps all tenants."""
+    from datetime import timedelta
+
+    from video_studio import worker
+    from video_studio.db import Upload, session_scope, utcnow
+
+    monkeypatch.setattr(worker, "enqueue", lambda job_id: None)
+    ids = []
+    for name in ("sweep-a", "sweep-b"):
+        tenant_id, h = make_tenant(name)
+        up = client.post("/v1/uploads", json={"filename": "x.mp4", "size_bytes": 10}, headers=h).json()
+        client.patch(f"/v1/uploads/{up['id']}", content=b"abc", headers={**h, "Upload-Offset": "0"})
+        with session_scope() as db:
+            db.get(Upload, uuid.UUID(up["id"])).created_at = utcnow() - timedelta(days=2)
+        ids.append((tenant_id, up["id"], h))
+    worker.periodic_pass()
+    for tenant_id, upload_id, h in ids:
+        assert client.get(f"/v1/uploads/{upload_id}", headers=h).json()["status"] == "deleted"
+        assert not (data_dir / "tenants" / tenant_id / "uploads" / upload_id).exists()
