@@ -273,8 +273,9 @@ def _upload_job(db: Session, tenant_id: uuid.UUID, body: JobCreate, idempotency_
 
     from video_studio.db import Upload, UploadStatus
 
+    # Locked so the expiry sweep cannot delete it between this check and the job's commit.
     upload = db.execute(
-        select(Upload).where(Upload.id == body.source_upload_id, Upload.tenant_id == tenant_id)
+        select(Upload).where(Upload.id == body.source_upload_id, Upload.tenant_id == tenant_id).with_for_update()
     ).scalar_one_or_none()
     if upload is None:
         db.rollback()
@@ -339,6 +340,7 @@ def account(tenant_id: TenantId, db: DbSession) -> dict:
             "max_video_seconds": plan.max_video_seconds,
             "max_upload_bytes": plan.max_upload_bytes,
             "max_upload_seconds": plan.max_upload_seconds,
+            "max_upload_storage_bytes": plan.max_upload_storage_bytes,
         },
         "usage": {
             "period_start": usage.period_start.isoformat(),

@@ -25,9 +25,21 @@ def utc(*args: int) -> datetime:
 
 def test_plans_catalog():
     assert PLANS == {
-        "free": Plan("free", 300, 1, 60, max_upload_bytes=250 * MB, max_upload_seconds=120),
-        "pro": Plan("pro", 6000, 3, 180, max_upload_bytes=1024 * MB, max_upload_seconds=300),
-        "business": Plan("business", 60000, 10, 600, max_upload_bytes=3072 * MB, max_upload_seconds=1800),
+        "free": Plan(
+            "free", 300, 1, 60, max_upload_bytes=250 * MB, max_upload_seconds=120, max_upload_storage_bytes=1024 * MB
+        ),
+        "pro": Plan(
+            "pro", 6000, 3, 180, max_upload_bytes=1024 * MB, max_upload_seconds=300, max_upload_storage_bytes=10240 * MB
+        ),
+        "business": Plan(
+            "business",
+            60000,
+            10,
+            600,
+            max_upload_bytes=3072 * MB,
+            max_upload_seconds=1800,
+            max_upload_storage_bytes=30720 * MB,
+        ),
     }
 
 
@@ -248,3 +260,14 @@ def test_bulk_rejection_caps_queue_depth_and_projected_spend():
     assert "queued jobs" in bulk_rejection(business, busy, 2)
     spent = Usage(period_start=date(2026, 10, 1), render_seconds_used=59_950)
     assert "monthly render quota" in bulk_rejection(business, spent, 1)
+
+
+def test_upload_storage_cap_counts_files_already_held():
+    from video_studio.quotas import MB, check_upload_storage
+
+    free = PLANS["free"]
+    assert free.max_upload_storage_bytes >= free.max_upload_bytes
+    assert PLANS["pro"].max_upload_storage_bytes > free.max_upload_storage_bytes
+    assert check_upload_storage(free, 0, 100 * MB).allowed
+    full = check_upload_storage(free, free.max_upload_storage_bytes - 10 * MB, 100 * MB)
+    assert not full.allowed and "MB" in full.reason and "delete" in full.reason

@@ -10,7 +10,7 @@ Then POST /v1/jobs {"source_upload_id": id} makes a captioning job.
 """
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
@@ -29,6 +29,7 @@ from video_studio.ingest import (
     check_extension,
     clean_filename,
     delete_upload_files,
+    expire_uploads,
     finalize,
     part_path,
     source_path,
@@ -36,8 +37,9 @@ from video_studio.ingest import (
 from video_studio.observability import audit
 
 router = APIRouter()
+# Statuses whose files count toward the plan's upload storage cap.
+HOLDING = (UploadStatus.PENDING, UploadStatus.READY)
 MAX_PENDING = 5  # unfinished uploads per tenant; each one may hold disk until finished or deleted
-PENDING_TTL = timedelta(hours=24)
 
 
 class UploadCreate(BaseModel):
@@ -98,25 +100,10 @@ def _owned(db: Session, tenant_id: uuid.UUID, upload_id: uuid.UUID, lock: bool =
     return upload
 
 
-def _expire_stale(db: Session, tenant_id: uuid.UUID) -> None:
-    """Abandoned unfinished uploads older than a day are deleted, so they cannot hold disk or the pending cap."""
-    s = get_settings()
-    stale = db.execute(
-        select(Upload).where(
-            Upload.tenant_id == tenant_id,
-            Upload.status == UploadStatus.PENDING,
-            Upload.created_at < utcnow() - PENDING_TTL,
-        )
-    ).scalars()
-    for upload in stale:
-        delete_upload_files(s, tenant_id, upload.id)
-        upload.status, upload.deleted_at, upload.error = UploadStatus.DELETED, utcnow(), "expired before completion"
-
-
 @router.post("/v1/uploads", status_code=status.HTTP_201_CREATED, response_model=UploadOut)
 def create_upload(body: UploadCreate, tenant_id: TenantId, db: DbSession) -> UploadOut:
     """Start an upload. The size is checked against the plan before a single byte is accepted."""
-    from video_studio.quotas import check_upload
+    from video_studio.quotas import check_upload, check_upload_storage
 
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
     plan = _plan(db, tenant.id)
@@ -127,7 +114,12 @@ def create_upload(body: UploadCreate, tenant_id: TenantId, db: DbSession) -> Upl
     decision = check_upload(plan, body.size_bytes)
     if not decision.allowed:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, decision.reason)
-    _expire_stale(db, tenant_id)
+    expire_uploads(db, get_settings(), tenant_id)
+    held = db.execute(
+        select(func.count(), func.coalesce(func.sum(Upload.size_bytes), 0)).where(
+            Upload.tenant_id == tenant_id, Upload.status.in_(HOLDING)
+        )
+    ).one()
     pending = db.scalar(
         select(func.count())
         .select_from(Upload)
@@ -138,6 +130,10 @@ def create_upload(body: UploadCreate, tenant_id: TenantId, db: DbSession) -> Upl
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS, f"{MAX_PENDING} uploads are already in progress; finish or delete one"
         )
+    storage = check_upload_storage(plan, int(held[1]), body.size_bytes)
+    if not storage.allowed:
+        db.commit()
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, storage.reason)
     upload = Upload(
         tenant_id=tenant_id,
         filename=clean_filename(body.filename),

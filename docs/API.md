@@ -211,7 +211,7 @@ bars). Usage is derived from the jobs table, the same source admission control u
 Parameters: `Authorization` header.
 
 Responses: `200` — `{"tenant_id", "name", "plan", "limits": {"monthly_render_seconds", "max_concurrent_jobs",
-"max_video_seconds", "max_upload_bytes", "max_upload_seconds"}, "usage": {"period_start", "period_end", "render_seconds_used", "jobs_running"}}`
+"max_video_seconds", "max_upload_bytes", "max_upload_seconds", "max_upload_storage_bytes"}, "usage": {"period_start", "period_end", "render_seconds_used", "jobs_running"}}`
 (dates are ISO `YYYY-MM-DD`; `period_end` is the first day of the next period).
 
 ```bash
@@ -251,9 +251,11 @@ Returns `201` with an `UploadOut`: `id`, `filename`, `content_type`, `size_bytes
 `height`, `created_at`, `completed_at`, `chunk_size` (send chunks of at most this many bytes; 4 MiB),
 `max_bytes` and `max_duration_s` (this plan's caps).
 
-Errors: `413` — larger than the plan's file cap (free 250 MB, pro 1 GB, business 3 GB); `415` — not a video file
-extension; `429` — five uploads already in progress (unfinished uploads older than 24 h are deleted
-automatically). Upload chunks draw from their own rate-limit bucket, so a large file does not use up the write
+Errors: `413` — larger than the plan's file cap (free 250 MB, pro 1 GB, business 3 GB), or the tenant's
+unfinished and ready uploads together would exceed the plan's upload storage (free 1 GB, pro 10 GB,
+business 30 GB; the reason says how much is used); `415` — not a video file extension; `429` — five uploads
+already in progress. Uploads expire automatically: unfinished ones 24 h after creation, ready ones 7 days after
+their check unless a queued or running job uses them (status becomes `deleted`, `error` says why). Upload chunks draw from their own rate-limit bucket, so a large file does not use up the write
 budget.
 
 ```bash

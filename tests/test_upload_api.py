@@ -209,3 +209,62 @@ def test_job_fails_cleanly_when_the_source_file_is_gone(client, make_tenant, mon
     assert execute(uuid.UUID(job["id"]), get_settings(), None, final_attempt=True).value == "failed"
     after = client.get(f"/v1/jobs/{job['id']}", headers=h).json()
     assert "missing" in after["error"]
+
+
+def _held_upload(tenant_id: str, size: int, status="ready", age=None):
+    """An upload row already holding `size` bytes (as if uploaded and checked) and its files on disk."""
+    from datetime import timedelta
+
+    from video_studio.config import get_settings
+    from video_studio.db import Upload, UploadStatus, session_scope, utcnow
+    from video_studio.ingest import source_path
+
+    with session_scope() as db:
+        up = Upload(tenant_id=uuid.UUID(tenant_id), filename="held.mp4", size_bytes=size, received_bytes=size)
+        up.status = UploadStatus(status)
+        if status == "ready":
+            up.completed_at, up.container, up.sha256, up.duration_ms = (
+                utcnow() - (age or timedelta(0)),
+                "mov",
+                "a" * 64,
+                4000,
+            )
+        db.add(up)
+        db.flush()
+        upload_id = up.id
+    path = source_path(get_settings().data_dir, uuid.UUID(tenant_id), upload_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x")
+    return upload_id
+
+
+def test_ready_uploads_count_toward_the_plan_storage_cap(client, make_tenant):
+    from video_studio.quotas import MB, PLANS
+
+    tenant_id, h = make_tenant("storage", plan="free")
+    cap = PLANS["free"].max_upload_storage_bytes
+    _held_upload(tenant_id, cap - 150 * MB)
+    ok = client.post("/v1/uploads", json={"filename": "a.mp4", "size_bytes": 100 * MB}, headers=h)
+    assert ok.status_code == 201, ok.text
+    full = client.post("/v1/uploads", json={"filename": "b.mp4", "size_bytes": 100 * MB}, headers=h)
+    assert full.status_code == 413 and "storage" in full.json()["detail"] and "delete" in full.json()["detail"]
+
+
+def test_unused_ready_uploads_expire_after_the_ttl(client, make_tenant, data_dir, monkeypatch):
+    from video_studio.config import get_settings
+    from video_studio.db import Job, session_scope
+    from video_studio.ingest import expire_uploads
+    from video_studio.quotas import READY_UPLOAD_TTL
+
+    tenant_id, h = make_tenant("ttl")
+    old = _held_upload(tenant_id, 10, age=READY_UPLOAD_TTL * 2)
+    fresh = _held_upload(tenant_id, 10)
+    busy = _held_upload(tenant_id, 10, age=READY_UPLOAD_TTL * 2)
+    with session_scope() as db:
+        db.add(Job(tenant_id=uuid.UUID(tenant_id), topic="busy job", template="pop", source_upload_id=busy))
+    with session_scope() as db:
+        assert expire_uploads(db, get_settings()) >= 1
+    status = {u: client.get(f"/v1/uploads/{u}", headers=h).json()["status"] for u in (old, fresh, busy)}
+    assert status == {old: "deleted", fresh: "ready", busy: "ready"}
+    assert not (data_dir / "tenants" / tenant_id / "uploads" / str(old)).exists()
+    assert (data_dir / "tenants" / tenant_id / "uploads" / str(fresh) / "source").exists()

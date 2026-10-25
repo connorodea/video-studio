@@ -213,6 +213,33 @@ def finalize(part: Path, dest: Path, max_duration_s: int) -> tuple[MediaInfo, st
     return media, h.hexdigest()
 
 
+def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
+    """Delete abandoned uploads (all tenants, or one): unfinished past PENDING_UPLOAD_TTL, or ready past
+    READY_UPLOAD_TTL with no queued or running job. Locked rows are skipped (a request is using them; the next
+    sweep retries). Returns how many were deleted; the caller commits."""
+    from sqlalchemy import and_, exists, or_, select
+
+    from video_studio.db import Job, JobStatus, Upload, UploadStatus, utcnow
+    from video_studio.quotas import PENDING_UPLOAD_TTL, READY_UPLOAD_TTL
+
+    now = utcnow()
+    in_use = exists().where(Job.source_upload_id == Upload.id, Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING]))
+    q = select(Upload).where(
+        or_(
+            and_(Upload.status == UploadStatus.PENDING, Upload.created_at < now - PENDING_UPLOAD_TTL),
+            and_(Upload.status == UploadStatus.READY, Upload.completed_at < now - READY_UPLOAD_TTL, ~in_use),
+        )
+    )
+    if tenant_id is not None:
+        q = q.where(Upload.tenant_id == tenant_id)
+    expired = db.execute(q.with_for_update(skip_locked=True, of=Upload)).scalars().all()
+    for upload in expired:
+        delete_upload_files(settings, upload.tenant_id, upload.id)
+        reason = "expired before completion" if upload.status == UploadStatus.PENDING else "expired unused"
+        upload.status, upload.deleted_at, upload.error = UploadStatus.DELETED, now, reason
+    return len(expired)
+
+
 def delete_upload_files(settings, tenant_id: uuid.UUID, upload_id: uuid.UUID) -> None:
     """Delete an upload's local directory and, with the S3 backend, its stored object."""
     shutil.rmtree(upload_dir(settings.data_dir, tenant_id, upload_id), ignore_errors=True)
