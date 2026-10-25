@@ -32,13 +32,14 @@ from video_studio.ingest import (
     expire_uploads,
     finalize,
     part_path,
+    restore_part,
     source_path,
 )
 from video_studio.observability import audit
 
 router = APIRouter()
 # Statuses whose files count toward the plan's upload storage cap.
-HOLDING = (UploadStatus.PENDING, UploadStatus.READY)
+HOLDING = (UploadStatus.PENDING, UploadStatus.COMPLETING, UploadStatus.READY)
 MAX_PENDING = 5  # unfinished uploads per tenant; each one may hold disk until finished or deleted
 
 
@@ -191,31 +192,51 @@ async def upload_chunk(
 
 @router.post("/v1/uploads/{upload_id}/complete", response_model=UploadOut)
 def complete_upload(upload_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> UploadOut:
-    """Check the received file (magic bytes, sandboxed ffprobe, codecs, audio track, plan length cap)."""
+    """Check the received file (magic bytes, sandboxed ffprobe, codecs, audio track, plan length cap).
+
+    Three steps so no row lock or transaction is held while ffprobe, hashing (up to 3 GB) and the S3 copy run:
+    claim (pending -> completing, committed), check, then finalize under a fresh lock. A second complete while
+    the first is checking answers 409; one after it finished returns the ready upload."""
     s = get_settings()
     upload = _owned(db, tenant_id, upload_id, lock=True)
     plan = _plan(db, tenant_id)
     if upload.status == UploadStatus.READY:
         return _out(upload, plan)
+    if upload.status == UploadStatus.COMPLETING:
+        raise HTTPException(status.HTTP_409_CONFLICT, "the upload is being checked; fetch it again in a few seconds")
     if upload.status != UploadStatus.PENDING:
         raise HTTPException(status.HTTP_409_CONFLICT, f"upload is {upload.status.value}")
     if upload.received_bytes != upload.size_bytes:
         raise HTTPException(status.HTTP_409_CONFLICT, f"received {upload.received_bytes} of {upload.size_bytes} bytes")
+    upload.status, upload.check_started_at = UploadStatus.COMPLETING, utcnow()
+    db.commit()
+
     dest = source_path(s.data_dir, tenant_id, upload_id)
     try:
         media, sha = finalize(part_path(s.data_dir, tenant_id, upload_id), dest, plan.max_upload_seconds)
+        if s.storage_backend == "s3":
+            from video_studio.objectstore import from_settings, upload_key
+
+            from_settings(s).put_file(upload_key(tenant_id, upload_id), dest, "application/octet-stream")
     except UploadRejected as exc:
-        upload.status, upload.error = UploadStatus.REJECTED, str(exc)
+        upload = _owned(db, tenant_id, upload_id, lock=True)
+        upload.status, upload.error, upload.check_started_at = UploadStatus.REJECTED, str(exc), None
         db.commit()
         audit("upload.rejected", upload_id=str(upload.id), reason=str(exc))
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-    if s.storage_backend == "s3":
-        from video_studio.objectstore import from_settings, upload_key
+    except BaseException:
+        # Not the file's fault (ffprobe missing, object store down): put it back so the client can retry.
+        db.rollback()
+        restore_part(s.data_dir, tenant_id, upload_id)
+        upload = _owned(db, tenant_id, upload_id, lock=True)
+        upload.status, upload.check_started_at = UploadStatus.PENDING, None
+        db.commit()
+        raise
 
-        from_settings(s).put_file(upload_key(tenant_id, upload_id), dest, "application/octet-stream")
+    upload = _owned(db, tenant_id, upload_id, lock=True)
     upload.status, upload.completed_at, upload.sha256 = UploadStatus.READY, utcnow(), sha
     upload.container, upload.duration_ms, upload.has_audio = media.container, media.duration_ms, True
-    upload.width, upload.height = media.width, media.height
+    upload.width, upload.height, upload.check_started_at = media.width, media.height, None
     db.commit()
     audit("upload.ready", upload_id=str(upload.id), duration_ms=media.duration_ms)
     return _out(upload, plan)
@@ -232,6 +253,8 @@ def delete_upload(upload_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> U
     )
     if busy:
         raise HTTPException(status.HTTP_409_CONFLICT, "a job is still using this upload; cancel it first")
+    if upload.status == UploadStatus.COMPLETING:
+        raise HTTPException(status.HTTP_409_CONFLICT, "the upload is being checked; delete it when the check ends")
     if upload.status != UploadStatus.DELETED:
         delete_upload_files(get_settings(), tenant_id, upload.id)
         upload.status, upload.deleted_at = UploadStatus.DELETED, utcnow()

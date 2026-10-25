@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import uuid
 from dataclasses import asdict, dataclass
+from datetime import timedelta
 from pathlib import Path
 
 # Demuxers we accept, as ffprobe names them, mapped to the format forced when ffmpeg reads the file later.
@@ -213,10 +214,22 @@ def finalize(part: Path, dest: Path, max_duration_s: int) -> tuple[MediaInfo, st
     return media, h.hexdigest()
 
 
+# A completion check (probe <= 30 s, hashing and an S3 copy of at most a few GB) never takes this long.
+STALE_CHECK = timedelta(hours=1)
+
+
+def restore_part(data_dir: Path, tenant_id: uuid.UUID, upload_id: uuid.UUID) -> None:
+    """Undo finalize's rename after an interrupted check, so the upload can be completed again."""
+    part, source = part_path(data_dir, tenant_id, upload_id), source_path(data_dir, tenant_id, upload_id)
+    if source.exists() and not part.exists():
+        source.replace(part)
+
+
 def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
     """Delete abandoned uploads (all tenants, or one): unfinished past PENDING_UPLOAD_TTL, or ready past
-    READY_UPLOAD_TTL with no queued or running job. Locked rows are skipped (a request is using them; the next
-    sweep retries). Returns how many were deleted; the caller commits."""
+    READY_UPLOAD_TTL with no queued or running job. A completion check that died (process killed) is returned to
+    pending after STALE_CHECK so the client can complete again. Locked rows are skipped (a request is using them;
+    the next sweep retries). Returns how many uploads were deleted; the caller commits."""
     from sqlalchemy import and_, exists, or_, select
 
     from video_studio.db import Job, JobStatus, Upload, UploadStatus, utcnow
@@ -230,8 +243,12 @@ def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
             and_(Upload.status == UploadStatus.READY, Upload.completed_at < now - READY_UPLOAD_TTL, ~in_use),
         )
     )
+    stuck = select(Upload).where(Upload.status == UploadStatus.COMPLETING, Upload.check_started_at < now - STALE_CHECK)
     if tenant_id is not None:
-        q = q.where(Upload.tenant_id == tenant_id)
+        q, stuck = q.where(Upload.tenant_id == tenant_id), stuck.where(Upload.tenant_id == tenant_id)
+    for upload in db.execute(stuck.with_for_update(skip_locked=True)).scalars():
+        restore_part(settings.data_dir, upload.tenant_id, upload.id)
+        upload.status, upload.check_started_at = UploadStatus.PENDING, None
     expired = db.execute(q.with_for_update(skip_locked=True, of=Upload)).scalars().all()
     for upload in expired:
         delete_upload_files(settings, upload.tenant_id, upload.id)

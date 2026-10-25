@@ -247,7 +247,8 @@ Start a resumable upload of a source video (MP4, MOV, M4V, WebM or MKV, with an 
 Body: `{"filename": str (display only; never used as a path), "size_bytes": int > 0, "content_type": str?}`.
 
 Returns `201` with an `UploadOut`: `id`, `filename`, `content_type`, `size_bytes`, `received_bytes`, `status`
-(`pending` → `ready` | `rejected`; `deleted` after `DELETE` or a job purge), `error`, `duration_ms`, `width`,
+(`pending` → `completing` while the content check runs → `ready` | `rejected`; `deleted` after `DELETE`, a job
+purge or expiry), `error`, `duration_ms`, `width`,
 `height`, `created_at`, `completed_at`, `chunk_size` (send chunks of at most this many bytes; 4 MiB),
 `max_bytes` and `max_duration_s` (this plan's caps).
 
@@ -291,11 +292,16 @@ must be MP4/MOV or Matroska/WebM; `ffprobe` then reads only the local file (prot
 limit and a 30 s timeout; the result must have an H.264/HEVC/VP8/VP9/AV1/MPEG-4/ProRes video track, an audio
 track, a size within 16–4096 px and a length between 1 s and the plan's cap (free 120 s, pro 300 s,
 business 1800 s). `200` — `status: "ready"` with `duration_ms`, `width`, `height`. `422` — rejected (the reason is
-in `detail` and in the upload's `error`; the file is deleted). `409` — not all bytes received yet.
+in `detail` and in the upload's `error`; the file is deleted). `409` — not all bytes received yet, or another
+`complete` call is still checking the file (status `completing`; poll `GET` until it is `ready` or `rejected`).
+If the check fails for a reason that is not the file's (for example the object store is down) the upload goes
+back to `pending` and `complete` can be called again; a check interrupted by a crash is returned to `pending`
+by the worker's sweep after an hour.
 
 ### `DELETE /v1/uploads/{upload_id}`
 
-Delete the uploaded file (status becomes `deleted`). `409` while a queued or running job uses it.
+Delete the uploaded file (status becomes `deleted`). `409` while a queued or running job uses it, or while its
+content check is running.
 
 ### `GET /v1/jobs/{job_id}`
 

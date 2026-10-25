@@ -290,3 +290,108 @@ def test_worker_sweep_expires_abandoned_uploads_of_every_tenant(client, make_ten
     for tenant_id, upload_id, h in ids:
         assert client.get(f"/v1/uploads/{upload_id}", headers=h).json()["status"] == "deleted"
         assert not (data_dir / "tenants" / tenant_id / "uploads" / upload_id).exists()
+
+
+def _fake_finalize(calls: list, during=lambda upload_id: None, delay: float = 0.0):
+    """Stand-in for ingest.finalize: records the call, runs `during` while 'checking', then moves the file."""
+    import time
+
+    from video_studio.ingest import MediaInfo
+
+    def finalize(part, dest, _max_s):
+        calls.append(part)
+        during(part.parent.name)
+        time.sleep(delay)
+        part.replace(dest)
+        return MediaInfo("mov", 4000, 640, 360, 30.0, "h264", "aac"), "c" * 64
+
+    return finalize
+
+
+def _received(client, h, size=10) -> str:
+    up = client.post("/v1/uploads", json={"filename": "x.mp4", "size_bytes": size}, headers=h).json()
+    client.patch(f"/v1/uploads/{up['id']}", content=b"x" * size, headers={**h, "Upload-Offset": "0"})
+    return up["id"]
+
+
+def test_complete_does_not_hold_the_row_lock_during_the_check(client, make_tenant, monkeypatch):
+    """ffprobe, hashing and the S3 copy run outside the transaction; the row is marked completing meanwhile."""
+    from sqlalchemy import select
+    from sqlalchemy.exc import OperationalError
+
+    from video_studio.db import Upload, session_scope
+
+    seen: dict = {}
+
+    def during(upload_id):
+        with session_scope() as db:
+            try:
+                row = db.execute(
+                    select(Upload).where(Upload.id == uuid.UUID(upload_id)).with_for_update(nowait=True)
+                ).scalar_one()
+                seen["status"] = row.status.value
+            except OperationalError:
+                seen["status"] = "locked"
+
+    calls: list = []
+    monkeypatch.setattr("video_studio.upload_api.finalize", _fake_finalize(calls, during))
+    _, h = make_tenant("nolock")
+    upload_id = _received(client, h)
+    done = client.post(f"/v1/uploads/{upload_id}/complete", headers=h)
+    assert done.status_code == 200 and done.json()["status"] == "ready", done.text
+    assert seen == {"status": "completing"}
+
+
+def test_concurrent_completes_run_the_check_once(client, make_tenant, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    calls: list = []
+    monkeypatch.setattr("video_studio.upload_api.finalize", _fake_finalize(calls, delay=0.5))
+    _, h = make_tenant("twice")
+    upload_id = _received(client, h)
+    with ThreadPoolExecutor(2) as pool:
+        answers = list(pool.map(lambda _: client.post(f"/v1/uploads/{upload_id}/complete", headers=h), range(2)))
+    codes = sorted(r.status_code for r in answers)
+    assert codes == [200, 409], [r.text for r in answers]
+    assert "being checked" in next(r.json()["detail"] for r in answers if r.status_code == 409)
+    assert len(calls) == 1
+    assert client.get(f"/v1/uploads/{upload_id}", headers=h).json()["status"] == "ready"
+    assert client.post(f"/v1/uploads/{upload_id}/complete", headers=h).json()["status"] == "ready"
+
+
+def test_failed_check_returns_the_upload_to_pending(client, make_tenant, monkeypatch, data_dir):
+    """An unexpected error (ffprobe missing, S3 down) does not strand the upload in completing."""
+    from video_studio.ingest import part_path
+
+    def broken(part, dest, _max_s):
+        part.replace(dest)
+        raise RuntimeError("object store unavailable")
+
+    monkeypatch.setattr("video_studio.upload_api.finalize", broken)
+    tenant_id, h = make_tenant("retry")
+    upload_id = _received(client, h)
+    with pytest.raises(RuntimeError):
+        client.post(f"/v1/uploads/{upload_id}/complete", headers=h)
+    assert client.get(f"/v1/uploads/{upload_id}", headers=h).json()["status"] == "pending"
+    assert part_path(data_dir, uuid.UUID(tenant_id), uuid.UUID(upload_id)).exists()
+
+
+def test_completing_upload_cannot_be_deleted_and_stale_ones_recover(client, make_tenant, data_dir):
+    from datetime import timedelta
+
+    from video_studio.config import get_settings
+    from video_studio.db import Upload, UploadStatus, session_scope, utcnow
+    from video_studio.ingest import expire_uploads
+
+    _, h = make_tenant("stuck")
+    upload_id = _received(client, h)
+    with session_scope() as db:
+        row = db.get(Upload, uuid.UUID(upload_id))
+        row.status, row.check_started_at = UploadStatus.COMPLETING, utcnow()
+    assert client.delete(f"/v1/uploads/{upload_id}", headers=h).status_code == 409
+    assert client.post(f"/v1/uploads/{upload_id}/complete", headers=h).status_code == 409
+    with session_scope() as db:
+        db.get(Upload, uuid.UUID(upload_id)).check_started_at = utcnow() - timedelta(hours=2)
+    with session_scope() as db:
+        expire_uploads(db, get_settings())
+    assert client.get(f"/v1/uploads/{upload_id}", headers=h).json()["status"] == "pending"

@@ -2,7 +2,7 @@
 
 export interface UploadInfo {
   id: string;
-  status: "pending" | "ready" | "rejected" | "deleted";
+  status: "pending" | "completing" | "ready" | "rejected" | "deleted";
   received_bytes: number;
   size_bytes: number;
   chunk_size: number;

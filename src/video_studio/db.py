@@ -115,6 +115,7 @@ class ExperimentObservation(Base):
 
 class UploadStatus(enum.StrEnum):
     PENDING = "pending"  # receiving chunks
+    COMPLETING = "completing"  # all bytes received; the content check is running (no row lock held)
     READY = "ready"  # checked and usable as a job source
     REJECTED = "rejected"  # failed the content check; file deleted
     DELETED = "deleted"  # removed by the user or by a job purge
@@ -145,6 +146,7 @@ class Upload(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    check_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Job(Base):
