@@ -205,6 +205,15 @@ _OUTCOME = re.compile(
 )
 
 
+# "X is not banned / no longer prohibited / legal to use" from one paper is unverifiable here and reads as
+# permission, so such claims are dropped. Prohibitions themselves are kept.
+_PERMISSIVE = re.compile(
+    r"\b(not (?:currently |presently )?(?:listed |classified )?(?:as )?(?:banned|prohibited)|"
+    r"no longer (?:listed|banned|prohibited)|(?:legal|allowed|permitted) (?:to use|to buy|in sports?|for athletes))\b",
+    re.I,
+)
+
+
 def is_context(text: str) -> bool:
     """A legal/regulatory/market statement with no biological outcome in it."""
     return bool(_CONTEXT.search(text)) and not _OUTCOME.search(text)
@@ -245,6 +254,11 @@ def synthesize(
         cited = [s for s in dict.fromkeys(item.sources) if s in evidence]
         if not cited:
             dropped.append({"text": item.text, "reason": f"cites no fetched source ({item.sources})"})
+            continue
+        if _PERMISSIVE.search(item.text):
+            dropped.append(
+                {"text": item.text, "reason": "permissive regulatory claim (not banned/legal) is unverified"}
+            )
             continue
         problems = sentence_violations(item.text)
         if problems:
