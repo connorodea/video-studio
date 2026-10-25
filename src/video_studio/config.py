@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     kokoro_voice: str = "af_heart"
     caption_timing: Literal["estimate", "whisper"] = "estimate"
     whisper_model: str = "base.en"
+    # Uploaded videos can be in any language, so their transcription uses a multilingual model by default.
+    upload_whisper_model: str = "base"
 
     openrouter_api_key: str = Field(default="", repr=False)
     openrouter_model: str = "z-ai/glm-5.3"
@@ -68,10 +70,19 @@ class Settings(BaseSettings):
     rate_limit_backend: Literal["redis", "memory", "off"] = "redis"
     metrics_token: str = Field(default="", repr=False)
 
+    # FilmFusion effects pack (scripts/effects_pack.py). Empty = effects off: the offline mode and tests render
+    # plain videos, and templates' effect settings are ignored.
+    effects_dir: Path | None = None
+
     celery_eager: bool = False
     render_timeout_s: int = 900
     render_threads: int = 2
     max_retries: int = 3
+
+    @field_validator("effects_dir", mode="before")
+    @classmethod
+    def _empty_is_off(cls, v: object) -> object:
+        return None if v in ("", None) else v
 
 
 @lru_cache
