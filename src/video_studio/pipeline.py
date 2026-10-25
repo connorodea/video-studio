@@ -6,6 +6,7 @@ stages whose output already exists, so retries resume instead of starting over.
 
 import hashlib
 import json
+import logging
 import os
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -16,9 +17,11 @@ from video_studio.captions import Cue, cues_for_sentence, merge_short, to_srt
 from video_studio.config import Settings
 from video_studio.effects import load_library, plan_effects
 from video_studio.providers.base import MediaProvider, ProviderError, Script, ScriptProvider, TTSProvider
-from video_studio.render import render, verify_output
+from video_studio.render import RenderError, render, verify_output
 from video_studio.templates import DEFAULT_TEMPLATE, Template, get_template
 from video_studio.timeline import Asset, AudioClip, Caption, Effects, Timeline, VisualClip
+
+log = logging.getLogger(__name__)
 
 TAIL_MS = 600
 STAGES = ("script", "media", "narration", "timeline", "render")
@@ -318,15 +321,29 @@ def run_pipeline(
     out = job_dir / "output.mp4"
     srt = job_dir / "captions.srt"
     if not out.exists():
-        render(
-            tl,
-            job_dir,
-            job_dir / "work",
-            out,
-            timeout_s=settings.render_timeout_s,
-            progress=lambda f, d: report("render", f, d),
-            effects_root=settings.effects_dir,
-        )
+
+        def render_timeline(tl: Timeline) -> None:
+            render(
+                tl,
+                job_dir,
+                job_dir / "work",
+                out,
+                timeout_s=settings.render_timeout_s,
+                progress=lambda f, d: report("render", f, d),
+                effects_root=settings.effects_dir,
+            )
+
+        try:
+            render_timeline(tl)
+        except RenderError as exc:
+            if tl.effects is None:
+                raise
+            # A pack file that passes the size/checksum checks can still be unreadable to ffmpeg. Effects are
+            # optional, so drop them for good (a retry reads timeline.json and must not hit the same file).
+            log.warning("effects: render failed with effects (%s); re-rendering without them", str(exc)[-300:])
+            tl = Timeline.model_validate({**tl.model_dump(mode="json"), "effects": None})
+            _write_json(tl_path, tl.model_dump(mode="json"))
+            render_timeline(tl)
     srt.write_text(to_srt([Cue(c.text, c.start_ms, c.duration_ms) for c in tl.captions()]))
     summary = verify_output(out, tl)
     summary.update(

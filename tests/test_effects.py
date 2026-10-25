@@ -1,5 +1,6 @@
 """video_studio.effects: pack loading, per-job planning, missing-asset fallback and the ffmpeg graph."""
 
+import hashlib
 import json
 import logging
 import re
@@ -52,7 +53,7 @@ def _asset(aid: str, kind: str, **extra) -> dict:
         "kind": kind,
         "path": f"{sub}/{aid}.bin",
         "source": f"SRC/{aid}",
-        "sha256": "0" * 64,
+        "sha256": hashlib.sha256(b"x").hexdigest(),
         "size_bytes": 1,
         "license": "attested-by-owner-2026-10-24",
         **extra,
@@ -144,6 +145,19 @@ def test_missing_file_is_skipped_with_a_warning(tmp_path, caplog):
     assert "lut-nope is not in the pack manifest" in caplog.text
 
 
+def test_corrupt_or_truncated_file_is_skipped_with_a_warning(tmp_path, caplog):
+    root = _fake_pack(tmp_path, FAKE)
+    (root / "luts" / "lut-0.bin").write_bytes(b"y")  # same size, wrong bytes
+    (root / "overlays" / "overlay-grain.bin").write_bytes(b"")  # truncated
+    library = fx.load_library(root)
+    with caplog.at_level(logging.WARNING):
+        assert library.usable("lut-0", "lut") is None
+        assert library.usable("overlay-grain", "overlay") is None
+        assert library.usable("lut-1", "lut") is not None
+    assert "lut-0 file luts/lut-0.bin does not match the manifest checksum" in caplog.text
+    assert "overlay-grain file overlays/overlay-grain.bin is 0 bytes, manifest says 1" in caplog.text
+
+
 def test_no_spec_or_no_pack_means_no_effects(lib):
     assert fx.plan_effects(None, lib, "j", CUTS, 15000) is None
     assert fx.plan_effects(FAKE_SPEC, None, "j", CUTS, 15000) is None
@@ -162,6 +176,16 @@ def test_usable_effects_drops_missing_files(tmp_path, lib, caplog):
     for a in plan.assets:
         (lib.root / a.path).unlink(missing_ok=True)
     assert fx.usable_effects(plan, lib.root) is None
+
+
+def test_usable_effects_drops_corrupt_files(lib, caplog):
+    plan = fx.plan_effects(FAKE_SPEC, lib, "job-1", CUTS, 15000)
+    (lib.root / plan.asset(plan.lut.asset_id).path).write_bytes(b"y")
+    (lib.root / plan.asset(plan.overlays[0].asset_id).path).write_bytes(b"")
+    with caplog.at_level(logging.WARNING):
+        kept = fx.usable_effects(plan, lib.root)
+    assert kept.lut is None and kept.overlays == [] and kept.transitions == plan.transitions
+    assert "does not match the manifest checksum; rendering without it" in caplog.text
 
 
 def test_effects_reject_unknown_or_mistyped_refs():
@@ -318,6 +342,64 @@ def test_render_succeeds_when_pack_files_vanish(effects_pack, tmp_path, caplog):
     assert "missing; rendering without it" in caplog.text
     filters = (job / "work" / "filters.txt").read_text()
     assert "lut3d" not in filters and "sidechaincompress" not in filters and "blend=all_mode=screen" in filters
+    assert _frames(job / "output.mp4") == round(summary["duration_ms"] * 30 / 1000)
+
+
+def _corrupt_lut_and_truncate_overlay(pack: Path, tl: Timeline) -> tuple[Path, Path]:
+    lut = pack / tl.effects.asset(tl.effects.lut.asset_id).path
+    lut.write_text("LUT_3D_SIZE 4\n0 0 0\n")  # a real, unparseable LUT
+    overlay = pack / tl.effects.asset(next(o.asset_id for o in tl.effects.overlays if not o.still)).path
+    overlay.write_bytes(overlay.read_bytes()[:200])  # cut off mid-file
+    return lut, overlay
+
+
+@pytest.mark.render
+def test_render_skips_corrupt_pack_files(effects_pack, tmp_path, caplog):
+    from video_studio.pipeline import Providers, run_pipeline
+    from video_studio.providers.offline import DeterministicScriptProvider, EspeakTTS, ProceduralMediaProvider
+
+    pack, _ = effects_pack
+    copy = tmp_path / "pack"
+    shutil.copytree(pack, copy)
+    providers = Providers(DeterministicScriptProvider(), ProceduralMediaProvider(), EspeakTTS())
+    tpl, job, settings = _pipeline_template(SPEC), tmp_path / "job", Settings(effects_dir=copy)
+    run_pipeline("Why owls hunt", job, providers, settings, template=tpl, seed="s1")
+    tl = Timeline.model_validate_json((job / "timeline.json").read_text())
+    (job / "output.mp4").unlink()
+    _corrupt_lut_and_truncate_overlay(copy, tl)
+    with caplog.at_level(logging.WARNING):
+        summary = run_pipeline("Why owls hunt", job, providers, settings, template=tpl, seed="s1")
+    assert "does not match the manifest checksum; rendering without it" in caplog.text
+    filters = (job / "work" / "filters.txt").read_text()
+    assert "lut3d" not in filters and "blend=all_mode=screen" in filters
+    assert _frames(job / "output.mp4") == round(summary["duration_ms"] * 30 / 1000)
+
+
+@pytest.mark.render
+def test_render_falls_back_to_no_effects_when_ffmpeg_rejects_a_pack_file(effects_pack, tmp_path, caplog):
+    """A file that matches its manifest checksum but that ffmpeg cannot read (a pack built from a bad file)."""
+    from video_studio.pipeline import Providers, run_pipeline
+    from video_studio.providers.offline import DeterministicScriptProvider, EspeakTTS, ProceduralMediaProvider
+
+    pack, _ = effects_pack
+    copy = tmp_path / "pack"
+    shutil.copytree(pack, copy)
+    providers = Providers(DeterministicScriptProvider(), ProceduralMediaProvider(), EspeakTTS())
+    tpl, job, settings = _pipeline_template(SPEC), tmp_path / "job", Settings(effects_dir=copy)
+    run_pipeline("Why owls hunt", job, providers, settings, template=tpl, seed="s1")
+    tl = Timeline.model_validate_json((job / "timeline.json").read_text())
+    (job / "output.mp4").unlink()
+    corrupted = _corrupt_lut_and_truncate_overlay(copy, tl)
+    sums = {str(p.relative_to(copy)): hashlib.sha256(p.read_bytes()).hexdigest() for p in corrupted}
+    raw = json.loads((job / "timeline.json").read_text())
+    for a in raw["effects"]["assets"]:
+        a["sha256"] = sums.get(a["path"], a["sha256"])
+    (job / "timeline.json").write_text(json.dumps(raw))
+    with caplog.at_level(logging.WARNING):
+        summary = run_pipeline("Why owls hunt", job, providers, settings, template=tpl, seed="s1")
+    assert "render failed with effects" in caplog.text
+    assert Timeline.model_validate_json((job / "timeline.json").read_text()).effects is None  # retries stay plain
+    assert "lut3d" not in (job / "work" / "filters.txt").read_text()
     assert _frames(job / "output.mp4") == round(summary["duration_ms"] * 30 / 1000)
 
 

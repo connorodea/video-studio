@@ -2,7 +2,8 @@
 
 The pack (built by scripts/effects_pack.py, mounted at VS_EFFECTS_DIR) holds transitions, film/VHS overlays,
 SFX, music, LUTs and fonts with a provenance manifest. Effects are optional: with no pack configured, or with a
-file missing, the render still succeeds without that effect and a warning is logged.
+file missing or not matching its manifest size/sha256, the render still succeeds without that effect and a
+warning is logged. If ffmpeg still rejects the effects, the pipeline drops them and renders once more without.
 
 Flow: a template's `EffectsSpec` lists candidate asset ids -> `plan_effects` picks concrete assets and timings
 with an RNG seeded by the job, so a job always gets the same look but two jobs differ -> the plan is stored in
@@ -79,15 +80,45 @@ class Library:
         self.by_id = {a.id: a for a in self.manifest.assets}
 
     def usable(self, asset_id: str, kind: Kind) -> PackAsset | None:
-        """The asset if the manifest lists it with that kind and its file exists; warns otherwise."""
+        """The asset if the manifest lists it with that kind and its file is intact (size, sha256); warns otherwise."""
         asset = self.by_id.get(asset_id)
         if asset is None or asset.kind != kind:
             log.warning("effects: %s %s is not in the pack manifest; skipped", kind, asset_id)
             return None
-        if not (self.root / asset.path).is_file():
-            log.warning("effects: %s file %s is missing; skipped", asset_id, asset.path)
+        problem = file_problem(self.root / asset.path, asset.sha256, asset.size_bytes)
+        if problem:
+            log.warning("effects: %s file %s %s; skipped", asset_id, asset.path, problem)
             return None
         return asset
+
+
+_DIGESTS: dict[tuple[str, int, int], str] = {}
+
+
+def file_problem(path: Path, sha256: str, size_bytes: int | None = None) -> str | None:
+    """Why `path` is not the pack file the manifest describes, or None when it is. Checks existence, then size,
+    then the sha256; the digest is computed once per file version (path, size, mtime) per process."""
+    try:
+        st = path.stat()
+    except OSError:
+        return "is missing"
+    if not path.is_file():
+        return "is missing"
+    if size_bytes is not None and st.st_size != size_bytes:
+        return f"is {st.st_size} bytes, manifest says {size_bytes}"
+    key = (str(path), st.st_size, st.st_mtime_ns)
+    if key not in _DIGESTS:
+        digest = hashlib.sha256()
+        try:
+            with path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(chunk)
+        except OSError:
+            return "is unreadable"
+        _DIGESTS[key] = digest.hexdigest()
+    if _DIGESTS[key] != sha256:
+        return "does not match the manifest checksum"
+    return None
 
 
 _LIBRARIES: dict[tuple[str, int], Library] = {}
@@ -269,7 +300,7 @@ def plan_effects(
 
 
 def usable_effects(effects: Effects | None, root: Path | None) -> Effects | None:
-    """Drop every effect whose file is missing under `root` (warning each); None when nothing is left."""
+    """Drop every effect whose file is missing or corrupt under `root` (warning each); None when nothing is left."""
     if effects is None:
         return None
     if root is None:
@@ -277,10 +308,11 @@ def usable_effects(effects: Effects | None, root: Path | None) -> Effects | None
         return None
     present = set()
     for a in effects.assets:
-        if (root / a.path).is_file():
-            present.add(a.id)
+        problem = file_problem(root / a.path, a.sha256)
+        if problem:
+            log.warning("effects: %s file %s %s; rendering without it", a.id, a.path, problem)
         else:
-            log.warning("effects: %s file %s is missing; rendering without it", a.id, a.path)
+            present.add(a.id)
     kept = effects.model_copy(
         update={
             "assets": [a for a in effects.assets if a.id in present],
