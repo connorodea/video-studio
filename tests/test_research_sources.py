@@ -124,6 +124,14 @@ def test_matching_and_brand_names():
     assert _brand("MOUNJARO KWIKPEN") == "Mounjaro" and _brand("ZEPBOUND (AUTOINJECTOR)") == "Zepbound"
 
 
+def test_names_are_ascii_for_openfda():
+    from video_studio.research.sources import _DRUGSFDA_FIELDS, _fda_search, clean_name
+
+    assert clean_name("Thymosin β4") == "Thymosin beta4"
+    assert clean_name("α-MSH") == "alpha-MSH"
+    assert _fda_search(["Thymosin β4"], _DRUGSFDA_FIELDS).isascii()
+
+
 def test_pubmed_query_shapes():
     queries = pubmed_queries(['BPC-157"; DROP', "PL 14736"], ["tendon healing"])
     assert queries[0][0].startswith('("BPC-157 DROP" OR "PL 14736") AND ("tendon healing")')

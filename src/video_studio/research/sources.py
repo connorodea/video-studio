@@ -190,9 +190,16 @@ def pubmed_fetch(http: CachedHttp, pmids: list[str], subject: str, email: str = 
     return [by_id[f"PMID:{p}"] for p in pmids if f"PMID:{p}" in by_id]
 
 
+_GREEK = {"α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "κ": "kappa", "μ": "mu", "ω": "omega"}
+
+
 def clean_name(name: str) -> str:
-    """Strip query syntax from a model-supplied name; '/' separates words ("GIP/GLP-1")."""
-    return re.sub(r"\s+", " ", re.sub(r"[^\w .+-]", " ", name.replace('"', ""))).strip()
+    """Strip query syntax from a model-supplied name. '/' separates words ("GIP/GLP-1"); Greek letters are spelled
+    out and anything else non-ASCII dropped, because openFDA rejects non-ASCII queries ("Thymosin β4")."""
+    for letter, spelled in _GREEK.items():
+        name = name.replace(letter, f" {spelled}").replace(letter.upper(), f" {spelled}")
+    name = name.encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", " ", re.sub(r"[^\w .+-]", " ", name)).strip()
 
 
 def _quoted(names: list[str]) -> str:

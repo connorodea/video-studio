@@ -101,7 +101,8 @@ class CachedHttp:
                     self._store(path, resp.status_code, resp.text)
                     return resp.status_code, resp.text
                 if resp.status_code not in _RETRY_STATUS:
-                    raise ProviderError(f"{host} responded with HTTP {resp.status_code}", retryable=False)
+                    detail = " ".join(resp.text.split())[:200]
+                    raise ProviderError(f"{host} responded with HTTP {resp.status_code}: {detail}", retryable=False)
                 last_error = f"HTTP {resp.status_code}"
                 retry_after = resp.headers.get("Retry-After", "")
                 if retry_after.isdigit() and attempt < self._retries:
