@@ -103,6 +103,16 @@ implements it — only controls visible in this codebase), residual risk, and a 
 | Tampering | Provider returns malicious URL/content | Provenance (source, license, URL, author) recorded in timeline (P0_LICENSE_AUDIT.md) | Content not scanned before decode | SSRF allowlist (#3); AV-scan downloads |
 | Data exfil | Job topic sent to third parties | Inherent to the design (LLM + stock media) | Privacy notice needed | Tenant opt-out / self-hosted-only mode |
 
+### 10. Research guardrails (`research/`: PubMed, ClinicalTrials.gov, openFDA, OpenRouter agents)
+
+| Threat | Scenario | Existing control | Residual risk | Follow-up |
+|---|---|---|---|---|
+| Tampering / harm | A model writes a dose, protocol, injection instruction, cure claim or wrong approval status into a health video | Script may cite only fact-sheet claims; verifier agent at temperature 0; deterministic rules on the final text (doses, protocols, injection verbs, cure/guarantee, treatment advice, unsourced numbers, unlabelled animal evidence, regulatory sentence); FDA status computed from openFDA by code; failure after one rewrite fails the job | Rules are English regexes; a paraphrase they do not know and the verifier misses can ship; a source abstract that is itself wrong is repeated faithfully | Human review queue for medical videos; extend rule lists from production rejects |
+| Prompt injection | Topic text or a fetched abstract tells an agent to ignore its rules | Topic and abstracts go in user messages, never system prompts; deterministic rules run after every model step and cannot be talked out of | Injected text could still bias which claims are chosen | Strip instruction-like text from abstracts |
+| SSRF | Query text reaches the HTTP layer | Only fixed hosts (eutils.ncbi.nlm.nih.gov, clinicaltrials.gov, api.fda.gov, openrouter.ai) are requested; names are reduced to ASCII word characters before they enter a query | None known | — |
+| DoS / cost | Slow or looping model calls | Per-job caps: `VS_RESEARCH_MAX_USD_PER_JOB` (default $0.50) and `VS_RESEARCH_MAX_SECONDS` (600 s); per-host rate limits; disk cache with TTL | Cap is checked before each call, so one call can overshoot it | — |
+| Information disclosure | Cache shared between tenants | `research-cache/` holds only public API responses, keyed by a hash of the query; it is never served by the API | A tenant's topic words appear inside cached query URLs on disk | Per-tenant cache prefix if topics become sensitive |
+
 ## Top 10 prioritized follow-ups
 
 1. **Per-key rate limiting** on `/v1/*` (auth failures, job creation, batch creation) — `api.py`.
