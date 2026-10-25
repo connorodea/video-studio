@@ -97,6 +97,14 @@ def sentence_violations(text: str) -> list[tuple[str, str]]:
     return out
 
 
+_ANY_NUM_WORD = re.compile(rf"\b({_NUM_WORDS})\b", re.I)
+
+
+def claim_numbers(text: str) -> set[str]:
+    """Numbers a sentence may use from a claim: digits plus spelled-out numbers ("three pilot studies" allows 3)."""
+    return numbers_in(text) | {_WORD_VALUE[w.lower()] for w in _ANY_NUM_WORD.findall(text)}
+
+
 def numbers_in(text: str) -> set[str]:
     nums = {n.rstrip("0").rstrip(".") if "." in n else n for n in _STANDALONE_NUM.findall(text)}
     nums |= {_WORD_VALUE[w.lower()] for w in _WORD_PERCENT.findall(text)}
@@ -131,7 +139,7 @@ def check_script(
             if numbers_in(text):
                 out.append(Violation("unsupported_number", i, "numbers in a sentence that cites no claim"))
             continue
-        allowed = set().union(*(numbers_in(claims[c][0]) for c in known)) if known else set()
+        allowed = set().union(*(claim_numbers(claims[c][0]) for c in known)) if known else set()
         extra = sorted(numbers_in(text) - allowed)
         if extra:
             out.append(Violation("unsupported_number", i, ", ".join(extra)))

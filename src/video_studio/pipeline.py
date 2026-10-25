@@ -239,6 +239,19 @@ def _with_research_cards(tl: Timeline, job_dir: Path, sheet, title: str, claim_i
     return add_research_cards(tl, sources)
 
 
+def _check_truncated(sheet, sentences: list[str], claim_ids: list[list[str]]) -> None:
+    """A plan-length cut must not drop what the guardrails required (e.g. the regulatory sentence)."""
+    from video_studio.research.rules import check_script
+
+    problems = check_script(list(zip(sentences, claim_ids, strict=True)), sheet.claim_map(), sheet.required_claims())
+    if problems:
+        raise ProviderError(
+            "This medical video does not fit your plan's maximum length without dropping required information "
+            f"({problems[0].describe()}). Try a narrower topic or a plan with longer videos.",
+            retryable=False,
+        )
+
+
 def _research_summary(job_dir: Path, sheet) -> dict:
     verification = job_dir / "verification.json"
     usage = json.loads(verification.read_text()).get("usage", []) if verification.exists() else sheet.usage
@@ -317,6 +330,10 @@ def run_pipeline(
     narration = job_dir / "audio" / "narration.wav"
     if not narr_meta.exists():
         tail = (template or get_template(DEFAULT_TEMPLATE)).tail_ms
+        if sheet is not None:  # the closing sources card counts against the plan's maximum length too
+            from video_studio.research.cards import SOURCES_CARD_MS
+
+            tail += SOURCES_CARD_MS
         parts: list[Path] = []
         total = 0
         for i, s in enumerate(script.sentences):
@@ -329,6 +346,8 @@ def run_pipeline(
             # Always keep the first sentence; stop before a sentence that would push past the plan's length.
             if max_duration_ms is not None and parts and projected + tail > max_duration_ms:
                 script = Script(title=script.title, sentences=script.sentences[:i], search_terms=script.search_terms)
+                if sheet is not None:
+                    _check_truncated(sheet, script.sentences, raw.get("claims", [])[:i])
                 _write_json(script_path, {**raw, "sentences": script.sentences, "truncated_to_ms": max_duration_ms})
                 media = media[:i]
                 _write_json(media_path, media)

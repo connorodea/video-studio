@@ -39,10 +39,11 @@ class VerifierOutput(BaseModel):
 
 
 WRITER_PROMPT = (
-    "You write narration for a 45-75 second vertical educational video about health research. You may use ONLY "
+    "You write narration for a 45-60 second vertical educational video about health research. You may use ONLY "
     "the claims in the fact sheet below; no outside knowledge, no new facts, no new numbers. Return strict JSON: "
-    '{"title": str, "sentences": [{"text": str, "claims": [claim id]}], "search_terms": [str]}. Rules: 6-9 '
-    "sentences, each at most 30 words, spoken and plain, no emojis; every sentence lists the claim ids it relies "
+    '{"title": str, "sentences": [{"text": str, "claims": [claim id]}], "search_terms": [str]}. Rules: 6-8 '
+    "sentences, each at most 25 words and at most 160 words in total, spoken and plain, no emojis; every "
+    "sentence lists the claim ids it relies "
     f"on; at most {MAX_UNCITED} sentences may have an empty claims list, and those must state no fact at all (a "
     "hook or a sign-off); state each regulatory claim (ids starting with R) in its own sentence; when a claim's "
     "evidence level is animal or in_vitro, the sentence must say it was in animals or cells; numbers only if they "

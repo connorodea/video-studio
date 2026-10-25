@@ -102,7 +102,8 @@ ENTITY_PROMPT = (
     'condition|procedure|other", "synonyms": [str]}], "focus_terms": [str]}. '
     "subjects: at most 3, the substances or conditions the topic is about, by their standard scientific name. "
     "synonyms: other names researchers or regulators use (generic name, brand names, code names, full chemical "
-    "name), at most 4, no guesses; never a drug class or mechanism (not 'GLP-1 receptor agonist'). "
+    "name), at most 4, no guesses; a synonym must be the SAME molecule - never a drug class (not 'GLP-1 "
+    "receptor agonist'), a parent protein or a fragment (TB-500 is a fragment of thymosin beta-4, not a synonym). "
     "focus_terms: at most 3 short PubMed search phrases for the angle of the topic "
     '(e.g. "tendon healing", "weight loss"). is_medical: true if the topic concerns health, medicine, drugs, '
     "peptides, supplements, or the body. JSON only."
