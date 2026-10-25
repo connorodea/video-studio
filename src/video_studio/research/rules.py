@@ -19,7 +19,7 @@ SENTENCE_RULES: dict[str, re.Pattern[str]] = {
         re.I,
     ),
     "protocol": re.compile(
-        r"\b(dosage|dosing|doses?|dosed|protocols?|stack(?:s|ed|ing)?|cycles?|cycling|titrat\w*|loading phase|"
+        r"\b(dosage|dosing|doses?|dosed|protocols?|stack(?:s|ed|ing)?(?!\s+up)|cycles?|cycling|titrat\w*|loading phase|"
         r"per (?:day|week)|each (?:day|week)|daily dose|(?:once|twice|three times) (?:a|per) (?:day|week)|"
         r"(?:once|twice)[- ](?:daily|weekly)|every (?:other )?(?:day|night|morning|week)|before bed)\b",
         re.I,
@@ -48,7 +48,8 @@ PRECLINICAL_MARKER = re.compile(
     r"research|experiments|tests)|cells?|in vitro|test[- ]tubes?|petri)\b",
     re.I,
 )
-_STANDALONE_NUM = re.compile(r"(?<![\w.-])(\d+(?:\.\d+)?)(?![\w-])")
+# A number glued to a name ("BPC-157", "GLP-1") is part of the name; a leading minus sign ("-20.2%") is not.
+_STANDALONE_NUM = re.compile(r"(?<![\w.])(?<!\w-)(\d+(?:\.\d+)?)(?![\w-])")
 _WORD_PERCENT = re.compile(rf"\b({_NUM_WORDS})\s+percent\b", re.I)
 _WORD_VALUE = {
     "one": "1",

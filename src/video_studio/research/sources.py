@@ -20,6 +20,7 @@ from video_studio.research.http import CachedHttp
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 CTGOV = "https://clinicaltrials.gov/api/v2/studies"
 OPENFDA = "https://api.fda.gov/drug"
+CT_FIELDS = "NCTId,BriefTitle,OverallStatus,StartDate,StudyType,Phase,Condition,BriefSummary,HasResults"
 
 EvidenceLevel = Literal[
     "human_rct",
@@ -189,8 +190,13 @@ def pubmed_fetch(http: CachedHttp, pmids: list[str], subject: str, email: str = 
     return [by_id[f"PMID:{p}"] for p in pmids if f"PMID:{p}" in by_id]
 
 
+def clean_name(name: str) -> str:
+    """Strip query syntax from a model-supplied name; '/' separates words ("GIP/GLP-1")."""
+    return re.sub(r"\s+", " ", re.sub(r"[^\w .+-]", " ", name.replace('"', ""))).strip()
+
+
 def _quoted(names: list[str]) -> str:
-    clean = [re.sub(r"[^\w .+-]", "", n).strip() for n in names]
+    clean = [clean_name(n) for n in names]
     return "(" + " OR ".join(f'"{n}"' for n in dict.fromkeys(clean) if n) + ")"
 
 
@@ -251,8 +257,9 @@ def parse_trials(body: str, subject: str) -> list[Source]:
 
 
 def clinical_trials(http: CachedHttp, names: list[str], subject: str, page_size: int = 4) -> list[Source]:
-    term = " OR ".join(f'"{re.sub(r"[^\w .+-]", "", n)}"' for n in names)
-    _, body = http.get(CTGOV, {"query.intr": term, "pageSize": page_size, "format": "json", "countTotal": "false"})
+    term = " OR ".join(f'"{clean_name(n)}"' for n in dict.fromkeys(names) if clean_name(n))
+    params = {"query.intr": term, "pageSize": page_size, "format": "json", "countTotal": "false", "fields": CT_FIELDS}
+    _, body = http.get(CTGOV, params)
     return parse_trials(body, subject)
 
 
@@ -266,10 +273,7 @@ _DRUGSFDA_FIELDS = (*_FDA_FIELDS, "products.brand_name", "products.active_ingred
 
 def _fda_search(names: list[str], fields: tuple[str, ...]) -> str:
     terms = [
-        f'{field}:"{n}"'
-        for n in dict.fromkeys(re.sub(r"[^\w .-]", "", n).strip() for n in names)
-        if n
-        for field in fields
+        f'{field}:"{n}"' for n in dict.fromkeys(clean_name(n).replace("+", " ") for n in names) if n for field in fields
     ]
     return " ".join(terms)  # space = OR in openFDA query syntax
 

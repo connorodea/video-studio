@@ -100,7 +100,8 @@ ENTITY_PROMPT = (
     'condition|procedure|other", "synonyms": [str]}], "focus_terms": [str]}. '
     "subjects: at most 3, the substances or conditions the topic is about, by their standard scientific name. "
     "synonyms: other names researchers or regulators use (generic name, brand names, code names, full chemical "
-    "name), at most 4, no guesses. focus_terms: at most 3 short PubMed search phrases for the angle of the topic "
+    "name), at most 4, no guesses; never a drug class or mechanism (not 'GLP-1 receptor agonist'). "
+    "focus_terms: at most 3 short PubMed search phrases for the angle of the topic "
     '(e.g. "tendon healing", "weight loss"). is_medical: true if the topic concerns health, medicine, drugs, '
     "peptides, supplements, or the body. JSON only."
 )
@@ -194,7 +195,9 @@ def _label_preclinical(text: str, level: str) -> str:
     if level not in ("animal", "in_vitro") or PRECLINICAL_MARKER.search(text):
         return text
     prefix = "In animal studies, " if level == "animal" else "In laboratory cell studies, "
-    return prefix + text[0].lower() + text[1:]
+    first = text.split()[0] if text.split() else ""
+    keep_case = any(c.isupper() or c.isdigit() for c in first[1:])  # names like "BPC-157", "GHK-Cu"
+    return prefix + (text if keep_case else text[0].lower() + text[1:])
 
 
 def synthesize(

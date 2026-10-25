@@ -17,6 +17,73 @@ from video_studio.config import Settings
 from video_studio.research import GuardrailBlocked, Researcher, from_settings
 from video_studio.research.http import USER_AGENT
 
+_FDA_KEEP = (
+    "application_number",
+    "sponsor_name",
+    "submissions",
+    "products",
+    "openfda",
+    "set_id",
+    "effective_time",
+    "indications_and_usage",
+)
+
+
+def _trim(url: str, text: str) -> str:
+    """openFDA and efetch bodies are mostly fields sources.py never reads; keep fixtures small."""
+    if "efetch.fcgi" in url:
+        import xml.etree.ElementTree as ET  # noqa: S405 - our own recorded NCBI response
+
+        root = ET.fromstring(text)  # noqa: S314
+        for art in root.iter("PubmedArticle"):
+            for drop in ("PubmedData",):
+                for el in art.findall(drop):
+                    art.remove(el)
+            for parent in art.iter():
+                for child in list(parent):
+                    if child.tag in (
+                        "AuthorList",
+                        "GrantList",
+                        "ChemicalList",
+                        "KeywordList",
+                        "CommentsCorrectionsList",
+                    ):
+                        parent.remove(child)
+        return ET.tostring(root, encoding="unicode")
+    if "clinicaltrials.gov" in url:
+        body = json.loads(text)
+        keep = {
+            "identificationModule": ("nctId", "briefTitle"),
+            "statusModule": ("overallStatus", "startDateStruct"),
+            "designModule": ("studyType", "phases"),
+            "conditionsModule": ("conditions",),
+            "descriptionModule": ("briefSummary",),
+        }
+        for st in body.get("studies", []):
+            ps = st.get("protocolSection", {})
+            st["protocolSection"] = {
+                m: {k: ps[m][k] for k in ks if k in ps.get(m, {})} for m, ks in keep.items() if m in ps
+            }
+            for k in list(st):
+                if k not in ("protocolSection", "hasResults"):
+                    del st[k]
+        return json.dumps(body)
+    if "api.fda.gov" not in url:
+        return text
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return text
+    for r in body.get("results", []):
+        for k in list(r):
+            if k not in _FDA_KEEP:
+                del r[k]
+        if "openfda" in r:
+            r["openfda"] = {k: v for k, v in r["openfda"].items() if k in ("generic_name", "brand_name")}
+        for sub in r.get("submissions", []):
+            sub.pop("application_docs", None)
+    return json.dumps(body)
+
 
 def recorder(fixture_dir: Path):
     fixture_dir.mkdir(parents=True, exist_ok=True)
@@ -31,7 +98,7 @@ def recorder(fixture_dir: Path):
             entry["params"] = dict(req.url.params)
         else:
             entry["request_json"] = json.loads(req.content)
-        entry["body"] = response.text
+        entry["body"] = _trim(str(req.url), response.text)
         digest = hashlib.sha256(str(req.url).encode() + req.content).hexdigest()[:10]
         (fixture_dir / f"{counter['n']:03d}_{req.url.host.split('.')[0]}_{digest}.json").write_text(
             json.dumps(entry, indent=1)

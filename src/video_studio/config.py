@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     research_model: str = ""  # entity + synthesis agents; empty = openrouter_model
     research_verify_model: str = ""  # verifier agent; empty = openrouter_model
     research_max_usd_per_job: float = Field(default=0.50, gt=0, le=10)
-    research_max_seconds: int = Field(default=300, ge=30, le=1800)
+    research_max_seconds: int = Field(default=600, ge=30, le=1800)
     research_min_coverage: float = Field(default=0.7, ge=0, le=1)
     research_cache_dir: Path | None = None  # empty = <data_dir>/research-cache
     research_cache_ttl_s: int = Field(default=7 * 86400, ge=0)
