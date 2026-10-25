@@ -213,6 +213,17 @@ def test_context_claims_need_no_preclinical_label():
     assert check_script(script, fs.claim_map(), fs.required_claims()) == []
 
 
+def test_permissive_regulatory_claims_are_recognised():
+    from video_studio.research.factsheet import _PERMISSIVE
+
+    # verbatim from PMID 40005999 as synthesised in samples 1 and 2
+    assert _PERMISSIVE.search(
+        "BPC 157 was temporarily banned by WADA in 2022, but it is not currently listed as banned."
+    )
+    assert _PERMISSIVE.search("It is legal to use in sports.")
+    assert not _PERMISSIVE.search("GHRH analogs, including CJC-1295, are prohibited by the World Anti-Doping Agency.")
+
+
 def test_medical_topic_regex():
     assert MEDICAL_TOPIC.search("CJC-1295 and ipamorelin stack explained")
     assert MEDICAL_TOPIC.search("GHK-Cu copper peptide for skin")
