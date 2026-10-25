@@ -48,8 +48,9 @@ PRECLINICAL_MARKER = re.compile(
     r"research|experiments|tests)|cells?|in vitro|test[- ]tubes?|petri)\b",
     re.I,
 )
-# A number glued to a name ("BPC-157", "GLP-1") is part of the name; a leading minus sign ("-20.2%") is not.
-_STANDALONE_NUM = re.compile(r"(?<![\w.])(?<!\w-)(\d+(?:\.\d+)?)(?![\w-])")
+# A number after "letter-" ("BPC-157", "GLP-1") is part of a name. A minus sign ("-20.2%") or a range
+# ("5.8-8.1", "20-40") is not, and "7.5-fold" keeps its number.
+_STANDALONE_NUM = re.compile(r"(?<![\w.])(?<![A-Za-z]-)(\d+(?:\.\d+)?)(?!\w)")
 _WORD_PERCENT = re.compile(rf"\b({_NUM_WORDS})\s+percent\b", re.I)
 _WORD_VALUE = {
     "one": "1",

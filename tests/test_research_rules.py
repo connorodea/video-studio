@@ -85,6 +85,9 @@ def test_clean_sentences_pass(text):
 def test_numbers_ignore_names_and_keep_negatives():
     assert numbers_in("BPC-157, TB-500 and GLP-1: -20.2% vs -13.0 cm in 2022") == {"20.2", "13", "2022"}
     assert numbers_in("around fifteen percent") == {"15"}
+    # sample 5 was blocked by these before the fix: ranges and folds are numbers, names are not
+    assert numbers_in("half-life of 5.8-8.1 days in men aged 20-40") == {"5.8", "8.1", "20", "40"}
+    assert numbers_in("CJC-1295 raised trough GH 7.5-fold in SURMOUNT-1") == {"7.5"}
 
 
 CLAIMS = {
