@@ -132,6 +132,18 @@ def test_baseline_failures_at_script_level():
     assert ("regulatory_missing", None) in found
 
 
+def test_spelled_numbers_in_claims_allow_digits():
+    claims = {**CLAIMS, "C4": ("Only three pilot studies examined BPC-157 in humans.", "review")}
+    assert (
+        check_script(
+            [("Just 3 pilot studies exist.", ["C4"]), ("BPC-157 is not FDA-approved.", ["R1"]), ("That is all.", [])],
+            claims,
+            REQUIRED,
+        )
+        == []
+    )
+
+
 def test_too_short_and_uncited_numbers():
     found = {v.rule for v in check_script([("It works in 9 of 10 people.", [])], CLAIMS, {})}
     assert {"too_short", "unsupported_number"} <= found

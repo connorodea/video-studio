@@ -12,6 +12,19 @@ import httpx
 FIXTURES = Path(__file__).parent / "fixtures" / "research"
 
 
+def agent(system_prompt: str) -> str:
+    """Which research agent a system prompt belongs to, so prompt wording can change without re-recording."""
+    for key, name in (
+        ("fact-checker", "verify"),
+        ("research analyst", "synthesis"),
+        ("You write narration", "write"),
+        ("You identify", "entities"),
+    ):
+        if key in system_prompt[:80]:
+            return name
+    raise AssertionError(f"unknown agent prompt: {system_prompt[:60]}")
+
+
 class Replay:
     def __init__(self, name: str) -> None:
         self.gets: dict[tuple[str, frozenset], tuple[int, str]] = {}
@@ -22,7 +35,7 @@ class Replay:
             if e["method"] == "GET":
                 self.gets[(e["url"], frozenset(e["params"].items()))] = (e["status"], e["body"])
             else:
-                self.posts[e["system_prompt_start"][:60]].append(e["body"])
+                self.posts[agent(e["system_prompt_start"])].append(e["body"])
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url.copy_with(query=None))
@@ -32,7 +45,7 @@ class Replay:
                 self.unmatched.append(str(request.url))
                 return httpx.Response(599, text="unrecorded request")
             return httpx.Response(hit[0], text=hit[1])
-        system = json.loads(request.content)["messages"][0]["content"][:60]
+        system = agent(json.loads(request.content)["messages"][0]["content"])
         if not self.posts[system]:
             self.unmatched.append(f"POST {system}")
             return httpx.Response(599, text="unrecorded request")

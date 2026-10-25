@@ -196,3 +196,31 @@ def test_files_endpoint_lists_research_files_only_when_present(client, make_tena
     assert {"research.json", "verification.json", "description.txt"} <= set(files)
     got = client.get(files["research.json"].removeprefix("http://testserver"))
     assert got.status_code == 200 and got.headers["content-type"].startswith("application/json")
+
+
+def test_plan_truncation_cannot_drop_the_regulatory_sentence(tmp_path):
+    from video_studio.providers.base import ProviderError
+
+    job = tmp_path / "job"
+    job.mkdir()
+    (job / "research.json").write_text(sheet().model_dump_json())
+    sentences = [
+        "In rats, BPC-157 improved tendon healing.",
+        "No human trials have reported results yet.",
+        "BPC-157 is not an FDA-approved drug.",
+    ]
+    (job / "script.json").write_text(
+        json.dumps(
+            {
+                "title": "t",
+                "sentences": sentences,
+                "search_terms": ["lab"],
+                "claims": [["C1"], ["C2"], ["R1"]],
+                "research": True,
+            }
+        )
+    )
+    with pytest.raises(ProviderError) as exc:
+        run_pipeline("BPC-157", job, providers(offline_researcher()), get_settings(), max_duration_ms=6000)
+    assert not exc.value.retryable and "maximum length" in str(exc.value)
+    assert not (job / "timeline.json").exists()
