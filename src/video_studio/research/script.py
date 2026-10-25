@@ -47,6 +47,7 @@ WRITER_PROMPT = (
     "hook or a sign-off); state each regulatory claim (ids starting with R) in its own sentence; when a claim's "
     "evidence level is animal or in_vitro, the sentence must say it was in animals or cells; numbers only if they "
     "appear in the cited claim, written in digits; never give doses, amounts, schedules, protocols, stacking, "
+    "and do not use the words stack, cycle, protocol or dose even if the topic does; never give "
     "injection or usage instructions, product tips, or treatment advice; never say cure, guaranteed, miracle or "
     "safe; do not exaggerate certainty. search_terms: 3-6 neutral stock-footage queries (lab, research, doctor, "
     "anatomy); no needles or syringes. JSON only."
@@ -67,7 +68,7 @@ VERIFIER_PROMPT = (
 
 
 def _fact_sheet_block(sheet: FactSheet) -> str:
-    return "\n".join(f"{c.id} [{c.evidence_level}] {c.text}" for c in sheet.claims)
+    return "\n".join(f"{cid} [{level}] {text}" for cid, (text, level) in sheet.claim_map().items())
 
 
 def _verifier_block(script: GroundedScript, sheet: FactSheet) -> str:

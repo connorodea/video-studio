@@ -55,7 +55,7 @@ class Researcher:
             topic, entities, self.http, self.chat, self.config.models, budget, self.config.contact_email
         )
         sheet.usage = budget.report()
-        findings = [c for c in sheet.claims if c.kind == "finding"]
+        findings = [c for c in sheet.claims if c.kind != "regulatory"]
         if len(findings) < MIN_CLAIMS:
             names = ", ".join(s.name for s in entities.subjects)
             raise ProviderError(

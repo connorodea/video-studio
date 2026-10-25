@@ -64,7 +64,8 @@ class Claim(BaseModel):
     text: str
     sources: list[str]
     evidence_level: EvidenceLevel
-    kind: Literal["finding", "regulatory"]
+    # context = a legal/regulatory/market fact taken from a paper (e.g. WADA status), not a biological finding
+    kind: Literal["finding", "regulatory", "context"]
 
 
 class FactSheet(BaseModel):
@@ -82,7 +83,8 @@ class FactSheet(BaseModel):
     http_requests: int = 0
 
     def claim_map(self) -> dict[str, tuple[str, str]]:
-        return {c.id: (c.text, c.evidence_level) for c in self.claims}
+        """id -> (text, level) for the rules; context claims are not study results, so they need no label."""
+        return {c.id: (c.text, "context" if c.kind == "context" else c.evidence_level) for c in self.claims}
 
     def required_claims(self) -> dict[str, list[str]]:
         return {r.subject: [r.claim_id] for r in self.regulatory}
@@ -190,6 +192,23 @@ def _level_for(source_ids: list[str], sources: dict[str, Source]) -> EvidenceLev
     return min(levels, key=lambda lvl: LEVEL_RANK[lvl]) if levels else "unknown"
 
 
+_CONTEXT = re.compile(
+    r"\b(WADA|World Anti-Doping|anti-doping|prohibited|banned|FDA|approv\w*|regulat\w*|marketed|sold|websites?|"
+    r"gr[ae]y market|compounding|legal|illegal|warning letters?)\b",
+    re.I,
+)
+_OUTCOME = re.compile(
+    r"\b(heal\w*|improv\w*|reduc\w*|increas\w*|decreas\w*|rais\w*|lower\w*|effects?|benefit\w*|protect\w*|"
+    r"repair\w*|growth|regenerat\w*|weight|loss|risk\w*|toxic\w*|safe\w*|side effects?|efficacy|outcomes?)\b",
+    re.I,
+)
+
+
+def is_context(text: str) -> bool:
+    """A legal/regulatory/market statement with no biological outcome in it."""
+    return bool(_CONTEXT.search(text)) and not _OUTCOME.search(text)
+
+
 def _label_preclinical(text: str, level: str) -> str:
     """Prefix animal/cell findings that do not already say who was studied."""
     if level not in ("animal", "in_vitro") or PRECLINICAL_MARKER.search(text):
@@ -232,13 +251,14 @@ def synthesize(
             continue
         level = _level_for(cited, sources)
         n += 1
+        text, kind = item.text.strip(), "context" if is_context(item.text) else "finding"
         claims.append(
             Claim(
                 id=f"C{n}",
-                text=_label_preclinical(item.text.strip(), level),
+                text=text if kind == "context" else _label_preclinical(text, level),
                 sources=cited,
                 evidence_level=level,
-                kind="finding",
+                kind=kind,
             )
         )
     return claims, dropped

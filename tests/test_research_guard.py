@@ -194,6 +194,25 @@ def test_preclinical_claims_are_labelled():
     assert _label_preclinical("It sped healing.", "human_rct") == "It sped healing."
 
 
+def test_context_claims_need_no_preclinical_label():
+    from video_studio.research.factsheet import is_context
+    from video_studio.research.rules import check_script
+
+    # sample 5: a WADA statement cited to an in-vitro doping-lab paper must not need an "in cells" label
+    wada = "The administration of GHRH and its synthetic analogs, including CJC-1295, is prohibited by WADA."
+    assert is_context(wada) and is_context("BPC 157 has been offered for sale on many websites.")
+    assert not is_context("In rats, BPC-157 improved tendon healing despite lacking FDA approval.")
+    fs = sheet()
+    fs.claims.append(Claim(id="C3", text=wada, sources=["PMID:1"], evidence_level="in_vitro", kind="context"))
+    assert fs.claim_map()["C3"][1] == "context"
+    script = [
+        ("Here is the evidence.", []),
+        ("BPC-157 is not an FDA-approved drug.", ["R1"]),
+        ("WADA prohibits GHRH analogs such as CJC-1295.", ["C3"]),
+    ]
+    assert check_script(script, fs.claim_map(), fs.required_claims()) == []
+
+
 def test_medical_topic_regex():
     assert MEDICAL_TOPIC.search("CJC-1295 and ipamorelin stack explained")
     assert MEDICAL_TOPIC.search("GHK-Cu copper peptide for skin")
