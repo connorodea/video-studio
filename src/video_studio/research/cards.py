@@ -8,6 +8,8 @@ DISCLAIMER = "Educational only. Not medical advice."
 DISCLAIMER_MS = 4000
 SOURCES_CARD_MS = 4000
 MAX_CARD_SOURCES = 8
+# Studies first on the card: several FDA application numbers per drug would otherwise fill it.
+_CARD_ORDER = {"pubmed": 0, "trial": 1, "fda_label": 2, "fda_search": 3, "fda_approval": 4}
 
 
 def source_label(s: Source) -> str:
@@ -39,7 +41,8 @@ def add_research_cards(tl: Timeline, sources: list[Source]) -> Timeline:
         item.model_copy(update={"duration_ms": item.duration_ms + SOURCES_CARD_MS}) if item is last else item
         for item in tl.items
     ]
-    shown = [source_label(s) for s in sources[:MAX_CARD_SOURCES]]
+    ordered = sorted(sources, key=lambda s: _CARD_ORDER[s.kind])
+    shown = [source_label(s) for s in ordered[:MAX_CARD_SOURCES]]
     if len(sources) > MAX_CARD_SOURCES:
         shown.append(f"+{len(sources) - MAX_CARD_SOURCES} more in the description")
     items += [

@@ -58,6 +58,11 @@ def test_cards_extend_timeline_and_cover_visuals():
     assert sources.srt_text() == f"{DISCLAIMER} Sources: PubMed 1 (2020), PubMed 2 (2020)."
 
 
+def test_card_lists_studies_before_fda_numbers():
+    fda = src(9, "fda_approval").model_copy(update={"id": "FDA:NDA1"})
+    assert add_research_cards(timeline(), [fda, src(1)]).cards()[1].lines == ["PubMed 1 (2020)", "FDA NDA1 (2020)"]
+
+
 def test_card_list_is_capped():
     tl = add_research_cards(timeline(), [src(i) for i in range(12)])
     lines = tl.cards()[1].lines
