@@ -33,7 +33,9 @@ def run_shots(ctx: Ctx, feedback: str) -> ShotList:
     lines = "\n".join(
         f"{i}. [{line.beat}] ({line_seconds(line.text):.1f}s) {line.text}" for i, line in enumerate(script.lines)
     )
-    ai = "available" if ctx.deps.images is not None else "NOT available: use stock_video or stock_photo only"
+    from video_studio.director.media import ai_available
+
+    ai = "available" if ai_available(ctx) else "NOT available: use stock_video or stock_photo only"
     user = (
         f"Topic: {ctx.topic}\nTone: {brief.tone}\nTemplate look: {ctx.template.name} - {ctx.template.description}\n"
         f"AI images: {ai}\n"

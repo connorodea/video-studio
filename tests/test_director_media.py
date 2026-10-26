@@ -168,3 +168,36 @@ def test_a_persistent_429_pauses_all_searches(tmp_path):
     with pytest.raises(ProviderError, match="throttled"):
         stock.search("squid", "image", 2, 1, tmp_path, set())
     assert calls["n"] == 2  # no request while paused
+
+
+def test_landscape_previews_are_cropped_and_sharp_files_chosen(tmp_path):
+    from video_studio.director.media import save_thumb
+
+    buf = io.BytesIO()
+    Image.new("RGB", (1920, 1080), (1, 2, 3)).save(buf, format="JPEG")
+    with Image.open(save_thumb(buf.getvalue(), tmp_path / "t.jpg")) as im:
+        assert im.width == 320 and abs(im.height / im.width - 16 / 9) < 0.02
+    files = [
+        {"file_type": "video/mp4", "width": 1920, "height": 1080, "link": "https://v/hd.mp4"},
+        {"file_type": "video/mp4", "width": 3840, "height": 2160, "link": "https://v/uhd.mp4"},
+        {"file_type": "video/mp4", "width": 2560, "height": 1440, "link": "https://v/qhd.mp4"},
+    ]
+    assert PexelsStock._video_file({"video_files": files})["link"] == "https://v/uhd.mp4"
+    assert PexelsStock._video_file({"video_files": files[:1]})["link"] == "https://v/hd.mp4"
+
+
+def test_fal_refusal_marks_ai_images_unavailable(tmp_path):
+    import pytest
+
+    from video_studio.director.media import FalImages
+    from video_studio.providers.base import ProviderError
+
+    class Locked:
+        def run(self, model, payload):
+            raise ProviderError("fal POST failed with HTTP 403: Exhausted balance", retryable=False)
+
+    fal = FalImages(Locked(), status_file=tmp_path / "fal-status.json")
+    assert fal.available()
+    with pytest.raises(ProviderError):
+        fal.generate("an octopus", 2, tmp_path, "s1")
+    assert not fal.available()

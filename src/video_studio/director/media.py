@@ -55,6 +55,7 @@ PER_PAGE = 20
 SUBJECT_PAGE = 80  # Pexels' maximum: one wide search per subject serves every shot about it
 MIN_INTERVAL_S = 1.2
 THROTTLE_PAUSE_S = 120.0
+CROP_MIN_HEIGHT = 1600  # a 1080x1920 frame cut from less than this looks soft
 
 
 def _sha256(path: Path) -> str:
@@ -70,6 +71,10 @@ def save_thumb(data: bytes, dest: Path) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(io.BytesIO(data)) as img:
         img = img.convert("RGB")
+        w, h = img.size
+        if w * 16 > h * 9:  # wider than 9:16: the render crops the centre, so the judge sees that crop
+            cw = h * 9 // 16
+            img = img.crop(((w - cw) // 2, 0, (w - cw) // 2 + cw, h))
         img.thumbnail((THUMB_WIDTH, THUMB_WIDTH * 2))
         img.save(dest, format="JPEG", quality=82)
     return dest
@@ -111,6 +116,10 @@ def _get_once(client: httpx.Client, url: str, max_bytes: int) -> bytes:
             return bytes(buf)
     except httpx.HTTPError as exc:
         raise ProviderError(f"download of {url} failed: {exc}", retryable=True) from exc
+
+
+def _portrait(item: dict) -> bool:
+    return (item.get("height") or 0) >= (item.get("width") or 0)
 
 
 def excluded(text: str, words: list[str]) -> bool:
@@ -174,7 +183,8 @@ class PexelsStock:
     def _search(self, url: str, query: str, page: int, per_page: int = PER_PAGE) -> dict[str, Any]:
         """One search page, from memory or the disk cache when fresh; concurrent identical searches wait for one
         request. HTTP 429 backs off and retries."""
-        params = {"query": query, "orientation": "portrait", "per_page": per_page, "page": page}
+        # All orientations: portrait-only stock is a small fraction of Pexels (almost no live octopus footage).
+        params = {"query": query, "per_page": per_page, "page": page}
         key = hashlib.sha256(json.dumps([url, params], sort_keys=True).encode()).hexdigest()
         with self._lock:
             key_lock = self._key_locks.setdefault(key, threading.Lock())
@@ -216,11 +226,16 @@ class PexelsStock:
 
     @staticmethod
     def _video_file(video: dict) -> dict | None:
+        """The smallest file whose 9:16 centre crop is at least CROP_MIN_HEIGHT tall, else the sharpest."""
         files = [f for f in video.get("video_files") or [] if f.get("file_type") == "video/mp4" and f.get("link")]
-        tall = [f for f in files if (f.get("height") or 0) >= 1920]
-        if tall:
-            return min(tall, key=lambda f: f.get("height") or 0)
-        return max(files, key=lambda f: f.get("height") or 0, default=None)
+
+        def crop_height(f: dict) -> float:
+            return min(f.get("height") or 0, (f.get("width") or 0) * 16 / 9)
+
+        sharp = [f for f in files if crop_height(f) >= CROP_MIN_HEIGHT]
+        if sharp:
+            return min(sharp, key=crop_height)
+        return max(files, key=crop_height, default=None)
 
     @staticmethod
     def _slug(url: str) -> str:
@@ -253,7 +268,7 @@ class PexelsStock:
         if subject:
             rows = [r for r in rows if mentions(r[0], subject) and not excluded(r[0], avoid or [])]
         if rank:
-            rows = sorted(rows, key=lambda r: -overlap(r[0], rank))
+            rows = sorted(rows, key=lambda r: (-overlap(r[0], rank), not _portrait(r[1])))
         out: list[Candidate] = []
         for text, item in rows:
             cand = self._candidate(kind, item, text, thumbs, exclude)
@@ -322,10 +337,35 @@ class FalImages:
 
     name = "fal"
 
-    def __init__(self, client, model: str = "fal-ai/flux/schnell", price_per_megapixel: float = 0.003) -> None:
-        self._client, self._model, self._price = client, model, price_per_megapixel
+    def __init__(
+        self,
+        client,
+        model: str = "fal-ai/flux/schnell",
+        price_per_megapixel: float = 0.003,
+        status_file: Path | None = None,
+    ) -> None:
+        self._client, self._model, self._price, self._status = client, model, price_per_megapixel, status_file
+
+    def available(self) -> bool:
+        """False for an hour after fal refused a request outright (exhausted balance, locked or bad key), so shot
+        lists stop asking for AI images that would only fall back to stock."""
+        if self._status is None or not self._status.exists():
+            return True
+        try:
+            return time.time() > json.loads(self._status.read_text()).get("unavailable_until", 0)
+        except (OSError, ValueError):
+            return True
 
     def generate(self, prompt: str, n: int, dest_dir: Path, tag: str) -> tuple[list[Candidate], float]:
+        try:
+            return self._generate(prompt, n, dest_dir, tag)
+        except ProviderError as exc:
+            if not exc.retryable and self._status is not None:
+                self._status.parent.mkdir(parents=True, exist_ok=True)
+                self._status.write_text(json.dumps({"unavailable_until": time.time() + 3600, "reason": str(exc)[:300]}))
+            raise
+
+    def _generate(self, prompt: str, n: int, dest_dir: Path, tag: str) -> tuple[list[Candidate], float]:
         from video_studio.providers.fal import IMAGE_EXTENSIONS, MAX_IMAGE_BYTES, _fit_size
 
         w, h = _fit_size(1080, 1920)
@@ -379,6 +419,11 @@ def _ai_prompt(shot: Shot, style) -> str:
     )
 
 
+def ai_available(ctx: Ctx) -> bool:
+    images = ctx.deps.images
+    return images is not None and getattr(images, "available", lambda: True)()
+
+
 def _stock(ctx: Ctx, shot: Shot, query: str, page: int, exclude: set[str], n: int) -> list[Candidate]:
     """Subject-matched stock candidates ranked against the shot. First pass: one wide search per subject and kind,
     shared by every shot about that subject (free Pexels keys allow about 200 searches an hour), ranked by how much
@@ -419,7 +464,7 @@ def candidates_for(
 ) -> list[Candidate]:
     n = 1 if ctx.director.degraded else ctx.director.config.candidates
     work = ctx.job_dir / "director" / "candidates"
-    if shot.source == "ai_image" and ctx.deps.images is not None and not ctx.director.degraded:
+    if shot.source == "ai_image" and ai_available(ctx) and not ctx.director.degraded:
         try:
             t0 = time.monotonic()
             found, cost = ctx.deps.images.generate(prompt or _ai_prompt(shot, style), n, work, f"{shot.id}-p{page}")

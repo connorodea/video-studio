@@ -106,7 +106,9 @@ def build_director(settings: Settings, research: "Researcher | None") -> "Direct
         from video_studio.director.media import FalImages
         from video_studio.providers.fal import FalClient
 
-        images = FalImages(FalClient(settings.fal_api_key), settings.fal_image_model)
+        images = FalImages(
+            FalClient(settings.fal_api_key), settings.fal_image_model, status_file=settings.data_dir / "fal-status.json"
+        )
     return DirectorDeps(
         chat=OpenRouterChat(settings.openrouter_api_key),
         tts=_tts_factory(settings),
