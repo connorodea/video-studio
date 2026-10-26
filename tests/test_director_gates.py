@@ -309,3 +309,16 @@ def test_long_holds_are_split_with_the_nearest_other_shot():
     assert out[2].start_ms == 6666 and out[3].start_ms == 10500  # the second cut snaps to a word start
     assert out[-1].start_ms + out[-1].duration_ms == 14000
     assert all(t.duration_ms <= 5000 for t in out[1:])
+
+
+def test_a_sentence_may_end_on_a_function_word(tmp_path):
+    c = ctx(tmp_path)
+    caps = [
+        {"text": "where do smarts come from?", "start_ms": 0, "duration_ms": 900},
+        {"text": "the arms of", "start_ms": 900, "duration_ms": 900},
+    ]
+    t = Timing(
+        method="estimate", duration_ms=1800, captions=caps, shots=[{"shot": "s1", "start_ms": 0, "duration_ms": 1800}]
+    )
+    problems = timing.timing_problems(c, t)
+    assert problems == ["caption 'the arms of' ends on 'of'"]

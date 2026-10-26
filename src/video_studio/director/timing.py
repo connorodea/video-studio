@@ -199,10 +199,10 @@ def timing_problems(ctx: Ctx, t: Timing) -> list[str]:
         if b.start_ms < a.start_ms + a.duration_ms:
             problems.append(f"captions overlap at {b.start_ms} ms")
     problems += [f"caption {c.text!r} shows for {c.duration_ms} ms" for c in t.captions if c.duration_ms < 250]
-    problems += [
+    problems += [  # a sentence may end on "from?"; a caption must not stop mid-phrase on one
         f"caption {c.text!r} ends on {c.text.split()[-1]!r}"
         for c in t.captions
-        if len(c.text.split()) > 1 and _bare(c.text.split()[-1]) in FUNCTION_WORDS
+        if len(c.text.split()) > 1 and c.text[-1] not in ".?!" and _bare(c.text.split()[-1]) in FUNCTION_WORDS
     ]
     if t.method == "whisper" and t.max_drift_ms is not None and t.max_drift_ms > 250:
         problems.append(f"a caption starts {t.max_drift_ms} ms away from the nearest spoken word")
