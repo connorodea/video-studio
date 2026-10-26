@@ -211,3 +211,29 @@ def test_uses_director_only_for_openrouter_in_auto_mode(tmp_path):
     assert uses_director(Settings(data_dir=tmp_path, script_provider="openrouter"))
     assert not uses_director(Settings(data_dir=tmp_path, script_provider="openrouter", pipeline="legacy"))
     assert uses_director(Settings(data_dir=tmp_path, pipeline="director"))
+
+
+@pytest.mark.db
+def test_failed_director_job_keeps_its_stage_summary(client, make_tenant, monkeypatch, tmp_path):
+    import uuid
+
+    from video_studio import jobs
+    from video_studio.config import get_settings
+    from video_studio.db import Job, JobStatus, session_scope
+    from video_studio.pipeline import Providers
+
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    monkeypatch.setattr(jobs, "_max_duration_ms", lambda _tenant: 15_000)  # the scripted video is 10 s long
+    tenant_id, h = make_tenant("director-fail")
+    job_id = client.post("/v1/jobs", json={"topic": "Why octopuses are so intelligent"}, headers=h).json()["id"]
+    deps, _ = fx.deps(fx.scripted(critic_totals=(5.0, 5.0, 5.0)))
+    providers = Providers(script=None, media=None, tts=None, director=deps)  # type: ignore[arg-type]
+    status = jobs.execute(uuid.UUID(job_id), get_settings(), providers, final_attempt=False)
+    assert status == JobStatus.FAILED
+    with session_scope() as db:
+        job = db.get(Job, uuid.UUID(job_id))
+        error, result = job.error, job.result
+    assert error.startswith("Quality gate 'Script critic' failed after 3 attempt(s)")
+    stages = {s["id"]: s for s in result["director"]["stages"]}
+    assert stages["angle"]["status"] == "passed" and stages["critic"]["status"] == "failed"
+    assert stages["critic"]["score"] == 5.0 and result["director"]["failed"]["stage"] == "critic"
