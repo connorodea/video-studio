@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from video_studio.director.speech import pronounce
+
 Score = float  # 0-10 on every rubric
 
 
@@ -69,7 +71,8 @@ class Line(BaseModel):
 
     @property
     def spoken(self) -> str:
-        return self.say.strip() or self.text
+        """What the voice reads: `say` if given, else the caption text; codes and units spelled out either way."""
+        return pronounce(self.say.strip() or self.text)
 
 
 class DirectorScript(BaseModel):

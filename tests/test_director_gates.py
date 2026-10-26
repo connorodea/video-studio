@@ -125,7 +125,7 @@ def test_script_gate_catches_unspeakable_text_filler_and_budget(tmp_path):
         ("b3", "So each arm is a small mind.", ""),
     )
     assert script.script_problems(c, ok) == []
-    bad = _script(("b1", "In this video GHK-Cu levels fall to 80 ng/ml.", ""), ("b3", "Bye.", ""), ("b3", "Bye.", ""))
+    bad = _script(("b1", "In this video the XYZ-Pro serum fell.", ""), ("b3", "Bye.", ""), ("b3", "Bye.", ""))
     problems = " | ".join(script.script_problems(c, bad))
     assert "beats without a line: ['b2']" in problems and "filler" in problems
     assert "mispronounced" in problems and "budget is 50" in problems
@@ -261,3 +261,15 @@ def test_cost_cap_degrades_then_stops_before_a_call_that_would_not_fit():
     with pytest.raises(CapReached, match=r"cost cap \(\$0.20\)"):
         d.ask("a", "writer", "s", "u", Critique)
     assert d.spent <= cfg.max_usd
+
+
+def test_pronounce_spells_out_codes_units_and_slashes():
+    from video_studio.director.speech import pronounce
+
+    assert pronounce("BPC-157 is not FDA-approved.") == "B P C one fifty-seven is not FDA-approved."
+    assert pronounce("GHK-Cu fell from 200 ng/ml.") == "G H K copper fell from 200 nanograms per milliliter."
+    assert pronounce("GLP-1 and CJC-1295, COVID-19") == "G L P one and C J C twelve ninety-five, COVID nineteen"
+    assert pronounce("HIV/AIDS and/or 24/7 & 3/4") == "HIV or AIDS and or twenty-four seven and 3 out of 4"
+    line = Line(beat="b1", text="BPC-157 at 5 mg", say="")
+    assert line.spoken == "B P C one fifty-seven at 5 milligrams"
+    assert script.spoken_problems(_script(("b1", "GHK-Cu, 80 ng/ml.", ""), ("b2", "a", ""), ("b3", "b", ""))) == []

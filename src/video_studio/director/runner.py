@@ -209,6 +209,7 @@ def run_director(
     (a plan-only run: brief to shot list without paying for media or rendering)."""
     (job_dir / "director").mkdir(parents=True, exist_ok=True)
     state = State(job_dir)
+    state.failed = None  # a rerun starts clean; it is set again if this run fails
     config = config or config_from(settings)
     budget = Budget(config.max_usd, config.max_seconds)
     budget.usage = list(state.usage)  # a resumed job keeps what it already spent
