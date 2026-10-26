@@ -323,12 +323,15 @@ class PexelsStock:
     def fetch(self, candidate: Candidate, dest_dir: Path) -> Path:
         ext = "mp4" if candidate.kind == "video" else "jpg"
         dest = dest_dir / f"{candidate.id}.{ext}"
-        if not dest.exists():
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            data = _get(self._client, candidate.url or "", MAX_FILE_BYTES)
-            tmp = dest.with_suffix(".part")
-            tmp.write_bytes(data)
-            tmp.replace(dest)
+        with self._lock:
+            file_lock = self._key_locks.setdefault(f"file:{dest}", threading.Lock())
+        with file_lock:  # two shots may share a clip (a borrowed beat): download it once
+            if not dest.exists():
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                data = _get(self._client, candidate.url or "", MAX_FILE_BYTES)
+                tmp = dest.with_suffix(".part")
+                tmp.write_bytes(data)
+                tmp.replace(dest)
         return dest
 
 

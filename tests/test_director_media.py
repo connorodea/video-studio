@@ -201,3 +201,15 @@ def test_fal_refusal_marks_ai_images_unavailable(tmp_path):
     with pytest.raises(ProviderError):
         fal.generate("an octopus", 2, tmp_path, "s1")
     assert not fal.available()
+
+
+def test_one_clip_fetched_by_two_shots_at_once_downloads_once(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    seen: list[str] = []
+    stock = PexelsStock("key", client=_client(seen), sleep=lambda _s: None)
+    cand = stock.search("octopus", "video", 1, 1, tmp_path, set(), subject="octopus")[0]
+    with ThreadPoolExecutor(4) as ex:
+        paths = list(ex.map(lambda _: stock.fetch(cand, tmp_path / "media"), range(4)))
+    assert len(set(paths)) == 1 and paths[0].exists()
+    assert sum(u.endswith(".mp4") for u in seen) == 1
