@@ -41,6 +41,18 @@ class Settings(BaseSettings):
     research_cache_dir: Path | None = None  # empty = <data_dir>/research-cache
     research_cache_ttl_s: int = Field(default=7 * 86400, ge=0)
     research_contact_email: str = ""  # optional; NCBI asks E-utilities callers for a contact address
+    # Director pipeline (docs/pipeline/PIPELINE.md): staged, gated production. auto = director when scripts come
+    # from OpenRouter (production), the one-shot pipeline otherwise (offline mode, tests).
+    pipeline: Literal["auto", "director", "legacy"] = "auto"
+    director_writer_model: str = "anthropic/claude-sonnet-5"
+    director_judge_model: str = "anthropic/claude-sonnet-5"
+    director_vision_model: str = "google/gemini-3.8-flash"
+    director_cheap_model: str = "anthropic/claude-haiku-5.5"
+    director_max_usd_per_job: float = Field(default=1.00, gt=0, le=10)
+    director_candidates: int = Field(default=3, ge=1, le=6)
+    director_max_retries: int = Field(default=2, ge=0, le=4)
+    director_music: Literal["auto", "off"] = "auto"  # auto: a ducked music bed when the template has none
+    director_align: Literal["auto", "off"] = "auto"  # auto: Whisper word timing when the asr extra is installed
     pexels_api_key: str = Field(default="", repr=False)
     # fal.ai AI visuals: FLUX schnell images, plus LTX-Video clips for the first `fal_video_scenes` scenes.
     fal_api_key: str = Field(default="", repr=False)
