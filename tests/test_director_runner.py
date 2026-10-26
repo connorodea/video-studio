@@ -254,3 +254,38 @@ def test_low_final_qa_with_nothing_a_rerender_can_fix_fails_without_retrying(tmp
         _run(tmp_path, fx.scripted(final_total=4.0))
     state = json.loads((tmp_path / "job" / "director" / "state.json").read_text())
     assert state["stages"]["final_qa"]["attempts"] == 1 and state["stages"]["assembly"]["attempts"] == 1
+
+
+class _NonMedicalResearcher:
+    """Research is configured but judges the topic non-medical, so nothing gets fact-checked."""
+
+    def budget(self):
+        from video_studio.research.llm import Budget
+
+        return Budget(0.5, 600)
+
+    def decide(self, topic, budget):
+        from video_studio.research import Decision
+
+        return Decision(False, "not a medical topic")
+
+
+def test_a_medical_script_on_an_unresearched_topic_fails_visibly(tmp_path, fast_render):
+    replies = fx.scripted()
+    script = next(r for r in replies if r["step"] == "script")
+    script["reply"]["lines"][1]["text"] = "BPC-157 rebuilt the torn tendons of every octopus arm."
+    deps, chat = fx.deps(replies)
+    deps.researcher = _NonMedicalResearcher()
+    with pytest.raises(ProviderError, match=r"about a medical subject \(it names 'BPC-157'\)") as exc:
+        run_director(
+            "Why octopuses are so intelligent",
+            tmp_path / "job",
+            deps,
+            fx.settings(tmp_path),
+            template=get_template("calm"),
+            max_duration_ms=15_000,
+            config=fx.config(),
+        )
+    assert not exc.value.retryable
+    summary = json.loads((tmp_path / "job" / "director" / "summary.json").read_text())
+    assert summary["failed"]["stage"] == "script" and "critic" not in chat.calls

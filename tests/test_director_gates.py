@@ -409,3 +409,25 @@ def test_fact_check_corrections_are_re_judged_and_sent_back_to_the_writer(tmp_pa
     assert not gate.passed and chat.calls == ["critic:after-verify"]
     assert "after the fact-check corrections the script scores 5.0" in gate.feedback
     assert "'$100 a month from 25 wins.' -> '$200 a month from 25 wins.'" in gate.feedback
+
+
+def test_unresearched_backstop_checks_script_hook_and_shot_text(tmp_path):
+    from video_studio.providers.base import ProviderError
+
+    c = ctx(tmp_path, angle=_plan(["Octopus arms think.", "Brains in arms?", "Eight minds."], on_screen="Arms think"))
+    clean = _script(("b1", "Octopus arms think.", ""), ("b2", "a b", ""), ("b3", "c d", ""))
+    script.unresearched_backstop(c, script.script_texts(c, clean))  # research off: nothing to back up
+    c.deps.researcher = object()
+    script.unresearched_backstop(c, script.script_texts(c, clean))
+    for bad in (
+        _script(("b1", "Octopus arms think.", ""), ("b2", "Then inject it daily.", ""), ("b3", "c d", "")),
+        _script(("b1", "Octopus arms think.", "Semaglutide arms think."), ("b2", "a b", ""), ("b3", "c d", "")),
+    ):
+        with pytest.raises(ProviderError, match="about a medical subject") as exc:
+            script.unresearched_backstop(c, script.script_texts(c, bad))
+        assert not exc.value.retryable
+    c.artifacts["angle"] = _plan(["Octopus arms think.", "Brains in arms?", "Eight minds."], on_screen="Like BPC-157?")
+    with pytest.raises(ProviderError, match="BPC-157"):
+        script.unresearched_backstop(c, script.script_texts(c, clean))
+    c.sheet = object()  # researched: the fact-check covers it
+    script.unresearched_backstop(c, script.script_texts(c, clean))

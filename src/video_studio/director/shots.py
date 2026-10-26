@@ -68,6 +68,10 @@ def run_shots(ctx: Ctx, feedback: str) -> ShotList:
                 }
             )
         )
+    from video_studio.director.script import unresearched_backstop
+
+    # Queries and prompts become pictures and overlays become on-screen text: they are checked like the script.
+    unresearched_backstop(ctx, [t for s in fixed for t in (s.query, s.prompt, s.on_screen)])
     return ShotList(style=shots.style, shots=fixed)
 
 

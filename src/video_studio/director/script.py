@@ -21,6 +21,7 @@ from video_studio.director.models import (
 )
 from video_studio.director.plan import fact_block
 from video_studio.director.speech import pronounce
+from video_studio.providers.base import ProviderError
 
 MAX_LINE_WORDS = 22
 WORD_TOLERANCE = 0.15
@@ -51,6 +52,29 @@ def script_block(script: DirectorScript) -> str:
     return "\n".join(rows)
 
 
+def unresearched_backstop(ctx: Ctx, texts: list[str]) -> None:
+    """Research ran and judged the topic non-medical, so nothing was fact-checked: a medical script (or shot text)
+    must not ship. Same check and message as the one-shot pipeline; with research off there is nothing to back up."""
+    if ctx.sheet is not None or ctx.deps.researcher is None:
+        return
+    from video_studio.research import unresearched_medical
+
+    why = unresearched_medical([t for t in texts if t])
+    if why:
+        raise ProviderError(
+            f"This video turned out to be about a medical subject ({why}), but its topic did not look "
+            "medical, so it was not fact-checked. Name the substance or condition in the topic.",
+            retryable=False,
+        )
+
+
+def script_texts(ctx: Ctx, script: DirectorScript) -> list[str]:
+    """Everything of a script that is spoken, shown or published: title, hook overlay, each line and its `say`."""
+    plan = ctx.artifacts.get("angle")
+    hook = [plan.hook.text, plan.hook.on_screen] if isinstance(plan, AnglePlan) else []
+    return [script.title, *hook, *(t for line in script.lines for t in (line.text, line.say))]
+
+
 # --- script ----------------------------------------------------------------------------------------------------
 
 
@@ -69,6 +93,7 @@ def run_script(ctx: Ctx, feedback: str) -> DirectorScript:
         user += revision(ctx, "script", feedback, "script")
     step = "script" if not feedback else "script:rewrite"
     draft = ctx.director.ask(step, "writer", system, user, DirectorScript, temperature=0.6)
+    unresearched_backstop(ctx, script_texts(ctx, draft))
     return DirectorScript(title=draft.title, lines=[part for line in draft.lines for part in split_line(line)])
 
 
@@ -254,7 +279,11 @@ def _verify_general(ctx: Ctx, script: DirectorScript) -> Verification:
 
 def run_verify(ctx: Ctx, feedback: str) -> Verification:
     script: DirectorScript = ctx.artifacts["script"]  # type: ignore[assignment]
-    return _verify_research(ctx, script) if ctx.sheet is not None else _verify_general(ctx, script)
+    if ctx.sheet is not None:
+        return _verify_research(ctx, script)
+    v = _verify_general(ctx, script)
+    unresearched_backstop(ctx, script_texts(ctx, v.script))  # a fact-check rewrite is new text too
+    return v
 
 
 def gate_verify(ctx: Ctx, v: Verification) -> GateResult:
