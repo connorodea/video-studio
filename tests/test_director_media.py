@@ -129,3 +129,22 @@ def test_search_backs_off_on_429_and_caches_pages(tmp_path):
     assert calls["n"] == 2 and 3.0 in slept
     stock.search("octopus", "image", 2, 1, tmp_path, set())
     assert calls["n"] == 2  # second identical search comes from the cache
+
+
+def test_ranking_prefers_descriptions_that_match_the_shot(tmp_path):
+    from video_studio.director.media import overlap
+
+    assert overlap("octopus opening a glass jar in an aquarium", "octopus opening jar puzzle") == 3
+    stock = PexelsStock("key", client=_client([]))
+    found = stock.search("octopus", "video", 2, 1, tmp_path, set(), subject="octopus", rank="octopus swimming aquarium")
+    assert [c.id for c in found] == ["pexels-v4", "pexels-v2"]
+
+
+def test_identical_concurrent_searches_make_one_request(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    seen: list[str] = []
+    stock = PexelsStock("key", client=_client(seen), sleep=lambda _s: None)
+    with ThreadPoolExecutor(4) as ex:
+        list(ex.map(lambda _: stock.search("octopus", "video", 1, 1, tmp_path, set(), subject="octopus"), range(4)))
+    assert sum("/videos/search" in u for u in seen) == 1

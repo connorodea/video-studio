@@ -52,6 +52,7 @@ MAX_FILE_BYTES = 200 * 1024 * 1024
 PASS_RELEVANCE, PASS_QUALITY = 6.0, 5.0
 WORKERS = 4
 PER_PAGE = 20
+SUBJECT_PAGE = 80  # Pexels' maximum: one wide search per subject serves every shot about it
 MIN_INTERVAL_S = 1.2
 
 
@@ -115,6 +116,15 @@ def excluded(text: str, words: list[str]) -> bool:
     return any(mentions(text, w) for w in words if w.strip())
 
 
+_STOP = frozenset("with from that this into over under their about while they them what when where which".split())
+
+
+def overlap(text: str, wanted: str) -> int:
+    """How many distinct content words of `wanted` (4+ letters, by 5-letter stem) appear in `text`."""
+    have = {w[:5] for w in re.findall(r"[a-z]+", text.lower())}
+    return len({w[:5] for w in re.findall(r"[a-z]+", wanted.lower()) if len(w) >= 4 and w not in _STOP} & have)
+
+
 def mentions(text: str, subject: str) -> bool:
     """True when every word of `subject` (3+ letters) appears in `text`, by 5-letter stem (octopus ~ octopuses)."""
     words = re.findall(r"[a-z]+", text.lower())
@@ -143,21 +153,32 @@ class PexelsStock:
         self._key = api_key
         self._client = client or httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0))
         self._cache, self._ttl, self._sleep = cache_dir, cache_ttl_s, sleep
-        self._lock, self._last = threading.Lock(), 0.0
+        self._lock, self._pace_lock, self._last = threading.Lock(), threading.Lock(), 0.0
+        self._pages: dict[str, dict] = {}  # this process's copy of every page fetched
+        self._key_locks: dict[str, threading.Lock] = {}
 
     def _pace(self) -> None:
         """Pexels throttles bursts ("Throttle limit exceeded"): searches from all shot workers go out one at a time,
         at most one per MIN_INTERVAL_S."""
-        with self._lock:
+        with self._pace_lock:
             wait = self._last + MIN_INTERVAL_S - time.monotonic()
             if wait > 0:
                 self._sleep(wait)
             self._last = time.monotonic()
 
-    def _search(self, url: str, query: str, page: int) -> dict[str, Any]:
-        """One search page, from the disk cache when fresh. HTTP 429 (Pexels' burst limit) backs off and retries."""
-        params = {"query": query, "orientation": "portrait", "per_page": PER_PAGE, "page": page}
+    def _search(self, url: str, query: str, page: int, per_page: int = PER_PAGE) -> dict[str, Any]:
+        """One search page, from memory or the disk cache when fresh; concurrent identical searches wait for one
+        request. HTTP 429 backs off and retries."""
+        params = {"query": query, "orientation": "portrait", "per_page": per_page, "page": page}
         key = hashlib.sha256(json.dumps([url, params], sort_keys=True).encode()).hexdigest()
+        with self._lock:
+            key_lock = self._key_locks.setdefault(key, threading.Lock())
+        with key_lock:
+            if key not in self._pages:
+                self._pages[key] = self._fetch_page(url, params, key)
+            return self._pages[key]
+
+    def _fetch_page(self, url: str, params: dict, key: str) -> dict[str, Any]:
         cached = self._cache / f"{key}.json" if self._cache else None
         if cached and cached.exists() and time.time() - cached.stat().st_mtime < self._ttl:
             return json.loads(cached.read_text())
@@ -195,11 +216,11 @@ class PexelsStock:
         m = re.search(r"/video/([^/]+?)-?\d*/?$", url or "")
         return (m.group(1) if m else "").replace("-", " ")
 
-    def _rows(self, query: str, kind: str, page: int) -> list[tuple[str, dict]]:
+    def _rows(self, query: str, kind: str, page: int, per_page: int) -> list[tuple[str, dict]]:
         if kind == "video":
-            items = self._search(self.VIDEOS, query, page).get("videos") or []
+            items = self._search(self.VIDEOS, query, page, per_page).get("videos") or []
             return [(self._slug(v.get("url", "")), v) for v in items]
-        items = self._search(self.PHOTOS, query, page).get("photos") or []
+        items = self._search(self.PHOTOS, query, page, per_page).get("photos") or []
         return [(p.get("alt") or "", p) for p in items]
 
     def search(
@@ -212,11 +233,16 @@ class PexelsStock:
         exclude: set[str],
         subject: str = "",
         avoid: list[str] | None = None,
+        rank: str = "",
+        per_page: int = PER_PAGE,
     ) -> list[Candidate]:
-        """Up to n candidates; with `subject`, only results whose description mentions it and none of `avoid`."""
-        rows = self._rows(query, kind, page)
+        """Up to n candidates; with `subject`, only results whose description mentions it and none of `avoid`;
+        with `rank`, the results whose description shares most words with it come first."""
+        rows = self._rows(query, kind, page, per_page)
         if subject:
             rows = [r for r in rows if mentions(r[0], subject) and not excluded(r[0], avoid or [])]
+        if rank:
+            rows = sorted(rows, key=lambda r: -overlap(r[0], rank))
         out: list[Candidate] = []
         for text, item in rows:
             cand = self._candidate(kind, item, text, thumbs, exclude)
@@ -343,22 +369,37 @@ def _ai_prompt(shot: Shot, style) -> str:
 
 
 def _stock(ctx: Ctx, shot: Shot, query: str, page: int, exclude: set[str], n: int) -> list[Candidate]:
-    """Subject-matched stock candidates, cheapest searches first: the full query in the shot's preferred kind, then
-    the subject alone (shared by every shot about it, so mostly served from the search cache), then the subject in
-    the other kind. Free Pexels keys allow about 200 searches an hour."""
+    """Subject-matched stock candidates ranked against the shot. First pass: one wide search per subject and kind,
+    shared by every shot about that subject (free Pexels keys allow about 200 searches an hour), ranked by how much
+    of the shot's query and intent each result's description mentions. Regeneration (page > 1): the judge's query
+    first, then deeper into the subject's results."""
     assert ctx.deps.stock is not None
     thumbs = ctx.job_dir / "director" / "candidates" / "thumbs"
     kinds = ["video", "image"] if shot.source == "stock_video" else ["image", "video"]
     subject = shot.subject or query
+    rank = f"{query} {shot.intent}"
+    if page == 1:
+        plan = [(subject, kinds[0], 1, SUBJECT_PAGE), (subject, kinds[1], 1, SUBJECT_PAGE)]
+    else:
+        plan = [(query, kinds[0], 1, PER_PAGE), (subject, kinds[0], page, SUBJECT_PAGE)]
     found: list[Candidate] = []
-    for q, kind in dict.fromkeys([(query, kinds[0]), (subject, kinds[0]), (subject, kinds[1])]):
+    for q, kind, pg, per in plan:
         found += ctx.deps.stock.search(
-            q, kind, n - len(found), page, thumbs, exclude | {c.id for c in found}, shot.subject, shot.exclude
+            q,
+            kind,
+            n - len(found),
+            pg,
+            thumbs,
+            exclude | {c.id for c in found},
+            shot.subject,
+            shot.exclude,
+            rank=rank,
+            per_page=per,
         )
         if len(found) >= n:
             return found
     if not found and page == 1:  # nothing described with the subject: the vision judge decides among plain results
-        found = ctx.deps.stock.search(query, kinds[0], n, page, thumbs, exclude)
+        found = ctx.deps.stock.search(query, kinds[0], n, 1, thumbs, exclude)
     return found
 
 

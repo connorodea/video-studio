@@ -32,6 +32,8 @@ class StockSource(Protocol):
         exclude: set[str],
         subject: str = "",
         avoid: list[str] | None = None,
+        rank: str = "",
+        per_page: int = 20,
     ) -> list[Candidate]: ...
 
     def fetch(self, candidate: Candidate, dest_dir: Path) -> Path: ...
