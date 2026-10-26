@@ -428,7 +428,9 @@ def _judge_shot(ctx: Ctx, shot: Shot, line: str, style, pool: list[Candidate]) -
     cands, seen = pool, {c.id for c in pool}
     for attempt in range(1, max_attempts + 1):
         j.attempts = attempt
-        if cands and (ctx.director.degraded or cands[0].source == "procedural" or not ctx.director.can_afford()):
+        if cands and (
+            ctx.director.degraded or cands[0].source == "procedural" or not ctx.director.can_afford("vision")
+        ):
             j.unjudged = cands[0]
             return j
         verdict = None

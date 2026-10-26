@@ -95,13 +95,13 @@ def judged(
     if total is None:
         return GateResult(passed=not hard, problems=hard, feedback="\n".join(hard), degraded=True, threshold=threshold)
     passed = not hard and total >= threshold
-    msgs = hard + ([] if total >= threshold else [f"judge score {total:.1f} is below {threshold:.1f}"]) + problems
+    low = [] if total >= threshold else [f"judge score {total:.1f} is below {threshold:.1f}"]
     return GateResult(
         passed=passed,
         score=round(total, 2),
         threshold=threshold,
-        problems=msgs if not passed else problems,
-        feedback="\n".join([*hard, *problems, feedback]).strip(),
+        problems=hard + low + problems if not passed else problems,
+        feedback="\n".join([*hard, *low, *problems, feedback]).strip(),
     )
 
 

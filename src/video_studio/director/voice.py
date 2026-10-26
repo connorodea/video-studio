@@ -98,8 +98,9 @@ def voice_for(ctx: Ctx) -> str:
 
 
 def target_wpm(ctx: Ctx) -> float:
+    """The template's pace, kept 3 wpm inside the gate's range: the voice lands within a few wpm of its target."""
     lo, hi = prompts.WPM_RANGE
-    return float(min(max(ctx.template.tts_words_per_minute, lo), hi))
+    return float(min(max(ctx.template.tts_words_per_minute, lo + 3), hi - 3))
 
 
 def run_voice(ctx: Ctx, feedback: str) -> Voice:

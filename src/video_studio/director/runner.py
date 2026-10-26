@@ -203,7 +203,10 @@ def run_director(
     is_cancelled: Callable[[], bool] = lambda: False,
     on_progress: Callable[[float, str], None] = lambda _f, _d: None,
     config: DirectorConfig | None = None,
+    until: str | None = None,
 ) -> dict:
+    """Run (or resume) every stage. With `until`, stop after that stage's group and return the stage summary
+    (a plan-only run: brief to shot list without paying for media or rendering)."""
     (job_dir / "director").mkdir(parents=True, exist_ok=True)
     state = State(job_dir)
     config = config or config_from(settings)
@@ -285,6 +288,8 @@ def run_director(
                 load(group[start])
                 start += 1
             if start == len(group):
+                if until in group:
+                    break
                 continue
             feedback, tries = "", 0
             while True:
@@ -302,6 +307,8 @@ def run_director(
                     raise GateFailed(stage, gate, tries)
                 feedback, start = gate.feedback or "\n".join(gate.problems), 0
                 log.info("director retry", extra={"stage": stage, "group": group[0], "try": tries + 1})
+            if until in group:
+                break
     except (ProviderError, Cancelled) as exc:
         if not isinstance(exc, Cancelled) and not getattr(exc, "retryable", False):
             stage = getattr(exc, "stage", None) or next((s for s in ORDER if state.records[s].status != "passed"), "")
@@ -309,6 +316,11 @@ def run_director(
         state.save(budget.usage)
         _write(job_dir / "director" / "summary.json", stage_summary(state, director))
         raise
+
+    if until is not None:
+        partial = stage_summary(state, director)
+        _write(job_dir / "director" / "summary.json", partial)
+        return partial
 
     from video_studio.render import verify_output
     from video_studio.timeline import Timeline

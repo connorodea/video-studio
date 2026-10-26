@@ -151,7 +151,7 @@ def _verify_research(ctx: Ctx, script: DirectorScript) -> Verification:
 
     sheet = ctx.sheet
     assert sheet is not None
-    if not ctx.director.can_afford():
+    if not ctx.director.can_afford("verify"):
         raise CapReached("the per-job cost cap was reached before the medical fact-check; nothing ships unchecked")
     grounded = GroundedScript(
         title=script.title, sentences=[GroundedSentence(text=line.text, claims=line.claims) for line in script.lines]

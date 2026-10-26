@@ -261,7 +261,7 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
     heard = _transcript(ctx, out)
     error_rate = wer(" ".join(line.spoken for line in script.lines), heard) if heard is not None else None
     review = None
-    if not ctx.director.degraded and ctx.director.can_afford():
+    if not ctx.director.degraded and ctx.director.can_afford("vision"):
         visuals = tl.visuals()
         step = max(1, len(visuals) // QA_FRAMES)
         picks = visuals[::step][:QA_FRAMES]

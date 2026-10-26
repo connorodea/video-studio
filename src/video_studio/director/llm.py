@@ -19,7 +19,9 @@ log = logging.getLogger(__name__)
 M = TypeVar("M", bound=BaseModel)
 
 # Roles a stage can ask for. Settings map each to an OpenRouter model id.
-ROLES = ("writer", "judge", "vision", "cheap")
+ROLES = ("writer", "judge", "vision", "cheap", "verify")
+# Typical cost of one call per role (USD, measured on the 2026-10-25 runs); the cap check starts from these.
+ROLE_COST = {"writer": 0.05, "judge": 0.03, "vision": 0.008, "cheap": 0.002, "verify": 0.02}
 
 
 class Chat(Protocol):
@@ -42,8 +44,8 @@ class DirectorConfig:
     max_usd: float = 1.00
     # Above this share of the cap: one candidate per shot, no judge retries, final QA without the vision model.
     degrade_at: float = 0.7
-    # Never start an LLM call with less than this left: it bounds how far one call can overshoot the cap.
-    reserve_usd: float = 0.03
+    # Floor for the expected cost of one call (see Director.expected); the largest call seen per role raises it.
+    reserve_usd: float = 0.01
     max_seconds: float = 1500
     candidates: int = 3
     max_retries: int = 2
@@ -64,6 +66,7 @@ class Director:
     def __init__(self, chat: Chat, config: DirectorConfig, budget: Budget | None = None) -> None:
         self.chat, self.config = chat, config
         self.budget = budget or Budget(config.max_usd, config.max_seconds)
+        self._largest: dict[str, float] = {}
 
     @property
     def spent(self) -> float:
@@ -73,8 +76,15 @@ class Director:
     def degraded(self) -> bool:
         return self.spent >= self.config.degrade_at * self.config.max_usd
 
-    def can_afford(self) -> bool:
-        return self.spent + self.config.reserve_usd <= self.config.max_usd
+    def expected(self, role: str | None) -> float:
+        """What the next call for `role` will probably cost: the default for the role, or the most a call for it
+        has cost in this job. A call starts only if this fits under the cap, so the cap holds unless one call costs
+        more than any before it."""
+        seen = self._largest.get(role or "", 0.0)
+        return max(ROLE_COST.get(role or "", self.config.reserve_usd), seen, self.config.reserve_usd)
+
+    def can_afford(self, role: str | None = None) -> bool:
+        return self.spent + self.expected(role) <= self.config.max_usd
 
     def ask(
         self,
@@ -86,12 +96,17 @@ class Director:
         temperature: float = 0.3,
         images: list[bytes] | None = None,
     ) -> M:
-        if not self.can_afford():
+        if not self.can_afford(role):
             raise CapReached(
                 f"the per-job cost cap (${self.config.max_usd:.2f}) was reached before {step} (${self.spent:.3f} spent)"
             )
         model = self.config.models[role]
-        return self.chat.structured(step, model, system, user, schema, self.budget, temperature, images=images)
+        mark = len(self.budget.usage)
+        try:
+            return self.chat.structured(step, model, system, user, schema, self.budget, temperature, images=images)
+        finally:
+            cost = sum(u.cost_usd for u in self.budget.usage[mark:])
+            self._largest[role] = max(self._largest.get(role, 0.0), cost)
 
     def charge(self, step: str, model: str, usd: float, seconds: float = 0.0) -> None:
         """Record non-LLM spend (fal images) against the same cap."""
