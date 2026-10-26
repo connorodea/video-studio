@@ -126,6 +126,6 @@ def test_search_backs_off_on_429_and_caches_pages(tmp_path):
         "key", client=httpx.Client(transport=httpx.MockTransport(handler)), cache_dir=tmp_path / "c", sleep=slept.append
     )
     assert stock.search("octopus", "image", 2, 1, tmp_path, set()) == []
-    assert calls["n"] == 2 and slept == [2.0]
+    assert calls["n"] == 2 and 3.0 in slept
     stock.search("octopus", "image", 2, 1, tmp_path, set())
     assert calls["n"] == 2  # second identical search comes from the cache

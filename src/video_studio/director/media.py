@@ -18,6 +18,7 @@ import io
 import json
 import logging
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -51,6 +52,7 @@ MAX_FILE_BYTES = 200 * 1024 * 1024
 PASS_RELEVANCE, PASS_QUALITY = 6.0, 5.0
 WORKERS = 4
 PER_PAGE = 20
+MIN_INTERVAL_S = 1.2
 
 
 def _sha256(path: Path) -> str:
@@ -141,6 +143,16 @@ class PexelsStock:
         self._key = api_key
         self._client = client or httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0))
         self._cache, self._ttl, self._sleep = cache_dir, cache_ttl_s, sleep
+        self._lock, self._last = threading.Lock(), 0.0
+
+    def _pace(self) -> None:
+        """Pexels throttles bursts ("Throttle limit exceeded"): searches from all shot workers go out one at a time,
+        at most one per MIN_INTERVAL_S."""
+        with self._lock:
+            wait = self._last + MIN_INTERVAL_S - time.monotonic()
+            if wait > 0:
+                self._sleep(wait)
+            self._last = time.monotonic()
 
     def _search(self, url: str, query: str, page: int) -> dict[str, Any]:
         """One search page, from the disk cache when fresh. HTTP 429 (Pexels' burst limit) backs off and retries."""
@@ -150,13 +162,14 @@ class PexelsStock:
         if cached and cached.exists() and time.time() - cached.stat().st_mtime < self._ttl:
             return json.loads(cached.read_text())
         for attempt in range(5):
+            self._pace()
             try:
                 r = self._client.get(url, params=params, headers={"Authorization": self._key})
             except httpx.HTTPError as exc:
                 raise ProviderError(f"pexels search failed: {exc}", retryable=True) from exc
             if r.status_code != 429 or attempt == 4:
                 break
-            self._sleep(2.0 * (attempt + 1))
+            self._sleep(3.0 * (attempt + 1))
         if r.status_code >= 300:
             raise ProviderError(
                 f"pexels search failed with HTTP {r.status_code}", retryable=r.status_code in (429, 500, 502, 503)
