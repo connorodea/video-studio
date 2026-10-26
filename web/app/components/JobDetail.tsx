@@ -57,6 +57,9 @@ function friendlyError(job: Job): string {
   const raw = (job.error ?? "").toLowerCase();
   if (raw.includes("quota") || raw.includes("budget")) return "Your plan's video limit was reached for this period.";
   if (raw.includes("timeout") || raw.includes("timed out")) return `The ${stage ?? "render"} step took too long and was stopped.`;
+  // Director pipeline: a quality gate that still failed after its retries, or the per-job AI cost cap.
+  if (raw.startsWith("quality gate")) return `Quality check failed at the ${stage ?? "quality"} step, after its retries.`;
+  if (raw.includes("cost cap")) return "This video reached its AI cost limit before it was finished.";
   return stage ? `Something went wrong during the ${stage} step.` : "Something went wrong while making this video.";
 }
 
