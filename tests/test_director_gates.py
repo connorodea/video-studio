@@ -362,3 +362,15 @@ def test_a_line_counts_as_heard_despite_misheard_names():
     heard = "semagludide sold as ozenpik cut weight by 15 percent in the step one trial"
     assert assemble.was_heard(said, heard)
     assert not assemble.was_heard("octopus arms think on their own", heard)
+
+
+def test_a_rewrite_that_drops_the_animal_label_gets_it_back():
+    from tests.test_research_guard import sheet as research_sheet
+    from video_studio.research.sources import PRECLINICAL
+
+    sheet = research_sheet()
+    pre = next(cid for cid, (_t, level) in sheet.claim_map().items() if level in PRECLINICAL)
+    human = next(cid for cid, (_t, level) in sheet.claim_map().items() if level not in PRECLINICAL)
+    assert script._relabel("Tendons healed faster.", [pre], sheet).startswith("In ")
+    assert script._relabel("Tendons healed faster.", [human], sheet) == "Tendons healed faster."
+    assert script._relabel("In rats, tendons healed faster.", [pre], sheet) == "In rats, tendons healed faster."

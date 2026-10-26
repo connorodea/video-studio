@@ -196,10 +196,22 @@ def _verify_research(ctx: Ctx, script: DirectorScript) -> Verification:
         if row["action"] == "kept":
             lines.append(line)
         elif row["action"] == "rewritten":
-            lines.append(Line(beat=line.beat, text=row["final_text"], claims=line.claims))
+            text = _relabel(row["final_text"], line.claims, sheet)
+            lines.append(Line(beat=line.beat, text=text, claims=line.claims))
     coverage = round(len(lines) / len(script.lines), 3)
     final = DirectorScript(title=script.title, lines=lines or script.lines[:1])
     return Verification(method="research", rows=rows, coverage=coverage, script=final)
+
+
+def _relabel(text: str, claims: list[str], sheet) -> str:
+    """A fact-checker rewrite can drop "in animals"; restore it the way PR #70 labels its claims."""
+    from video_studio.research.factsheet import _label_preclinical
+    from video_studio.research.sources import PRECLINICAL
+
+    levels = [sheet.claim_map()[c][1] for c in claims if c in sheet.claim_map()]
+    if not levels or not all(level in PRECLINICAL for level in levels):
+        return text
+    return _label_preclinical(text, "animal" if "animal" in levels else "in_vitro")
 
 
 def _verify_general(ctx: Ctx, script: DirectorScript) -> Verification:
