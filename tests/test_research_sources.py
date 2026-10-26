@@ -149,3 +149,13 @@ def test_pubmed_fetch_empty_makes_no_request():
 
     http = CachedHttp(None, client=httpx.Client(transport=httpx.MockTransport(boom)))
     assert pubmed_fetch(http, [], "x") == []
+
+
+def test_chemical_names_are_not_used_as_search_terms():
+    from video_studio.research.sources import searchable
+
+    iupac = "N-(1-oxohexadecyl)-L-alanyl-L-alpha-glutamyl-L-tyrosyl-L-leucyl-L-alpha-aspartyl-L-lysyl"
+    assert searchable(["semaglutide", "Ozempic", iupac, "Ozempic", "glucagon-like peptide 1 receptor agonist"]) == [
+        "semaglutide",
+        "Ozempic",
+    ]
