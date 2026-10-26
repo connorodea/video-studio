@@ -1,0 +1,235 @@
+"""Writing stages: script (from the outline and fact sheet) -> script critic -> verifier.
+
+The three run as one retry group: a failed critic or verifier sends its feedback back to the script writer.
+"""
+
+import re
+
+from video_studio.director import prompts
+from video_studio.director.context import Ctx, checked, judged
+from video_studio.director.llm import CapReached
+from video_studio.director.models import (
+    AnglePlan,
+    Brief,
+    Critique,
+    DirectorScript,
+    FactCheck,
+    GateResult,
+    Line,
+    Outline,
+    Verification,
+)
+from video_studio.director.plan import fact_block
+
+MAX_LINE_WORDS = 22
+WORD_TOLERANCE = 0.15
+# What a TTS voice reads wrong: slashes, letter-number codes (BPC-157, GHK-Cu), unit abbreviations after numbers.
+UNSPEAKABLE = re.compile(
+    r"/|\b[A-Z]{2,}[-‑][A-Za-z0-9]+\b|\b\d+(?:\.\d+)?\s?(?:ng|mg|mcg|µg|ml|mL|kg|mm|cm|nm|IU)\b|[&@#]"
+)
+
+
+def target_words(seconds: float) -> int:
+    return round(seconds * prompts.TARGET_WPM / 60)
+
+
+def outline_block(outline: Outline) -> str:
+    return "\n".join(
+        f"{b.id} [{b.role}] {b.duration_s}s, about {target_words(b.duration_s)} words: {b.purpose}"
+        for b in outline.beats
+    )
+
+
+def script_block(script: DirectorScript) -> str:
+    rows = []
+    for i, line in enumerate(script.lines):
+        say = f" | say: {line.say}" if line.say.strip() else ""
+        claims = f" | claims: {','.join(line.claims)}" if line.claims else ""
+        rows.append(f"{i}. [{line.beat}] {line.text}{say}{claims}")
+    return "\n".join(rows)
+
+
+# --- script ----------------------------------------------------------------------------------------------------
+
+
+def run_script(ctx: Ctx, feedback: str) -> DirectorScript:
+    brief: Brief = ctx.artifacts["brief"]  # type: ignore[assignment]
+    plan: AnglePlan = ctx.artifacts["angle"]  # type: ignore[assignment]
+    outline: Outline = ctx.artifacts["outline"]  # type: ignore[assignment]
+    system = prompts.SCRIPT + (prompts.SCRIPT_RESEARCH_RULES if ctx.sheet is not None else "")
+    user = (
+        f"Topic: {ctx.topic}\nAudience: {brief.audience}\nTone: {brief.tone}\nKey message: {brief.key_message}\n"
+        f"Angle: {plan.angle.angle}\nChosen hook: {plan.hook.text}\n"
+        f"Total budget: about {target_words(outline.total_s)} spoken words.\nOutline:\n{outline_block(outline)}"
+        f"{fact_block(ctx)}"
+    )
+    if feedback:
+        user += f"\n\nYour previous script was rejected. Fix every problem:\n{feedback}"
+    step = "script" if not feedback else "script:rewrite"
+    return ctx.director.ask(step, "writer", system, user, DirectorScript, temperature=0.6)
+
+
+def spoken_problems(script: DirectorScript) -> list[str]:
+    return [
+        f"line {i} would be mispronounced ({m.group(0)!r}); put a spelled-out version in 'say'"
+        for i, line in enumerate(script.lines)
+        if (m := UNSPEAKABLE.search(line.spoken))
+    ]
+
+
+def script_problems(ctx: Ctx, script: DirectorScript) -> list[str]:
+    outline: Outline = ctx.artifacts["outline"]  # type: ignore[assignment]
+    order = [b.id for b in outline.beats]
+    problems = []
+    seen = [line.beat for line in script.lines]
+    unknown = sorted({b for b in seen if b not in order})
+    if unknown:
+        problems.append(f"lines refer to beats that are not in the outline: {unknown}")
+    missing = [b for b in order if b not in seen]
+    if missing:
+        problems.append(f"beats without a line: {missing}")
+    idx = [order.index(b) for b in seen if b in order]
+    if idx != sorted(idx):
+        problems.append("lines must follow the outline's beat order")
+    target = target_words(outline.total_s)
+    if abs(script.words - target) > WORD_TOLERANCE * target:
+        problems.append(f"script has {script.words} spoken words; the budget is {target} ±{WORD_TOLERANCE:.0%}")
+    for i, line in enumerate(script.lines):
+        n = len(line.text.split())
+        if n > MAX_LINE_WORDS:
+            problems.append(f"line {i} has {n} words; at most {MAX_LINE_WORDS}")
+        low = line.spoken.lower()
+        problems += [f"line {i} uses filler {f!r}" for f in prompts.FILLER if f in low]
+    problems += spoken_problems(script)
+    if ctx.sheet is not None:
+        from video_studio.research.rules import SENTENCE_RULES, check_script
+
+        violations = check_script(
+            [(line.text, line.claims) for line in script.lines], ctx.sheet.claim_map(), ctx.sheet.required_claims()
+        )
+        problems += [v.describe() for v in violations]
+        for i, line in enumerate(script.lines):
+            if line.say.strip():
+                problems += [
+                    f"line {i} 'say' breaks {name}" for name, p in SENTENCE_RULES.items() if p.search(line.say)
+                ]
+    return problems
+
+
+def gate_script(ctx: Ctx, script: DirectorScript) -> GateResult:
+    return checked(script_problems(ctx, script))
+
+
+# --- critic ----------------------------------------------------------------------------------------------------
+
+
+def run_critic(ctx: Ctx, feedback: str) -> Critique | None:
+    if ctx.director.degraded:
+        return None
+    script: DirectorScript = ctx.artifacts["script"]  # type: ignore[assignment]
+    plan: AnglePlan = ctx.artifacts["angle"]  # type: ignore[assignment]
+    outline: Outline = ctx.artifacts["outline"]  # type: ignore[assignment]
+    user = (
+        f"Topic: {ctx.topic}\nChosen hook: {plan.hook.text}\nOutline:\n{outline_block(outline)}\n\n"
+        f"Script (title: {script.title}):\n{script_block(script)}"
+    )
+    return ctx.director.ask("critic", "judge", prompts.CRITIC, user, Critique, temperature=0.0)
+
+
+def gate_critic(ctx: Ctx, critique: Critique | None) -> GateResult:
+    threshold = ctx.director.config.threshold("critic", 7.5)
+    if critique is None:
+        return judged(None, threshold, [])
+    return judged(critique.total, threshold, critique.problems, critique.feedback)
+
+
+# --- verifier (PR #70 for health topics; a knowledge fact-check otherwise) --------------------------------------
+
+
+def _verify_research(ctx: Ctx, script: DirectorScript) -> Verification:
+    from video_studio.research.script import GroundedScript, GroundedSentence, apply_verdicts, verify
+
+    sheet = ctx.sheet
+    assert sheet is not None
+    if not ctx.director.can_afford():
+        raise CapReached("the per-job cost cap was reached before the medical fact-check; nothing ships unchecked")
+    grounded = GroundedScript(
+        title=script.title, sentences=[GroundedSentence(text=line.text, claims=line.claims) for line in script.lines]
+    )
+    verdicts = verify(grounded, sheet, ctx.director.chat, ctx.director.config.models["verify"], ctx.director.budget)
+    _, rows = apply_verdicts(grounded, verdicts)
+    lines = []
+    for line, row in zip(script.lines, rows, strict=True):
+        if row["action"] == "kept":
+            lines.append(line)
+        elif row["action"] == "rewritten":
+            lines.append(Line(beat=line.beat, text=row["final_text"], claims=line.claims))
+    coverage = round(len(lines) / len(script.lines), 3)
+    final = DirectorScript(title=script.title, lines=lines or script.lines[:1])
+    return Verification(method="research", rows=rows, coverage=coverage, script=final)
+
+
+def _verify_general(ctx: Ctx, script: DirectorScript) -> Verification:
+    if ctx.director.degraded:
+        return Verification(method="skipped", script=script)
+    numbered = "\n".join(f"{i}. {line.text}" for i, line in enumerate(script.lines))
+    out = ctx.director.ask(
+        "verify:facts", "judge", prompts.FACTCHECK, f"Topic: {ctx.topic}\n\n{numbered}", FactCheck, temperature=0.0
+    )
+    by_index = {v.index: v for v in out.lines}
+    rows, lines = [], []
+    for i, line in enumerate(script.lines):
+        v = by_index.get(i)
+        verdict = v.verdict if v else "ok"
+        action, final = "kept", line.text
+        if verdict == "imprecise" and v and v.rewrite and v.rewrite.strip():
+            action, final = "rewritten", v.rewrite.strip()
+        elif verdict != "ok":
+            action, final = "flagged", line.text
+        rows.append(
+            {
+                "text": line.text,
+                "verdict": verdict,
+                "reason": v.reason if v else "",
+                "action": action,
+                "final_text": final,
+            }
+        )
+        lines.append(line if action != "rewritten" else Line(beat=line.beat, text=final, claims=line.claims))
+    return Verification(method="factcheck", rows=rows, script=DirectorScript(title=script.title, lines=lines))
+
+
+def run_verify(ctx: Ctx, feedback: str) -> Verification:
+    script: DirectorScript = ctx.artifacts["script"]  # type: ignore[assignment]
+    return _verify_research(ctx, script) if ctx.sheet is not None else _verify_general(ctx, script)
+
+
+def gate_verify(ctx: Ctx, v: Verification) -> GateResult:
+    problems = []
+    if v.method == "research":
+        from video_studio.research.rules import check_script
+
+        min_cov = ctx.settings.research_min_coverage
+        if v.coverage < min_cov:
+            problems.append(f"only {v.coverage:.0%} of lines were supported by the fact sheet; need {min_cov:.0%}")
+        problems += [
+            f"removed by fact-checker: {r['text']!r} ({r['reason']})" for r in v.rows if r["action"] == "removed"
+        ]
+        violations = check_script(
+            [(line.text, line.claims) for line in v.script.lines], ctx.sheet.claim_map(), ctx.sheet.required_claims()
+        )
+        problems += [x.describe() for x in violations]
+        if v.coverage >= min_cov and not violations:
+            # Removed lines are reported to the writer only if the gate fails for another reason.
+            problems = [p for p in problems if not p.startswith("removed by fact-checker")]
+    elif v.method == "factcheck":
+        problems += [f"false statement: {r['text']!r} ({r['reason']})" for r in v.rows if r["action"] == "flagged"]
+    outline: Outline = ctx.artifacts["outline"]  # type: ignore[assignment]
+    kept_beats = {line.beat for line in v.script.lines}
+    for b in (outline.beats[0], outline.beats[-1]):
+        if b.id not in kept_beats:
+            problems.append(f"the {b.role} beat {b.id} lost all its lines in fact-checking")
+    problems += spoken_problems(v.script)  # a fact-checker rewrite may reintroduce an unspeakable code
+    gate = checked(problems)
+    gate.degraded = v.method == "skipped"
+    return gate
