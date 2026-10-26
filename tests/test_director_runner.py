@@ -156,12 +156,13 @@ def test_cost_cap_degrades_judges_and_then_stops(tmp_path, fast_render):
 
 
 def test_cheap_degraded_run_completes_under_the_cap(tmp_path, fast_render):
-    # $0.12 per call: judges stop at $0.70; writers still run; vision QA is skipped; the video still ships.
-    replies = [r for r in fx.scripted() if not r["step"].startswith(("vision", "final_qa"))]
-    summary, chat, _ = _run(tmp_path, replies, cost=0.12, config=fx.config(max_usd=1.0, degrade_at=0.5))
+    # $0.12 per call: judges stop past $0.50; vision QA keeps running while a call fits; the cap holds.
+    summary, chat, _ = _run(tmp_path, fx.scripted(), cost=0.12, config=fx.config(max_usd=1.0, degrade_at=0.5))
     d = summary["director"]
+    stages = {s["id"]: s for s in d["stages"]}
     assert d["degraded"] and d["cost_usd"] <= 1.0
-    assert not any(c.startswith("vision") for c in chat.calls)
+    assert "critic" not in chat.calls and stages["critic"]["degraded"]
+    assert any(c.startswith("vision") for c in chat.calls)
 
 
 def test_plan_only_run_on_recorded_replies(tmp_path):

@@ -355,3 +355,10 @@ def test_over_long_lines_are_split_at_the_break_nearest_the_middle():
     assert all(p.beat == "b2" and p.claims == ["C1"] for p in parts)
     short = Line(beat="b1", text="Octopus arms think.")
     assert script.split_line(short) == [short]
+
+
+def test_a_line_counts_as_heard_despite_misheard_names():
+    said = "semaglutide sold as ozempic cut weight by fifteen percent in the step one trial"
+    heard = "semagludide sold as ozenpik cut weight by 15 percent in the step one trial"
+    assert assemble.was_heard(said, heard)
+    assert not assemble.was_heard("octopus arms think on their own", heard)

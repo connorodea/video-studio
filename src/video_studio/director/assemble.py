@@ -14,6 +14,7 @@ from pathlib import Path
 
 from video_studio.director import prompts
 from video_studio.director.context import Ctx, checked, judged
+from video_studio.director.llm import CapReached
 from video_studio.director.measure import measure, sample_frames
 from video_studio.director.models import (
     Assembly,
@@ -35,7 +36,11 @@ log = logging.getLogger(__name__)
 HOOK_TEXT_MS = 2500
 MUSIC = ["music-dark-meditations"]
 MUSIC_GAIN_DB = -22.0
-MAX_WER = 0.2
+# Whisper mishears drug and brand names ("Ozempic" -> "Ozenpik"): a medical script with every line spoken
+# measured 24 % word error rate. What the check exists for is lost audio, so a line counts as heard when half its
+# words are in the transcript, and the error rate is only a backstop.
+MAX_WER = 0.35
+HEARD_SHARE = 0.5
 # Final QA is the safety net against broken or unrelated output; quality is gated where it is decided (hook,
 # critic, per-shot vision). The frame judge compresses scores into about 4-7 and gave the same octopus cut 6.5
 # and 6.0 on two runs, so a bar near 6.5 is a coin toss; the one-shot octopus video with no octopus scored 4.5.
@@ -225,6 +230,14 @@ def _norm_words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9']+", text.lower().replace("-", " "))
 
 
+def was_heard(line: str, transcript: str) -> bool:
+    words = [w for w in _norm_words(line) if len(w) > 2]
+    if not words:
+        return True
+    heard = set(_norm_words(transcript))
+    return sum(w in heard for w in words) / len(words) >= HEARD_SHARE
+
+
 def wer(reference: str, hypothesis: str) -> float:
     r, h = _norm_words(reference), _norm_words(hypothesis)
     if not r:
@@ -273,8 +286,9 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
     script = final_script(ctx)
     heard = _transcript(ctx, out)
     error_rate = wer(" ".join(line.spoken for line in script.lines), heard) if heard is not None else None
+    unheard = [i for i, line in enumerate(script.lines) if heard is not None and not was_heard(line.spoken, heard)]
     review = None
-    if not ctx.director.degraded and ctx.director.can_afford("vision"):
+    if ctx.director.can_afford("vision"):  # about a cent: kept in saver mode, dropped only at the cap
         visuals = tl.visuals()
         step = max(1, len(visuals) // QA_FRAMES)
         picks = visuals[::step][:QA_FRAMES]
@@ -287,17 +301,24 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
             said = next((c.text for c in caps if c.start_ms <= ms < c.start_ms + c.duration_ms), "(no caption)")
             listing.append(f"{i}. at {t:.1f}s, caption: {said!r}")
         ctx.note("final_qa", 0.6, "reviewing frames")
-        review = ctx.director.ask(
-            "final_qa",
-            "vision",
-            prompts.FINAL,
-            f"Video topic: {ctx.topic}\nFrames:\n" + "\n".join(listing),
-            FinalReview,
-            0.0,
-            [f.read_bytes() for f in frames],
-        )
+        try:
+            review = ctx.director.ask(
+                "final_qa",
+                "vision",
+                prompts.FINAL,
+                f"Video topic: {ctx.topic}\nFrames:\n" + "\n".join(listing),
+                FinalReview,
+                0.0,
+                [f.read_bytes() for f in frames],
+            )
+        except CapReached:  # at the cap the media checks still run; the frame review is skipped (degraded)
+            review = None
     return FinalQA(
-        media=report.to_dict(), review=review, transcript_wer=error_rate, caption_overlaps=_caption_overlaps(tl)
+        media=report.to_dict(),
+        review=review,
+        transcript_wer=error_rate,
+        unheard_lines=unheard,
+        caption_overlaps=_caption_overlaps(tl),
     )
 
 
@@ -305,6 +326,7 @@ def gate_final_qa(ctx: Ctx, qa: FinalQA) -> GateResult:
     deterministic = list(qa.media.get("problems", []))
     if qa.caption_overlaps:
         deterministic.append(f"{qa.caption_overlaps} caption overlap(s)")
+    deterministic += [f"script line {i} is missing from the audio" for i in qa.unheard_lines]
     if qa.transcript_wer is not None and qa.transcript_wer > MAX_WER:
         deterministic.append(f"transcript differs from the script (word error rate {qa.transcript_wer:.0%})")
     threshold = ctx.director.config.threshold("final_qa", FINAL_THRESHOLD)

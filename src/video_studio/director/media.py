@@ -649,21 +649,20 @@ class _Judged:
 
 def _judge_shot(ctx: Ctx, shot: Shot, line: str, style, pool: list[Candidate]) -> _Judged:
     j = _Judged(shot)
-    max_attempts = 1 + (0 if ctx.director.degraded else ctx.director.config.max_retries)
+    max_attempts = 1 + ctx.director.config.max_retries
     cands, seen = pool, {c.id for c in pool}
     for attempt in range(1, max_attempts + 1):
         j.attempts = attempt
-        if cands and (
-            ctx.director.degraded or cands[0].source == "procedural" or not ctx.director.can_afford("vision")
-        ):
+        if cands and (cands[0].source == "procedural" or not ctx.director.can_afford("vision")):
             j.unjudged = cands[0]
             return j
         verdict = None
         if cands:
             try:
                 verdict = judge_candidates(ctx, shot, line, style, cands, attempt)
-            except CapReached:
-                raise
+            except CapReached:  # another shot's call used the last of the budget: keep the first, unjudged
+                j.unjudged = cands[0]
+                return j
             except ProviderError as exc:  # e.g. the model refuses one image: search again rather than fail the job
                 log.warning("director: vision check of %s failed (%s); searching again", shot.id, str(exc)[:200])
         if verdict is not None:

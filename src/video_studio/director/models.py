@@ -320,6 +320,7 @@ class FinalQA(BaseModel):
     media: dict
     review: FinalReview | None = None
     transcript_wer: float | None = None
+    unheard_lines: list[int] = Field(default_factory=list)
     caption_overlaps: int = 0
 
 
