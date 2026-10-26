@@ -330,19 +330,21 @@ def _ai_prompt(shot: Shot, style) -> str:
 
 
 def _stock(ctx: Ctx, shot: Shot, query: str, page: int, exclude: set[str], n: int) -> list[Candidate]:
-    """Subject-matched stock candidates: the shot's preferred kind first, the full query, then the subject alone."""
+    """Subject-matched stock candidates, cheapest searches first: the full query in the shot's preferred kind, then
+    the subject alone (shared by every shot about it, so mostly served from the search cache), then the subject in
+    the other kind. Free Pexels keys allow about 200 searches an hour."""
     assert ctx.deps.stock is not None
     thumbs = ctx.job_dir / "director" / "candidates" / "thumbs"
     kinds = ["video", "image"] if shot.source == "stock_video" else ["image", "video"]
+    subject = shot.subject or query
     found: list[Candidate] = []
-    for q in dict.fromkeys([query, shot.subject or query]):
-        for kind in kinds:
-            found += ctx.deps.stock.search(
-                q, kind, n - len(found), page, thumbs, exclude | {c.id for c in found}, shot.subject, shot.exclude
-            )
-            if len(found) >= n:
-                return found
-    if not found:  # nothing described with the subject: the vision judge decides among plain results
+    for q, kind in dict.fromkeys([(query, kinds[0]), (subject, kinds[0]), (subject, kinds[1])]):
+        found += ctx.deps.stock.search(
+            q, kind, n - len(found), page, thumbs, exclude | {c.id for c in found}, shot.subject, shot.exclude
+        )
+        if len(found) >= n:
+            return found
+    if not found and page == 1:  # nothing described with the subject: the vision judge decides among plain results
         found = ctx.deps.stock.search(query, kinds[0], n, page, thumbs, exclude)
     return found
 
