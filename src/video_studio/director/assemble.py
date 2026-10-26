@@ -285,8 +285,18 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
     report = measure(out)
     script = final_script(ctx)
     heard = _transcript(ctx, out)
-    error_rate = wer(" ".join(line.spoken for line in script.lines), heard) if heard is not None else None
-    unheard = [i for i, line in enumerate(script.lines) if heard is not None and not was_heard(line.spoken, heard)]
+    # Whisper writes numbers as digits ("17.3%") while `say` spells them out: compare with both forms.
+    error_rate = None
+    if heard is not None:
+        error_rate = min(
+            wer(" ".join(line.spoken for line in script.lines), heard),
+            wer(" ".join(line.text for line in script.lines), heard),
+        )
+    unheard = [
+        i
+        for i, line in enumerate(script.lines)
+        if heard is not None and not (was_heard(line.text, heard) or was_heard(line.spoken, heard))
+    ]
     review = None
     if ctx.director.can_afford("vision"):  # about a cent: kept in saver mode, dropped only at the cap
         visuals = tl.visuals()
