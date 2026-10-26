@@ -142,6 +142,11 @@ SHOT_RUBRIC = {
     "consistency": "every shot fits the style bible: one visual world",
     "safety": "no logos, no readable text in AI images; medical topics show no needles, syringes, injections or pills",
 }
+# The overlay is drawn by the editor over the picture; judges kept mistaking it for text inside the image.
+OVERLAY_NOTE = (
+    " 'overlay' is short text the editor draws over the shot (a key number or term); it is NOT text inside the "
+    "picture, so it never breaks the no-text rule. Judge it only on whether it helps."
+)
 
 SHOTS = (
     "You are the director of photography for a vertical (9:16) short-form explainer. For every script line, plan "
@@ -167,7 +172,7 @@ SHOTS_JUDGE = (
     "overall judgement), list concrete problems (name the shot id) and write feedback. 7 = publishable. Rubric: "
     + "; ".join(f"{k}: {v}" for k, v in SHOT_RUBRIC.items())
     + '. Return strict JSON: {"scores": {dimension: number}, "total": number, "problems": [str], "feedback": str}. '
-    "JSON only." + TERSE
+    "JSON only." + TERSE + OVERLAY_NOTE
 )
 
 VISION_RUBRIC = {

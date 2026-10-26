@@ -41,7 +41,8 @@ def run_shots(ctx: Ctx, feedback: str) -> ShotList:
     fixed = []
     for i, s in enumerate(shots.shots):
         line = min(max(s.line, 0), len(script.lines) - 1)
-        query = s.query.strip() or " ".join(s.intent.split()[:4])  # AI-image shots may omit it; stock is the fallback
+        # Stock search wants a few words; a long query is trimmed rather than sent back for a rewrite.
+        query = " ".join((s.query.strip() or s.intent).split()[:5])
         subject = s.subject.strip() or " ".join(query.split()[:1])
         fixed.append(
             s.model_copy(
@@ -110,7 +111,7 @@ def gate_shots(ctx: Ctx, shots: ShotList) -> GateResult:
     listing = "\n".join(
         f"{s.id} (line {s.line}: {script.lines[s.line].text!r}) [{s.source}] intent: {s.intent} | query: {s.query}"
         + (f" | prompt: {s.prompt}" if s.prompt else "")
-        + (f" | on screen: {s.on_screen}" if s.on_screen else "")
+        + (f" | overlay: {s.on_screen}" if s.on_screen else "")
         for s in shots.shots
     )
     review = ctx.director.ask(
