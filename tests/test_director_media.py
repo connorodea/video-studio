@@ -1,0 +1,110 @@
+"""Pexels candidate search for the director: subject filtering on Pexels' own descriptions, exclusions,
+thumbnails, skipped previews and downloads. HTTP is a MockTransport; nothing leaves the machine."""
+
+import io
+
+import httpx
+from PIL import Image
+
+from video_studio.director.media import PexelsStock
+
+
+def _jpeg() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (400, 600), (20, 80, 140)).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def _video(vid: int, slug: str) -> dict:
+    return {
+        "id": vid,
+        "url": f"https://www.pexels.com/video/{slug}-{vid}/",
+        "image": f"https://images.pexels.com/videos/{vid}/preview.jpg",
+        "duration": 9,
+        "user": {"name": "Ana"},
+        "video_files": [
+            {
+                "file_type": "video/mp4",
+                "width": 720,
+                "height": 1280,
+                "link": f"https://videos.pexels.com/{vid}-720.mp4",
+            },
+            {"file_type": "video/mp4", "width": 1080, "height": 1920, "link": f"https://videos.pexels.com/{vid}.mp4"},
+        ],
+    }
+
+
+def _client(seen: list[str], broken_preview: int | None = None) -> httpx.Client:
+    videos = [
+        _video(1, "jellyfish-drifting-in-blue-water"),
+        _video(2, "an-octopus-crawling-on-a-reef"),
+        _video(3, "grilled-octopus-dish-with-lemon"),
+        _video(4, "octopus-swimming-in-an-aquarium"),
+    ]
+    photos = [
+        {
+            "id": 9,
+            "alt": "Close-up of an octopus on a rock",
+            "photographer": "Lee",
+            "url": "https://www.pexels.com/photo/9/",
+            "width": 3000,
+            "height": 4500,
+            "src": {
+                "original": "https://images.pexels.com/photos/9/o.jpeg",
+                "portrait": "https://images.pexels.com/photos/9/p.jpeg",
+            },
+        }
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if request.url.path == "/videos/search":
+            assert request.headers["Authorization"] == "key"
+            return httpx.Response(200, json={"videos": videos})
+        if request.url.path == "/v1/search":
+            return httpx.Response(200, json={"photos": photos})
+        if broken_preview is not None and f"/{broken_preview}/" in request.url.path:
+            return httpx.Response(404)
+        return httpx.Response(200, content=_jpeg())
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_search_keeps_only_results_that_show_the_subject(tmp_path):
+    seen: list[str] = []
+    stock = PexelsStock("key", client=_client(seen))
+    found = stock.search(
+        "octopus opening jar", "video", 3, 1, tmp_path / "thumbs", set(), subject="octopus", avoid=["dish", "grilled"]
+    )
+    assert [c.id for c in found] == ["pexels-v2", "pexels-v4"]
+    first = found[0]
+    assert first.kind == "video" and first.url == "https://videos.pexels.com/2.mp4" and first.height == 1920
+    assert first.license == "Pexels License" and first.author == "Ana"
+    with Image.open(first.thumb) as im:
+        assert im.width == 320
+    assert not any("jellyfish" in u or "/1/" in u for u in seen if "images.pexels.com" in u)
+
+
+def test_search_without_subject_and_photos(tmp_path):
+    stock = PexelsStock("key", client=_client([]))
+    assert len(stock.search("octopus", "video", 2, 1, tmp_path, set())) == 2
+    photos = stock.search("octopus", "image", 3, 1, tmp_path, set(), subject="octopus")
+    assert [p.id for p in photos] == ["pexels-p9"] and photos[0].url.endswith("h=1920&w=1080")
+
+
+def test_a_broken_preview_skips_the_candidate_instead_of_failing(tmp_path):
+    stock = PexelsStock("key", client=_client([], broken_preview=2))
+    found = stock.search("octopus", "video", 3, 1, tmp_path, set(), subject="octopus")
+    assert [c.id for c in found] == ["pexels-v3", "pexels-v4"]
+
+
+def test_excluded_ids_are_skipped_and_fetch_downloads_once(tmp_path):
+    seen: list[str] = []
+    stock = PexelsStock("key", client=_client(seen))
+    found = stock.search("octopus", "video", 1, 1, tmp_path, {"pexels-v2"}, subject="octopus")
+    assert found[0].id == "pexels-v3"
+    path = stock.fetch(found[0], tmp_path / "media")
+    assert path.read_bytes()[:2] == b"\xff\xd8" and path.name == "pexels-v3.mp4"
+    n = len(seen)
+    stock.fetch(found[0], tmp_path / "media")
+    assert len(seen) == n

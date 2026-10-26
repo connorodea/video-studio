@@ -1,0 +1,263 @@
+"""Unit tests for the director's deterministic gates and helpers. No network, no rendering."""
+
+import pytest
+
+from tests.director_fixtures import config, deps, settings
+from video_studio.align import Word
+from video_studio.director import assemble, plan, script, shots, timing
+from video_studio.director.context import Ctx, checked, judged
+from video_studio.director.llm import CapReached, Director, DirectorConfig, ReplayChat
+from video_studio.director.media import _assign, _borrow, _Judged, excluded, mentions
+from video_studio.director.models import (
+    Angle,
+    AngleDecision,
+    AnglePlan,
+    Brief,
+    Candidate,
+    DirectorScript,
+    Hook,
+    HookScore,
+    Line,
+    Outline,
+    Shot,
+    ShotChoice,
+    ShotList,
+    StyleBible,
+    Timing,
+    Verification,
+)
+from video_studio.templates import get_template
+
+
+def ctx(tmp_path, **artifacts) -> Ctx:
+    d, _ = deps([])
+    c = Ctx(
+        topic="octopus brains",
+        job_dir=tmp_path,
+        settings=settings(tmp_path),
+        template=get_template("calm"),
+        director=Director(d.chat, config()),
+        deps=d,
+    )
+    c.artifacts.update(artifacts)
+    return c
+
+
+BRIEF = Brief(audience="adults", goal="know", tone="warm", length_s=20, key_message="arms think")
+OUTLINE = Outline.model_validate(
+    {
+        "beats": [
+            {"id": "b1", "role": "hook", "purpose": "hook", "start_s": 0, "duration_s": 3},
+            {"id": "b2", "role": "point", "purpose": "fact", "start_s": 3, "duration_s": 13},
+            {"id": "b3", "role": "close", "purpose": "land", "start_s": 16, "duration_s": 4},
+        ]
+    }
+)
+
+
+def test_judged_combines_score_and_deterministic_problems():
+    assert judged(8.0, 7.0, []).passed
+    low = judged(6.0, 7.0, ["weak"], "do better")
+    assert not low.passed and "judge score 6.0 is below 7.0" in low.problems and "do better" in low.feedback
+    blocked = judged(9.0, 7.0, [], deterministic=["too long"])
+    assert not blocked.passed and blocked.problems[0] == "too long"
+    skipped = judged(None, 7.0, [])
+    assert skipped.passed and skipped.degraded and skipped.score is None
+    assert not checked(["x"]).passed and checked([]).passed
+
+
+def test_brief_length_follows_the_plan_limit(tmp_path):
+    c = ctx(tmp_path)
+    c.max_duration_ms = 30_000
+    lo, hi = plan.length_limits(c)
+    assert hi == (30_000 - c.template.tail_ms - plan.SOURCES_RESERVE_MS) // 1000
+    assert not plan.gate_brief(c, BRIEF.model_copy(update={"length_s": hi + 5})).passed
+    assert plan.gate_brief(c, BRIEF.model_copy(update={"length_s": hi})).passed
+
+
+def _plan(texts, chosen=0, on_screen="Arms think"):
+    hooks = [Hook(text=t, on_screen=on_screen) for t in texts]
+    decision = AngleDecision(hooks=[HookScore(index=i, scores={}, total=8) for i in range(3)], chosen=chosen)
+    return AnglePlan(angle=Angle(angle="arms think", hooks=hooks), decision=decision)
+
+
+def test_hook_gate_rejects_long_duplicate_and_clickbait_hooks(tmp_path):
+    c = ctx(tmp_path)
+    good = _plan(["Octopus arms think.", "Brains in arms?", "Eight minds."])
+    assert plan.gate_angle(c, good).passed
+    long = _plan(
+        ["one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen", "b x", "c y"]
+    )
+    assert any("words" in p for p in plan.hook_problems(c, long))
+    dup = _plan(["Same hook.", "same hook.", "Other."])
+    assert "the three hooks must be different" in plan.hook_problems(c, dup)
+    bait = _plan(["You won't believe this octopus.", "b x", "c y"])
+    assert any("clickbait" in p for p in plan.hook_problems(c, bait))
+
+
+def test_outline_gate_checks_structure_and_length(tmp_path):
+    c = ctx(tmp_path, brief=BRIEF)
+    assert plan.outline_problems(c, OUTLINE) == []
+    bad = Outline.model_validate(
+        {
+            "beats": [
+                {"id": "b1", "role": "setup", "purpose": "xxx", "start_s": 0, "duration_s": 6},
+                {"id": "b3", "role": "point", "purpose": "yyy", "start_s": 6, "duration_s": 30},
+            ]
+        }
+    )
+    problems = " | ".join(plan.outline_problems(c, bad))
+    assert "first beat must be the hook" in problems and "last beat must be the close" in problems
+    assert "b1..b2" in problems and "target is 20 s" in problems
+
+
+def _script(*lines):
+    return DirectorScript(title="t", lines=[Line(beat=b, text=t, say=s) for b, t, s in lines])
+
+
+def test_script_gate_catches_unspeakable_text_filler_and_budget(tmp_path):
+    c = ctx(tmp_path, outline=OUTLINE)
+    words = " ".join(["word"] * 17)
+    ok = _script(
+        ("b1", "Octopus arms think on their own.", ""),
+        ("b2", words, ""),
+        ("b2", words + " arms.", ""),
+        ("b3", "So each arm is a small mind.", ""),
+    )
+    assert script.script_problems(c, ok) == []
+    bad = _script(("b1", "In this video GHK-Cu levels fall to 80 ng/ml.", ""), ("b3", "Bye.", ""), ("b3", "Bye.", ""))
+    problems = " | ".join(script.script_problems(c, bad))
+    assert "beats without a line: ['b2']" in problems and "filler" in problems
+    assert "mispronounced" in problems and "budget is 50" in problems
+    fixed = _script(("b1", "GHK-Cu falls.", "G H K copper falls."), ("b2", "a b", ""), ("b3", "c d", ""))
+    assert script.spoken_problems(fixed) == []
+
+
+def test_research_rules_apply_to_script_lines(tmp_path):
+    from tests.test_research_guard import sheet as research_sheet
+
+    c = ctx(tmp_path, outline=OUTLINE)
+    c.sheet = research_sheet()
+    dosing = _script(("b1", "Take 500 mcg every morning.", ""), ("b2", "x " * 40, ""), ("b3", "Bye now.", ""))
+    problems = " | ".join(script.script_problems(c, dosing))
+    assert "dosing_amount" in problems or "protocol" in problems
+
+
+def test_shot_gate_limits_shot_length_and_medical_imagery(tmp_path):
+    long_line = " ".join(["word"] * 20)
+    lines = _script(("b1", long_line, ""), ("b1", "two", ""), ("b1", "three", ""))
+    c = ctx(tmp_path, verify=Verification(method="factcheck", script=lines))
+    style = StyleBible(look="clean", palette="teal", lighting="soft", lens="35mm")
+    one = ShotList(
+        style=style,
+        shots=[Shot(id="s1", beat="b1", line=0, intent="lab", source="stock_video", query="lab bench", subject="lab")]
+        * 3,
+    )
+    problems = " | ".join(shots.shot_problems(c, one))
+    assert "use the same query" in problems
+    long = ShotList(
+        style=style,
+        shots=[
+            Shot(id="s1", beat="b1", line=0, intent="lab", source="stock_video", query="lab", weight=9),
+            Shot(id="s2", beat="b1", line=0, intent="xxx", source="stock_video", query="desk", weight=0.5),
+            Shot(id="s3", beat="b1", line=0, intent="yyy", source="ai_image", query="syringe vial", prompt=""),
+        ],
+    )
+    c.sheet = object()  # any fact sheet marks a health topic
+    problems = " | ".join(shots.shot_problems(c, long))
+    assert "split line 0" in problems and "merge it" in problems
+    assert "AI image without a real prompt" in problems and "needles, injections or pills" in problems
+
+
+def test_phrase_chunks_never_end_on_a_function_word():
+    for text in [
+        "BPC-157 is not an FDA-approved drug for any medical use in the United States.",
+        "Two thirds of their neurons live in the arms of the animal, not in the head.",
+        "You're looking at a mind watching you back.",
+    ]:
+        chunks = timing.phrase_chunks(text, 4)
+        assert " ".join(chunks) == text
+        for c in chunks:
+            if len(c.split()) > 1:
+                assert timing._bare(c.split()[-1]) not in timing.FUNCTION_WORDS, c
+
+
+def test_line_captions_follow_recognised_words():
+    words = [
+        Word("Octopus", 0, 400),
+        Word("arms", 450, 800),
+        Word("can", 850, 1000),
+        Word("think,", 1050, 1400),
+        Word("really", 1600, 2000),
+        Word("think.", 2050, 2400),
+    ]
+    cues = timing.line_captions("Octopus arms can think, really think.", 0, 2400, words, 3)
+    assert [c.text for c in cues] == ["Octopus arms can", "think, really think."]
+    assert cues[0].start_ms == 0 and cues[1].start_ms == 1050  # starts on the recognised "think,"
+    est = timing.line_captions("Octopus arms can think, really think.", 1000, 3000, [], 3)
+    assert est[0].start_ms == 1000 and est[-1].start_ms + est[-1].duration_ms == 3000
+
+
+def test_timing_gate_finds_gaps_and_long_shots(tmp_path):
+    c = ctx(tmp_path)
+    t = Timing(
+        method="estimate",
+        duration_ms=10_000,
+        captions=[],
+        shots=[
+            {"shot": "s1", "start_ms": 0, "duration_ms": 8000},
+            {"shot": "s2", "start_ms": 8100, "duration_ms": 1900},
+        ],
+    )
+    problems = " | ".join(timing.timing_problems(c, t))
+    assert "lasts 8.0 s" in problems and "gap or overlap" in problems
+
+
+def test_stock_descriptions_filter_subjects():
+    assert mentions("Close-up of an octopus clinging to a rock", "octopus")
+    assert mentions("octopuses at the aquarium", "octopus")
+    assert not mentions("jellyfish drifting in blue water", "octopus")
+    assert excluded("grilled octopus dish with lemon", ["dish", "cooked"])
+    assert not excluded("octopus on a reef", ["dish", "cooked"])
+
+
+def _cand(cid):
+    return Candidate(id=cid, source="pexels_photo", kind="image", thumb="t.jpg")
+
+
+def test_assign_avoids_repeats_and_borrow_fills_an_empty_beat():
+    style = StyleBible(look="aaa", palette="bbb", lighting="ccc", lens="ddd")
+    s = [Shot(id=f"s{i}", beat=f"b{i}", line=i, intent="xxx", source="stock_photo", query=f"q{i}") for i in (1, 2, 3)]
+    j1, j2, j3 = _Judged(s[0]), _Judged(s[1]), _Judged(s[2])
+    j1.ranked = [(8.0, _cand("a")), (7.0, _cand("b"))]
+    j2.ranked = [(9.0, _cand("a")), (6.5, _cand("c"))]
+    j3.ranked = []
+    choices = _assign([j1, j2, j3])
+    assert [c.candidate.id if c.candidate else None for c in choices] == ["a", "c", None]
+    assert choices[2].dropped
+    filled = _borrow(ShotList(style=style, shots=s), choices)
+    assert filled[2].candidate.id == "c" and filled[2].reason.startswith("borrowed from s2")
+    too_many = _borrow(ShotList(style=style, shots=s), [ShotChoice(shot=x.id, attempts=1, candidate=None) for x in s])
+    assert all(c.candidate is None for c in too_many)
+
+
+def test_word_error_rate():
+    assert assemble.wer("Octopus arms can think", "octopus arms can think") == 0
+    assert assemble.wer("one two three four", "one three four five") == 0.5
+
+
+def test_cost_cap_degrades_then_stops_before_a_call_that_would_not_fit():
+    from video_studio.director.models import Critique
+
+    cfg = DirectorConfig(models={"writer": "w"}, max_usd=0.20, degrade_at=0.5)
+    chat = ReplayChat([{"step": "a", "reply": {"total": 1, "scores": {}}}] * 4, cost_per_call=0.06)
+    d = Director(chat, cfg)
+    assert not d.degraded and d.expected("writer") == 0.05
+    d.ask("a", "writer", "s", "u", Critique)
+    assert d.expected("writer") == 0.06  # the largest call seen so far
+    d.ask("a", "writer", "s", "u", Critique)
+    assert d.degraded and d.can_afford("writer")  # 0.12 spent, one more 0.06 call fits
+    d.ask("a", "writer", "s", "u", Critique)
+    with pytest.raises(CapReached, match=r"cost cap \(\$0.20\)"):
+        d.ask("a", "writer", "s", "u", Critique)
+    assert d.spent <= cfg.max_usd
