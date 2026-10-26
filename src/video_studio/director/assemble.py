@@ -113,10 +113,12 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool) -> Timeline:
                 duration_ms=min(HOOK_TEXT_MS, timing.shots[0].duration_ms),
             )
         )
+    shown = {timing.shots[0].shot}
     for t in timing.shots[1:]:
         text = by_shot[t.shot].on_screen.strip()
-        if text:
+        if text and t.shot not in shown:  # a shot that appears again (a split hold) does not repeat its overlay
             items.append(Card(role="text", heading=text[:80], start_ms=t.start_ms, duration_ms=t.duration_ms))
+        shown.add(t.shot)
     style = ctx.template.caption_style
     if caption_box and not style.box_color:
         style = style.model_copy(update={"box_color": "#000000A0"})

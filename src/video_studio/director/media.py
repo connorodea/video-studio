@@ -686,8 +686,13 @@ def _judge_shot(ctx: Ctx, shot: Shot, line: str, style, pool: list[Candidate]) -
         prompt = verdict.better_prompt if verdict and verdict.better_prompt.strip() else ""
         j.queries.append(query)
         ctx.note("vision", 0.0, f"regenerating {shot.id}: {query}")
+        target = shot
+        if attempt == max_attempts - 1 and shot.source != "ai_image" and ai_available(ctx) and ctx.take_ai_shot():
+            # Last regeneration of a shot stock could not match: draw it instead of dropping it.
+            target = shot.model_copy(update={"source": "ai_image", "prompt": prompt or shot.intent})
+            j.queries[-1] = f"AI: {target.prompt[:60]}"
         try:
-            cands = candidates_for(ctx, shot, style, query, prompt, attempt + 1, seen, [])
+            cands = candidates_for(ctx, target, style, query, prompt, attempt + 1, seen, [])
         except ProviderError as exc:  # stock throttled or down: this shot keeps what it has (dropped or borrowed)
             log.warning("director: no new candidates for %s (%s)", shot.id, str(exc)[:160])
             cands = []

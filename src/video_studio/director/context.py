@@ -1,5 +1,6 @@
 """What every stage gets: the job, its settings and template, LLM access, media sources and earlier artifacts."""
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,6 +80,18 @@ class Ctx:
     progress: Callable[[str, float, str], None] = lambda _s, _f, _d: None
     artifacts: dict[str, BaseModel] = field(default_factory=dict)
     sheet: "FactSheet | None" = None
+    ai_rescues: int = 0
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def take_ai_shot(self) -> bool:
+        """Reserve one AI image for a stock shot nothing matched; planned AI shots and rescues share the limit."""
+        shots = self.artifacts.get("shots")
+        planned = sum(s.source == "ai_image" for s in shots.shots) if shots is not None else 0  # type: ignore[attr-defined]
+        with self._lock:
+            if planned + self.ai_rescues >= self.settings.director_max_ai_shots:
+                return False
+            self.ai_rescues += 1
+            return True
 
     @property
     def dir(self) -> Path:
