@@ -41,9 +41,10 @@ class Settings(BaseSettings):
     research_cache_dir: Path | None = None  # empty = <data_dir>/research-cache
     research_cache_ttl_s: int = Field(default=7 * 86400, ge=0)
     research_contact_email: str = ""  # optional; NCBI asks E-utilities callers for a contact address
-    # Director pipeline (docs/pipeline/PIPELINE.md): staged, gated production. auto = director when scripts come
-    # from OpenRouter (production), the one-shot pipeline otherwise (offline mode, tests).
-    pipeline: Literal["auto", "director", "legacy"] = "auto"
+    # Director pipeline (docs/pipeline/PIPELINE.md): staged, gated production at about $0.63-0.85 a video against
+    # $0.04 or less for the one-shot pipeline, so it is opt-in: only VS_PIPELINE=director turns it on. "auto" is
+    # kept as a valid value (an older .env may set it) and means legacy.
+    pipeline: Literal["auto", "director", "legacy"] = "legacy"
     director_writer_model: str = "anthropic/claude-sonnet-5"
     director_judge_model: str = "anthropic/claude-sonnet-5"
     director_vision_model: str = "google/gemini-3.8-flash"

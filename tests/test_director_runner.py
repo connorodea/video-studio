@@ -204,12 +204,16 @@ def test_run_pipeline_dispatches_to_the_director_but_not_for_edits(tmp_path, fas
     assert calls == [tmp_path / "new"]
 
 
-def test_uses_director_only_for_openrouter_in_auto_mode(tmp_path):
+def test_director_is_opt_in(tmp_path, monkeypatch):
     from video_studio.config import Settings
     from video_studio.pipeline import uses_director
 
-    assert not uses_director(Settings(data_dir=tmp_path))
-    assert uses_director(Settings(data_dir=tmp_path, script_provider="openrouter"))
+    monkeypatch.delenv("VS_PIPELINE", raising=False)
+    assert Settings(data_dir=tmp_path, _env_file=None).pipeline == "legacy"
+    assert not uses_director(Settings(data_dir=tmp_path, _env_file=None))
+    # Production (OpenRouter scripts) keeps the one-shot pipeline unless VS_PIPELINE=director is set.
+    assert not uses_director(Settings(data_dir=tmp_path, script_provider="openrouter", _env_file=None))
+    assert not uses_director(Settings(data_dir=tmp_path, script_provider="openrouter", pipeline="auto"))
     assert not uses_director(Settings(data_dir=tmp_path, script_provider="openrouter", pipeline="legacy"))
     assert uses_director(Settings(data_dir=tmp_path, pipeline="director"))
 

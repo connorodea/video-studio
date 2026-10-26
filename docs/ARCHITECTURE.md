@@ -35,8 +35,8 @@ client <──signed URL── /v1/media/<HMAC token>  (tenant, job, file, expir
   duration within 150 ms) before the job can succeed.
 - **API keys** are stored as SHA-256 hashes; the raw key is shown once at creation.
 
-- **The director pipeline** (`director/`, docs/pipeline/PIPELINE.md) replaces the one-shot stages when scripts come
-  from OpenRouter (`VS_PIPELINE=auto`): brief, research, angle with three judged hooks, outline, script, critic,
+- **The director pipeline** (`director/`, docs/pipeline/PIPELINE.md) replaces the one-shot stages when it is turned on
+  (`VS_PIPELINE=director`; opt-in, the default is `legacy`): brief, research, angle with three judged hooks, outline, script, critic,
   verifier, shot list, stock/AI candidates, vision QA, measured voice, word-aligned timing, assembly, final QA,
   publish. Each stage writes `<job>/director/NN_<stage>.json` and passes a gate (deterministic checks plus an LLM
   judge with a rubric) or retries with the gate's feedback; a per-job USD cap degrades judges before it is hit.

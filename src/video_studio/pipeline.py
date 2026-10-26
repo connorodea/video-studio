@@ -50,8 +50,7 @@ class Providers:
 
 
 def uses_director(settings: Settings) -> bool:
-    if settings.pipeline == "auto":
-        return settings.script_provider == "openrouter"
+    """Opt-in: the director costs about 20x the one-shot pipeline per video."""
     return settings.pipeline == "director"
 
 

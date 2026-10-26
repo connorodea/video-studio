@@ -10,7 +10,7 @@ set of deterministic checks plus, where judgement is needed, an LLM judge scorin
 sends its feedback back to the stage (at most 2 retries); a stage that still fails ends the job with the gate's
 reason, shown to the user.
 
-Code: `src/video_studio/director/` (runner, one module per stage family). Enabled by `VS_PIPELINE` (below).
+Code: `src/video_studio/director/` (runner, one module per stage family). Opt-in: `VS_PIPELINE=director` (below); the default is the one-shot pipeline.
 
 ## Stages
 
@@ -111,7 +111,7 @@ and vision QA is skipped.
 
 | Setting | Default | Used for |
 |---|---|---|
-| `VS_PIPELINE` | `auto` | `auto`: director when `VS_SCRIPT_PROVIDER=openrouter` (production), one-shot otherwise; `director`; `legacy` |
+| `VS_PIPELINE` | `legacy` | opt-in: `director` runs this pipeline (about $0.63-0.85 a video); `legacy` (and `auto`, kept for older `.env` files) runs the one-shot pipeline (<= $0.04 a video) |
 | `VS_DIRECTOR_WRITER_MODEL` | `anthropic/claude-sonnet-5` | angle, outline, script, shot list |
 | `VS_DIRECTOR_JUDGE_MODEL` | `anthropic/claude-sonnet-5` | hook, outline, critic, general fact-check, shot-list judges |
 | `VS_DIRECTOR_VISION_MODEL` | `google/gemini-3.8-flash` | vision QA, final QA |
@@ -165,5 +165,5 @@ panel: each gate's score against its bar, retries, and the job's cost against it
 uv run pytest tests/test_director_*.py                         # offline: scripted and recorded LLM replies
 uv run pytest -m live tests/test_director_live.py              # opt-in: brief to shot list on OpenRouter (~$0.15)
 uv run python scripts/director_samples.py OUT --topic "TOPIC" --template cinematic [--record DIR]
-VS_SCRIPT_PROVIDER=openrouter uv run video-studio render "TOPIC" --out DIR   # VS_PIPELINE=auto picks the director
+VS_PIPELINE=director VS_SCRIPT_PROVIDER=openrouter uv run video-studio render "TOPIC" --out DIR
 ```
