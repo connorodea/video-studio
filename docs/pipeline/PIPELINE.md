@@ -40,12 +40,12 @@ topic
 | 2 | research | `02_research.json` + `research.json` | PR #70: medical or not; PubMed / ClinicalTrials.gov / openFDA fact sheet | PR #70's own (fails on fewer than 3 claims); research spend counts against the job cap | research models |
 | 3 | angle | `03_angle.json` | the take, 3 hooks with different devices, the judge's pick | chosen hook judge total ≥ 7; hook ≤ 14 words, on-screen text ≤ 6 words, 3 different hooks, no clickbait phrases, PR #70 sentence rules on health hooks | writer + judge |
 | 4 | outline | `04_outline.json` | beats b1..bn (hook, setup, point, turn, payoff, close) with durations | first beat is the hook and ≤ 3.5 s, last is the close, beats sum to the brief's length ±10 %, each 1.5-15 s; judge ≥ 7 | writer + judge |
-| 5 | script | `05_script.json` | lines per beat: caption `text`, optional `say`, claim ids | every beat has a line, beat order, word budget ±15 % (150 wpm × length), ≤ 22 words per line, no filler phrases, nothing unspeakable after `pronounce()`, PR #70 `check_script` on health topics | writer |
+| 5 | script | `05_script.json` | lines per beat: caption `text`, optional `say`, claim ids | every beat has a line, beat order, word budget ±15 % (150 wpm × length; codes count as spoken), ≤ 22 words per line (longer lines are split at a clause break first), no filler phrases, nothing unspeakable after `pronounce()`, PR #70 `check_script` on health topics | writer |
 | 6 | critic | `06_critic.json` | rubric scores, problems, line-by-line feedback | judge total ≥ 7.5 | judge |
-| 7 | verify | `07_verify.json` | the script as it ships | health: PR #70 verifier (supported/partial/unsupported per line), coverage ≥ `VS_RESEARCH_MIN_COVERAGE`, rules; general: fact-check with rewrites for imprecise lines, no false line; hook and close beats keep a line | verify (health) / judge |
+| 7 | verify | `07_verify.json` | the script as it ships | health: PR #70 verifier (supported/partial/unsupported per line; a rewrite that drops the animal/cell label gets it back), coverage ≥ `VS_RESEARCH_MIN_COVERAGE`, rules; general: fact-check with rewrites for imprecise lines, no false line; hook and close beats keep a line; when lines were corrected, the critic re-judges the script as it ships (≥ 7.5) and the writer gets the corrections | verify + judge |
 | 8 | shots | `08_shots.json` | style bible; per shot: intent, source, subject, exclude terms, query or AI prompt, camera, overlay text, weight | every line covered, estimated shot length 1.2-5 s, 1-6 query words, AI shots have a prompt, overlay ≤ 4 words, adjacent queries differ, no needles/pills/injections on health topics (negations allowed); judge ≥ 7 | writer + judge |
 | 9 | assets | `09_assets.json` | up to N candidates per shot, with 320 px 9:16 thumbnails | every beat has at least one candidate | — |
-| 10 | vision | `10_vision.json` | the chosen candidate per shot, downloaded | per candidate: relevance ≥ 6, quality ≥ 5, no prominent text; a failing shot is regenerated twice with the judge's better query/prompt; then dropped if its beat has another shot, or borrows the nearest passing clip (≤ a third of beats), else the stage fails | vision |
+| 10 | vision | `10_vision.json` | the chosen candidate per shot, downloaded | per candidate: relevance ≥ 6 (scale: 8-10 exact, 6-7 close, 4-5 subject only, 0-3 missing), quality ≥ 5, no prominent text; a failing shot is regenerated twice with the judge's better query/prompt, the last time as an AI image if stock found nothing (within the AI-shot budget); then dropped if its beat has another shot; a beat with no passing shot takes its best subject-only candidate (≥ 4, flagged), else borrows the nearest passing clip not lent before (≤ a third of beats), else the stage fails | vision |
 | 11 | voice | `11_voice.json` | voice, speed, measured wpm, loudness, line spans | measured 140-160 wpm (a miss re-synthesises at speed × target / measured), narration −16 ± 1.5 LUFS | — |
 | 12 | timing | `12_timing.json` + `words.json` | caption cues, shot cuts | shots contiguous and ≤ 7 s (longer holds are split), captions ≥ 250 ms and not overlapping, no caption stops mid-phrase on a function word, Whisper drift ≤ 400 ms | — |
 | 13 | assembly | `13_assembly.json` + `timeline.json`, `output.mp4` | timeline (cards for hook and overlays), template effects + music bed ducked under the voice | `verify_output`: 1080x1920, h264/yuv420p + aac, duration ±150 ms | — |
@@ -87,8 +87,10 @@ The exact wording is in `src/video_studio/director/prompts.py`; the same diction
 ## Stock and AI images
 
 `ai_image` shots go to fal.ai (FLUX schnell, N images per request, Apache-2.0 outputs) when `VS_MEDIA_PROVIDER=fal`
-and the key works. When fal refuses a request outright (exhausted balance, bad key) the job remembers it for an
-hour (`<data_dir>/fal-status.json`): shot lists are then planned with stock only, and AI shots fall back to stock.
+and the key works, else to an OpenRouter image model (one 9:16 image per request, outputs owned by the requester
+under Google's API terms). When fal refuses a request outright (exhausted balance, bad key) the job remembers it
+for an hour (`<data_dir>/fal-status.json`) and goes straight to OpenRouter. With neither available, shot lists are
+planned with stock only. A stock shot that no search could match gets one AI image as its last regeneration.
 
 Pexels (Pexels License) is searched once per subject and kind, 80 results, every orientation (portrait-only
 results hold almost no footage of many subjects). Every result is filtered on the shot's `subject` and `exclude`
@@ -114,6 +116,8 @@ and vision QA is skipped.
 | `VS_DIRECTOR_JUDGE_MODEL` | `anthropic/claude-sonnet-5` | hook, outline, critic, general fact-check, shot-list judges |
 | `VS_DIRECTOR_VISION_MODEL` | `google/gemini-3.8-flash` | vision QA, final QA |
 | `VS_DIRECTOR_CHEAP_MODEL` | `anthropic/claude-haiku-5.5` | brief |
+| `VS_DIRECTOR_IMAGE_MODEL` | `google/gemini-3.1-flash-lite-image` | AI images when fal.ai is unavailable (OpenRouter, ~$0.035 each); empty = stock only |
+| `VS_DIRECTOR_MAX_AI_SHOTS` | `8` | AI images per video, planned plus rescued |
 | `VS_RESEARCH_VERIFY_MODEL` | `VS_DIRECTOR_JUDGE_MODEL` in director jobs | health-topic verifier (PR #70); the one-shot pipeline keeps `VS_OPENROUTER_MODEL` |
 | `VS_DIRECTOR_MAX_USD_PER_JOB` | `1.00` | hard cap on OpenRouter + fal spend per job |
 | `VS_DIRECTOR_CANDIDATES` | `3` | candidates per shot |
@@ -125,12 +129,13 @@ Every LLM call logs `research llm call` (step, model, tokens, cost, seconds) and
 stage` (attempt, passed, score, cost, tokens, seconds, total spent). Costs come from OpenRouter's `usage.cost`.
 
 **Cap and graceful degrade.** A call starts only if its expected cost fits under the cap: the role's typical cost
-(writer $0.05, judge $0.03, verify $0.02, vision $0.008, cheap $0.002) or the largest call of that role seen in
-the job, whichever is higher. Past 70 % of the cap the job switches to saver mode: judges are skipped (their
-gates pass on deterministic checks and are marked `degraded`), one candidate per shot, no vision QA or final-QA
-frames. If even a writer call does not fit before the script exists, the job fails with "the per-job cost cap
-($1.00) was reached before <stage>". The health-topic fact-check is never skipped: without budget for it the job
-fails. Measured costs per stage: [RESULTS.md](RESULTS.md#cost-per-video-per-stage).
+(writer $0.05, judge $0.03, verify $0.02, image $0.04, vision $0.008, cheap $0.002) or the largest call of that
+role seen in the job, whichever is higher. Past 70 % of the cap the job switches to saver mode: judges are skipped
+(their gates pass on deterministic checks and are marked `degraded`), one candidate per shot, no AI images; the
+cent-sized vision checks keep running until a call no longer fits, and a cap hit there falls back to unjudged
+rather than failing. If even a writer call does not fit before the script exists, the job fails with "the
+per-job cost cap ($1.00) was reached before <stage>". The health-topic fact-check is never skipped: without
+budget for it the job fails. Measured costs per stage: [RESULTS.md](RESULTS.md#cost-per-video-per-stage).
 
 ## Resume
 
@@ -146,11 +151,11 @@ panel: each gate's score against its bar, retries, and the job's cost against it
 
 ## Production notes (2026-10-25)
 
-- fal.ai answers HTTP 403 "Exhausted balance": `ai_image` shots fall back to Pexels until the balance is topped
-  up.
-- The Pexels key allows about 200 searches per rolling hour. A director job uses roughly 20-60 (cached pages are
-  free), so about 4-8 jobs an hour; a throttled search is retried by the worker. Pexels raises the limit for
-  free on request.
+- fal.ai answers HTTP 403 "Exhausted balance": AI shots use OpenRouter images (~6x fal's price) until the balance
+  is topped up.
+- The Pexels key allows about 200 searches per rolling hour. The five sample jobs used 10-86 searches each
+  (cached pages are free), so roughly 2-10 director videos an hour; a throttled first search is retried by the
+  worker. Pexels raises the limit for free on request.
 - Word timing needs the `asr` extra (faster-whisper), which the image installs since #71. Without it, captions
   fall back to exact per-line spans spread by length inside each line (timing gate marked `degraded`).
 
