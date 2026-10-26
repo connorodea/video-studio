@@ -228,7 +228,12 @@ def test_failed_director_job_keeps_its_stage_summary(client, make_tenant, monkey
     job_id = client.post("/v1/jobs", json={"topic": "Why octopuses are so intelligent"}, headers=h).json()["id"]
     deps, _ = fx.deps(fx.scripted(critic_totals=(5.0, 5.0, 5.0)))
     providers = Providers(script=None, media=None, tts=None, director=deps)  # type: ignore[arg-type]
-    status = jobs.execute(uuid.UUID(job_id), get_settings(), providers, final_attempt=False)
+    from video_studio.observability import bind
+
+    try:
+        status = jobs.execute(uuid.UUID(job_id), get_settings(), providers, final_attempt=False)
+    finally:
+        bind(job_id=None, tenant_id=None)  # execute binds the job to the log context; later tests log without it
     assert status == JobStatus.FAILED
     with session_scope() as db:
         job = db.get(Job, uuid.UUID(job_id))
