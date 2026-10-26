@@ -205,23 +205,20 @@ def run_verify(ctx: Ctx, feedback: str) -> Verification:
 
 
 def gate_verify(ctx: Ctx, v: Verification) -> GateResult:
-    problems = []
+    problems, removed = [], []
     if v.method == "research":
         from video_studio.research.rules import check_script
 
         min_cov = ctx.settings.research_min_coverage
         if v.coverage < min_cov:
             problems.append(f"only {v.coverage:.0%} of lines were supported by the fact sheet; need {min_cov:.0%}")
-        problems += [
+        removed = [
             f"removed by fact-checker: {r['text']!r} ({r['reason']})" for r in v.rows if r["action"] == "removed"
         ]
         violations = check_script(
             [(line.text, line.claims) for line in v.script.lines], ctx.sheet.claim_map(), ctx.sheet.required_claims()
         )
         problems += [x.describe() for x in violations]
-        if v.coverage >= min_cov and not violations:
-            # Removed lines are reported to the writer only if the gate fails for another reason.
-            problems = [p for p in problems if not p.startswith("removed by fact-checker")]
     elif v.method == "factcheck":
         problems += [f"false statement: {r['text']!r} ({r['reason']})" for r in v.rows if r["action"] == "flagged"]
     outline: Outline = ctx.artifacts["outline"]  # type: ignore[assignment]
@@ -230,6 +227,7 @@ def gate_verify(ctx: Ctx, v: Verification) -> GateResult:
         if b.id not in kept_beats:
             problems.append(f"the {b.role} beat {b.id} lost all its lines in fact-checking")
     problems += spoken_problems(v.script)  # a fact-checker rewrite may reintroduce an unspeakable code
-    gate = checked(problems)
+    # Removed lines alone do not fail the gate (coverage does); when it fails, the writer learns why each went.
+    gate = checked(problems + removed if problems else [])
     gate.degraded = v.method == "skipped"
     return gate

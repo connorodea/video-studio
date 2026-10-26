@@ -101,7 +101,8 @@ SCRIPT = (
 SCRIPT_RESEARCH_RULES = (
     "\nThis is a health topic. You may use ONLY the claims in the fact sheet: no outside knowledge, no new facts, no "
     "new numbers. Every line lists the claim ids it relies on in 'claims'; at most "
-    f"{MAX_UNCITED} lines may cite nothing, and those state no fact (the hook or the close). State each regulatory "
+    f"{MAX_UNCITED} lines may cite nothing, and those state no fact. The hook usually states a fact: then it cites "
+    "its claim ids like any other line (a hook about approval status cites the R claim). State each regulatory "
     "claim (ids starting with R) in its own line. When a claim's evidence level is animal or in_vitro, the line "
     "must say it was in animals or cells. Numbers only if they appear in the cited claim, in digits. Never give "
     "doses, amounts, schedules, protocols, stacking, injection or usage instructions, product tips or treatment "
