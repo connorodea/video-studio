@@ -283,6 +283,11 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
     tl = Timeline.model_validate_json((ctx.job_dir / a.timeline).read_text())
     ctx.note("final_qa", 0.1, "measuring")
     report = measure(out)
+    # The closing sources card is a still panel by design; a frozen stretch inside it is not a defect.
+    cards = [
+        (c.start_ms / 1000 - 0.3, (c.start_ms + c.duration_ms) / 1000 + 0.3) for c in tl.cards() if c.role == "sources"
+    ]
+    report.frozen = [f for f in report.frozen if not any(a <= f.start_s and f.end_s <= b for a, b in cards)]
     script = final_script(ctx)
     heard = _transcript(ctx, out)
     # Whisper writes numbers as digits ("17.3%") while `say` spells them out: compare with both forms.
