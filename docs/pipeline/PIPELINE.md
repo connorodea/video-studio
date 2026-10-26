@@ -1,0 +1,152 @@
+# The director pipeline
+
+Why: the one-shot pipeline wrote a script in a single model call, rotated generic search terms across scenes,
+never looked at the pictures, never measured the voice and timed captions by character count. The result:
+irrelevant visuals (an "octopus" video with no octopus in it), 6-17 s scenes, no hook, captions up to 3 s off.
+[DIAGNOSIS.md](DIAGNOSIS.md) has the evidence; [RESULTS.md](RESULTS.md) has the before/after.
+
+The director pipeline makes each decision a separate stage with a typed artifact and a quality gate. A gate is a
+set of deterministic checks plus, where judgement is needed, an LLM judge scoring a fixed rubric. A failed gate
+sends its feedback back to the stage (at most 2 retries); a stage that still fails ends the job with the gate's
+reason, shown to the user.
+
+Code: `src/video_studio/director/` (runner, one module per stage family). Enabled by `VS_PIPELINE` (below).
+
+## Stages
+
+```
+topic
+  │
+  ├─ 1 brief ────────── audience, goal, tone, length ............ checks: length within the plan
+  ├─ 2 research ─────── PR #70 fact sheet (health topics only) .. checks: ≥3 verifiable claims
+  ├─ 3 angle ────────── angle + 3 hooks, judge picks one ........ judge ≥ 7 + hook checks
+  ├─ 4 outline ──────── beats with roles and timings ............ judge ≥ 7 + structure checks
+  ├─ 5 script ┐──────── lines per beat, 140-160 wpm budget ...... checks: budget, line length, rules
+  ├─ 6 critic │ retry ─ script editor scores the script ......... judge ≥ 7.5
+  ├─ 7 verify ┘ group ─ fact sheet verifier / fact-check ........ coverage, rules, no false lines
+  ├─ 8 shots ────────── shots per line + style bible ............ judge ≥ 7 + 1.2-5 s per shot
+  ├─ 9 assets ┐ retry ─ N candidates per shot (stock / fal) ..... every beat has candidates
+  ├─10 vision ┘ group ─ vision model scores every candidate ..... relevance ≥ 6, quality ≥ 5, no text
+  ├─11 voice ────────── Kokoro voice per template, −16 LUFS ..... measured 140-160 wpm, loudness
+  ├─12 timing ───────── word-aligned captions, cuts on words .... no gaps/overlaps, shots ≤ 7 s
+  ├─13 assembly ┐ retry  timeline + effects + ducked music ...... ffprobe: 1080x1920, h264/aac, duration
+  ├─14 final_qa ┘ group  frames, transcript, loudness, black ..... judge ≥ 6.5 + media checks
+  └─15 publish ──────── legacy-compatible files .................. every file present
+```
+
+| # | Stage | Artifact (`<job>/director/`) | What it decides | Gate | Model role |
+|---|---|---|---|---|---|
+| 1 | brief | `01_brief.json` | audience, goal, tone, `length_s`, key message | `length_s` within 25 s .. plan limit (max 75 s; a researched video keeps 4 s for its sources card) | cheap |
+| 2 | research | `02_research.json` + `research.json` | PR #70: medical or not; PubMed / ClinicalTrials.gov / openFDA fact sheet | PR #70's own (fails on fewer than 3 claims); research spend counts against the job cap | research models |
+| 3 | angle | `03_angle.json` | the take, 3 hooks with different devices, the judge's pick | chosen hook judge total ≥ 7; hook ≤ 14 words, on-screen text ≤ 6 words, 3 different hooks, no clickbait phrases, PR #70 sentence rules on health hooks | writer + judge |
+| 4 | outline | `04_outline.json` | beats b1..bn (hook, setup, point, turn, payoff, close) with durations | first beat is the hook and ≤ 3.5 s, last is the close, beats sum to the brief's length ±10 %, each 1.5-15 s; judge ≥ 7 | writer + judge |
+| 5 | script | `05_script.json` | lines per beat: caption `text`, optional `say`, claim ids | every beat has a line, beat order, word budget ±15 % (150 wpm × length), ≤ 22 words per line, no filler phrases, nothing unspeakable after `pronounce()`, PR #70 `check_script` on health topics | writer |
+| 6 | critic | `06_critic.json` | rubric scores, problems, line-by-line feedback | judge total ≥ 7.5 | judge |
+| 7 | verify | `07_verify.json` | the script as it ships | health: PR #70 verifier (supported/partial/unsupported per line), coverage ≥ `VS_RESEARCH_MIN_COVERAGE`, rules; general: fact-check with rewrites for imprecise lines, no false line; hook and close beats keep a line | verify (health) / judge |
+| 8 | shots | `08_shots.json` | style bible; per shot: intent, source, subject, exclude terms, query or AI prompt, camera, overlay text, weight | every line covered, estimated shot length 1.2-5 s, 1-6 query words, AI shots have a prompt, overlay ≤ 4 words, adjacent queries differ, no needles/pills/injections on health topics (negations allowed); judge ≥ 7 | writer + judge |
+| 9 | assets | `09_assets.json` | up to N candidates per shot, with 320 px thumbnails | every beat has at least one candidate | — |
+| 10 | vision | `10_vision.json` | the chosen candidate per shot, downloaded | per candidate: relevance ≥ 6, quality ≥ 5, no prominent text; a failing shot is regenerated twice with the judge's better query/prompt; then dropped if its beat has another shot, or borrows the nearest passing clip (≤ a third of beats), else the stage fails | vision |
+| 11 | voice | `11_voice.json` | voice, speed, measured wpm, loudness, line spans | measured 140-160 wpm (a miss re-synthesises at speed × target / measured), narration −16 ± 1.5 LUFS | — |
+| 12 | timing | `12_timing.json` + `words.json` | caption cues, shot cuts | shots contiguous and ≤ 7 s, captions ≥ 250 ms and not overlapping, no caption ends on a function word, Whisper drift ≤ 250 ms | — |
+| 13 | assembly | `13_assembly.json` + `timeline.json`, `output.mp4` | timeline (cards for hook and overlays), template effects + music bed ducked under the voice | `verify_output`: 1080x1920, h264/yuv420p + aac, duration ±150 ms | — |
+| 14 | final_qa | `14_final_qa.json` | sampled frames (one per shot, up to 8) scored with the caption on screen; transcript vs script; media measurements | loudness −26..−14 LUFS, no black > 0.5 s, no frozen > 2.5 s, no caption overlaps, word error rate ≤ 20 % (Whisper), ≤ 1 frame with unreadable captions, judge ≥ 6.5 | vision |
+| 15 | publish | `15_publish.json` | `script.json`, `media.json`, `narration.json`, `captions.srt`, `verify.json` in the legacy layout so downloads, edits and exports work unchanged | every file present | — |
+
+`state.json` holds every stage's record: status, attempts, every gate result, tokens, cost, seconds. `summary.json`
+is the same summary the job result carries (`result.director`), also written when a job fails.
+
+## Retry groups and feedback
+
+A failed gate restarts its retry group from the group's first stage, with the gate's problems and the judge's
+feedback, and the previous draft: retries revise, they do not start over (a fresh draft fixed the old problems
+and brought new ones in early runs). Groups: script → critic → verify; assets → vision; assembly → final QA. Every
+other stage is its own group. At most 2 retries per group (`VS_DIRECTOR_MAX_RETRIES`), then `GateFailed`:
+"Quality gate '<stage>' failed after 3 attempt(s): <first three problems>". Gate failures are not retried by the
+worker.
+
+Deterministic fixes are applied instead of failing where the fix is mechanical: `pronounce()` spells out codes,
+units and slashes before the voice reads a line ("BPC-157" → "B P C one fifty-seven", "200 ng/ml" → "200
+nanograms per milliliter"); long stock queries are trimmed; a final-QA loudness miss sets the narration gain on
+the re-render; unreadable captions get a background box.
+
+## Rubrics
+
+Judges score 0-10 per dimension and give an overall total (their judgement, not an average). Thresholds above.
+
+| Judge | Dimensions |
+|---|---|
+| hooks (angle) | stop (would a scroller stop in 2 s), curiosity, specific, honest, brief |
+| outline | one idea per beat, progression, payoff, ending, timing |
+| script critic | hook, clarity, specific, spoken, flow, ending, restraint (health topics: never ask for facts beyond the cited claims) |
+| shot list | literal, findable, variety, consistency, safety ("overlay" text is drawn by the editor, not in the image) |
+| vision QA | relevance (the named subject must be visible), quality (sharp, no artifacts, no warped anatomy), text in image, style |
+| final QA | visual, caption legible, matches narration |
+
+The exact wording is in `src/video_studio/director/prompts.py`; the same dictionaries feed the judges.
+
+## Stock and AI images
+
+`ai_image` shots go to fal.ai (FLUX schnell, N images per request, Apache-2.0 outputs) when `VS_MEDIA_PROVIDER=fal`
+and the key works; anything else, or a fal failure, uses Pexels (Pexels License). Pexels search is fuzzy, so
+every result is filtered on the shot's `subject` and `exclude` words using Pexels' own descriptions (photo alt
+text, video page slug) before a thumbnail is downloaded. Searches are cached on disk (`<data_dir>/stock-cache`,
+7 days), paced to one per 1.2 s and back off on HTTP 429. Without a Pexels key (offline mode) each shot gets a
+procedural still and vision QA is skipped.
+
+## Models and cost
+
+| Setting | Default | Used for |
+|---|---|---|
+| `VS_PIPELINE` | `auto` | `auto`: director when `VS_SCRIPT_PROVIDER=openrouter` (production), one-shot otherwise; `director`; `legacy` |
+| `VS_DIRECTOR_WRITER_MODEL` | `anthropic/claude-sonnet-5` | angle, outline, script, shot list |
+| `VS_DIRECTOR_JUDGE_MODEL` | `anthropic/claude-sonnet-5` | hook, outline, critic, general fact-check, shot-list judges |
+| `VS_DIRECTOR_VISION_MODEL` | `google/gemini-3.8-flash` | vision QA, final QA |
+| `VS_DIRECTOR_CHEAP_MODEL` | `anthropic/claude-haiku-5.5` | brief |
+| `VS_RESEARCH_VERIFY_MODEL` | `VS_OPENROUTER_MODEL` | health-topic verifier (PR #70) |
+| `VS_DIRECTOR_MAX_USD_PER_JOB` | `1.00` | hard cap on OpenRouter + fal spend per job |
+| `VS_DIRECTOR_CANDIDATES` | `3` | candidates per shot |
+| `VS_DIRECTOR_MAX_RETRIES` | `2` | retries per gate group |
+| `VS_DIRECTOR_MUSIC` | `auto` | a music bed ducked under the voice when the template has none; `off` |
+| `VS_DIRECTOR_ALIGN` | `auto` | Whisper word timing when the `asr` extra is installed; `off` |
+
+Every LLM call logs `research llm call` (step, model, tokens, cost, seconds) and every stage logs `director
+stage` (attempt, passed, score, cost, tokens, seconds, total spent). Costs come from OpenRouter's `usage.cost`.
+
+**Cap and graceful degrade.** A call starts only if its expected cost fits under the cap: the role's typical cost
+(writer $0.05, judge $0.03, verify $0.02, vision $0.008, cheap $0.002) or the largest call of that role seen in
+the job, whichever is higher. Past 70 % of the cap the job switches to saver mode: judges are skipped (their
+gates pass on deterministic checks and are marked `degraded`), one candidate per shot, no vision QA or final-QA
+frames. If even a writer call does not fit before the script exists, the job fails with "the per-job cost cap
+($1.00) was reached before <stage>". The health-topic fact-check is never skipped: without budget for it the job
+fails. Measured costs per stage: [RESULTS.md](RESULTS.md#cost-per-video-per-stage).
+
+## Resume
+
+Every stage writes its artifact and record before the next starts. When the worker retries a job (a transient
+error, a crash, a lost worker), the runner loads every passed stage's artifact and continues at the first stage
+that has not passed; spend so far is kept, so the cap covers all attempts. Edit and export jobs carry a finished
+timeline and no director state: they re-render through the one-shot path unchanged.
+
+## Dashboard
+
+The job page lists the 15 stages while a director job runs, and for finished or failed jobs a "Quality gates"
+panel: each gate's score against its bar, retries, and the job's cost against its cap.
+
+## Production notes (2026-10-25)
+
+- fal.ai answers HTTP 403 "Exhausted balance": `ai_image` shots fall back to Pexels until the balance is topped
+  up.
+- The Pexels key allows about 200 searches per rolling hour. A director job uses roughly 20-60 (cached pages are
+  free), so about 4-8 jobs an hour; a throttled search is retried by the worker. Pexels raises the limit for
+  free on request.
+- The production image is built without the `asr` extra, so word timing falls back to exact per-line spans with
+  captions spread by length inside each line (timing gate marked `degraded`).
+
+## Running it
+
+```bash
+uv run pytest tests/test_director_*.py                         # offline: scripted and recorded LLM replies
+uv run pytest -m live tests/test_director_live.py              # opt-in: brief to shot list on OpenRouter (~$0.15)
+uv run python scripts/director_samples.py OUT --topic "TOPIC" --template cinematic [--record DIR]
+VS_SCRIPT_PROVIDER=openrouter uv run video-studio render "TOPIC" --out DIR   # VS_PIPELINE=auto picks the director
+```
