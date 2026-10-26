@@ -457,7 +457,7 @@ def run_publish(ctx: Ctx, feedback: str) -> Published:
     cues += [Cue(c.srt_text(), c.start_ms, c.duration_ms) for c in tl.cards() if c.role == "sources"]
     (ctx.job_dir / "captions.srt").write_text(to_srt(cues))
     files = ["output.mp4", "captions.srt", "timeline.json", "script.json", "media.json", "narration.json"]
-    files += [n for n in ("research.json", "description.txt") if (ctx.job_dir / n).exists()]
+    files += [n for n in ("research.json", "verification.json", "description.txt") if (ctx.job_dir / n).exists()]
     return Published(files=files)
 
 

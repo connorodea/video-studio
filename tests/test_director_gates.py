@@ -647,3 +647,43 @@ def test_assembly_fails_visibly_when_the_real_length_exceeds_the_plan(tmp_path):
     with pytest.raises(ProviderError, match=r"came out at 14.0 s, longer than your plan's maximum of 13 s") as exc:
         assemble.build_timeline(c, 0.0, False)
     assert not exc.value.retryable
+
+
+def test_researched_verify_writes_verification_json_in_the_one_shot_shape(tmp_path):
+    import json
+
+    from tests.test_research_guard import sheet as research_sheet
+
+    c = ctx(tmp_path, outline=OUTLINE)
+    c.sheet = research_sheet()
+    good = DirectorScript(
+        title="BPC-157: what the evidence says",
+        lines=[
+            Line(beat="b1", text="Here is what BPC-157 research shows.", claims=[]),
+            Line(beat="b2", text="In rats, BPC-157 improved tendon healing.", claims=["C1"]),
+            Line(
+                beat="b3", text="BPC-157 is not an FDA-approved drug.", say="It is not F D A approved.", claims=["R1"]
+            ),
+        ],
+    )
+    rows = [
+        {
+            "text": line.text,
+            "claims": line.claims,
+            "verdict": "supported",
+            "reason": "",
+            "action": "kept",
+            "final_text": line.text,
+        }
+        for line in good.lines
+    ]
+    bad = good.model_copy(update={"lines": good.lines[:2]})  # the regulatory sentence is gone
+    assert not script.gate_verify(c, Verification(method="research", rows=rows[:2], coverage=1.0, script=bad)).passed
+    assert script.gate_verify(c, Verification(method="research", rows=rows, coverage=1.0, script=good)).passed
+    data = json.loads((tmp_path / "verification.json").read_text())
+    assert set(data) >= {"passed", "min_coverage", "attempts", "final", "usage"}
+    assert data["passed"] and data["min_coverage"] == 0.7 and isinstance(data["usage"], list)
+    assert [a["attempt"] for a in data["attempts"]] == [1, 2]
+    assert any("regulatory_missing" in v for v in data["attempts"][0]["violations"])
+    assert data["attempts"][1]["violations"] == [] and data["attempts"][1]["sentences"] == rows
+    assert data["final"]["sentences"][1] == {"text": "In rats, BPC-157 improved tendon healing.", "claims": ["C1"]}

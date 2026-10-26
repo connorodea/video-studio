@@ -3,6 +3,7 @@
 The three run as one retry group: a failed critic or verifier sends its feedback back to the script writer.
 """
 
+import json
 import re
 from difflib import SequenceMatcher
 
@@ -346,7 +347,7 @@ def run_verify(ctx: Ctx, feedback: str) -> Verification:
 
 
 def gate_verify(ctx: Ctx, v: Verification) -> GateResult:
-    problems, removed = [], []
+    problems, removed, rule_problems = [], [], []
     if v.method == "research":
         from video_studio.research.rules import check_script
 
@@ -361,6 +362,7 @@ def gate_verify(ctx: Ctx, v: Verification) -> GateResult:
         )
         problems += [x.describe() for x in violations]
         problems += title_problems(ctx, v.script)
+        rule_problems = list(problems)
     elif v.method == "factcheck":
         problems += [f"false statement: {r['text']!r} ({r['reason']})" for r in v.rows if r["action"] == "flagged"]
     outline: Outline = ctx.artifacts["outline"]  # type: ignore[assignment]
@@ -384,4 +386,36 @@ def gate_verify(ctx: Ctx, v: Verification) -> GateResult:
     # Removed lines alone do not fail the gate (coverage does); when it fails, the writer learns why each went.
     gate = checked(problems + removed if problems else [])
     gate.degraded = v.method == "skipped"
+    if v.method == "research":
+        write_verification(ctx, v, rule_problems, gate.passed)
     return gate
+
+
+def write_verification(ctx: Ctx, v: Verification, violations: list[str], passed: bool) -> None:
+    """<job>/verification.json in the one-shot pipeline's shape (research.script.guarded_script plus usage), so a
+    researched video has the same audit trail whichever pipeline made it. Each verify attempt is appended."""
+    path = ctx.job_dir / "verification.json"
+    prior = json.loads(path.read_text()).get("attempts", []) if path.exists() else []
+    attempt = {
+        "attempt": len(prior) + 1,
+        "title": v.script.title,
+        "sentences": v.rows,
+        "coverage": v.coverage,
+        "violations": violations,
+    }
+    final = {
+        "title": v.script.title,
+        "sentences": [{"text": line.text, "claims": line.claims} for line in v.script.lines],
+        "search_terms": [],
+    }
+    data = {
+        "passed": passed,
+        "min_coverage": ctx.settings.research_min_coverage,
+        "attempts": [*prior, attempt],
+        "final": final if passed else None,
+        "usage": ctx.director.budget.report(),
+        "pipeline": "director",
+    }
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
+    tmp.replace(path)
