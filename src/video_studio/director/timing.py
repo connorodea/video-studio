@@ -22,6 +22,8 @@ MIN_SHOT_MS = 1000
 MAX_SHOT_MS = 7000
 SPLIT_MS = 5000
 SNAP_MS = 400
+# Whisper's word timestamps are themselves off by 100-300 ms; the one-shot pipeline drifted 700-3000 ms.
+MAX_DRIFT_MS = 400
 
 
 def _bare(word: str) -> str:
@@ -65,7 +67,7 @@ def line_captions(text: str, start: int, end: int, words: list, max_words: int) 
             i0 = min(round(taken * len(rec) / n_display), len(rec) - 1)
             taken += len(c.split())
             i1 = min(round(taken * len(rec) / n_display), len(rec))
-            c_start = start if i == 0 else max(rec[i0].start_ms, start)
+            c_start = max(rec[i0].start_ms, start)
             c_end = end if i == len(chunks) - 1 else max(rec[min(i1, len(rec) - 1)].start_ms, c_start + 1)
             cues.append(CaptionCue(text=c, start_ms=c_start, duration_ms=max(1, c_end - c_start)))
     else:
@@ -210,9 +212,9 @@ def timing_problems(ctx: Ctx, t: Timing) -> list[str]:
     problems += [  # a sentence may end on "from?"; a caption must not stop mid-phrase on one
         f"caption {c.text!r} ends on {c.text.split()[-1]!r}"
         for c in t.captions
-        if len(c.text.split()) > 1 and c.text[-1] not in ".?!" and _bare(c.text.split()[-1]) in FUNCTION_WORDS
+        if len(c.text.split()) > 1 and c.text[-1] not in ".?!,;:" and _bare(c.text.split()[-1]) in FUNCTION_WORDS
     ]
-    if t.method == "whisper" and t.max_drift_ms is not None and t.max_drift_ms > 250:
+    if t.method == "whisper" and t.max_drift_ms is not None and t.max_drift_ms > MAX_DRIFT_MS:
         problems.append(f"a caption starts {t.max_drift_ms} ms away from the nearest spoken word")
     return problems
 
