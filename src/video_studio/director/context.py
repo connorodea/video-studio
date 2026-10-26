@@ -108,3 +108,16 @@ def judged(
 def checked(problems: list[str]) -> GateResult:
     """A deterministic-only gate."""
     return GateResult(passed=not problems, problems=problems, feedback="\n".join(problems))
+
+
+def revision(ctx: Ctx, stage: str, feedback: str, what: str) -> str:
+    """Retry instructions: the previous draft plus what was wrong with it, so the writer edits instead of starting
+    over (a fresh draft fixes the old problems and brings new ones)."""
+    previous = ctx.artifacts.get(stage)
+    if previous is None:
+        return f"\n\nThe previous {what} was rejected. Fix this:\n{feedback}"
+    draft = previous.model_dump_json(exclude_none=True)
+    return (
+        f"\n\nYour previous {what} was rejected. Revise it: keep what works and change only what the problems "
+        f"below require.\nPrevious {what}:\n{draft}\nProblems:\n{feedback}"
+    )

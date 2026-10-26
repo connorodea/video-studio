@@ -106,7 +106,8 @@ SCRIPT_RESEARCH_RULES = (
     "claim (ids starting with R) in its own line. When a claim's evidence level is animal or in_vitro, the line "
     "must say it was in animals or cells. Numbers only if they appear in the cited claim, in digits. Never give "
     "doses, amounts, schedules, protocols, stacking, injection or usage instructions, product tips or treatment "
-    "advice, and do not use the words stack, cycle, protocol or dose. Never say cure, guaranteed, miracle or safe."
+    "advice, and do not use the words stack, cycle, protocol or dose. Never say cure, guaranteed, miracle or safe. "
+    "No calls to action about the substance, not even ironic ones ('try it', 'start', 'buy', 'skip')."
 )
 
 CRITIC = (
@@ -118,6 +119,11 @@ CRITIC = (
     + "; ".join(f"{k}: {v}" for k, v in SCRIPT_RUBRIC.items())
     + '. Return strict JSON: {"scores": {dimension: number}, "total": number, "problems": [str], "feedback": str}. '
     "JSON only." + TERSE
+)
+
+CRITIC_HEALTH = (
+    " This is a health topic: every fact must come from the claims the lines cite. Do not ask for numbers, studies "
+    "or claims the script does not already cite, and never reward a punchier line that overstates the evidence."
 )
 
 FACTCHECK = (

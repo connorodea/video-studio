@@ -6,7 +6,7 @@ The three run as one retry group: a failed critic or verifier sends its feedback
 import re
 
 from video_studio.director import prompts
-from video_studio.director.context import Ctx, checked, judged
+from video_studio.director.context import Ctx, checked, judged, revision
 from video_studio.director.llm import CapReached
 from video_studio.director.models import (
     AnglePlan,
@@ -64,7 +64,7 @@ def run_script(ctx: Ctx, feedback: str) -> DirectorScript:
         f"{fact_block(ctx)}"
     )
     if feedback:
-        user += f"\n\nYour previous script was rejected. Fix every problem:\n{feedback}"
+        user += revision(ctx, "script", feedback, "script")
     step = "script" if not feedback else "script:rewrite"
     return ctx.director.ask(step, "writer", system, user, DirectorScript, temperature=0.6)
 
@@ -133,7 +133,8 @@ def run_critic(ctx: Ctx, feedback: str) -> Critique | None:
         f"Topic: {ctx.topic}\nChosen hook: {plan.hook.text}\nOutline:\n{outline_block(outline)}\n\n"
         f"Script (title: {script.title}):\n{script_block(script)}"
     )
-    return ctx.director.ask("critic", "judge", prompts.CRITIC, user, Critique, temperature=0.0)
+    system = prompts.CRITIC + (prompts.CRITIC_HEALTH if ctx.sheet is not None else "")
+    return ctx.director.ask("critic", "judge", system, user, Critique, temperature=0.0)
 
 
 def gate_critic(ctx: Ctx, critique: Critique | None) -> GateResult:

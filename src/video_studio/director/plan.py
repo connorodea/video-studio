@@ -4,7 +4,7 @@ import json
 import re
 
 from video_studio.director import prompts
-from video_studio.director.context import Ctx, checked, judged
+from video_studio.director.context import Ctx, checked, judged, revision
 from video_studio.director.models import (
     Angle,
     AngleDecision,
@@ -108,7 +108,7 @@ def run_angle(ctx: Ctx, feedback: str) -> AnglePlan:
     brief: Brief = ctx.artifacts["brief"]  # type: ignore[assignment]
     user = f"Topic: {ctx.topic}\nBrief: {brief.model_dump_json()}{fact_block(ctx)}"
     if feedback:
-        user += f"\n\nThe previous hooks were rejected. Fix this:\n{feedback}"
+        user += revision(ctx, "angle", feedback, "angle and hooks")
     angle = ctx.director.ask("angle", "writer", prompts.ANGLE, user, Angle, temperature=0.8)
     decision = None
     if not ctx.director.degraded:
@@ -168,7 +168,7 @@ def run_outline(ctx: Ctx, feedback: str) -> Outline:
         f"{fact_block(ctx)}"
     )
     if feedback:
-        user += f"\n\nThe previous outline was rejected. Fix this:\n{feedback}"
+        user += revision(ctx, "outline", feedback, "outline")
     outline = ctx.director.ask("outline", "writer", prompts.OUTLINE, user, Outline, temperature=0.5)
     # start_s is recomputed from the durations: the model's arithmetic is not trusted.
     cursor = 0.0

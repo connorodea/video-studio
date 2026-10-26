@@ -4,7 +4,7 @@ text, all under one style bible. Estimated shot lengths keep the picture changin
 import re
 
 from video_studio.director import prompts
-from video_studio.director.context import Ctx, checked, judged
+from video_studio.director.context import Ctx, checked, judged, revision
 from video_studio.director.models import Brief, Critique, DirectorScript, GateResult, Shot, ShotList, Verification
 
 SPOKEN_WPS = 2.5  # 150 wpm
@@ -35,7 +35,7 @@ def run_shots(ctx: Ctx, feedback: str) -> ShotList:
         + f"Script lines (index, beat, estimated seconds, text):\n{lines}"
     )
     if feedback:
-        user += f"\n\nThe previous shot list was rejected. Fix this:\n{feedback}"
+        user += revision(ctx, "shots", feedback, "shot list")
     shots = ctx.director.ask("shots", "writer", prompts.SHOTS, user, ShotList, temperature=0.5)
     # Beat ids follow the line a shot illustrates; ids are renumbered so they are unique and in order.
     fixed = []
