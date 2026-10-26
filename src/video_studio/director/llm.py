@@ -1,0 +1,146 @@
+"""Model routing, the per-job USD cap with graceful degrade, and record/replay of LLM calls.
+
+Every LLM call in the director goes through `Director.ask`, which picks the stage's model, enforces the job cap,
+and records per-stage tokens, cost and latency (the `Usage` rows of research.llm, shared with research).
+"""
+
+import json
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol, TypeVar
+
+from pydantic import BaseModel
+
+from video_studio.providers.base import ProviderError
+from video_studio.research.llm import Budget, Usage
+
+log = logging.getLogger(__name__)
+M = TypeVar("M", bound=BaseModel)
+
+# Roles a stage can ask for. Settings map each to an OpenRouter model id.
+ROLES = ("writer", "judge", "vision", "cheap")
+
+
+class Chat(Protocol):
+    def structured(
+        self,
+        step: str,
+        model: str,
+        system: str,
+        user: str,
+        schema: type[M],
+        budget: Budget,
+        temperature: float = 0.2,
+        images: list[bytes] | None = None,
+    ) -> M: ...
+
+
+@dataclass(frozen=True)
+class DirectorConfig:
+    models: dict[str, str]
+    max_usd: float = 1.00
+    # Above this share of the cap: one candidate per shot, no judge retries, final QA without the vision model.
+    degrade_at: float = 0.7
+    # Never start an LLM call with less than this left: it bounds how far one call can overshoot the cap.
+    reserve_usd: float = 0.03
+    max_seconds: float = 1500
+    candidates: int = 3
+    max_retries: int = 2
+    thresholds: dict[str, float] | None = None
+
+    def threshold(self, stage: str, default: float) -> float:
+        return (self.thresholds or {}).get(stage, default)
+
+
+class CapReached(ProviderError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message, retryable=False)
+
+
+class Director:
+    """LLM access for the stages: model per role, cap checks, usage per stage."""
+
+    def __init__(self, chat: Chat, config: DirectorConfig, budget: Budget | None = None) -> None:
+        self.chat, self.config = chat, config
+        self.budget = budget or Budget(config.max_usd, config.max_seconds)
+
+    @property
+    def spent(self) -> float:
+        return self.budget.spent_usd
+
+    @property
+    def degraded(self) -> bool:
+        return self.spent >= self.config.degrade_at * self.config.max_usd
+
+    def can_afford(self) -> bool:
+        return self.spent + self.config.reserve_usd <= self.config.max_usd
+
+    def ask(
+        self,
+        step: str,
+        role: str,
+        system: str,
+        user: str,
+        schema: type[M],
+        temperature: float = 0.3,
+        images: list[bytes] | None = None,
+    ) -> M:
+        if not self.can_afford():
+            raise CapReached(
+                f"the per-job cost cap (${self.config.max_usd:.2f}) was reached before {step} (${self.spent:.3f} spent)"
+            )
+        model = self.config.models[role]
+        return self.chat.structured(step, model, system, user, schema, self.budget, temperature, images=images)
+
+    def charge(self, step: str, model: str, usd: float, seconds: float = 0.0) -> None:
+        """Record non-LLM spend (fal images) against the same cap."""
+        self.budget.usage.append(Usage(step, model, 0, 0, round(usd, 6), round(seconds, 2)))
+
+    def usage_since(self, mark: int) -> list[Usage]:
+        return self.budget.usage[mark:]
+
+
+class RecordingChat:
+    """Wraps a real chat and appends every validated reply to `path` (JSONL) for replay in tests."""
+
+    def __init__(self, inner: Chat, path: Path) -> None:
+        self.inner, self.path = inner, path
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+    def structured(self, step, model, system, user, schema, budget, temperature=0.2, images=None):
+        out = self.inner.structured(step, model, system, user, schema, budget, temperature, images=images)
+        with self.path.open("a") as f:
+            f.write(json.dumps({"step": step, "reply": out.model_dump(mode="json")}) + "\n")
+        return out
+
+
+class ReplayChat:
+    """Answers each step with the next recorded reply for that step; records usage so cost logic still runs.
+
+    A step with no reply left raises, so a test notices an unexpected extra call."""
+
+    def __init__(self, replies: list[dict], cost_per_call: float = 0.001) -> None:
+        self.queue: dict[str, list[dict]] = {}
+        for r in replies:
+            self.queue.setdefault(r["step"], []).append(r["reply"])
+        self.calls: list[str] = []
+        self.cost = cost_per_call
+        self.last_user: dict[str, str] = {}
+        self.images: dict[str, int] = {}
+
+    @classmethod
+    def from_file(cls, path: Path, **kw) -> "ReplayChat":
+        return cls([json.loads(line) for line in path.read_text().splitlines() if line.strip()], **kw)
+
+    def structured(self, step, model, system, user, schema, budget, temperature=0.2, images=None):
+        budget.check(step)
+        self.calls.append(step)
+        self.last_user[step] = user
+        self.images[step] = len(images or [])
+        pending = self.queue.get(step) or []
+        if not pending:
+            raise AssertionError(f"no recorded reply left for step {step!r}")
+        reply = pending.pop(0)
+        budget.usage.append(Usage(step, model, 100, 50, self.cost, 0.01))
+        return schema.model_validate(reply)

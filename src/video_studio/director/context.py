@@ -1,0 +1,110 @@
+"""What every stage gets: the job, its settings and template, LLM access, media sources and earlier artifacts."""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+
+from pydantic import BaseModel
+
+from video_studio.config import Settings
+from video_studio.director.llm import Chat, Director
+from video_studio.director.models import Candidate, GateResult
+from video_studio.providers.base import MediaProvider, TTSProvider
+from video_studio.templates import Template
+
+if TYPE_CHECKING:
+    from video_studio.research import FactSheet, Researcher
+
+
+class StockSource(Protocol):
+    """Stock search returning candidates with a local thumbnail; `fetch` downloads the full file when chosen."""
+
+    name: str
+
+    def search(
+        self,
+        query: str,
+        kind: str,
+        n: int,
+        page: int,
+        thumbs: Path,
+        exclude: set[str],
+        subject: str = "",
+        avoid: list[str] | None = None,
+    ) -> list[Candidate]: ...
+
+    def fetch(self, candidate: Candidate, dest_dir: Path) -> Path: ...
+
+
+class ImageSource(Protocol):
+    """Text-to-image generation; returns already-downloaded candidates and their cost in USD."""
+
+    name: str
+
+    def generate(self, prompt: str, n: int, dest_dir: Path, tag: str) -> tuple[list[Candidate], float]: ...
+
+
+class Aligner(Protocol):
+    def words(self, wav_path: Path) -> list: ...
+
+
+@dataclass
+class DirectorDeps:
+    chat: Chat
+    tts: Callable[[str, float], TTSProvider]  # (voice, speed) -> provider
+    stock: StockSource | None = None
+    images: ImageSource | None = None
+    researcher: "Researcher | None" = None
+    aligner: Callable[[], Aligner | None] = lambda: None
+    # Offline fallback when no stock source is configured: one procedural still per shot.
+    fallback_media: MediaProvider | None = None
+
+
+@dataclass
+class Ctx:
+    topic: str
+    job_dir: Path
+    settings: Settings
+    template: Template
+    director: Director
+    deps: DirectorDeps
+    max_duration_ms: int | None = None
+    seed: str = ""
+    progress: Callable[[str, float, str], None] = lambda _s, _f, _d: None
+    artifacts: dict[str, BaseModel] = field(default_factory=dict)
+    sheet: "FactSheet | None" = None
+
+    @property
+    def dir(self) -> Path:
+        return self.job_dir / "director"
+
+    def note(self, stage: str, fraction: float, detail: str) -> None:
+        self.progress(stage, fraction, detail)
+
+
+def judged(
+    total: float | None,
+    threshold: float,
+    problems: list[str],
+    feedback: str = "",
+    deterministic: list[str] | None = None,
+) -> GateResult:
+    """Combine deterministic problems with a judge's total. A missing total (judge skipped) is a degraded pass."""
+    hard = list(deterministic or [])
+    if total is None:
+        return GateResult(passed=not hard, problems=hard, feedback="\n".join(hard), degraded=True, threshold=threshold)
+    passed = not hard and total >= threshold
+    msgs = hard + ([] if total >= threshold else [f"judge score {total:.1f} is below {threshold:.1f}"]) + problems
+    return GateResult(
+        passed=passed,
+        score=round(total, 2),
+        threshold=threshold,
+        problems=msgs if not passed else problems,
+        feedback="\n".join([*hard, *problems, feedback]).strip(),
+    )
+
+
+def checked(problems: list[str]) -> GateResult:
+    """A deterministic-only gate."""
+    return GateResult(passed=not problems, problems=problems, feedback="\n".join(problems))
