@@ -20,6 +20,7 @@ FUNCTION_WORDS = frozenset(
 MIN_CAPTION_MS = 300
 MIN_SHOT_MS = 1000
 MAX_SHOT_MS = 7000
+SPLIT_MS = 5000
 SNAP_MS = 400
 
 
@@ -152,10 +153,35 @@ def run_timing(ctx: Ctx, feedback: str) -> Timing:
             prev = folded.pop()
             t = prev.model_copy(update={"duration_ms": prev.duration_ms + t.duration_ms})
         folded.append(t)
+    folded = split_long(folded, [s.id for s in shots.shots if s.id in usable], starts)
     drift = None
     if method == "whisper" and words:
         drift = max((min((abs(c.start_ms - s) for s in starts), default=0) for c in captions), default=0)
     return Timing(method=method, shots=folded, captions=captions, duration_ms=duration, max_drift_ms=drift)
+
+
+def split_long(timed: list[TimedShot], order: list[str], starts: list[int]) -> list[TimedShot]:
+    """A hold longer than SPLIT_MS (its line's other shots were dropped) is cut into parts that alternate with the
+    nearest other usable shot, so the picture still changes every few seconds; cuts land on word starts."""
+    out: list[TimedShot] = []
+    for t in timed:
+        if t.duration_ms <= SPLIT_MS or len(order) < 2:
+            out.append(t)
+            continue
+        i = order.index(t.shot)
+        nearest = sorted((j for j in range(len(order)) if j != i), key=lambda j: (abs(j - i), j > i))
+        other = order[nearest[0]]
+        parts = -(-t.duration_ms // SPLIT_MS)
+        bounds = [t.start_ms]
+        for k in range(1, parts):
+            bounds.append(
+                _snap(t.start_ms + t.duration_ms * k // parts, starts, bounds[-1], t.start_ms + t.duration_ms)
+            )
+        bounds.append(t.start_ms + t.duration_ms)
+        for k in range(parts):
+            sid = t.shot if k % 2 == 0 else other
+            out.append(TimedShot(shot=sid, start_ms=bounds[k], duration_ms=bounds[k + 1] - bounds[k]))
+    return out
 
 
 def timing_problems(ctx: Ctx, t: Timing) -> list[str]:

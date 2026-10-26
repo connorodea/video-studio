@@ -298,3 +298,14 @@ def test_a_beat_with_no_passing_shot_takes_its_best_subject_only_candidate():
     assert picked["s3"][0] == "good"
     assert picked["s2"][0] == "better" and picked["s2"][1].startswith("subject only")
     assert picked["s1"][0] is None  # one subject-only shot per beat is enough
+
+
+def test_long_holds_are_split_with_the_nearest_other_shot():
+    from video_studio.director.models import TimedShot
+
+    timed = [TimedShot(shot="s1", start_ms=0, duration_ms=3000), TimedShot(shot="s2", start_ms=3000, duration_ms=11000)]
+    out = timing.split_long(timed, ["s1", "s2", "s4"], starts=[0, 3000, 7400, 10500])
+    assert [t.shot for t in out] == ["s1", "s2", "s1", "s2"]
+    assert out[2].start_ms == 6666 and out[3].start_ms == 10500  # the second cut snaps to a word start
+    assert out[-1].start_ms + out[-1].duration_ms == 14000
+    assert all(t.duration_ms <= 5000 for t in out[1:])
