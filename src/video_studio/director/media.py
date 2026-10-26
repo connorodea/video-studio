@@ -116,13 +116,16 @@ def excluded(text: str, words: list[str]) -> bool:
     return any(mentions(text, w) for w in words if w.strip())
 
 
-_STOP = frozenset("with from that this into over under their about while they them what when where which".split())
+_STOP = frozenset(
+    "the and for its are was his her our you not but has had can all any how why who out off one two "
+    "with from that this into over under their about while they them what when where which".split()
+)
 
 
 def overlap(text: str, wanted: str) -> int:
-    """How many distinct content words of `wanted` (4+ letters, by 5-letter stem) appear in `text`."""
+    """How many distinct content words of `wanted` (3+ letters, by 5-letter stem) appear in `text`."""
     have = {w[:5] for w in re.findall(r"[a-z]+", text.lower())}
-    return len({w[:5] for w in re.findall(r"[a-z]+", wanted.lower()) if len(w) >= 4 and w not in _STOP} & have)
+    return len({w[:5] for w in re.findall(r"[a-z]+", wanted.lower()) if len(w) >= 3 and w not in _STOP} & have)
 
 
 def mentions(text: str, subject: str) -> bool:
