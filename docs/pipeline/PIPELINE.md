@@ -30,7 +30,7 @@ topic
   ├─11 voice ────────── Kokoro voice per template, −16 LUFS ..... measured 140-160 wpm, loudness
   ├─12 timing ───────── word-aligned captions, cuts on words .... no gaps/overlaps, shots ≤ 7 s
   ├─13 assembly ┐ retry  timeline + effects + ducked music ...... ffprobe: 1080x1920, h264/aac, duration
-  ├─14 final_qa ┘ group  frames, transcript, loudness, black ..... judge ≥ 6.5 + media checks
+  ├─14 final_qa ┘ group  frames, transcript, loudness, black ..... judge ≥ 5 + media checks
   └─15 publish ──────── legacy-compatible files .................. every file present
 ```
 
@@ -49,7 +49,7 @@ topic
 | 11 | voice | `11_voice.json` | voice, speed, measured wpm, loudness, line spans | measured 140-160 wpm (a miss re-synthesises at speed × target / measured), narration −16 ± 1.5 LUFS | — |
 | 12 | timing | `12_timing.json` + `words.json` | caption cues, shot cuts | shots contiguous and ≤ 7 s, captions ≥ 250 ms and not overlapping, no caption ends on a function word, Whisper drift ≤ 250 ms | — |
 | 13 | assembly | `13_assembly.json` + `timeline.json`, `output.mp4` | timeline (cards for hook and overlays), template effects + music bed ducked under the voice | `verify_output`: 1080x1920, h264/yuv420p + aac, duration ±150 ms | — |
-| 14 | final_qa | `14_final_qa.json` | sampled frames (one per shot, up to 8) scored with the caption on screen; transcript vs script; media measurements | loudness −26..−14 LUFS, no black > 0.5 s, no frozen > 2.5 s, no caption overlaps, word error rate ≤ 20 % (Whisper), ≤ 1 frame with unreadable captions, judge ≥ 6.5 | vision |
+| 14 | final_qa | `14_final_qa.json` | sampled frames (one per shot, up to 8) scored with the caption on screen; transcript vs script; media measurements | loudness −26..−14 LUFS, no black > 0.5 s, no frozen > 2.5 s, no caption overlaps, word error rate ≤ 20 % (Whisper), ≤ 1 frame with unreadable captions, no frame scored ≤ 2 for matching the narration, judge ≥ 5 (a safety net: the frame judge varies ±0.5 on the same video; quality is gated per stage) | vision |
 | 15 | publish | `15_publish.json` | `script.json`, `media.json`, `narration.json`, `captions.srt`, `verify.json` in the legacy layout so downloads, edits and exports work unchanged | every file present | — |
 
 `state.json` holds every stage's record: status, attempts, every gate result, tokens, cost, seconds. `summary.json`

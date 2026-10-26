@@ -245,7 +245,7 @@ def test_failed_director_job_keeps_its_stage_summary(client, make_tenant, monkey
 
 
 def test_low_final_qa_with_nothing_a_rerender_can_fix_fails_without_retrying(tmp_path, fast_render):
-    with pytest.raises(GateFailed, match=r"'Final QA' failed after 1 attempt\(s\): judge score 5.0 is below 6.5"):
-        _run(tmp_path, fx.scripted(final_total=5.0))
+    with pytest.raises(GateFailed, match=r"'Final QA' failed after 1 attempt\(s\): judge score 4.0 is below 5.0"):
+        _run(tmp_path, fx.scripted(final_total=4.0))
     state = json.loads((tmp_path / "job" / "director" / "state.json").read_text())
     assert state["stages"]["final_qa"]["attempts"] == 1 and state["stages"]["assembly"]["attempts"] == 1

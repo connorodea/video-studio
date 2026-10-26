@@ -36,7 +36,11 @@ HOOK_TEXT_MS = 2500
 MUSIC = ["music-dark-meditations"]
 MUSIC_GAIN_DB = -22.0
 MAX_WER = 0.2
-FINAL_THRESHOLD = 6.5
+# Final QA is the safety net against broken or unrelated output; quality is gated where it is decided (hook,
+# critic, per-shot vision). The frame judge compresses scores into about 4-7 and gave the same octopus cut 6.5
+# and 6.0 on two runs, so a bar near 6.5 is a coin toss; the one-shot octopus video with no octopus scored 4.5.
+FINAL_THRESHOLD = 5.0
+UNRELATED_FRAME = 2.0  # a frame scored at or below this for matching the narration fails the video
 QA_FRAMES = 8
 CAMERA = {"push in": "zoom_in", "pull out": "zoom_out", "static": "none"}
 
@@ -309,6 +313,11 @@ def gate_final_qa(ctx: Ctx, qa: FinalQA) -> GateResult:
     illegible = sum(not f.caption_legible for f in qa.review.frames)
     if illegible > 1:
         deterministic.append(f"captions unreadable in {illegible} sampled frames")
+    deterministic += [
+        f"frame {f.index} shows something unrelated to the narration ({f.matches_narration:.0f}/10)"
+        for f in qa.review.frames
+        if f.matches_narration <= UNRELATED_FRAME
+    ]
     gate = judged(qa.review.total, threshold, qa.review.problems, "", deterministic)
     # A re-render can fix loudness and caption contrast, not the pictures or the words: without one of those
     # problems, a retry would only pay for the same verdict again.
