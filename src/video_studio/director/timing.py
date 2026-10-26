@@ -12,6 +12,7 @@ from pathlib import Path
 
 from video_studio.director.context import Ctx, checked
 from video_studio.director.models import AssetSet, CaptionCue, GateResult, ShotList, TimedShot, Timing, Voice
+from video_studio.providers.base import ProviderError
 
 FUNCTION_WORDS = frozenset(
     "a an the of to in on at for and or but nor is are was were be been with from by as that than its it's their "
@@ -136,7 +137,12 @@ def run_timing(ctx: Ctx, feedback: str) -> Timing:
                 last = timed[-1]
                 timed[-1] = last.model_copy(update={"duration_ms": line_end - last.start_ms})
                 continue
-            mine = [next(s for s in shots.shots if s.id in usable)]
+            first = next((s for s in shots.shots if s.id in usable), None)
+            if first is None:
+                raise ProviderError(
+                    "No usable visual was found for any shot, so there is nothing to show.", retryable=False
+                )
+            mine = [first]
         total_w = sum(s.weight for s in mine)
         cursor, acc = line_start, 0.0
         for j, s in enumerate(mine):

@@ -28,6 +28,7 @@ from video_studio.director.models import (
     Voice,
 )
 from video_studio.effects import EffectsSpec, load_library, plan_effects
+from video_studio.providers.base import ProviderError
 from video_studio.render import RenderError, render, verify_output
 from video_studio.timeline import Asset, AudioClip, Caption, Card, Provenance, Timeline, VisualClip
 
@@ -177,7 +178,6 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[st
         effects=effects,
     )
     if ctx.sheet is not None:
-        from video_studio.providers.base import ProviderError
         from video_studio.research.cards import add_research_cards, cited_sources, description
 
         # The title goes to description.txt and script.json; the script and verify gates already check it.
@@ -196,8 +196,6 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[st
 def check_length(ctx: Ctx, duration_ms: int) -> None:
     """The real narration plus the tail and the sources card must fit the plan's maximum. The brief and outline
     plan for it, but only the measured voice knows; checked before rendering, like the one-shot pipeline."""
-    from video_studio.providers.base import ProviderError
-
     if ctx.max_duration_ms and duration_ms > ctx.max_duration_ms:
         raise ProviderError(
             f"This video came out at {duration_ms / 1000:.1f} s, longer than your plan's maximum of "
@@ -308,11 +306,21 @@ def _transcript(ctx: Ctx, out: Path) -> str | None:
         return None
     wav = ctx.job_dir / "work" / "final_16k.wav"
     wav.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [exe, "-hide_banner", "-loglevel", "error", "-y", "-i", str(out), "-ac", "1", "-ar", "16000", str(wav)],
-        check=True,
-        timeout=300,
-    )
+    try:
+        subprocess.run(
+            [exe, "-hide_banner", "-loglevel", "error", "-y", "-i", str(out), "-ac", "1", "-ar", "16000", str(wav)],
+            check=True,
+            capture_output=True,
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ProviderError(
+            "ffmpeg timed out after 300 s extracting the audio for the final transcript", retryable=True
+        ) from exc
+    except subprocess.CalledProcessError as exc:
+        raise RenderError(
+            f"ffmpeg could not extract the final audio: {exc.stderr.decode(errors='replace')[-300:]}"
+        ) from exc
     return " ".join(w.text for w in aligner.words(wav))
 
 

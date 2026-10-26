@@ -687,3 +687,59 @@ def test_researched_verify_writes_verification_json_in_the_one_shot_shape(tmp_pa
     assert any("regulatory_missing" in v for v in data["attempts"][0]["violations"])
     assert data["attempts"][1]["violations"] == [] and data["attempts"][1]["sentences"] == rows
     assert data["final"]["sentences"][1] == {"text": "In rats, BPC-157 improved tendon healing.", "claims": ["C1"]}
+
+
+def test_subprocess_timeouts_become_clear_provider_errors(tmp_path, monkeypatch):
+    import subprocess
+
+    from video_studio.director import measure, voice
+    from video_studio.providers.base import ProviderError
+
+    def hang(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+
+    monkeypatch.setattr(subprocess, "run", hang)
+    with pytest.raises(ProviderError, match="ffmpeg audio step timed out after 300 s") as exc:
+        voice._ffmpeg(["-i", "x.wav", "y.wav"])
+    assert exc.value.retryable
+    with pytest.raises(ProviderError, match="measurement timed out after 600 s") as exc:
+        measure.integrated_loudness(tmp_path / "x.mp4")
+    assert exc.value.retryable
+    with pytest.raises(ProviderError, match="measurement timed out after 60 s"):
+        measure.media_duration_s(tmp_path / "x.mp4")
+    c = ctx(tmp_path)
+    c.deps.aligner = lambda: object()
+    with pytest.raises(ProviderError, match="timed out after 300 s extracting the audio"):
+        assemble._transcript(c, tmp_path / "x.mp4")
+
+
+def test_timing_with_no_usable_visual_fails_with_a_clear_reason(tmp_path):
+    from video_studio.director.models import AssetSet, Voice, VoiceLine
+    from video_studio.providers.base import ProviderError
+
+    lines = _script(("b1", "One two three.", ""), ("b2", "Four five six.", ""), ("b3", "Seven eight nine.", ""))
+    style = StyleBible(look="clean", palette="teal", lighting="soft", lens="35mm")
+    sl = ShotList(
+        style=style,
+        shots=[
+            Shot(id=f"s{i + 1}", beat=f"b{i + 1}", line=i, intent="xxx", source="stock_photo", query=f"q{i}")
+            for i in range(3)
+        ],
+    )
+    voice = Voice(
+        voice="v",
+        speed=1.0,
+        wpm=150,
+        loudness_lufs=-16,
+        file="audio/narration.wav",
+        sha256="0" * 64,
+        lines=[
+            VoiceLine(beat=f"b{i + 1}", file="x.wav", start_ms=i * 3000, duration_ms=2800, words=3) for i in range(3)
+        ],
+    )
+    none = AssetSet(choices=[ShotChoice(shot=s.id, attempts=2, candidate=None, dropped=True) for s in sl.shots])
+    c = ctx(tmp_path, voice=voice, shots=sl, vision=none, verify=Verification(method="factcheck", script=lines))
+    c.settings.director_align = "off"
+    with pytest.raises(ProviderError, match="No usable visual was found for any shot") as exc:
+        timing.run_timing(c, "")
+    assert not exc.value.retryable

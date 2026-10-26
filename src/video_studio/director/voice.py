@@ -37,7 +37,12 @@ def _ffmpeg(args: list[str]) -> None:
     exe = shutil.which("ffmpeg")
     if not exe:
         raise ProviderError("ffmpeg is not installed", retryable=False)
-    proc = subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-y", *args], capture_output=True, timeout=300)
+    try:
+        proc = subprocess.run(
+            [exe, "-hide_banner", "-loglevel", "error", "-y", *args], capture_output=True, timeout=300
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ProviderError("ffmpeg audio step timed out after 300 s", retryable=True) from exc
     if proc.returncode != 0:
         raise ProviderError(f"ffmpeg audio step failed: {proc.stderr.decode(errors='replace')[-300:]}", retryable=False)
 

@@ -10,14 +10,26 @@ import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from video_studio.providers.base import ProviderError
+
 LOUDNESS_RANGE_LUFS = (-26.0, -14.0)
 # Longest stretch of black or frozen picture the final QA accepts. Slow zooms are not frozen (pixels change).
 MAX_BLACK_S = 0.5
 MAX_FROZEN_S = 2.5
 
 
-class MeasureError(RuntimeError):
-    pass
+class MeasureError(ProviderError):
+    """A measurement failed; a ProviderError so the director records the stage and the job runner reports it."""
+
+    def __init__(self, message: str, *, retryable: bool = False) -> None:
+        super().__init__(message, retryable=retryable)
+
+
+def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise MeasureError(f"{Path(cmd[0]).name} measurement timed out after {timeout} s", retryable=True) from exc
 
 
 def _ffmpeg() -> str:
@@ -28,7 +40,7 @@ def _ffmpeg() -> str:
 
 
 def _stderr(args: list[str], timeout: int = 600) -> str:
-    proc = subprocess.run([_ffmpeg(), "-hide_banner", "-nostats", *args], capture_output=True, timeout=timeout)
+    proc = _run([_ffmpeg(), "-hide_banner", "-nostats", *args], timeout)
     if proc.returncode != 0:
         raise MeasureError(proc.stderr.decode(errors="replace")[-800:])
     return proc.stderr.decode(errors="replace")
@@ -70,12 +82,9 @@ def media_duration_s(path: Path) -> float:
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
         raise MeasureError("ffprobe is not installed")
-    out = subprocess.run(
-        [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-        capture_output=True,
-        timeout=60,
-        check=True,
-    )
+    out = _run([ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)], 60)
+    if out.returncode != 0:
+        raise MeasureError(f"ffprobe could not read {path.name}: {out.stderr.decode(errors='replace')[-300:]}")
     return float(out.stdout.decode().strip() or 0)
 
 
