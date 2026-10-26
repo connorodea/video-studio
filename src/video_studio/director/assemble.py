@@ -49,6 +49,12 @@ def _motion(camera: str, fallback: str) -> str:
     return fallback
 
 
+def _still_motion(motion: str, kind: str, index: int) -> str:
+    if kind == "image" and motion == "none":
+        return "zoom_in" if index % 2 == 0 else "zoom_out"
+    return motion
+
+
 def effects_spec(ctx: Ctx) -> EffectsSpec | None:
     """The template's effects, plus a ducked music bed when the template has none (VS_DIRECTOR_MUSIC=auto)."""
     spec = ctx.template.effects
@@ -98,7 +104,8 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool) -> Timeline:
                 asset_id=aid,
                 start_ms=t.start_ms,
                 duration_ms=t.duration_ms,
-                motion=_motion(by_shot[t.shot].camera, ctx.template.motion_for(i)),
+                # A still never stays static: a held still reads as a frozen picture (final QA checks it).
+                motion=_still_motion(_motion(by_shot[t.shot].camera, ctx.template.motion_for(i)), cand.kind, i),
             )
         )
     items += [Caption(text=c.text, start_ms=c.start_ms, duration_ms=c.duration_ms) for c in timing.captions]

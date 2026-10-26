@@ -285,9 +285,12 @@ def run_director(
     try:
         for group in GROUPS:
             start = 0
-            while start < len(group) and passed(group[start]):
-                load(group[start])
-                start += 1
+            # A group whose gate failed reruns from its first stage (the cause may sit upstream in the group);
+            # one cut off mid-stage (crash, transient error) continues at that stage.
+            if not any(state.records[s].status == "failed" for s in group):
+                while start < len(group) and passed(group[start]):
+                    load(group[start])
+                    start += 1
             if start == len(group):
                 if until in group:
                     break

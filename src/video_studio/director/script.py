@@ -70,7 +70,12 @@ def run_script(ctx: Ctx, feedback: str) -> DirectorScript:
     return DirectorScript(title=draft.title, lines=[part for line in draft.lines for part in split_line(line)])
 
 
-_BREAK = re.compile(r"(?<=[,;:—])\s+|\s+(?=(?:and|but|so|because|while|which)\s)", re.I)
+# Where a long line can be cut, best first: a clause break ("two, yet it"), then any punctuation, then a conjunction.
+_BREAKS = (
+    re.compile(r"(?<=[,;:—])\s+(?=(?:yet|but|so|and|because|while|which|although)\s)", re.I),
+    re.compile(r"(?<=[;:—.])\s+|(?<=,)\s+"),
+    re.compile(r"\s+(?=(?:and|but|so|yet|because|while|which)\s)", re.I),
+)
 
 
 def split_line(line: Line) -> list[Line]:
@@ -80,7 +85,12 @@ def split_line(line: Line) -> list[Line]:
     if len(words) <= MAX_LINE_WORDS or line.say.strip():
         return [line]
     middle = len(line.text) // 2
-    cuts = [m.start() for m in _BREAK.finditer(line.text)]
+    # A cut must leave at least a third of the line on each side, or it does not help.
+    usable = [
+        [m.start() for m in pattern.finditer(line.text) if len(line.text) / 3 <= m.start() <= 2 * len(line.text) / 3]
+        for pattern in _BREAKS
+    ]
+    cuts = next((c for c in usable if c), [])
     if not cuts:
         return [line]
     cut = min(cuts, key=lambda c: abs(c - middle))
