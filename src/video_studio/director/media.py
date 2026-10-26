@@ -50,6 +50,8 @@ THUMB_WIDTH = 320
 MAX_THUMB_BYTES = 8 * 1024 * 1024
 MAX_FILE_BYTES = 200 * 1024 * 1024
 PASS_RELEVANCE, PASS_QUALITY = 6.0, 5.0
+# 4-5 on the vision rubric: the subject is clearly visible, the intended action or detail is not.
+FALLBACK_RELEVANCE = 4.0
 WORKERS = 4
 PER_PAGE = 20
 SUBJECT_PAGE = 80  # Pexels' maximum: one wide search per subject serves every shot about it
@@ -512,7 +514,13 @@ def run_assets(ctx: Ctx, feedback: str) -> CandidatePool:
             return shot.id, pool[shot.id]
         page = 2 if shot.id in failed else 1  # a retry looks further down the results
         ctx.note("assets", 0.0, f"searching {shot.id}: {shot.query}")
-        return shot.id, candidates_for(ctx, shot, shots.style, shot.query, "", page, set(), notes)
+        try:
+            found = candidates_for(ctx, shot, shots.style, shot.query, "", page, set(), notes)
+        except ProviderError:
+            if shot.id not in failed:
+                raise  # the first pass needs stock; the worker retries the job later
+            found = []
+        return shot.id, found or pool.get(shot.id, [])  # a retry that finds nothing keeps what it had
 
     with ThreadPoolExecutor(WORKERS) as ex:
         results = dict(ex.map(one, shots.shots))
@@ -537,6 +545,10 @@ def _passes(s: CandidateScore) -> bool:
     return s.relevance >= PASS_RELEVANCE and s.quality >= PASS_QUALITY and not s.text_in_image
 
 
+def _shows_subject(s: CandidateScore) -> bool:
+    return s.relevance >= FALLBACK_RELEVANCE and s.quality >= PASS_QUALITY and not s.text_in_image
+
+
 def judge_candidates(ctx: Ctx, shot: Shot, line: str, style, cands: list[Candidate], attempt: int) -> VisionVerdict:
     images = [_abs(ctx, c.thumb).read_bytes() for c in cands]
     user = (
@@ -556,6 +568,8 @@ class _Judged:
         self.attempts = 0
         self.best: float | None = None
         self.unjudged: Candidate | None = None  # chosen without QA (cost cap or offline)
+        # Clearly shows the subject but not the intended action: used only if nothing in the beat passes.
+        self.fallback: list[tuple[float, Candidate]] = []
 
 
 def _judge_shot(ctx: Ctx, shot: Shot, line: str, style, pool: list[Candidate]) -> _Judged:
@@ -581,6 +595,9 @@ def _judge_shot(ctx: Ctx, shot: Shot, line: str, style, pool: list[Candidate]) -
             scored = [(s, cands[s.index]) for s in verdict.candidates if 0 <= s.index < len(cands)]
             j.scores = [s for s, _ in scored]
             j.ranked = sorted(((s.total, c) for s, c in scored if _passes(s)), key=lambda t: -t[0])
+            j.fallback = sorted(
+                j.fallback + [(s.total, c) for s, c in scored if _shows_subject(s)], key=lambda t: -t[0]
+            )
             top = max((s.total for s, _ in scored), default=None)
             if top is not None and (j.best is None or top > j.best):
                 j.best = top
@@ -631,6 +648,34 @@ def _assign(judged: list[_Judged]) -> list[ShotChoice]:
     return out
 
 
+def _subject_only(shots: ShotList, choices: list[ShotChoice], judged: list[_Judged]) -> list[ShotChoice]:
+    """A beat with no passing shot takes its best candidate that clearly shows the subject (relevance 4-5)."""
+    by_id = {j.shot.id: j for j in judged}
+    ok_beats = {s.beat for s in shots.shots for c in choices if c.shot == s.id and c.candidate is not None}
+    used = {c.candidate.id for c in choices if c.candidate is not None}
+    out = list(choices)
+    for beat in dict.fromkeys(s.beat for s in shots.shots):
+        if beat in ok_beats:
+            continue
+        options = [
+            (t, c, s.id) for s in shots.shots if s.beat == beat for t, c in by_id[s.id].fallback if c.id not in used
+        ]
+        if not options:
+            continue
+        total, cand, sid = max(options, key=lambda o: o[0])
+        k = next(n for n, c in enumerate(out) if c.shot == sid)
+        out[k] = out[k].model_copy(
+            update={
+                "candidate": cand,
+                "score": total,
+                "dropped": False,
+                "reason": f"subject only: best match below relevance {PASS_RELEVANCE:.0f}",
+            }
+        )
+        used.add(cand.id)
+    return out
+
+
 def _borrow(shots: ShotList, choices: list[ShotChoice]) -> list[ShotChoice]:
     """A beat whose shots all failed gets the nearest passing shot's clip (earlier first), if few beats need it."""
     ok = {c.shot: c for c in choices if c.candidate is not None}
@@ -675,7 +720,7 @@ def run_vision(ctx: Ctx, feedback: str) -> AssetSet:
 
     with ThreadPoolExecutor(WORKERS) as ex:
         judged = list(ex.map(judge, shots.shots))
-    choices = _borrow(shots, _assign(judged))
+    choices = _borrow(shots, _subject_only(shots, _assign(judged), judged))
 
     def fetch(choice: ShotChoice) -> ShotChoice:
         c = choice.candidate
@@ -710,6 +755,8 @@ def gate_vision(ctx: Ctx, assets: AssetSet) -> GateResult:
     gate.score = round(sum(scores) / len(scores), 2) if scores else None
     gate.threshold = PASS_RELEVANCE
     gate.degraded = not scores
-    notes = [f"{c.shot}: {c.reason}" for c in assets.choices if c.dropped or c.reason.startswith("borrowed")]
+    notes = [
+        f"{c.shot}: {c.reason}" for c in assets.choices if c.dropped or c.reason.startswith(("borrowed", "subject"))
+    ]
     gate.problems = gate.problems + notes
     return gate

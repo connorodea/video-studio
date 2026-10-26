@@ -176,7 +176,8 @@ SHOTS_JUDGE = (
 )
 
 VISION_RUBRIC = {
-    "relevance": "the image literally shows the shot's intent (the named subject must be visible)",
+    "relevance": "8-10 shows exactly the intent; 6-7 shows the subject doing something close to it; 4-5 clearly "
+    "shows the subject but not the action or detail; 0-3 the subject is missing or unclear",
     "quality": "sharp, well exposed, no AI artifacts, no warped hands, faces, bodies or anatomy",
     "text_in_image": "true if readable text, logos or watermarks are prominent",
     "style": "fits the style bible",

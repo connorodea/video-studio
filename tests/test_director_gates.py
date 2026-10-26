@@ -279,3 +279,22 @@ def test_negated_medical_items_are_allowed():
     assert shots.shows_medical_items("doctor holding a syringe")
     assert not shots.shows_medical_items("glowing tendon fibers, no needles, no pills, not pill-shaped")
     assert not shots.shows_medical_items("doctor speaking with patient, without injections")
+
+
+def test_a_beat_with_no_passing_shot_takes_its_best_subject_only_candidate():
+    from video_studio.director.media import _subject_only
+
+    style = StyleBible(look="aaa", palette="bbb", lighting="ccc", lens="ddd")
+    s = [
+        Shot(id=f"s{i}", beat="b1" if i < 3 else "b2", line=0, intent="xxx", source="stock_photo", query=f"q{i}")
+        for i in (1, 2, 3)
+    ]
+    j = [_Judged(x) for x in s]
+    j[0].fallback = [(4.6, _cand("weak"))]
+    j[1].fallback = [(5.1, _cand("better"))]
+    j[2].ranked = [(7.5, _cand("good"))]
+    choices = _subject_only(ShotList(style=style, shots=s), _assign(j), j)
+    picked = {c.shot: (c.candidate.id if c.candidate else None, c.reason) for c in choices}
+    assert picked["s3"][0] == "good"
+    assert picked["s2"][0] == "better" and picked["s2"][1].startswith("subject only")
+    assert picked["s1"][0] is None  # one subject-only shot per beat is enough
