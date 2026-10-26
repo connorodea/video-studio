@@ -767,11 +767,14 @@ def _borrow(shots: ShotList, choices: list[ShotChoice]) -> list[ShotChoice]:
         return choices
     order = [s.id for s in shots.shots]
     out = list(choices)
+    lent: set[str] = set()
     for b in bare:
         first = beats[b][0]
         i = order.index(first.id)
         donors = [sid for sid in order[:i][::-1] if sid in ok] + [sid for sid in order[i + 1 :] if sid in ok]
-        donor = ok[donors[0]]
+        # Nearest donor whose clip no other beat has borrowed: one clip lent twice reads as a loop.
+        donor = ok[next((d for d in donors if ok[d].candidate.id not in lent), donors[0])]
+        lent.add(donor.candidate.id)
         k = next(n for n, c in enumerate(out) if c.shot == first.id)
         out[k] = out[k].model_copy(
             update={

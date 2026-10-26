@@ -322,3 +322,19 @@ def test_a_sentence_may_end_on_a_function_word(tmp_path):
     )
     problems = timing.timing_problems(c, t)
     assert problems == ["caption 'the arms of' ends on 'of'"]
+
+
+def test_splits_alternate_with_a_different_clip_and_borrowers_get_different_donors():
+    from video_studio.director.models import TimedShot
+
+    timed = [TimedShot(shot="s2", start_ms=0, duration_ms=10000)]
+    out = timing.split_long(timed, ["s1", "s2", "s3"], [], clip={"s1": "same", "s2": "same", "s3": "other"})
+    assert [t.shot for t in out] == ["s2", "s3"]
+    style = StyleBible(look="aaa", palette="bbb", lighting="ccc", lens="ddd")
+    s = [Shot(id=f"s{i}", beat=f"b{i}", line=0, intent="xxx", source="stock_photo", query=f"q{i}") for i in range(1, 8)]
+    choices = [
+        ShotChoice(shot=x.id, attempts=1, candidate=_cand(x.id) if x.id in ("s1", "s2", "s5", "s6", "s7") else None)
+        for x in s
+    ]
+    lent = _borrow(ShotList(style=style, shots=s), choices)
+    assert lent[2].candidate.id == "s2" and lent[3].candidate.id == "s1"  # s4 does not borrow s2 again

@@ -153,16 +153,20 @@ def run_timing(ctx: Ctx, feedback: str) -> Timing:
             prev = folded.pop()
             t = prev.model_copy(update={"duration_ms": prev.duration_ms + t.duration_ms})
         folded.append(t)
-    folded = split_long(folded, [s.id for s in shots.shots if s.id in usable], starts)
+    clip = {c.shot: c.candidate.id for c in assets.choices if c.candidate is not None}
+    folded = split_long(folded, [s.id for s in shots.shots if s.id in usable], starts, clip)
     drift = None
     if method == "whisper" and words:
         drift = max((min((abs(c.start_ms - s) for s in starts), default=0) for c in captions), default=0)
     return Timing(method=method, shots=folded, captions=captions, duration_ms=duration, max_drift_ms=drift)
 
 
-def split_long(timed: list[TimedShot], order: list[str], starts: list[int]) -> list[TimedShot]:
+def split_long(
+    timed: list[TimedShot], order: list[str], starts: list[int], clip: dict[str, str] | None = None
+) -> list[TimedShot]:
     """A hold longer than SPLIT_MS (its line's other shots were dropped) is cut into parts that alternate with the
-    nearest other usable shot, so the picture still changes every few seconds; cuts land on word starts."""
+    nearest usable shot showing a different clip, so the picture still changes; cuts land on word starts."""
+    clip = clip or {}
     out: list[TimedShot] = []
     for t in timed:
         if t.duration_ms <= SPLIT_MS or len(order) < 2:
@@ -170,7 +174,11 @@ def split_long(timed: list[TimedShot], order: list[str], starts: list[int]) -> l
             continue
         i = order.index(t.shot)
         nearest = sorted((j for j in range(len(order)) if j != i), key=lambda j: (abs(j - i), j > i))
-        other = order[nearest[0]]
+        different = [j for j in nearest if clip.get(order[j], order[j]) != clip.get(t.shot, t.shot)]
+        if not different:
+            out.append(t)
+            continue
+        other = order[different[0]]
         parts = -(-t.duration_ms // SPLIT_MS)
         bounds = [t.start_ms]
         for k in range(1, parts):
