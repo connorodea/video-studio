@@ -374,3 +374,38 @@ def test_a_rewrite_that_drops_the_animal_label_gets_it_back():
     assert script._relabel("Tendons healed faster.", [pre], sheet).startswith("In ")
     assert script._relabel("Tendons healed faster.", [human], sheet) == "Tendons healed faster."
     assert script._relabel("In rats, tendons healed faster.", [pre], sheet) == "In rats, tendons healed faster."
+
+
+def test_fact_check_corrections_are_re_judged_and_sent_back_to_the_writer(tmp_path):
+    from tests.director_fixtures import critique
+
+    replies = [{"step": "critic:after-verify", "reply": critique(5.0, "the hook promises $100")}]
+    d, chat = deps(replies)
+    c = Ctx(
+        topic="compound interest",
+        job_dir=tmp_path,
+        settings=settings(tmp_path),
+        template=get_template("calm"),
+        director=Director(d.chat, config()),
+        deps=d,
+    )
+    plan = _plan(["What if $100 a month became six figures?", "b x", "c y"])
+    c.artifacts.update(outline=OUTLINE, angle=plan)
+    lines = _script(
+        ("b1", "What if $100 a month became six figures?", ""),
+        ("b2", "$200 a month from 25 wins.", ""),
+        ("b3", "Start now.", ""),
+    )
+    rows = [
+        {
+            "text": "$100 a month from 25 wins.",
+            "action": "rewritten",
+            "final_text": "$200 a month from 25 wins.",
+            "reason": "false at real returns",
+            "verdict": "imprecise",
+        }
+    ]
+    gate = script.gate_verify(c, Verification(method="factcheck", rows=rows, script=lines))
+    assert not gate.passed and chat.calls == ["critic:after-verify"]
+    assert "after the fact-check corrections the script scores 5.0" in gate.feedback
+    assert "'$100 a month from 25 wins.' -> '$200 a month from 25 wins.'" in gate.feedback

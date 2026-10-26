@@ -163,10 +163,10 @@ def gate_script(ctx: Ctx, script: DirectorScript) -> GateResult:
 # --- critic ----------------------------------------------------------------------------------------------------
 
 
-def run_critic(ctx: Ctx, feedback: str) -> Critique | None:
+def run_critic(ctx: Ctx, feedback: str, script: DirectorScript | None = None, step: str = "critic") -> Critique | None:
     if ctx.director.degraded:
         return None
-    script: DirectorScript = ctx.artifacts["script"]  # type: ignore[assignment]
+    script = script or ctx.artifacts["script"]  # type: ignore[assignment]
     plan: AnglePlan = ctx.artifacts["angle"]  # type: ignore[assignment]
     outline: Outline = ctx.artifacts["outline"]  # type: ignore[assignment]
     user = (
@@ -174,7 +174,7 @@ def run_critic(ctx: Ctx, feedback: str) -> Critique | None:
         f"Script (title: {script.title}):\n{script_block(script)}"
     )
     system = prompts.CRITIC + (prompts.CRITIC_HEALTH if ctx.sheet is not None else "")
-    return ctx.director.ask("critic", "judge", system, user, Critique, temperature=0.0)
+    return ctx.director.ask(step, "judge", system, user, Critique, temperature=0.0)
 
 
 def gate_critic(ctx: Ctx, critique: Critique | None) -> GateResult:
@@ -280,6 +280,18 @@ def gate_verify(ctx: Ctx, v: Verification) -> GateResult:
         if b.id not in kept_beats:
             problems.append(f"the {b.role} beat {b.id} lost all its lines in fact-checking")
     problems += spoken_problems(v.script)  # a fact-checker rewrite may reintroduce an unspeakable code
+    changed = [r for r in v.rows if r["action"] in ("rewritten", "removed")]
+    if not problems and changed and ctx.director.can_afford("judge"):
+        # The critic approved the script before the corrections; a corrected number can break the hook's promise
+        # ("$100 a month" -> "$200"). It judges the script as it ships, and the writer gets the corrections.
+        review = run_critic(ctx, "", v.script, step="critic:after-verify")
+        threshold = ctx.director.config.threshold("critic", 7.5)
+        if review is not None and review.total < threshold:
+            fixes = [
+                f"fact-checker {r['action']}: {r['text']!r} -> {r['final_text']!r} ({r['reason']})" for r in changed
+            ]
+            problems += [f"after the fact-check corrections the script scores {review.total:.1f} (< {threshold})"]
+            problems += review.problems[:4] + fixes + ([review.feedback] if review.feedback else [])
     # Removed lines alone do not fail the gate (coverage does); when it fails, the writer learns why each went.
     gate = checked(problems + removed if problems else [])
     gate.degraded = v.method == "skipped"
