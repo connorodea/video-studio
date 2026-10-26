@@ -10,7 +10,7 @@ import { CaptionEditor } from "./CaptionEditor";
 import { DeleteFromServer } from "./DeleteFromServer";
 import { ExportButtons } from "./ExportButtons";
 import { Icon } from "./Icon";
-import { StageTimeline, stagesFor } from "./StageTimeline";
+import { QualityGates, StageTimeline, stagesFor } from "./StageTimeline";
 import { TemplateFrame } from "./TemplateFrame";
 import { useToast } from "./Toast";
 import { Notice, StatusChip, button, card } from "./ui";
@@ -245,6 +245,7 @@ export function JobDetail({ initial, template }: { initial: Job; template: Templ
                 This is often temporary. Generate it again with the same topic and look.
               </Notice>
               <StageTimeline job={job} />
+              {job.result?.director ? <QualityGates summary={job.result.director} /> : null}
               {job.error ? (
                 <details className="rounded-lg bg-sunken px-3 py-2 text-sm">
                   <summary className="cursor-pointer text-muted">Technical details</summary>
@@ -321,6 +322,12 @@ export function JobDetail({ initial, template }: { initial: Job; template: Templ
                   )}
                 </ul>
               </section>
+
+              {r.director ? (
+                <section className={`${card} p-5 sm:p-6`}>
+                  <QualityGates summary={r.director} />
+                </section>
+              ) : null}
 
               {job.source_upload_id ? null : (
                 <>
