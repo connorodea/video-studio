@@ -106,7 +106,8 @@ SCRIPT_RESEARCH_RULES = (
     "claim (ids starting with R) in its own line. When a claim's evidence level is animal or in_vitro, the line "
     "must say it was in animals or cells. Numbers only if they appear in the cited claim, in digits. Never give "
     "doses, amounts, schedules, protocols, stacking, injection or usage instructions, product tips or treatment "
-    "advice, and do not use the words stack, cycle, protocol or dose. Never say cure, guaranteed, miracle or safe. "
+    "advice, and do not use the words stack, cycle, protocol or dose. Never say cure, guaranteed, miracle or safe, "
+    "not even to describe hype ('hyped as a miracle' is still banned). "
     "No calls to action about the substance, not even ironic ones ('try it', 'start', 'buy', 'skip')."
 )
 

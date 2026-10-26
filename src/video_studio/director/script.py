@@ -20,9 +20,11 @@ from video_studio.director.models import (
     Verification,
 )
 from video_studio.director.plan import fact_block
+from video_studio.director.speech import pronounce
 
 MAX_LINE_WORDS = 22
 WORD_TOLERANCE = 0.15
+CODE = re.compile(r"\b[A-Z]{2,}[-‑][A-Za-z0-9]+\b")
 # What a TTS voice reads wrong: slashes, letter-number codes (BPC-157, GHK-Cu), unit abbreviations after numbers.
 UNSPEAKABLE = re.compile(
     r"/|\b[A-Z]{2,}[-‑][A-Za-z0-9]+\b|\b\d+(?:\.\d+)?\s?(?:ng|mg|mcg|µg|ml|mL|kg|mm|cm|nm|IU)\b|[&@#]"
@@ -125,7 +127,13 @@ def script_problems(ctx: Ctx, script: DirectorScript) -> list[str]:
         problems.append("lines must follow the outline's beat order")
     target = target_words(outline.total_s)
     if abs(script.words - target) > WORD_TOLERANCE * target:
-        problems.append(f"script has {script.words} spoken words; the budget is {target} ±{WORD_TOLERANCE:.0%}")
+        codes = sorted({m.group(0) for line in script.lines for m in CODE.finditer(line.text)})
+        hint = (
+            f" (codes are counted as spoken: {', '.join(f'{c} = {len(pronounce(c).split())} words' for c in codes)})"
+            if codes
+            else ""
+        )
+        problems.append(f"script has {script.words} spoken words; the budget is {target} ±{WORD_TOLERANCE:.0%}{hint}")
     for i, line in enumerate(script.lines):
         n = len(line.text.split())
         if n > MAX_LINE_WORDS:
