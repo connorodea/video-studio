@@ -126,7 +126,9 @@ def config_from(settings: Settings) -> DirectorConfig:
             "judge": settings.director_judge_model,
             "vision": settings.director_vision_model,
             "cheap": settings.director_cheap_model,
-            "verify": settings.research_verify_model or settings.openrouter_model,
+            # The medical fact-check is a judge too: the cheap default contradicted itself (removed a hook its own
+            # reason called supported), so the director uses the judge model unless one is set explicitly.
+            "verify": settings.research_verify_model or settings.director_judge_model,
         },
         max_usd=settings.director_max_usd_per_job,
         candidates=settings.director_candidates,

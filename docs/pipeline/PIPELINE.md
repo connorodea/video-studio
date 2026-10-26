@@ -114,7 +114,7 @@ and vision QA is skipped.
 | `VS_DIRECTOR_JUDGE_MODEL` | `anthropic/claude-sonnet-5` | hook, outline, critic, general fact-check, shot-list judges |
 | `VS_DIRECTOR_VISION_MODEL` | `google/gemini-3.8-flash` | vision QA, final QA |
 | `VS_DIRECTOR_CHEAP_MODEL` | `anthropic/claude-haiku-5.5` | brief |
-| `VS_RESEARCH_VERIFY_MODEL` | `VS_OPENROUTER_MODEL` | health-topic verifier (PR #70) |
+| `VS_RESEARCH_VERIFY_MODEL` | `VS_DIRECTOR_JUDGE_MODEL` in director jobs | health-topic verifier (PR #70); the one-shot pipeline keeps `VS_OPENROUTER_MODEL` |
 | `VS_DIRECTOR_MAX_USD_PER_JOB` | `1.00` | hard cap on OpenRouter + fal spend per job |
 | `VS_DIRECTOR_CANDIDATES` | `3` | candidates per shot |
 | `VS_DIRECTOR_MAX_RETRIES` | `2` | retries per gate group |
