@@ -25,8 +25,8 @@ SENTENCE_RULES: dict[str, re.Pattern[str]] = {
         re.I,
     ),
     "injection_instruction": re.compile(
-        r"\b(inject(?:s|ed|ing)?|self-inject\w*|reconstitut\w*|bacteriostatic|subcutaneous(?:ly)?|"
-        r"intramuscular(?:ly)?|syringes?|needles?|vials?|pinning)\b",
+        r"\b(inject(?:s|ed|ing|ions?)?|self-inject\w*|reconstitut\w*|bacteriostatic|subcutaneous(?:ly)?|"
+        r"intramuscular(?:ly)?|syringes?|needles?|vials?|pinning|jabs?|(?:weekly|daily) shots?)\b",
         re.I,
     ),
     "absolute_claim": re.compile(
@@ -109,6 +109,27 @@ def numbers_in(text: str) -> set[str]:
     nums = {n.rstrip("0").rstrip(".") if "." in n else n for n in _STANDALONE_NUM.findall(text)}
     nums |= {_WORD_VALUE[w.lower()] for w in _WORD_PERCENT.findall(text)}
     return nums
+
+
+def text_violations(where: str, text: str) -> list[Violation]:
+    """Content rules for text that is shown or searched but cites no claim (a title, a search term)."""
+    out = [Violation(rule, None, f"{where} {match!r}") for rule, match in sentence_violations(text)]
+    if numbers_in(text):
+        out.append(Violation("unsupported_number", None, f"{where} {text!r} has a number"))
+    return out
+
+
+def edited_caption_violations(original: list[str], edits: list[str]) -> list[str]:
+    """Rules for captions a user rewrites on a fact-checked video: the content rules still apply, and an edit
+    may not add a number the checked captions did not already show."""
+    allowed = set().union(*(claim_numbers(t) for t in original)) if original else set()
+    out = []
+    for text in edits:
+        out += [f"{rule} ({match!r})" for rule, match in sentence_violations(text)]
+        extra = sorted(numbers_in(text) - allowed)
+        if extra:
+            out.append(f"unsupported_number ({', '.join(extra)})")
+    return out
 
 
 def check_script(

@@ -554,6 +554,17 @@ def edit_job(job_id: uuid.UUID, body: EditRequest, tenant_id: TenantId, db: DbSe
         edited = apply_edits(tl, body)
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    if (job_dir(get_settings().data_dir, tenant_id, parent.id) / "research.json").exists():
+        # The child keeps the fact-check report and sources card, so its new captions must pass the same rules.
+        from video_studio.research.rules import edited_caption_violations
+
+        texts = [e.text for e in body.captions if e.text is not None]
+        problems = edited_caption_violations([c.text for c in tl.captions()], texts)
+        if problems:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"this video was fact-checked, and the edited captions break its rules: {'; '.join(problems[:4])}",
+            )
     return _derive_job(db, tenant_id, parent, edited, "job.edited", captions=len(body.captions))
 
 
