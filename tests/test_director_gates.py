@@ -507,10 +507,8 @@ def test_researched_on_screen_text_and_title_are_fact_checked_at_their_gates(tmp
     assert any("s3 on-screen text" in p and "absolute_claim" in p for p in problems)
 
 
-def test_assembly_drops_an_overlay_the_fact_check_rejects_and_never_ships_a_bad_title(tmp_path):
-    from video_studio.director.models import AssetSet as Assets
-    from video_studio.director.models import TimedShot, Voice, VoiceLine
-    from video_studio.providers.base import ProviderError
+def _assembly_ctx(tmp_path):
+    from video_studio.director.models import AssetSet, TimedShot, Voice, VoiceLine
 
     lines = DirectorScript(
         title="BPC-157: what the evidence says",
@@ -560,11 +558,18 @@ def test_assembly_drops_an_overlay_the_fact_check_rejects_and_never_ships_a_bad_
         voice=voice,
         timing=tim,
         shots=sl,
-        vision=Assets(choices=choices),
+        vision=AssetSet(choices=choices),
         verify=Verification(method="research", script=lines),
         angle=_plan(["Rats healed faster.", "Brains in arms?", "Eight minds."], on_screen="40% faster"),
     )
     c.sheet = _numbered_sheet()
+    return c, lines
+
+
+def test_assembly_drops_an_overlay_the_fact_check_rejects_and_never_ships_a_bad_title(tmp_path):
+    from video_studio.providers.base import ProviderError
+
+    c, lines = _assembly_ctx(tmp_path)
     dropped: list[str] = []
     tl = assemble.build_timeline(c, 0.0, False, dropped)
     texts = [card.heading for card in tl.cards() if card.role == "text"]
@@ -630,3 +635,15 @@ def test_researched_verify_drops_a_say_that_changes_the_meaning(tmp_path):
         and v.script.lines[1].spoken == "In rats, B P C one fifty-seven improved tendon healing."
     )
     assert v.rows[1]["say_dropped"] == "In people, it cured tendons." and "say_dropped" not in v.rows[0]
+
+
+def test_assembly_fails_visibly_when_the_real_length_exceeds_the_plan(tmp_path):
+    from video_studio.providers.base import ProviderError
+
+    c, _ = _assembly_ctx(tmp_path)
+    c.max_duration_ms = 14_000  # 10 s of timeline + the 4 s sources card fits
+    assert assemble.build_timeline(c, 0.0, False).duration_ms == 14_000
+    c.max_duration_ms = 13_000
+    with pytest.raises(ProviderError, match=r"came out at 14.0 s, longer than your plan's maximum of 13 s") as exc:
+        assemble.build_timeline(c, 0.0, False)
+    assert not exc.value.retryable

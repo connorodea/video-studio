@@ -189,7 +189,21 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[st
         sources = cited_sources(ctx.sheet, [line.claims for line in script.lines])
         (ctx.job_dir / "description.txt").write_text(description(script.title, ctx.sheet, sources))
         tl = add_research_cards(tl, sources)
+    check_length(ctx, tl.duration_ms)
     return tl
+
+
+def check_length(ctx: Ctx, duration_ms: int) -> None:
+    """The real narration plus the tail and the sources card must fit the plan's maximum. The brief and outline
+    plan for it, but only the measured voice knows; checked before rendering, like the one-shot pipeline."""
+    from video_studio.providers.base import ProviderError
+
+    if ctx.max_duration_ms and duration_ms > ctx.max_duration_ms:
+        raise ProviderError(
+            f"This video came out at {duration_ms / 1000:.1f} s, longer than your plan's maximum of "
+            f"{ctx.max_duration_ms / 1000:.0f} s. Try a narrower topic or a plan with longer videos.",
+            retryable=False,
+        )
 
 
 def run_assembly(ctx: Ctx, feedback: str) -> Assembly:
