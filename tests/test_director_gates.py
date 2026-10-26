@@ -576,3 +576,57 @@ def test_assembly_drops_an_overlay_the_fact_check_rejects_and_never_ships_a_bad_
     with pytest.raises(ProviderError, match="title did not pass the medical fact-check") as exc:
         assemble.build_timeline(c, 0.0, False)
     assert not exc.value.retryable
+
+
+def test_say_may_only_respell_names():
+    assert script.pronunciation_only("GHK-Cu falls.", "G H K copper falls.")
+    assert script.pronunciation_only("BPC-157 is not FDA-approved.", "B P C one fifty-seven is not F D A approved.")
+    assert script.pronunciation_only("Rats healed faster.", "Rats healed faster.")
+    assert not script.pronunciation_only("BPC-157 helped rats.", "B P C one fifty-seven cured rats.")
+    assert not script.pronunciation_only("Tendons healed 40% faster.", "Tendons healed ninety percent faster.")
+    assert not script.pronunciation_only("BPC-157 is approved.", "B P C one fifty-seven is not approved.")
+    assert not script.pronunciation_only("GHK-Cu falls.", "G H K copper falls in 3 days.")
+
+
+def test_researched_verify_drops_a_say_that_changes_the_meaning(tmp_path):
+    from tests.test_research_guard import sheet as research_sheet
+
+    reply = {
+        "sentences": [{"index": i, "verdict": "supported", "reason": "ok"} for i in range(3)],
+    }
+    d, chat = deps([{"step": "verify", "reply": reply}])
+    c = Ctx(
+        topic="BPC-157",
+        job_dir=tmp_path,
+        settings=settings(tmp_path),
+        template=get_template("calm"),
+        director=Director(d.chat, config()),
+        deps=d,
+    )
+    c.sheet = research_sheet()
+    draft = DirectorScript(
+        title="BPC-157: what the evidence says",
+        lines=[
+            Line(
+                beat="b1",
+                text="BPC-157 is not an FDA-approved drug.",
+                say="B P C one fifty-seven is not an F D A approved drug.",
+                claims=["R1"],
+            ),
+            Line(
+                beat="b2",
+                text="In rats, BPC-157 improved tendon healing.",
+                say="In people, it cured tendons.",
+                claims=["C1"],
+            ),
+            Line(beat="b3", text="No human trials of BPC-157 have reported results.", claims=["C2"]),
+        ],
+    )
+    c.artifacts["script"] = draft
+    v = script.run_verify(c, "")
+    assert v.script.lines[0].say == draft.lines[0].say  # spelling only: kept
+    assert (
+        v.script.lines[1].say == ""
+        and v.script.lines[1].spoken == "In rats, B P C one fifty-seven improved tendon healing."
+    )
+    assert v.rows[1]["say_dropped"] == "In people, it cured tendons." and "say_dropped" not in v.rows[0]

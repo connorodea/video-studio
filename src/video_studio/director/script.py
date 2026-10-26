@@ -4,6 +4,7 @@ The three run as one retry group: a failed critic or verifier sends its feedback
 """
 
 import re
+from difflib import SequenceMatcher
 
 from video_studio.director import prompts
 from video_studio.director.context import Ctx, checked, judged, revision
@@ -235,6 +236,37 @@ def gate_critic(ctx: Ctx, critique: Critique | None) -> GateResult:
 # --- verifier (PR #70 for health topics; a knowledge fact-check otherwise) --------------------------------------
 
 
+_WORD = re.compile(r"[A-Za-z0-9][\w'‑-]*")
+_NEGATION = {"no", "not", "never", "none", "without", "nothing", "cannot", "can't", "don't", "doesn't", "isn't"}
+SAY_WORDS_PER_NAME = 6  # "BPC-157" -> "B P C one fifty-seven"
+
+
+def _is_name(word: str) -> bool:
+    """A code, acronym or substance name a voice may need spelled out: BPC-157, GHK-Cu, mRNA, FDA, Ozempic."""
+    from video_studio.research.factsheet import SUBSTANCE
+
+    letters = re.search(r"[A-Za-z]", word)
+    return bool(letters and (re.search(r"\d", word) or re.search(r"[A-Z]", word[1:]) or SUBSTANCE.fullmatch(word)))
+
+
+def pronunciation_only(text: str, say: str) -> bool:
+    """True when `say` differs from `text` only in how names are spelled ("GHK-Cu" -> "G H K copper"): every
+    other word is the same, in order, and no number or negation is added. The fact-checker only reads `text`."""
+    a, b = _WORD.findall(text), _WORD.findall(say)
+    ops = SequenceMatcher(a=[w.lower() for w in a], b=[w.lower() for w in b], autojunk=False).get_opcodes()
+    for op, i1, i2, j1, j2 in ops:
+        if op == "equal":
+            continue
+        said = b[j1:j2]
+        if op != "replace" or not all(_is_name(w) for w in a[i1:i2]):
+            return False
+        if any(re.search(r"\d", w) or w.lower() in _NEGATION for w in said):
+            return False
+        if len(said) > SAY_WORDS_PER_NAME * (i2 - i1):
+            return False
+    return True
+
+
 def _verify_research(ctx: Ctx, script: DirectorScript) -> Verification:
     from video_studio.research.script import GroundedScript, GroundedSentence, apply_verdicts, verify
 
@@ -250,6 +282,10 @@ def _verify_research(ctx: Ctx, script: DirectorScript) -> Verification:
     lines = []
     for line, row in zip(script.lines, rows, strict=True):
         if row["action"] == "kept":
+            # The verifier checked `text`; a `say` that says something else would be narrated unchecked.
+            if line.say.strip() and not pronunciation_only(line.text, line.say):
+                row["say_dropped"] = line.say
+                line = line.model_copy(update={"say": ""})
             lines.append(line)
         elif row["action"] == "rewritten":
             text = _relabel(row["final_text"], line.claims, sheet)
