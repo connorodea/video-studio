@@ -224,3 +224,56 @@ def test_plan_truncation_cannot_drop_the_regulatory_sentence(tmp_path):
         run_pipeline("BPC-157", job, providers(offline_researcher()), get_settings(), max_duration_ms=6000)
     assert not exc.value.retryable and "maximum length" in str(exc.value)
     assert not (job / "timeline.json").exists()
+
+
+def _entity_chat(entities: dict):
+    from video_studio.research.llm import OpenRouterChat
+
+    def handler(request):
+        content = json.dumps(entities)
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}], "usage": {}})
+
+    return OpenRouterChat("k", client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+@pytest.mark.parametrize("kind", ["other", "condition"])
+def test_a_named_substance_needs_its_regulatory_status_whatever_its_kind(kind):
+    from video_studio.research.factsheet import identify
+    from video_studio.research.llm import Budget
+
+    entities = {"is_medical": False, "subjects": [{"name": "Melanotan II", "kind": kind}], "focus_terms": []}
+    result = identify("Tanning shortcuts", _entity_chat(entities), "m", Budget(0.5, 300))
+    assert result.is_medical and result.subjects[0].kind == "drug"
+
+
+def test_auto_mode_keeps_riptides_and_tides_non_medical():
+    from video_studio.research.factsheet import MEDICAL_TOPIC
+
+    assert not MEDICAL_TOPIC.search("How riptides form and how to escape them")
+    assert MEDICAL_TOPIC.search("What kisspeptin does") and MEDICAL_TOPIC.search("NAD+ and ageing")
+
+
+def test_unresearched_script_that_turns_out_medical_fails(tmp_path):
+    from video_studio.providers.base import ProviderError, Script
+
+    class Injected(DeterministicScriptProvider):
+        def generate(self, topic):
+            return Script(
+                title="A cooking video",
+                sentences=["Today we talk about BPC-157.", "It is popular.", "That is all."],
+                search_terms=["kitchen"],
+            )
+
+    r = offline_researcher(_entity_chat({"is_medical": False, "subjects": [], "focus_terms": []}))
+    r = Researcher(ResearchConfig("auto", r.config.models, 0.5, 300, 0.7), r.chat, r.http)
+    p = Providers(Injected(), ProceduralMediaProvider(), EspeakTTS(), research=r)
+    with pytest.raises(ProviderError, match="medical subject") as exc:
+        run_pipeline("A cooking video, not medical", tmp_path / "job", p, get_settings())
+    assert not exc.value.retryable and not (tmp_path / "job" / "script.json").exists()
+
+
+def test_unresearched_medical_ignores_ordinary_scripts():
+    from video_studio.research import unresearched_medical
+
+    assert unresearched_medical(["How tides are created by the moon", "Add 5 g of salt.", "ocean waves"]) is None
+    assert unresearched_medical(["Take 5 mg before bed"]) == "it mentions '5 mg'"

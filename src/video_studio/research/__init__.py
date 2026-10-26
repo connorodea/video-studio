@@ -3,12 +3,14 @@
 See docs/research/README.md. Entry point: Researcher (built by pipeline.build_providers from settings).
 """
 
+import re
 from dataclasses import dataclass, field
 
 from video_studio.providers.base import ProviderError
-from video_studio.research.factsheet import EntityResult, FactSheet, build_fact_sheet, identify
+from video_studio.research.factsheet import SUBSTANCE, EntityResult, FactSheet, build_fact_sheet, identify
 from video_studio.research.http import CachedHttp
 from video_studio.research.llm import Budget, OpenRouterChat, Usage
+from video_studio.research.rules import SENTENCE_RULES
 from video_studio.research.script import GuardrailBlocked, GuardResult, guarded_script
 
 MIN_CLAIMS = 3
@@ -69,6 +71,20 @@ class Researcher:
         return guarded_script(topic, sheet, self.chat, self.config.models, budget, self.config.min_coverage)
 
 
+_MEDICAL_DOSE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|μg|iu|milligrams?|micrograms?)\b", re.I)
+
+
+def unresearched_medical(texts: list[str]) -> str | None:
+    """Why a script written without research must not ship, or None. Auto mode turns research off when the
+    topic looks non-medical; this catches a script that is medical anyway (a mislabelled or injected topic)."""
+    for text in texts:
+        if m := SUBSTANCE.search(text):
+            return f"it names {m.group(0)!r}"
+        if m := SENTENCE_RULES["injection_instruction"].search(text) or _MEDICAL_DOSE.search(text):
+            return f"it mentions {m.group(0)!r}"
+    return None
+
+
 def from_settings(settings) -> Researcher | None:
     """None when research is off, or in auto mode with the offline script provider (it makes no claims)."""
     if settings.research == "off":
@@ -98,4 +114,12 @@ def from_settings(settings) -> Researcher | None:
     )
 
 
-__all__ = ["Decision", "FactSheet", "GuardrailBlocked", "ResearchConfig", "Researcher", "from_settings"]
+__all__ = [
+    "Decision",
+    "FactSheet",
+    "GuardrailBlocked",
+    "ResearchConfig",
+    "Researcher",
+    "from_settings",
+    "unresearched_medical",
+]

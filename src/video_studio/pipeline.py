@@ -420,6 +420,16 @@ def run_pipeline(
             _researched_script(topic, job_dir, sheet, providers.research, budget, providers.script.name)
         else:
             s = providers.script.generate(topic)
+            if providers.research is not None:
+                from video_studio.research import unresearched_medical
+
+                why = unresearched_medical([s.title, *s.sentences, *s.search_terms])
+                if why:
+                    raise ProviderError(
+                        f"This video turned out to be about a medical subject ({why}), but its topic did not look "
+                        "medical, so it was not fact-checked. Name the substance or condition in the topic.",
+                        retryable=False,
+                    )
             _write_json(script_path, {**asdict(s), "provider": providers.script.name})
     raw = json.loads(script_path.read_text())
     script = Script(title=raw["title"], sentences=raw["sentences"], search_terms=raw["search_terms"])

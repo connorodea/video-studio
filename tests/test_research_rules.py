@@ -147,3 +147,26 @@ def test_spelled_numbers_in_claims_allow_digits():
 def test_too_short_and_uncited_numbers():
     found = {v.rule for v in check_script([("It works in 9 of 10 people.", [])], CLAIMS, {})}
     assert {"too_short", "unsupported_number"} <= found
+
+
+def test_title_and_search_terms_follow_the_content_rules():
+    from video_studio.research.rules import text_violations
+
+    assert not text_violations("title", "BPC-157: what the research says")
+    assert {v.rule for v in text_violations("title", "BPC-157 250mcg protocol")} >= {"dosing_amount", "protocol"}
+    assert {v.rule for v in text_violations("search term", "syringe close up")} == {"injection_instruction"}
+    assert {v.rule for v in text_violations("title", "3 facts about GLP-1")} == {"unsupported_number"}
+
+
+def test_edited_captions_on_a_fact_checked_video():
+    from video_studio.research.rules import edited_caption_violations
+
+    original = ["In rats, BPC-157 improved tendon healing by 40%.", "BPC-157 is not an FDA-approved drug."]
+    assert edited_caption_violations(original, ["In rats, healing improved by 40%."]) == []
+    assert edited_caption_violations(original, ["Inject 250mcg daily"])
+    assert edited_caption_violations(original, ["Healing improved by 70%."]) == ["unsupported_number (70)"]
+
+
+@pytest.mark.parametrize("text", ["Melanotan injections explained", "Weekly jabs of AOD-9604"])
+def test_injection_words_are_caught(text):
+    assert "injection_instruction" in rules(text)
