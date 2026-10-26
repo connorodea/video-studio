@@ -54,6 +54,7 @@ WORKERS = 4
 PER_PAGE = 20
 SUBJECT_PAGE = 80  # Pexels' maximum: one wide search per subject serves every shot about it
 MIN_INTERVAL_S = 1.2
+THROTTLE_PAUSE_S = 120.0
 
 
 def _sha256(path: Path) -> str:
@@ -158,6 +159,7 @@ class PexelsStock:
         self._cache, self._ttl, self._sleep = cache_dir, cache_ttl_s, sleep
         self._lock, self._pace_lock, self._last = threading.Lock(), threading.Lock(), 0.0
         self._pages: dict[str, dict] = {}  # this process's copy of every page fetched
+        self._blocked_until = 0.0
         self._key_locks: dict[str, threading.Lock] = {}
 
     def _pace(self) -> None:
@@ -185,15 +187,21 @@ class PexelsStock:
         cached = self._cache / f"{key}.json" if self._cache else None
         if cached and cached.exists() and time.time() - cached.stat().st_mtime < self._ttl:
             return json.loads(cached.read_text())
-        for attempt in range(5):
+        if time.monotonic() < self._blocked_until:
+            raise ProviderError("pexels search throttled (HTTP 429); waiting before searching again", retryable=True)
+        for attempt in range(2):
             self._pace()
             try:
                 r = self._client.get(url, params=params, headers={"Authorization": self._key})
             except httpx.HTTPError as exc:
                 raise ProviderError(f"pexels search failed: {exc}", retryable=True) from exc
-            if r.status_code != 429 or attempt == 4:
+            if r.status_code != 429:
                 break
-            self._sleep(3.0 * (attempt + 1))
+            if attempt == 0:
+                self._sleep(3.0)
+        if r.status_code == 429:
+            # Every request while throttled extends the throttle: stop searching for a while, from every thread.
+            self._blocked_until = time.monotonic() + THROTTLE_PAUSE_S
         if r.status_code >= 300:
             raise ProviderError(
                 f"pexels search failed with HTTP {r.status_code}", retryable=r.status_code in (429, 500, 502, 503)
@@ -538,7 +546,11 @@ def _judge_shot(ctx: Ctx, shot: Shot, line: str, style, pool: list[Candidate]) -
         prompt = verdict.better_prompt if verdict and verdict.better_prompt.strip() else ""
         j.queries.append(query)
         ctx.note("vision", 0.0, f"regenerating {shot.id}: {query}")
-        cands = candidates_for(ctx, shot, style, query, prompt, attempt + 1, seen, [])
+        try:
+            cands = candidates_for(ctx, shot, style, query, prompt, attempt + 1, seen, [])
+        except ProviderError as exc:  # stock throttled or down: this shot keeps what it has (dropped or borrowed)
+            log.warning("director: no new candidates for %s (%s)", shot.id, str(exc)[:160])
+            cands = []
         seen |= {c.id for c in cands}
     return j
 

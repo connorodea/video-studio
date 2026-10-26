@@ -4,13 +4,25 @@ The models double as the JSON schemas the LLM stages must return (validated with
 out-of-range reply is caught before any deterministic gate runs.
 """
 
-from typing import Literal
+import re
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from video_studio.director.speech import pronounce
 
 Score = float  # 0-10 on every rubric
+
+
+def _beat_id(value: object) -> object:
+    """Models write beat ids as b1, B1, beat1 or 1; all mean b1."""
+    text = str(value)
+    if isinstance(value, int) or re.fullmatch(r"\s*(?:b|beat)?\s*_?\d{1,2}\s*", text, re.I):
+        return f"b{int(re.sub(r'[^0-9]', '', text))}"
+    return value
+
+
+BeatId = Annotated[str, BeforeValidator(_beat_id), Field(pattern=r"^b\d{1,2}$")]
 
 
 class Brief(BaseModel):
@@ -48,7 +60,7 @@ class AngleDecision(BaseModel):
 
 
 class Beat(BaseModel):
-    id: str = Field(pattern=r"^b\d{1,2}$")
+    id: BeatId
     role: Literal["hook", "setup", "point", "turn", "payoff", "close"]
     purpose: str = Field(min_length=3, max_length=400)
     start_s: float = Field(ge=0)
@@ -64,7 +76,7 @@ class Outline(BaseModel):
 
 
 class Line(BaseModel):
-    beat: str = Field(pattern=r"^b\d{1,2}$")
+    beat: BeatId
     text: str = Field(min_length=1, max_length=400, description="What the captions show")
     say: str = Field(default="", max_length=600, description="What the voice says, when it must differ from text")
     claims: list[str] = Field(default_factory=list, max_length=6)
@@ -101,7 +113,7 @@ class StyleBible(BaseModel):
 
 class Shot(BaseModel):
     id: str = Field(pattern=r"^s\d{1,2}$")
-    beat: str = Field(pattern=r"^b\d{1,2}$")
+    beat: BeatId
     line: int = Field(default=0, ge=0, description="Index of the script line the shot illustrates")
     intent: str = Field(min_length=3, max_length=400, description="What the viewer must see, literally")
     source: Literal["stock_video", "stock_photo", "ai_image"]

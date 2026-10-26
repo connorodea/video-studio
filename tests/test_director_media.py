@@ -148,3 +148,23 @@ def test_identical_concurrent_searches_make_one_request(tmp_path):
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(lambda _: stock.search("octopus", "video", 1, 1, tmp_path, set(), subject="octopus"), range(4)))
     assert sum("/videos/search" in u for u in seen) == 1
+
+
+def test_a_persistent_429_pauses_all_searches(tmp_path):
+    import pytest
+
+    from video_studio.providers.base import ProviderError
+
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(429)
+
+    stock = PexelsStock("key", client=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda _s: None)
+    with pytest.raises(ProviderError, match="429") as exc:
+        stock.search("octopus", "image", 2, 1, tmp_path, set())
+    assert exc.value.retryable and calls["n"] == 2
+    with pytest.raises(ProviderError, match="throttled"):
+        stock.search("squid", "image", 2, 1, tmp_path, set())
+    assert calls["n"] == 2  # no request while paused
