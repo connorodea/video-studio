@@ -10,6 +10,12 @@ from video_studio.director.models import Brief, Critique, DirectorScript, GateRe
 SPOKEN_WPS = 2.5  # 150 wpm
 MIN_SHOT_S, MAX_SHOT_S = 1.2, 5.0
 MEDICAL_FORBIDDEN = re.compile(r"\b(needles?|syringes?|inject\w*|pills?|capsules?|vials?|tablets?)\b", re.I)
+# "no needles, not pill-shaped" asks for their absence: negated phrases are dropped before the check.
+NEGATED = re.compile(r"\b(?:no|not|without|avoid|never|nothing like)\b[^,.;|]*", re.I)
+
+
+def shows_medical_items(text: str) -> bool:
+    return bool(MEDICAL_FORBIDDEN.search(NEGATED.sub(" ", text)))
 
 
 def final_script(ctx: Ctx) -> DirectorScript:
@@ -92,7 +98,7 @@ def shot_problems(ctx: Ctx, shots: ShotList) -> list[str]:
             problems.append(f"{s.id} is an AI image without a real prompt")
         if len(s.on_screen.split()) > 4:
             problems.append(f"{s.id} on-screen text {s.on_screen!r} is longer than 4 words")
-        if ctx.sheet is not None and (MEDICAL_FORBIDDEN.search(s.query) or MEDICAL_FORBIDDEN.search(s.prompt)):
+        if ctx.sheet is not None and (shows_medical_items(s.query) or shows_medical_items(s.prompt)):
             problems.append(f"{s.id} shows needles, injections or pills, which health videos must not")
     for a, b in zip(shots.shots, shots.shots[1:], strict=False):
         if a.query.strip().lower() == b.query.strip().lower():

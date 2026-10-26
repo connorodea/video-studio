@@ -273,3 +273,9 @@ def test_pronounce_spells_out_codes_units_and_slashes():
     line = Line(beat="b1", text="BPC-157 at 5 mg", say="")
     assert line.spoken == "B P C one fifty-seven at 5 milligrams"
     assert script.spoken_problems(_script(("b1", "GHK-Cu, 80 ng/ml.", ""), ("b2", "a", ""), ("b3", "b", ""))) == []
+
+
+def test_negated_medical_items_are_allowed():
+    assert shots.shows_medical_items("doctor holding a syringe")
+    assert not shots.shows_medical_items("glowing tendon fibers, no needles, no pills, not pill-shaped")
+    assert not shots.shows_medical_items("doctor speaking with patient, without injections")
