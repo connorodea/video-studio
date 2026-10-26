@@ -2,6 +2,7 @@
 thumbnails, skipped previews and downloads. HTTP is a MockTransport; nothing leaves the machine."""
 
 import io
+from pathlib import Path
 
 import httpx
 from PIL import Image
@@ -213,3 +214,28 @@ def test_one_clip_fetched_by_two_shots_at_once_downloads_once(tmp_path):
         paths = list(ex.map(lambda _: stock.fetch(cand, tmp_path / "media"), range(4)))
     assert len(set(paths)) == 1 and paths[0].exists()
     assert sum(u.endswith(".mp4") for u in seen) == 1
+
+
+def test_openrouter_images_decode_one_vertical_image_and_report_cost(tmp_path):
+    import base64
+
+    from video_studio.director.media import OpenRouterImages
+
+    buf = io.BytesIO()
+    Image.new("RGB", (768, 1376), (5, 60, 90)).save(buf, format="PNG")
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        sent.append(_json.loads(request.content))
+        url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+        return httpx.Response(
+            200, json={"choices": [{"message": {"images": [{"image_url": {"url": url}}]}}], "usage": {"cost": 0.0333}}
+        )
+
+    src = OpenRouterImages("key", "google/x-image", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    found, cost = src.generate("an octopus arm on coral", 1, tmp_path, "s1-p1")
+    assert cost == 0.0333 and len(found) == 1 and found[0].kind == "image" and found[0].height == 1376
+    assert sent[0]["image_config"] == {"aspect_ratio": "9:16"} and sent[0]["modalities"] == ["image", "text"]
+    assert Path(found[0].path).exists() and Path(found[0].thumb).exists()

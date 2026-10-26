@@ -254,6 +254,7 @@ class GateResult(BaseModel):
     problems: list[str] = Field(default_factory=list)
     feedback: str = ""  # what the stage's next attempt is told
     degraded: bool = False  # passed on deterministic checks only (cost cap or no judge model)
+    final: bool = False  # a retry cannot change the outcome (same inputs): fail without retrying
 
 
 StageStatus = Literal["pending", "running", "passed", "failed", "skipped"]

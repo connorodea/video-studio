@@ -109,8 +109,14 @@ def build_director(settings: Settings, research: "Researcher | None") -> "Direct
         images = FalImages(
             FalClient(settings.fal_api_key), settings.fal_image_model, status_file=settings.data_dir / "fal-status.json"
         )
+    fallback_images = None
+    if settings.director_image_model and settings.media_provider != "procedural":
+        from video_studio.director.media import OpenRouterImages
+
+        fallback_images = OpenRouterImages(settings.openrouter_api_key, settings.director_image_model)
     return DirectorDeps(
         chat=OpenRouterChat(settings.openrouter_api_key),
+        images_fallback=fallback_images,
         tts=_tts_factory(settings),
         stock=stock,
         images=images,

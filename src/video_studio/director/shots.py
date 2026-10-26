@@ -35,7 +35,12 @@ def run_shots(ctx: Ctx, feedback: str) -> ShotList:
     )
     from video_studio.director.media import ai_available
 
-    ai = "available" if ai_available(ctx) else "NOT available: use stock_video or stock_photo only"
+    limit = ctx.settings.director_max_ai_shots
+    ai = (
+        f"available, at most {limit} ai_image shots"
+        if ai_available(ctx) and limit
+        else "NOT available: use stock_video or stock_photo only"
+    )
     user = (
         f"Topic: {ctx.topic}\nTone: {brief.tone}\nTemplate look: {ctx.template.name} - {ctx.template.description}\n"
         f"AI images: {ai}\n"
@@ -102,6 +107,9 @@ def shot_problems(ctx: Ctx, shots: ShotList) -> list[str]:
             problems.append(f"{s.id} on-screen text {s.on_screen!r} is longer than 4 words")
         if ctx.sheet is not None and (shows_medical_items(s.query) or shows_medical_items(s.prompt)):
             problems.append(f"{s.id} shows needles, injections or pills, which health videos must not")
+    n_ai = sum(s.source == "ai_image" for s in shots.shots)
+    if n_ai > ctx.settings.director_max_ai_shots:
+        problems.append(f"{n_ai} ai_image shots; at most {ctx.settings.director_max_ai_shots}")
     for a, b in zip(shots.shots, shots.shots[1:], strict=False):
         if a.query.strip().lower() == b.query.strip().lower():
             problems.append(f"{a.id} and {b.id} use the same query; adjacent shots must differ")

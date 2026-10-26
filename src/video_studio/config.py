@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     director_judge_model: str = "anthropic/claude-sonnet-5"
     director_vision_model: str = "google/gemini-3.8-flash"
     director_cheap_model: str = "anthropic/claude-haiku-5.5"
+    # AI images when fal.ai is unavailable (OpenRouter, ~$0.035 each); empty = stock only in that case.
+    director_image_model: str = "google/gemini-3.1-flash-lite-image"
+    director_max_ai_shots: int = Field(default=6, ge=0, le=20)
     director_max_usd_per_job: float = Field(default=1.00, gt=0, le=10)
     director_candidates: int = Field(default=3, ge=1, le=6)
     director_max_retries: int = Field(default=2, ge=0, le=4)

@@ -304,7 +304,7 @@ def run_director(
                 if failure is None:
                     break
                 stage, gate = failure
-                if tries > config.max_retries:
+                if tries > config.max_retries or gate.final:
                     raise GateFailed(stage, gate, tries)
                 feedback, start = gate.feedback or "\n".join(gate.problems), 0
                 log.info("director retry", extra={"stage": stage, "group": group[0], "try": tries + 1})

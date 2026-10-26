@@ -21,7 +21,7 @@ M = TypeVar("M", bound=BaseModel)
 # Roles a stage can ask for. Settings map each to an OpenRouter model id.
 ROLES = ("writer", "judge", "vision", "cheap", "verify")
 # Typical cost of one call per role (USD, measured on the 2026-10-25 runs); the cap check starts from these.
-ROLE_COST = {"writer": 0.05, "judge": 0.03, "vision": 0.008, "cheap": 0.002, "verify": 0.02}
+ROLE_COST = {"writer": 0.05, "judge": 0.03, "vision": 0.008, "cheap": 0.002, "verify": 0.02, "image": 0.04}
 
 
 class Chat(Protocol):

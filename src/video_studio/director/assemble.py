@@ -300,7 +300,12 @@ def gate_final_qa(ctx: Ctx, qa: FinalQA) -> GateResult:
     illegible = sum(not f.caption_legible for f in qa.review.frames)
     if illegible > 1:
         deterministic.append(f"captions unreadable in {illegible} sampled frames")
-    return judged(qa.review.total, threshold, qa.review.problems, "", deterministic)
+    gate = judged(qa.review.total, threshold, qa.review.problems, "", deterministic)
+    # A re-render can fix loudness and caption contrast, not the pictures or the words: without one of those
+    # problems, a retry would only pay for the same verdict again.
+    fixable = illegible > 0 or any("loudness" in p for p in deterministic)
+    gate.final = not gate.passed and not fixable
+    return gate
 
 
 # --- publish ---------------------------------------------------------------------------------------------------

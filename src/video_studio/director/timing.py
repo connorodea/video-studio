@@ -212,6 +212,7 @@ def timing_problems(ctx: Ctx, t: Timing) -> list[str]:
 def gate_timing(ctx: Ctx, t: Timing) -> GateResult:
     gate = checked(timing_problems(ctx, t))
     gate.degraded = t.method != "whisper"
+    gate.final = True  # timing is computed from the voice and the chosen shots; rerunning it changes nothing
     return gate
 
 

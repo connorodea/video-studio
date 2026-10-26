@@ -403,6 +403,71 @@ class FalImages:
         return out, cost
 
 
+class OpenRouterImages:
+    """Text-to-image through OpenRouter's chat API (Gemini image models), one 9:16 image per request. The AI fallback
+    when fal.ai is unavailable; about $0.035 an image (2026-10-25), so a job asks for one image per AI shot."""
+
+    name = "openrouter_image"
+    URL = "https://openrouter.ai/api/v1/chat/completions"
+    LICENSE = "AI-generated; Google Gemini image model via OpenRouter (outputs owned by the requester)"
+
+    def __init__(self, api_key: str, model: str, client: httpx.Client | None = None) -> None:
+        self._key, self._model = api_key, model
+        self._client = client or httpx.Client(timeout=httpx.Timeout(120.0, connect=10.0))
+
+    def available(self) -> bool:
+        return True
+
+    def generate(self, prompt: str, n: int, dest_dir: Path, tag: str) -> tuple[list[Candidate], float]:
+        import base64
+
+        out, cost = [], 0.0
+        for i in range(n):
+            try:
+                r = self._client.post(
+                    self.URL,
+                    headers={"Authorization": f"Bearer {self._key}", "X-Title": "Video Studio director"},
+                    json={
+                        "model": self._model,
+                        "modalities": ["image", "text"],
+                        "image_config": {"aspect_ratio": "9:16"},
+                        "usage": {"include": True},
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
+                )
+            except httpx.HTTPError as exc:
+                raise ProviderError(f"OpenRouter image request failed: {exc}", retryable=True) from exc
+            if r.status_code >= 400:
+                raise ProviderError(
+                    f"OpenRouter image request failed with HTTP {r.status_code}", retryable=r.status_code >= 500
+                )
+            body = r.json()
+            cost += float((body.get("usage") or {}).get("cost") or 0.0)
+            images = ((body.get("choices") or [{}])[0].get("message") or {}).get("images") or []
+            url = images[0].get("image_url", {}).get("url", "") if images else ""
+            if not url.startswith("data:image/"):
+                continue
+            dest = dest_dir / f"orimg-{tag}-{i}.png"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(base64.b64decode(url.split(",", 1)[1]))
+            thumb = save_thumb(dest.read_bytes(), dest_dir / "thumbs" / f"orimg-{tag}-{i}.jpg")
+            with Image.open(dest) as im:
+                w, h = im.size
+            out.append(
+                Candidate(
+                    id=f"orimg-{tag}-{i}",
+                    source=self.name,
+                    kind="image",
+                    thumb=str(thumb),
+                    path=str(dest),
+                    width=w,
+                    height=h,
+                    license=self.LICENSE,
+                )
+            )
+        return out, round(cost, 6)
+
+
 # --- assets stage ----------------------------------------------------------------------------------------------
 
 
@@ -424,9 +489,13 @@ def _ai_prompt(shot: Shot, style) -> str:
     )
 
 
+def ai_sources(ctx: Ctx) -> list:
+    """AI image sources that will take a request now, cheapest first: fal, then OpenRouter images."""
+    return [x for x in (ctx.deps.images, ctx.deps.images_fallback) if x is not None and x.available()]
+
+
 def ai_available(ctx: Ctx) -> bool:
-    images = ctx.deps.images
-    return images is not None and getattr(images, "available", lambda: True)()
+    return bool(ai_sources(ctx))
 
 
 def _stock(ctx: Ctx, shot: Shot, query: str, page: int, exclude: set[str], n: int) -> list[Candidate]:
@@ -469,18 +538,24 @@ def candidates_for(
 ) -> list[Candidate]:
     n = 1 if ctx.director.degraded else ctx.director.config.candidates
     work = ctx.job_dir / "director" / "candidates"
-    if shot.source == "ai_image" and ai_available(ctx) and not ctx.director.degraded:
-        try:
-            t0 = time.monotonic()
-            found, cost = ctx.deps.images.generate(prompt or _ai_prompt(shot, style), n, work, f"{shot.id}-p{page}")
-            ctx.director.charge(f"assets:{shot.id}", ctx.deps.images.name, cost, time.monotonic() - t0)
-            if found:
-                return [
-                    c.model_copy(update={"thumb": _rel(ctx, c.thumb), "path": _rel(ctx, c.path or "")}) for c in found
-                ]
-        except ProviderError as exc:
-            notes.append(f"{shot.id}: AI image failed ({str(exc)[:120]}); using stock")
-            log.warning("director: fal failed for %s: %s; falling back to stock", shot.id, exc)
+    if shot.source == "ai_image" and not ctx.director.degraded:
+        for source in ai_sources(ctx):
+            # fal draws N images for about a cent; per-image OpenRouter models get one per attempt.
+            count = n if source.name == "fal" else 1
+            if not ctx.director.can_afford("image"):
+                break
+            try:
+                t0 = time.monotonic()
+                found, cost = source.generate(prompt or _ai_prompt(shot, style), count, work, f"{shot.id}-p{page}")
+                ctx.director.charge(f"assets:{shot.id}", source.name, cost, time.monotonic() - t0)
+                if found:
+                    return [
+                        c.model_copy(update={"thumb": _rel(ctx, c.thumb), "path": _rel(ctx, c.path or "")})
+                        for c in found
+                    ]
+            except ProviderError as exc:
+                notes.append(f"{shot.id}: {source.name} failed ({str(exc)[:120]})")
+                log.warning("director: %s failed for %s: %s", source.name, shot.id, exc)
     if ctx.deps.stock is not None:
         return [c.model_copy(update={"thumb": _rel(ctx, c.thumb)}) for c in _stock(ctx, shot, query, page, exclude, n)]
     if ctx.deps.fallback_media is not None:  # offline: one procedural still per shot

@@ -44,6 +44,8 @@ class ImageSource(Protocol):
 
     name: str
 
+    def available(self) -> bool: ...
+
     def generate(self, prompt: str, n: int, dest_dir: Path, tag: str) -> tuple[list[Candidate], float]: ...
 
 
@@ -57,6 +59,7 @@ class DirectorDeps:
     tts: Callable[[str, float], TTSProvider]  # (voice, speed) -> provider
     stock: StockSource | None = None
     images: ImageSource | None = None
+    images_fallback: ImageSource | None = None  # used when `images` is unavailable or fails (OpenRouter images)
     researcher: "Researcher | None" = None
     aligner: Callable[[], Aligner | None] = lambda: None
     # Offline fallback when no stock source is configured: one procedural still per shot.
