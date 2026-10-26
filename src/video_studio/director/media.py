@@ -1,0 +1,573 @@
+"""Asset generation and vision QA.
+
+assets: N candidates per shot (Pexels stock video/photo search, fal.ai images for `ai_image` shots), each with a
+small local thumbnail. Stock results are filtered on the shot's subject using Pexels' own descriptions (photo alt
+text, video page slug) before anything is downloaded: stock search is fuzzy, and "octopus opening jar" otherwise
+returns jars, jellyfish and turtles.
+
+vision: a vision model scores every shot's candidates against the shot's intent and the style bible (relevance,
+quality/artifacts/anatomy, text in image, style). The best passing candidate is kept; otherwise the shot is
+regenerated with the judge's better query/prompt (max 2 times). Shots are judged in parallel, then assigned in
+order so the same clip is not used twice in a row. A shot with no passing candidate is dropped when its beat has
+another shot; a beat with none borrows the nearest passing shot (at most a third of the beats), else the stage
+fails.
+"""
+
+import hashlib
+import io
+import logging
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import httpx
+from PIL import Image
+
+from video_studio.director import prompts
+from video_studio.director.context import Ctx, checked
+from video_studio.director.llm import CapReached
+from video_studio.director.models import (
+    AssetSet,
+    Candidate,
+    CandidatePool,
+    CandidateScore,
+    GateResult,
+    Shot,
+    ShotChoice,
+    ShotList,
+    VisionVerdict,
+)
+from video_studio.providers import netguard
+from video_studio.providers.base import ProviderError
+
+log = logging.getLogger(__name__)
+
+THUMB_WIDTH = 320
+MAX_THUMB_BYTES = 8 * 1024 * 1024
+MAX_FILE_BYTES = 200 * 1024 * 1024
+PASS_RELEVANCE, PASS_QUALITY = 6.0, 5.0
+WORKERS = 4
+PER_PAGE = 20
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def save_thumb(data: bytes, dest: Path) -> Path:
+    """Downscale an image to THUMB_WIDTH and save it as JPEG (what the vision model sees)."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with Image.open(io.BytesIO(data)) as img:
+        img = img.convert("RGB")
+        img.thumbnail((THUMB_WIDTH, THUMB_WIDTH * 2))
+        img.save(dest, format="JPEG", quality=82)
+    return dest
+
+
+def _get(client: httpx.Client, url: str, max_bytes: int, tries: int = 2) -> bytes:
+    for attempt in range(tries):
+        try:
+            return _get_once(client, url, max_bytes)
+        except ProviderError as exc:
+            if not exc.retryable or attempt == tries - 1:
+                raise
+            time.sleep(1.0)
+    raise AssertionError("unreachable")
+
+
+def _thumb(client: httpx.Client, url: str, dest: Path) -> Path | None:
+    """A candidate whose preview cannot be fetched is skipped, not fatal."""
+    try:
+        return save_thumb(_get(client, url, MAX_THUMB_BYTES), dest)
+    except (ProviderError, OSError) as exc:
+        log.warning("director: skipping candidate, preview %s failed: %s", dest.stem, str(exc)[:160])
+        return None
+
+
+def _get_once(client: httpx.Client, url: str, max_bytes: int) -> bytes:
+    netguard.require_public_https(url)
+    try:
+        with client.stream("GET", url, follow_redirects=True) as r:
+            if r.status_code >= 400:
+                raise ProviderError(
+                    f"download of {url} failed with HTTP {r.status_code}", retryable=r.status_code >= 500
+                )
+            buf = bytearray()
+            for chunk in r.iter_bytes():
+                buf += chunk
+                if len(buf) > max_bytes:
+                    raise ProviderError(f"download of {url} exceeds {max_bytes} bytes", retryable=False)
+            return bytes(buf)
+    except httpx.HTTPError as exc:
+        raise ProviderError(f"download of {url} failed: {exc}", retryable=True) from exc
+
+
+def excluded(text: str, words: list[str]) -> bool:
+    return any(mentions(text, w) for w in words if w.strip())
+
+
+def mentions(text: str, subject: str) -> bool:
+    """True when every word of `subject` (3+ letters) appears in `text`, by 5-letter stem (octopus ~ octopuses)."""
+    words = re.findall(r"[a-z]+", text.lower())
+    stems = [w[:5] for w in re.findall(r"[a-z]+", subject.lower()) if len(w) >= 3]
+    return bool(stems) and all(any(w.startswith(s) for w in words) for s in stems)
+
+
+# --- sources ---------------------------------------------------------------------------------------------------
+
+
+class PexelsStock:
+    """Pexels video and photo search (Pexels License: free for commercial use, no attribution required)."""
+
+    name = "pexels"
+    VIDEOS = "https://api.pexels.com/videos/search"
+    PHOTOS = "https://api.pexels.com/v1/search"
+
+    def __init__(self, api_key: str, client: httpx.Client | None = None) -> None:
+        self._key = api_key
+        self._client = client or httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0))
+
+    def _search(self, url: str, query: str, page: int) -> dict[str, Any]:
+        try:
+            r = self._client.get(
+                url,
+                params={"query": query, "orientation": "portrait", "per_page": PER_PAGE, "page": page},
+                headers={"Authorization": self._key},
+            )
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"pexels search failed: {exc}", retryable=True) from exc
+        if r.status_code >= 300:
+            raise ProviderError(
+                f"pexels search failed with HTTP {r.status_code}", retryable=r.status_code in (429, 500, 502, 503)
+            )
+        return r.json()
+
+    @staticmethod
+    def _video_file(video: dict) -> dict | None:
+        files = [f for f in video.get("video_files") or [] if f.get("file_type") == "video/mp4" and f.get("link")]
+        tall = [f for f in files if (f.get("height") or 0) >= 1920]
+        if tall:
+            return min(tall, key=lambda f: f.get("height") or 0)
+        return max(files, key=lambda f: f.get("height") or 0, default=None)
+
+    @staticmethod
+    def _slug(url: str) -> str:
+        m = re.search(r"/video/([^/]+?)-?\d*/?$", url or "")
+        return (m.group(1) if m else "").replace("-", " ")
+
+    def _rows(self, query: str, kind: str, page: int) -> list[tuple[str, dict]]:
+        if kind == "video":
+            items = self._search(self.VIDEOS, query, page).get("videos") or []
+            return [(self._slug(v.get("url", "")), v) for v in items]
+        items = self._search(self.PHOTOS, query, page).get("photos") or []
+        return [(p.get("alt") or "", p) for p in items]
+
+    def search(
+        self,
+        query: str,
+        kind: str,
+        n: int,
+        page: int,
+        thumbs: Path,
+        exclude: set[str],
+        subject: str = "",
+        avoid: list[str] | None = None,
+    ) -> list[Candidate]:
+        """Up to n candidates; with `subject`, only results whose description mentions it and none of `avoid`."""
+        rows = self._rows(query, kind, page)
+        if subject:
+            rows = [r for r in rows if mentions(r[0], subject) and not excluded(r[0], avoid or [])]
+        out: list[Candidate] = []
+        for text, item in rows:
+            cand = self._candidate(kind, item, text, thumbs, exclude)
+            if cand is not None:
+                out.append(cand)
+            if len(out) >= n:
+                break
+        return out
+
+    def _candidate(self, kind: str, item: dict, text: str, thumbs: Path, exclude: set[str]) -> Candidate | None:
+        if kind == "video":
+            cid = f"pexels-v{item['id']}"
+            f = self._video_file(item)
+            if cid in exclude or f is None or not item.get("image") or (item.get("duration") or 0) < 2:
+                return None
+            thumb = _thumb(self._client, item["image"], thumbs / f"{cid}.jpg")
+            if thumb is None:
+                return None
+            return Candidate(
+                id=cid,
+                source="pexels_video",
+                kind="video",
+                thumb=str(thumb),
+                url=f["link"],
+                duration_s=float(item.get("duration") or 0),
+                width=f.get("width"),
+                height=f.get("height"),
+                author=(item.get("user") or {}).get("name"),
+                page=item.get("url"),
+                license="Pexels License",
+            )
+        cid = f"pexels-p{item['id']}"
+        src = item.get("src") or {}
+        if cid in exclude or not src.get("original"):
+            return None
+        thumb = _thumb(self._client, src.get("portrait") or src["original"], thumbs / f"{cid}.jpg")
+        if thumb is None:
+            return None
+        return Candidate(
+            id=cid,
+            source="pexels_photo",
+            kind="image",
+            thumb=str(thumb),
+            url=src["original"] + "?auto=compress&cs=tinysrgb&fit=crop&h=1920&w=1080",
+            width=item.get("width"),
+            height=item.get("height"),
+            author=item.get("photographer"),
+            page=item.get("url"),
+            license="Pexels License",
+        )
+
+    def fetch(self, candidate: Candidate, dest_dir: Path) -> Path:
+        ext = "mp4" if candidate.kind == "video" else "jpg"
+        dest = dest_dir / f"{candidate.id}.{ext}"
+        if not dest.exists():
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            data = _get(self._client, candidate.url or "", MAX_FILE_BYTES)
+            tmp = dest.with_suffix(".part")
+            tmp.write_bytes(data)
+            tmp.replace(dest)
+        return dest
+
+
+class FalImages:
+    """fal.ai text-to-image (FLUX schnell by default, Apache-2.0 outputs), several images per request."""
+
+    name = "fal"
+
+    def __init__(self, client, model: str = "fal-ai/flux/schnell", price_per_megapixel: float = 0.003) -> None:
+        self._client, self._model, self._price = client, model, price_per_megapixel
+
+    def generate(self, prompt: str, n: int, dest_dir: Path, tag: str) -> tuple[list[Candidate], float]:
+        from video_studio.providers.fal import IMAGE_EXTENSIONS, MAX_IMAGE_BYTES, _fit_size
+
+        w, h = _fit_size(1080, 1920)
+        cost = round(self._price * w * h / 1_000_000 * n, 6)
+        result = self._client.run(
+            self._model,
+            {"prompt": prompt, "image_size": {"width": w, "height": h}, "num_images": n, "enable_safety_checker": True},
+        )
+        out = []
+        for i, img in enumerate((result or {}).get("images") or []):
+            url = img.get("url") if isinstance(img, dict) else None
+            if not isinstance(url, str):
+                continue
+            ext = IMAGE_EXTENSIONS.get(img.get("content_type"), "png")
+            dest = dest_dir / f"fal-{tag}-{i}.{ext}"
+            self._client.download(url, dest, MAX_IMAGE_BYTES)
+            thumb = save_thumb(dest.read_bytes(), dest_dir / "thumbs" / f"fal-{tag}-{i}.jpg")
+            out.append(
+                Candidate(
+                    id=f"fal-{tag}-{i}",
+                    source="fal",
+                    kind="image",
+                    thumb=str(thumb),
+                    path=str(dest),
+                    width=w,
+                    height=h,
+                    license="AI-generated; FLUX.1 [schnell] Apache-2.0",
+                )
+            )
+        return out, cost
+
+
+# --- assets stage ----------------------------------------------------------------------------------------------
+
+
+def _rel(ctx: Ctx, path: str | Path) -> str:
+    p = Path(path)
+    return str(p.relative_to(ctx.job_dir)) if p.is_absolute() and p.is_relative_to(ctx.job_dir) else str(p)
+
+
+def _abs(ctx: Ctx, path: str) -> Path:
+    p = Path(path)
+    return p if p.is_absolute() else ctx.job_dir / p
+
+
+def _ai_prompt(shot: Shot, style) -> str:
+    base = shot.prompt or shot.intent
+    return (
+        f"{base}. Style: {style.look}; palette {style.palette}; {style.lighting}; {style.lens}. "
+        "Vertical 9:16, no text, no watermark, no logos."
+    )
+
+
+def _stock(ctx: Ctx, shot: Shot, query: str, page: int, exclude: set[str], n: int) -> list[Candidate]:
+    """Subject-matched stock candidates: the shot's preferred kind first, the full query, then the subject alone."""
+    assert ctx.deps.stock is not None
+    thumbs = ctx.job_dir / "director" / "candidates" / "thumbs"
+    kinds = ["video", "image"] if shot.source == "stock_video" else ["image", "video"]
+    found: list[Candidate] = []
+    for q in dict.fromkeys([query, shot.subject or query]):
+        for kind in kinds:
+            found += ctx.deps.stock.search(
+                q, kind, n - len(found), page, thumbs, exclude | {c.id for c in found}, shot.subject, shot.exclude
+            )
+            if len(found) >= n:
+                return found
+    if not found:  # nothing described with the subject: the vision judge decides among plain results
+        found = ctx.deps.stock.search(query, kinds[0], n, page, thumbs, exclude)
+    return found
+
+
+def candidates_for(
+    ctx: Ctx, shot: Shot, style, query: str, prompt: str, page: int, exclude: set[str], notes: list[str]
+) -> list[Candidate]:
+    n = 1 if ctx.director.degraded else ctx.director.config.candidates
+    work = ctx.job_dir / "director" / "candidates"
+    if shot.source == "ai_image" and ctx.deps.images is not None and not ctx.director.degraded:
+        try:
+            t0 = time.monotonic()
+            found, cost = ctx.deps.images.generate(prompt or _ai_prompt(shot, style), n, work, f"{shot.id}-p{page}")
+            ctx.director.charge(f"assets:{shot.id}", ctx.deps.images.name, cost, time.monotonic() - t0)
+            if found:
+                return [
+                    c.model_copy(update={"thumb": _rel(ctx, c.thumb), "path": _rel(ctx, c.path or "")}) for c in found
+                ]
+        except ProviderError as exc:
+            notes.append(f"{shot.id}: AI image failed ({str(exc)[:120]}); using stock")
+            log.warning("director: fal failed for %s: %s; falling back to stock", shot.id, exc)
+    if ctx.deps.stock is not None:
+        return [c.model_copy(update={"thumb": _rel(ctx, c.thumb)}) for c in _stock(ctx, shot, query, page, exclude, n)]
+    if ctx.deps.fallback_media is not None:  # offline: one procedural still per shot
+        r = ctx.deps.fallback_media.fetch(query, int(shot.id[1:]) + 97 * page, work, 1080, 1920)
+        thumb = save_thumb(r.path.read_bytes(), work / "thumbs" / f"proc-{shot.id}-{page}.jpg")
+        return [
+            Candidate(
+                id=f"proc-{shot.id}-{page}",
+                source="procedural",
+                kind=r.kind,
+                thumb=_rel(ctx, thumb),
+                path=_rel(ctx, r.path),
+                license=r.provenance.license,
+            )
+        ]
+    return []
+
+
+def run_assets(ctx: Ctx, feedback: str) -> CandidatePool:
+    shots: ShotList = ctx.artifacts["shots"]  # type: ignore[assignment]
+    previous: CandidatePool | None = ctx.artifacts.get("assets")  # type: ignore[assignment]
+    failed: set[str] = set()
+    prior = ctx.artifacts.get("vision")
+    if feedback and previous is not None and isinstance(prior, AssetSet):
+        failed = {c.shot for c in prior.choices if c.dropped or c.candidate is None}
+    notes: list[str] = []
+    pool: dict[str, list[Candidate]] = dict(previous.shots) if previous and failed else {}
+
+    def one(shot: Shot) -> tuple[str, list[Candidate]]:
+        if shot.id in pool and shot.id not in failed:
+            return shot.id, pool[shot.id]
+        page = 2 if shot.id in failed else 1  # a retry looks further down the results
+        ctx.note("assets", 0.0, f"searching {shot.id}: {shot.query}")
+        return shot.id, candidates_for(ctx, shot, shots.style, shot.query, "", page, set(), notes)
+
+    with ThreadPoolExecutor(WORKERS) as ex:
+        results = dict(ex.map(one, shots.shots))
+    return CandidatePool(shots=results, notes=notes)
+
+
+def gate_assets(ctx: Ctx, pool: CandidatePool) -> GateResult:
+    empty = [sid for sid, c in pool.shots.items() if not c]
+    shots: ShotList = ctx.artifacts["shots"]  # type: ignore[assignment]
+    by_beat: dict[str, list[str]] = {}
+    for s in shots.shots:
+        by_beat.setdefault(s.beat, []).append(s.id)
+    bare = [b for b, ids in by_beat.items() if all(i in empty for i in ids)]
+    # Empty shots are retried in the vision stage with better queries; only a beat with nothing at all fails here.
+    return checked([f"no candidates found for any shot of beat {b}" for b in bare])
+
+
+# --- vision QA stage -------------------------------------------------------------------------------------------
+
+
+def _passes(s: CandidateScore) -> bool:
+    return s.relevance >= PASS_RELEVANCE and s.quality >= PASS_QUALITY and not s.text_in_image
+
+
+def judge_candidates(ctx: Ctx, shot: Shot, line: str, style, cands: list[Candidate], attempt: int) -> VisionVerdict:
+    images = [_abs(ctx, c.thumb).read_bytes() for c in cands]
+    user = (
+        f"Shot {shot.id}. Narration at this moment: {line!r}\nIntent (what must be visible): {shot.intent}\n"
+        f"Required subject: {shot.subject}\nStyle bible: {style.model_dump_json()}\n"
+        f"There are {len(cands)} candidate images, index 0 first."
+    )
+    return ctx.director.ask(f"vision:{shot.id}:{attempt}", "vision", prompts.VISION, user, VisionVerdict, 0.0, images)
+
+
+class _Judged:
+    def __init__(self, shot: Shot) -> None:
+        self.shot = shot
+        self.ranked: list[tuple[float, Candidate]] = []  # passing candidates, best first
+        self.scores: list[CandidateScore] = []
+        self.queries = [shot.query]
+        self.attempts = 0
+        self.best: float | None = None
+        self.unjudged: Candidate | None = None  # chosen without QA (cost cap or offline)
+
+
+def _judge_shot(ctx: Ctx, shot: Shot, line: str, style, pool: list[Candidate]) -> _Judged:
+    j = _Judged(shot)
+    max_attempts = 1 + (0 if ctx.director.degraded else ctx.director.config.max_retries)
+    cands, seen = pool, {c.id for c in pool}
+    for attempt in range(1, max_attempts + 1):
+        j.attempts = attempt
+        if cands and (ctx.director.degraded or cands[0].source == "procedural" or not ctx.director.can_afford()):
+            j.unjudged = cands[0]
+            return j
+        verdict = None
+        if cands:
+            try:
+                verdict = judge_candidates(ctx, shot, line, style, cands, attempt)
+            except CapReached:
+                raise
+            except ProviderError as exc:  # e.g. the model refuses one image: search again rather than fail the job
+                log.warning("director: vision check of %s failed (%s); searching again", shot.id, str(exc)[:200])
+        if verdict is not None:
+            scored = [(s, cands[s.index]) for s in verdict.candidates if 0 <= s.index < len(cands)]
+            j.scores = [s for s, _ in scored]
+            j.ranked = sorted(((s.total, c) for s, c in scored if _passes(s)), key=lambda t: -t[0])
+            top = max((s.total for s, _ in scored), default=None)
+            if top is not None and (j.best is None or top > j.best):
+                j.best = top
+            if j.ranked:
+                return j
+        if attempt == max_attempts:
+            break
+        query = (verdict.better_query.strip() if verdict and verdict.better_query.strip() else "") or (
+            shot.subject or " ".join(shot.intent.split()[:3])
+        )
+        prompt = verdict.better_prompt if verdict and verdict.better_prompt.strip() else ""
+        j.queries.append(query)
+        ctx.note("vision", 0.0, f"regenerating {shot.id}: {query}")
+        cands = candidates_for(ctx, shot, style, query, prompt, attempt + 1, seen, [])
+        seen |= {c.id for c in cands}
+    return j
+
+
+def _assign(judged: list[_Judged]) -> list[ShotChoice]:
+    """In shot order: the best passing candidate not used yet; a used one only if the previous shot is not it."""
+    used: set[str] = set()
+    out: list[ShotChoice] = []
+    prev: str | None = None
+    for j in judged:
+        base = {"shot": j.shot.id, "attempts": j.attempts, "scores": j.scores, "queries": j.queries}
+        if j.unjudged is not None:
+            out.append(
+                ShotChoice(**base, candidate=j.unjudged, reason="chosen without vision QA (cost cap or offline)")
+            )
+            prev = j.unjudged.id
+            used.add(prev)
+            continue
+        pick = next(((t, c) for t, c in j.ranked if c.id not in used), None) or next(
+            ((t, c) for t, c in j.ranked if c.id != prev), None
+        )
+        if pick is None:
+            reason = f"no candidate reached relevance {PASS_RELEVANCE:.0f} after {j.attempts} attempt(s)"
+            out.append(ShotChoice(**base, candidate=None, score=j.best, dropped=True, reason=reason))
+            prev = None
+            continue
+        out.append(ShotChoice(**base, candidate=pick[1], score=pick[0]))
+        prev = pick[1].id
+        used.add(prev)
+    return out
+
+
+def _borrow(shots: ShotList, choices: list[ShotChoice]) -> list[ShotChoice]:
+    """A beat whose shots all failed gets the nearest passing shot's clip (earlier first), if few beats need it."""
+    ok = {c.shot: c for c in choices if c.candidate is not None}
+    beats: dict[str, list[Shot]] = {}
+    for s in shots.shots:
+        beats.setdefault(s.beat, []).append(s)
+    bare = [b for b, members in beats.items() if not any(s.id in ok for s in members)]
+    if not bare or not ok or len(bare) > max(1, len(beats) // 3):
+        return choices
+    order = [s.id for s in shots.shots]
+    out = list(choices)
+    for b in bare:
+        first = beats[b][0]
+        i = order.index(first.id)
+        donors = [sid for sid in order[:i][::-1] if sid in ok] + [sid for sid in order[i + 1 :] if sid in ok]
+        donor = ok[donors[0]]
+        k = next(n for n, c in enumerate(out) if c.shot == first.id)
+        out[k] = out[k].model_copy(
+            update={
+                "candidate": donor.candidate,
+                "score": donor.score,
+                "dropped": False,
+                "reason": f"borrowed from {donor.shot}: nothing relevant found for this beat",
+            }
+        )
+    return out
+
+
+def run_vision(ctx: Ctx, feedback: str) -> AssetSet:
+    from video_studio.director.shots import final_script
+
+    shots: ShotList = ctx.artifacts["shots"]  # type: ignore[assignment]
+    pool: CandidatePool = ctx.artifacts["assets"]  # type: ignore[assignment]
+    script = final_script(ctx)
+    done = [0]
+
+    def judge(shot: Shot) -> _Judged:
+        j = _judge_shot(ctx, shot, script.lines[shot.line].text, shots.style, pool.shots.get(shot.id, []))
+        done[0] += 1
+        ctx.note("vision", done[0] / len(shots.shots), f"checked {done[0]}/{len(shots.shots)} shots")
+        return j
+
+    with ThreadPoolExecutor(WORKERS) as ex:
+        judged = list(ex.map(judge, shots.shots))
+    choices = _borrow(shots, _assign(judged))
+
+    def fetch(choice: ShotChoice) -> ShotChoice:
+        c = choice.candidate
+        if c is None:
+            return choice
+        if c.path:
+            path = _abs(ctx, c.path)
+        else:
+            assert ctx.deps.stock is not None
+            path = ctx.deps.stock.fetch(c, ctx.job_dir / "media")
+        return choice.model_copy(update={"file": _rel(ctx, path), "sha256": _sha256(path)})
+
+    with ThreadPoolExecutor(WORKERS) as ex:
+        choices = list(ex.map(fetch, choices))
+    return AssetSet(choices=choices)
+
+
+def gate_vision(ctx: Ctx, assets: AssetSet) -> GateResult:
+    shots: ShotList = ctx.artifacts["shots"]  # type: ignore[assignment]
+    ok = {c.shot for c in assets.choices if c.candidate is not None}
+    problems = []
+    beats: dict[str, list[Shot]] = {}
+    for s in shots.shots:
+        beats.setdefault(s.beat, []).append(s)
+    for beat, members in beats.items():
+        if not any(s.id in ok for s in members):
+            ids = {s.id for s in members}
+            tried = "; ".join(f"{c.shot}: {', '.join(c.queries)}" for c in assets.choices if c.shot in ids)
+            problems.append(f"no relevant visual found for beat {beat} (tried {tried})")
+    scores = [c.score for c in assets.choices if c.score is not None and c.candidate is not None]
+    gate = checked(problems)
+    gate.score = round(sum(scores) / len(scores), 2) if scores else None
+    gate.threshold = PASS_RELEVANCE
+    gate.degraded = not scores
+    notes = [f"{c.shot}: {c.reason}" for c in assets.choices if c.dropped or c.reason.startswith("borrowed")]
+    gate.problems = gate.problems + notes
+    return gate
