@@ -431,3 +431,148 @@ def test_unresearched_backstop_checks_script_hook_and_shot_text(tmp_path):
         script.unresearched_backstop(c, script.script_texts(c, clean))
     c.sheet = object()  # researched: the fact-check covers it
     script.unresearched_backstop(c, script.script_texts(c, clean))
+
+
+def _numbered_sheet():
+    from tests.test_research_guard import sheet as research_sheet
+    from video_studio.research.factsheet import Claim
+
+    s = research_sheet()
+    extra = Claim(
+        id="C3",
+        text="In 12 rats, tendons healed 40% faster.",
+        sources=["PMID:1"],
+        evidence_level="animal",
+        kind="finding",
+    )
+    return s.model_copy(update={"claims": [*s.claims, extra]})
+
+
+def test_researched_on_screen_text_and_title_are_fact_checked_at_their_gates(tmp_path):
+    c = ctx(tmp_path, outline=OUTLINE)
+    c.sheet = _numbered_sheet()
+    assert script.shown_text_problems(c, "overlay", "40% faster", ["C3"]) == []
+    assert "unsupported_number" in " ".join(script.shown_text_problems(c, "overlay", "40% faster", ["C1"]))
+    # hook overlay: content rules at the angle gate
+    hook_bad = plan.hook_problems(
+        c, _plan(["Rats healed faster.", "Brains in arms?", "Eight minds."], on_screen="Inject daily")
+    )
+    assert any("on-screen hook" in p and "injection_instruction" in p for p in hook_bad)
+    # title: at the script gate
+    titled = DirectorScript(
+        title="90% faster healing",
+        lines=[Line(beat="b1", text="In rats, BPC-157 healed tendons.", claims=["C1"])] * 3,
+    )
+    assert any("title" in p and "unsupported_number" in p for p in script.script_problems(c, titled))
+    # shot overlay: at the shot gate, against the claims of the shot's own line
+    lines = DirectorScript(
+        title="t",
+        lines=[
+            Line(beat="b1", text="In 12 rats, tendons healed 40% faster.", claims=["C3"]),
+            Line(beat="b2", text="No human trials of BPC-157 have reported results.", claims=["C2"]),
+            Line(beat="b3", text="BPC-157 is not an FDA-approved drug.", claims=["R1"]),
+        ],
+    )
+    c.artifacts["verify"] = Verification(method="research", script=lines)
+    style = StyleBible(look="clean", palette="teal", lighting="soft", lens="35mm")
+    sl = ShotList(
+        style=style,
+        shots=[
+            Shot(
+                id="s1", beat="b1", line=0, intent="lab", source="stock_video", query="lab rat", on_screen="40% faster"
+            ),
+            Shot(
+                id="s2",
+                beat="b2",
+                line=1,
+                intent="lab",
+                source="stock_video",
+                query="empty clinic",
+                on_screen="40% faster",
+            ),
+            Shot(
+                id="s3",
+                beat="b3",
+                line=2,
+                intent="lab",
+                source="stock_video",
+                query="fda building",
+                on_screen="No cure",
+            ),
+        ],
+    )
+    problems = shots.shot_problems(c, sl)
+    assert not any(p.startswith("script: ") and "s1" in p for p in problems)
+    assert any("s2 on-screen text" in p and "unsupported_number" in p for p in problems)
+    assert any("s3 on-screen text" in p and "absolute_claim" in p for p in problems)
+
+
+def test_assembly_drops_an_overlay_the_fact_check_rejects_and_never_ships_a_bad_title(tmp_path):
+    from video_studio.director.models import AssetSet as Assets
+    from video_studio.director.models import TimedShot, Voice, VoiceLine
+    from video_studio.providers.base import ProviderError
+
+    lines = DirectorScript(
+        title="BPC-157: what the evidence says",
+        lines=[
+            Line(beat="b1", text="In 12 rats, tendons healed 40% faster.", claims=["C3"]),
+            Line(beat="b2", text="No human trials of BPC-157 have reported results.", claims=["C2"]),
+            Line(beat="b3", text="BPC-157 is not an FDA-approved drug.", claims=["R1"]),
+        ],
+    )
+    style = StyleBible(look="clean", palette="teal", lighting="soft", lens="35mm")
+    overlays = ["", "90% faster", "40% slower? no: cures"]
+    sl = ShotList(
+        style=style,
+        shots=[
+            Shot(
+                id=f"s{i + 1}", beat=f"b{i + 1}", line=i, intent="xxx", source="stock_photo", query=f"q{i}", on_screen=o
+            )
+            for i, o in enumerate(overlays)
+        ]
+        + [
+            Shot(
+                id="s4", beat="b3", line=2, intent="xxx", source="stock_photo", query="q3", on_screen="Not FDA approved"
+            )
+        ],
+    )
+    cand = Candidate(id="c", source="pexels_photo", kind="image", thumb="t.jpg", license="Pexels License")
+    choices = [ShotChoice(shot=s.id, attempts=1, candidate=cand, file="m.jpg", sha256="0" * 64) for s in sl.shots]
+    voice = Voice(
+        voice="v",
+        speed=1.0,
+        wpm=150,
+        loudness_lufs=-16,
+        file="audio/narration.wav",
+        sha256="0" * 64,
+        lines=[
+            VoiceLine(beat=f"b{i + 1}", file="x.wav", start_ms=i * 3000, duration_ms=2800, words=6) for i in range(3)
+        ],
+    )
+    tim = Timing(
+        method="estimate",
+        shots=[TimedShot(shot=f"s{i + 1}", start_ms=i * 2500, duration_ms=2500) for i in range(4)],
+        captions=[],
+        duration_ms=10_000,
+    )
+    c = ctx(
+        tmp_path,
+        voice=voice,
+        timing=tim,
+        shots=sl,
+        vision=Assets(choices=choices),
+        verify=Verification(method="research", script=lines),
+        angle=_plan(["Rats healed faster.", "Brains in arms?", "Eight minds."], on_screen="40% faster"),
+    )
+    c.sheet = _numbered_sheet()
+    dropped: list[str] = []
+    tl = assemble.build_timeline(c, 0.0, False, dropped)
+    texts = [card.heading for card in tl.cards() if card.role == "text"]
+    # the hook overlay's 40% is in the hook line's claim; s2's 90% and s3's "cures" are not shown
+    assert texts == ["40% faster", "Not FDA approved"]
+    assert len(dropped) == 3 and any("s2" in d for d in dropped) and any("absolute_claim" in d for d in dropped)
+    bad = lines.model_copy(update={"title": "Cures in 3 weeks"})
+    c.artifacts["verify"] = Verification(method="research", script=bad)
+    with pytest.raises(ProviderError, match="title did not pass the medical fact-check") as exc:
+        assemble.build_timeline(c, 0.0, False)
+    assert not exc.value.retryable

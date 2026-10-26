@@ -314,6 +314,7 @@ class Assembly(BaseModel):
     music: bool
     narration_gain_db: float = 0.0
     caption_box: bool = False
+    dropped_overlays: list[str] = Field(default_factory=list)  # on-screen text the fact-check rules kept off
 
 
 class FinalQA(BaseModel):

@@ -72,8 +72,24 @@ def effects_spec(ctx: Ctx) -> EffectsSpec | None:
     return spec
 
 
-def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool) -> Timeline:
+def _overlay(ctx: Ctx, where: str, text: str, claims: list[str], dropped: list[str]) -> str:
+    """The overlay text, or "" when a researched video's fact-check rules reject it: it is dropped, never shown."""
+    from video_studio.director.script import shown_text_problems
+
+    problems = shown_text_problems(ctx, where, text, claims)
+    if problems:
+        log.warning("director: on-screen text dropped: %s", "; ".join(problems))
+        dropped += problems
+        return ""
+    return text
+
+
+def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[str] | None = None) -> Timeline:
+    from video_studio.director.script import title_problems
     from video_studio.director.shots import final_script
+
+    dropped = [] if dropped is None else dropped
+    script = final_script(ctx)
 
     voice: Voice = ctx.artifacts["voice"]  # type: ignore[assignment]
     timing: Timing = ctx.artifacts["timing"]  # type: ignore[assignment]
@@ -119,7 +135,8 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool) -> Timeline:
         )
     items += [Caption(text=c.text, start_ms=c.start_ms, duration_ms=c.duration_ms) for c in timing.captions]
     plan = ctx.artifacts["angle"]
-    hook_text = plan.hook.on_screen.strip()  # type: ignore[attr-defined]
+    hook_claims = [c for line in script.lines if line.beat == script.lines[0].beat for c in line.claims]
+    hook_text = _overlay(ctx, "on-screen hook", plan.hook.on_screen.strip(), hook_claims, dropped)  # type: ignore[attr-defined]
     if hook_text:
         items.append(
             Card(
@@ -131,8 +148,10 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool) -> Timeline:
         )
     shown = {timing.shots[0].shot}
     for t in timing.shots[1:]:
-        text = by_shot[t.shot].on_screen.strip()
-        if text and t.shot not in shown:  # a shot that appears again (a split hold) does not repeat its overlay
+        shot = by_shot[t.shot]
+        text = shot.on_screen.strip() if t.shot not in shown else ""
+        text = _overlay(ctx, f"{shot.id} on-screen text", text, script.lines[shot.line].claims, dropped)
+        if text:  # a shot that appears again (a split hold) does not repeat its overlay
             items.append(Card(role="text", heading=text[:80], start_ms=t.start_ms, duration_ms=t.duration_ms))
         shown.add(t.shot)
     style = ctx.template.caption_style
@@ -158,9 +177,15 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool) -> Timeline:
         effects=effects,
     )
     if ctx.sheet is not None:
+        from video_studio.providers.base import ProviderError
         from video_studio.research.cards import add_research_cards, cited_sources, description
 
-        script = final_script(ctx)
+        # The title goes to description.txt and script.json; the script and verify gates already check it.
+        if problems := title_problems(ctx, script):
+            raise ProviderError(
+                f"The video's title did not pass the medical fact-check ({problems[0]}). Try a narrower topic.",
+                retryable=False,
+            )
         sources = cited_sources(ctx.sheet, [line.claims for line in script.lines])
         (ctx.job_dir / "description.txt").write_text(description(script.title, ctx.sheet, sources))
         tl = add_research_cards(tl, sources)
@@ -179,7 +204,8 @@ def run_assembly(ctx: Ctx, feedback: str) -> Assembly:
             gain = round(gain + (-16.0 - lufs), 1)
         if previous.review and sum(not f.caption_legible for f in previous.review.frames) > 0:
             box = True
-    tl = build_timeline(ctx, gain, box)
+    dropped: list[str] = []
+    tl = build_timeline(ctx, gain, box, dropped)
     tl_path = ctx.job_dir / "timeline.json"
     out = ctx.job_dir / "output.mp4"
     out.unlink(missing_ok=True)
@@ -211,6 +237,7 @@ def run_assembly(ctx: Ctx, feedback: str) -> Assembly:
         music=bool(tl.effects and tl.effects.music),
         narration_gain_db=gain,
         caption_box=box,
+        dropped_overlays=dropped,
     )
 
 

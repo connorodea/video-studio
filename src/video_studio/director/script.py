@@ -75,6 +75,28 @@ def script_texts(ctx: Ctx, script: DirectorScript) -> list[str]:
     return [script.title, *hook, *(t for line in script.lines for t in (line.text, line.say))]
 
 
+def cited_numbers(ctx: Ctx, claims: list[str]) -> set[str]:
+    """Numbers the given claims allow on screen (see research.rules.claim_numbers)."""
+    from video_studio.research.rules import claim_numbers
+
+    claim_map = ctx.sheet.claim_map() if ctx.sheet is not None else {}
+    return set().union(set(), *(claim_numbers(claim_map[c][0]) for c in claims if c in claim_map))
+
+
+def shown_text_problems(ctx: Ctx, where: str, text: str, claims: list[str]) -> list[str]:
+    """Fact-check rules for text a researched video shows or publishes without speaking it (title, overlays): the
+    content rules, and no number that is not in the claims the text stands for. Empty when not researched."""
+    if ctx.sheet is None or not text.strip():
+        return []
+    from video_studio.research.rules import text_violations
+
+    return [v.describe() for v in text_violations(where, text, cited_numbers(ctx, claims))]
+
+
+def title_problems(ctx: Ctx, script: DirectorScript) -> list[str]:
+    return shown_text_problems(ctx, "title", script.title, [c for line in script.lines for c in line.claims])
+
+
 # --- script ----------------------------------------------------------------------------------------------------
 
 
@@ -173,6 +195,7 @@ def script_problems(ctx: Ctx, script: DirectorScript) -> list[str]:
             [(line.text, line.claims) for line in script.lines], ctx.sheet.claim_map(), ctx.sheet.required_claims()
         )
         problems += [v.describe() for v in violations]
+        problems += title_problems(ctx, script)
         for i, line in enumerate(script.lines):
             if line.say.strip():
                 problems += [
@@ -301,6 +324,7 @@ def gate_verify(ctx: Ctx, v: Verification) -> GateResult:
             [(line.text, line.claims) for line in v.script.lines], ctx.sheet.claim_map(), ctx.sheet.required_claims()
         )
         problems += [x.describe() for x in violations]
+        problems += title_problems(ctx, v.script)
     elif v.method == "factcheck":
         problems += [f"false statement: {r['text']!r} ({r['reason']})" for r in v.rows if r["action"] == "flagged"]
     outline: Outline = ctx.artifacts["outline"]  # type: ignore[assignment]

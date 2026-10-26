@@ -138,11 +138,15 @@ def hook_problems(ctx: Ctx, plan: AnglePlan) -> list[str]:
         if CLICKBAIT.search(h.text) or CLICKBAIT.search(h.on_screen):
             problems.append(f"clickbait phrasing in hook {h.text!r}")
     if ctx.sheet is not None:
+        from video_studio.director.script import shown_text_problems
         from video_studio.research.rules import SENTENCE_RULES
 
         for name, pattern in SENTENCE_RULES.items():
             if pattern.search(hook.text):
                 problems.append(f"hook breaks the medical rule {name}: {hook.text!r}")
+        # The overlay is checked again against the hook lines' own claims at assembly; here any fact-sheet number
+        # may still be cited by those lines.
+        problems += shown_text_problems(ctx, "on-screen hook", hook.on_screen, list(ctx.sheet.claim_map()))
     return problems
 
 

@@ -109,6 +109,10 @@ def shot_problems(ctx: Ctx, shots: ShotList) -> list[str]:
             problems.append(f"{s.id} is an AI image without a real prompt")
         if len(s.on_screen.split()) > 4:
             problems.append(f"{s.id} on-screen text {s.on_screen!r} is longer than 4 words")
+        if ctx.sheet is not None:
+            from video_studio.director.script import shown_text_problems
+
+            problems += shown_text_problems(ctx, f"{s.id} on-screen text", s.on_screen, script.lines[s.line].claims)
         if ctx.sheet is not None and (shows_medical_items(s.query) or shows_medical_items(s.prompt)):
             problems.append(f"{s.id} shows needles, injections or pills, which health videos must not")
     n_ai = sum(s.source == "ai_image" for s in shots.shots)
