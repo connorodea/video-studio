@@ -15,6 +15,7 @@ fails.
 
 import hashlib
 import io
+import json
 import logging
 import re
 import time
@@ -129,24 +130,44 @@ class PexelsStock:
     VIDEOS = "https://api.pexels.com/videos/search"
     PHOTOS = "https://api.pexels.com/v1/search"
 
-    def __init__(self, api_key: str, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        client: httpx.Client | None = None,
+        cache_dir: Path | None = None,
+        cache_ttl_s: int = 7 * 86400,
+        sleep=time.sleep,
+    ) -> None:
         self._key = api_key
         self._client = client or httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0))
+        self._cache, self._ttl, self._sleep = cache_dir, cache_ttl_s, sleep
 
     def _search(self, url: str, query: str, page: int) -> dict[str, Any]:
-        try:
-            r = self._client.get(
-                url,
-                params={"query": query, "orientation": "portrait", "per_page": PER_PAGE, "page": page},
-                headers={"Authorization": self._key},
-            )
-        except httpx.HTTPError as exc:
-            raise ProviderError(f"pexels search failed: {exc}", retryable=True) from exc
+        """One search page, from the disk cache when fresh. HTTP 429 (Pexels' burst limit) backs off and retries."""
+        params = {"query": query, "orientation": "portrait", "per_page": PER_PAGE, "page": page}
+        key = hashlib.sha256(json.dumps([url, params], sort_keys=True).encode()).hexdigest()
+        cached = self._cache / f"{key}.json" if self._cache else None
+        if cached and cached.exists() and time.time() - cached.stat().st_mtime < self._ttl:
+            return json.loads(cached.read_text())
+        for attempt in range(5):
+            try:
+                r = self._client.get(url, params=params, headers={"Authorization": self._key})
+            except httpx.HTTPError as exc:
+                raise ProviderError(f"pexels search failed: {exc}", retryable=True) from exc
+            if r.status_code != 429 or attempt == 4:
+                break
+            self._sleep(2.0 * (attempt + 1))
         if r.status_code >= 300:
             raise ProviderError(
                 f"pexels search failed with HTTP {r.status_code}", retryable=r.status_code in (429, 500, 502, 503)
             )
-        return r.json()
+        body = r.json()
+        if cached:
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cached.with_suffix(".tmp")
+            tmp.write_text(json.dumps(body))
+            tmp.replace(cached)
+        return body
 
     @staticmethod
     def _video_file(video: dict) -> dict | None:

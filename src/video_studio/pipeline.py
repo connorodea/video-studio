@@ -101,7 +101,7 @@ def build_director(settings: Settings, research: "Researcher | None") -> "Direct
     if settings.pexels_api_key:
         from video_studio.director.media import PexelsStock
 
-        stock = PexelsStock(settings.pexels_api_key)
+        stock = PexelsStock(settings.pexels_api_key, cache_dir=settings.data_dir / "stock-cache")
     if settings.media_provider == "fal" and settings.fal_api_key:
         from video_studio.director.media import FalImages
         from video_studio.providers.fal import FalClient

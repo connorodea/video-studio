@@ -108,3 +108,24 @@ def test_excluded_ids_are_skipped_and_fetch_downloads_once(tmp_path):
     n = len(seen)
     stock.fetch(found[0], tmp_path / "media")
     assert len(seen) == n
+
+
+def test_search_backs_off_on_429_and_caches_pages(tmp_path):
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/search":
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return httpx.Response(429)
+            return httpx.Response(200, json={"photos": []})
+        return httpx.Response(200, content=_jpeg())
+
+    slept: list[float] = []
+    stock = PexelsStock(
+        "key", client=httpx.Client(transport=httpx.MockTransport(handler)), cache_dir=tmp_path / "c", sleep=slept.append
+    )
+    assert stock.search("octopus", "image", 2, 1, tmp_path, set()) == []
+    assert calls["n"] == 2 and slept == [2.0]
+    stock.search("octopus", "image", 2, 1, tmp_path, set())
+    assert calls["n"] == 2  # second identical search comes from the cache
