@@ -66,7 +66,29 @@ def run_script(ctx: Ctx, feedback: str) -> DirectorScript:
     if feedback:
         user += revision(ctx, "script", feedback, "script")
     step = "script" if not feedback else "script:rewrite"
-    return ctx.director.ask(step, "writer", system, user, DirectorScript, temperature=0.6)
+    draft = ctx.director.ask(step, "writer", system, user, DirectorScript, temperature=0.6)
+    return DirectorScript(title=draft.title, lines=[part for line in draft.lines for part in split_line(line)])
+
+
+_BREAK = re.compile(r"(?<=[,;:—])\s+|\s+(?=(?:and|but|so|because|while|which)\s)", re.I)
+
+
+def split_line(line: Line) -> list[Line]:
+    """A line over MAX_LINE_WORDS becomes two at the break (punctuation or conjunction) nearest its middle; both
+    halves keep the beat and the claims. Writers kept over-long lines through revisions; this is mechanical."""
+    words = line.text.split()
+    if len(words) <= MAX_LINE_WORDS or line.say.strip():
+        return [line]
+    middle = len(line.text) // 2
+    cuts = [m.start() for m in _BREAK.finditer(line.text)]
+    if not cuts:
+        return [line]
+    cut = min(cuts, key=lambda c: abs(c - middle))
+    head, tail = line.text[:cut].strip(), line.text[cut:].strip()
+    if not head or not tail:
+        return [line]
+    tail = tail[0].upper() + tail[1:]
+    return [line.model_copy(update={"text": head}), line.model_copy(update={"text": tail})]
 
 
 def spoken_problems(script: DirectorScript) -> list[str]:

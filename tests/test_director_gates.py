@@ -338,3 +338,20 @@ def test_splits_alternate_with_a_different_clip_and_borrowers_get_different_dono
     ]
     lent = _borrow(ShotList(style=style, shots=s), choices)
     assert lent[2].candidate.id == "s2" and lent[3].candidate.id == "s1"  # s4 does not borrow s2 again
+
+
+def test_over_long_lines_are_split_at_the_break_nearest_the_middle():
+    long = Line(
+        beat="b2",
+        text="It has no bones and lives only a year or two, yet it solves puzzles, opens jars and "
+        "escapes locked tanks late at night.",
+        claims=["C1"],
+    )
+    parts = script.split_line(long)
+    assert [p.text for p in parts] == [
+        "It has no bones and lives only a year or two,",
+        "Yet it solves puzzles, opens jars and escapes locked tanks late at night.",
+    ]
+    assert all(p.beat == "b2" and p.claims == ["C1"] for p in parts)
+    short = Line(beat="b1", text="Octopus arms think.")
+    assert script.split_line(short) == [short]
