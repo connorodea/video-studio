@@ -44,7 +44,7 @@ topic
 | 6 | critic | `06_critic.json` | rubric scores, problems, line-by-line feedback | judge total ≥ 7.5 | judge |
 | 7 | verify | `07_verify.json` | the script as it ships | health: PR #70 verifier (supported/partial/unsupported per line), coverage ≥ `VS_RESEARCH_MIN_COVERAGE`, rules; general: fact-check with rewrites for imprecise lines, no false line; hook and close beats keep a line | verify (health) / judge |
 | 8 | shots | `08_shots.json` | style bible; per shot: intent, source, subject, exclude terms, query or AI prompt, camera, overlay text, weight | every line covered, estimated shot length 1.2-5 s, 1-6 query words, AI shots have a prompt, overlay ≤ 4 words, adjacent queries differ, no needles/pills/injections on health topics (negations allowed); judge ≥ 7 | writer + judge |
-| 9 | assets | `09_assets.json` | up to N candidates per shot, with 320 px thumbnails | every beat has at least one candidate | — |
+| 9 | assets | `09_assets.json` | up to N candidates per shot, with 320 px 9:16 thumbnails | every beat has at least one candidate | — |
 | 10 | vision | `10_vision.json` | the chosen candidate per shot, downloaded | per candidate: relevance ≥ 6, quality ≥ 5, no prominent text; a failing shot is regenerated twice with the judge's better query/prompt; then dropped if its beat has another shot, or borrows the nearest passing clip (≤ a third of beats), else the stage fails | vision |
 | 11 | voice | `11_voice.json` | voice, speed, measured wpm, loudness, line spans | measured 140-160 wpm (a miss re-synthesises at speed × target / measured), narration −16 ± 1.5 LUFS | — |
 | 12 | timing | `12_timing.json` + `words.json` | caption cues, shot cuts | shots contiguous and ≤ 7 s, captions ≥ 250 ms and not overlapping, no caption ends on a function word, Whisper drift ≤ 250 ms | — |
@@ -87,11 +87,23 @@ The exact wording is in `src/video_studio/director/prompts.py`; the same diction
 ## Stock and AI images
 
 `ai_image` shots go to fal.ai (FLUX schnell, N images per request, Apache-2.0 outputs) when `VS_MEDIA_PROVIDER=fal`
-and the key works; anything else, or a fal failure, uses Pexels (Pexels License). Pexels search is fuzzy, so
-every result is filtered on the shot's `subject` and `exclude` words using Pexels' own descriptions (photo alt
-text, video page slug) before a thumbnail is downloaded. Searches are cached on disk (`<data_dir>/stock-cache`,
-7 days), paced to one per 1.2 s and back off on HTTP 429. Without a Pexels key (offline mode) each shot gets a
-procedural still and vision QA is skipped.
+and the key works. When fal refuses a request outright (exhausted balance, bad key) the job remembers it for an
+hour (`<data_dir>/fal-status.json`): shot lists are then planned with stock only, and AI shots fall back to stock.
+
+Pexels (Pexels License) is searched once per subject and kind, 80 results, every orientation (portrait-only
+results hold almost no footage of many subjects). Every result is filtered on the shot's `subject` and `exclude`
+words using Pexels' own descriptions (photo alt text, video page slug), then ranked for each shot by how many of
+its query and intent words the description contains, portrait first on ties. Only the top N get a thumbnail,
+cut to the 9:16 centre crop the render will show, so the vision judge sees the real framing; video files are
+picked so that crop is at least 1600 px tall. Regenerating a rejected shot searches the judge's better query
+and goes deeper into the subject's results.
+
+Free Pexels keys allow about 200 searches per rolling hour, and every request while throttled extends the
+throttle. Searches are cached (memory and `<data_dir>/stock-cache`, 7 days), identical concurrent searches share
+one request, requests are paced one per 1.2 s, and after a repeated HTTP 429 the job stops searching for two
+minutes: a throttled first pass fails the job as retryable (the worker retries later), a throttled regeneration
+leaves the shot to be dropped or borrowed. Without a Pexels key (offline mode) each shot gets a procedural still
+and vision QA is skipped.
 
 ## Models and cost
 
@@ -139,8 +151,8 @@ panel: each gate's score against its bar, retries, and the job's cost against it
 - The Pexels key allows about 200 searches per rolling hour. A director job uses roughly 20-60 (cached pages are
   free), so about 4-8 jobs an hour; a throttled search is retried by the worker. Pexels raises the limit for
   free on request.
-- The production image is built without the `asr` extra, so word timing falls back to exact per-line spans with
-  captions spread by length inside each line (timing gate marked `degraded`).
+- Word timing needs the `asr` extra (faster-whisper), which the image installs since #71. Without it, captions
+  fall back to exact per-line spans spread by length inside each line (timing gate marked `degraded`).
 
 ## Running it
 
