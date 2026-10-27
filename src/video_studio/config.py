@@ -17,8 +17,8 @@ class Settings(BaseSettings):
     signing_secret: str = Field(default="", repr=False)
     signed_url_ttl_s: int = 900
 
-    script_provider: Literal["deterministic", "openrouter"] = "deterministic"
-    media_provider: Literal["procedural", "pexels", "fal"] = "procedural"
+    script_provider: Literal["deterministic", "openrouter", "openai_compatible"] = "deterministic"
+    media_provider: Literal["procedural", "pexels", "pixabay", "fal"] = "procedural"
     tts_provider: Literal["espeak", "kokoro"] = "espeak"
     kokoro_command: str = "uv run -q --project services/kokoro_tts python services/kokoro_tts/synth.py"
     kokoro_model: Path = Path("var/models/kokoro-v1.0.onnx")
@@ -58,6 +58,12 @@ class Settings(BaseSettings):
     director_music: Literal["auto", "off"] = "auto"  # auto: a ducked music bed when the template has none
     director_align: Literal["auto", "off"] = "auto"  # auto: Whisper word timing when the asr extra is installed
     pexels_api_key: str = Field(default="", repr=False)
+    pixabay_api_key: str = Field(default="", repr=False)
+    # Any OpenAI-compatible chat endpoint for scripts (VS_SCRIPT_PROVIDER=openai_compatible): OpenAI, DeepSeek,
+    # Groq, Moonshot, a LiteLLM/OneAPI gateway, or a local Ollama at http://localhost:11434/v1 (key optional).
+    llm_base_url: str = ""
+    llm_api_key: str = Field(default="", repr=False)
+    llm_model: str = ""
     # fal.ai AI visuals: FLUX schnell images, plus LTX-Video clips for the first `fal_video_scenes` scenes.
     fal_api_key: str = Field(default="", repr=False)
     fal_image_model: str = "fal-ai/flux/schnell"
