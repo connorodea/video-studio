@@ -235,6 +235,9 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
                     template=template,
                     max_duration_ms=_max_duration_ms(job.tenant_id),
                 )
+            from video_studio.metadata import write_bundle
+
+            summary["metadata"] = write_bundle(directory, settings)
     except Cancelled:
         _set(job_id, status=JobStatus.CANCELLED, finished_at=utcnow())
         return JobStatus.CANCELLED
