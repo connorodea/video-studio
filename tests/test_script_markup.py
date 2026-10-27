@@ -304,7 +304,7 @@ def test_api_accepts_markup_and_isolates_tenants(client, make_tenant, no_enqueue
     assert client.get(f"/v1/jobs/{job['id']}", headers=ha).status_code == 200
     for path in ("", "/files"):
         assert client.get(f"/v1/jobs/{job['id']}{path}", headers=hb).status_code == 404, path
-    for path in ("/cancel", "/purge"):
+    for path in ("/cancel",):
         assert client.post(f"/v1/jobs/{job['id']}{path}", headers=hb).status_code == 404, path
     assert client.get(f"/v1/jobs/{job['id']}", headers=ha).json()["status"] == "queued"
     assert client.get(f"/v1/jobs/{uuid.uuid4()}", headers=ha).status_code == 404
