@@ -1,6 +1,6 @@
 [project]
 name = "video-studio"
-version = "0.5.0"
+version = "0.5.1"
 description = "Self-hosted short-form video generation platform"
 requires-python = ">=3.13,<3.14"
 dependencies = [
@@ -57,7 +57,7 @@ addopts = "-m 'not live'"
 markers = [
     "db: needs PostgreSQL (DATABASE_URL)",
     "render: runs real ffmpeg + espeak-ng renders",
-    "live: calls real external APIs (PubMed, ClinicalTrials.gov, openFDA, OpenRouter); opt-in",
+    "live: calls real external APIs (PubMed, ClinicalTrials.gov, openFDA, OpenRouter, Replicate); opt-in",
 ]
 
 [tool.ruff]
