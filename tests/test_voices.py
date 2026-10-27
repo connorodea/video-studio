@@ -346,3 +346,31 @@ def test_worker_passes_the_jobs_voice_to_the_providers(make_tenant, kokoro_env, 
     jobs.execute(job_id, get_settings(), None, final_attempt=True)
     tts = seen["tts"]
     assert isinstance(tts, KokoroProcessTTS) and (tts.voice, tts.speed, tts.lang) == ("bf_emma", 1.2, "en-gb")
+
+
+# --- CLI ----------------------------------------------------------------------------------------------------------
+
+
+def test_cli_speed_and_voice_flags():
+    import argparse
+
+    from video_studio import cli
+
+    assert cli._speed("1.2") == 1.2
+    for bad in ("fast", "0.5", "1.31"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            cli._speed(bad)
+    assert cli._voice_kwargs(argparse.Namespace(voice="bf_emma", speed=None)) == {"voice": "bf_emma"}
+    assert cli._voice_kwargs(argparse.Namespace()) == {}
+
+
+def test_cli_render_refuses_a_voice_on_espeak(monkeypatch, tmp_path):
+    from video_studio import cli
+
+    monkeypatch.setenv("VS_TTS_PROVIDER", "espeak")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(SystemExit, match="kokoro"):
+            cli.main(["render", "How tides work", "--out", str(tmp_path), "--voice", "bf_emma"])
+    finally:
+        get_settings.cache_clear()

@@ -20,12 +20,12 @@ def _render(args: argparse.Namespace) -> int:
     settings = get_settings()
     from video_studio.voices import check_choice
 
-    if problem := check_choice(settings, args.voice):
+    if problem := check_choice(settings, getattr(args, "voice", None)):
         raise SystemExit(problem)
     summary = run_pipeline(
         args.topic,
         Path(args.out),
-        build_providers(settings, voice=args.voice, speed=args.speed),
+        build_providers(settings, **_voice_kwargs(args)),
         settings,
         on_stage=lambda s: print(f"stage: {s}", file=sys.stderr),
     )
@@ -155,7 +155,7 @@ def _make(args: argparse.Namespace) -> int:
         except (OSError, UnicodeDecodeError) as exc:
             raise SystemExit(f"cannot read script file: {exc}") from exc
     extra = {"script": script} if script is not None else {}
-    job = c.create_job(args.topic, args.idempotency_key, args.template, voice=args.voice, speed=args.speed, **extra)
+    job = c.create_job(args.topic, args.idempotency_key, args.template, **extra, **_voice_kwargs(args))
     console.print(f"created job [magenta]{job['id']}[/] with template [bold]{job['template']}[/]")
     job = _watch(c, job["id"], console)
     if job["status"] != "succeeded":
@@ -288,7 +288,7 @@ def _batch(args: argparse.Namespace) -> int:
     console = _console()
     topics = [line.strip() for line in Path(args.file).read_text().splitlines() if line.strip()]
     c = _client()
-    batch = c.create_batch(args.name or Path(args.file).stem, topics, args.template, args.voice, args.speed)
+    batch = c.create_batch(args.name or Path(args.file).stem, topics, args.template, **_voice_kwargs(args))
     console.print(f"created batch [magenta]{batch['id']}[/] with {len(batch['jobs'])} jobs")
     started = time.monotonic()
     with Live(batch_table(batch, started), console=console, refresh_per_second=4) as live:
@@ -567,6 +567,11 @@ def _speed(text: str) -> float:
     if not 0.7 <= value <= 1.3:
         raise argparse.ArgumentTypeError("speed must be between 0.7 and 1.3")
     return value
+
+
+def _voice_kwargs(args: argparse.Namespace) -> dict:
+    """--voice/--speed as keyword arguments, only those given."""
+    return {k: v for k in ("voice", "speed") if (v := getattr(args, k, None)) is not None}
 
 
 def _add_voice_args(p: argparse.ArgumentParser) -> None:

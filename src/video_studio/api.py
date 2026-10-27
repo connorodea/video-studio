@@ -410,7 +410,7 @@ def _check_voice(voice: str | None) -> None:
     if problem:
         # Same shape as a body validation error, so clients handle every bad field the same way.
         raise HTTPException(
-            422,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             [{"type": "value_error", "loc": ["body", "voice"], "msg": problem, "input": voice}],
         )
 
