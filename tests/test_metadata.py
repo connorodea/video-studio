@@ -397,3 +397,10 @@ def test_publish_uses_metadata_by_default_and_flags_override():
     # A job finished before metadata.json existed keeps the old behaviour.
     assert publish_fields(job, {}, _args()) == ("Old title", "coffee", [])
     assert publish_fields({"topic": None, "result": None}, {}, _args()) == ("", "", [])
+
+
+def test_hashtags_fall_back_to_long_script_words_before_neutral_pads():
+    src = Source(title="Tea", sentences=["Oolong leaves oxidise slowly here."], search_terms=[], medical=False)
+    assert fallback_metadata(src)["hashtags"] == ["#tea", "#oolong", "#leaves"]
+    filler = Source(title="How it works", sentences=["Here is what you need to know."], search_terms=[], medical=False)
+    assert fallback_metadata(filler)["hashtags"] == ["#works", "#shorts", "#video"]

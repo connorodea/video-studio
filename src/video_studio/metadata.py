@@ -38,7 +38,8 @@ _PAD_TAGS = ("shorts", "video", "clip")
 _STOP = frozenset(
     "a an and are as at be but by for from has have how in into is it its of on or that the their this to was "
     "what when where which who why will with you your our not can do does just more most than then them they "
-    "about over under after before".split()
+    "about over under after before here there need know make makes made like really very every first second "
+    "third thing things people matters".split()
 )
 _HASHTAG = re.compile(r"^#\w{2,30}$")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
@@ -89,20 +90,21 @@ def _tag(word: str) -> str | None:
 
 
 def hashtags_from(terms: list[str], title: str, sentences: list[str], medical: bool) -> list[str]:
-    """3-8 hashtags: words from the search terms, then the title, then the script; padded with neutral tags."""
+    """3-8 hashtags: words from the search terms and the title; the script's longer words only when those give
+    fewer than 3; then neutral tags."""
     from video_studio.research.rules import sentence_violations
 
     out: list[str] = []
-    for text in [*terms, title, *sentences]:
-        for word in text.split():
+    for texts, min_len in (([*terms, title], 4), (sentences, 6)):
+        for word in " ".join(texts).split():
+            if len(out) >= (MAX_HASHTAGS if min_len == 4 else MIN_HASHTAGS):
+                break
             tag = _tag(word)
-            if not tag or tag[1:] in _STOP or len(tag) < 4 or tag in out:
+            if not tag or tag[1:] in _STOP or len(tag) < min_len or tag in out:
                 continue
             if medical and sentence_violations(tag[1:]):
                 continue
             out.append(tag)
-            if len(out) == MAX_HASHTAGS:
-                return out
     for pad in _PAD_TAGS:
         if len(out) >= MIN_HASHTAGS:
             break
