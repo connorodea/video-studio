@@ -148,8 +148,9 @@ class FakeClient:
         }
 
     # ------------------------------------------------------------ jobs
-    def create_job(self, topic, idempotency_key=None, template="bold"):
+    def create_job(self, topic, idempotency_key=None, template="bold", **options):
         self._maybe_fail("create_job")
+        self.created_options = options
         job = make_job(topic, "queued", "bold" if template == "auto" else template)
         self.jobs_by_id[job["id"]] = job
         return dict(job)

@@ -154,3 +154,12 @@ ModalScreen {
 #cap-table {
     height: 1fr;
 }
+
+.look {
+    height: auto;
+    margin: 1 0 0 0;
+}
+
+#transition {
+    width: 40;
+}

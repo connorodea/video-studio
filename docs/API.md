@@ -87,12 +87,12 @@ Every job endpoint returns `JobOut`, and `BatchOut.jobs` nests it.
 | `detail` | string or null | Human-readable detail for the current stage |
 | `attempts` | integer | Number of processing attempts so far |
 | `error` | string or null | Error message once the job has failed |
-| `result` | object or null | Result payload once the job has succeeded. Director jobs add `director`: `stages` (id, label, status, attempts, score, threshold, degraded, problems, cost_usd, tokens, seconds), `cost_usd`, `cap_usd`, `degraded`, `failed`; a failed director job keeps `{"director": ...}` here |
+| `result` | object or null | Result payload once the job has succeeded. Director jobs add `director`: `stages` (id, label, status, attempts, score, threshold, degraded, problems, cost_usd, tokens, seconds), `cost_usd`, `cap_usd`, `degraded`, `failed`; a failed director job keeps `{"director": ...}` here. `warnings` (list of strings) is present when the video was made with less than was asked, e.g. no effects pack |
 | `created_at` | string (date-time) | When the job was queued |
 | `started_at` | string (date-time) or null | When processing began |
 | `finished_at` | string (date-time) or null | When the job reached a terminal status |
 | `source_upload_id` | string (uuid) or null | The upload a captioning job was made from |
-| `options` | object or null | That job's `CaptionOptions` |
+| `options` | object or null | Upload jobs: that job's `CaptionOptions`. Topic jobs: `script`, `transition`, `effects` when given and not the default (else null) |
 
 ## Endpoints
 
@@ -141,6 +141,8 @@ Request body (`application/json`, required) — `JobCreate`:
 | `source_upload_id` | string (uuid) | no | A `ready` upload from `POST /v1/uploads`: caption that video instead of generating one. The job's `topic` becomes the file name and `template` the caption style |
 | `captions` | object | no | Only with `source_upload_id` — `CaptionOptions`, below |
 | `script` | string | no | Narrate this text instead of a written script; not with `source_upload_id`. 20–5000 characters, at most 40 narration lines after splitting on `. ! ? …` (and CJK/Arabic marks; `2.5` and `1,000` are not breaks) and at each `<break>`. May use [script markup](#script-markup): blank lines for scenes, `[notes]` for visuals, `<break 1s>` for pauses; malformed markup is `422`. The `topic` becomes the title and the footage search term (a scene's `[note]` replaces the search term for that scene). Research and the director pipeline are skipped; a script that reads as medical fails the job (`error` says why) unless the operator set `VS_RESEARCH=off`. Echoed in `JobOut.options.script`; an `Idempotency-Key` replay with a different script is `409` |
+| `transition` | string | no | Scene transition, default `"auto"` (the template's own). `"none"` = hard cuts. `"film-burn"`, `"film-gate"`, `"glitch"` = FilmFusion pack transitions (need `effects: true`; without the pack the template's plain transition is used and `result.warnings` says so). Any other name from `GET /v1/transitions` is a plain ffmpeg xfade (`fade`, `dissolve`, `slideup`, `circleopen`, …) that needs no pack. Unknown name: `422`. Topic jobs only |
+| `effects` | boolean | no | Default `true`: the template's effects preset from the FilmFusion pack (colour grade, film/VHS texture, caption font, SFX, music bed). `false` = none of these; transitions still follow `transition`. When the server has no pack, the video still renders, with plain xfade transitions, and `result.warnings` says so. Topic jobs only |
 
 `CaptionOptions` (every field optional):
 
@@ -262,6 +264,22 @@ Responses: `200` — array of template objects; `422` — validation error.
 
 ```bash
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/templates"
+```
+
+### `GET /v1/transitions`
+
+The names `transition` accepts in `POST /v1/jobs`. Each entry: `id`, `name` (a label), `kind`: `template`
+(`auto`), `none`, `pack` (FilmFusion pack transitions; need the pack and `effects: true`) or `xfade` (plain
+ffmpeg transitions, always available).
+
+Parameters: `Authorization` header.
+
+Responses: `200` — array of transition objects.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/transitions"
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" "$BASE/v1/jobs" \
+  -d '{"topic": "How tides work", "transition": "circleopen", "effects": false}'
 ```
 
 ### `GET /v1/caption-styles`

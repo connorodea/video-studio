@@ -156,7 +156,11 @@ def _make(args: argparse.Namespace) -> int:
             parse_script(script)
         except ValueError as exc:
             raise SystemExit(f"script file: {exc}") from exc
-    extra = {"script": script} if script is not None else {}
+    extra: dict = {"script": script} if script is not None else {}
+    if getattr(args, "transition", None):
+        extra["transition"] = args.transition
+    if getattr(args, "no_effects", False):
+        extra["effects"] = False
     job = c.create_job(args.topic, args.idempotency_key, args.template, **extra)
     console.print(f"created job [magenta]{job['id']}[/] with template [bold]{job['template']}[/]")
     job = _watch(c, job["id"], console)
@@ -524,6 +528,18 @@ def _stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _transitions(args: argparse.Namespace) -> int:
+    from rich.table import Table
+
+    t = Table(title="Transitions")
+    for col in ("id", "kind", "name"):
+        t.add_column(col)
+    for tr in _client().transitions():
+        t.add_row(tr["id"], tr["kind"], tr["name"])
+    _console().print(t)
+    return 0
+
+
 def _templates(args: argparse.Namespace) -> int:
     from rich.table import Table
 
@@ -655,6 +671,12 @@ def main(argv: list[str] | None = None) -> int:
         default="bold",
         help="bold | minimal | karaoke | calm | vintage-film | vhs | cinematic | auto (= `recommend` pick)",
     )
+    p.add_argument(
+        "--transition",
+        help="scene transition: auto (template default) | none | film-burn | film-gate | glitch | an ffmpeg xfade "
+        "name such as fade, slideup, circleopen (list: `video-studio transitions`)",
+    )
+    p.add_argument("--no-effects", action="store_true", help="no grade, texture, music or SFX from the effects pack")
     p.set_defaults(func=_make)
 
     p = sub.add_parser("caption", help="Caption your own talking-head video: cuts pauses, zooms, animated captions")
@@ -747,6 +769,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("templates", help="List video templates")
     p.set_defaults(func=_templates)
+
+    p = sub.add_parser("transitions", help="List scene transitions for `make --transition`")
+    p.set_defaults(func=_transitions)
 
     p = sub.add_parser("watch", help="Live progress for a job")
     p.add_argument("job_id")

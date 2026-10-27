@@ -12,6 +12,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import (
     Button,
+    Checkbox,
     DataTable,
     Input,
     Label,
@@ -175,8 +176,30 @@ class CreateView(View):
         yield Label("Template", classes="subtitle")
         yield OptionList(Option("loading templates…", id="_loading", disabled=True), id="template-list")
         yield Static("", id="template-detail", classes="dim")
+        from video_studio.templates import transition_catalog
+
+        with Horizontal(classes="look"):
+            yield Select(
+                [(t["name"], t["id"]) for t in transition_catalog()],
+                value="auto",
+                allow_blank=False,
+                prompt="Transition",
+                id="transition",
+            )
+            yield Checkbox("Film effects (grade, texture, music)", value=True, id="effects")
         with Horizontal(classes="buttons"):
             yield Button("Render video  ⏎", id="submit", variant="success")
+
+    def look(self) -> dict:
+        """Create-job options that differ from the defaults (template transition, effects on)."""
+        transition = self.query_one("#transition", Select).value
+        effects = self.query_one("#effects", Checkbox).value
+        out: dict = {}
+        if transition not in ("auto", Select.BLANK):
+            out["transition"] = transition
+        if not effects:
+            out["effects"] = False
+        return out
 
     def on_mount(self) -> None:
         self.templates: list[dict] = []
@@ -255,7 +278,7 @@ class CreateView(View):
             return
         try:
             client = self.app.require_client()
-            job = await self.app.call(client.create_job, topic, None, self.selected_template)
+            job = await self.app.call(client.create_job, topic, None, self.selected_template, **self.look())
         except ApiFailed:
             return
         self.app.notify(f"Job {job['id'][:8]} queued with template {job['template']}.", title="Created")

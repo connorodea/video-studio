@@ -106,10 +106,23 @@ class Client:
         return self._check(self.http.post(f"/v1/jobs/{job_id}/edits", json=body))
 
     def create_job(
-        self, topic: str, idempotency_key: str | None = None, template: str = "bold", script: str | None = None
+        self,
+        topic: str,
+        idempotency_key: str | None = None,
+        template: str = "bold",
+        script: str | None = None,
+        transition: str | None = None,
+        effects: bool | None = None,
     ) -> dict:
+        """Only options that are set are sent, so the server's defaults apply otherwise."""
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
-        body = {"topic": topic, "template": template, **({"script": script} if script is not None else {})}
+        body: dict = {"topic": topic, "template": template}
+        if script is not None:
+            body["script"] = script
+        if transition is not None:
+            body["transition"] = transition
+        if effects is not None:
+            body["effects"] = effects
         return self._check(self.http.post("/v1/jobs", json=body, headers=headers))
 
     def upload(self, path: Path, on_progress=lambda sent, total: None) -> dict:
@@ -168,6 +181,9 @@ class Client:
 
     def templates(self) -> list:
         return self._check(self._get("/v1/templates"))
+
+    def transitions(self) -> list:
+        return self._check(self._get("/v1/transitions"))
 
     def create_batch(self, name: str, topics: list[str], template: str = "bold") -> dict:
         return self._check(self.http.post("/v1/batches", json={"name": name, "topics": topics, "template": template}))

@@ -200,11 +200,13 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
     set_job_context(str(job.id), str(job.tenant_id))
     log.info("job started", extra={"attempt": job.attempts})
     from video_studio.pipeline import build_providers
-    from video_studio.templates import get_template
+    from video_studio.templates import Look, get_template
 
     uploaded = job.source_upload_id is not None
     if not uploaded:
         template = get_template(job.template)
+        opts = job.options or {}
+        look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
         providers = providers or build_providers(settings, template)
         if (job.options or {}).get("script"):
             providers = _with_custom_script(providers, job.options["script"])
@@ -234,6 +236,7 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
                     on_progress=on_progress,
                     template=template,
                     max_duration_ms=_max_duration_ms(job.tenant_id),
+                    look=look,
                 )
     except Cancelled:
         _set(job_id, status=JobStatus.CANCELLED, finished_at=utcnow())

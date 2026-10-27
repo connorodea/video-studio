@@ -18,6 +18,26 @@ const EXAMPLES = [
   "What happens to your body when you stop sugar",
 ];
 
+interface Transition {
+  id: string;
+  kind: string;
+  name: string;
+}
+
+const DEFAULT_TRANSITIONS: Transition[] = [
+  { id: "auto", kind: "template", name: "Template default" },
+  { id: "none", kind: "none", name: "Hard cuts" },
+];
+
+function parseTransitions(raw: unknown): Transition[] {
+  if (!Array.isArray(raw)) return DEFAULT_TRANSITIONS;
+  const rows = raw.filter(
+    (t): t is Transition =>
+      typeof t === "object" && t !== null && typeof t.id === "string" && typeof t.name === "string" && typeof t.kind === "string",
+  );
+  return rows.some((t) => t.id === "auto") ? rows : DEFAULT_TRANSITIONS;
+}
+
 const MIN = 3;
 const MAX = 500;
 
@@ -28,6 +48,9 @@ export function CreateForm({ initialTemplates }: { initialTemplates: Template[] 
   const [topic, setTopic] = useState("");
   const [template, setTemplate] = useState(templates.some((t) => t.id === "bold") ? "bold" : templates[0].id);
   const [recommended, setRecommended] = useState<Recommendation | null>(null);
+  const [transitions, setTransitions] = useState<Transition[]>(DEFAULT_TRANSITIONS);
+  const [transition, setTransition] = useState("auto");
+  const [effects, setEffects] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const touched = useRef(false);
@@ -53,6 +76,23 @@ export function CreateForm({ initialTemplates }: { initialTemplates: Template[] 
     };
   }, [templates]);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/transitions")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (!cancelled && body) setTransitions(parseTransitions(body));
+      })
+      .catch(() => {
+        // Without the list the form still offers the template default and hard cuts.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const packOnly = transitions.find((t) => t.id === transition)?.kind === "pack";
+
   function pick(id: string) {
     touched.current = true;
     setTemplate(id);
@@ -77,7 +117,12 @@ export function CreateForm({ initialTemplates }: { initialTemplates: Template[] 
       const res = await fetch("/api/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic: trimmed, template }),
+        body: JSON.stringify({
+          topic: trimmed,
+          template,
+          ...(transition !== "auto" ? { transition } : {}),
+          ...(effects ? {} : { effects: false }),
+        }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -199,6 +244,44 @@ export function CreateForm({ initialTemplates }: { initialTemplates: Template[] 
               </label>
             );
           })}
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend className="font-display text-xl font-semibold tracking-[-0.01em]">Transitions and effects</legend>
+        <p className="mt-1 text-sm text-muted">
+          Every look adds scene transitions, a colour grade and film texture. Change them here.
+        </p>
+        <div className="mt-4 flex max-w-[920px] flex-col gap-4 sm:flex-row sm:items-center">
+          <label className="flex items-center gap-3 text-sm">
+            <span className="font-medium">Transition</span>
+            <select
+              data-testid="transition"
+              value={transition}
+              onChange={(e) => {
+                setTransition(e.target.value);
+                if (transitions.find((t) => t.id === e.target.value)?.kind === "pack") setEffects(true);
+              }}
+              className="rounded-xl bg-sunken px-3 py-2 text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {transitions.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              data-testid="effects"
+              checked={effects}
+              disabled={packOnly}
+              onChange={(e) => setEffects(e.target.checked)}
+              className="size-4 accent-current"
+            />
+            <span>Film effects (grade, texture, music, sound)</span>
+          </label>
         </div>
       </fieldset>
 

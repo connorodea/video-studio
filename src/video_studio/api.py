@@ -92,6 +92,9 @@ class JobCreate(BaseModel):
     captions: CaptionOptions | None = None
     # Narrate this script instead of writing one (docs/integrations/MONEYPRINTERTURBO.md); the topic is its title.
     script: str | None = Field(default=None, max_length=5000)
+    # Scene transitions (GET /v1/transitions) and the template's FilmFusion effects preset; topic jobs only.
+    transition: str = "auto"
+    effects: bool = True
 
     @model_validator(mode="after")
     def _one_source(self) -> "JobCreate":
@@ -101,7 +104,38 @@ class JobCreate(BaseModel):
             raise ValueError("captions options apply only to a job with a source_upload_id")
         if self.source_upload_id is not None and self.script is not None:
             raise ValueError("script applies only to a job made from a topic")
+        if self.source_upload_id is not None and (self.transition != "auto" or not self.effects):
+            raise ValueError("transition and effects apply only to a job made from a topic")
+        from video_studio.templates import PACK_TRANSITIONS
+
+        if self.transition in PACK_TRANSITIONS and not self.effects:
+            raise ValueError(f"transition {self.transition!r} comes from the effects pack; it needs effects on")
         return self
+
+    def look(self):
+        from video_studio.templates import Look
+
+        return Look(transition=self.transition, effects=self.effects)
+
+    def topic_options(self) -> dict | None:
+        """Stored job options: only what differs from the defaults, so existing jobs keep the same options."""
+        opts: dict = {}
+        if self.script is not None:
+            opts["script"] = self.script
+        if self.transition != "auto":
+            opts["transition"] = self.transition
+        if not self.effects:
+            opts["effects"] = False
+        return opts or None
+
+    @field_validator("transition")
+    @classmethod
+    def _known_transition(cls, v: str) -> str:
+        from video_studio.templates import TRANSITIONS
+
+        if v not in TRANSITIONS:
+            raise ValueError(f"unknown transition; choose one of {', '.join(TRANSITIONS)}")
+        return v
 
     @field_validator("script")
     @classmethod
@@ -245,6 +279,12 @@ def create_job(
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different topic")
             if (existing.options or {}).get("script") != body.script:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different script")
+            if {k: v for k, v in (existing.options or {}).items() if k != "script"} != {
+                k: v for k, v in (body.topic_options() or {}).items() if k != "script"
+            }:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "idempotency key reused with different transition or effects"
+                )
             # "auto" may resolve differently over time, so only an explicit template can conflict.
             if body.template != AUTO_TEMPLATE and existing.template != body.template:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different template")
@@ -268,7 +308,7 @@ def create_job(
             topic=body.topic,
             template=_resolve_template(db, tenant_id, body.template),
             idempotency_key=idempotency_key,
-            options={"script": body.script} if body.script is not None else None,
+            options=body.topic_options(),
         )
     db.add(job)
     try:
@@ -377,6 +417,14 @@ def templates(_tenant_id: TenantId) -> list[dict]:
     from video_studio.templates import catalog
 
     return catalog()
+
+
+@app.get("/v1/transitions")
+def transitions(_tenant_id: TenantId) -> list[dict]:
+    """Names accepted by POST /v1/jobs `transition`."""
+    from video_studio.templates import transition_catalog
+
+    return transition_catalog()
 
 
 @app.get("/v1/jobs", response_model=list[JobOut])

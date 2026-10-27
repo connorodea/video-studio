@@ -7,10 +7,10 @@ be overridden per render. Pacing fields drive segmentation: a caption holds for
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from video_studio.effects import EffectsSpec, OverlayLayer
-from video_studio.timeline import CaptionStyle
+from video_studio.timeline import XFADE_TRANSITIONS, CaptionStyle, Xfade
 
 Motion = Literal["zoom_in", "zoom_out", "none"]
 
@@ -29,6 +29,10 @@ class Template(BaseModel, frozen=True):
     effects: EffectsSpec | None = Field(
         default=None,
         description="FilmFusion effects (transitions, textures, grade, font, SFX, music); need VS_EFFECTS_DIR",
+    )
+    transition: Xfade = Field(
+        default="fade",
+        description="Plain ffmpeg transition at scene cuts when the pack's transitions are not used or not available",
     )
 
     def motion_for(self, scene_index: int) -> Motion:
@@ -84,6 +88,17 @@ TEMPLATES: dict[str, Template] = {
             words_per_caption=4,
             tts_words_per_minute=165,
             tail_ms=500,
+            # Light: film-flash cuts with a whoosh, a soft cinematic grade and fine grain. Captions stay DejaVu.
+            effects=EffectsSpec(
+                transitions=_FILM_FLASHES,
+                transition_opacity=0.8,
+                transition_sfx=_WHOOSH,
+                sfx_gain_db=-14.0,
+                overlays=[OverlayLayer(choices=["overlay-16mm-film-grain"], opacity=0.18)],
+                luts=_CINEMATIC_LUTS,
+                lut_strength=0.4,
+            ),
+            transition="smoothup",
         ),
         Template(
             id="minimal",
@@ -103,10 +118,13 @@ TEMPLATES: dict[str, Template] = {
             tail_ms=900,
             # Light: a soft cinematic grade and fine grain, nothing that moves.
             effects=EffectsSpec(
+                transitions=_FILM_FLASHES,
+                transition_opacity=0.5,
                 luts=_CINEMATIC_LUTS,
                 lut_strength=0.5,
                 overlays=[OverlayLayer(choices=["overlay-16mm-film-grain"], opacity=0.2)],
             ),
+            transition="fade",
         ),
         Template(
             id="karaoke",
@@ -126,6 +144,17 @@ TEMPLATES: dict[str, Template] = {
             words_per_caption=2,
             tts_words_per_minute=170,
             tail_ms=400,
+            # Light: glitch cuts with a whoosh, a faded retro grade and a little scratch texture.
+            effects=EffectsSpec(
+                transitions=_GLITCHES,
+                transition_opacity=0.9,
+                transition_sfx=_WHOOSH,
+                sfx_gain_db=-12.0,
+                overlays=[OverlayLayer(choices=["overlay-real-grain-scratch"], opacity=0.2)],
+                luts=_VHS_LUTS,
+                lut_strength=0.4,
+            ),
+            transition="pixelize",
         ),
         Template(
             id="calm",
@@ -147,6 +176,8 @@ TEMPLATES: dict[str, Template] = {
             tail_ms=1200,
             # Light: a pastel grade, fine grain and a quiet ducked music bed.
             effects=EffectsSpec(
+                transitions=_FILM_FLASHES,
+                transition_opacity=0.45,
                 luts=_PASTEL_LUTS,
                 lut_strength=0.6,
                 overlays=[OverlayLayer(choices=["overlay-16mm-film-grain"], opacity=0.25)],
@@ -154,6 +185,7 @@ TEMPLATES: dict[str, Template] = {
                 music=_MUSIC,
                 music_gain_db=-24.0,
             ),
+            transition="fade",
         ),
         Template(
             id="vintage-film",
@@ -190,6 +222,7 @@ TEMPLATES: dict[str, Template] = {
                 music=_MUSIC,
                 music_gain_db=-20.0,
             ),
+            transition="fadewhite",
         ),
         Template(
             id="vhs",
@@ -224,6 +257,7 @@ TEMPLATES: dict[str, Template] = {
                 music=_MUSIC,
                 music_gain_db=-22.0,
             ),
+            transition="hblur",
         ),
         Template(
             id="cinematic",
@@ -256,6 +290,7 @@ TEMPLATES: dict[str, Template] = {
                 music=_MUSIC,
                 music_gain_db=-18.0,
             ),
+            transition="fadeblack",
         ),
     )
 }
@@ -269,6 +304,61 @@ def get_template(template_id: str) -> Template:
         return TEMPLATES[template_id]
     except KeyError:
         raise KeyError(f"unknown template id {template_id!r}; valid ids: {', '.join(sorted(TEMPLATES))}") from None
+
+
+# Per-job `transition` names. "auto" = the template's own; pack families need the effects pack (and effects on).
+PACK_TRANSITIONS: dict[str, list[str]] = {"film-burn": _FILM_FLASHES, "film-gate": _FILM_GATES, "glitch": _GLITCHES}
+TRANSITIONS: tuple[str, ...] = ("auto", "none", *PACK_TRANSITIONS, *XFADE_TRANSITIONS)
+
+
+class Look(BaseModel, frozen=True):
+    """Per-job look options on top of the template (POST /v1/jobs `transition`, `effects`)."""
+
+    transition: str = "auto"
+    effects: bool = True
+
+    @field_validator("transition")
+    @classmethod
+    def _known(cls, v: str) -> str:
+        if v not in TRANSITIONS:
+            raise ValueError(f"unknown transition; choose one of {', '.join(TRANSITIONS)}")
+        return v
+
+    @model_validator(mode="after")
+    def _pack_needs_effects(self) -> "Look":
+        if self.transition in PACK_TRANSITIONS and not self.effects:
+            raise ValueError(f"transition {self.transition!r} comes from the effects pack; it needs effects on")
+        return self
+
+    def is_default(self) -> bool:
+        return self == Look()
+
+
+def resolve_look(template: Template, look: Look | None = None) -> tuple[EffectsSpec | None, str | None]:
+    """The effects spec to plan from the pack, and the xfade name for cuts the pack does not cover (None = cut)."""
+    look = look or Look()
+    spec = template.effects if look.effects else None
+    if look.transition == "none":
+        return (spec.model_copy(update={"transitions": []}) if spec else None), None
+    if look.transition in PACK_TRANSITIONS:
+        base = spec or EffectsSpec()
+        return base.model_copy(update={"transitions": PACK_TRANSITIONS[look.transition]}), template.transition
+    if look.transition != "auto":  # a plain xfade name: the pack's transitions are not used
+        return (spec.model_copy(update={"transitions": []}) if spec else None), look.transition
+    return spec, template.transition
+
+
+def transition_catalog() -> list[dict]:
+    """Transition names for the API, the dashboard and the TUI."""
+    kinds = {"auto": "template", "none": "none", **dict.fromkeys(PACK_TRANSITIONS, "pack")}
+    labels = {
+        "auto": "Template default",
+        "none": "Hard cuts",
+        "film-burn": "Film burn (pack)",
+        "film-gate": "Film gate (pack)",
+        "glitch": "Glitch (pack)",
+    }
+    return [{"id": t, "kind": kinds.get(t, "xfade"), "name": labels.get(t, t)} for t in TRANSITIONS]
 
 
 def catalog() -> list[dict]:
@@ -285,6 +375,11 @@ def catalog() -> list[dict]:
 
 
 __all__ = [
+    "Look",
+    "PACK_TRANSITIONS",
+    "TRANSITIONS",
+    "resolve_look",
+    "transition_catalog",
     "Motion",
     "Template",
     "TEMPLATES",
