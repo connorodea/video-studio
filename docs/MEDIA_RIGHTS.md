@@ -10,6 +10,7 @@ in `docs/ARCHITECTURE.md` (timeline records sha256 + provenance for every asset)
 |---|---|---|---|
 | Procedural backgrounds | Allowed (default) | Original work we generated; we hold all rights | Keep generator config simple and documented |
 | Pexels stock media | Allowed | Free for commercial use; no attribution required. You may **not** resell unmodified clips or imply Pexels or the creator endorses the product | Record creator name + source URL in the timeline; pass them through to the customer |
+| Pixabay stock video (opt-in) | Allowed | Pixabay Content License: free for commercial use; no attribution required. You may **not** sell or distribute unaltered copies or imply endorsement; identifiable people, logos and artworks can carry third-party rights | Record creator name + page URL in the timeline; pass them through to the customer |
 | Generated narration audio | Allowed | Output of our own pipeline; speech audio is ours (eSpeak/Kokoro licenses don't restrict output; see license audit) | Store text used and voice config as provenance |
 | DejaVu Sans Bold font | Allowed | Bitstream Vera + public-domain changes; redistributable and embeddable | Ship `assets/fonts/DejaVu-LICENSE.txt` with the app (it is) |
 | Whisper / faster-whisper weights | Allowed | MIT — commercial use fine (correction recorded in the license audit) | Keep pinned revisions in the audit table |
@@ -27,7 +28,7 @@ Users may **not** upload or request:
 
 We do not accept "royalty-free" claims at face value for user-supplied media. If a customer needs
 licensed assets, they must clear the license and upload to their own storage; our pipeline only
-consumes Pexels, procedural sources and the owner-attested FilmFusion effects pack in this build, plus customer uploads (below).
+consumes Pexels, Pixabay (when enabled), procedural sources and the owner-attested FilmFusion effects pack in this build, plus customer uploads (below).
 
 **Uploaded videos (2026-10-24).** A customer may upload their own footage to be captioned
 (`POST /v1/uploads`). By uploading, the customer asserts they own it or hold the rights to edit and publish
@@ -42,7 +43,7 @@ public-domain NASA clips listed in `docs/design/upload-captions/README.md`; no m
 Every visual and audio asset in the timeline carries, per asset:
 
 - `sha256` of the exact file bytes,
-- source (procedural / pexels / tts / font),
+- source (procedural / pexels / pixabay / tts / font),
 - license identifier,
 - author/creator name where the source provides one,
 - source URL and, where relevant, the fetched revision.
