@@ -215,6 +215,7 @@ def test_fadeblack_is_visible_at_the_cut(tmp_path):
 def test_pack_transitions_used_when_the_pack_is_present(effects_pack, tmp_path):
     from video_studio.effects import EffectsSpec
 
+    effects_pack, _ = effects_pack
     spec = EffectsSpec(transitions=["transition-fg-flash-s"], luts=["lut-vintage-lut-01"])
     template = TEMPLATES["bold"].model_copy(update={"id": "fx-test", "effects": spec})
     summary = run_pipeline(
