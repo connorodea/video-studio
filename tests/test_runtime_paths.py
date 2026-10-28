@@ -490,11 +490,22 @@ def test_execute_success_records_progress_and_result(make_tenant, monkeypatch):
     job_id = _make_job(tid, status=JobStatus.QUEUED)
 
     def fake_run_pipeline(
-        topic, _directory, providers_arg, _settings, *, on_stage, is_cancelled, on_progress, template, max_duration_ms
+        topic,
+        _directory,
+        providers_arg,
+        _settings,
+        *,
+        on_stage,
+        is_cancelled,
+        on_progress,
+        template,
+        max_duration_ms,
+        look,
     ):
         assert topic == "runtime test"
         assert providers_arg is _FAKE_PROVIDERS and template is _FAKE_TEMPLATE
         assert max_duration_ms > 0
+        assert look.transition == "auto" and look.effects is True  # defaults when the job set neither
         on_stage("scripting")
         on_progress(0.0, "starting")  # the first write always lands
         on_progress(0.005, "tiny")  # throttled: too soon and too small a jump
@@ -525,7 +536,17 @@ def test_execute_cancellation_mid_run_marks_the_job_cancelled(make_tenant, monke
     job_id = _make_job(tid, status=JobStatus.QUEUED)
 
     def fake_run_pipeline(
-        topic, _directory, _providers, _settings, *, on_stage, is_cancelled, on_progress, template, max_duration_ms
+        topic,
+        _directory,
+        _providers,
+        _settings,
+        *,
+        on_stage,
+        is_cancelled,
+        on_progress,
+        template,
+        max_duration_ms,
+        look,
     ):
         on_stage("rendering")
         assert is_cancelled() is False
