@@ -174,18 +174,9 @@ def build_providers(
     settings: Settings, template: Template | None = None, voice: str | None = None, speed: float | None = None
 ) -> Providers:
     """`voice` and `speed` are a job's choices (POST /v1/jobs); None keeps the server voice and the template pace."""
-    from video_studio.providers.offline import DeterministicScriptProvider, EspeakTTS, ProceduralMediaProvider
+    from video_studio.providers.offline import EspeakTTS, ProceduralMediaProvider
 
-    if settings.script_provider == "openrouter":
-        from video_studio.providers.openrouter_script import OpenRouterScriptProvider
-
-        if not settings.openrouter_api_key:
-            raise ProviderError("VS_OPENROUTER_API_KEY is not set", retryable=False)
-        script: ScriptProvider = OpenRouterScriptProvider(settings.openrouter_api_key, settings.openrouter_model)
-    elif settings.script_provider == "openai_compatible":
-        script = _openai_compatible_script(settings)
-    else:
-        script = DeterministicScriptProvider()
+    script = build_script_provider(settings)
     if settings.media_provider == "pixabay":
         media: MediaProvider = _pixabay_media(settings)
     elif settings.media_provider == "pexels":
@@ -218,6 +209,21 @@ def build_providers(
     research = from_settings(settings)
     director = build_director(settings, research, voice) if uses_director(settings) else None
     return Providers(script=script, media=media, tts=tts, research=research, director=director)
+
+
+def build_script_provider(settings: Settings) -> ScriptProvider:
+    """The script writer the server is configured with (VS_SCRIPT_PROVIDER)."""
+    from video_studio.providers.offline import DeterministicScriptProvider
+
+    if settings.script_provider == "openrouter":
+        from video_studio.providers.openrouter_script import OpenRouterScriptProvider
+
+        if not settings.openrouter_api_key:
+            raise ProviderError("VS_OPENROUTER_API_KEY is not set", retryable=False)
+        return OpenRouterScriptProvider(settings.openrouter_api_key, settings.openrouter_model)
+    if settings.script_provider == "openai_compatible":
+        return _openai_compatible_script(settings)
+    return DeterministicScriptProvider()
 
 
 def _openai_compatible_script(settings: Settings) -> ScriptProvider:
