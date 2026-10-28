@@ -198,8 +198,13 @@ def build_providers(
     wpm = (template or get_template(DEFAULT_TEMPLATE)).tts_words_per_minute
     if settings.tts_provider == "kokoro":
         # Kokoro's natural pace is about 165 wpm; templates express pace in wpm. A job's speed replaces it.
+        from video_studio.voices import template_voice
+
+        # No voice asked for: the template's voice (when installed here), else the server voice.
         tts: TTSProvider = _kokoro(
-            settings, voice or settings.kokoro_voice, speed if speed is not None else round(wpm / 165, 3)
+            settings,
+            voice or template_voice(settings, template),
+            speed if speed is not None else round(wpm / 165, 3),
         )
     else:
         if voice is not None:  # the API refuses this; a server switched to espeak after the job was queued gets here

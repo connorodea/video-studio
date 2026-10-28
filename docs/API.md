@@ -141,7 +141,7 @@ Request body (`application/json`, required) — `JobCreate`:
 | `source_upload_id` | string (uuid) | no | A `ready` upload from `POST /v1/uploads`: caption that video instead of generating one. The job's `topic` becomes the file name and `template` the caption style |
 | `captions` | object | no | Only with `source_upload_id` — `CaptionOptions`, below |
 | `script` | string | no | Narrate this text instead of a written script; not with `source_upload_id`. 20–5000 characters, at most 40 narration lines after splitting on `. ! ? …` (and CJK/Arabic marks; `2.5` and `1,000` are not breaks) and at each `<break>`. May use [script markup](#script-markup): blank lines for scenes, `[notes]` for visuals, `<break 1s>` for pauses; malformed markup is `422`. The `topic` becomes the title and the footage search term (a scene's `[note]` replaces the search term for that scene). Research and the director pipeline are skipped; a script that reads as medical fails the job (`error` says why) unless the operator set `VS_RESEARCH=off`. Echoed in `JobOut.options.script`; an `Idempotency-Key` replay with a different script is `409` |
-| `voice` | string | no | A voice `id` from `GET /v1/voices`; not with `source_upload_id`. Default: the server's voice (`VS_KOKORO_VOICE`, or the template's voice in the director pipeline). A voice that is not installed is `422`; so is any voice on a server that narrates with espeak (`VS_TTS_PROVIDER=espeak`): espeak voices are not mapped to Kokoro ones, so a job never silently gets a voice the caller did not pick. Echoed in `JobOut.options.voice` |
+| `voice` | string | no | A voice `id` from `GET /v1/voices`; not with `source_upload_id`. Default: the template's voice (`voice` in `GET /v1/templates`) when it is installed on this server, else the server's voice (`VS_KOKORO_VOICE`); an espeak server ignores template voices. A voice that is not installed is `422`; so is any voice on a server that narrates with espeak (`VS_TTS_PROVIDER=espeak`): espeak voices are not mapped to Kokoro ones, so a job never silently gets a voice the caller did not pick. Echoed in `JobOut.options.voice` |
 | `speed` | number | no | 0.7–1.3, narration speed; 1.0 is the voice's natural pace (about 172 wpm). Default: the template's pace. Works with both engines (espeak: 172 × speed wpm); not with `source_upload_id`. The director pipeline keeps its own 140–160 wpm pace gate and ignores it. Echoed in `JobOut.options.speed` |
 
 The voice, engine and speed that narrated a job are recorded in its `narration.json` (`engine`, `voice`,
@@ -267,6 +267,12 @@ curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/account"
 
 List the templates usable by job and batch creation. Each entry's identifier is what
 `template` accepts in `POST /v1/jobs` and `POST /v1/batches`.
+
+Each entry: `id`, `name`, `description`, `caption_style` and `voice` — the Kokoro voice id that fits the
+template's tone (`bold`: `null`, the server voice; `minimal`: `af_sky`; `karaoke`: `af_bella`; `calm`:
+`af_nicole`; `vintage-film`: `bm_george`; `vhs`: `am_puck`; `cinematic`: `am_michael`). A job that names no
+`voice` narrates with it on a Kokoro server; when that voice is not in the server's voices file the server voice
+(`VS_KOKORO_VOICE`) is used instead, so the job never fails for it.
 
 Parameters: `Authorization` header.
 
