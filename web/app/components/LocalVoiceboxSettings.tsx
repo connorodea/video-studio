@@ -73,7 +73,7 @@ export function LocalVoiceboxSettings() {
     e.preventDefault();
     let clean: string;
     try {
-      clean = normalizeLocalUrl(url, window.location.origin);
+      clean = normalizeLocalUrl(url);
     } catch (err) {
       setResult({ ok: false, kind: "invalid_url", message: (err as Error).message });
       return;

@@ -64,8 +64,9 @@ async function failure(p: Promise<unknown>): Promise<LocalVoiceboxError> {
 
 test.describe("normalizeLocalUrl", () => {
   test("keeps loopback http and strips a trailing slash", () => {
-    expect(normalizeLocalUrl(" http://127.0.0.1:17493/ ", ORIGIN)).toBe(BASE);
-    expect(normalizeLocalUrl("http://localhost:17493", ORIGIN)).toBe("http://localhost:17493");
+    expect(normalizeLocalUrl(" http://127.0.0.1:17493/ ")).toBe(BASE);
+    expect(normalizeLocalUrl("http://localhost:17493")).toBe("http://localhost:17493");
+    expect(normalizeLocalUrl("https://localhost:8443/vb/")).toBe("https://localhost:8443/vb");
   });
 
   test("refuses what the browser would block or what is not a server address", () => {
@@ -76,9 +77,9 @@ test.describe("normalizeLocalUrl", () => {
     expect(() => normalizeLocalUrl("javascript:alert(1)")).toThrow(/http:\/\//);
     expect(() => normalizeLocalUrl("http://u:p@127.0.0.1:17493")).toThrow(/user name/);
     expect(() => normalizeLocalUrl("http://127.0.0.1:17493/?x=1")).toThrow(/\?/);
-    // mixed content: an https page cannot call plain http on another machine
-    expect(() => normalizeLocalUrl("http://192.168.1.20:17493", ORIGIN)).toThrow(/127\.0\.0\.1 or localhost/);
-    expect(normalizeLocalUrl("http://192.168.1.20:17493", "http://localhost:3000")).toBe("http://192.168.1.20:17493");
+    // another machine: blocked by the dashboard's CSP and, from an https page, as mixed content
+    expect(() => normalizeLocalUrl("http://192.168.1.20:17493")).toThrow(/127\.0\.0\.1 or localhost/);
+    expect(() => normalizeLocalUrl("https://voicebox.example.com")).toThrow(/On a server/);
   });
 });
 

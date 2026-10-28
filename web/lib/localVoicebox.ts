@@ -71,7 +71,7 @@ export interface ClientDeps {
 }
 
 /** The canonical form of a local Voicebox URL, or LocalVoiceboxError("invalid_url") saying what is wrong. */
-export function normalizeLocalUrl(raw: string, pageOrigin?: string): string {
+export function normalizeLocalUrl(raw: string): string {
   const text = (raw ?? "").trim();
   if (/^[\w.-]+:\d+(\/|$)/.test(text) || /^(localhost|\d+\.\d+\.\d+\.\d+)(\/|$)/.test(text)) {
     throw new LocalVoiceboxError("invalid_url", `Start the address with http://, for example http://${text}.`);
@@ -87,12 +87,12 @@ export function normalizeLocalUrl(raw: string, pageOrigin?: string): string {
   }
   if (url.username || url.password) throw new LocalVoiceboxError("invalid_url", "Remove the user name and password from the address.");
   if (url.search || url.hash) throw new LocalVoiceboxError("invalid_url", "Remove the ? or # part from the address.");
-  // An https page may call plain http only on this computer (browsers treat loopback as secure); anything else is
-  // blocked as mixed content before it leaves the browser.
-  if (pageOrigin?.startsWith("https:") && url.protocol === "http:" && !LOOPBACK.has(url.hostname)) {
+  // Only this computer: the dashboard's CSP (next.config.ts connect-src) allows loopback only, and an https page may
+  // call plain http only on loopback (anything else is mixed content).
+  if (!LOOPBACK.has(url.hostname)) {
     throw new LocalVoiceboxError(
       "invalid_url",
-      "This page is https, so it can call plain http only at 127.0.0.1 or localhost. Use http://127.0.0.1:<port>.",
+      "Use 127.0.0.1 or localhost: this mode is for a Voicebox on this computer. For another machine, use \"On a server (https)\".",
     );
   }
   return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, "")}`;
@@ -160,7 +160,7 @@ export class LocalVoiceboxClient {
 
   constructor(baseUrl: string, deps: ClientDeps = {}) {
     this.origin = deps.origin ?? globalThis.location?.origin ?? "";
-    this.baseUrl = normalizeLocalUrl(baseUrl, this.origin);
+    this.baseUrl = normalizeLocalUrl(baseUrl);
     this.host = new URL(this.baseUrl).host;
     this.fetchFn = deps.fetch ?? ((...a) => globalThis.fetch(...a));
     this.sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));

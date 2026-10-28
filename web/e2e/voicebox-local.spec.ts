@@ -188,7 +188,7 @@ test("create: a medical topic stops at the script step with the reason", async (
   await page.getByLabel("What's your video about?").fill("BPC-157 for tendon healing");
   await page.getByRole("button", { name: "Generate video" }).first().click();
   await expect(page.getByTestId("relay-step-script")).toHaveAttribute("data-state", "failed");
-  await expect(page.getByRole("alert")).toContainText("medical");
+  await expect(page.getByRole("complementary", { name: "Render" }).getByRole("alert")).toContainText("medical");
   await expect(page.getByTestId("relay-step-speech")).toHaveAttribute("data-state", "pending");
 });
 
@@ -208,11 +208,11 @@ async function fullFlow(page: Page, voiceboxUrl: string, voiceValue: RegExp | st
   await page.getByLabel("What's your video about?").fill("How tides actually work");
   await page.getByRole("button", { name: "Generate video" }).first().click();
 
-  for (const step of ["script", "speech", "upload", "job"]) {
-    await expect(page.getByTestId(`relay-step-${step}`)).toHaveAttribute("data-state", "done", { timeout: 10 * 60_000 });
-  }
+  // The last step navigates to the new job, so "Start the video" is checked by the URL.
+  await expect(page.getByTestId("relay-step-script")).toHaveAttribute("data-state", "done", { timeout: 2 * 60_000 });
+  await expect(page.getByTestId("relay-step-speech")).not.toHaveAttribute("data-state", "pending");
   await page.screenshot({ path: evidenceDir ? `${evidenceDir}/${label}-progress.png` : undefined, fullPage: true });
-  await page.waitForURL(/\/jobs\/[0-9a-f-]{36}$/, { timeout: 60_000 });
+  await page.waitForURL(/\/jobs\/[0-9a-f-]{36}$/, { timeout: 10 * 60_000 });
   const jobId = page.url().split("/").pop()!;
 
   let job: Record<string, unknown> = {};
