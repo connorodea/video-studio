@@ -207,8 +207,8 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
         template = get_template(job.template)
         opts = job.options or {}
         look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
-        providers = providers or build_providers(settings, template)
-        if (job.options or {}).get("script"):
+        providers = providers or build_providers(settings, template, voice=opts.get("voice"), speed=opts.get("speed"))
+        if opts.get("script"):
             providers = _with_custom_script(providers, job.options["script"])
     directory = job_dir(settings.data_dir, job.tenant_id, job.id)
     last = {"t": 0.0, "p": -1.0}
