@@ -124,3 +124,19 @@ def test_edit_keeps_metadata_and_redraws_cover(client, make_tenant, data_dir):
     d = job_dir(data_dir, uuid.UUID(tenant_id), uuid.UUID(child["id"]))
     assert (d / "cover.jpg").is_file()
     assert json.loads((d / "metadata.json").read_text())["title"] == parent["result"]["metadata"]["title"]
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_a_failed_bundle_does_not_fail_the_rendered_job(client, make_tenant, monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise ValueError("cover frame unreadable")
+
+    monkeypatch.setattr("video_studio.metadata.write_bundle", broken)
+    _, h = make_tenant("meta-broken")
+    r = client.post("/v1/jobs", json={"topic": "Why the sky is blue"}, headers=h)
+    job = client.get(f"/v1/jobs/{r.json()['id']}", headers=h).json()
+    assert job["status"] == "succeeded", job["error"]
+    assert "metadata" not in job["result"]
+    files = client.get(f"/v1/jobs/{job['id']}/files", headers=h).json()["files"]
+    assert "output.mp4" in files and "metadata.json" not in files
