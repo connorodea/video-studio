@@ -28,7 +28,7 @@ def _render(args: argparse.Namespace) -> int:
         build_providers(settings, **_voice_kwargs(args)),
         settings,
         on_stage=lambda s: print(f"stage: {s}", file=sys.stderr),
-        captions=_local_caption_choice(args),
+        **({"captions": choice} if (choice := _local_caption_choice(args)) is not None else {}),
     )
     print(json.dumps(summary, indent=2))
     return 0
