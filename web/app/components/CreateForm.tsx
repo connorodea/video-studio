@@ -546,7 +546,8 @@ export function CreateForm({
           <div className="mt-4 hidden lg:block">{generate}</div>
           <p className="mt-2 hidden text-center text-xs text-muted lg:block">⌘/Ctrl + Enter also starts it</p>
         </div>
-        <div className="sticky bottom-0 z-10 -mx-4 mt-4 border-t border-line bg-canvas/95 px-4 py-3 backdrop-blur lg:hidden">
+        {/* Phones: the action stays in reach while scrolling the steps. */}
+        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-canvas/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur lg:hidden">
           {generate}
         </div>
       </aside>

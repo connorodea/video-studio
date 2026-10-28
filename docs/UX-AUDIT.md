@@ -33,3 +33,15 @@ button and link has an accessible name). The findings below are what is still wr
 - Empty states: library, stats and recent jobs each name the next action. OK.
 - Settings / integrations: Voicebox card, API key card, theme picker. OK; anchors `#integrations` work.
 - Contrast: tokens in `globals.css` meet AA (muted ≥ 4.5:1 on canvas and surface; accent text is ink).
+
+## Result (after)
+
+All nine findings are fixed on `feat/ui-ux-pass`. On phones the Generate action is a fixed bottom bar (safe-area
+aware), so it stays in reach while scrolling the steps; on desktop it sits in a sticky render rail with a live
+9:16 caption preview of the chosen look. On the job page, phones show progress or the error above the placeholder
+frame. After shots: `ui-shots/after/` with the same file names as `before/`. The job pages pick the newest job in
+each state, so a before/after pair can show different videos in the same state.
+
+Tests: `web/e2e/create-flow.spec.ts` (own script → look → speed → render → play → download → delete; a refused
+script; a too-short script). Full suite on the local stack: 27 passed, 2 skipped (real Voicebox tunnel; Kokoro
+voice list on an espeak server).

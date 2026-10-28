@@ -18,7 +18,7 @@ export default async function CreatePage() {
   ]);
 
   return (
-    <div className="space-y-14">
+    <div className="space-y-14 max-lg:pb-20">
       <div className="space-y-8">
         <PageHeader
           title="Make a video"
