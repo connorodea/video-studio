@@ -237,8 +237,9 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
     uploaded = job.source_upload_id is not None
     if not uploaded:
         template = get_template(job.template)
-        providers = providers or build_providers(settings, template)
-        if (job.options or {}).get("script"):
+        opts = job.options or {}
+        providers = providers or build_providers(settings, template, voice=opts.get("voice"), speed=opts.get("speed"))
+        if opts.get("script"):
             providers = _with_custom_script(providers, job.options["script"])
     captions = None if uploaded else _caption_choice(job, settings)
     if captions is not None and providers is not None and providers.director is not None:
