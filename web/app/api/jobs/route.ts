@@ -59,6 +59,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (speed === null) return NextResponse.json({ error: "speed must be 0.7-1.3" }, { status: 400 });
     narration.speed = speed;
   }
+  if (input?.script != null) {
+    if (typeof input.script !== "string" || input.script.trim().length < 20 || input.script.length > 5000) {
+      return NextResponse.json({ error: "script must be 20-5000 characters" }, { status: 400 });
+    }
+    narration.script = input.script.trim();
+  }
   // Transition names are checked by the API (422 on an unknown name); only the shape is checked here.
   const look: Record<string, unknown> = {};
   if (input?.transition !== undefined) {
