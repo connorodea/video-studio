@@ -41,10 +41,11 @@ class Template(BaseModel, frozen=True):
 
 
 # Effect presets use ids from the FilmFusion pack manifest (src/video_studio/assets/effects-manifest.json).
+# FG_Transition_01_D and GE_Transition_02_D are left out: every frame is black (max luma 16), so with the
+# pack's screen blend they never show and the cut looks like a hard cut.
 _FILM_FLASHES = [
     "transition-encoded-filmburndarkened-2k",
     "transition-film-burn-transition-2",
-    "transition-fg-transition-01-d",
     "transition-fg-transition-04-d",
     "transition-fg-transition-04-s",
     "transition-fg-transition-05-s",
@@ -58,7 +59,6 @@ _FILM_GATES = [
 ]
 _GLITCHES = [
     "transition-ge-transition-01-s-top",
-    "transition-ge-transition-02-d",
     "transition-ge-transition-03-s-top",
     "transition-ge-transition-05-n",
     "transition-ge-transition-05-s-top",

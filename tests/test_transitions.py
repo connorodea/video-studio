@@ -315,3 +315,13 @@ def test_worker_passes_the_look_to_the_pipeline(make_tenant, monkeypatch):
             job_id = job.id
         jobs.execute(job_id, get_settings(), _providers(), final_attempt=True)
     assert seen == [Look(transition="fadewhite", effects=False), Look()]
+
+
+def test_transition_families_leave_out_all_black_assets():
+    # These two pack files are black in every frame; with the screen blend a cut on them looks like a hard cut.
+    black = {"transition-fg-transition-01-d", "transition-ge-transition-02-d"}
+    for name, ids in PACK_TRANSITIONS.items():
+        assert not black & set(ids), name
+    for template in TEMPLATES.values():
+        if template.effects is not None:
+            assert not black & set(template.effects.transitions), template.id
