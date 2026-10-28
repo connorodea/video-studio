@@ -143,8 +143,8 @@ Request body (`application/json`, required) — `JobCreate`:
 | `script` | string | no | Narrate this text instead of a written script; not with `source_upload_id`. 20–5000 characters, at most 40 narration lines after splitting on `. ! ? …` (and CJK/Arabic marks; `2.5` and `1,000` are not breaks) and at each `<break>`. May use [script markup](#script-markup): blank lines for scenes, `[notes]` for visuals, `<break 1s>` for pauses; malformed markup is `422`. The `topic` becomes the title and the footage search term (a scene's `[note]` replaces the search term for that scene). Research and the director pipeline are skipped; a script that reads as medical fails the job (`error` says why) unless the operator set `VS_RESEARCH=off`. Echoed in `JobOut.options.script`; an `Idempotency-Key` replay with a different script is `409` |
 | `transition` | string | no | Scene transition, default `"auto"` (the template's own). `"none"` = hard cuts. `"film-burn"`, `"film-gate"`, `"glitch"` = FilmFusion pack transitions (need `effects: true`; without the pack the template's plain transition is used and `result.warnings` says so). Any other name from `GET /v1/transitions` is a plain ffmpeg xfade (`fade`, `dissolve`, `slideup`, `circleopen`, …) that needs no pack. Unknown name: `422`. Topic jobs only |
 | `effects` | boolean | no | Default `true`: the template's effects preset from the FilmFusion pack (colour grade, film/VHS texture, caption font, SFX, music bed). `false` = none of these; transitions still follow `transition`. When the server has no pack, the video still renders, with plain xfade transitions, and `result.warnings` says so. Topic jobs only |
-| `voice` | string | no | A voice `id` from `GET /v1/voices`; not with `source_upload_id`. Default: the server's voice (`VS_KOKORO_VOICE`, or the template's voice in the director pipeline). A voice that is not installed is `422`; so is any voice on a server that narrates with espeak (`VS_TTS_PROVIDER=espeak`): espeak voices are not mapped to Kokoro ones, so a job never silently gets a voice the caller did not pick. Echoed in `JobOut.options.voice` |
-| `speed` | number | no | 0.7–1.3, narration speed; 1.0 is the voice's natural pace (about 172 wpm). Default: the template's pace. Works with both engines (espeak: 172 × speed wpm); not with `source_upload_id`. The director pipeline keeps its own 140–160 wpm pace gate and ignores it. Echoed in `JobOut.options.speed` |
+| `voice` | string | no | A voice `id` from `GET /v1/voices`; not with `source_upload_id`. Default: the server's voice (`VS_KOKORO_VOICE`, or the template's voice in the director pipeline). A voice that is not installed is `422`; so is any voice on a server that narrates with espeak (`VS_TTS_PROVIDER=espeak`): espeak voices are not mapped to Kokoro ones, so a job never silently gets a voice the caller did not pick. A `voicebox:<profile id>` voice narrates with the tenant's own Voicebox server (see [Voicebox](#voicebox-bring-your-own-voices)); it needs a saved connection that lists that profile (`422` otherwise, `503` when the Voicebox cannot be reached). Echoed in `JobOut.options.voice` |
+| `speed` | number | no | 0.7–1.3, narration speed; 1.0 is the voice's natural pace (about 172 wpm). Default: the template's pace. Works with every engine (espeak: 172 × speed wpm; Voicebox: the audio's tempo is changed by this factor); not with `source_upload_id`. The director pipeline keeps its own 140–160 wpm pace gate and ignores it. Echoed in `JobOut.options.speed` |
 
 The voice, engine and speed that narrated a job are recorded in its `narration.json` (`engine`, `voice`,
 `speed`) and in the timeline's `narration` asset `provenance`.
@@ -296,12 +296,20 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 
 ### `GET /v1/voices`
 
-Narration voices installed on this server, read from its Kokoro voices file (`VS_KOKORO_VOICES`, the
-`voices-v1.0.bin` archive) at request time, not from a fixed list. Empty (`[]`) when the server narrates with
-espeak or the file is missing. Voices are the same for every tenant.
+Narration voices this tenant can pick, as one array in two groups (`provider`):
 
-Each voice: `id` (pass as `voice`), `name`, `language` (espeak code sent to the engine), `language_name`,
-`gender` (`female`/`male`) and `preview_url`. Language and gender come from the Kokoro v1.0 voice-id convention
+- `kokoro` — installed on this server, read from its Kokoro voices file (`VS_KOKORO_VOICES`, the
+  `voices-v1.0.bin` archive) at request time, not from a fixed list. None when the server narrates with espeak or
+  the file is missing. The same for every tenant.
+- `voicebox` — the voice profiles on the tenant's own Voicebox server, when one is connected
+  (`PUT /v1/integrations/voicebox`). Listed after the Kokoro voices. The list is cached per tenant for
+  `VS_VOICEBOX_PROFILE_CACHE_S` (default 60 s) and dropped when the connection changes. When the Voicebox cannot be
+  listed, the Kokoro voices are still returned and the response has an `X-Voicebox-Error` header with the reason.
+
+Each voice: `id` (pass as `voice`), `name`, `language`, `language_name`, `gender`, `provider` and `preview_url`.
+Voicebox voices have `id` `voicebox:<profile id>`, the profile's own `language` code (also used as
+`language_name`), an empty `gender` and `voice_type` (`preset`, `cloned` or `designed`). For Kokoro voices,
+`language` is the espeak code sent to the engine and `gender` is `female`/`male`. Language and gender come from the Kokoro v1.0 voice-id convention
 `<language><gender>_<name>` ([hexgrad/Kokoro-82M VOICES.md](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md)):
 
 | First letter | Language | `language` |
@@ -330,11 +338,70 @@ A short WAV (`audio/wav`) of the voice reading one sample line in its language. 
 on the first request for that voice (a few seconds), then served from `<VS_DATA_DIR>/voice-previews/`. The cache
 holds only the fixed sample line, so it is shared by all tenants.
 
-Responses: `200` — WAV; `401` — bad key; `404` — voice not installed (always, on an espeak server);
-`503` — the preview could not be rendered.
+For a `voicebox:<profile id>` voice the sample is generated by the tenant's own Voicebox on first request and
+cached under `<VS_DATA_DIR>/voice-previews/voicebox/<tenant id>/` for that tenant only (a new URL or token starts
+a new cache entry).
+
+Responses: `200` — WAV; `401` — bad key; `404` — voice not installed (always, on an espeak server), or a Voicebox
+voice of a tenant with no connection or no such profile; `502` — the tenant's Voicebox failed (the message names
+its host); `503` — the preview could not be rendered.
 
 ```bash
 curl -s -H "Authorization: Bearer $KEY" -o heart.wav "$BASE/v1/voices/af_heart/preview"
+```
+
+## Voicebox: bring your own voices
+
+A tenant can connect their own [Voicebox](https://github.com/jamiepine/voicebox) server and narrate jobs with its
+voice profiles (preset, cloned or designed voices). Video Studio never hosts Voicebox: each tenant runs theirs and
+gives its https URL. Setup guide: [VOICEBOX.md](VOICEBOX.md).
+
+Network rules (the worker fetches this URL, and it shares a network with the database): `https` only; the host
+must resolve to public addresses only, checked when the URL is saved and again on every request (the connection
+goes to the address that was checked, so DNS rebinding cannot reach an internal host); at most 3 redirects, each
+checked the same way, and the token is sent only to the saved host; connect timeout `VS_VOICEBOX_CONNECT_TIMEOUT_S`
+(5 s), read timeout `VS_VOICEBOX_READ_TIMEOUT_S` (30 s), 2 MB cap on JSON and 50 MB on audio. A Voicebox on a
+laptop must be exposed through an https tunnel (for example `cloudflared tunnel --url http://localhost:17493`).
+
+### `GET /v1/integrations/voicebox`
+
+The tenant's saved connection: `{"base_url": str, "has_token": bool, "created_at", "updated_at"}`. The token is
+never returned. Responses: `200`; `401` — bad key; `404` — no connection.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/integrations/voicebox"
+```
+
+### `PUT /v1/integrations/voicebox`
+
+Save (or change) the connection. Body: `{"base_url": str, "token": str | null}`. `base_url` is normalised (lower-case
+host, no trailing slash) and must be `https`, with no user info, query or fragment. `token` is an optional bearer
+token for a Voicebox behind an authenticating proxy: omit it to keep the stored token, send `null` or `""` to remove
+it. The token is encrypted at rest (AES-GCM, key derived from `VS_SIGNING_SECRET`; rotating that secret means
+entering the token again). The URL is not called here; use the test endpoint.
+
+Responses: `200` — the saved connection (as `GET`); `401`; `422` — not https, a private or internal address, or a
+malformed URL (the message says which); `503` — `VS_SIGNING_SECRET` is not set, so a token cannot be stored.
+
+```bash
+curl -s -X PUT -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"base_url": "https://my-voicebox.example.com", "token": "optional"}' "$BASE/v1/integrations/voicebox"
+```
+
+### `DELETE /v1/integrations/voicebox`
+
+Remove the connection. Jobs already queued with a Voicebox voice then fail with a clear error (they never switch
+to another voice). Responses: `204`; `401`; `404` — no connection.
+
+### `POST /v1/integrations/voicebox/test`
+
+Call the saved Voicebox's `/health` and list its profiles. `200` whenever a connection exists:
+`{"ok": true, "host", "status", "model_loaded", "gpu_type", "version", "profiles": int}` or
+`{"ok": false, "host", "error": str, "retryable": bool}` (the error names the host, never the token).
+Responses: `200`; `401`; `404` — no connection.
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $KEY" "$BASE/v1/integrations/voicebox/test"
 ```
 
 ### `GET /v1/caption-styles`
@@ -556,7 +623,7 @@ curl -X POST localhost:8080/v1/jobs/$JOB_ID/exports -H "Authorization: Bearer $K
 
 ### `POST /v1/jobs/{job_id}/purge`
 
-Deletes a finished job's files (video, captions, timeline, source media, narration) from the server after the user
+Deletes a finished job's files (video, captions, timeline, metadata.json, cover.jpg, source media, narration) from the server after the user
 confirms they downloaded the video. Body: `{"confirm_downloaded": true}`; anything else is 422. Returns the job
 with `purged_at` set. Idempotent: purging again returns the same `purged_at`. A queued or running job is 409.
 Afterwards `GET /files`, edits and exports of that job answer **410 Gone**; the job record itself stays (status,
@@ -580,6 +647,26 @@ Every job has `output.mp4`, `captions.srt` and `timeline.json`. Medical/peptide 
 guardrails (docs/research/README.md) also have `research.json` (the fact sheet: claims, sources, evidence levels,
 FDA status), `verification.json` (the verifier report per sentence, and token usage and cost per step) and
 `description.txt` (title, disclaimer, regulatory status and every source with its URL, for a post description).
+
+Every job that succeeds (topic, script, upload-caption, edit and export jobs) also has an upload bundle:
+
+- `metadata.json` — `title` (at most 100 characters), `description`, `hashtags` (3-8, each `#word`), `source`
+  (`llm` or `fallback`), `medical`, and `cover` (the frame used, the font, the title's `text_box` and the
+  `safe_zone`, both `[left, top, right, bottom]` in pixels). With `source: "llm"` it also has `usage` (provider,
+  model, tokens, `cost_usd`); a reply that was not used is named in `llm_rejected`.
+- `cover.jpg` — a frame of the video at the video's size (1080x1920 for Shorts) with the title drawn in the
+  template's caption font, inside the Shorts safe zone (14% left/right, 12% top, 25% bottom stay clear). The frame
+  is the first scene's visual, or for an uploaded video a moment with no caption on screen.
+
+The text comes from one short call to the configured script LLM (`VS_SCRIPT_PROVIDER=openrouter` or
+`openai_compatible`), capped at `VS_METADATA_MAX_USD_PER_JOB` (default 0.02; 0 turns the call off, as does
+`VS_METADATA_LLM=off`). Without an LLM, or when its reply fails the checks, a deterministic fallback is used: the
+title from the script title, the description from the script's first sentences (quoted as written), hashtags from
+the search terms. LLM text may not break the research content rules (doses, protocols, cure claims, treatment
+advice), may not add a number the script does not state, and may not bring in a medical subject. Medical videos
+never use the LLM: their description quotes the fact-checked script, then the disclaimer, regulatory status and
+sources from `description.txt`. An edit keeps its parent's `metadata.json` and draws a new cover. Jobs finished
+before this bundle existed have neither file. `POST /purge` deletes both with the rest of the job's files.
 
 Links expire after `expires_in` seconds — fetch fresh ones when they do. They carry no
 API key, so anyone holding an unexpired link can download the artifact; treat them as

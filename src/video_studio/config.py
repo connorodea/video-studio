@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     kokoro_model: Path = Path("var/models/kokoro-v1.0.onnx")
     kokoro_voices: Path = Path("var/models/voices-v1.0.bin")
     kokoro_voice: str = "af_heart"
+    # Bring-your-own Voicebox (docs/VOICEBOX.md): limits for calls to a tenant's own server.
+    voicebox_connect_timeout_s: float = Field(default=5.0, gt=0, le=30)
+    voicebox_read_timeout_s: float = Field(default=30.0, gt=0, le=120)
+    voicebox_generation_timeout_s: float = Field(default=300.0, ge=10, le=1800)
+    voicebox_profile_cache_s: float = Field(default=60.0, ge=0, le=3600)
     caption_timing: Literal["estimate", "whisper"] = "estimate"
     whisper_model: str = "base.en"
     # Uploaded videos can be in any language, so their transcription uses a multilingual model by default.
@@ -66,6 +71,10 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: str = Field(default="", repr=False)
     llm_model: str = ""
+    # Upload metadata (title, description, hashtags): auto = one short call to the script LLM when one is configured,
+    # else a deterministic fallback from the script. 0 USD disables the call.
+    metadata_llm: Literal["auto", "off"] = "auto"
+    metadata_max_usd_per_job: float = Field(default=0.02, ge=0, le=1)
     # Replicate AI visuals (primary): FLUX schnell images, plus image-to-video clips for the first
     # `replicate_video_scenes` scenes. Prices are per output and must follow the model ids (replicate.com, 2026-10-26).
     replicate_api_token: str = Field(default="", repr=False)

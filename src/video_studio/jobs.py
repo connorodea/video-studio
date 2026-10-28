@@ -177,6 +177,24 @@ def _partial(directory) -> dict | None:
         return None
 
 
+def _job_providers(settings: Settings, template, tenant_id: uuid.UUID, opts: dict) -> Providers:
+    """Providers for a topic job. A Voicebox voice narrates with the tenant's own server, never another voice."""
+    from video_studio.pipeline import build_providers
+    from video_studio.voicebox import PREFIX, tts_for_job
+
+    voice, speed = opts.get("voice"), opts.get("speed")
+    if not (isinstance(voice, str) and voice.startswith(PREFIX)):
+        return build_providers(settings, template, voice=voice, speed=speed)
+    from dataclasses import replace
+
+    tts = tts_for_job(settings, tenant_id, voice, speed)
+    providers = build_providers(settings, template)
+    director = providers.director
+    if director is not None:
+        director = replace(director, tts=lambda _voice, _speed: tts, voice=None)
+    return replace(providers, tts=tts, director=director)
+
+
 def _with_custom_script(providers: Providers, text: str) -> Providers:
     """The user's script replaces the script provider. The director would rewrite it, so it does not run."""
     from dataclasses import replace
@@ -199,7 +217,6 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
 
     set_job_context(str(job.id), str(job.tenant_id))
     log.info("job started", extra={"attempt": job.attempts})
-    from video_studio.pipeline import build_providers
     from video_studio.templates import Look, get_template
 
     uploaded = job.source_upload_id is not None
@@ -207,7 +224,7 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
         template = get_template(job.template)
         opts = job.options or {}
         look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
-        providers = providers or build_providers(settings, template, voice=opts.get("voice"), speed=opts.get("speed"))
+        providers = providers or _job_providers(settings, template, job.tenant_id, opts)
         if opts.get("script"):
             providers = _with_custom_script(providers, job.options["script"])
     directory = job_dir(settings.data_dir, job.tenant_id, job.id)
@@ -238,6 +255,12 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
                     max_duration_ms=_max_duration_ms(job.tenant_id),
                     look=look,
                 )
+            from video_studio.metadata import write_bundle
+
+            try:
+                summary["metadata"] = write_bundle(directory, settings)
+            except Exception:  # the video is done; a missing title/cover must not fail the job
+                log.warning("job %s metadata bundle failed", job_id, exc_info=True)
     except Cancelled:
         _set(job_id, status=JobStatus.CANCELLED, finished_at=utcnow())
         return JobStatus.CANCELLED
