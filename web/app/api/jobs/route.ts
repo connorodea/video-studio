@@ -73,6 +73,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     narration.caption_font = input.caption_font;
   }
   if (typeof input?.caption_emoji === "boolean") narration.caption_emoji = input.caption_emoji;
+  if (input?.script != null) {
+    if (typeof input.script !== "string" || input.script.trim().length < 20 || input.script.length > 5000) {
+      return NextResponse.json({ error: "script must be 20-5000 characters" }, { status: 400 });
+    }
+    narration.script = input.script.trim();
+  }
   const res = await api("/v1/jobs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

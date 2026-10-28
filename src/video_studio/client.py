@@ -113,6 +113,7 @@ class Client:
         script: str | None = None,
         voice: str | None = None,
         speed: float | None = None,
+        voiceover_upload_id: str | None = None,
         caption_style: str | None = None,
         caption_font: str | None = None,
         caption_emoji: bool | None = None,
@@ -122,6 +123,7 @@ class Client:
             "script": script,
             "voice": voice,
             "speed": speed,
+            "voiceover_upload_id": voiceover_upload_id,
             "caption_style": caption_style,
             "caption_font": caption_font,
             "caption_emoji": caption_emoji,
@@ -164,7 +166,8 @@ class Client:
         return dest
 
     def upload(self, path: Path, on_progress=lambda sent, total: None) -> dict:
-        """Upload a video in chunks, resuming from the server's offset after a dropped connection; then complete it."""
+        """Upload a video (or a .wav/.mp3/.m4a voiceover) in chunks, resuming from the server's offset after a
+        dropped connection; then complete it."""
         total = path.stat().st_size
         up = self._check(self.http.post("/v1/uploads", json={"filename": path.name, "size_bytes": total}))
         offset, failures = 0, 0
