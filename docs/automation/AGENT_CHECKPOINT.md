@@ -8,7 +8,7 @@
 | Checkpoint copy | `/Volumes/ToshibaODEA/agent-runs/yt-24h/AGENT_CHECKPOINT.md` |
 | Authorization | Draft PRs only. No merge, no deploy, no YouTube upload without a test-channel OAuth client + token. Paid calls ≤ $3 total, logged in `spend.log` |
 | Spend so far | $0.00 |
-| Last updated | iteration 4 (2026-10-29T23:40Z) |
+| Last updated | iteration 4 (2026-10-29T23:15Z) |
 
 ## Branches / PRs
 
