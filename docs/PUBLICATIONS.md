@@ -5,8 +5,27 @@ A publication is the durable record of one intent: put one rendered video file o
 
 Status: domain layer, HTTP API (`/v1/publications`, `src/video_studio/publication_api.py`; see docs/API.md
 "Publications") and the worker loop (Celery task `video_studio.publish_due` plus the periodic pass), off by default
-behind `VS_PUBLISHING_ENABLED`. No CLI command yet. No live YouTube upload has been made with it (blocked on the
+behind `VS_PUBLISHING_ENABLED`, and the `video-studio publications` CLI (below). No live YouTube upload has been made with it (blocked on the
 OAuth client, TASK-0002); every YouTube call in the tests is a fake that raises googleapiclient's real `HttpError`.
+
+## CLI
+
+The CLI calls the HTTP API with your saved login (`video-studio login`), like `channels`:
+
+```bash
+video-studio publications create <job id> --next-slot             # draft; or --publish-at 2026-11-02T09:00:00-07:00
+video-studio publications edit <id> --title "..." --tags a,b       # a material edit raises the metadata version
+video-studio publications submit <id>                              # draft -> awaiting_review
+video-studio publications approve <id>                             # shows title, version, sha256; type 'approve'
+video-studio publications list [--channel <profile id>] [--state approved]
+video-studio publications show <id>                                # full record as JSON
+video-studio publications cancel <id>                              # before upload; prints what it cannot undo
+video-studio publications reconcile <id>                           # ask YouTube about an interrupted upload
+video-studio publications resolve <id> --video-id <id> | --confirmed-absent
+```
+
+`approve` sends the metadata version and video sha256 it printed, so an edit made after you read them makes the
+server refuse the approval (409) instead of approving text you did not see.
 
 ## States
 
@@ -86,6 +105,5 @@ so existing callers send the same body as before.
 
 ## Not done yet
 
-- CLI commands.
 - A timeout for videos that stay in `processing` for days (today they are polled until YouTube settles them).
 - Caption and thumbnail upload; un-scheduling a `scheduled` video through the API.
