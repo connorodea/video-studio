@@ -8,7 +8,7 @@
 | Checkpoint copy | `/Volumes/ToshibaODEA/agent-runs/yt-24h/AGENT_CHECKPOINT.md` |
 | Authorization | Draft PRs only. No merge, no deploy, no YouTube upload without a test-channel OAuth client + token. Paid calls ≤ $3 total, logged in `spend.log` |
 | Spend so far | $0.00 |
-| Last updated | iteration 5 (2026-10-29T23:50Z) |
+| Last updated | iteration 6 (2026-10-30T00:00Z) |
 
 ## Branches / PRs
 
@@ -17,8 +17,9 @@
 | P0 uploader | `fix/youtube-upload-contract` (from `origin/main` 0e8344e) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/fix-youtube-upload-contract` | https://github.com/connorodea/video-studio/pull/96 | draft |
 | P1 channel profiles | `feat/channel-profiles` (from `origin/main`, independent of #96) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/feat-channel-profiles` | https://github.com/connorodea/video-studio/pull/97 | draft, head 24774ad |
 | P1 publication records | `feat/publication-records` (stacked on `feat/channel-profiles`, merges `fix/youtube-upload-contract`) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/feat-publication-records` | https://github.com/connorodea/video-studio/pull/98 | draft, head 285e44f (+checkpoint) |
+| P1 OPERATOR DAILY pilot | `feat/operator-daily-pilot` (stacked on `feat/publication-records`) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/feat-operator-daily-pilot` | https://github.com/connorodea/video-studio/pull/99 | draft, head 7018629 (+checkpoint) |
 
-plan.json VS-12 entries and this checkpoint now live on `feat/publication-records` (latest), and on the P0 branch up to iteration 2.
+plan.json VS-12 entries and this checkpoint now live on `feat/operator-daily-pilot` (latest), `feat/publication-records` up to iteration 5, and on the P0 branch up to iteration 2.
 
 ## Repository reality (verified iteration 1 at 0e8344e)
 
@@ -37,7 +38,7 @@ plan.json VS-12 entries and this checkpoint now live on `feat/publication-record
 | VS-12-001 | Repair YouTube uploader | In Review (code done; live upload BLOCKED) | 6hrjpM4RFVPW49JC |
 | VS-12-002 | Channel profiles | In Review (PR #97) | 6hrjpM8QHF6hQgjj |
 | VS-12-003 | Publication records + scheduling + reconciliation | In Progress (slices 1-3 in PR #98; CLI + captions/thumbnails left) | 6hrjpMH94CjqQQ8C |
-| VS-12-004 | OPERATOR DAILY pilot package | Backlog | 6hrjpMJqHg7cqH5j |
+| VS-12-004 | OPERATOR DAILY pilot package | In Progress (slice 1 in PR #99; publication record from the pilot left) | 6hrjpMJqHg7cqH5j |
 | VS-12-005 | General research + originality | Backlog | 6hrjpMVwhwq7pgCC |
 | VS-12-006 | Playwright demo capture | Backlog | 6hrjpMggmQpjq27j |
 | VS-12-007 | YouTube Analytics ingestion | Backlog | 6hrjpMmjC8c7g27j |
@@ -83,6 +84,13 @@ plan.json VS-12 entries and this checkpoint now live on `feat/publication-record
 - Tests: `tests/test_publications.py` 41 + `tests/test_youtube_status.py` 13 (real `googleapiclient.errors.HttpError`) → 54 passed; related 205 passed, 0 skipped (`evidence/iter-5/pytest-related.txt`); final 101 passed (`evidence/iter-5/pytest-final.txt`). Full gate not run (time budget; no lock held).
 - Pre-existing, not ours: `tests/test_observability.py::test_audit_drops_secret_fields` fails when run after `tests/test_upload_api.py` (also on the branch without this commit, verified via stash); passes alone.
 
+### VS-12-004 slice 1 (iteration 6, PR #99, commit 7018629)
+- `src/video_studio/pilot.py` + CLI `video-studio pilot --channel-config --brief --out` (docs/PILOTS.md). Fixtures `docs/pilots/operator-daily/{operator-daily.json,ep001-invoice-renamer.json}` (synthetic how-to, no factual/performance claims; an earlier draft's "38 of 40 renamed" was removed as an unmeasured figure).
+- `verify_package`: sha256, full decode, resolution, duration, audio mean level, caption order/range, caption word coverage, non-blank frames; writes `verification/frame_{0,1,2}.png` + `audio_sample.wav`. `package.json`: channel config, brief, artifact sha256, provenance, costs (0), degraded, review.required always true.
+- Render (Kokoro am_michael via `VS_TTS_PROVIDER=kokoro VS_KOKORO_MODEL=/Users/connorodea/Developer/FilmFusion/var/models/kokoro-v1.0.onnx VS_KOKORO_VOICES=.../voices-v1.0.bin`, procedural media, ~2 min): `evidence/iter-6/ep001/` — 1080x1920, 33.81 s, mean -27.0 dB, 22 cues, 100% words, all checks ok; frames inspected; Whisper base.en transcript (`evidence/iter-6/ep001-transcript.txt`) matches the script exactly. Degraded: procedural visuals, fallback metadata.
+- Tests: `tests/test_pilot.py` 14 passed; related 143 passed, 0 skipped (`evidence/iter-6/pytest-related.txt`). Full gate not run.
+- faster-whisper on a file path still hits RISK-0001 (PyAV `metadata_errors`); decode with ffmpeg to s16le and pass a numpy array.
+
 ## Blockers
 - **Internal disk FULL (116 MiB free) at 2026-10-29 ~22:45Z.** Consequences: OrbStack VM stopped on write I/O errors at 16:45 local (all Docker containers down, incl. `video-studio-postgres-2`); zsh heredocs fail (use the Write tool + `git commit -F <file on $TMPDIR>`); the shared `.git` is on the internal disk, so `git push` could not update the local tracking ref (remote push still succeeded; verify with `git ls-remote`). Not fixed: freeing space means deleting, which needs Connor (litigation hold). Do NOT restart OrbStack until space is freed.
 - **Test DB workaround:** native Homebrew PostgreSQL 16 cluster on the Toshiba disk: data `/Volumes/ToshibaODEA/agent-runs/yt-24h/pgdata`, port **55433**, user/password `video`/`video`, log `agent-runs/yt-24h/pg.log`. Start: `/opt/homebrew/bin/pg_ctl -D /Volumes/ToshibaODEA/agent-runs/yt-24h/pgdata -l /Volumes/ToshibaODEA/agent-runs/yt-24h/pg.log -o "-p 55433 -k /Volumes/ToshibaODEA/agent-runs/yt-24h/pgdata -c listen_addresses=localhost" -w start`. Left running after iteration 3.
@@ -91,7 +99,7 @@ plan.json VS-12 entries and this checkpoint now live on `feat/publication-record
 - Full `scripts/gate.sh` skipped in iterations 1 and 2: `/Volumes/ToshibaODEA/agent-runs/gate-merge/gate.lock` held by another agent.
 
 ## Next action
-VS-12-004 OPERATOR DAILY pilot package on a new branch `feat/operator-daily-pilot` stacked on `feat/publication-records` (worktree `/Volumes/ToshibaODEA/worktrees/FilmFusion/feat-operator-daily-pilot`, run `scripts/setup-dev.sh`): create the OPERATOR DAILY channel profile fixture, render one short locally (offline/Kokoro or espeak, procedural/stock media; Docker is down so use `.venv`), ffprobe + frame/audio checks, preserve script/timeline/captions/metadata/verification, create a publication record to `awaiting_review`. Paid LLM only if needed, ≤ $3 total, log in spend.log. Small leftover for PR #98: CLI `video-studio publications list|show|create|submit|approve|cancel|reconcile|resolve`.
+VS-12-004 slice 2 on `feat/operator-daily-pilot`: turn the pilot package into a publication record without a running API: e.g. `video-studio pilot --register` (server-side, DB) that creates a Job row (tenant + channel profile snapshot, status succeeded, output in the job dir) and a publication via `publications.create` → `submit` (awaiting_review), with a DB test. Then either the leftover PR #98 CLI (`video-studio publications list|show|submit|approve|cancel|reconcile|resolve`) or VS-12-005 general research. Live upload stays BLOCKED (TASK-0002).
 
 ## Commands
 - Tests (Docker down, use native PG): `VS_TEST_DATABASE_URL=postgresql+psycopg://video:video@localhost:55433/video_studio_test_yt24 .venv/bin/pytest -q -p no:cacheprovider --basetemp="$TMPDIR/pytest/yt24"`. Full suite takes ~35 min serially.
