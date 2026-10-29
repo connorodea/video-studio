@@ -8,7 +8,7 @@ artifact with its sha256, provenance, costs, the checks and anything degraded.
 
 A package is never "publish-ready" on its own: `review.required` is always true, and every degraded part (such as
 procedural visuals instead of footage, or espeak instead of Kokoro) is listed as a reason. The publication record
-is created from the job afterwards (docs/PUBLICATIONS.md).
+is created afterwards by `register_package` (CLI `pilot-register`), which leaves it awaiting review.
 """
 
 import hashlib
@@ -486,3 +486,131 @@ def build_package(
     }
     (job_dir / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return manifest
+
+
+# Render intermediates stay behind; everything a reviewer or the uploader needs is copied.
+_SKIP_ON_REGISTER = shutil.ignore_patterns("work")
+
+
+def register_package(
+    db,
+    settings: Settings,
+    tenant_id,
+    channel_slug: str,
+    package_dir: Path,
+    *,
+    publish_at: datetime | None = None,
+):
+    """Turn a verified pilot package into a succeeded job and a publication awaiting review. Returns (job, pub).
+
+    Refuses a package whose checks failed, whose files no longer match package.json, or whose channel config is
+    not a saved version of the tenant's profile. Re-running returns the same job and publication: the job is keyed
+    by the video's checksum and the publication by its live intent (docs/PUBLICATIONS.md). Nothing is approved
+    here; a person still approves before any upload.
+    """
+    from sqlalchemy import select
+
+    from video_studio import channels, publications
+    from video_studio.db import ChannelProfile, ChannelProfileVersion, Job, JobStatus, Publication, utcnow
+    from video_studio.db import PublicationState as S
+    from video_studio.storage import job_dir
+
+    package_dir = Path(package_dir)
+    try:
+        manifest = json.loads((package_dir / "package.json").read_text())
+    except (OSError, ValueError) as exc:
+        raise PilotError(f"no readable package.json in {package_dir}") from exc
+    if not manifest.get("verification", {}).get("ok"):
+        raise PilotError("the package failed verification; fix and rebuild it before registering")
+    artifacts = manifest.get("artifacts", {})
+    if "output.mp4" not in artifacts:
+        raise PilotError("package.json lists no output.mp4")
+    for name, expected in artifacts.items():
+        path = package_dir / name
+        if not path.is_file() or _sha256(path) != expected["sha256"]:
+            raise PilotError(f"{name} changed or is missing since the package was built")
+
+    profile = db.execute(
+        select(ChannelProfile).where(ChannelProfile.tenant_id == tenant_id, ChannelProfile.slug == channel_slug)
+    ).scalar_one_or_none()
+    if profile is None:
+        raise PilotError(f"no channel profile '{channel_slug}' for this tenant")
+    built_with = ChannelConfig.model_validate(manifest["channel"]["config"]).model_dump(mode="json")
+    version = next(
+        (
+            v
+            for v in db.execute(
+                select(ChannelProfileVersion)
+                .where(ChannelProfileVersion.profile_id == profile.id)
+                .order_by(ChannelProfileVersion.version.desc())
+            ).scalars()
+            if ChannelConfig.model_validate(v.config).model_dump(mode="json") == built_with
+        ),
+        None,
+    )
+    if version is None:
+        raise PilotError(
+            f"the package was built from a config that is not a saved version of '{channel_slug}'; "
+            "save that config on the profile or rebuild the package from the profile's config"
+        )
+
+    sha = artifacts["output.mp4"]["sha256"]
+    key = f"pilot:{sha}"
+    job = db.execute(select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == key)).scalar_one_or_none()
+    if job is not None and job.channel_profile_id != profile.id:
+        raise PilotError("this video is already registered for a different channel")
+    if job is None:
+        timeline = json.loads((package_dir / "timeline.json").read_text())
+        verification = json.loads((package_dir / "verification.json").read_text())
+        now = utcnow()
+        job = Job(
+            tenant_id=tenant_id,
+            idempotency_key=key,
+            topic=manifest["brief"]["title"][:500],
+            template=built_with.get("template") or "bold",
+            options={
+                "channel": channels.job_snapshot(profile, version),
+                "pilot": {"series": manifest["brief"].get("series"), "package_version": manifest["package_version"]},
+            },
+            channel_profile_id=profile.id,
+            status=JobStatus.SUCCEEDED,
+            progress=1.0,
+            detail="done",
+            attempts=1,
+            result={
+                "sha256": sha,
+                "size_bytes": artifacts["output.mp4"]["bytes"],
+                "duration_ms": round(verification["duration_s"] * 1000),
+                "width": timeline["width"],
+                "height": timeline["height"],
+                "degraded": manifest.get("degraded", []),
+                "review_reasons": manifest.get("review", {}).get("reasons", []),
+            },
+            created_at=now,
+            started_at=now,
+            finished_at=now,
+        )
+        db.add(job)
+        db.flush()
+    target = job_dir(settings.data_dir, tenant_id, job.id)
+    shutil.copytree(package_dir, target, ignore=_SKIP_ON_REGISTER, dirs_exist_ok=True)
+    if _sha256(target / "output.mp4") != sha:
+        raise PilotError("the copied video does not match its checksum")
+
+    existing = db.execute(
+        select(Publication).where(Publication.job_id == job.id, Publication.state != S.CANCELED)
+    ).scalar_one_or_none()
+    if existing is not None:
+        return job, existing
+    meta = json.loads((target / "metadata.json").read_text())
+    config = ChannelConfig.model_validate(version.config)
+    tags = [str(t).lstrip("#") for t in meta.get("hashtags", []) if str(t).lstrip("#")][:60]
+    metadata = publications.default_metadata(config, str(meta["title"])[:100], str(meta.get("description", "")), tags)
+    try:
+        pub = publications.create(db, profile, target / "output.mp4", metadata, job_id=job.id, publish_at=publish_at)
+    except publications.DuplicateIntent as exc:
+        # The same video was already put up for this channel some other way (for example through the API).
+        return job, db.get(Publication, exc.existing_id)
+    publications.submit(pub)
+    db.flush()
+    return job, pub

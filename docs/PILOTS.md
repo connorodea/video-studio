@@ -57,8 +57,27 @@ explicitly: procedural visuals instead of footage or demos, espeak instead of Ko
 script cut to fit the length. The checks do not judge whether the visuals fit the words; a person does, from the
 sampled frames.
 
+## Register for publication (`pilot-register`)
+
+```bash
+video-studio pilot-register --tenant <tenant-id> --channel operator-daily --package pilot1 \
+  [--publish-at 2026-11-02T14:00:00+00:00]
+```
+
+Server-side (uses `VS_DATABASE_URL` and `VS_DATA_DIR`). It turns a verified package into a succeeded job and a
+publication in `awaiting_review`, and prints both ids. It refuses when:
+
+- `package.json` says verification failed;
+- any artifact listed in `package.json` is missing or its sha256 changed since the build;
+- the package's channel config is not a saved version of the tenant's profile `--channel` (the job records the
+  matching version, so a later profile edit does not change it);
+- the profile belongs to another tenant, or `--publish-at` has no offset or is in the past.
+
+The package is copied (without `work/`) into the job directory; the source directory is not changed. The job is
+keyed by the video's sha256, so a re-run returns the same job and publication. Nothing is approved: a person
+reviews the frames, audio sample and `degraded` reasons, then approves through `POST /v1/publications/{id}/approve`
+(docs/PUBLICATIONS.md). The upload itself still needs the channel's bound credential.
+
 ## Not yet
 
-- The publication record: create it from a job through `POST /v1/publications` (docs/PUBLICATIONS.md). A pilot
-  rendered with the CLI is not a database job yet.
 - Long-form (`format: "long"`) pilots: VS-12-008.
