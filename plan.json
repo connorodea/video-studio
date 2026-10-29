@@ -2353,7 +2353,7 @@
       "id": "VS-12-004",
       "phase": "P10",
       "title": "OPERATOR DAILY pilot: one original short from brief to publication package",
-      "status": "Backlog",
+      "status": "In Progress",
       "priority": "P1",
       "owner": "",
       "dependencies": [
@@ -2366,7 +2366,7 @@
       "todoist_id": "6hrjpMJqHg7cqH5j",
       "needs_decision": false,
       "feature_map": [],
-      "evidence": "",
+      "evidence": "Slice 1 (iteration 6): src/video_studio/pilot.py + `video-studio pilot` (docs/PILOTS.md); OPERATOR DAILY channel config + brief ep001 in docs/pilots/operator-daily/. Rendered locally with Kokoro am_michael + procedural visuals, $0: 1080x1920, 33.81 s, mean -27.0 dB, 22 caption cues in order, 100% script words in captions, full decode clean, 3 sampled frames inspected, Whisper base.en transcript matches the script word for word. package.json records channel config, brief, artifact sha256, provenance, costs (0, no paid calls), degraded parts (procedural visuals, fallback metadata), review required. tests/test_pilot.py 14 passed; related 143 passed, 0 skipped (evidence/iter-6/). Not yet: publication record from the pilot job (needs a DB job); stock/demo visuals instead of procedural. Private upload BLOCKED (TASK-0002).",
       "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
       "acceptance": [
         "Brief -> supported script -> assets -> narration -> captions -> render -> QA -> publication record",
