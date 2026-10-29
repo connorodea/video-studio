@@ -34,6 +34,29 @@ def _render(args: argparse.Namespace) -> int:
     return 0
 
 
+def _pilot(args: argparse.Namespace) -> int:
+    from video_studio.channels import ChannelConfig
+    from video_studio.config import get_settings
+    from video_studio.pilot import PilotBrief, PilotError, build_package, load_json_model
+
+    try:
+        channel = load_json_model(ChannelConfig, Path(args.channel_config))
+        brief = load_json_model(PilotBrief, Path(args.brief))
+        slug = args.channel_slug or Path(args.channel_config).stem
+        manifest = build_package(
+            channel,
+            brief,
+            Path(args.out),
+            get_settings(),
+            channel_slug=slug,
+            on_stage=lambda s: print(f"stage: {s}", file=sys.stderr),
+        )
+    except PilotError as exc:
+        raise SystemExit(f"pilot: {exc}") from exc
+    print(json.dumps({k: manifest[k] for k in ("verification", "degraded", "review", "costs")}, indent=2))
+    return 0 if manifest["verification"]["ok"] else 1
+
+
 def _local_caption_choice(args: argparse.Namespace):
     """--caption-style/--caption-emoji/--caption-font-file for a local render; None keeps the template's captions."""
     style, emoji, font = args.caption_style, args.caption_emoji, args.caption_font_file
@@ -1070,6 +1093,15 @@ def main(argv: list[str] | None = None) -> int:
     _add_voice_args(p)
     _add_caption_args(p, local=True)
     p.set_defaults(func=_render)
+
+    p = sub.add_parser(
+        "pilot", help="[server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md)"
+    )
+    p.add_argument("--channel-config", required=True, help="channel profile config JSON (as for `channels create`)")
+    p.add_argument("--brief", required=True, help="episode brief JSON")
+    p.add_argument("--out", required=True, help="Job directory (re-run to resume)")
+    p.add_argument("--channel-slug", help="slug recorded in package.json (default: the config file name)")
+    p.set_defaults(func=_pilot)
 
     p = sub.add_parser("create-tenant", help="[server] Create a tenant and print its API key once")
     p.add_argument("name")
