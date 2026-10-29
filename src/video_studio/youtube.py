@@ -136,9 +136,15 @@ def build_metadata(
     privacy: str = "private",
     category_id: str = "22",
     made_for_kids: bool = False,
+    publish_at: str | None = None,
+    contains_synthetic_media: bool | None = None,
 ) -> dict:
+    """``publish_at`` is an RFC 3339 UTC time; YouTube honours it only on a private video.
+    ``contains_synthetic_media`` sets status.containsSyntheticMedia (YouTube's altered/synthetic content flag)."""
     if privacy not in ("private", "unlisted", "public"):
         raise ValueError(f"invalid privacyStatus: {privacy!r}")
+    if publish_at is not None and privacy != "private":
+        raise ValueError("publish_at needs privacy 'private': YouTube makes the video public at that time")
 
     # The Data API rejects < and > anywhere in the title or description.
     title = title.replace("<", "").replace(">", "")[:100]
@@ -162,6 +168,11 @@ def build_metadata(
         kept.append(tag)
         total += len(tag)
 
+    status: dict = {"privacyStatus": privacy, "selfDeclaredMadeForKids": made_for_kids}
+    if publish_at is not None:
+        status["publishAt"] = publish_at
+    if contains_synthetic_media is not None:
+        status["containsSyntheticMedia"] = contains_synthetic_media
     return {
         "snippet": {
             "title": title,
@@ -169,10 +180,7 @@ def build_metadata(
             "tags": kept,
             "categoryId": category_id,
         },
-        "status": {
-            "privacyStatus": privacy,
-            "selfDeclaredMadeForKids": made_for_kids,
-        },
+        "status": status,
     }
 
 
@@ -334,3 +342,43 @@ def upload(
             )
         progress(1.0)
         return video_id
+
+
+_SESSION_PREFIX = "https://www.googleapis.com/upload/youtube/"
+
+
+def probe_session(session_uri: str, size: int, http=None) -> tuple[str, str | None]:
+    """Ask YouTube what happened to a resumable upload session, without sending any video bytes.
+
+    Google's resumable protocol: an empty PUT with ``Content-Range: bytes */<size>`` returns 200/201 and the
+    ``videos`` resource when the upload completed, 308 while it is still open, and 404/410 once the session is
+    gone. Returns ``("complete", video_id)``, ``("incomplete", None)`` or ``("gone", None)``. "gone" does not prove
+    that no video exists; the caller must still check the channel. Any other answer raises a retryable PublishError.
+    """
+    if not session_uri.startswith(_SESSION_PREFIX):
+        raise PublishError("not a YouTube upload session URI", kind="bad_response")
+    if http is None:
+        import httplib2
+
+        http = httplib2.Http(timeout=30)
+    headers = {"Content-Length": "0", "Content-Range": f"bytes */{size}"}
+    try:
+        resp, content = http.request(session_uri, method="PUT", body=b"", headers=headers)
+    except _transport_errors() as exc:
+        raise PublishError(
+            f"upload session check failed: {type(exc).__name__}", retryable=True, kind="network"
+        ) from None
+    code = int(resp.status)
+    if code in (200, 201):
+        try:
+            video_id = json.loads(content.decode("utf-8")).get("id")
+        except (ValueError, AttributeError):
+            video_id = None
+        if not isinstance(video_id, str) or not video_id:
+            raise PublishError("upload session finished without a video id", kind="bad_response", outcome_unknown=True)
+        return "complete", video_id
+    if code == 308:
+        return "incomplete", None
+    if code in (404, 410):
+        return "gone", None
+    raise PublishError(f"upload session check returned HTTP {code}", retryable=True, kind="network")
