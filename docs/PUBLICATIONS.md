@@ -3,8 +3,9 @@
 A publication is the durable record of one intent: put one rendered video file on one channel profile
 (`docs/CHANNELS.md`). Code: `src/video_studio/publications.py`, table `publications` (migration `0016`).
 
-Status: domain layer and worker step (VS-12-003, first slice). No API route, CLI command or Celery task calls it
-yet, and no live YouTube upload has been made with it (blocked on the OAuth client, TASK-0002).
+Status: domain layer, worker step and HTTP API (`/v1/publications`, `src/video_studio/publication_api.py`; see
+docs/API.md "Publications"). No CLI command or Celery task calls it yet, and no live YouTube upload has been made
+with it (blocked on the OAuth client, TASK-0002).
 
 ## States
 
@@ -71,6 +72,6 @@ so existing callers send the same body as before.
 
 ## Not done yet
 
-- API routes and CLI commands; a Celery task that runs `claim_next` / `run_upload` / `expire_leases`.
+- CLI commands; a Celery task that runs `claim_next` / `run_upload` / `expire_leases`.
 - A live poller that calls `videos.list(part=status,processingDetails)` and feeds `record_processing`.
 - Caption and thumbnail upload; un-scheduling a `scheduled` video through the API.
