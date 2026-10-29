@@ -8,7 +8,7 @@
 | Checkpoint copy | `/Volumes/ToshibaODEA/agent-runs/yt-24h/AGENT_CHECKPOINT.md` |
 | Authorization | Draft PRs only. No merge, no deploy, no YouTube upload without a test-channel OAuth client + token. Paid calls ≤ $3 total, logged in `spend.log` |
 | Spend so far | $0.00 |
-| Last updated | iteration 3 (2026-10-29T23:05Z) |
+| Last updated | iteration 4 (2026-10-29T23:40Z) |
 
 ## Branches / PRs
 
@@ -16,7 +16,7 @@
 |---|---|---|---|---|
 | P0 uploader | `fix/youtube-upload-contract` (from `origin/main` 0e8344e) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/fix-youtube-upload-contract` | https://github.com/connorodea/video-studio/pull/96 | draft |
 | P1 channel profiles | `feat/channel-profiles` (from `origin/main`, independent of #96) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/feat-channel-profiles` | https://github.com/connorodea/video-studio/pull/97 | draft, head 24774ad |
-| P1 publication records | `feat/publication-records` (stacked on `feat/channel-profiles`, merges `fix/youtube-upload-contract`) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/feat-publication-records` | https://github.com/connorodea/video-studio/pull/98 | draft, head 16198cf |
+| P1 publication records | `feat/publication-records` (stacked on `feat/channel-profiles`, merges `fix/youtube-upload-contract`) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/feat-publication-records` | https://github.com/connorodea/video-studio/pull/98 | draft, head 58fd231 (+checkpoint) |
 
 plan.json VS-12 entries and this checkpoint now live on `feat/publication-records` (latest), and on the P0 branch up to iteration 2.
 
@@ -36,7 +36,7 @@ plan.json VS-12 entries and this checkpoint now live on `feat/publication-record
 |---|---|---|---|
 | VS-12-001 | Repair YouTube uploader | In Review (code done; live upload BLOCKED) | 6hrjpM4RFVPW49JC |
 | VS-12-002 | Channel profiles | In Review (PR #97) | 6hrjpM8QHF6hQgjj |
-| VS-12-003 | Publication records + scheduling + reconciliation | In Progress (slice 1 in PR #98) | 6hrjpMH94CjqQQ8C |
+| VS-12-003 | Publication records + scheduling + reconciliation | In Progress (slices 1-2 in PR #98) | 6hrjpMH94CjqQQ8C |
 | VS-12-004 | OPERATOR DAILY pilot package | Backlog | 6hrjpMJqHg7cqH5j |
 | VS-12-005 | General research + originality | Backlog | 6hrjpMVwhwq7pgCC |
 | VS-12-006 | Playwright demo capture | Backlog | 6hrjpMggmQpjq27j |
@@ -68,6 +68,13 @@ plan.json VS-12 entries and this checkpoint now live on `feat/publication-record
 - `docs/PUBLICATIONS.md`.
 - Tests: `tests/test_publications.py` 29 passed (DB, 0 skipped); related 169 passed (`evidence/iter-3/pytest-related.txt`); alembic round-trip clean (`evidence/iter-3/alembic.txt`).
 
+### VS-12-003 slice 2 (iteration 4, PR #98, commit 58fd231)
+- `src/video_studio/publication_api.py` mounted in `api.py`: `POST/GET /v1/publications`, `GET/PATCH /v1/publications/{id}`, `POST .../submit|approve|cancel|reconcile|resolve`.
+- Create takes a succeeded, unpurged job's local `output.mp4`; channel defaults to the job's; a job made for channel A cannot go to B (409); defaults from `metadata.json`, else topic; `next_slot` uses cadence. Duplicate intent → 409 `detail.existing_id`. Session URI never returned (`has_upload_session` only).
+- Docs: `docs/API.md` "Publications", `docs/PUBLICATIONS.md` status.
+- Tests: `tests/test_publication_api.py` 10 passed; related (publication_api, publications, channels, api, youtube*, metadata_api) 142 passed, 0 skipped (`evidence/iter-4/pytest-related.txt`). Full gate not run.
+- Limit: S3 storage backend with no local `output.mp4` → 409 (worker needs the local file).
+
 ## Blockers
 - **Internal disk FULL (116 MiB free) at 2026-10-29 ~22:45Z.** Consequences: OrbStack VM stopped on write I/O errors at 16:45 local (all Docker containers down, incl. `video-studio-postgres-2`); zsh heredocs fail (use the Write tool + `git commit -F <file on $TMPDIR>`); the shared `.git` is on the internal disk, so `git push` could not update the local tracking ref (remote push still succeeded; verify with `git ls-remote`). Not fixed: freeing space means deleting, which needs Connor (litigation hold). Do NOT restart OrbStack until space is freed.
 - **Test DB workaround:** native Homebrew PostgreSQL 16 cluster on the Toshiba disk: data `/Volumes/ToshibaODEA/agent-runs/yt-24h/pgdata`, port **55433**, user/password `video`/`video`, log `agent-runs/yt-24h/pg.log`. Start: `/opt/homebrew/bin/pg_ctl -D /Volumes/ToshibaODEA/agent-runs/yt-24h/pgdata -l /Volumes/ToshibaODEA/agent-runs/yt-24h/pg.log -o "-p 55433 -k /Volumes/ToshibaODEA/agent-runs/yt-24h/pgdata -c listen_addresses=localhost" -w start`. Left running after iteration 3.
@@ -76,7 +83,7 @@ plan.json VS-12 entries and this checkpoint now live on `feat/publication-record
 - Full `scripts/gate.sh` skipped in iterations 1 and 2: `/Volumes/ToshibaODEA/agent-runs/gate-merge/gate.lock` held by another agent.
 
 ## Next action
-Option A (recommended, keeps the P1 order): VS-12-003 slice 2 on `feat/publication-records` — `/v1/publications` API (create from a succeeded job's MP4, submit, edit, approve with version+sha, cancel, reconcile, resolve; tenant + channel isolation) and CLI `video-studio publications ...`, plus a Celery beat task that runs `expire_leases` + `claim_next`/`run_upload` (credentials via `channels.open_credential`). Then VS-12-004 OPERATOR DAILY pilot package (needs a render: Docker is down, so render with the local `.venv` ffmpeg path, not compose).
+VS-12-003 slice 3 on `feat/publication-records`: (a) `youtube.credentials_from(authorized_user)` + `youtube.video_status(creds, ids)` (videos.list part=status,processingDetails); (b) Celery task `video_studio.publish_due` that claims its own row (`claim_next` with a per-run token, so duplicate deliveries cannot double-upload), runs `run_upload` with `channels.open_credential`; (c) `periodic_pass` adds `expire_leases`, enqueues `publish_due` when approved rows are due, polls `processing` rows into `record_processing`; (d) CLI `video-studio publications list|show|create|submit|approve|cancel|reconcile|resolve` via the client. Then VS-12-004 OPERATOR DAILY pilot package (local `.venv` render; Docker is down).
 
 ## Commands
 - Tests (Docker down, use native PG): `VS_TEST_DATABASE_URL=postgresql+psycopg://video:video@localhost:55433/video_studio_test_yt24 .venv/bin/pytest -q -p no:cacheprovider --basetemp="$TMPDIR/pytest/yt24"`. Full suite takes ~35 min serially.
