@@ -2043,7 +2043,7 @@
       "id": "VS-12-002",
       "phase": "P10",
       "title": "Channel profiles: tenant-owned, versioned, snapshotted into jobs",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P1",
       "owner": "",
       "dependencies": [
@@ -2055,7 +2055,7 @@
       "todoist_id": "6hrjpM8QHF6hQgjj",
       "needs_decision": false,
       "feature_map": [],
-      "evidence": "",
+      "evidence": "PR #97 (feat/channel-profiles, 24774ad): migration 0015, /v1/channels API, channel_id on POST /v1/jobs, sealed credential bound via channels.list mine=true, CLI channels list|show|create|edit. tests/test_channels.py 15 passed; related 202 + post-merge 53 passed (DB, no skips); alembic up/check/down/up clean. Live binding not run (TASK-0002). Evidence: /Volumes/ToshibaODEA/agent-runs/yt-24h/evidence/iter-2/",
       "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
       "acceptance": [
         "Migration + API + CLI for profiles with niche, voice, style, format, cadence, limits, credential ref",
