@@ -118,6 +118,58 @@ def channel_id_for(authorized_user: dict, service_factory=None) -> str:
     return items[0]["id"]
 
 
+def credentials_from(authorized_user: dict):
+    """OAuth credentials from a channel profile's stored credential (``channels.open_credential``). The client
+    library refreshes the access token on first use; a revoked refresh token surfaces there as ``kind="auth"``."""
+    from google.oauth2.credentials import Credentials
+
+    try:
+        return Credentials.from_authorized_user_info(authorized_user, SCOPES)
+    except Exception:
+        raise PublishError("the channel credential is not a valid OAuth credential", kind="auth") from None
+
+
+def video_status(credentials, video_ids: list[str], service_factory=None) -> dict[str, dict]:
+    """``videos.list(part=status,processingDetails)`` for up to 50 ids, keyed by video id.
+
+    An id YouTube does not list is missing from the result, so callers must only treat absence as "gone" after this
+    returns; a failed call always raises PublishError (``auth``, ``quota``, ``network`` retryable, else ``rejected``).
+    """
+    if not video_ids:
+        return {}
+    if len(video_ids) > 50:
+        raise ValueError("videos.list accepts at most 50 ids per call")
+    if service_factory is None:
+        from googleapiclient.discovery import build as _build
+
+        def service_factory(c):
+            return _build("youtube", "v3", credentials=c, cache_discovery=False)
+
+    refresh_error = _refresh_error()
+    try:
+        resp = (
+            service_factory(credentials)
+            .videos()
+            .list(part="status,processingDetails", id=",".join(video_ids), maxResults=50)
+            .execute()
+        )
+    except Exception as exc:
+        if refresh_error is not None and isinstance(exc, refresh_error):
+            raise PublishError("YouTube credentials expired or were revoked", kind="auth") from None
+        code = _http_status(exc)
+        if code is None and not isinstance(exc, _transport_errors()):
+            raise  # a bug, not a failed request
+        reason = _api_reason(exc) if code is not None else type(exc).__name__
+        if code == 401:
+            raise PublishError("YouTube rejected the credentials", kind="auth") from None
+        if code == 403 and reason in _QUOTA_REASONS:
+            raise PublishError(f"YouTube quota exceeded ({reason})", retryable=True, kind="quota") from None
+        if code is None or code in _RETRY_STATUSES or (code == 403 and reason in _RATE_REASONS):
+            raise PublishError(f"YouTube status check failed: {reason}", retryable=True, kind="network") from None
+        raise PublishError(f"YouTube status check refused: {reason}", kind="rejected") from None
+    return {item["id"]: item for item in resp.get("items") or [] if isinstance(item.get("id"), str)}
+
+
 def _utf8_truncate(text: str, max_bytes: int) -> str:
     data = text.encode("utf-8")[:max_bytes]
     while data:

@@ -26,7 +26,9 @@ def _no_leftover_claims(request):
         request.getfixturevalue("database")
         with session_scope() as db:
             db.execute(
-                update(Publication).where(Publication.state.in_([S.APPROVED, S.UPLOADING])).values(state=S.CANCELED)
+                update(Publication)
+                .where(Publication.state.in_([S.APPROVED, S.UPLOADING, S.PROCESSING, S.SCHEDULED]))
+                .values(state=S.CANCELED)
             )
 
 
@@ -413,3 +415,173 @@ def test_probe_session_refuses_other_hosts_and_odd_answers():
     with pytest.raises(PublishError) as err:
         probe_session(SESSION, 1, http=_Http(200, b"{}"))
     assert err.value.outcome_unknown
+
+
+# --- worker task and YouTube polling (slice 3) ---------------------------------------------------------------------
+
+CRED = {"client_id": "cid.apps.googleusercontent.com", "client_secret": "not-a-secret", "refresh_token": "rt-1"}
+
+
+def test_publish_due_returns_none_when_nothing_is_due(channel, video):
+    _new(channel, video)  # a draft is never due
+    called = []
+    assert publications.publish_due(session_scope, SECRET, uploader=lambda *a, **k: called.append(1)) is None
+    assert called == []
+
+
+def test_duplicate_deliveries_upload_one_record_once(channel, video):
+    pub_id = _approved(channel, video)
+    calls, gate = [], threading.Barrier(2)
+
+    def uploader(creds, path, body, on_session):
+        calls.append(path)
+        return "onlyOnce1"
+
+    results = []
+
+    def deliver():
+        gate.wait()
+        results.append(
+            publications.publish_due(session_scope, SECRET, credentials_for=lambda profile: object(), uploader=uploader)
+        )
+
+    threads = [threading.Thread(target=deliver) for _ in range(2)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(calls) == 1
+    assert sorted(results, key=lambda r: r is None) == [(pub_id, S.PROCESSING), None]
+
+
+def test_publish_due_uses_the_channels_own_bound_credential(channel, video):
+    with session_scope() as db:
+        profile = db.get(channels.ChannelProfile, channel)
+        channels.bind_credential(db, SECRET, profile, CRED, lambda cred: CH)
+    pub_id = _approved(channel, video)
+    seen = {}
+
+    def uploader(creds, path, body, on_session):
+        seen["creds"] = creds
+        return "boundCred1"
+
+    assert publications.publish_due(session_scope, SECRET, uploader=uploader) == (pub_id, S.PROCESSING)
+    assert seen["creds"].refresh_token == "rt-1" and seen["creds"].client_id == CRED["client_id"]
+
+
+def test_publish_due_without_a_credential_fails_without_uploading(channel, video):
+    pub_id = _approved(channel, video)
+    called = []
+    result = publications.publish_due(session_scope, SECRET, uploader=lambda *a, **k: called.append(1))
+    assert result == (pub_id, S.FAILED) and called == []
+    with session_scope() as db:
+        pub = db.get(Publication, pub_id)
+        assert pub.last_error_kind == "auth" and "refresh" not in (pub.last_error or "")
+
+
+def _processing(channel, video, video_id, **kw):
+    pub_id = _approved(channel, video, **kw)
+    _claim()
+    assert _run(pub_id, lambda creds, path, body, on_session: video_id) == S.PROCESSING
+    return pub_id
+
+
+def _poll(resources, seen=None):
+    def status_for(creds, ids):
+        if seen is not None:
+            seen.extend(ids)
+        if isinstance(resources, Exception):
+            raise resources
+        return {i: resources[i] for i in ids if i in resources}
+
+    return publications.poll_youtube(
+        session_scope, SECRET, credentials_for=lambda profile: object(), status_for=status_for
+    )
+
+
+def test_poll_marks_processed_video_published(channel, video):
+    pub_id = _processing(channel, video, "procVid01")
+    assert _poll({"procVid01": {"status": {"uploadStatus": "uploaded"}}}).get(pub_id) is None  # still processing
+    assert _state(pub_id) == S.PROCESSING
+    changed = _poll({"procVid01": {"status": {"uploadStatus": "processed", "privacyStatus": "private"}}})
+    assert changed[pub_id] == S.PUBLISHED
+
+
+def test_poll_scheduled_video_then_published_after_publish_at(channel, video):
+    pub_id = _processing(channel, video, "schedVid1", publish_at=datetime.now(UTC) + timedelta(days=1))
+    status = {"uploadStatus": "processed", "privacyStatus": "private", "publishAt": "2030-01-01T00:00:00Z"}
+    assert _poll({"schedVid1": {"status": status}})[pub_id] == S.SCHEDULED
+    seen = []
+    _poll({}, seen)  # publishAt still ahead: not asked about at all
+    assert "schedVid1" not in seen
+    with session_scope() as db:
+        db.get(Publication, pub_id).publish_at = datetime.now(UTC) - timedelta(minutes=1)
+    assert _poll({"schedVid1": {"status": {"uploadStatus": "processed", "privacyStatus": "private"}}}) == {}
+    assert _poll({"schedVid1": {"status": {"uploadStatus": "processed", "privacyStatus": "public"}}})[pub_id] == (
+        S.PUBLISHED
+    )
+
+
+def test_failed_status_check_never_marks_a_video_missing(channel, video):
+    pub_id = _processing(channel, video, "flakyVid1")
+    assert _poll(PublishError("quota", retryable=True, kind="quota")) == {}
+    with session_scope() as db:
+        pub = db.get(Publication, pub_id)
+        assert pub.state == S.PROCESSING and pub.last_error_kind == "quota"
+    # The next successful check clears the error.
+    assert _poll({"flakyVid1": {"status": {"uploadStatus": "processed"}}})[pub_id] == S.PUBLISHED
+    with session_scope() as db:
+        assert db.get(Publication, pub_id).last_error is None
+
+
+def test_unreadable_credential_skips_that_channel_only(channel, video):
+    pub_id = _processing(channel, video, "lockedVid")
+    changed = publications.poll_youtube(
+        session_scope,
+        SECRET,
+        credentials_for=lambda profile: (_ for _ in ()).throw(tenant_secrets.SecretError("rotated")),
+        status_for=lambda creds, ids: pytest.fail("no credential, no call"),
+    )
+    assert changed == {}
+    with session_scope() as db:
+        pub = db.get(Publication, pub_id)
+        assert pub.state == S.PROCESSING and pub.last_error_kind == "auth"
+
+
+def test_video_youtube_no_longer_lists_needs_reconciliation(channel, video):
+    pub_id = _processing(channel, video, "goneVid01")
+    assert _poll({})[pub_id] == S.RECONCILIATION_REQUIRED
+
+
+def test_youtube_rejection_during_processing_fails(channel, video):
+    pub_id = _processing(channel, video, "rejVid001")
+    status = {"uploadStatus": "rejected", "rejectionReason": "duplicate"}
+    assert _poll({"rejVid001": {"status": status}})[pub_id] == S.FAILED
+
+
+def test_publication_pass_respects_the_publishing_switch(channel, video, monkeypatch):
+    from video_studio import worker
+    from video_studio.config import Settings
+
+    pub_id = _approved(channel, video)
+    started = []
+    monkeypatch.setattr(worker.publish_due, "delay", lambda: started.append(1))
+    monkeypatch.setattr(publications, "poll_youtube", lambda *a, **k: {})
+    off = Settings(signing_secret=SECRET, publishing_enabled=False)
+    monkeypatch.setattr(worker, "get_settings", lambda: off)
+    assert worker.publication_pass()["started"] == 0 and started == []
+    on = Settings(signing_secret=SECRET, publishing_enabled=True, publish_batch=3)
+    monkeypatch.setattr(worker, "get_settings", lambda: on)
+    assert worker.publication_pass()["started"] == 1 and started == [1]
+    assert _state(pub_id) == S.APPROVED  # the pass only enqueues; the task claims
+
+
+def test_publication_pass_sends_stopped_uploads_to_reconciliation(channel, video, monkeypatch):
+    from video_studio import worker
+    from video_studio.config import Settings
+
+    pub_id = _approved(channel, video)
+    _claim()
+    with session_scope() as db:
+        db.get(Publication, pub_id).lease_until = datetime.now(UTC) - timedelta(seconds=1)
+    monkeypatch.setattr(worker, "get_settings", lambda: Settings(signing_secret=SECRET))
+    assert worker.publication_pass()["lost"] >= 1
+    assert _state(pub_id) == S.RECONCILIATION_REQUIRED

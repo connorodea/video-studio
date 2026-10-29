@@ -3,9 +3,10 @@
 A publication is the durable record of one intent: put one rendered video file on one channel profile
 (`docs/CHANNELS.md`). Code: `src/video_studio/publications.py`, table `publications` (migration `0016`).
 
-Status: domain layer, worker step and HTTP API (`/v1/publications`, `src/video_studio/publication_api.py`; see
-docs/API.md "Publications"). No CLI command or Celery task calls it yet, and no live YouTube upload has been made
-with it (blocked on the OAuth client, TASK-0002).
+Status: domain layer, HTTP API (`/v1/publications`, `src/video_studio/publication_api.py`; see docs/API.md
+"Publications") and the worker loop (Celery task `video_studio.publish_due` plus the periodic pass), off by default
+behind `VS_PUBLISHING_ENABLED`. No CLI command yet. No live YouTube upload has been made with it (blocked on the
+OAuth client, TASK-0002); every YouTube call in the tests is a fake that raises googleapiclient's real `HttpError`.
 
 ## States
 
@@ -27,9 +28,22 @@ canceled: from draft, awaiting_review, approved, failed or reconciliation_requir
 | Upload | `run_upload(pub_id, worker, session_factory=, signing_secret=, credentials_for=)` | Re-checks file checksum, destination channel and `publish_at` before sending. |
 | Lease expiry | `expire_leases(db)` | A worker that stopped mid-upload → `reconciliation_required`. |
 | Processing | `record_processing(pub, videos_list_item)` | Ready only when `status.uploadStatus == processed`. |
+| Due task | `publish_due(session_factory, signing_secret)` | Claims one due record under a per-call token, then `run_upload` with that channel's own bound credential (`channel_credentials`). |
+| Poll | `poll_youtube(session_factory, signing_secret)` | One `videos.list(part=status,processingDetails)` per channel: `processing` rows, and `scheduled` rows whose `publish_at` passed (→ `published` once `privacyStatus == public`). A failed call only sets `last_error`. |
 | Reconcile | `reconcile(pub, signing_secret)` | Asks YouTube about the saved upload session. Never uploads. |
 | Resolve | `resolve(pub, video_id=)` or `resolve(pub, confirmed_absent=True)` | An operator's answer after checking the channel. |
 | Cancel | `cancel(pub)` | Refused once YouTube holds the video; the error names the video id and says to use YouTube Studio. |
+
+## Worker loop
+
+The worker's 60 s periodic pass (`worker.publication_pass`) always runs `expire_leases`. With
+`VS_PUBLISHING_ENABLED=true` it also enqueues up to `VS_PUBLISH_BATCH` (default 3) `video_studio.publish_due` tasks
+when approved records are due, and runs `poll_youtube`. The task takes no record id: each delivery claims whatever is
+due with its own token, so a duplicate delivery (Celery `acks_late` redelivers after a worker crash) claims a
+different record or nothing. A delivery that dies after its claim leaves an expiring lease, and lease expiry sends
+the record to `reconciliation_required`, never to a second upload. Credentials come only from the channel
+profile's own bound credential; a profile without one fails the record with `last_error_kind = auth` and uploads
+nothing. Polling costs 1 quota unit per channel per pass while anything is processing.
 
 ## Duplicates and unknown outcomes
 
@@ -72,6 +86,6 @@ so existing callers send the same body as before.
 
 ## Not done yet
 
-- CLI commands; a Celery task that runs `claim_next` / `run_upload` / `expire_leases`.
-- A live poller that calls `videos.list(part=status,processingDetails)` and feeds `record_processing`.
+- CLI commands.
+- A timeout for videos that stay in `processing` for days (today they are polled until YouTube settles them).
 - Caption and thumbnail upload; un-scheduling a `scheduled` video through the API.

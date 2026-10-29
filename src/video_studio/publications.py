@@ -31,14 +31,15 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from video_studio import youtube
-from video_studio.channels import WEEKDAYS, ChannelConfig, current_version
+from video_studio.channels import WEEKDAYS, ChannelConfig, ChannelError, current_version, open_credential
 from video_studio.db import ChannelProfile, Publication, utcnow
 from video_studio.db import PublicationState as S
+from video_studio.tenant_secrets import SecretError
 
 MAX_ATTEMPTS = 5
 LEASE = timedelta(minutes=30)
@@ -289,17 +290,26 @@ def cancel(pub: Publication) -> str:
 # --- worker side --------------------------------------------------------------------------------------------------
 
 
+def _due(now: datetime) -> tuple:
+    return (
+        Publication.state == S.APPROVED,
+        Publication.approved_metadata_version == Publication.metadata_version,
+        Publication.approved_artifact_sha256 == Publication.artifact_sha256,
+        or_(Publication.next_attempt_at.is_(None), Publication.next_attempt_at <= now),
+    )
+
+
+def due_count(db: Session, now: datetime | None = None) -> int:
+    """Approved publications a worker could claim right now (across tenants)."""
+    return db.execute(select(func.count()).select_from(Publication).where(*_due(now or utcnow()))).scalar_one()
+
+
 def claim_next(db: Session, worker: str, now: datetime | None = None) -> Publication | None:
     """Claim one approved publication that is due. Concurrent workers skip rows another worker has locked."""
     now = now or utcnow()
     q = (
         select(Publication)
-        .where(
-            Publication.state == S.APPROVED,
-            Publication.approved_metadata_version == Publication.metadata_version,
-            Publication.approved_artifact_sha256 == Publication.artifact_sha256,
-            or_(Publication.next_attempt_at.is_(None), Publication.next_attempt_at <= now),
-        )
+        .where(*_due(now))
         .order_by(Publication.approved_at)
         .limit(1)
         .with_for_update(skip_locked=True)
@@ -433,6 +443,48 @@ def run_upload(
         return pub.state
 
 
+def channel_credentials(signing_secret: str) -> Callable[[ChannelProfile], object]:
+    """Credentials for a channel profile from its own bound credential, never from a shared token file."""
+
+    def credentials_for(profile: ChannelProfile):
+        return youtube.credentials_from(open_credential(signing_secret, profile))
+
+    return credentials_for
+
+
+def publish_due(
+    session_factory,
+    signing_secret: str,
+    *,
+    worker: str | None = None,
+    credentials_for: Callable[[ChannelProfile], object] | None = None,
+    uploader=youtube.upload,
+    now: Callable[[], datetime] = utcnow,
+) -> tuple[uuid.UUID, S] | None:
+    """Claim one due publication and upload it; None when nothing is due.
+
+    The claim commits before any upload starts, under a token unique to this call, so duplicate task deliveries
+    claim different records (or nothing) and never upload the same record twice. A call that dies after its claim
+    leaves the lease to ``expire_leases``, which sends the record to reconciliation instead of a second upload.
+    """
+    worker = worker or f"publish-{uuid.uuid4().hex}"
+    with session_factory() as db:
+        pub = claim_next(db, worker, now())
+        pub_id = pub.id if pub is not None else None
+    if pub_id is None:
+        return None
+    state = run_upload(
+        pub_id,
+        worker,
+        session_factory=session_factory,
+        signing_secret=signing_secret,
+        credentials_for=credentials_for or channel_credentials(signing_secret),
+        uploader=uploader,
+        now=now,
+    )
+    return pub_id, state
+
+
 # --- after the upload ---------------------------------------------------------------------------------------------
 
 
@@ -456,6 +508,88 @@ def record_processing(pub: Publication, resource: dict | None) -> S:
         pub.state = S.SCHEDULED if status.get("publishAt") else S.PUBLISHED
     _touch(pub)
     return pub.state
+
+
+def record_schedule(pub: Publication, resource: dict | None) -> S:
+    """A scheduled video whose publishAt has passed: published once YouTube reports it public."""
+    _require(pub, {S.SCHEDULED}, "record the schedule of")
+    if resource is None:
+        pub.state = S.RECONCILIATION_REQUIRED
+        pub.last_error_kind = "video_missing"
+        pub.last_error = f"YouTube no longer lists video {pub.external_video_id}"
+    elif (resource.get("status") or {}).get("privacyStatus") == "public":
+        pub.state = S.PUBLISHED
+    _touch(pub)
+    return pub.state
+
+
+def poll_youtube(
+    session_factory,
+    signing_secret: str,
+    *,
+    credentials_for: Callable[[ChannelProfile], object] | None = None,
+    status_for=youtube.video_status,
+    now: Callable[[], datetime] = utcnow,
+) -> dict[uuid.UUID, S]:
+    """Ask YouTube about videos still processing and scheduled videos whose time has come; return changed states.
+
+    One videos.list call (1 quota unit) per channel and pass. A channel whose check fails keeps its records as they
+    were, with ``last_error`` set, and is asked again on the next pass; a failed call never marks a video missing.
+    """
+    credentials_for = credentials_for or channel_credentials(signing_secret)
+    moment = now()
+    watching = or_(
+        Publication.state == S.PROCESSING,
+        (Publication.state == S.SCHEDULED) & (Publication.publish_at <= moment),
+    )
+    with session_factory() as db:
+        channel_ids = (
+            db.execute(
+                select(Publication.channel_profile_id)
+                .where(watching, Publication.external_video_id.is_not(None))
+                .distinct()
+            )
+            .scalars()
+            .all()
+        )
+    changed: dict[uuid.UUID, S] = {}
+    for channel_id in channel_ids:
+        with session_factory() as db:
+            rows = (
+                db.execute(
+                    select(Publication)
+                    .where(
+                        watching,
+                        Publication.channel_profile_id == channel_id,
+                        Publication.external_video_id.is_not(None),
+                    )
+                    .order_by(Publication.updated_at)
+                    .limit(50)
+                    .with_for_update(skip_locked=True)
+                )
+                .scalars()
+                .all()
+            )
+            if not rows:
+                continue
+            try:
+                resources = status_for(
+                    credentials_for(db.get(ChannelProfile, channel_id)), [r.external_video_id for r in rows]
+                )
+            except (youtube.PublishError, ChannelError, SecretError) as exc:
+                for r in rows:
+                    r.last_error_kind = getattr(exc, "kind", "auth")
+                    r.last_error = f"YouTube status check failed: {exc}"
+                    _touch(r)
+                continue
+            for r in rows:
+                before = r.state
+                r.last_error = r.last_error_kind = None
+                resource = resources.get(r.external_video_id)
+                after = record_processing(r, resource) if before == S.PROCESSING else record_schedule(r, resource)
+                if after != before:
+                    changed[r.id] = after
+    return changed
 
 
 def reconcile(pub: Publication, signing_secret: str, probe=youtube.probe_session) -> S:
