@@ -14,7 +14,7 @@
 
 | Cluster | Branch | Worktree | PR | State |
 |---|---|---|---|---|
-| P0 uploader | `fix/youtube-upload-contract` (from `origin/main` 0e8344e) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/fix-youtube-upload-contract` | see loop.log / `gh pr list --head fix/youtube-upload-contract` | draft |
+| P0 uploader | `fix/youtube-upload-contract` (from `origin/main` 0e8344e) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/fix-youtube-upload-contract` | https://github.com/connorodea/video-studio/pull/96 | draft |
 
 ## Repository reality (verified iteration 1 at 0e8344e)
 
@@ -46,7 +46,8 @@
 - `src/video_studio/cli.py`: `publish` appends job id + video id to `~/.config/video-studio/publications.jsonl` (0600).
 - Tests: `tests/test_youtube_contract.py` (11, real googleapiclient over fake transport), old mocks switched to the real order; `pytest tests/test_youtube*.py tests/test_cli_more.py` → 106 passed.
 - Docs: `docs/CLI.md` failure table + in-process vs restart resumability.
-- Full suite: see `evidence/iter-1/pytest-full.txt`.
+- DB-backed related run (api, metadata_api, youtube*, cli_more): 130 passed, 0 skipped (`evidence/iter-1/pytest-related.txt`).
+- Full serial suite NOT completed: stalled at test 385 (`tests/test_effects.py` render tests, unrelated ffmpeg work) while another agent's gate loaded the CPU; harness killed it at 10 min (`evidence/iter-1/pytest-full.txt`). Re-run the full suite when the machine is quiet (try `-p xdist` is not installed; run by file groups).
 
 ## Blockers
 - **Live private upload (TASK-0002):** no `~/.config/gcloud/video-studio-youtube-client.json` and no `~/.config/video-studio/youtube_token.json`. Do not retry each iteration; check once only if Connor says the client exists.
