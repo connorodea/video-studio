@@ -200,7 +200,7 @@ class CreateView(View):
             yield Select([], prompt="Server default visuals", allow_blank=True, id="visuals")
         yield Static("", id="caption-detail", classes="dim")
         yield Static("", id="visuals-detail", classes="dim")
-        with Horizontal(classes="buttons"):
+        with Horizontal(id="create-actions"):  # docked: the form is taller than most terminals
             yield Button("Render video  ⏎", id="submit", variant="success")
 
     def look(self) -> dict:
