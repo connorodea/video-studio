@@ -115,20 +115,48 @@ class Client:
         speed: float | None = None,
         transition: str | None = None,
         effects: bool | None = None,
+        voiceover_upload_id: str | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
     ) -> dict:
         """Only options that are set are sent, so the server's defaults apply otherwise."""
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
-        body: dict = {"topic": topic, "template": template}
-        for key, value in (
-            ("script", script),
-            ("voice", voice),
-            ("speed", speed),
-            ("transition", transition),
-            ("effects", effects),
-        ):
-            if value is not None:
-                body[key] = value
+        options = {
+            "script": script,
+            "voice": voice,
+            "speed": speed,
+            "transition": transition,
+            "effects": effects,
+            "voiceover_upload_id": voiceover_upload_id,
+            "caption_style": caption_style,
+            "caption_font": caption_font,
+            "caption_emoji": caption_emoji,
+        }
+        body = {"topic": topic, "template": template, **{k: v for k, v in options.items() if v is not None}}
         return self._check(self.http.post("/v1/jobs", json=body, headers=headers))
+
+    def caption_styles(self) -> list:
+        return self._check(self._get("/v1/caption-styles"))
+
+    def caption_style_preview(self, style_id: str, dest: Path) -> Path:
+        r = self._get(f"/v1/caption-styles/{style_id}/preview.png")
+        if r.is_error:
+            self._check(r)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(r.content)
+        return dest
+
+    def caption_fonts(self) -> list:
+        return self._check(self._get("/v1/caption-fonts"))
+
+    def upload_caption_font(self, path: Path, license_attestation: str, name: str = "") -> dict:
+        params = {"filename": path.name, "license_attestation": license_attestation, "name": name}
+        r = self.http.post("/v1/caption-fonts", params=params, content=path.read_bytes(), timeout=60)
+        return self._check(r)
+
+    def delete_caption_font(self, font_id: str) -> dict:
+        return self._check(self.http.delete(f"/v1/caption-fonts/{font_id}"))
 
     def voices(self) -> list:
         return self._check(self._get("/v1/voices"))
@@ -143,7 +171,8 @@ class Client:
         return dest
 
     def upload(self, path: Path, on_progress=lambda sent, total: None) -> dict:
-        """Upload a video in chunks, resuming from the server's offset after a dropped connection; then complete it."""
+        """Upload a video (or a .wav/.mp3/.m4a voiceover) in chunks, resuming from the server's offset after a
+        dropped connection; then complete it."""
         total = path.stat().st_size
         up = self._check(self.http.post("/v1/uploads", json={"filename": path.name, "size_bytes": total}))
         offset, failures = 0, 0
@@ -174,9 +203,6 @@ class Client:
         if options:
             body["captions"] = options
         return self._check(self.http.post("/v1/jobs", json=body))
-
-    def caption_styles(self) -> list:
-        return self._check(self._get("/v1/caption-styles"))
 
     def export(self, job_id: str, preset: str) -> dict:
         return self._check(self.http.post(f"/v1/jobs/{job_id}/exports", json={"preset": preset}))

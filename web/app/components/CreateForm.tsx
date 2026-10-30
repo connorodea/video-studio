@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { CaptionFont } from "@/lib/captionFonts";
+import { previewUrl, type CaptionStyleOption } from "@/lib/captionStyles";
 import { parseRecommendation, type Recommendation, type Template } from "@/lib/templates";
 import { MAX_SPEED, MIN_SPEED, isVoiceboxVoice, type Voice } from "@/lib/voices";
 import { Icon } from "./Icon";
@@ -83,10 +85,14 @@ export function CreateForm({
   initialTemplates,
   voices = [],
   voiceboxError = null,
+  captionStyles = [],
+  fonts = [],
 }: {
   initialTemplates: Template[];
   voices?: Voice[];
   voiceboxError?: string | null;
+  captionStyles?: CaptionStyleOption[];
+  fonts?: CaptionFont[];
 }) {
   const router = useRouter();
   const notify = useToast();
@@ -101,6 +107,9 @@ export function CreateForm({
   const [effects, setEffects] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [voice, setVoice] = useState("");
+  // "" = the template's own captions (captions are burned in either way).
+  const [captionStyle, setCaptionStyle] = useState("");
+  const [captionFont, setCaptionFont] = useState("");
   // null = the template's pace; a number is sent as the job's speed.
   const [speed, setSpeed] = useState<number | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -211,6 +220,8 @@ export function CreateForm({
           ...(speed !== null ? { speed } : {}),
           ...(transition !== "auto" ? { transition } : {}),
           ...(effects ? {} : { effects: false }),
+          ...(captionStyle ? { caption_style: captionStyle } : {}),
+          ...(captionStyle && captionFont ? { caption_font: captionFont } : {}),
         }),
       });
       const body = await res.json().catch(() => ({}));
@@ -238,6 +249,7 @@ export function CreateForm({
     ["Look", selected?.name ?? "Bold"],
     ["Voice", voiceName + (voice && isVoiceboxVoice(voice) ? " (Voicebox)" : "")],
     ["Speed", speed === null ? "Template pace" : `${speed.toFixed(2)}×`],
+    ["Captions", captionStyles.find((c) => c.id === captionStyle)?.name ?? "Template captions"],
     ["Format", "9:16 · 1080×1920 MP4"],
     ...(estSeconds !== null ? ([["Length", `About ${estSeconds} s`]] as [string, string][]) : []),
   ];
@@ -474,6 +486,76 @@ export function CreateForm({
               </label>
             </div>
           </fieldset>
+          {captionStyles.length > 0 ? (
+            <fieldset className="mt-6 rounded-3xl bg-surface p-5 ring-1 ring-line sm:p-7">
+              <legend className="sr-only">Caption style</legend>
+              <p className="font-display text-xl font-semibold tracking-[-0.01em]" aria-hidden>
+                Caption style
+              </p>
+              <p className="mt-1 text-sm text-muted">Captions are always burned in. Pick a look, or keep the template&apos;s.</p>
+              <div className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-5 lg:grid-cols-7" role="radiogroup" aria-label="Caption style">
+                {[{ id: "", name: "Template", description: "The template's own captions." } as CaptionStyleOption, ...captionStyles].map((s) => {
+                  const checked = captionStyle === s.id;
+                  return (
+                    <label
+                      key={s.id || "template"}
+                      data-testid={`caption-style-${s.id || "template"}`}
+                      title={s.description}
+                      className={`relative cursor-pointer rounded-2xl p-1.5 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring ${
+                        checked ? "bg-sunken ring-2 ring-ink" : "ring-1 ring-transparent hover:bg-sunken hover:ring-line"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="caption-style-create"
+                        value={s.id}
+                        checked={checked}
+                        onChange={() => setCaptionStyle(s.id)}
+                        aria-label={s.name}
+                        className="sr-only"
+                      />
+                      <span className="relative block aspect-[9/16] overflow-hidden rounded-xl bg-[radial-gradient(120%_80%_at_30%_20%,#3b4a6b_0%,#161b2b_55%,#07090f_100%)]">
+                        {s.id ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={previewUrl(s.id)} alt="" loading="lazy" className="absolute inset-0 size-full" />
+                        ) : (
+                          <span className="absolute inset-0 grid place-items-center text-[12px] text-white/80">Aa</span>
+                        )}
+                      </span>
+                      <span className="mt-1.5 block truncate px-0.5 text-[13px] font-semibold">{s.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="mt-4 max-w-[420px]">
+                <label htmlFor="caption-font" className="block text-sm font-medium">
+                  Caption font
+                </label>
+                <select
+                  id="caption-font"
+                  data-testid="caption-font"
+                  value={captionFont}
+                  onChange={(e) => setCaptionFont(e.target.value)}
+                  disabled={fonts.length === 0 || !captionStyle}
+                  className="mt-2 block w-full rounded-xl bg-sunken px-3 py-2.5 text-[15px] text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                >
+                  <option value="">Default font</option>
+                  {fonts.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name} ({f.format})
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1.5 text-[13px] text-muted">
+                  {fonts.length === 0
+                    ? "Upload your own TTF/OTF font with `video-studio fonts upload` or POST /v1/caption-fonts."
+                    : captionStyle
+                      ? "Your uploaded fonts."
+                      : "Pick a caption style to use your own font."}
+                </p>
+              </div>
+            </fieldset>
+          ) : null}
         </Step>
 
         <Step n={3} id="step-voice" title="Pick a voice">
@@ -642,7 +724,9 @@ export function apiError(status: number, body: unknown): string {
     const field = Array.isArray(first.loc) ? first.loc[first.loc.length - 1] : null;
     if (typeof first.msg === "string") msg = field ? `${String(field)}: ${first.msg.replace(/^Value error, /, "")}` : first.msg;
   }
-  if (status === 429) return (msg ?? "You have reached a limit.") + " Wait a moment, then try again.";
+  if (status === 429 && msg === "concurrency limit reached")
+    return "Your plan's limit of videos are already queued or rendering. Wait for one to finish, or cancel one on the Jobs page, then try again.";
+  if (status === 429) return (msg ? `${msg.replace(/\.$/, "")}.` : "You have reached a limit.") + " Wait a moment, then try again.";
   if (status === 503) return (msg ?? "A service is down.") + " Try again in a minute.";
   return msg ?? `The server answered with error ${status}.`;
 }

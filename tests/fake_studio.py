@@ -148,11 +148,30 @@ class FakeClient:
         }
 
     # ------------------------------------------------------------ jobs
-    def create_job(self, topic, idempotency_key=None, template="bold", script=None, voice=None, speed=None, **options):
+    def create_job(
+        self,
+        topic,
+        idempotency_key=None,
+        template="bold",
+        script=None,
+        voice=None,
+        speed=None,
+        caption_style=None,
+        caption_font=None,
+        caption_emoji=None,
+        **options,
+    ):
         self._maybe_fail("create_job")
         self.created_options = options
         job = make_job(topic, "queued", "bold" if template == "auto" else template)
-        opts = {k: v for k, v in (("voice", voice), ("speed", speed)) if v is not None}
+        given = {
+            "voice": voice,
+            "speed": speed,
+            "caption_style": caption_style,
+            "caption_font": caption_font,
+            "caption_emoji": caption_emoji,
+        }
+        opts = {k: v for k, v in given.items() if v is not None}
         job["options"] = opts or None
         self.jobs_by_id[job["id"]] = job
         return dict(job)
@@ -246,6 +265,16 @@ class FakeClient:
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(b"RIFF fake wav")
         return dest
+
+    def caption_styles(self):
+        self._maybe_fail("caption_styles")
+        from video_studio.caption_styles import catalog
+
+        return catalog()
+
+    def caption_fonts(self):
+        self._maybe_fail("caption_fonts")
+        return [{"id": "font-1", "name": "Blocks", "format": "ttf"}]
 
     def recommendation(self, half_life_days=30.0):
         self._maybe_fail("recommendation")

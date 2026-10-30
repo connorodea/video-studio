@@ -19,6 +19,8 @@ class Provenance(BaseModel):
     engine: str | None = None
     voice: str | None = None
     speed: float | None = None
+    # Narration from a voiceover upload (engine "voiceover", source "upload"): that upload's id.
+    upload_id: str | None = None
 
 
 class Asset(BaseModel):
@@ -55,11 +57,21 @@ class AudioClip(BaseModel):
     gain_db: float = 0.0
 
 
+class CaptionWord(BaseModel):
+    """When one word of a caption is spoken, in output time."""
+
+    text: str = Field(min_length=1, max_length=100)
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(gt=0)
+
+
 class Caption(BaseModel):
     type: Literal["caption"] = "caption"
     text: str = Field(min_length=1, max_length=200)
     start_ms: int = Field(ge=0)
     duration_ms: int = Field(gt=0)
+    # Word timings from speech recognition; when absent a caption preset spreads the cue's time over its words.
+    words: list[CaptionWord] | None = None
 
 
 class Card(BaseModel):
@@ -203,6 +215,24 @@ class Effects(BaseModel):
         return next(a for a in self.assets if a.id == asset_id)
 
 
+class CaptionFont(BaseModel):
+    """A tenant's uploaded font, copied into the job directory (`path` is relative to it)."""
+
+    id: str
+    name: str
+    path: str
+    sha256: str
+
+
+class CaptionPreset(BaseModel):
+    """A named caption style (GET /v1/caption-styles) drawn instead of the template's static captions.
+
+    `emoji` None keeps the style's own setting."""
+
+    style: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    emoji: bool | None = None
+
+
 class Timeline(BaseModel):
     version: Literal["1"] = TIMELINE_VERSION
     width: int = Field(default=1080, ge=240, le=4096)
@@ -214,6 +244,9 @@ class Timeline(BaseModel):
     caption_style: CaptionStyle = CaptionStyle()
     effects: Effects | None = None
     cuts: list[CutFx] = []
+    # Both None (the default) keep the template's static captions in the bundled or effects-pack font.
+    caption_preset: CaptionPreset | None = None
+    caption_font: CaptionFont | None = None
 
     @model_validator(mode="after")
     def _check_refs(self) -> "Timeline":

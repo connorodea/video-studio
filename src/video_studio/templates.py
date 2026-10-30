@@ -34,6 +34,11 @@ class Template(BaseModel, frozen=True):
         default="fade",
         description="Plain ffmpeg transition at scene cuts when the pack's transitions are not used or not available",
     )
+    voice: str | None = Field(
+        default=None,
+        pattern=r"^[a-z][fm]_[a-z0-9]+$",
+        description="Kokoro voice that fits the template's tone; None or not installed means the server voice",
+    )
 
     def motion_for(self, scene_index: int) -> Motion:
         """Motion for the n-th visual clip; the pattern cycles over scenes."""
@@ -102,6 +107,7 @@ TEMPLATES: dict[str, Template] = {
         ),
         Template(
             id="minimal",
+            voice="af_sky",
             name="Minimal",
             description=(
                 "Clean and quiet. Smaller thin-stroked captions without a box, near-static visuals, unhurried pacing."
@@ -128,6 +134,7 @@ TEMPLATES: dict[str, Template] = {
         ),
         Template(
             id="karaoke",
+            voice="af_bella",
             name="Karaoke",
             description=(
                 "Word-by-word emphasis. Big yellow captions centred mid-frame with "
@@ -158,6 +165,7 @@ TEMPLATES: dict[str, Template] = {
         ),
         Template(
             id="calm",
+            voice="af_nicole",
             name="Calm",
             description=(
                 "Soft and measured. Off-white captions on a translucent box, slow "
@@ -189,6 +197,7 @@ TEMPLATES: dict[str, Template] = {
         ),
         Template(
             id="vintage-film",
+            voice="bm_george",
             name="Vintage Film",
             description=(
                 "Hand-made 16mm look. Warm faded grade, film grain and dust, film-burn and gate-slip "
@@ -226,6 +235,7 @@ TEMPLATES: dict[str, Template] = {
         ),
         Template(
             id="vhs",
+            voice="am_puck",
             name="VHS Tape",
             description=(
                 "Home-video nostalgia. Tape noise and grain, glitch cuts with a whoosh, a faded "
@@ -261,6 +271,7 @@ TEMPLATES: dict[str, Template] = {
         ),
         Template(
             id="cinematic",
+            voice="am_michael",
             name="Cinematic",
             description=(
                 "Trailer energy. Teal-and-orange cinematic grade, fine grain, light-leak and film-flash "
@@ -369,6 +380,7 @@ def catalog() -> list[dict]:
             "name": template.name,
             "description": template.description,
             "caption_style": template.caption_style.model_dump(),
+            "voice": template.voice,
         }
         for template in TEMPLATES.values()
     ]

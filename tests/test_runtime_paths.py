@@ -501,6 +501,7 @@ def test_execute_success_records_progress_and_result(make_tenant, monkeypatch):
         template,
         max_duration_ms,
         look,
+        **_options,
     ):
         assert topic == "runtime test"
         assert providers_arg is _FAKE_PROVIDERS and template is _FAKE_TEMPLATE
@@ -547,6 +548,7 @@ def test_execute_cancellation_mid_run_marks_the_job_cancelled(make_tenant, monke
         template,
         max_duration_ms,
         look,
+        **_options,
     ):
         on_stage("rendering")
         assert is_cancelled() is False

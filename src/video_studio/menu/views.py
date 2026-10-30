@@ -193,6 +193,11 @@ class CreateView(View):
             yield Input(placeholder="speed 0.7-1.3 (blank = template pace)", id="speed", max_length=4)
             yield Button("▶ Preview voice", id="preview-voice", disabled=True)
         yield Static("", id="voice-detail", classes="dim")
+        yield Label("Captions", classes="subtitle")
+        with Horizontal(classes="buttons"):
+            yield Select([], prompt="Template captions", allow_blank=True, id="caption-style")
+            yield Select([], prompt="Default font", allow_blank=True, id="caption-font", disabled=True)
+        yield Static("", id="caption-detail", classes="dim")
         with Horizontal(classes="buttons"):
             yield Button("Render video  ⏎", id="submit", variant="success")
 
@@ -213,6 +218,42 @@ class CreateView(View):
         self.recommended: str | None = None
         self.selected_template = "bold"
         self.load()
+
+    def selected_caption(self) -> dict:
+        """caption_style/caption_font for create_job: only what was picked (captions stay on either way)."""
+        style = self.query_one("#caption-style", Select).value
+        font = self.query_one("#caption-font", Select).value
+        out = {"caption_style": style if isinstance(style, str) else None}
+        out["caption_font"] = font if isinstance(font, str) and out["caption_style"] else None
+        return {k: v for k, v in out.items() if v is not None}
+
+    async def _load_captions(self) -> None:
+        client = self.app.require_client()
+        try:
+            self.caption_styles = await self.app.call(client.caption_styles, quiet=True)
+        except ApiFailed:
+            self.caption_styles = []
+        try:
+            fonts = await self.app.call(client.caption_fonts, quiet=True)
+        except ApiFailed:
+            fonts = []
+        self.query_one("#caption-style", Select).set_options(
+            (f"{s['name']}  ·  {s['animation']} · {s['position']}", s["id"]) for s in self.caption_styles
+        )
+        font_select = self.query_one("#caption-font", Select)
+        font_select.set_options((f"{f['name']}  ({f['format']})", f["id"]) for f in fonts)
+        font_select.disabled = not fonts
+        self.query_one("#caption-detail", Static).update(
+            "Burned-in captions are always on. Pick a style to change their look."
+        )
+
+    @on(Select.Changed, "#caption-style")
+    def _caption_style(self) -> None:
+        style = self.query_one("#caption-style", Select).value
+        spec = next((s for s in getattr(self, "caption_styles", []) if s["id"] == style), None)
+        self.query_one("#caption-detail", Static).update(
+            spec["description"] if spec else "Burned-in captions are always on. Pick a style to change their look."
+        )
 
     def selected_voice(self) -> str | None:
         value = self.query_one("#voice", Select).value
@@ -282,6 +323,7 @@ class CreateView(View):
         except ApiFailed:
             return
         await self._load_voices()
+        await self._load_captions()
         try:
             rec = await app.call(client.recommendation, quiet=True)
             self.recommended = rec.get("template")
@@ -358,6 +400,7 @@ class CreateView(View):
                 voice=self.selected_voice(),
                 speed=speed,
                 **self.look(),
+                **self.selected_caption(),
             )
         except ApiFailed:
             return

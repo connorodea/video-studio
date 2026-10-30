@@ -166,6 +166,36 @@ def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dic
     )
 
 
+def _voiceover(job: Job, settings: Settings):
+    """The job's voiceover upload, read from local storage or fetched from S3 when missing; None without one."""
+    from video_studio.db import Upload, UploadStatus
+    from video_studio.ingest import is_audio, source_path
+    from video_studio.voiceover import Voiceover
+
+    upload_id = (job.options or {}).get("voiceover_upload_id")
+    if not upload_id:
+        return None
+    upload_id = uuid.UUID(upload_id)
+    with session_scope() as db:
+        upload = db.get(Upload, upload_id)
+        if (
+            upload is None
+            or upload.tenant_id != job.tenant_id
+            or upload.status != UploadStatus.READY
+            or not is_audio(upload.filename)
+        ):
+            raise RenderError("the voiceover upload is no longer available")
+        container, duration_ms, sha = upload.container, upload.duration_ms, upload.sha256
+    path = source_path(settings.data_dir, job.tenant_id, upload_id)
+    if not path.exists() and settings.storage_backend == "s3":
+        from video_studio.objectstore import from_settings, upload_key
+
+        from_settings(settings).get_file(upload_key(job.tenant_id, upload_id), path)
+    if not path.exists():
+        raise RenderError("the voiceover file is missing")
+    return Voiceover(str(upload_id), path, container, duration_ms, sha)
+
+
 def _partial(directory) -> dict | None:
     """A failed director job keeps its stage list and gate scores so the dashboard can show where it stopped."""
     import json
@@ -204,6 +234,38 @@ def _with_custom_script(providers: Providers, text: str) -> Providers:
     return replace(providers, script=CustomScriptProvider(text), director=None)
 
 
+def _caption_choice(job: Job, settings: Settings):
+    """The job's caption options, with the tenant's font file resolved (fetched from S3 when stored there).
+
+    A font deleted or missing since the job was created leaves captions in the default font."""
+    from video_studio.pipeline import CaptionChoice
+
+    opts = job.options or {}
+    if not any(k in opts for k in ("caption_style", "caption_font", "caption_emoji")):
+        return None
+    choice = CaptionChoice(style=opts.get("caption_style"), emoji=opts.get("caption_emoji"))
+    font_id = opts.get("caption_font")
+    if not font_id:
+        return choice
+    from dataclasses import replace
+
+    from video_studio.db import CaptionFont
+    from video_studio.fonts import font_key, font_path
+
+    with session_scope() as db:
+        font = db.get(CaptionFont, uuid.UUID(font_id))
+        if font is None or font.tenant_id != job.tenant_id:
+            log.warning("job %s: caption font %s no longer exists; using the default font", job.id, font_id)
+            return choice
+        name, fmt, sha = font.name, font.format, font.sha256
+    path = font_path(settings.data_dir, job.tenant_id, uuid.UUID(font_id), fmt)
+    if not path.exists() and settings.storage_backend == "s3":
+        from video_studio.objectstore import from_settings
+
+        from_settings(settings).get_file(font_key(job.tenant_id, uuid.UUID(font_id)), path)
+    return replace(choice, font_id=font_id, font_name=name, font_file=path, font_sha256=sha)
+
+
 def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
     job = claim(job_id)
     if job is None:
@@ -220,6 +282,7 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
     from video_studio.templates import Look, get_template
 
     uploaded = job.source_upload_id is not None
+    voiceover = None
     if not uploaded:
         template = get_template(job.template)
         opts = job.options or {}
@@ -227,6 +290,12 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
         providers = providers or _job_providers(settings, template, job.tenant_id, opts)
         if opts.get("script"):
             providers = _with_custom_script(providers, job.options["script"])
+    captions = None if uploaded else _caption_choice(job, settings)
+    if captions is not None and providers is not None and providers.director is not None:
+        # The director renders its own captions; a job that picks its caption look runs the one-shot pipeline.
+        from dataclasses import replace
+
+        providers = replace(providers, director=None)
     directory = job_dir(settings.data_dir, job.tenant_id, job.id)
     last = {"t": 0.0, "p": -1.0}
 
@@ -240,6 +309,8 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
 
     try:
         with _Heartbeat(job_id):
+            if not uploaded:
+                voiceover = _voiceover(job, settings)
             if uploaded:
                 summary = _run_upload_job(job, settings, directory, on_progress)
             else:
@@ -254,6 +325,8 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
                     template=template,
                     max_duration_ms=_max_duration_ms(job.tenant_id),
                     look=look,
+                    voiceover=voiceover,
+                    **({"captions": captions} if captions is not None else {}),
                 )
             from video_studio.metadata import write_bundle
 

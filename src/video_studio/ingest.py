@@ -4,9 +4,12 @@ Layout: <data_dir>/tenants/<tenant_id>/uploads/<upload_id>/source  (one file, no
 An upload is received in chunks into `source.part`, then `finalize` checks it in three steps:
   1. magic bytes say MP4/MOV (ISO BMFF) or Matroska/WebM;
   2. ffprobe, under the renderer's CPU limit and timeout, reading only the local file (protocol whitelist `file`);
-  3. the probe result must have a video stream in an allowed codec, an audio stream, sane dimensions, and a
-     duration within the tenant plan's cap.
+  3. the probe result must have a video stream in an allowed codec, an audio stream, sane dimensions, a
+     duration within the tenant plan's cap, and a video track as long as that duration (the audio may be shorter).
 Only then is the file renamed to `source` and marked ready.
+
+A voiceover (VS-11-004) is an audio upload: the file name ends in .wav, .mp3 or .m4a, and the same three steps
+check for a WAV/MP3/M4A container with an audio track in an allowed codec and no video track.
 """
 
 from __future__ import annotations
@@ -25,10 +28,20 @@ CONTAINERS = {"mov,mp4,m4a,3gp,3g2,mj2": "mov", "matroska,webm": "matroska"}
 # Demuxer ffprobe is forced to use for each family sniff() recognises, so it never guesses from the content.
 FAMILY_DEMUXERS = {"isobmff": "mov", "matroska": "matroska"}
 VIDEO_CODECS = frozenset({"h264", "hevc", "vp8", "vp9", "av1", "mpeg4", "prores"})
-EXTENSIONS = frozenset({".mp4", ".mov", ".m4v", ".webm", ".mkv"})
+VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".m4v", ".webm", ".mkv"})
+AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a"})
+EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS
+# Voiceover audio: demuxers ffprobe reports -> the format forced when ffmpeg reads the file later.
+AUDIO_CONTAINERS = {"wav": "wav", "mp3": "mp3", "mov,mp4,m4a,3gp,3g2,mj2": "mov"}
+AUDIO_FAMILY_DEMUXERS = {"wav": "wav", "mp3": "mp3", "isobmff": "mov"}
+AUDIO_CODECS = frozenset({"pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le", "pcm_u8", "mp3", "aac", "alac"})
+# A voiceover file is at most this big whatever the plan allows for videos (a 10-minute 48 kHz stereo WAV is 110 MB).
+MAX_AUDIO_BYTES = 150 * 1024 * 1024
 MAX_DIMENSION = 4096
 CHUNK_SIZE = 4 * 1024 * 1024  # below the dashboard proxy's 10 MB request-body limit
 PROBE_TIMEOUT_S = 30
+# A video track may end this much before or after the length the file states (encoders round the last frame).
+DURATION_TOLERANCE_MS, DURATION_TOLERANCE_SHARE = 1500, 0.10
 
 
 class UploadRejected(ValueError):
@@ -54,10 +67,22 @@ def clean_filename(name: str) -> str:
     return base[:200] or "video"
 
 
+def is_audio(name: str) -> bool:
+    """An upload is a voiceover when its file name ends in an audio extension."""
+    return Path(clean_filename(name)).suffix.lower() in AUDIO_EXTENSIONS
+
+
+def upload_kind(name: str) -> str:
+    return "audio" if is_audio(name) else "video"
+
+
 def check_extension(name: str) -> None:
     suffix = Path(clean_filename(name)).suffix.lower()
     if suffix not in EXTENSIONS:
-        raise UploadRejected(f"unsupported file type {suffix or '(none)'}; upload {', '.join(sorted(EXTENSIONS))}")
+        raise UploadRejected(
+            f"unsupported file type {suffix or '(none)'}; upload a video ({', '.join(sorted(VIDEO_EXTENSIONS))}) "
+            f"or a voiceover ({', '.join(sorted(AUDIO_EXTENSIONS))})"
+        )
 
 
 def append_chunk(path: Path, offset: int, data: bytes) -> int:
@@ -79,6 +104,19 @@ def sniff(path: Path) -> str:
     if head[:4] == b"\x1a\x45\xdf\xa3":
         return "matroska"
     raise UploadRejected("this file is not an MP4, MOV, WebM or MKV video")
+
+
+def sniff_audio(path: Path) -> str:
+    """Audio family from magic bytes: 'wav', 'mp3' or 'isobmff' (M4A). Raises UploadRejected otherwise."""
+    with path.open("rb") as f:
+        head = f.read(16)
+    if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+        return "wav"
+    if head[:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0):
+        return "mp3"
+    if len(head) >= 12 and head[4:8] == b"ftyp":
+        return "isobmff"
+    raise UploadRejected("this file is not a WAV, MP3 or M4A audio file")
 
 
 def _limits(timeout: int):
@@ -157,6 +195,22 @@ def _rotation(stream: dict) -> int:
     return int(tag) % 360 if tag and str(tag).lstrip("-").isdigit() else 0
 
 
+def durations_agree(a_ms: int, b_ms: int) -> bool:
+    return abs(a_ms - b_ms) <= max(DURATION_TOLERANCE_MS, max(a_ms, b_ms) * DURATION_TOLERANCE_SHARE)
+
+
+def stream_duration_ms(stream: dict) -> int | None:
+    """A stream's own length: `duration` (MP4/MOV) or the DURATION tag (Matroska writes HH:MM:SS.fffffffff)."""
+    try:
+        if stream.get("duration") not in (None, "", "N/A"):
+            return round(float(stream["duration"]) * 1000)
+        tags = {k.upper(): v for k, v in (stream.get("tags") or {}).items()}
+        h, m, sec = str(tags["DURATION"]).split(":")
+        return round((int(h) * 3600 + int(m) * 60 + float(sec)) * 1000)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def validate_probe(info: dict, max_duration_s: int, family: str) -> MediaInfo:
     """Apply the acceptance rules to an ffprobe result. Raises UploadRejected with a user-facing reason."""
     fmt = info.get("format") or {}
@@ -190,6 +244,14 @@ def validate_probe(info: dict, max_duration_s: int, family: str) -> MediaInfo:
         raise UploadRejected(
             f"the video is {duration_ms / 1000:.0f} s long; your plan allows up to {max_duration_s} s per upload"
         )
+    # An audio track that ends early is normal (it is padded with silence later); a video track that does not
+    # match the stated length means the header does not describe the streams.
+    video_ms = stream_duration_ms(v)
+    if video_ms is not None and not durations_agree(video_ms, duration_ms):
+        raise UploadRejected(
+            f"the file says it is {duration_ms / 1000:.1f} s long but its video track lasts {video_ms / 1000:.1f} s; "
+            "the file may be damaged or mislabelled, so re-export it and upload it again"
+        )
     rotation = _rotation(v)
     if rotation in (90, 270):
         width, height = height, width
@@ -197,16 +259,69 @@ def validate_probe(info: dict, max_duration_s: int, family: str) -> MediaInfo:
     return MediaInfo(container, duration_ms, width, height, _fps(v), v["codec_name"], audio_codec, rotation)
 
 
-def finalize(part: Path, dest: Path, max_duration_s: int) -> tuple[MediaInfo, str]:
-    """Check a fully received upload and move it into place. Returns its media info and sha256.
+@dataclass(frozen=True)
+class AudioInfo:
+    container: str  # demuxer to force when reading: 'wav', 'mp3' or 'mov'
+    duration_ms: int
+    audio_codec: str
+    sample_rate: int
+    channels: int
+
+    def to_json(self) -> dict:
+        return asdict(self)
+
+
+def validate_audio_probe(info: dict, max_duration_s: int, family: str) -> AudioInfo:
+    """Acceptance rules for a voiceover: WAV/MP3/M4A, one audio track in an allowed codec, no video, 1 s to the cap."""
+    fmt = info.get("format") or {}
+    container = AUDIO_CONTAINERS.get(fmt.get("format_name", ""))
+    if container is None:
+        raise UploadRejected("unsupported audio container; upload WAV, MP3 or M4A")
+    if AUDIO_FAMILY_DEMUXERS[family] != container:
+        raise UploadRejected("the file's contents do not match its container")
+    streams = info.get("streams") or []
+    if any(s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic") for s in streams):
+        raise UploadRejected("this audio file has a video track; upload the video itself, or audio only")
+    audio = [s for s in streams if s.get("codec_type") == "audio"]
+    if not audio:
+        raise UploadRejected("no audio track found")
+    a = audio[0]
+    if a.get("codec_name") not in AUDIO_CODECS:
+        raise UploadRejected(f"unsupported audio codec {a.get('codec_name')}; use PCM WAV, MP3 or AAC")
+    try:
+        duration_ms = round(float(fmt.get("duration") or a.get("duration")) * 1000)
+    except (TypeError, ValueError) as exc:
+        raise UploadRejected("the audio has no readable duration") from exc
+    if duration_ms < 1000:
+        raise UploadRejected("the audio is shorter than one second")
+    if duration_ms > max_duration_s * 1000:
+        raise UploadRejected(
+            f"the audio is {duration_ms / 1000:.0f} s long; your plan allows voiceovers up to {max_duration_s} s"
+        )
+    try:
+        rate, channels = int(a.get("sample_rate") or 0), int(a.get("channels") or 0)
+    except ValueError as exc:
+        raise UploadRejected("the audio track could not be read") from exc
+    if not (8000 <= rate <= 192000 and 1 <= channels <= 8):
+        raise UploadRejected("the audio track has an unsupported sample rate or channel count")
+    return AudioInfo(container, duration_ms, a["codec_name"], rate, channels)
+
+
+def finalize(part: Path, dest: Path, max_duration_s: int, audio: bool = False) -> tuple[MediaInfo | AudioInfo, str]:
+    """Check a fully received upload (a video, or a voiceover when `audio`) and move it into place.
+    Returns its media info and sha256.
 
     On rejection the partial file is deleted and UploadRejected is raised.
     """
     import hashlib
 
     try:
-        family = sniff(part)
-        media = validate_probe(ffprobe(part, demuxer=FAMILY_DEMUXERS[family]), max_duration_s, family)
+        if audio:
+            family = sniff_audio(part)
+            media = validate_audio_probe(ffprobe(part, demuxer=AUDIO_FAMILY_DEMUXERS[family]), max_duration_s, family)
+        else:
+            family = sniff(part)
+            media = validate_probe(ffprobe(part, demuxer=FAMILY_DEMUXERS[family]), max_duration_s, family)
     except UploadRejected:
         part.unlink(missing_ok=True)
         raise
@@ -229,6 +344,18 @@ def restore_part(data_dir: Path, tenant_id: uuid.UUID, upload_id: uuid.UUID) -> 
         source.replace(part)
 
 
+def uses_upload(upload_id):
+    """SQL condition: a job made from this upload, as its source video or as its voiceover.
+
+    `upload_id` is a UUID, or a column such as Upload.id for a correlated subquery."""
+    from sqlalchemy import String, cast, or_
+
+    from video_studio.db import Job
+
+    ref = str(upload_id) if isinstance(upload_id, uuid.UUID) else cast(upload_id, String)
+    return or_(Job.source_upload_id == upload_id, Job.options["voiceover_upload_id"].as_string() == ref)
+
+
 def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
     """Delete abandoned uploads (all tenants, or one): unfinished past PENDING_UPLOAD_TTL, or ready past
     READY_UPLOAD_TTL with no queued or running job. A completion check that died (process killed) is returned to
@@ -240,7 +367,7 @@ def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
     from video_studio.quotas import PENDING_UPLOAD_TTL, READY_UPLOAD_TTL
 
     now = utcnow()
-    in_use = exists().where(Job.source_upload_id == Upload.id, Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING]))
+    in_use = exists().where(uses_upload(Upload.id), Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING]))
     q = select(Upload).where(
         or_(
             and_(Upload.status == UploadStatus.PENDING, Upload.created_at < now - PENDING_UPLOAD_TTL),
