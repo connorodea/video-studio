@@ -120,6 +120,11 @@
       "phase": "P9",
       "name": "Decision-gated AI generation (avatars, voices, music)",
       "exit_gate": "Connor's decision recorded in docs/DECISIONS.md, then tasks accepted with evidence"
+    },
+    {
+      "phase": "P10",
+      "name": "Finished-video quality: transitions, effects, subtitles, voiceovers",
+      "exit_gate": "All critical tasks accepted with evidence"
     }
   ],
   "tasks": [
@@ -827,7 +832,7 @@
       "id": "VS-07-005",
       "phase": "P6",
       "title": "Caption style pack: 12+ templates, active-word highlight, emojis, custom fonts",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P1",
       "owner": "",
       "dependencies": [
@@ -836,7 +841,7 @@
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWcxFMr6PhRvj",
-      "evidence": "",
+      "evidence": "Delivered as VS-11-003 (PR feat/caption-styles); see that entry.",
       "acceptance": [
         "At least 12 caption templates, each with a preview frame in GET /v1/templates",
         "Per-word highlight color and emphasis words in CaptionStyle and the caption editor",
@@ -853,6 +858,36 @@
         "F-58"
       ],
       "evidence_required": "Real playable MP4 rendered through the API on a local stack, attached to the PR: ffprobe shows the expected resolution (1080x1920 unless stated), H.264 + AAC with an audible audio stream, duration within 150 ms of the timeline; sampled frames show the captions/visuals the task changes; scripts/gate.sh green on the PR head",
+      "needs_decision": false
+    },
+    {
+      "id": "VS-11-003",
+      "phase": "P6",
+      "title": "Subtitles: caption style pack, tenant fonts, per-job caption_style",
+      "status": "In Review",
+      "priority": "P1",
+      "owner": "",
+      "dependencies": [],
+      "points": 5,
+      "linear_id": "",
+      "todoist_id": "6hrG74Mm2wfXx3wj",
+      "evidence": "PR feat/caption-styles. 14 named styles (5 existing + classic, neon, typewriter, underline, minimal, headline, bounce, fire, soft-fade) kept inside the 9:16 safe zone (10% top, 20% bottom); active-word looks (highlight, sweep, boxed, underline) use Whisper word timings when present, else character-weighted cue timing; emoji icons on key words per style or caption_emoji. Tenant TTF/OTF fonts: POST/GET/DELETE /v1/caption-fonts, 5 MiB default limit, sfnt check + sandboxed load, license_attestation required, 20 per tenant. POST /v1/jobs caption_style/caption_font/caption_emoji (defaults unchanged); GET /v1/caption-styles + /v1/caption-styles/{id}/preview.png. CLI make/render flags, caption-styles + fonts commands; TUI and dashboard pickers. API stack (uvicorn + celery solo, espeak, scratch DB): font 201, bad font 422, other tenant font 404 and job-with-font 404, unknown style 422, replay 409; job fire+tenant font+emoji succeeded, ffprobe 1080x1920 h264+aac 27.000 s vs timeline 26987 ms, mean -24.1 dB; frames show block font, orange active word, icons. Combined 4-style MP4 (neon, headline, bounce, underline+tenant font) 32.000 s h264+aac. Evidence: /Volumes/ToshibaODEA/agent-runs/subtitles/evidence/.",
+      "acceptance": [
+        "12+ named caption styles (font, colour, outline, box, position within safe zones, animation incl. active-word highlight, optional emoji)",
+        "Custom font upload per tenant (TTF/OTF, size limit, license attestation)",
+        "Per-job caption_style in API, dashboard and TUI; GET /v1/caption-styles with preview PNGs",
+        "Burned-in captions stay on by default; existing jobs and calls behave the same",
+        "Tenant isolation: another tenant's key gets 404 for every new resource",
+        "Unit + integration tests, positive and negative; evidence MP4 with at least 3 styles"
+      ],
+      "effort": "M",
+      "feature_map": [
+        "F-54",
+        "F-59",
+        "F-60",
+        "F-58"
+      ],
+      "evidence_required": "Real playable 1080x1920 MP4 (h264+aac, duration within 150 ms of the timeline) showing at least 3 styles; frames checked",
       "needs_decision": false
     },
     {
@@ -1917,6 +1952,47 @@
       "decision_question": "Face swap carries deepfake risk; the recommendation is to not build it. Confirm skip, or approve with what safeguards?"
     },
     {
+      "id": "VS-11-001",
+      "title": "Transitions on every video: every template (incl. default) cuts scenes with a transition; per-job transition choice in API/dashboard/TUI",
+      "priority": "P1",
+      "points": 5,
+      "todoist_id": "6hrG7469M2F2MM3C",
+      "acceptance": [
+        "Every template, including the default, has scene transitions from the FilmFusion pack",
+        "Without the pack, render succeeds with plain ffmpeg xfade transitions and result.warnings",
+        "POST /v1/jobs `transition` (GET /v1/transitions lists names; unknown = 422) in API, dashboard create form and TUI create screen",
+        "Unit + integration tests, positive and negative"
+      ],
+      "phase": "P10",
+      "owner": "claude",
+      "dependencies": [],
+      "linear_id": "",
+      "effort": "M",
+      "evidence_required": "Real 1080x1920 MP4 per template; ffprobe h264+aac, duration within 150 ms; frames checked",
+      "status": "In Review",
+      "evidence": "Evidence in /Volumes/ToshibaODEA/agent-runs/transitions-effects/evidence/: one 1080x1920 h264+aac MP4 per template (bold, minimal, karaoke, calm, vintage-film, vhs, cinematic) with the pack, plus bold-nopack (xfade fallback + warning), minimal-circleopen-noeffects and a hard-cut control; ffprobe.txt (duration diff 0-2 ms), cut-check.txt (frame change at every cut), frames/*.png Re-merged with main (caption styles, voiceovers, visuals) 2026-10-30: /Volumes/ToshibaODEA/agent-runs/loop-12h/iter1/pr86-evidence/ transition=circleopen + caption_style=neon render, ffprobe h264 1080x1920 + aac, 23.900 s = timeline; test_transition_and_caption_style_render_together."
+    },
+    {
+      "id": "VS-11-002",
+      "title": "Effects on every video: grade/texture/overlay presets per template, per-job effects option, render evidence per template",
+      "priority": "P1",
+      "points": 5,
+      "todoist_id": "6hrG74CvCxg597JC",
+      "acceptance": [
+        "Every template has an effects preset (grade, texture/overlay)",
+        "POST /v1/jobs `effects` on/off in API, dashboard and TUI",
+        "One evidence MP4 per template"
+      ],
+      "phase": "P10",
+      "owner": "claude",
+      "dependencies": [],
+      "linear_id": "",
+      "effort": "M",
+      "evidence_required": "Real 1080x1920 MP4 per template; ffprobe h264+aac, duration within 150 ms; frames checked",
+      "status": "In Review",
+      "evidence": "Evidence in /Volumes/ToshibaODEA/agent-runs/transitions-effects/evidence/: one 1080x1920 h264+aac MP4 per template (bold, minimal, karaoke, calm, vintage-film, vhs, cinematic) with the pack, plus bold-nopack (xfade fallback + warning), minimal-circleopen-noeffects and a hard-cut control; ffprobe.txt (duration diff 0-2 ms), cut-check.txt (frame change at every cut), frames/*.png Re-merged with main (caption styles, voiceovers, visuals) 2026-10-30: /Volumes/ToshibaODEA/agent-runs/loop-12h/iter1/pr86-evidence/ transition=circleopen + caption_style=neon render, ffprobe h264 1080x1920 + aac, 23.900 s = timeline; test_transition_and_caption_style_render_together."
+    },
+    {
       "id": "VS-11-004",
       "title": "Voiceovers: per-template voices and bring-your-own voiceover uploads",
       "status": "In Review",
@@ -2004,6 +2080,31 @@
       "status": "In Review",
       "title": "Dashboard UI/UX pass: one create path, actionable job errors, download-then-delete",
       "todoist_id": "6hrJcM9qCWRj3P3C"
+    },
+    {
+      "acceptance": [
+        "POST /v1/jobs and POST /v1/batches accept visuals = ai | stock; any other value is 422; not with source_upload_id",
+        "No choice keeps current behaviour: ai on a server whose VS_MEDIA_PROVIDER is replicate/fal",
+        "stock uses only free stock providers (Pixabay/Pexels, else procedural) and makes zero paid media calls (test fails if any paid provider is built)",
+        "ai on a server without an AI provider falls back to stock with a job warning (result.warnings)",
+        "GET /v1/visuals lists the choices, the default and a cost note built from the server's price settings; dashboard create form and TUI create screen show the choice and its cost note; CLI make/batch/render --visuals and `video-studio visuals`",
+        "Choice recorded in job result.visuals {requested, used, warning?}; docs/API.md and docs/CLI.md updated"
+      ],
+      "dependencies": [],
+      "effort": "M",
+      "evidence": "PR feat/visuals-choice. tests/test_visuals.py (14 tests, DB tests run). Real render with visuals=stock on a server configured for Replicate+fal (dummy keys, every paid media class guarded): /Volumes/ToshibaODEA/agent-runs/e2e-fixes/visuals-choice/evidence/visuals-stock.mp4: ffprobe 1080x1920 h264 + aac, 24.5 s, mean -24.4 dB, 6 Pexels clips (media_sources.txt), captions burned (contact.png), PAID_MEDIA_CALLS=0.",
+      "evidence_required": "Test proving zero paid media calls for stock; one real 1080x1920 MP4 with visuals=stock, ffprobe h264+aac, frames checked",
+      "feature_map": [],
+      "id": "VS-11-008",
+      "linear_id": "",
+      "needs_decision": false,
+      "owner": "",
+      "phase": "P6",
+      "points": 3,
+      "priority": "P2",
+      "status": "In Review",
+      "title": "Per-job visuals: ai | stock",
+      "todoist_id": "6hrWW6mP5vmpFWGj"
     }
   ],
   "integration": {

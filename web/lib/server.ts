@@ -1,6 +1,8 @@
 import { api } from "./api";
+import { parseCaptionFonts, type CaptionFont } from "./captionFonts";
 import { parseCaptionStyles, type CaptionStyleOption } from "./captionStyles";
 import { parseTemplates, type Template } from "./templates";
+import { parseVisuals, type VisualsCatalog } from "./visuals";
 import { parseVoices, type Voice } from "./voices";
 import type { Account, Job } from "./types";
 
@@ -39,6 +41,17 @@ export async function getAccount(): Promise<Account | null> {
   }
 }
 
+/** This tenant's uploaded caption fonts; empty when there are none or the API is down. */
+export async function getCaptionFonts(): Promise<CaptionFont[]> {
+  try {
+    const res = await api("/v1/caption-fonts");
+    if (!res.ok) return [];
+    return parseCaptionFonts(await res.json());
+  } catch {
+    return [];
+  }
+}
+
 /** Narration voices (Kokoro on this server, then the user's Voicebox profiles); empty when the API is down.
  *  `voiceboxError` is set when a Voicebox is connected but could not be listed. */
 export async function getVoices(): Promise<{ voices: Voice[]; voiceboxError: string | null }> {
@@ -63,6 +76,17 @@ export async function getVoiceboxConnection(): Promise<VoiceboxConnection | null
     return { base_url: d.base_url, has_token: d.has_token === true, updated_at: String(d.updated_at ?? "") };
   } catch {
     return null;
+  }
+}
+
+/** The per-job visuals choices and their cost notes; no options when the API is down (the server default applies). */
+export async function getVisuals(): Promise<VisualsCatalog> {
+  try {
+    const res = await api("/v1/visuals");
+    if (!res.ok) return { default: null, options: [] };
+    return parseVisuals(await res.json());
+  } catch {
+    return { default: null, options: [] };
   }
 }
 

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from video_studio.timeline import CaptionStyle, Card, Timeline, VisualClip
+from video_studio.timeline import Caption, CaptionStyle, Card, CutFx, Timeline, VisualClip
 
 FONT_PATH = Path(__file__).resolve().parent / "assets" / "fonts" / "DejaVuSans-Bold.ttf"
 MAX_ZOOM = 1.15
@@ -267,6 +267,125 @@ def render_card_png(card: Card, width: int, height: int, out: Path) -> CaptionIm
     return CaptionImage(out, 0, 0)
 
 
+def xfade_frames(tl: Timeline, visuals: list[VisualClip]) -> list[int]:
+    """Frames of xfade at each boundary (visual i -> i+1); 0 = hard cut. A transition is at most half of each
+    neighbouring scene, so two transitions in one scene never overlap, and is dropped below 2 frames."""
+    by_at = {c.at_ms: c for c in tl.cuts}
+    fps = tl.fps
+    lengths = [_frame(v.start_ms + v.duration_ms, fps) - _frame(v.start_ms, fps) for v in visuals]
+    out = []
+    for i in range(len(visuals) - 1):
+        cut = by_at.get(visuals[i + 1].start_ms)
+        n = min(_frame(cut.duration_ms, fps), lengths[i] // 2, lengths[i + 1] // 2) if cut else 0
+        out.append(n if n >= 2 else 0)
+    return out
+
+
+def _xfade_base_cmd(
+    tl: Timeline,
+    segments: list[Path],
+    heads: list[int],
+    cuts: list[CutFx | None],
+    d: list[int],
+    lengths: list[int],
+    out: Path,
+) -> list[str]:
+    """Join the scene segments with xfade transitions. Segment i holds its scene plus the second half of the next
+    transition; `heads[i]` frames of its first picture are held in front for the first half of the previous one.
+    Each xfade starts half a transition before the cut, so the result has exactly the timeline's frame count."""
+    fps = tl.fps
+    inputs: list[str] = []
+    filters: list[str] = []
+    for i, seg in enumerate(segments):
+        inputs += ["-threads", "1", "-i", str(seg)]
+        pad = f"tpad=start={heads[i]}:start_mode=clone," if heads[i] else ""
+        filters.append(f"[{i}:v]{pad}settb=1/{fps},setpts=N,format=yuv420p[s{i}]")
+    cur, length = "s0", lengths[0]
+    for i in range(1, len(segments)):
+        nxt = f"x{i}"
+        n = d[i - 1]
+        cut = cuts[i - 1]
+        if n and cut is not None:
+            filters.append(
+                f"[{cur}][s{i}]xfade=transition={cut.name}:duration={n / fps:.6f}:"
+                f"offset={(length - n) / fps:.6f}[{nxt}]"
+            )
+            length += lengths[i] - n
+        else:
+            filters.append(f"[{cur}][s{i}]concat=n=2:v=1:a=0[{nxt}]")
+            length += lengths[i]
+        cur = nxt
+    filters.append(f"[{cur}]{BT709}[base]")
+    graph = out.parent / "base_filters.txt"
+    graph.write_text(";\n".join(filters))
+    return [
+        _ffmpeg(),
+        "-hide_banner",
+        "-y",
+        *inputs,
+        "-/filter_complex",
+        str(graph),
+        "-map",
+        "[base]",
+        *BT709_OUT,
+        "-an",
+        *_threads(),
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "18",
+        "-pix_fmt",
+        "yuv420p",
+        "-r",
+        str(fps),
+        str(out),
+    ]
+
+
+def caption_words(captions: list[Caption]) -> list:
+    """Word timings for every caption: recognised ones when the caption has them, else the cue's time shared by
+    character count (the same weighting the cue planner uses)."""
+    import re
+
+    from video_studio.edit_ops import Word
+
+    out: list[Word] = []
+    for c in captions:
+        end = c.start_ms + c.duration_ms
+        if c.words:
+            out += [Word(w.text, max(c.start_ms, w.start_ms), min(end, max(w.end_ms, w.start_ms + 1))) for w in c.words]
+            continue
+        tokens = c.text.split()
+        weights = [max(1, len(re.sub(r"[^\w]", "", t))) for t in tokens]
+        total, acc = sum(weights), 0
+        for t, w in zip(tokens, weights, strict=True):
+            start = c.start_ms + round(c.duration_ms * acc / total)
+            acc += w
+            out.append(Word(t, start, max(start + 1, c.start_ms + round(c.duration_ms * acc / total))))
+    return out
+
+
+def render_caption_track(tl: Timeline, work_dir: Path, font_path: Path | None) -> Path:
+    """Rasterize the timeline's caption preset into one transparent overlay stream (an ffmpeg concat list)."""
+    from video_studio import caption_styles as cs
+
+    assert tl.caption_preset is not None
+    spec = cs.get_style(tl.caption_preset.style)
+    if tl.caption_preset.emoji is not None:
+        spec = spec.model_copy(update={"emoji": tl.caption_preset.emoji})
+    pages: list[cs.Page] = []
+    # Pages never span two cues, so nothing shows across a <break>; inside a cue a page holds until the next one.
+    for c in tl.captions():
+        cue = cs.group_pages(caption_words([c]), spec.words_per_page, hold_ms=0)
+        for k, page in enumerate(cue):
+            end = cue[k + 1].start_ms if k + 1 < len(cue) else c.start_ms + c.duration_ms
+            pages.append(cs.Page(page.words, page.start_ms, max(end, page.start_ms + 1)))
+    raster = cs.rasterize(pages, spec, tl.duration_ms, work_dir / "captions", tl.width, tl.height, font_path=font_path)
+    return raster.concat_file
+
+
 Progress = Callable[[float, str], None]
 SEGMENT_SHARE = 0.45  # share of render time spent on per-scene segments; the rest is the final encode
 
@@ -292,7 +411,12 @@ def render(
     fx = fxmod.usable_effects(tl.effects, effects_root)
     fps = tl.fps
 
+    # xfade at scene cuts: frames per boundary; a segment is rendered longer by the second half of the next one.
+    d = xfade_frames(tl, visuals)
+    tails = [n - n // 2 for n in d] + [0]
+    heads = [0] + [n // 2 for n in d]
     segments: list[Path] = []
+    lengths: list[int] = []
     for i, clip in enumerate(visuals):
         frames = _frame(clip.start_ms + clip.duration_ms, fps) - _frame(clip.start_ms, fps)
         if frames < 1:
@@ -300,30 +424,36 @@ def render(
         asset = tl.asset(clip.asset_id)
         seg = work_dir / f"seg_{i:03d}.mp4"
         progress(SEGMENT_SHARE * i / len(visuals), f"scene {i + 1}/{len(visuals)}")
-        _run(_segment_cmd(tl, clip, asset_root / asset.path, asset.kind, frames, seg), timeout_s)
+        _run(_segment_cmd(tl, clip, asset_root / asset.path, asset.kind, frames + tails[i], seg), timeout_s)
         segments.append(seg)
+        lengths.append(heads[i] + frames + tails[i])
     progress(SEGMENT_SHARE, "compositing captions and audio")
 
-    concat_list = work_dir / "segments.txt"
-    concat_list.write_text("".join(f"file '{s.name}'\n" for s in segments))
     base = work_dir / "base.mp4"
-    _run(
-        [
-            _ffmpeg(),
-            "-hide_banner",
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(concat_list),
-            "-c",
-            "copy",
-            str(base),
-        ],
-        timeout_s,
-    )
+    if any(d):
+        by_at = {c.at_ms: c for c in tl.cuts}
+        cuts = [by_at.get(v.start_ms) for v in visuals[1:]]
+        _run(_xfade_base_cmd(tl, segments, heads, cuts, d, lengths, base), timeout_s)
+    else:
+        concat_list = work_dir / "segments.txt"
+        concat_list.write_text("".join(f"file '{s.name}'\n" for s in segments))
+        _run(
+            [
+                _ffmpeg(),
+                "-hide_banner",
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(concat_list),
+                "-c",
+                "copy",
+                str(base),
+            ],
+            timeout_s,
+        )
 
     # The base video never changes parameters on purpose; never rebuild the graph mid-stream (that drops captions).
     inputs: list[str] = ["-reinit_filter", "0", "-i", str(base)]
@@ -334,12 +464,24 @@ def render(
     for a in audio:
         inputs += ["-threads", "1", "-i", str(asset_root / tl.asset(a.asset_id).path)]
     caption_font = fxmod.font_path(fx, effects_root)
-    caption_imgs = [
-        render_caption_png(
-            c.text, tl.caption_style, tl.width, tl.height, work_dir / f"cap_{i:03d}.png", font_path=caption_font
-        )
-        for i, c in enumerate(tl.captions())
-    ]
+    if tl.caption_font is not None:
+        custom = asset_root / tl.caption_font.path
+        if custom.is_file():
+            caption_font = custom
+        else:
+            log.warning("caption font %s is missing; using the default font", tl.caption_font.id)
+    caption_track: Path | None = None
+    if tl.caption_preset is not None:
+        caption_track = render_caption_track(tl, work_dir, caption_font)
+        inputs += ["-threads", "1", "-protocol_whitelist", "file", "-f", "concat", "-i", str(caption_track)]
+        caption_imgs = []
+    else:
+        caption_imgs = [
+            render_caption_png(
+                c.text, tl.caption_style, tl.width, tl.height, work_dir / f"cap_{i:03d}.png", font_path=caption_font
+            )
+            for i, c in enumerate(tl.captions())
+        ]
     card_imgs = [
         render_card_png(c, tl.width, tl.height, work_dir / f"card_{i:02d}.png") for i, c in enumerate(tl.cards())
     ]
@@ -347,7 +489,8 @@ def render(
         inputs += ["-threads", "1", "-i", str(ci.path)]
 
     v_label = "0:v"
-    first_cap = 1 + len(audio)
+    track_inputs = 1 if caption_track is not None else 0
+    first_cap = 1 + len(audio) + track_inputs
     # Effect inputs are appended after every caption and card still.
     first_fx = first_cap + len(caption_imgs) + len(card_imgs)
     fx_graph = fxmod.Graph()
@@ -356,8 +499,13 @@ def render(
         v_label = fxmod.video_graph(tl, fx, effects_root, "0:v", first_fx, fx_graph)
         filters += fx_graph.filters
         fx_graph.filters = []
+    if caption_track is not None:
+        filters.append(f"[{1 + len(audio)}:v]format=rgba[captrack]")
+        filters.append(f"[{v_label}][captrack]overlay=0:0:eof_action=pass:format=auto[vcap]")
+        v_label = "vcap"
     # Cards go on top of captions so the disclaimer is never covered; their stills follow the captions' inputs.
-    overlays = list(zip(tl.captions(), caption_imgs, strict=True)) + list(zip(tl.cards(), card_imgs, strict=True))
+    overlays = list(zip(tl.captions(), caption_imgs, strict=True)) if caption_imgs else []
+    overlays += list(zip(tl.cards(), card_imgs, strict=True))
     for i, (cue, ci) in enumerate(overlays):
         start, end = cue.start_ms / 1000, (cue.start_ms + cue.duration_ms) / 1000
         nxt = f"v{i}"

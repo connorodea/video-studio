@@ -206,6 +206,7 @@ async function fullFlow(page: Page, voiceboxUrl: string, voiceValue: RegExp | st
   await expect(page.getByTestId("local-voice-help")).toContainText(new URL(voiceboxUrl).host);
   await expect(page.locator("#speed")).toBeDisabled();
   await page.getByLabel("What's your video about?").fill("How tides actually work");
+  await page.getByTestId("effects").uncheck();
   await page.getByRole("button", { name: "Generate video" }).first().click();
 
   // The last step navigates to the new job, so "Start the video" is checked by the URL.
@@ -226,6 +227,8 @@ async function fullFlow(page: Page, voiceboxUrl: string, voiceValue: RegExp | st
   const opts = job.options as Record<string, unknown>;
   expect(typeof opts.voiceover_upload_id).toBe("string");
   expect(opts.voice).toBeUndefined();
+  // The form's look choices travel with a relayed job too.
+  expect(opts.effects).toBe(false);
   await page.reload();
   await page.screenshot({ path: evidenceDir ? `${evidenceDir}/${label}-job.png` : undefined, fullPage: true });
   return { jobId, uploadId: String(opts.voiceover_upload_id) };

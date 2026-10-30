@@ -212,13 +212,13 @@ def _job_providers(settings: Settings, template, tenant_id: uuid.UUID, opts: dic
     from video_studio.pipeline import build_providers
     from video_studio.voicebox import PREFIX, tts_for_job
 
-    voice, speed = opts.get("voice"), opts.get("speed")
+    voice, speed, visuals = opts.get("voice"), opts.get("speed"), opts.get("visuals")
     if not (isinstance(voice, str) and voice.startswith(PREFIX)):
-        return build_providers(settings, template, voice=voice, speed=speed)
+        return build_providers(settings, template, voice=voice, speed=speed, visuals=visuals)
     from dataclasses import replace
 
     tts = tts_for_job(settings, tenant_id, voice, speed)
-    providers = build_providers(settings, template)
+    providers = build_providers(settings, template, visuals=visuals)
     director = providers.director
     if director is not None:
         director = replace(director, tts=lambda _voice, _speed: tts, voice=None)
@@ -234,6 +234,49 @@ def _with_custom_script(providers: Providers, text: str) -> Providers:
     return replace(providers, script=CustomScriptProvider(text), director=None)
 
 
+def _caption_choice(job: Job, settings: Settings):
+    """The job's caption options, with the tenant's font file resolved (fetched from S3 when stored there).
+
+    A font deleted or missing since the job was created leaves captions in the default font."""
+    from video_studio.pipeline import CaptionChoice
+
+    opts = job.options or {}
+    if not any(k in opts for k in ("caption_style", "caption_font", "caption_emoji")):
+        return None
+    choice = CaptionChoice(style=opts.get("caption_style"), emoji=opts.get("caption_emoji"))
+    font_id = opts.get("caption_font")
+    if not font_id:
+        return choice
+    from dataclasses import replace
+
+    from video_studio.db import CaptionFont
+    from video_studio.fonts import font_key, font_path
+
+    with session_scope() as db:
+        font = db.get(CaptionFont, uuid.UUID(font_id))
+        if font is None or font.tenant_id != job.tenant_id:
+            log.warning("job %s: caption font %s no longer exists; using the default font", job.id, font_id)
+            return choice
+        name, fmt, sha = font.name, font.format, font.sha256
+    path = font_path(settings.data_dir, job.tenant_id, uuid.UUID(font_id), fmt)
+    if not path.exists() and settings.storage_backend == "s3":
+        from video_studio.objectstore import from_settings
+
+        from_settings(settings).get_file(font_key(job.tenant_id, uuid.UUID(font_id)), path)
+    return replace(choice, font_id=font_id, font_name=name, font_file=path, font_sha256=sha)
+
+
+def _record_visuals(summary: dict, job: Job, settings: Settings) -> None:
+    """The job's visuals choice (asked for and used) in its result, with a warning when "ai" fell back to stock."""
+    from video_studio.pipeline import resolve_visuals
+
+    choice = resolve_visuals(settings, (job.options or {}).get("visuals"))
+    summary["visuals"] = choice.provenance()
+    if choice.warning:
+        summary["warnings"] = [*summary.get("warnings", []), choice.warning]
+        log.warning("job %s: %s", job.id, choice.warning)
+
+
 def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
     job = claim(job_id)
     if job is None:
@@ -247,16 +290,23 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
 
     set_job_context(str(job.id), str(job.tenant_id))
     log.info("job started", extra={"attempt": job.attempts})
-    from video_studio.templates import get_template
+    from video_studio.templates import Look, get_template
 
     uploaded = job.source_upload_id is not None
     voiceover = None
     if not uploaded:
         template = get_template(job.template)
         opts = job.options or {}
+        look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
         providers = providers or _job_providers(settings, template, job.tenant_id, opts)
         if opts.get("script"):
             providers = _with_custom_script(providers, job.options["script"])
+    captions = None if uploaded else _caption_choice(job, settings)
+    if captions is not None and providers is not None and providers.director is not None:
+        # The director renders its own captions; a job that picks its caption look runs the one-shot pipeline.
+        from dataclasses import replace
+
+        providers = replace(providers, director=None)
     directory = job_dir(settings.data_dir, job.tenant_id, job.id)
     last = {"t": 0.0, "p": -1.0}
 
@@ -285,8 +335,12 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
                     on_progress=on_progress,
                     template=template,
                     max_duration_ms=_max_duration_ms(job.tenant_id),
+                    look=look,
                     voiceover=voiceover,
+                    **({"captions": captions} if captions is not None else {}),
                 )
+            if not uploaded:
+                _record_visuals(summary, job, settings)
             from video_studio.metadata import write_bundle
 
             try:

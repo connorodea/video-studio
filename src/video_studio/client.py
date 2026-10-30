@@ -113,13 +113,52 @@ class Client:
         script: str | None = None,
         voice: str | None = None,
         speed: float | None = None,
+        transition: str | None = None,
+        effects: bool | None = None,
         voiceover_upload_id: str | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        visuals: str | None = None,
     ) -> dict:
+        """Only options that are set are sent, so the server's defaults apply otherwise."""
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
-        given = (("script", script), ("voice", voice), ("speed", speed), ("voiceover_upload_id", voiceover_upload_id))
-        extra = {k: v for k, v in given if v is not None}
-        body = {"topic": topic, "template": template, **extra}
+        options = {
+            "visuals": visuals,
+            "script": script,
+            "voice": voice,
+            "speed": speed,
+            "transition": transition,
+            "effects": effects,
+            "voiceover_upload_id": voiceover_upload_id,
+            "caption_style": caption_style,
+            "caption_font": caption_font,
+            "caption_emoji": caption_emoji,
+        }
+        body = {"topic": topic, "template": template, **{k: v for k, v in options.items() if v is not None}}
         return self._check(self.http.post("/v1/jobs", json=body, headers=headers))
+
+    def caption_styles(self) -> list:
+        return self._check(self._get("/v1/caption-styles"))
+
+    def caption_style_preview(self, style_id: str, dest: Path) -> Path:
+        r = self._get(f"/v1/caption-styles/{style_id}/preview.png")
+        if r.is_error:
+            self._check(r)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(r.content)
+        return dest
+
+    def caption_fonts(self) -> list:
+        return self._check(self._get("/v1/caption-fonts"))
+
+    def upload_caption_font(self, path: Path, license_attestation: str, name: str = "") -> dict:
+        params = {"filename": path.name, "license_attestation": license_attestation, "name": name}
+        r = self.http.post("/v1/caption-fonts", params=params, content=path.read_bytes(), timeout=60)
+        return self._check(r)
+
+    def delete_caption_font(self, font_id: str) -> dict:
+        return self._check(self.http.delete(f"/v1/caption-fonts/{font_id}"))
 
     def voices(self) -> list:
         return self._check(self._get("/v1/voices"))
@@ -167,9 +206,6 @@ class Client:
             body["captions"] = options
         return self._check(self.http.post("/v1/jobs", json=body))
 
-    def caption_styles(self) -> list:
-        return self._check(self._get("/v1/caption-styles"))
-
     def export(self, job_id: str, preset: str) -> dict:
         return self._check(self.http.post(f"/v1/jobs/{job_id}/exports", json={"preset": preset}))
 
@@ -188,8 +224,14 @@ class Client:
     def recommendation(self, half_life_days: float = 30.0) -> dict:
         return self._check(self._get("/v1/recommendations", params={"half_life_days": half_life_days}))
 
+    def visuals(self) -> dict:
+        return self._check(self._get("/v1/visuals"))
+
     def templates(self) -> list:
         return self._check(self._get("/v1/templates"))
+
+    def transitions(self) -> list:
+        return self._check(self._get("/v1/transitions"))
 
     def create_batch(
         self,
@@ -198,9 +240,10 @@ class Client:
         template: str = "bold",
         voice: str | None = None,
         speed: float | None = None,
+        visuals: str | None = None,
     ) -> dict:
         body = {"name": name, "topics": topics, "template": template}
-        body.update({k: v for k, v in (("voice", voice), ("speed", speed)) if v is not None})
+        body.update({k: v for k, v in (("voice", voice), ("speed", speed), ("visuals", visuals)) if v is not None})
         return self._check(self.http.post("/v1/batches", json=body))
 
     def batch(self, batch_id: str) -> dict:

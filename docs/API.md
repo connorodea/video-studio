@@ -36,13 +36,50 @@ sizes scale with your plan.
 
 ## Quotas
 
-- Each plan carries a monthly job quota. Every accepted job consumes one unit:
-  `POST /v1/jobs` costs 1, and `POST /v1/batches` costs one per topic.
-- An exhausted budget makes the creation endpoints answer `429` with the quota reason
-  in `detail`. A batch whose remaining budget cannot cover all of its topics is
-  rejected as a whole, so a rejected batch never queues a partial set of jobs.
-- The quota resets at the start of each billing month. Review recent usage with
-  `GET /v1/analytics`; the plan sets both the quota and the rate limits.
+- Each plan carries a monthly render budget in seconds of finished video
+  (`limits.monthly_render_seconds` in `GET /v1/account`). Every succeeded job adds its
+  video length to `usage.render_seconds_used`.
+- An exhausted budget makes the creation endpoints answer `429` with
+  `{"detail": "monthly render quota exceeded"}` and `Retry-After` set to the seconds
+  until the next billing period. A batch or experiment whose estimated length does not
+  fit the remaining budget is rejected as a whole (`"these jobs would exceed the monthly
+  render quota"`), so a rejected batch never queues a partial set of jobs.
+- The budget resets at the start of each billing period. Review usage with
+  `GET /v1/account` or `GET /v1/analytics`; the plan sets the budget, the concurrency
+  limit and the rate limits.
+
+## Concurrency limit
+
+Each plan allows a fixed number of unfinished jobs at once
+(`limits.max_concurrent_jobs` in `GET /v1/account`: free 1, pro 3, business 10).
+Unfinished means `queued` or `running`; `usage.jobs_running` counts both.
+
+**Single-job endpoints do not queue past the limit.** When the tenant already has
+that many unfinished jobs, `POST /v1/jobs`, `POST /v1/jobs/{job_id}/edits` and
+`POST /v1/jobs/{job_id}/exports` create nothing and answer:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 30
+
+{"detail": "concurrency limit reached"}
+```
+
+`Retry-After` is always `30` for this case. It is a polling hint, not a promise: the
+slot frees only when one of your jobs reaches `succeeded`, `failed` or `cancelled`
+(`POST /v1/jobs/{job_id}/cancel` frees it at once). Wait, then replay the identical
+request with the same `Idempotency-Key`. The concurrency check runs before the monthly
+budget check, so a tenant at both limits sees this reason first.
+
+**Batches queue instead.** `POST /v1/batches` accepts more jobs than the limit: the
+extra jobs stay `queued`, and workers start at most `max_concurrent_jobs` of them at
+once. A batch is refused only when the total of unfinished jobs plus its topics would
+exceed ten times the limit (free 10, pro 30, business 100), or would not fit the
+monthly budget. That refusal is `429` with a `detail` such as
+`"too many queued jobs: 31 would exceed this plan's limit of 30"` and **no
+`Retry-After` header**: retrying the same batch fails again until enough jobs finish,
+so send fewer topics or wait. `POST /v1/experiments` follows the batch rules. To make
+many videos, use a batch instead of a loop of `POST /v1/jobs`.
 
 ## Idempotency
 
@@ -51,14 +88,16 @@ characters), scoped to your API key. Choose a fresh key for each logical job (a 
 works) and reuse it only for retries of that same request: a replay of a known key
 returns the job originally created for it instead of queueing a duplicate. A replay
 with a different `topic`, explicit `template`, `source_upload_id`, `captions` options,
-`script`, `voice` or `speed` answers `409`. Only `POST /v1/jobs` honors the header.
+`script`, `voice`, `speed` or `visuals` answers `409`. Only `POST /v1/jobs` honors the header.
 
 ## Errors
 
 Every non-2xx response is a JSON object with a single top-level `detail` field.
 
 - **String form**, for operational errors including `401` (bad key) and `429` (rate
-  limit or quota): `{"detail": "<message>"}`.
+  limit, concurrency limit or quota): `{"detail": "<message>"}`. Read `detail` to tell
+  the `429` cases apart (see [Concurrency limit](#concurrency-limit) and
+  [Quotas](#quotas)).
 - **List form**, for `422` validation failures. Each item carries `loc` (array
   locating the offending input), `msg` and `type` (strings), optionally `input`
   and `ctx`:
@@ -87,12 +126,12 @@ Every job endpoint returns `JobOut`, and `BatchOut.jobs` nests it.
 | `detail` | string or null | Human-readable detail for the current stage |
 | `attempts` | integer | Number of processing attempts so far |
 | `error` | string or null | Error message once the job has failed |
-| `result` | object or null | Result payload once the job has succeeded. Director jobs add `director`: `stages` (id, label, status, attempts, score, threshold, degraded, problems, cost_usd, tokens, seconds), `cost_usd`, `cap_usd`, `degraded`, `failed`; a failed director job keeps `{"director": ...}` here |
+| `result` | object or null | Result payload once the job has succeeded. Director jobs add `director`: `stages` (id, label, status, attempts, score, threshold, degraded, problems, cost_usd, tokens, seconds), `cost_usd`, `cap_usd`, `degraded`, `failed`; a failed director job keeps `{"director": ...}` here. `warnings` (list of strings) is present when the video was made with less than was asked, e.g. no effects pack |
 | `created_at` | string (date-time) | When the job was queued |
 | `started_at` | string (date-time) or null | When processing began |
 | `finished_at` | string (date-time) or null | When the job reached a terminal status |
 | `source_upload_id` | string (uuid) or null | The upload a captioning job was made from |
-| `options` | object or null | That job's `CaptionOptions` for a captioning job; for a topic job, only the options the caller set: `script`, `voice`, `speed` (null when none) |
+| `options` | object or null | That job's `CaptionOptions` for a captioning job; for a topic job, only the options the caller set: `script`, `voice`, `speed`, `visuals`, and `transition`/`effects` when not the default (null when none) |
 
 ## Endpoints
 
@@ -141,12 +180,32 @@ Request body (`application/json`, required) — `JobCreate`:
 | `source_upload_id` | string (uuid) | no | A `ready` upload from `POST /v1/uploads`: caption that video instead of generating one. The job's `topic` becomes the file name and `template` the caption style |
 | `captions` | object | no | Only with `source_upload_id` — `CaptionOptions`, below |
 | `script` | string | no | Narrate this text instead of a written script; not with `source_upload_id`. 20–5000 characters, at most 40 narration lines after splitting on `. ! ? …` (and CJK/Arabic marks; `2.5` and `1,000` are not breaks) and at each `<break>`. May use [script markup](#script-markup): blank lines for scenes, `[notes]` for visuals, `<break 1s>` for pauses; malformed markup is `422`. The `topic` becomes the title and the footage search term (a scene's `[note]` replaces the search term for that scene). Research and the director pipeline are skipped; a script that reads as medical fails the job (`error` says why) unless the operator set `VS_RESEARCH=off`. Echoed in `JobOut.options.script`; an `Idempotency-Key` replay with a different script is `409` |
+| `transition` | string | no | Scene transition, default `"auto"` (the template's own). `"none"` = hard cuts. `"film-burn"`, `"film-gate"`, `"glitch"` = FilmFusion pack transitions (need `effects: true`; without the pack the template's plain transition is used and `result.warnings` says so). Any other name from `GET /v1/transitions` is a plain ffmpeg xfade (`fade`, `dissolve`, `slideup`, `circleopen`, …) that needs no pack. Unknown name: `422`. Topic jobs only |
+| `effects` | boolean | no | Default `true`: the template's effects preset from the FilmFusion pack (colour grade, film/VHS texture, caption font, SFX, music bed). `false` = none of these; transitions still follow `transition`. When the server has no pack, the video still renders, with plain xfade transitions, and `result.warnings` says so. Topic jobs only |
 | `voice` | string | no | A voice `id` from `GET /v1/voices`; not with `source_upload_id`. Default: the template's voice (`voice` in `GET /v1/templates`) when it is installed on this server, else the server's voice (`VS_KOKORO_VOICE`); an espeak server ignores template voices. A voice that is not installed is `422`; so is any voice on a server that narrates with espeak (`VS_TTS_PROVIDER=espeak`): espeak voices are not mapped to Kokoro ones, so a job never silently gets a voice the caller did not pick. A `voicebox:<profile id>` voice narrates with the tenant's own Voicebox server (see [Voicebox](#voicebox-bring-your-own-voices)); it needs a saved connection that lists that profile (`422` otherwise, `503` when the Voicebox cannot be reached). Echoed in `JobOut.options.voice` |
 | `voiceover_upload_id` | string (uuid) | no | A `ready` audio upload (`kind: "audio"`, see [Voiceovers](#voiceovers)) that narrates the video instead of text-to-speech. Needs `topic` (the title and fallback footage search term); not with `source_upload_id`, `script`, `voice` or `speed` (`422`). Another tenant's or an unknown upload is `404`; one that is not `ready` is `409`; a video upload, a voiceover longer than the plan's video length minus the template's closing hold (`tail_ms`, 400–1200 ms), or a server without speech recognition (the `asr` extra) is `422`. Echoed in `JobOut.options.voiceover_upload_id`; an `Idempotency-Key` replay with a different one is `409` |
+| `caption_style` | string | no | A caption style `id` from `GET /v1/caption-styles`; not with `source_upload_id` (uploads use `captions.style`). Replaces the template's static captions with that style's animated caption track, timed per word (Whisper word timings when the `asr` extra is installed, else the cue's time shared by word length). Default (omitted): the template's own captions, exactly as before. Burned-in captions are on either way. Unknown id is `422`. A job with a caption style runs the one-shot pipeline even when `VS_PIPELINE=director` |
+| `caption_font` | string (uuid) | no | A font `id` from `GET /v1/caption-fonts` (this tenant's). Another tenant's or a deleted font is `404`. Without `caption_style` it changes only the template captions' font |
+| `caption_emoji` | boolean | no | Icons above key words (money, fast, idea …) on or off; needs `caption_style` (`422` without). Default: the style's own setting |
 | `speed` | number | no | 0.7–1.3, narration speed; 1.0 is the voice's natural pace (about 172 wpm). Default: the template's pace. Works with every engine (espeak: 172 × speed wpm; Voicebox: the audio's tempo is changed by this factor); not with `source_upload_id`. The director pipeline keeps its own 140–160 wpm pace gate and ignores it. Echoed in `JobOut.options.speed` |
+| `visuals` | string | no | `"ai"` (paid AI images, plus an AI clip for the first scenes) or `"stock"` (free Pexels/Pixabay footage, else procedural; **no paid media call is made**). Default: `"ai"` on a server whose `VS_MEDIA_PROVIDER` is `replicate` or `fal`, else `"stock"` (see `GET /v1/visuals`). Any other value is `422`; not with `source_upload_id` (`422`). `"ai"` on a server without a Replicate or fal key falls back to stock and the job's `result.warnings` says so. With the director pipeline, `"stock"` gives it no image generators. Echoed in `JobOut.options.visuals` |
+
+Caption options are echoed in `JobOut.options` (`caption_style`, `caption_font`, `caption_emoji`) and recorded in
+the job's `timeline.json` (`caption_preset`, and `caption_font` with the font copied into the job directory, so a
+later font delete does not change a finished video). An `Idempotency-Key` replay with different caption options is
+`409`.
 
 The voice, engine and speed that narrated a job are recorded in its `narration.json` (`engine`, `voice`,
 `speed`) and in the timeline's `narration` asset `provenance`.
+
+A finished topic job records its visuals in `result.visuals`: `{"requested": "ai" | "stock" | "default", "used":
+"ai" | "stock"}`, plus `warning` when `"ai"` fell back to stock (the same text is in `result.warnings`). Each
+visual's source (`replicate`, `fal`, `pexels`, `pixabay`, `procedural`) is in the timeline's asset `provenance`.
+
+`429` responses: `{"detail": "concurrency limit reached"}` with `Retry-After: 30` when the tenant already has
+`max_concurrent_jobs` jobs `queued` or `running` — the job is **not** queued (see
+[Concurrency limit](#concurrency-limit); use `POST /v1/batches` to queue more); `{"detail": "monthly render quota
+exceeded"}` with `Retry-After` until the next period; or a rate-limit `429`.
 
 #### Voiceovers
 
@@ -217,6 +276,13 @@ Pick a voice and speed (see `GET /v1/voices`):
 ```bash
 curl -s -X POST "$BASE/v1/jobs" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{"topic": "How tides work", "voice": "bf_emma", "speed": 1.2}'
+```
+
+Pick a caption style and your own font (see `GET /v1/caption-styles`, `POST /v1/caption-fonts`):
+
+```bash
+curl -s -X POST "$BASE/v1/jobs" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d "{\"topic\": \"How tides work\", \"caption_style\": \"neon\", \"caption_font\": \"$FONT_ID\"}"
 ```
 
 Narrate your own script:
@@ -349,6 +415,42 @@ Responses: `200` — array of template objects; `422` — validation error.
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/templates"
 ```
 
+### `GET /v1/transitions`
+
+The names `transition` accepts in `POST /v1/jobs`. Each entry: `id`, `name` (a label), `kind`: `template`
+(`auto`), `none`, `pack` (FilmFusion pack transitions; need the pack and `effects: true`) or `xfade` (plain
+ffmpeg transitions, always available).
+
+Parameters: `Authorization` header.
+
+Responses: `200` — array of transition objects.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/transitions"
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" "$BASE/v1/jobs" \
+  -d '{"topic": "How tides work", "transition": "circleopen", "effects": false}'
+```
+
+### `GET /v1/visuals`
+
+The per-job visuals choices, the one a job gets when it does not choose, and what each costs on this server. The
+`ai` cost note is built from the server's own price settings (`VS_REPLICATE_IMAGE_PRICE_USD`,
+`VS_REPLICATE_VIDEO_PRICE_USD`, `VS_REPLICATE_VIDEO_SCENES`, `VS_REPLICATE_MAX_USD_PER_JOB`, or the fal cap).
+
+```json
+{
+  "default": "ai",
+  "options": [
+    {"id": "ai", "name": "AI images", "available": true,
+     "cost_note": "paid: about $0.003 per AI image plus $0.05 per AI clip for the first 1 scene; capped at $0.25 a video"},
+    {"id": "stock", "name": "Free stock", "available": true,
+     "cost_note": "free: Pexels/Pixabay stock footage, no paid media calls"}
+  ]
+}
+```
+
+`available: false` on `ai` means the server has no AI media provider; a job that asks for it uses stock.
+
 ### `GET /v1/voices`
 
 Narration voices this tenant can pick, as one array in two groups (`provider`):
@@ -461,13 +563,77 @@ curl -s -X POST -H "Authorization: Bearer $KEY" "$BASE/v1/integrations/voicebox/
 
 ### `GET /v1/caption-styles`
 
-Animated caption styles for jobs made from uploads. Same shape as `GET /v1/templates` (`id`, `name`,
-`description`, `caption_style`) plus `animation` (`pop`, `highlight`, `sweep`, `emoji` or `boxed`) and
-`accent_color`. Pass an `id` as `captions.style` in `POST /v1/jobs`.
+Named caption styles, for generated videos (`caption_style` in `POST /v1/jobs`) and uploads (`captions.style`).
+Same shape as `GET /v1/templates` (`id`, `name`, `description`, `caption_style`) plus:
+
+| Field | Meaning |
+|---|---|
+| `animation` | `pop`, `bounce` (words appear one by one), `highlight` (the spoken word changes colour), `sweep` (colour fills each word as it is spoken), `boxed` (a box marks the spoken word), `underline` (a bar slides under the spoken word), `fade` (words fade in as spoken), `emoji`, `static` |
+| `accent_color` | Colour of the spoken word, underline or key words |
+| `font` | The default font; a `caption_font` replaces it |
+| `uppercase`, `words_per_page` | Text case and how many words show at once |
+| `position` | `upper`, `middle` or `lower`. Every style stays inside the 9:16 safe zone: below the top 10% and above the bottom 20% of the frame, which platform headers and buttons cover |
+| `box` | A rounded box is drawn behind the text |
+| `emoji` | Icons above key words by default (`caption_emoji` overrides) |
+| `active_word` | The style marks the word being spoken, using word timings |
+| `preview_url` | `GET /v1/caption-styles/{id}/preview.png` |
+
+Styles: `pop`, `highlight`, `sweep`, `emoji`, `boxed`, `classic`, `neon`, `typewriter`, `underline`, `minimal`,
+`headline`, `bounce`, `fire`, `soft-fade`. The first five keep their earlier look.
+
+Responses: `200`; `401` — bad key.
 
 ```bash
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/caption-styles"
 ```
+
+### `GET /v1/caption-styles/{style_id}/preview.png`
+
+A 360×640 PNG of the style on a plain gradient, third word just spoken. Public (no key): it holds no tenant data,
+so a page can use it as an `<img>` source. Cached for a day. `404` for an unknown style.
+
+```bash
+curl -s -o neon.png "$BASE/v1/caption-styles/neon/preview.png"
+```
+
+### `POST /v1/caption-fonts`
+
+Upload a TTF or OTF font for this tenant's captions. The request body is the raw font file
+(`Content-Type: application/octet-stream`); the rest are query parameters:
+
+| Parameter | Required | Meaning |
+|---|---|---|
+| `filename` | yes | 5–200 characters, must end in `.ttf` or `.otf` |
+| `license_attestation` | yes | 10–1000 characters: your statement that you may use this font in videos (for example `SIL Open Font License 1.1`). Stored with the font and returned by every font endpoint |
+| `name` | no | Display name (≤ 100 characters); default: the font's family and style |
+
+The font must start with a TrueType/OpenType signature (WOFF, WOFF2 and `.ttc` collections are refused) and must
+load and draw letters; this check runs in a separate process with a 15 s limit. The file is stored under a name
+built from UUIDs only. Limits: `VS_CAPTION_FONT_MAX_BYTES` (default 5 MiB) per file and
+`VS_CAPTION_FONTS_PER_TENANT` (default 20) per tenant.
+
+Responses: `201` — `CaptionFont` (`id`, `name`, `filename`, `format`, `family`, `size_bytes`, `sha256`,
+`license_attestation`, `created_at`); `401`; `409` — the tenant already has the maximum number of fonts; `413` —
+file too large; `422` — wrong extension, not a font, a font that does not load, or a missing/short attestation.
+
+```bash
+curl -s -X POST "$BASE/v1/caption-fonts?filename=Inter-Bold.ttf&license_attestation=SIL%20OFL%201.1" \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/octet-stream" --data-binary @Inter-Bold.ttf
+```
+
+### `GET /v1/caption-fonts`
+
+This tenant's fonts, newest first. Another tenant's fonts never appear.
+
+### `GET /v1/caption-fonts/{font_id}`
+
+One font. `404` when it does not exist or belongs to another tenant.
+
+### `DELETE /v1/caption-fonts/{font_id}`
+
+Delete the font file and record. Finished videos keep their look (each job holds its own copy); a queued job
+that has not started rendering falls back to the default font. `404` when it does not exist or belongs to
+another tenant.
 
 ### `POST /v1/uploads`
 
@@ -524,7 +690,10 @@ Check the fully received file and make it usable. The check runs before anything
 must be MP4/MOV or Matroska/WebM; `ffprobe` then reads only the local file (protocol whitelist `file`), with a CPU
 limit and a 30 s timeout; the result must have an H.264/HEVC/VP8/VP9/AV1/MPEG-4/ProRes video track, an audio
 track, a size within 16–4096 px and a length between 1 s and the plan's cap (free 120 s, pro 300 s,
-business 1800 s). `200` — `status: "ready"` with `duration_ms`, `width`, `height`. `422` — rejected (the reason is
+business 1800 s). The video track must last as long as the file says (within 1.5 s or 10%); a file whose header
+claims more than its video holds is rejected here, before any job is queued. An audio track that ends before the
+video is accepted, and the captioning job fills the rest with silence. `200` — `status: "ready"` with
+`duration_ms`, `width`, `height`. `422` — rejected (the reason is
 in `detail` and in the upload's `error`; the file is deleted). `409` — not all bytes received yet, or another
 `complete` call is still checking the file (status `completing`; poll `GET` until it is `ready` or `rejected`).
 A voiceover is checked the same way with its own rules: magic bytes must be WAV (`RIFF…WAVE`), MP3 (`ID3` or an
@@ -568,9 +737,11 @@ curl -s -X POST -H "Authorization: Bearer $KEY" "$BASE/v1/jobs/$JOB_ID/cancel"
 
 ### `POST /v1/batches`
 
-Queue one job per topic. Workers start at most the plan's concurrency limit at once
-(the rest wait in the queue); an exhausted monthly budget rejects the whole batch. Each
-topic consumes one unit of the monthly quota.
+Queue one job per topic. Unlike `POST /v1/jobs`, a batch is not refused at the
+concurrency limit: workers start at most the plan's limit at once and the rest wait in
+the queue (see [Concurrency limit](#concurrency-limit)). A batch that would exceed the
+queue cap (ten times the concurrency limit, counting jobs already unfinished) or the
+monthly budget is rejected whole with `429` and no `Retry-After`.
 
 Parameters: `Authorization` header.
 
@@ -583,8 +754,10 @@ Request body (`application/json`, required) — `BatchCreate`:
 | `template` | string | no | Defaults to `"bold"` |
 | `voice` | string | no | As in `POST /v1/jobs`; applied to every job |
 | `speed` | number | no | 0.7–1.3, as in `POST /v1/jobs`; applied to every job |
+| `visuals` | string | no | `"ai"` or `"stock"`, as in `POST /v1/jobs`; applied to every job (`422` on any other value) |
 
-Responses: `202` — `BatchOut`; `422` — validation error (including an unknown voice).
+Responses: `202` — `BatchOut`; `422` — validation error (including an unknown voice); `429` — queue cap or
+monthly budget (`detail` says which).
 
 `BatchOut` fields:
 
@@ -656,7 +829,8 @@ of it; at least one optional field must be set. `text` is whitespace-collapsed b
 | `max_width_ratio` | number | greater than 0.2, at most 1 | 0.86 |
 | `y_ratio` | number | 0–1 | 0.72 |
 
-Responses: `202` — `JobOut` for the new, queued job; `422` — validation error.
+Responses: `202` — `JobOut` for the new, queued job; `422` — validation error; `429` — concurrency limit
+(`"concurrency limit reached"`, `Retry-After: 30`; see [Concurrency limit](#concurrency-limit)) or quota.
 
 ```bash
 curl -s -X POST "$BASE/v1/jobs/$JOB_ID/edits" \
@@ -678,7 +852,8 @@ Request body:
 | `preset` | string | `vertical` (1080×1920), `square` (1080×1080) or `landscape` (1920×1080) |
 
 Responses: `202` with the child `JobOut` (`source_job_id` = the parent), `404` (not your job), `409` (parent not
-succeeded), `422` (unknown preset), `429` (quota or rate limit).
+succeeded), `422` (unknown preset), `429` (concurrency limit, quota or rate limit — see
+[Concurrency limit](#concurrency-limit)).
 
 ```bash
 curl -X POST localhost:8080/v1/jobs/$JOB_ID/exports -H "Authorization: Bearer $KEY" \
@@ -836,8 +1011,13 @@ LINKS=$(curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/jobs/$JOB_ID/files")
 
 # 4) Download — no Authorization header; the signed URL is the credential
 #    and stops working once it expires (re-run step 3 for fresh links).
-curl -fL -o video.mp4 "$(echo "$LINKS" | jq -r '.files.video')"  # adjust key as needed
+curl -fL -o video.mp4 "$(echo "$LINKS" | jq -r '.files["output.mp4"]')"
 ```
+
+If step 1 answers `429` with `"concurrency limit reached"`, `jq` prints `null`: your plan's
+`max_concurrent_jobs` jobs are still queued or running. Wait for one to finish (or cancel
+one), then re-run the script; the `Idempotency-Key` keeps it from creating a duplicate.
+For many videos at once, use `POST /v1/batches`, which queues past the limit.
 
 To iterate on the captions afterwards, `POST /v1/jobs/$JOB_ID/edits` and repeat steps
 2–4 with the new job's id.

@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { CaptionFont } from "@/lib/captionFonts";
+import { previewUrl, type CaptionStyleOption } from "@/lib/captionStyles";
 import {
   LOCAL_VOICE_PREFIX,
   LocalVoiceboxClient,
@@ -13,6 +15,7 @@ import {
 } from "@/lib/localVoicebox";
 import { parseRecommendation, type Recommendation, type Template } from "@/lib/templates";
 import { UploadError, uploadFile } from "@/lib/upload";
+import type { VisualsCatalog, VisualsId } from "@/lib/visuals";
 import { MAX_SPEED, MIN_SPEED, isVoiceboxVoice, type Voice } from "@/lib/voices";
 import { Icon } from "./Icon";
 import { TemplateFrame } from "./TemplateFrame";
@@ -27,6 +30,26 @@ const EXAMPLES = [
   "3 habits that make mornings easier",
   "The 5-minute history of coffee",
 ];
+
+interface Transition {
+  id: string;
+  kind: string;
+  name: string;
+}
+
+const DEFAULT_TRANSITIONS: Transition[] = [
+  { id: "auto", kind: "template", name: "Template default" },
+  { id: "none", kind: "none", name: "Hard cuts" },
+];
+
+function parseTransitions(raw: unknown): Transition[] {
+  if (!Array.isArray(raw)) return DEFAULT_TRANSITIONS;
+  const rows = raw.filter(
+    (t): t is Transition =>
+      typeof t === "object" && t !== null && typeof t.id === "string" && typeof t.name === "string" && typeof t.kind === "string",
+  );
+  return rows.some((t) => t.id === "auto") ? rows : DEFAULT_TRANSITIONS;
+}
 
 const SCRIPT_EXAMPLE = `[ocean waves at sunset] The moon pulls on the ocean.
 
@@ -85,10 +108,16 @@ export function CreateForm({
   initialTemplates,
   voices = [],
   voiceboxError = null,
+  captionStyles = [],
+  fonts = [],
+  visuals = { default: null, options: [] },
 }: {
   initialTemplates: Template[];
   voices?: Voice[];
   voiceboxError?: string | null;
+  captionStyles?: CaptionStyleOption[];
+  fonts?: CaptionFont[];
+  visuals?: VisualsCatalog;
 }) {
   const router = useRouter();
   const notify = useToast();
@@ -98,10 +127,18 @@ export function CreateForm({
   const [script, setScript] = useState("");
   const [template, setTemplate] = useState(templates.some((t) => t.id === "bold") ? "bold" : templates[0].id);
   const [recommended, setRecommended] = useState<Recommendation | null>(null);
+  const [transitions, setTransitions] = useState<Transition[]>(DEFAULT_TRANSITIONS);
+  const [transition, setTransition] = useState("auto");
+  const [effects, setEffects] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [voice, setVoice] = useState("");
+  // "" = the template's own captions (captions are burned in either way).
+  const [captionStyle, setCaptionStyle] = useState("");
+  const [captionFont, setCaptionFont] = useState("");
   // null = the template's pace; a number is sent as the job's speed.
   const [speed, setSpeed] = useState<number | null>(null);
+  // null = the server's default visuals; only an explicit pick is sent with the job.
+  const [visualsChoice, setVisualsChoice] = useState<VisualsId | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -164,6 +201,23 @@ export function CreateForm({
   }, []);
 
   const localProfile = isLocalVoice(voice) ? localProfiles.find((p) => p.id === voice.slice(LOCAL_VOICE_PREFIX.length)) : undefined;
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/transitions")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (!cancelled && body) setTransitions(parseTransitions(body));
+      })
+      .catch(() => {
+        // Without the list the form still offers the template default and hard cuts.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const packOnly = transitions.find((t) => t.id === transition)?.kind === "pack";
 
   function pick(id: string) {
     touched.current = true;
@@ -246,6 +300,11 @@ export function CreateForm({
           ...(mode === "script" ? { script: scriptText } : {}),
           ...(voice ? { voice } : {}),
           ...(speed !== null ? { speed } : {}),
+          ...(transition !== "auto" ? { transition } : {}),
+          ...(effects ? {} : { effects: false }),
+          ...(captionStyle ? { caption_style: captionStyle } : {}),
+          ...(captionStyle && captionFont ? { caption_font: captionFont } : {}),
+          ...(visualsChoice ? { visuals: visualsChoice } : {}),
         }),
       });
       const body = await res.json().catch(() => ({}));
@@ -313,7 +372,16 @@ export function CreateForm({
       const jobRes = await fetch("/api/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic: title, template, voiceover_upload_id: upload.id }),
+        body: JSON.stringify({
+          topic: title,
+          template,
+          voiceover_upload_id: upload.id,
+          ...(transition !== "auto" ? { transition } : {}),
+          ...(effects ? {} : { effects: false }),
+          ...(captionStyle ? { caption_style: captionStyle } : {}),
+          ...(captionStyle && captionFont ? { caption_font: captionFont } : {}),
+          ...(visualsChoice ? { visuals: visualsChoice } : {}),
+        }),
         signal: ctl.signal,
       });
       const job = await jobRes.json().catch(() => ({}));
@@ -341,6 +409,8 @@ export function CreateForm({
 
   const selected = templates.find((t) => t.id === template);
   const voiceName = localProfile?.name ?? voices.find((v) => v.id === voice)?.name ?? "Server default";
+  const visualsOptions = visuals.options.filter((o) => o.available);
+  const visualsShown = visuals.options.find((o) => o.id === (visualsChoice ?? visuals.default));
   const scriptWords = script.replace(/\[[^\]]*\]/g, " ").replace(/<break[^>]*>/gi, " ").trim().split(/\s+/).filter(Boolean).length;
   const estSeconds = mode === "script" && scriptWords > 0 ? Math.round((scriptWords / (WPM * (speed ?? 1))) * 60) : null;
 
@@ -349,6 +419,8 @@ export function CreateForm({
     ["Look", selected?.name ?? "Bold"],
     ["Voice", voiceName + (voice && isVoiceboxVoice(voice) ? " (Voicebox)" : localProfile ? " (this computer)" : "")],
     ["Speed", localProfile ? "Set by your Voicebox" : speed === null ? "Template pace" : `${speed.toFixed(2)}×`],
+    ["Captions", captionStyles.find((c) => c.id === captionStyle)?.name ?? "Template captions"],
+    ["Visuals", visualsShown?.name ?? "Server default"],
     ["Format", "9:16 · 1080×1920 MP4"],
     ...(estSeconds !== null ? ([["Length", `About ${estSeconds} s`]] as [string, string][]) : []),
   ];
@@ -549,6 +621,153 @@ export function CreateForm({
               </p>
             ) : null}
           </fieldset>
+
+          <fieldset className="mt-6">
+            <legend className="text-sm font-medium">Transitions and effects</legend>
+            <p className="mt-1 text-sm text-muted">Every look adds scene transitions, a colour grade and film texture. Change them here.</p>
+            <div className="mt-3 flex flex-col gap-4 sm:flex-row sm:items-center">
+              <label className="flex items-center gap-3 text-sm">
+                <span className="font-medium">Transition</span>
+                <select
+                  data-testid="transition"
+                  value={transition}
+                  onChange={(e) => {
+                    setTransition(e.target.value);
+                    if (transitions.find((t) => t.id === e.target.value)?.kind === "pack") setEffects(true);
+                  }}
+                  className="rounded-xl bg-sunken px-3 py-2 text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {transitions.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  data-testid="effects"
+                  checked={effects}
+                  disabled={packOnly}
+                  onChange={(e) => setEffects(e.target.checked)}
+                  className="size-4 accent-current"
+                />
+                <span>Film effects (grade, texture, music, sound)</span>
+              </label>
+            </div>
+          </fieldset>
+          {captionStyles.length > 0 ? (
+            <fieldset className="mt-6 rounded-3xl bg-surface p-5 ring-1 ring-line sm:p-7">
+              <legend className="sr-only">Caption style</legend>
+              <p className="font-display text-xl font-semibold tracking-[-0.01em]" aria-hidden>
+                Caption style
+              </p>
+              <p className="mt-1 text-sm text-muted">Captions are always burned in. Pick a look, or keep the template&apos;s.</p>
+              <div className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-5 lg:grid-cols-7" role="radiogroup" aria-label="Caption style">
+                {[{ id: "", name: "Template", description: "The template's own captions." } as CaptionStyleOption, ...captionStyles].map((s) => {
+                  const checked = captionStyle === s.id;
+                  return (
+                    <label
+                      key={s.id || "template"}
+                      data-testid={`caption-style-${s.id || "template"}`}
+                      title={s.description}
+                      className={`relative cursor-pointer rounded-2xl p-1.5 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring ${
+                        checked ? "bg-sunken ring-2 ring-ink" : "ring-1 ring-transparent hover:bg-sunken hover:ring-line"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="caption-style-create"
+                        value={s.id}
+                        checked={checked}
+                        onChange={() => setCaptionStyle(s.id)}
+                        aria-label={s.name}
+                        className="sr-only"
+                      />
+                      <span className="relative block aspect-[9/16] overflow-hidden rounded-xl bg-[radial-gradient(120%_80%_at_30%_20%,#3b4a6b_0%,#161b2b_55%,#07090f_100%)]">
+                        {s.id ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={previewUrl(s.id)} alt="" loading="lazy" className="absolute inset-0 size-full" />
+                        ) : (
+                          <span className="absolute inset-0 grid place-items-center text-[12px] text-white/80">Aa</span>
+                        )}
+                      </span>
+                      <span className="mt-1.5 block truncate px-0.5 text-[13px] font-semibold">{s.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="mt-4 max-w-[420px]">
+                <label htmlFor="caption-font" className="block text-sm font-medium">
+                  Caption font
+                </label>
+                <select
+                  id="caption-font"
+                  data-testid="caption-font"
+                  value={captionFont}
+                  onChange={(e) => setCaptionFont(e.target.value)}
+                  disabled={fonts.length === 0 || !captionStyle}
+                  className="mt-2 block w-full rounded-xl bg-sunken px-3 py-2.5 text-[15px] text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                >
+                  <option value="">Default font</option>
+                  {fonts.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name} ({f.format})
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1.5 text-[13px] text-muted">
+                  {fonts.length === 0
+                    ? "Upload your own TTF/OTF font with `video-studio fonts upload` or POST /v1/caption-fonts."
+                    : captionStyle
+                      ? "Your uploaded fonts."
+                      : "Pick a caption style to use your own font."}
+                </p>
+              </div>
+            </fieldset>
+          ) : null}
+
+          {visualsOptions.length > 0 ? (
+            <fieldset className="mt-6 rounded-3xl bg-surface p-5 ring-1 ring-line sm:p-7">
+              <legend className="sr-only">Visuals</legend>
+              <p className="font-display text-xl font-semibold tracking-[-0.01em]" aria-hidden>
+                Visuals
+              </p>
+              <p className="mt-1 text-sm text-muted">AI images cost money per video; free stock costs nothing.</p>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Visuals">
+                {visualsOptions.map((o) => {
+                  const checked = (visualsChoice ?? visuals.default) === o.id;
+                  return (
+                    <label
+                      key={o.id}
+                      data-testid={`visuals-${o.id}`}
+                      className={`block cursor-pointer rounded-2xl p-4 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring ${
+                        checked ? "bg-sunken ring-2 ring-ink" : "ring-1 ring-line hover:bg-sunken"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="visuals-create"
+                        value={o.id}
+                        checked={checked}
+                        onChange={() => setVisualsChoice(o.id)}
+                        aria-label={o.name}
+                        className="sr-only"
+                      />
+                      <span className="block text-[15px] font-semibold">
+                        {o.name}
+                        {o.id === visuals.default ? <span className="ml-2 text-[13px] font-normal text-muted">default</span> : null}
+                      </span>
+                      <span className="mt-1 block text-[13px] text-muted" data-testid={`visuals-${o.id}-cost`}>
+                        {o.cost_note}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+          ) : null}
         </Step>
 
         <Step n={3} id="step-voice" title="Pick a voice">
@@ -774,7 +993,9 @@ export function apiError(status: number, body: unknown): string {
     const field = Array.isArray(first.loc) ? first.loc[first.loc.length - 1] : null;
     if (typeof first.msg === "string") msg = field ? `${String(field)}: ${first.msg.replace(/^Value error, /, "")}` : first.msg;
   }
-  if (status === 429) return (msg ?? "You have reached a limit.") + " Wait a moment, then try again.";
+  if (status === 429 && msg === "concurrency limit reached")
+    return "Your plan's limit of videos are already queued or rendering. Wait for one to finish, or cancel one on the Jobs page, then try again.";
+  if (status === 429) return (msg ? `${msg.replace(/\.$/, "")}.` : "You have reached a limit.") + " Wait a moment, then try again.";
   if (status === 503) return (msg ?? "A service is down.") + " Try again in a minute.";
   return msg ?? `The server answered with error ${status}.`;
 }

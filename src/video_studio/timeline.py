@@ -3,7 +3,7 @@
 A render is a pure function of (timeline, referenced asset files). Nothing else.
 """
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -57,11 +57,21 @@ class AudioClip(BaseModel):
     gain_db: float = 0.0
 
 
+class CaptionWord(BaseModel):
+    """When one word of a caption is spoken, in output time."""
+
+    text: str = Field(min_length=1, max_length=100)
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(gt=0)
+
+
 class Caption(BaseModel):
     type: Literal["caption"] = "caption"
     text: str = Field(min_length=1, max_length=200)
     start_ms: int = Field(ge=0)
     duration_ms: int = Field(gt=0)
+    # Word timings from speech recognition; when absent a caption preset spreads the cue's time over its words.
+    words: list[CaptionWord] | None = None
 
 
 class Card(BaseModel):
@@ -140,6 +150,37 @@ class LutFx(BaseModel):
     strength: float = Field(default=1.0, gt=0, le=1)
 
 
+# Plain ffmpeg `xfade` transitions: they need no effects pack. Every name here exists in ffmpeg 6.0 and later.
+Xfade = Literal[
+    "fade",
+    "dissolve",
+    "fadeblack",
+    "fadewhite",
+    "wipeleft",
+    "wipeup",
+    "slideleft",
+    "slideup",
+    "smoothleft",
+    "smoothup",
+    "circleopen",
+    "radial",
+    "pixelize",
+    "hblur",
+    "zoomin",
+]
+XFADE_TRANSITIONS: tuple[str, ...] = get_args(Xfade)
+
+
+class CutFx(BaseModel):
+    """A plain ffmpeg xfade between two scenes, centred on the scene cut at `at_ms`. Needs no effects pack.
+
+    The renderer shortens it to fit short scenes and ignores a cut that is not at the start of a visual clip."""
+
+    at_ms: int = Field(gt=0)
+    name: Xfade
+    duration_ms: int = Field(default=500, ge=100, le=2000)
+
+
 class Effects(BaseModel):
     """Effects chosen for one job. Planned once (seeded by the job), stored in the timeline, rendered as-is."""
 
@@ -174,6 +215,24 @@ class Effects(BaseModel):
         return next(a for a in self.assets if a.id == asset_id)
 
 
+class CaptionFont(BaseModel):
+    """A tenant's uploaded font, copied into the job directory (`path` is relative to it)."""
+
+    id: str
+    name: str
+    path: str
+    sha256: str
+
+
+class CaptionPreset(BaseModel):
+    """A named caption style (GET /v1/caption-styles) drawn instead of the template's static captions.
+
+    `emoji` None keeps the style's own setting."""
+
+    style: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    emoji: bool | None = None
+
+
 class Timeline(BaseModel):
     version: Literal["1"] = TIMELINE_VERSION
     width: int = Field(default=1080, ge=240, le=4096)
@@ -184,6 +243,10 @@ class Timeline(BaseModel):
     items: list[Item]
     caption_style: CaptionStyle = CaptionStyle()
     effects: Effects | None = None
+    cuts: list[CutFx] = []
+    # Both None (the default) keep the template's static captions in the bundled or effects-pack font.
+    caption_preset: CaptionPreset | None = None
+    caption_font: CaptionFont | None = None
 
     @model_validator(mode="after")
     def _check_refs(self) -> "Timeline":
@@ -199,6 +262,8 @@ class Timeline(BaseModel):
             for fx in (*self.effects.transitions, *self.effects.sfx):
                 if fx.start_ms + fx.duration_ms > self.duration_ms:
                     raise ValueError("effect ends after timeline duration")
+        if any(c.at_ms >= self.duration_ms for c in self.cuts):
+            raise ValueError("transition cut is after the timeline end")
         if self.width % 2 or self.height % 2:
             raise ValueError("width and height must be even for yuv420p")
         return self

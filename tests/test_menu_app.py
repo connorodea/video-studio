@@ -980,6 +980,23 @@ async def test_create_with_voice_speed_and_preview(tmp_path, monkeypatch):
         assert fc.jobs_by_id[screen.job_id]["options"] == {"voice": "bm_george", "speed": 1.2}
 
 
+@pytest.mark.parametrize("size", [(100, 24), (120, 30), SIZE])
+async def test_render_button_is_on_screen_at_any_terminal_height(tmp_path, size):
+    fc = FakeClient()
+    app = make_app(tmp_path, fc)
+    async with app.run_test(size=size) as pilot:
+        app.action_section("create")
+        await settle(pilot)
+        app.query_one("#visuals", Select).value = "stock"  # adds a detail line to the form
+        await settle(pilot)
+        button = app.query_one("#submit", Button).region
+        assert button.height > 0 and button.bottom <= size[1]
+        app.query_one("#topic", Input).value = "How tides work"
+        await pilot.click("#submit")
+        await settle(pilot)
+        assert isinstance(app.screen, JobScreen)
+
+
 async def test_create_rejects_bad_speed_and_survives_missing_voices(tmp_path):
     fc = FakeClient(fail={"voices": ClientError("HTTP 503: voices file unreadable", status=503)})
     app = make_app(tmp_path, fc)
@@ -996,6 +1013,76 @@ async def test_create_rejects_bad_speed_and_survives_missing_voices(tmp_path):
             assert any(msg in n for n in notes(app))
             assert not isinstance(app.screen, JobScreen)
         app.query_one("#speed", Input).value = ""
+        await pilot.click("#submit")
+        await settle(pilot)
+        assert isinstance(app.screen, JobScreen)
+        assert fc.jobs_by_id[app.screen.job_id]["options"] is None
+
+
+# ---------------------------------------------------------------- create: caption style
+
+
+async def test_create_with_caption_style_and_font(tmp_path):
+    fc = FakeClient()
+    app = make_app(tmp_path, fc)
+    async with app.run_test(size=SIZE) as pilot:
+        app.action_section("create")
+        await settle(pilot)
+        assert "always on" in static_text(app, "#caption-detail")
+        app.query_one("#caption-style", Select).value = "neon"
+        await settle(pilot)
+        assert "violet outline" in static_text(app, "#caption-detail")
+        font = app.query_one("#caption-font", Select)
+        assert not font.disabled
+        font.value = "font-1"
+        app.query_one("#topic", Input).value = "How tides work"
+        await pilot.click("#submit")
+        await settle(pilot)
+        assert isinstance(app.screen, JobScreen)
+        assert fc.jobs_by_id[app.screen.job_id]["options"] == {"caption_style": "neon", "caption_font": "font-1"}
+
+
+async def test_create_without_caption_choice_sends_nothing_and_survives_errors(tmp_path):
+    fc = FakeClient(fail={"caption_styles": ClientError("HTTP 503: down", status=503)})
+    app = make_app(tmp_path, fc)
+    async with app.run_test(size=SIZE) as pilot:
+        app.action_section("create")
+        await settle(pilot)
+        app.query_one("#topic", Input).value = "How tides work"
+        await pilot.click("#submit")
+        await settle(pilot)
+        assert isinstance(app.screen, JobScreen)
+        assert fc.jobs_by_id[app.screen.job_id]["options"] is None
+
+
+# ---------------------------------------------------------------- create: visuals
+
+
+async def test_create_with_stock_visuals_shows_cost_note(tmp_path):
+    fc = FakeClient()
+    app = make_app(tmp_path, fc)
+    async with app.run_test(size=SIZE) as pilot:
+        app.action_section("create")
+        await settle(pilot)
+        assert "AI images: paid" in static_text(app, "#visuals-detail")  # the server default and its cost
+        app.query_one("#visuals", Select).value = "stock"
+        await settle(pilot)
+        assert "no paid media calls" in static_text(app, "#visuals-detail")
+        app.query_one("#topic", Input).value = "How tides work"
+        await pilot.click("#submit")
+        await settle(pilot)
+        assert isinstance(app.screen, JobScreen)
+        assert fc.jobs_by_id[app.screen.job_id]["options"] == {"visuals": "stock"}
+
+
+async def test_create_visuals_unavailable_keeps_server_default(tmp_path):
+    fc = FakeClient(fail={"visuals": ClientError("HTTP 503: down", status=503)})
+    app = make_app(tmp_path, fc)
+    async with app.run_test(size=SIZE) as pilot:
+        app.action_section("create")
+        await settle(pilot)
+        assert "server's default" in static_text(app, "#visuals-detail")
+        app.query_one("#topic", Input).value = "How tides work"
         await pilot.click("#submit")
         await settle(pilot)
         assert isinstance(app.screen, JobScreen)

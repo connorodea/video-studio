@@ -500,11 +500,13 @@ def test_execute_success_records_progress_and_result(make_tenant, monkeypatch):
         on_progress,
         template,
         max_duration_ms,
+        look,
         **_options,
     ):
         assert topic == "runtime test"
         assert providers_arg is _FAKE_PROVIDERS and template is _FAKE_TEMPLATE
         assert max_duration_ms > 0
+        assert look.transition == "auto" and look.effects is True  # defaults when the job set neither
         on_stage("scripting")
         on_progress(0.0, "starting")  # the first write always lands
         on_progress(0.005, "tiny")  # throttled: too soon and too small a jump
@@ -525,6 +527,8 @@ def test_execute_success_records_progress_and_result(make_tenant, monkeypatch):
         row = db.get(Job, job_id)
         assert row.status == JobStatus.SUCCEEDED and row.error is None
         assert row.progress == 1.0 and row.detail == "done" and row.stage is None
+        visuals = row.result.pop("visuals")  # every job records the visuals it asked for and used
+        assert {"requested", "used"} <= set(visuals)
         assert row.result == {"duration_ms": 250, "size_bytes": 1024, "metadata": _FAKE_BUNDLE}
         assert row.finished_at is not None and row.attempts == 1 and row.heartbeat_at is not None
 
@@ -545,6 +549,7 @@ def test_execute_cancellation_mid_run_marks_the_job_cancelled(make_tenant, monke
         on_progress,
         template,
         max_duration_ms,
+        look,
         **_options,
     ):
         on_stage("rendering")

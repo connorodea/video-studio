@@ -20,8 +20,19 @@ from video_studio.config import Settings
 from video_studio.effects import load_library, plan_effects
 from video_studio.providers.base import MediaProvider, ProviderError, Script, ScriptProvider, TTSProvider
 from video_studio.render import RenderError, render, verify_output
-from video_studio.templates import DEFAULT_TEMPLATE, Template, get_template
-from video_studio.timeline import Asset, AudioClip, Caption, Effects, Timeline, VisualClip
+from video_studio.templates import DEFAULT_TEMPLATE, Look, Template, get_template, resolve_look
+from video_studio.timeline import (
+    Asset,
+    AudioClip,
+    Caption,
+    CaptionFont,
+    CaptionPreset,
+    CaptionWord,
+    CutFx,
+    Effects,
+    Timeline,
+    VisualClip,
+)
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +46,8 @@ TAIL_MS = 600
 NARRATOR_KEYS = ("engine", "voice", "speed", "source", "license", "upload_id")
 # Media providers that mean "AI visuals"; both use Replicate first when its token is set (see Settings).
 AI_MEDIA_PROVIDERS = ("replicate", "fal")
+# A job's visuals (POST /v1/jobs "visuals"): paid AI images/clips, or free stock (Pexels/Pixabay, else procedural).
+VISUALS = ("ai", "stock")
 STAGES = ("research", "script", "media", "narration", "timeline", "render")
 # Share of total wall time each stage takes on a typical offline run; used only for the progress bar.
 STAGE_WEIGHTS = {"research": 0.04, "script": 0.02, "media": 0.08, "narration": 0.12, "timeline": 0.01, "render": 0.73}
@@ -42,6 +55,21 @@ STAGE_WEIGHTS = {"research": 0.04, "script": 0.02, "media": 0.08, "narration": 0
 
 class Cancelled(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class CaptionChoice:
+    """Per-job caption options for a generated video. All None keeps the template's own captions.
+
+    `font_file` is the tenant's uploaded font; it is copied into the job directory so the timeline stays
+    self-contained."""
+
+    style: str | None = None
+    emoji: bool | None = None
+    font_id: str | None = None
+    font_name: str | None = None
+    font_file: Path | None = None
+    font_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +81,77 @@ class Providers:
     research: "Researcher | None" = None
     # Set when the director pipeline runs this job (docs/pipeline/PIPELINE.md).
     director: "DirectorDeps | None" = None
+
+
+def ai_visuals_available(settings: Settings) -> bool:
+    """True when this server is set up for AI visuals: an AI media provider and a Replicate or fal key."""
+    return settings.media_provider in AI_MEDIA_PROVIDERS and bool(settings.replicate_api_token or settings.fal_api_key)
+
+
+def default_visuals(settings: Settings) -> str:
+    """What a job that does not choose gets: AI on a server set to an AI media provider, so behaviour is unchanged
+    (a server set to AI without a key still fails such jobs with a config error, as before)."""
+    return "ai" if settings.media_provider in AI_MEDIA_PROVIDERS else "stock"
+
+
+@dataclass(frozen=True)
+class VisualsChoice:
+    requested: str | None  # the job's "visuals" option; None = the server default
+    used: str  # "ai" | "stock"
+    warning: str | None = None
+
+    def provenance(self) -> dict:
+        out: dict = {"requested": self.requested or "default", "used": self.used}
+        if self.warning:
+            out["warning"] = self.warning
+        return out
+
+
+def _ai_cost_note(settings: Settings) -> str:
+    """The paid side of "ai", from this server's own price settings (Replicate first when its token is set)."""
+    if settings.replicate_api_token:
+        image, clip = settings.replicate_image_price_usd, settings.replicate_video_price_usd
+        scenes, cap = settings.replicate_video_scenes, settings.replicate_max_usd_per_job
+        note = f"paid: about ${image:.3f} per AI image"
+        if scenes:
+            note += f" plus ${clip:.2f} per AI clip for the first {scenes} scene{'s' if scenes != 1 else ''}"
+        return f"{note}; capped at ${cap:.2f} a video"
+    return f"paid: fal.ai images and clips, capped at ${settings.fal_max_usd_per_job:.2f} a video"
+
+
+def visuals_catalog(settings: Settings) -> dict:
+    """GET /v1/visuals: the choices, which one a job gets by default, and what each costs on this server."""
+    ai = ai_visuals_available(settings)
+    return {
+        "default": default_visuals(settings),
+        "options": [
+            {
+                "id": "ai",
+                "name": "AI images",
+                "available": ai,
+                "cost_note": _ai_cost_note(settings) if ai else "not configured here; jobs that ask for it use stock",
+            },
+            {
+                "id": "stock",
+                "name": "Free stock",
+                "available": True,
+                "cost_note": "free: Pexels/Pixabay stock footage, no paid media calls",
+            },
+        ],
+    }
+
+
+def resolve_visuals(settings: Settings, requested: str | None) -> VisualsChoice:
+    """The visuals a job actually uses. "ai" on a server without an AI provider falls back to stock with a warning."""
+    if requested is not None and requested not in VISUALS:
+        raise ValueError(f"unknown visuals {requested!r}; choose one of {', '.join(VISUALS)}")
+    if requested is None:
+        return VisualsChoice(None, default_visuals(settings))
+    if requested == "ai" and not ai_visuals_available(settings):
+        return VisualsChoice(
+            "ai", "stock", "AI visuals are not configured on this server; free stock visuals were used instead"
+        )
+    return VisualsChoice(requested, requested)
 
 
 def uses_director(settings: Settings) -> bool:
@@ -117,7 +216,10 @@ def _aligner_factory(settings: Settings):
     return make
 
 
-def build_director(settings: Settings, research: "Researcher | None", voice: str | None = None) -> "DirectorDeps":
+def build_director(
+    settings: Settings, research: "Researcher | None", voice: str | None = None, visuals: str = "ai"
+) -> "DirectorDeps":
+    """`visuals="stock"` gives the director no image generators at all, so it picks only stock footage."""
     from video_studio.director.context import DirectorDeps
     from video_studio.providers.offline import ProceduralMediaProvider
     from video_studio.research.llm import OpenRouterChat
@@ -130,7 +232,7 @@ def build_director(settings: Settings, research: "Researcher | None", voice: str
 
         stock = PexelsStock(settings.pexels_api_key, cache_dir=settings.data_dir / "stock-cache")
     ai_images: list = []
-    if settings.media_provider in AI_MEDIA_PROVIDERS:
+    if visuals == "ai" and settings.media_provider in AI_MEDIA_PROVIDERS:
         if settings.replicate_api_token:
             from video_studio.director.media import ReplicateImages
 
@@ -152,7 +254,7 @@ def build_director(settings: Settings, research: "Researcher | None", voice: str
             )
     images = ai_images[0] if ai_images else None
     fallback_images = None
-    if settings.director_image_model and settings.media_provider != "procedural":
+    if visuals == "ai" and settings.director_image_model and settings.media_provider != "procedural":
         from video_studio.director.media import OpenRouterImages
 
         fallback_images = OpenRouterImages(settings.openrouter_api_key, settings.director_image_model)
@@ -171,12 +273,18 @@ def build_director(settings: Settings, research: "Researcher | None", voice: str
 
 
 def build_providers(
-    settings: Settings, template: Template | None = None, voice: str | None = None, speed: float | None = None
+    settings: Settings,
+    template: Template | None = None,
+    voice: str | None = None,
+    speed: float | None = None,
+    visuals: str | None = None,
 ) -> Providers:
-    """`voice` and `speed` are a job's choices (POST /v1/jobs); None keeps the server voice and the template pace."""
+    """`voice`, `speed` and `visuals` are a job's choices (POST /v1/jobs); None keeps the server voice, the template
+    pace and the server's visuals. `visuals="stock"` never builds a paid media provider."""
     from video_studio.providers.offline import EspeakTTS, ProceduralMediaProvider
 
     script = build_script_provider(settings)
+    used = resolve_visuals(settings, visuals).used
     if settings.media_provider == "pixabay":
         media: MediaProvider = _pixabay_media(settings)
     elif settings.media_provider == "pexels":
@@ -186,7 +294,9 @@ def build_providers(
             raise ProviderError("VS_PEXELS_API_KEY is not set", retryable=False)
         media = PexelsMediaProvider(settings.pexels_api_key)
     elif settings.media_provider in AI_MEDIA_PROVIDERS:
-        media = _ai_media(settings)
+        media = _ai_media(settings) if used == "ai" else stock_media(settings)
+    elif visuals is not None:  # an explicit choice on a procedural server still gets real stock when a key is set
+        media = stock_media(settings)
     else:
         media = ProceduralMediaProvider()
     wpm = (template or get_template(DEFAULT_TEMPLATE)).tts_words_per_minute
@@ -207,7 +317,7 @@ def build_providers(
     from video_studio.research import from_settings
 
     research = from_settings(settings)
-    director = build_director(settings, research, voice) if uses_director(settings) else None
+    director = build_director(settings, research, voice, used) if uses_director(settings) else None
     return Providers(script=script, media=media, tts=tts, research=research, director=director)
 
 
@@ -252,6 +362,19 @@ def _pixabay_media(settings: Settings) -> MediaProvider:
 
         media = FallbackMediaProvider(media, PexelsMediaProvider(settings.pexels_api_key))
     return media
+
+
+def stock_media(settings: Settings) -> MediaProvider:
+    """Free visuals only: Pixabay (then Pexels) or Pexels when a key is set, else procedural. No paid provider."""
+    from video_studio.providers.offline import ProceduralMediaProvider
+
+    if settings.pixabay_api_key:
+        return _pixabay_media(settings)
+    if settings.pexels_api_key:
+        from video_studio.providers.pexels import PexelsMediaProvider
+
+        return PexelsMediaProvider(settings.pexels_api_key)
+    return ProceduralMediaProvider()
 
 
 def _replicate_client(settings: Settings):
@@ -354,6 +477,7 @@ def plan_timeline(
     template: Template | None = None,
     cues: list[Cue] | None = None,
     effects: Effects | None = None,
+    cuts: list[CutFx] | None = None,
     narrator: dict | None = None,
 ) -> Timeline:
     """Pure function: one visual per scene (one sentence per scene unless the script groups them), visuals tile
@@ -393,7 +517,8 @@ def plan_timeline(
             cues.extend(cues_for_sentence(sentence, start, dur, template.words_per_caption))
         cues = merge_short(cues)
     for c in cues:
-        items.append(Caption(text=c.text, start_ms=c.start_ms, duration_ms=c.duration_ms))
+        words = [CaptionWord(text=t, start_ms=a, end_ms=b) for t, a, b in c.words] if c.words else None
+        items.append(Caption(text=c.text, start_ms=c.start_ms, duration_ms=c.duration_ms, words=words))
     return Timeline(
         width=width,
         height=height,
@@ -402,7 +527,28 @@ def plan_timeline(
         items=items,
         caption_style=template.caption_style,
         effects=effects,
+        cuts=cuts or [],
     )
+
+
+def with_caption_choice(tl: Timeline, job_dir: Path, choice: CaptionChoice) -> Timeline:
+    """Apply a job's caption options: a caption preset and/or the tenant's font (copied into the job)."""
+    import shutil
+
+    update: dict = {}
+    if choice.style is not None:
+        update["caption_preset"] = CaptionPreset(style=choice.style, emoji=choice.emoji)
+    if choice.font_file is not None and choice.font_id and choice.font_sha256:
+        if choice.font_file.is_file():
+            rel = Path("fonts") / f"{choice.font_id}{choice.font_file.suffix.lower()}"
+            (job_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(choice.font_file, job_dir / rel)
+            update["caption_font"] = CaptionFont(
+                id=choice.font_id, name=choice.font_name or choice.font_id, path=str(rel), sha256=choice.font_sha256
+            )
+        else:
+            log.warning("caption font %s is missing; captions use the default font", choice.font_id)
+    return tl.model_copy(update=update) if update else tl
 
 
 def scene_starts(script: Script) -> list[int]:
@@ -422,18 +568,41 @@ def plan_job_effects(
     seed: str,
     spans: list[tuple[int, int]],
     script: Script | None = None,
+    look: Look | None = None,
 ) -> Effects | None:
-    """The template's effects for this job, or None when effects are off or the template has none.
+    """The template's effects (adjusted by the job's `look`) for this job, or None when effects are off, the
+    template has none, or the pack is missing (warned: the video then gets plain xfade transitions, see plan_cuts).
 
     Scene cuts sit where each scene after the first starts speaking (see plan_timeline)."""
     template = template or get_template(DEFAULT_TEMPLATE)
-    if template.effects is None or settings.effects_dir is None:
+    spec, _ = resolve_look(template, look)
+    if spec is None:
+        return None
+    if settings.effects_dir is None:
+        log.warning("effects: VS_EFFECTS_DIR is not set; rendering %s with plain transitions", template.id)
         return None
     library = load_library(settings.effects_dir)
     script = script or Script(title="", sentences=[""] * len(spans))
     duration = narration_end_ms(script, spans) + template.tail_ms
     cuts = [spans[i][0] for i in scene_starts(script)[1:]]
-    return plan_effects(template.effects, library, seed, cuts, duration)
+    return plan_effects(spec, library, seed, cuts, duration)
+
+
+def plan_cuts(template: Template | None, look: Look | None, effects: Effects | None, cuts_ms: list[int]) -> list[CutFx]:
+    """Plain xfade transitions on every scene cut, unless the pack's transitions cover the cuts or the job asked
+    for hard cuts. Needs no effects pack, so a video always gets transitions."""
+    _, name = resolve_look(template or get_template(DEFAULT_TEMPLATE), look)
+    if name is None or (effects is not None and effects.transitions):
+        return []
+    return [CutFx(at_ms=c, name=name) for c in cuts_ms if c > 0]
+
+
+def pack_warning(template: Template | None, look: Look | None, effects: Effects | None) -> str | None:
+    """A user-facing warning when the job asked for the effects pack and got none of it."""
+    spec, _ = resolve_look(template or get_template(DEFAULT_TEMPLATE), look)
+    if spec is None or effects is not None:
+        return None
+    return "The effects pack was not available, so this video has plain transitions and no film effects."
 
 
 _ALIGNERS: dict[str, object] = {}
@@ -587,11 +756,14 @@ def run_pipeline(
     template: Template | None = None,
     max_duration_ms: int | None = None,
     seed: str | None = None,
+    look: Look | None = None,
+    captions: CaptionChoice | None = None,
     voiceover: "Voiceover | None" = None,
     transcribe: "Transcribe | None" = None,
 ) -> dict:
     """Run (or resume) every stage. `seed` picks this job's effects; it defaults to the job directory name
-    (the job id), so a job keeps its look across retries while different jobs vary.
+    (the job id), so a job keeps its look across retries while different jobs vary. `look` holds the job's
+    transition and effects options (default: the template's own).
 
     With `voiceover` the uploaded recording is the narration: its words (Whisper, or `transcribe` in tests) become
     the script, one scene per sentence, and time the captions. Research, TTS and the director do not run."""
@@ -747,13 +919,16 @@ def run_pipeline(
     narr = json.loads(narr_meta.read_text())
 
     checkpoint("timeline")
+    warnings: list[str] = []
     tl_path = job_dir / "timeline.json"
     if not tl_path.exists():
         spans = [tuple(s) for s in narr["spans"]]
         cues = None
         if settings.caption_timing == "whisper" or narr.get("engine") == "voiceover":
             cues = _aligned_cues(job_dir, narration, script, spans, settings, template)
-        effects = plan_job_effects(template, settings, seed or job_dir.name, spans, script)
+        effects = plan_job_effects(template, settings, seed or job_dir.name, spans, script, look)
+        if warning := pack_warning(template, look, effects):
+            warnings.append(warning)
         tl = plan_timeline(
             script,
             media,
@@ -763,10 +938,13 @@ def run_pipeline(
             template=template,
             cues=cues,
             effects=effects,
+            cuts=plan_cuts(template, look, effects, [spans[i][0] for i in scene_starts(script)[1:]]),
             narrator={k: narr[k] for k in NARRATOR_KEYS if k in narr},
         )
         if sheet is not None:
             tl = _with_research_cards(tl, job_dir, sheet, script.title, raw.get("claims", [])[: len(script.sentences)])
+        if captions is not None:
+            tl = with_caption_choice(tl, job_dir, captions)
         _write_json(tl_path, tl.model_dump(mode="json"))
     tl = Timeline.model_validate_json(tl_path.read_text())
 
@@ -794,7 +972,10 @@ def run_pipeline(
             # A pack file that passes the size/checksum checks can still be unreadable to ffmpeg. Effects are
             # optional, so drop them for good (a retry reads timeline.json and must not hit the same file).
             log.warning("effects: render failed with effects (%s); re-rendering without them", str(exc)[-300:])
-            tl = Timeline.model_validate({**tl.model_dump(mode="json"), "effects": None})
+            warnings.append("The film effects could not be rendered, so this video has plain transitions.")
+            # Plain xfade transitions replace the pack's on the cuts, unless the job asked for hard cuts.
+            cuts = tl.cuts or plan_cuts(template, look, None, [v.start_ms for v in tl.visuals()[1:]])
+            tl = Timeline.model_validate({**tl.model_dump(mode="json"), "effects": None, "cuts": cuts})
             _write_json(tl_path, tl.model_dump(mode="json"))
             render_timeline(tl)
     cues = [Cue(c.text, c.start_ms, c.duration_ms) for c in tl.captions()]
@@ -806,6 +987,8 @@ def run_pipeline(
     )
     if sheet is not None:
         summary["research"] = _research_summary(job_dir, sheet)
+    if warnings:
+        summary["warnings"] = warnings
     _write_json(job_dir / "verify.json", summary)
     on_progress(1.0, "verified")
     return summary

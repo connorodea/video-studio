@@ -22,15 +22,56 @@ def _render(args: argparse.Namespace) -> int:
 
     if problem := check_choice(settings, getattr(args, "voice", None)):
         raise SystemExit(problem)
+    picked = {}
+    if args.visuals is not None:  # no flag: the server's default visuals, as before
+        from video_studio.pipeline import resolve_visuals
+
+        visuals = resolve_visuals(settings, args.visuals)
+        if visuals.warning:
+            print(f"warning: {visuals.warning}", file=sys.stderr)
+        picked = {"visuals": args.visuals}
     summary = run_pipeline(
         args.topic,
         Path(args.out),
-        build_providers(settings, **_voice_kwargs(args)),
+        build_providers(settings, **_voice_kwargs(args), **picked),
         settings,
         on_stage=lambda s: print(f"stage: {s}", file=sys.stderr),
+        **({"captions": choice} if (choice := _local_caption_choice(args)) is not None else {}),
     )
+    if picked:
+        summary["visuals"] = visuals.provenance()
     print(json.dumps(summary, indent=2))
     return 0
+
+
+def _local_caption_choice(args: argparse.Namespace):
+    """--caption-style/--caption-emoji/--caption-font-file for a local render; None keeps the template's captions."""
+    style, emoji, font = args.caption_style, args.caption_emoji, args.caption_font_file
+    if style is None and emoji is None and font is None:
+        return None
+    if emoji is not None and style is None:
+        raise SystemExit("--caption-emoji needs --caption-style")
+    from video_studio.caption_styles import STYLES
+    from video_studio.pipeline import CaptionChoice
+
+    if style is not None and style not in STYLES:
+        raise SystemExit(f"unknown caption style; choose one of {', '.join(STYLES)}")
+    if font is None:
+        return CaptionChoice(style=style, emoji=emoji)
+    import hashlib
+
+    from video_studio.fonts import FontRejected, check_font
+
+    path = Path(font).expanduser()
+    try:
+        data = path.read_bytes()
+        checked = check_font(data, path.name, 50 * 1024 * 1024)
+    except (OSError, FontRejected) as exc:
+        raise SystemExit(f"caption font: {exc}") from exc
+    sha = hashlib.sha256(data).hexdigest()
+    return CaptionChoice(
+        style=style, emoji=emoji, font_id=sha[:16], font_name=checked.family, font_file=path, font_sha256=sha
+    )
 
 
 def _create_tenant(args: argparse.Namespace) -> int:
@@ -160,17 +201,35 @@ def _make(args: argparse.Namespace) -> int:
             parse_script(script)
         except ValueError as exc:
             raise SystemExit(f"script file: {exc}") from exc
-    extra = {"script": script} if script is not None else {}
+    extra: dict = {"script": script} if script is not None else {}
+    if getattr(args, "transition", None):
+        extra["transition"] = args.transition
+    if getattr(args, "no_effects", False):
+        extra["effects"] = False
     if getattr(args, "voiceover", None):
         extra["voiceover_upload_id"] = _upload_voiceover(c, Path(args.voiceover).expanduser(), console)
-    job = c.create_job(args.topic, args.idempotency_key, args.template, **extra, **_voice_kwargs(args))
+    if args.visuals:
+        extra["visuals"] = args.visuals
+    job = c.create_job(
+        args.topic, args.idempotency_key, args.template, **extra, **_voice_kwargs(args), **_caption_kwargs(args)
+    )
     console.print(f"created job [magenta]{job['id']}[/] with template [bold]{job['template']}[/]")
     job = _watch(c, job["id"], console)
     if job["status"] != "succeeded":
         console.print(f"[red]job {job['status']}:[/] {job.get('error') or ''}")
         return 1
+    _print_visuals(job, console)
     _report(c, job, Path(args.out), console, args.open)
     return 0
+
+
+def _print_visuals(job: dict, console) -> None:
+    """Which visuals the job used, and any warning (an "ai" job on a server without AI falls back to stock)."""
+    result = job.get("result") or {}
+    if v := result.get("visuals"):
+        console.print(f"visuals: [bold]{v.get('used')}[/] (asked for {v.get('requested')})")
+    for w in result.get("warnings") or []:
+        console.print(f"[yellow]warning:[/] {w}")
 
 
 def _upload_voiceover(c, src: Path, console) -> str:
@@ -310,7 +369,8 @@ def _batch(args: argparse.Namespace) -> int:
     console = _console()
     topics = [line.strip() for line in Path(args.file).read_text().splitlines() if line.strip()]
     c = _client()
-    batch = c.create_batch(args.name or Path(args.file).stem, topics, args.template, **_voice_kwargs(args))
+    visuals = {"visuals": args.visuals} if args.visuals else {}
+    batch = c.create_batch(args.name or Path(args.file).stem, topics, args.template, **_voice_kwargs(args), **visuals)
     console.print(f"created batch [magenta]{batch['id']}[/] with {len(batch['jobs'])} jobs")
     started = time.monotonic()
     with Live(batch_table(batch, started), console=console, refresh_per_second=4) as live:
@@ -570,6 +630,18 @@ def _stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _transitions(args: argparse.Namespace) -> int:
+    from rich.table import Table
+
+    t = Table(title="Transitions")
+    for col in ("id", "kind", "name"):
+        t.add_column(col)
+    for tr in _client().transitions():
+        t.add_row(tr["id"], tr["kind"], tr["name"])
+    _console().print(t)
+    return 0
+
+
 def _templates(args: argparse.Namespace) -> int:
     from rich.table import Table
 
@@ -625,6 +697,86 @@ def _voice_kwargs(args: argparse.Namespace) -> dict:
 def _add_voice_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--voice", help="Kokoro voice id from `video-studio voices` (default: the template's voice)")
     p.add_argument("--speed", type=_speed, help="narration speed 0.7-1.3; 1.0 = natural (default: template pace)")
+
+
+def _add_visuals_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--visuals",
+        choices=("ai", "stock"),
+        help="ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`)",
+    )
+
+
+def _visuals(args: argparse.Namespace) -> int:
+    console = _console()
+    info = _client().visuals()
+    for o in info["options"]:
+        mark = " (default)" if o["id"] == info["default"] else ""
+        state = "" if o["available"] else " [dim]not available[/]"
+        console.print(f"[bold]{o['id']}[/]{mark}  {o['name']}{state}  ·  {o['cost_note']}")
+    return 0
+
+
+def _caption_kwargs(args: argparse.Namespace) -> dict:
+    """--caption-style/--caption-font/--caption-emoji as keyword arguments, only those given."""
+    if args.caption_emoji is not None and args.caption_style is None:
+        raise SystemExit("--caption-emoji needs --caption-style")
+    return {k: v for k in ("caption_style", "caption_font", "caption_emoji") if (v := getattr(args, k)) is not None}
+
+
+def _add_caption_args(p: argparse.ArgumentParser, local: bool = False) -> None:
+    p.add_argument("--caption-style", help="caption style id from `video-studio caption-styles` (default: template's)")
+    p.add_argument(
+        "--caption-emoji",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="icons above key words (default: the style's own setting)",
+    )
+    if local:
+        p.add_argument("--caption-font-file", help="TTF/OTF font for the captions (you must hold a license for it)")
+    else:
+        p.add_argument("--caption-font", help="font id from `video-studio fonts list`")
+
+
+def _caption_styles(args: argparse.Namespace) -> int:
+    c = _client()
+    if args.preview:
+        dest = c.caption_style_preview(args.preview, Path(args.out) / f"caption-style-{args.preview}.png")
+        _console().print(f"saved preview to {dest}")
+        return 0
+    from rich.table import Table
+
+    t = Table(title="Caption styles")
+    for col in ("id", "name", "animation", "position", "box", "emoji", "description"):
+        t.add_column(col)
+    for s in c.caption_styles():
+        t.add_row(
+            s["id"], s["name"], s["animation"], s["position"], "yes" if s["box"] else "", "yes" if s["emoji"] else "",
+            s["description"],
+        )  # fmt: skip
+    _console().print(t)
+    return 0
+
+
+def _fonts(args: argparse.Namespace) -> int:
+    c, console = _client(), _console()
+    if args.fcmd == "upload":
+        font = c.upload_caption_font(Path(args.file).expanduser(), args.license, args.name or "")
+        console.print(f"uploaded font [magenta]{font['id']}[/] ({font['family']}); use --caption-font {font['id']}")
+        return 0
+    if args.fcmd == "delete":
+        font = c.delete_caption_font(args.font_id)
+        console.print(f"deleted font {font['id']} ({font['name']})")
+        return 0
+    from rich.table import Table
+
+    t = Table(title="Caption fonts")
+    for col in ("id", "name", "family", "format", "size", "license"):
+        t.add_column(col)
+    for f in c.caption_fonts():
+        t.add_row(f["id"], f["name"], f["family"], f["format"], str(f["size_bytes"]), f["license_attestation"][:40])
+    console.print(t)
+    return 0
 
 
 def _cancel(args: argparse.Namespace) -> int:
@@ -746,7 +898,15 @@ def main(argv: list[str] | None = None) -> int:
         default="bold",
         help="bold | minimal | karaoke | calm | vintage-film | vhs | cinematic | auto (= `recommend` pick)",
     )
+    p.add_argument(
+        "--transition",
+        help="scene transition: auto (template default) | none | film-burn | film-gate | glitch | an ffmpeg xfade "
+        "name such as fade, slideup, circleopen (list: `video-studio transitions`)",
+    )
+    p.add_argument("--no-effects", action="store_true", help="no grade, texture, music or SFX from the effects pack")
     _add_voice_args(p)
+    _add_caption_args(p)
+    _add_visuals_arg(p)
     p.add_argument(
         "--voiceover",
         metavar="FILE",
@@ -774,6 +934,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--name")
     p.add_argument("--template", default="bold", help="template id, or auto")
     _add_voice_args(p)
+    _add_visuals_arg(p)
     p.add_argument("--download", action="store_true")
     p.add_argument("--out", default="videos")
     p.set_defaults(func=_batch)
@@ -846,11 +1007,32 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("templates", help="List video templates")
     p.set_defaults(func=_templates)
 
+    p = sub.add_parser("transitions", help="List scene transitions for `make --transition`")
+    p.set_defaults(func=_transitions)
+
     p = sub.add_parser("voices", help="List narration voices, or save (and play) a voice's preview")
     p.add_argument("--preview", metavar="VOICE_ID", help="download this voice's preview WAV")
     p.add_argument("--play", action="store_true", help="play the preview after download (macOS)")
     p.add_argument("--out", default="videos")
     p.set_defaults(func=_voices)
+
+    p = sub.add_parser("caption-styles", help="List caption styles, or save a style's preview PNG")
+    p.add_argument("--preview", metavar="STYLE_ID", help="download this style's preview PNG")
+    p.add_argument("--out", default="videos")
+    p.set_defaults(func=_caption_styles)
+
+    p = sub.add_parser("fonts", help="Your caption fonts: list, upload (TTF/OTF) or delete")
+    fsub = p.add_subparsers(dest="fcmd", required=True)
+    f = fsub.add_parser("list")
+    f.set_defaults(func=_fonts)
+    f = fsub.add_parser("upload")
+    f.add_argument("file", help=".ttf or .otf file")
+    f.add_argument("--license", required=True, help="your statement that you may use this font in videos")
+    f.add_argument("--name", help="display name (default: the font's family)")
+    f.set_defaults(func=_fonts)
+    f = fsub.add_parser("delete")
+    f.add_argument("font_id")
+    f.set_defaults(func=_fonts)
 
     p = sub.add_parser("watch", help="Live progress for a job")
     p.add_argument("job_id")
@@ -886,7 +1068,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("topic")
     p.add_argument("--out", required=True, help="Job directory")
     _add_voice_args(p)
+    _add_caption_args(p, local=True)
+    _add_visuals_arg(p)
     p.set_defaults(func=_render)
+
+    p = sub.add_parser("visuals", help="Show the visuals choices (ai | stock), the default and what each costs")
+    p.set_defaults(func=_visuals)
 
     p = sub.add_parser("create-tenant", help="[server] Create a tenant and print its API key once")
     p.add_argument("name")
