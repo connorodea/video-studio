@@ -1970,7 +1970,7 @@
       "effort": "M",
       "evidence_required": "Real 1080x1920 MP4 per template; ffprobe h264+aac, duration within 150 ms; frames checked",
       "status": "In Review",
-      "evidence": "Evidence in /Volumes/ToshibaODEA/agent-runs/transitions-effects/evidence/: one 1080x1920 h264+aac MP4 per template (bold, minimal, karaoke, calm, vintage-film, vhs, cinematic) with the pack, plus bold-nopack (xfade fallback + warning), minimal-circleopen-noeffects and a hard-cut control; ffprobe.txt (duration diff 0-2 ms), cut-check.txt (frame change at every cut), frames/*.png"
+      "evidence": "Evidence in /Volumes/ToshibaODEA/agent-runs/transitions-effects/evidence/: one 1080x1920 h264+aac MP4 per template (bold, minimal, karaoke, calm, vintage-film, vhs, cinematic) with the pack, plus bold-nopack (xfade fallback + warning), minimal-circleopen-noeffects and a hard-cut control; ffprobe.txt (duration diff 0-2 ms), cut-check.txt (frame change at every cut), frames/*.png Re-merged with main (caption styles, voiceovers, visuals) 2026-10-30: /Volumes/ToshibaODEA/agent-runs/loop-12h/iter1/pr86-evidence/ transition=circleopen + caption_style=neon render, ffprobe h264 1080x1920 + aac, 23.900 s = timeline; test_transition_and_caption_style_render_together."
     },
     {
       "id": "VS-11-002",
@@ -1990,7 +1990,7 @@
       "effort": "M",
       "evidence_required": "Real 1080x1920 MP4 per template; ffprobe h264+aac, duration within 150 ms; frames checked",
       "status": "In Review",
-      "evidence": "Evidence in /Volumes/ToshibaODEA/agent-runs/transitions-effects/evidence/: one 1080x1920 h264+aac MP4 per template (bold, minimal, karaoke, calm, vintage-film, vhs, cinematic) with the pack, plus bold-nopack (xfade fallback + warning), minimal-circleopen-noeffects and a hard-cut control; ffprobe.txt (duration diff 0-2 ms), cut-check.txt (frame change at every cut), frames/*.png"
+      "evidence": "Evidence in /Volumes/ToshibaODEA/agent-runs/transitions-effects/evidence/: one 1080x1920 h264+aac MP4 per template (bold, minimal, karaoke, calm, vintage-film, vhs, cinematic) with the pack, plus bold-nopack (xfade fallback + warning), minimal-circleopen-noeffects and a hard-cut control; ffprobe.txt (duration diff 0-2 ms), cut-check.txt (frame change at every cut), frames/*.png Re-merged with main (caption styles, voiceovers, visuals) 2026-10-30: /Volumes/ToshibaODEA/agent-runs/loop-12h/iter1/pr86-evidence/ transition=circleopen + caption_style=neon render, ffprobe h264 1080x1920 + aac, 23.900 s = timeline; test_transition_and_caption_style_render_together."
     },
     {
       "id": "VS-11-004",

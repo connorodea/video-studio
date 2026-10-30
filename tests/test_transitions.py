@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from video_studio.config import Settings, get_settings
-from video_studio.pipeline import Providers, pack_warning, plan_cuts, run_pipeline
+from video_studio.pipeline import CaptionChoice, Providers, pack_warning, plan_cuts, run_pipeline
 from video_studio.providers.base import ProviderError
 from video_studio.providers.offline import DeterministicScriptProvider, EspeakTTS, ProceduralMediaProvider
 from video_studio.render import probe, xfade_frames
@@ -195,6 +195,29 @@ def test_hard_cuts_and_no_effects_render_without_xfade(tmp_path):
 
 
 @pytest.mark.render
+def test_transition_and_caption_style_render_together(tmp_path):
+    summary = run_pipeline(
+        "Why owls hunt",
+        tmp_path,
+        _providers(),
+        Settings(),
+        template=get_template("bold"),
+        look=Look(transition="circleopen", effects=False),
+        captions=CaptionChoice(style="neon"),
+    )
+    tl = Timeline.model_validate_json((tmp_path / "timeline.json").read_text())
+    assert tl.caption_preset is not None and tl.caption_preset.style == "neon"
+    assert len(tl.cuts) == len(tl.visuals()) - 1 >= 1 and all(c.name == "circleopen" for c in tl.cuts)
+    assert "xfade=transition=circleopen" in (tmp_path / "work" / "base_filters.txt").read_text()
+    streams = probe(tmp_path / "output.mp4")["streams"]
+    video = next(s for s in streams if s["codec_type"] == "video")
+    assert (video["width"], video["height"]) == (1080, 1920)
+    assert any(s["codec_type"] == "audio" for s in streams)
+    assert _frames(tmp_path / "output.mp4") == round(tl.duration_ms * 30 / 1000)
+    assert abs(summary["duration_ms"] - tl.duration_ms) <= 150
+
+
+@pytest.mark.render
 def test_fadeblack_is_visible_at_the_cut(tmp_path):
     run_pipeline(
         "Why owls hunt",
@@ -292,6 +315,33 @@ def test_api_stores_look_with_isolation_and_idempotency(client, make_tenant, no_
     assert plain.json()["options"] is None
     pack = client.post("/v1/jobs", json={"topic": "How tides work", "transition": "glitch"}, headers=ha)
     assert pack.json()["options"] == {"transition": "glitch"}
+
+
+@pytest.mark.db
+def test_api_stores_look_with_caption_and_visuals_options(client, make_tenant, no_enqueue):
+    _, headers = make_tenant("a")
+    key = {**headers, "Idempotency-Key": "look-combined"}
+    body = {
+        "topic": "How tides work",
+        "transition": "fade",
+        "effects": False,
+        "caption_style": "neon",
+        "visuals": "stock",
+        "speed": 1.1,
+    }
+    r = client.post("/v1/jobs", json=body, headers=key)
+    assert r.status_code == 202, r.text
+    assert r.json()["options"] == {
+        "transition": "fade",
+        "effects": False,
+        "caption_style": "neon",
+        "visuals": "stock",
+        "speed": 1.1,
+    }
+    assert client.post("/v1/jobs", json=body, headers=key).json()["id"] == r.json()["id"]
+    assert client.post("/v1/jobs", json={**body, "caption_style": "fire"}, headers=key).status_code == 409
+    assert client.post("/v1/jobs", json={**body, "effects": True}, headers=key).status_code == 409
+    assert len(no_enqueue) == 1
 
 
 @pytest.mark.db
