@@ -8,7 +8,7 @@
 | Checkpoint copy | `/Volumes/ToshibaODEA/agent-runs/yt-24h/AGENT_CHECKPOINT.md` |
 | Authorization | Draft PRs only. No merge, no deploy, no YouTube upload without a test-channel OAuth client + token. Paid calls ≤ $3 total, logged in `spend.log` |
 | Spend so far | $0.00 |
-| Last updated | iteration 7 (2026-10-30T00:10Z) |
+| Last updated | iteration 8 (2026-10-30T00:05Z) |
 
 ## Branches / PRs
 
@@ -16,8 +16,8 @@
 |---|---|---|---|---|
 | P0 uploader | `fix/youtube-upload-contract` (from `origin/main` 0e8344e) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/fix-youtube-upload-contract` | https://github.com/connorodea/video-studio/pull/96 | draft |
 | P1 channel profiles | `feat/channel-profiles` (from `origin/main`, independent of #96) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/feat-channel-profiles` | https://github.com/connorodea/video-studio/pull/97 | draft, head 24774ad |
-| P1 publication records | `feat/publication-records` (stacked on `feat/channel-profiles`, merges `fix/youtube-upload-contract`) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/feat-publication-records` | https://github.com/connorodea/video-studio/pull/98 | draft, head 285e44f (+checkpoint) |
-| P1 OPERATOR DAILY pilot | `feat/operator-daily-pilot` (stacked on `feat/publication-records`) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/feat-operator-daily-pilot` | https://github.com/connorodea/video-studio/pull/99 | draft, head 4727523 (+checkpoint) |
+| P1 publication records | `feat/publication-records` (stacked on `feat/channel-profiles`, merges `fix/youtube-upload-contract`) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/feat-publication-records` | https://github.com/connorodea/video-studio/pull/98 | draft, head bf50352 |
+| P1 OPERATOR DAILY pilot | `feat/operator-daily-pilot` (stacked on `feat/publication-records`) | `/Volumes/ToshibaODEA/worktrees/FilmFusion/feat-operator-daily-pilot` | https://github.com/connorodea/video-studio/pull/99 | draft, merged bf50352 (+checkpoint) |
 
 plan.json VS-12 entries and this checkpoint now live on `feat/operator-daily-pilot` (latest), `feat/publication-records` up to iteration 5, and on the P0 branch up to iteration 2.
 
@@ -37,7 +37,7 @@ plan.json VS-12 entries and this checkpoint now live on `feat/operator-daily-pil
 |---|---|---|---|
 | VS-12-001 | Repair YouTube uploader | In Review (code done; live upload BLOCKED) | 6hrjpM4RFVPW49JC |
 | VS-12-002 | Channel profiles | In Review (PR #97) | 6hrjpM8QHF6hQgjj |
-| VS-12-003 | Publication records + scheduling + reconciliation | In Progress (slices 1-3 in PR #98; CLI + captions/thumbnails left) | 6hrjpMH94CjqQQ8C |
+| VS-12-003 | Publication records + scheduling + reconciliation | In Progress (slices 1-4 in PR #98; captions/thumbnails + processing timeout left) | 6hrjpMH94CjqQQ8C |
 | VS-12-004 | OPERATOR DAILY pilot package | In Progress (slices 1-2 in PR #99; package -> job + publication awaiting review done; stock/demo visuals + live upload left) | 6hrjpMJqHg7cqH5j |
 | VS-12-005 | General research + originality | Backlog | 6hrjpMVwhwq7pgCC |
 | VS-12-006 | Playwright demo capture | Backlog | 6hrjpMggmQpjq27j |
@@ -98,6 +98,12 @@ plan.json VS-12 entries and this checkpoint now live on `feat/operator-daily-pil
 - Real run: migrated DB `video_studio_yt24_demo` on :55433, tenant + `operator-daily` profile, registered `evidence/iter-6/ep001` twice -> same job e8a449cf / publication 1ac8163b, awaiting_review, sha 6d3a3f2b... identical to the source (`evidence/iter-7/`). No new render: no video code changed.
 - Docs: PILOTS.md "Register for publication", CLI.md.
 
+### VS-12-003 slice 4 (iteration 8, PR #98, commit bf50352; merged into PR #99)
+- CLI `video-studio publications list|show|create|edit|submit|approve|cancel|reconcile|resolve` (`client.py` publications/publication/create_publication/update_publication/publication_action). `approve` prints title, privacy, version, sha256, asks for `approve` (or `--yes`) and sends that exact version + sha.
+- `docs/API.md`: one `###` heading per publication route — `tests/test_docs.py::test_every_api_route_is_documented` was red on PR #98 since slice 2; now green. CLI.md, PUBLICATIONS.md, CHANNELS.md (stale "No CLI") updated.
+- Tests: `test_cli_core.py` +3, `test_client_tui.py` +1; related 247 passed, 0 skipped (`evidence/iter-8/pytest-related.txt`); after merge into the pilot branch 187 passed (`evidence/iter-8/pytest-pilot-merge.txt`). ruff clean.
+- Real smoke (`evidence/iter-8/smoke_cli.py` → `smoke-cli.txt`): CLI → real FastAPI app → demo DB `video_studio_yt24_demo` :55433: list, show, edit tags (material → v2), approve v2, list approved, cancel ("nothing was sent to YouTube"). Demo publication 1ac8163b is now `canceled`; a re-run of `pilot-register` on ep001 makes a new one. The smoke added one extra API key row for the demo tenant (scratch DB).
+
 ## Blockers
 - **Internal disk FULL (116 MiB free) at 2026-10-29 ~22:45Z; 367 MiB free at 2026-10-29T23:47Z.** Consequences: OrbStack VM stopped on write I/O errors at 16:45 local (all Docker containers down, incl. `video-studio-postgres-2`); zsh heredocs fail (use the Write tool + `git commit -F <file on $TMPDIR>`); the shared `.git` is on the internal disk, so `git push` could not update the local tracking ref (remote push still succeeded; verify with `git ls-remote`). Not fixed: freeing space means deleting, which needs Connor (litigation hold). Do NOT restart OrbStack until space is freed.
 - **Test DB workaround:** native Homebrew PostgreSQL 16 cluster on the Toshiba disk: data `/Volumes/ToshibaODEA/agent-runs/yt-24h/pgdata`, port **55433**, user/password `video`/`video`, log `agent-runs/yt-24h/pg.log`. Start: `/opt/homebrew/bin/pg_ctl -D /Volumes/ToshibaODEA/agent-runs/yt-24h/pgdata -l /Volumes/ToshibaODEA/agent-runs/yt-24h/pg.log -o "-p 55433 -k /Volumes/ToshibaODEA/agent-runs/yt-24h/pgdata -c listen_addresses=localhost" -w start`. Left running after iteration 3.
@@ -106,7 +112,7 @@ plan.json VS-12 entries and this checkpoint now live on `feat/operator-daily-pil
 - Full `scripts/gate.sh` skipped in iterations 1 and 2: `/Volumes/ToshibaODEA/agent-runs/gate-merge/gate.lock` held by another agent.
 
 ## Next action
-VS-12-003 leftover on `feat/publication-records` (PR #98): CLI `video-studio publications list|show|submit|approve|cancel|reconcile|resolve` (client side, via the HTTP API like `channels`), then rebase-merge it into `feat/operator-daily-pilot`. After that VS-12-005 general research (new branch `feat/general-research` from origin/main): approved-URL source fetcher with SSRF/size/redirect limits, claim-to-source records, unsupported-claim flag. Live upload stays BLOCKED (TASK-0002).
+VS-12-005 general research (extend the existing medical research module; new branch `feat/general-research` from origin/main): approved-URL source fetcher with SSRF/size/redirect limits, claim-to-source records, unsupported-claim flag. Live upload stays BLOCKED (TASK-0002).
 
 ## Commands
 - Tests (Docker down, use native PG): `VS_TEST_DATABASE_URL=postgresql+psycopg://video:video@localhost:55433/video_studio_test_yt24 .venv/bin/pytest -q -p no:cacheprovider --basetemp="$TMPDIR/pytest/yt24"`. Full suite takes ~35 min serially.
