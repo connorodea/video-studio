@@ -7,6 +7,7 @@ from unittest import mock
 
 import pytest
 
+import video_studio.api  # noqa: F401  (draft_api is imported through it; importing it first is circular)
 from video_studio.config import get_settings
 from video_studio.db import Job, JobStatus, session_scope
 from video_studio.draft_api import MAX_DRAFTS_PER_TENANT, _as_markup
