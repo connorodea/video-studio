@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 // Chat, tool calls, grants and run history through the real API, with a scripted model (e2e/agent_fake_model.py).
 // Run with E2E_AGENT=on against that server, or E2E_AGENT=off against an API whose agent is off.
@@ -6,15 +6,16 @@ const apiKey = process.env.E2E_API_KEY ?? "";
 const mode = process.env.E2E_AGENT ?? "";
 test.skip(!apiKey || !mode, "set E2E_API_KEY and E2E_AGENT=on|off to run the agent E2E suite");
 
-test.beforeEach(async ({ page }) => {
+async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("API key").fill(apiKey);
   await page.getByRole("button", { name: "Log in" }).click();
   await page.waitForURL((url) => url.pathname === "/");
-});
+}
 
 test("off: the screen says so and cannot send", async ({ page }) => {
   test.skip(mode !== "off");
+  await login(page);
   await page.getByRole("link", { name: "Agent", exact: true }).first().click();
   await page.waitForURL("**/agent");
   await expect(page.getByText("The agent is off")).toBeVisible();
@@ -27,6 +28,7 @@ test("off: the screen says so and cannot send", async ({ page }) => {
 test("on: chat makes a job, destructive tools wait for a grant, history shows it all", async ({ page }) => {
   test.skip(mode !== "on");
   test.setTimeout(240_000);
+  await login(page);
   await page.goto("/agent");
   const before = await (await page.request.get("/api/jobs")).json();
 
@@ -51,7 +53,8 @@ test("on: chat makes a job, destructive tools wait for a grant, history shows it
   await expect(page.getByTestId("agent-run")).toHaveCount(1);
   await expect(page.getByTestId("agent-run").first()).toContainText("succeeded");
   await expect(page.getByTestId("agent-action").first()).toContainText("create_job: ok");
-  await expect(page.getByTestId("agent-month-spend")).not.toContainText("$0.00");
+  // Two scripted calls of 1000 tokens in and 100 out, at the default Haiku prices.
+  await expect(page.getByTestId("agent-month-spend")).toContainText("$0.0003");
 
   // No grant: the tool is denied and the job stays alive.
   const allow = page.getByLabel("Allow cancel_job");
@@ -63,7 +66,8 @@ test("on: chat makes a job, destructive tools wait for a grant, history shows it
   expect((await (await page.request.get(`/api/jobs/${jobId}`)).json()).status).not.toBe("cancelled");
 
   // The grant is the user's click, kept across a reload.
-  await allow.check();
+  // The box shows what the server saved, so it changes only when the PUT returns.
+  await allow.click();
   await expect(allow).toBeChecked();
   await page.reload();
   await expect(page.getByLabel("Allow cancel_job")).toBeChecked();
