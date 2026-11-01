@@ -4,10 +4,13 @@ from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="VS_", env_file=".env", extra="ignore")
+    # hide_input_in_errors: a refused VS_DATABASE_URL holds a password, and startup errors go to the logs.
+    model_config = SettingsConfigDict(env_prefix="VS_", env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     database_url: str = "postgresql+psycopg://video:video@localhost:5432/video_studio"
     redis_url: str = "redis://localhost:6379/0"
@@ -99,6 +102,21 @@ class Settings(BaseSettings):
     # Older turns are left out of the prompt to stay under this estimate. Below the long-prompt threshold on purpose.
     agent_max_prompt_tokens: int = Field(default=30_000, ge=1000, le=100_000)
     agent_max_tool_result_chars: int = Field(default=8000, ge=500, le=100_000)
+    # Schedules (docs/AGENT.md#schedules). A worker checks for due schedules this often, only while the agent is on.
+    agent_schedule_poll_seconds: float = Field(default=30.0, ge=5, le=600)
+    # An occurrence found later than this after its time is handled by the schedule's missed-run policy.
+    agent_schedule_grace_seconds: int = Field(default=300, ge=30)
+    # A queued occurrence no worker took within this time has its message sent again, at most three times in all.
+    agent_schedule_queue_lease_seconds: int = Field(default=900, ge=60)
+    agent_schedule_min_interval_minutes: int = Field(default=60, ge=1)
+    agent_schedule_max_per_tenant: int = Field(default=10, ge=0)
+    # This many occurrences in a row that do not succeed pause the schedule.
+    agent_schedule_max_failures: int = Field(default=3, ge=1)
+    # Continuous schedules (docs/AGENT.md#continuous-mode): the shortest wait between runs, the most runs one may ask
+    # for, and the longest wait after failures double it.
+    agent_continuous_min_delay_seconds: int = Field(default=300, ge=60)
+    agent_continuous_max_runs: int = Field(default=100, ge=1)
+    agent_continuous_max_backoff_seconds: int = Field(default=21600, ge=60)
 
     pexels_api_key: str = Field(default="", repr=False)
     pixabay_api_key: str = Field(default="", repr=False)
@@ -165,6 +183,19 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_is_off(cls, v: object) -> object:
         return None if v in ("", None) else v
+
+    @field_validator("database_url")
+    @classmethod
+    def _database_url_parses(cls, v: str) -> str:
+        """Refuse to start on a URL SQLAlchemy cannot use; otherwise every keyed route answers 500 at run time."""
+        try:
+            make_url(v).get_dialect()
+        except ArgumentError:
+            # from None: the original message and traceback both quote the URL
+            raise ValueError(
+                "VS_DATABASE_URL is not a usable database URL; expected postgresql+psycopg://user:pass@host:5432/name"
+            ) from None
+        return v
 
 
 @lru_cache

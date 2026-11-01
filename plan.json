@@ -899,14 +899,14 @@
       "id": "VS-07-006",
       "phase": "P6",
       "title": "Multilingual captions and caption translation",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P1",
       "owner": "",
       "dependencies": [],
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWf2Rr63Q2c9C",
-      "evidence": "",
+      "evidence": "PR feat/caption-translations; tests/test_caption_translations.py; loop-12h/evidence/iter31 (es/de upload with Whisper base, generated es/de, upload es to de: h264 1080x1920 aac); caller-written lines only, no real model call; generated topic jobs still narrate in English only",
       "acceptance": [
         "Job accepts language; ASR uses multilingual Whisper weights (MIT) with pinned revision in docs/P0_LICENSE_AUDIT.md",
         "POST /v1/jobs/{id}/translations re-renders captions in a target language as a child job",
@@ -2181,7 +2181,7 @@
     {
       "id": "VS-13-004",
       "title": "Agent schedules",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P1",
       "dependencies": [
         "VS-13-002"
@@ -2189,7 +2189,7 @@
       "points": 8,
       "effort": "L",
       "todoist_id": "6hv59x7jpF39vFXC",
-      "evidence": "",
+      "evidence": "tests/test_agent_schedules.py with real Postgres and the real SDK on a scripted transport; agent-runs/loop-12h/evidence/iter20/e2e.txt: two real Celery workers, one occurrence, job succeeded h264 1080x1920 aac 26.71 s with captions.srt; all workers killed mid-run, occurrence lost and not rerun, later schedule ran; pause stopped dispatch; lost message resent. Dispatch is a worker thread, not Celery beat (docs/AGENT.md#schedules). Dashboard screen is VS-13-007. No live Anthropic call: no key, agent off in production.",
       "acceptance": [
         "Postgres tables, time zone, Celery beat dispatch, atomic claim, occurrence key, lease, recovery, missed-run policy, pause and cancel"
       ],
@@ -2201,9 +2201,31 @@
       "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
     },
     {
+      "id": "VS-13-007",
+      "title": "Schedules on the agent dashboard screen",
+      "status": "Backlog",
+      "priority": "P1",
+      "dependencies": [
+        "VS-13-004"
+      ],
+      "points": 3,
+      "effort": "S",
+      "todoist_id": "6hvG2PWgVmpCRp9C",
+      "evidence": "",
+      "acceptance": [
+        "List, create, pause, resume and cancel schedules and read occurrences on the Agent screen, checked with Playwright or equivalent"
+      ],
+      "feature_map": [],
+      "phase": "P11",
+      "owner": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
+    },
+    {
       "id": "VS-13-005",
       "title": "Agent continuous mode",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P1",
       "dependencies": [
         "VS-13-004"
@@ -2211,7 +2233,7 @@
       "points": 5,
       "effort": "M",
       "todoist_id": "6hv59xFCPQCQV3vj",
-      "evidence": "",
+      "evidence": "tests/test_agent_continuous.py; agent-runs/loop-12h/evidence/iter21/: e2e.txt (real worker, solo pool, scripted model: 2 real MP4s 60 s apart then finished; waits 120 s and 240 s then paused with an alert; pause and cancel), browser.txt (banner in Chrome through the real API). Alerts show in the dashboard and API only: no email service exists. Live Anthropic call NOT made: no key, agent off in production.",
       "acceptance": [
         "Bounded runs, delay, backoff, auto-pause on depleted budget or repeated failures, owner alert"
       ],

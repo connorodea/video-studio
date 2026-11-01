@@ -1,3 +1,4 @@
+import json
 import logging
 import math
 import uuid
@@ -20,7 +21,15 @@ from video_studio.config import get_settings
 from video_studio.db import TERMINAL, ApiKey, Batch, Job, JobStatus, Tenant, get_session, hash_key, utcnow
 from video_studio.edits import EditRequest
 from video_studio.observability import RequestContextMiddleware, audit, bind, configure_logging, render_prometheus
-from video_studio.storage import DOWNLOADABLE, SigningError, available_downloads, job_dir, sign, verify
+from video_studio.storage import (
+    DOWNLOADABLE,
+    SigningError,
+    available_downloads,
+    check_writable,
+    job_dir,
+    sign,
+    verify,
+)
 from video_studio.telemetry import init_telemetry
 
 log = logging.getLogger(__name__)
@@ -325,7 +334,7 @@ def llms_txt() -> PlainTextResponse:
 
 @app.get("/ready")
 def ready() -> JSONResponse:
-    """Readiness: database and Redis reachable. 503 when either is down."""
+    """Readiness: database and Redis reachable, data directory writable. 503 when any of them fails."""
     from sqlalchemy import text
 
     from video_studio.db import get_engine
@@ -346,6 +355,12 @@ def ready() -> JSONResponse:
     except Exception as exc:
         log.warning("readiness: redis down (%s)", type(exc).__name__)
         checks["redis"] = "down"
+    try:
+        check_writable(get_settings().data_dir)
+        checks["storage"] = "ok"
+    except OSError as exc:
+        log.warning("readiness: storage down (%s)", type(exc).__name__)
+        checks["storage"] = "down"
     ok = all(v == "ok" for v in checks.values())
     return JSONResponse({"status": "ok" if ok else "degraded", **checks}, status_code=200 if ok else 503)
 
@@ -369,6 +384,15 @@ def metrics(db: DbSession, authorization: Annotated[str | None, Header()] = None
     return PlainTextResponse(render_prometheus() + "\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
 
+def _require_storage() -> None:
+    """Refuse new work before a job row exists: the render could not write its files anyway."""
+    try:
+        check_writable(get_settings().data_dir)
+    except OSError as exc:
+        log.error("data directory not writable: %s", type(exc).__name__)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "storage unavailable", {"Retry-After": "30"}) from exc
+
+
 @app.post("/v1/jobs", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
 def create_job(
     body: JobCreate,
@@ -378,6 +402,7 @@ def create_job(
 ) -> JobOut:
     from video_studio.worker import enqueue
 
+    _require_storage()
     if idempotency_key:
         existing = db.execute(
             select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key)
@@ -943,6 +968,13 @@ class BatchCreate(BaseModel):
     speed: Speed = None
     visuals: Visuals = None
 
+    @field_validator("name")
+    @classmethod
+    def _name_has_text(cls, name: str) -> str:
+        if not name.strip():
+            raise ValueError("name must not be blank")
+        return name
+
     @field_validator("topics")
     @classmethod
     def _clean_topics(cls, topics: list[str]) -> list[str]:
@@ -985,6 +1017,7 @@ def create_batch(body: BatchCreate, tenant_id: TenantId, db: DbSession) -> Batch
     in the queue); a batch that would overrun the queue cap or the monthly budget is rejected whole."""
     from video_studio.usage import bulk_rejection, current_usage, plan_for
 
+    _require_storage()
     _check_voice(db, tenant_id, body.voice)
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
     plan, usage = plan_for(tenant), current_usage(db, tenant, utcnow())
@@ -1029,6 +1062,10 @@ _EDIT_REUSE = (
 )
 
 
+# What a translation of an uploaded video re-uses: everything before the captions stage.
+_TRANSLATE_UPLOAD_REUSE = ("media.json", "silences.json", "words.json", "edl.json")
+
+
 def _link_or_copy(src, dst) -> None:
     """Hardlink unchanged inputs into a child job (no extra disk); copy if the filesystem refuses links."""
     import os
@@ -1040,10 +1077,7 @@ def _link_or_copy(src, dst) -> None:
         shutil.copy2(src, dst)
 
 
-def _derive_job(db: Session, tenant_id: uuid.UUID, parent: Job, timeline, event: str, **audit_fields) -> JobOut:
-    """Create a child job that re-renders `timeline`, reusing the parent's script, media and narration."""
-    import shutil
-
+def _admit_or_429(db: Session, tenant_id: uuid.UUID) -> None:
     from video_studio.usage import admit
 
     decision = admit(db, tenant_id, utcnow())
@@ -1054,10 +1088,21 @@ def _derive_job(db: Session, tenant_id: uuid.UUID, parent: Job, timeline, event:
             decision.reason,
             headers={"Retry-After": str(decision.retry_after_s or 60)},
         )
+
+
+def _derive_job(
+    db: Session, tenant_id: uuid.UUID, parent: Job, timeline, event: str, options: dict | None = None, **audit_fields
+) -> JobOut:
+    """Create a child job that re-renders `timeline`, reusing the parent's script, media and narration."""
+    import shutil
+
+    _admit_or_429(db, tenant_id)
     _require_files(parent)
     s = get_settings()
     src = job_dir(s.data_dir, tenant_id, parent.id)
-    child = Job(tenant_id=tenant_id, topic=parent.topic, template=parent.template, source_job_id=parent.id)
+    child = Job(
+        tenant_id=tenant_id, topic=parent.topic, template=parent.template, source_job_id=parent.id, options=options
+    )
     db.add(child)
     db.flush()
     dst = job_dir(s.data_dir, tenant_id, child.id)
@@ -1093,6 +1138,7 @@ def edit_job(job_id: uuid.UUID, body: EditRequest, tenant_id: TenantId, db: DbSe
     """Re-render a finished job with edited captions as a new job; script, media and narration are reused."""
     from video_studio.edits import apply_edits
 
+    _require_storage()
     parent, tl = _finished_timeline(db, tenant_id, job_id)
     try:
         edited = apply_edits(tl, body)
@@ -1112,6 +1158,162 @@ def edit_job(job_id: uuid.UUID, body: EditRequest, tenant_id: TenantId, db: DbSe
     return _derive_job(db, tenant_id, parent, edited, "job.edited", captions=len(body.captions))
 
 
+class TranslationCreate(BaseModel):
+    language: str = Field(description="ISO 639-1 code of the new captions")
+    # Your own translation, one line per caption. Without it the server's script model writes them.
+    captions: list[str] | None = Field(default=None, min_length=1, max_length=500)
+    # Your own translation of an uploaded video's hook title. Ignored without `captions` or without a hook.
+    hook: str | None = Field(default=None, max_length=80)
+
+    @field_validator("language")
+    @classmethod
+    def _known_language(cls, v: str) -> str:
+        from video_studio.translate import CAPTION_LANGUAGES
+
+        if v not in CAPTION_LANGUAGES:
+            raise ValueError(f"unknown caption language; choose one of {', '.join(CAPTION_LANGUAGES)}")
+        return v
+
+    @field_validator("captions")
+    @classmethod
+    def _clean_captions(cls, v: list[str] | None) -> list[str] | None:
+        from video_studio.translate import MAX_LINE_CHARS, clean_line
+
+        if v is None:
+            return None
+        lines = [clean_line(line) for line in v]
+        for i, line in enumerate(lines):
+            if not 1 <= len(line) <= MAX_LINE_CHARS:
+                raise ValueError(f"caption {i} must be 1-{MAX_LINE_CHARS} characters after spaces are collapsed")
+        return lines
+
+
+def _translated_text(db: Session, body: TranslationCreate, source: list[str]) -> list[str]:
+    """The new lines, from the caller or the server's model, always one for each line in `source`."""
+    from video_studio.providers.base import ProviderError
+    from video_studio.translate import NoTranslator, translate_lines
+
+    if body.captions is not None:
+        if len(body.captions) != len(source):
+            raise _unprocessable("captions", f"this video has {len(source)} captions, not {len(body.captions)}")
+        return body.captions
+    db.rollback()  # a model call can take a minute; hold no connection or row lock through it
+    try:
+        return translate_lines(source, body.language, get_settings())
+    except NoTranslator as exc:
+        raise _unprocessable("captions", "this server has no translation model; send your own lines") from exc
+    except ProviderError as exc:
+        # The model's own errors can name server settings, so the caller gets a plain message.
+        log.warning("caption translation failed: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "the captions could not be translated right now; try again in a minute"
+        ) from exc
+
+
+def _translate_upload_job(db: Session, tenant_id: uuid.UUID, parent: Job, body: TranslationCreate) -> JobOut:
+    """A child job that draws translated captions on the parent's cut. Speech recognition and cuts are reused, so
+    the child costs only drawing and encoding. The uploaded source must still exist."""
+    from video_studio.db import Upload, UploadStatus
+
+    s = get_settings()
+    src = job_dir(s.data_dir, tenant_id, parent.id)
+
+    def locked_upload() -> Upload:
+        # Locked so the expiry sweep cannot delete it between this check and the job's commit.
+        upload = db.execute(
+            select(Upload).where(Upload.id == parent.source_upload_id, Upload.tenant_id == tenant_id).with_for_update()
+        ).scalar_one_or_none()
+        if upload is None or upload.status != UploadStatus.READY:
+            db.rollback()
+            raise HTTPException(status.HTTP_409_CONFLICT, "the uploaded video is no longer available; upload it again")
+        return upload
+
+    locked_upload()
+    plan = json.loads((src / "captions.json").read_text())
+    source = [" ".join(w["text"] for w in page["words"]) for page in plan["pages"]]
+    if not source:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this video has no captions to translate")
+    hook = plan.get("hook")
+    new_hook = None
+    if hook:
+        if body.captions is None:
+            lines = _translated_text(db, body, [*source, hook])
+            lines, new_hook = lines[:-1], lines[-1][:80]
+        else:
+            lines = _translated_text(db, body, source)
+            new_hook = body.hook or hook
+    else:
+        lines = _translated_text(db, body, source)
+    upload = locked_upload()
+    _admit_or_429(db, tenant_id)
+    child = Job(
+        tenant_id=tenant_id,
+        topic=parent.topic,
+        template=parent.template,
+        source_job_id=parent.id,
+        source_upload_id=upload.id,
+        options={
+            **(parent.options or {}),
+            "hook_title": new_hook is not None,
+            "hook_text": new_hook,
+            "caption_language": body.language,
+        },
+    )
+    db.add(child)
+    db.flush()
+    dst = job_dir(s.data_dir, tenant_id, child.id)
+    dst.mkdir(parents=True)
+    for name in _TRANSLATE_UPLOAD_REUSE:
+        _link_or_copy(src / name, dst / name)
+    (dst / "translation.json").write_text(json.dumps({"language": body.language, "lines": lines}, ensure_ascii=False))
+    db.commit()
+    _enqueue_all(db, [child])
+    audit("job.translated", job_id=str(child.id), source_job_id=str(parent.id), language=body.language)
+    db.refresh(child)
+    return _out(child)
+
+
+@app.post("/v1/jobs/{job_id}/translations", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
+def translate_job(job_id: uuid.UUID, body: TranslationCreate, tenant_id: TenantId, db: DbSession) -> JobOut:
+    """Re-render a finished job with its captions in another language, as a new job. The speech does not change."""
+    from video_studio.edits import CaptionEdit, EditRequest, apply_edits
+    from video_studio.timeline import Timeline
+
+    _require_storage()
+    parent = _owned_job(db, tenant_id, job_id)
+    _require_files(parent)
+    if parent.status != JobStatus.SUCCEEDED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "only succeeded jobs can be translated")
+    result = parent.result or {}
+    if body.language == (result.get("caption_language") or result.get("language")):
+        raise _unprocessable("language", f"the captions are already in {body.language}")
+    src = job_dir(get_settings().data_dir, tenant_id, parent.id)
+    if (src / "research.json").exists():
+        # The fact-check covers the English words. A new translation has not been checked, so it must not carry
+        # the parent's report and sources card.
+        raise _unprocessable("language", "this video was fact-checked in its own language, so it cannot be translated")
+    _admit_or_429(db, tenant_id)  # before the model call: a tenant at its limit costs nothing
+    if parent.source_upload_id is not None:
+        return _translate_upload_job(db, tenant_id, parent, body)
+    tl = Timeline.model_validate_json((src / "timeline.json").read_text())
+    source = [c.text for c in tl.captions()]
+    if not source:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this video has no captions to translate")
+    if len(source) > 500:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this video has too many captions to translate")
+    lines = _translated_text(db, body, source)
+    edits = [CaptionEdit(index=i, text=line) for i, line in enumerate(lines)]
+    return _derive_job(
+        db,
+        tenant_id,
+        parent,
+        apply_edits(tl, EditRequest(captions=edits)),
+        "job.translated",
+        options={"caption_language": body.language},
+        language=body.language,
+    )
+
+
 EXPORT_PRESETS = {"vertical": (1080, 1920), "square": (1080, 1080), "landscape": (1920, 1080)}
 
 
@@ -1129,6 +1331,7 @@ class ExportRequest(BaseModel):
 @app.post("/v1/jobs/{job_id}/exports", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
 def export_job(job_id: uuid.UUID, body: ExportRequest, tenant_id: TenantId, db: DbSession) -> JobOut:
     """Re-render a finished job at another aspect ratio. Visuals are re-cropped; captions keep their style."""
+    _require_storage()
     parent, tl = _finished_timeline(db, tenant_id, job_id)
     width, height = EXPORT_PRESETS[body.preset]
     exported = tl.model_copy(update={"width": width, "height": height})
@@ -1288,6 +1491,7 @@ def create_experiment(body: ExperimentCreate, tenant_id: TenantId, db: DbSession
     from video_studio.templates import TEMPLATES
     from video_studio.usage import bulk_rejection, current_usage, plan_for
 
+    _require_storage()
     try:
         variants = plan_variants(body.templates, TEMPLATES)
     except ValueError as exc:
@@ -1490,6 +1694,7 @@ def media(token: str) -> FileResponse:
 
 # Upload routes live in their own module; imported last because it uses TenantId and DbSession from here.
 from video_studio.agent_api import router as _agent_router  # noqa: E402
+from video_studio.agent_schedule_api import router as _agent_schedule_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
@@ -1500,3 +1705,4 @@ app.include_router(_caption_router)
 app.include_router(_draft_router)
 app.include_router(_webhook_router)
 app.include_router(_agent_router)
+app.include_router(_agent_schedule_router)

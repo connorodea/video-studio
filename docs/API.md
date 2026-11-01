@@ -1,7 +1,7 @@
 # Video Studio API
 
 Public reference for a self-hosted Video Studio deployment, derived from the server's
-OpenAPI 3.1 schema (API version 0.1.0). Requests and responses are JSON except `/metrics`
+OpenAPI 3.1 schema (API version 0.5.1). Requests and responses are JSON except `/metrics`
 (Prometheus text format) and media downloads. Examples use two shell variables:
 
 ```bash
@@ -146,8 +146,16 @@ curl -s "$BASE/health"
 
 ### `GET /ready`
 
-Readiness probe (no auth): `200 {"status":"ok","database":"ok","redis":"ok"}` when both dependencies answer,
-`503 {"status":"degraded", ...}` naming which one is down. `/health` is liveness only.
+Readiness probe (no auth): `200 {"status":"ok","database":"ok","redis":"ok","storage":"ok"}` when both dependencies
+answer and `VS_DATA_DIR` takes a new file, `503 {"status":"degraded", ...}` naming which one is down. `/health` is
+liveness only.
+
+When the data directory is not writable, routes that create jobs (`POST /v1/jobs`, `/v1/batches`, `/v1/experiments`,
+`/v1/jobs/{id}/edits`, `/v1/jobs/{id}/exports`) return `503 {"detail":"storage unavailable"}` with `Retry-After: 30` and
+create no job.
+
+A `VS_DATABASE_URL` that cannot be parsed, or names an unknown database driver, stops the server at start with a clear
+error. The error does not quote the URL.
 
 When the database is unavailable, every endpoint that needs it returns `503 {"detail":"database unavailable"}`
 with `Retry-After: 5`.
@@ -259,6 +267,10 @@ A captioning job's stages are `upload` (probe, extract audio, find pauses), `tra
 `cut` (edit decision list), `captions` (caption track, hook, zooms) and `render`. Its `result` adds `kind:
 "upload"`, `style`, `language`, `source_duration_ms`, `removed_ms`, `cuts`, `zooms` and `hook`. It cannot be
 edited or exported (`409`). Purging it also deletes its uploaded source unless another unfinished job uses it.
+The first captioning job on a server with an empty model cache also downloads the Whisper weights. That download has
+its own limit of 15 minutes and does not count against the transcription limit, which scales with the video's length.
+A job past the download limit fails with `the speech model is still downloading; try again in a few minutes`, and the
+download goes on, so the next job uses it.
 The finished video is at most the plan's `max_video_seconds` (free 60 s, pro 180 s, business 600 s), the same cap
 as generated videos: whatever remains after the cuts is trimmed from the end (an edit-list removal with reason
 `length`). The source itself may be longer, up to `max_upload_seconds`, because the cuts usually shorten it.
@@ -606,6 +618,7 @@ HMAC-SHA256 with your secret over `<t>.<raw body>`. Refuse a `t` older than 5 mi
 ```python
 import hashlib, hmac, time
 
+
 def verified(secret: str, header: str, raw_body: bytes) -> bool:
     fields = dict(part.split("=", 1) for part in header.split(","))
     mac = hmac.new(secret.encode(), fields["t"].encode() + b"." + raw_body, hashlib.sha256).hexdigest()
@@ -689,6 +702,47 @@ agent is off. See [AGENT.md](AGENT.md#grants).
 ### `GET /v1/agent/tools`
 
 What the agent can do: `[{name, description, paid, needs_grant}]`.
+
+### `POST /v1/agent/schedules`
+
+Run a prompt at set times. Body: `{name, prompt, cron, time_zone, missed_policy?, granted_tools?, max_usd_per_run?,
+max_paid_actions?}`. `missed_policy` is `skip` (default) or `run_once`. 201 with the schedule. 422 for a bad cron or time
+zone, a cron that never runs or runs too often, or a tool a schedule cannot be given. 409 at the account's limit of
+schedules. 503 while the agent is off. See [AGENT.md](AGENT.md#schedules).
+
+### `GET /v1/agent/schedules`
+
+### `GET /v1/agent/schedules/{schedule_id}`
+
+`{id, name, prompt, cron, time_zone, missed_policy, status, pause_reason, granted_tools, max_usd_per_run, max_paid_actions,
+next_run_at, consecutive_failures, created_at, updated_at}`. `status` is `active`, `paused` or `cancelled`. `limit` on the
+list: 1 to 100, default 50.
+
+### `POST /v1/agent/schedules/{schedule_id}/pause`
+
+### `POST /v1/agent/schedules/{schedule_id}/resume`
+
+### `POST /v1/agent/schedules/{schedule_id}/cancel`
+
+200 with the schedule. 409 if it is cancelled, which is final. Pause and cancel work while the agent is off; resume answers
+503 then. Resume runs from the next time after now, and clears `pause_reason` and the failure count.
+
+A continuous schedule has `"mode": "continuous"`, `delay_seconds` and `max_runs`, and no `cron` or `time_zone`. The answer
+also has `mode`, `delay_seconds`, `max_runs` and `runs_done`, and `status` can be `finished`, which `pause` and `resume`
+answer with 409. See [AGENT.md](AGENT.md#continuous-mode).
+
+### `GET /v1/agent/alerts`
+
+### `POST /v1/agent/alerts/{alert_id}/read`
+
+Schedules the server stopped, newest first: `id`, `schedule_id`, `schedule_name`, `reason`, `created_at`, `read_at`.
+`?unread=true` leaves out those already read. Both work while the agent is off; another tenant's alert is 404. See
+[AGENT.md](AGENT.md#alerts).
+
+### `GET /v1/agent/schedules/{schedule_id}/occurrences`
+
+Newest first: `[{id, scheduled_for, status, detail, conversation_id, run_id, started_at, finished_at}]`. `limit`: 1 to 200,
+default 50.
 
 ## For agents: llms.txt and MCP
 
@@ -1049,6 +1103,38 @@ curl -s -X POST "$BASE/v1/jobs/$JOB_ID/edits" \
   -H "Content-Type: application/json" \
   -d '{"captions": [{"index": 0, "text": "Octopuses are escape artists"}],
        "caption_style": {"font_size": 72, "y_ratio": 0.8}}'
+```
+
+### `POST /v1/jobs/{job_id}/translations`
+
+Re-render a finished job with its captions in another language, as a new job. The speech
+does not change: this is subtitles, not dubbing. Works on generated and uploaded videos,
+and the new job's `source_job_id` records the original. It counts against the plan's job
+limits like any other job.
+
+Parameters: `Authorization` header; path `job_id` (string, uuid) — the finished job.
+
+Request body (`application/json`, required) — `TranslationCreate`:
+
+| Field | Type | Required | Constraints / default |
+|---|---|---|---|
+| `language` | string | yes | One of `cs da de el en es fi fr hu it nl no pl pt ro ru sv tr uk`. The caption font has no Chinese, Japanese or Korean letters, and cannot shape Arabic or Hebrew, so those are refused rather than drawn wrong |
+| `captions` | array of string | no | Your own translation: one line per caption, each 1–200 characters. Without it the server's script model writes the lines |
+| `hook` | string or null | no | Max 80 characters. Your translation of an uploaded video's hook title, used only with `captions`. Without it the hook stays as it is |
+
+A model translation is not checked by a person. The finished job's `result.caption_language`
+holds the new language. The title, description and hashtags stay in the original language.
+
+Errors: `404` not this tenant's job; `409` job not succeeded, no captions, or the uploaded
+source was deleted; `410` files purged; `422` unknown language, the captions are already in
+that language, line count differs from the video's captions, the video was fact-checked
+(a translation has not been checked), or the server has no model and `captions` is missing;
+`429` over the plan's limits; `503` the model failed (nothing was charged, try again).
+
+```bash
+curl -s -X POST "$BASE/v1/jobs/$JOB_ID/translations" \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"language": "es"}'
 ```
 
 ### `POST /v1/jobs/{job_id}/exports`

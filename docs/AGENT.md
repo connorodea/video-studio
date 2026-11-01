@@ -4,8 +4,9 @@ Talk to Video Studio and the agent does the work: it writes scripts, keeps draft
 **It is off by default.** While it is off, or has no key, every call that would use the model answers 503 and no model
 call is made.
 
-Built so far (VS-13-001 to VS-13-003): the API below, the budget, all the tools below, grants, the audit log and the
-dashboard screen. Not built yet: schedules; continuous mode; the cost view.
+Built so far (VS-13-001 to VS-13-003, and the API and worker part of VS-13-004): the API below, the budget, all the tools
+below, grants, the audit log, the dashboard screen, schedules, continuous mode and alerts. Not built yet: schedules on
+the dashboard; the cost view.
 The design is in [agent/AGENT-CONTROL-DESIGN.md](agent/AGENT-CONTROL-DESIGN.md).
 
 ## Turn it on (operator)
@@ -56,6 +57,7 @@ conversations can still be read.
 | `edit_job`, `export_job` | a new video with changed captions, or in another shape | yes |
 | `list_job_files` | a finished job's file names, without links | no |
 | `get_analytics`, `get_account`, `get_recommendation` | read job numbers, plan and usage, the favoured template | no |
+| `list_schedules`, `pause_schedule` | read this account's schedules; stop one until it is resumed | no |
 
 These need a [grant](#grants) and do nothing without one:
 
@@ -65,6 +67,8 @@ These need a [grant](#grants) and do nothing without one:
 | `purge_job` | delete a finished job's video and files; also needs `confirm_downloaded: true` |
 | `delete_upload` | delete an uploaded file |
 | `delete_caption_font` | delete an uploaded caption font |
+| `create_schedule` | run a prompt at set times or continuously; the schedule it makes has no grants and the server's limits |
+| `resume_schedule`, `cancel_schedule` | start a paused schedule again; stop one for good |
 
 Each tool calls the same function as the HTTP route, so tenant checks, plan quotas, the medical research guardrails and
 idempotency apply unchanged. A retried tool call is one job, because its idempotency key comes from the run and the
@@ -97,6 +101,92 @@ curl -X PUT $API/v1/agent/conversations/$ID/grants -H "Authorization: Bearer $KE
 - This route works while the agent is off.
 - A grant lasts until taken back and covers every call in that conversation, including one a fooled model makes. Grant
   only what you are about to use, and take it back after.
+
+## Schedules
+
+A schedule runs a prompt at set times, with nobody watching, and spends from the same budget.
+
+```
+curl -X POST $API/v1/agent/schedules -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{
+  "name": "Morning video", "prompt": "Make a video about the tide times", "cron": "0 9 * * 1-5",
+  "time_zone": "America/Denver", "missed_policy": "skip", "max_paid_actions": 1 }'
+```
+
+- **Times.** `cron` has five fields: minute, hour, day of month, month, day of week (0 is Sunday). A day must match both
+  day fields, unlike classic cron. Times are wall-clock times in `time_zone`. A time the clock skips in spring runs an
+  hour later on the clock; a time it repeats in autumn runs once, the first time.
+- **How often.** At most once per `VS_AGENT_SCHEDULE_MIN_INTERVAL_MINUTES` (60). An account has at most
+  `VS_AGENT_SCHEDULE_MAX_PER_TENANT` (10) schedules that are not cancelled.
+- **Each time is a new conversation**, named after the schedule, so a prompt does not grow more costly with history. The
+  occurrence names its conversation and run, so the normal run history and audit log apply.
+- **Grants and limits are fixed when it is made.** `granted_tools` is copied to each new conversation; the default is none.
+  It cannot include `create_schedule`, `resume_schedule` or `cancel_schedule`, so a schedule cannot multiply itself.
+  `max_usd_per_run` and `max_paid_actions` can only lower the server's limits.
+- **Missed times.** A time found more than `VS_AGENT_SCHEDULE_GRACE_SECONDS` (300) late is missed, for example because the
+  agent was off. `skip`, the default, records it and makes no run. `run_once` makes one run, however many times were missed.
+- **Overlap.** If the last occurrence has not finished, the new time is recorded as `skipped`.
+- **Pause and cancel** stop anything that has not started, and work while the agent is off. A run already going finishes.
+  Resume starts from the next time after now and makes nothing up.
+- **The server pauses a schedule** when a spending limit stops a run, when the AI service does not report a cost or answers
+  with another model, or after `VS_AGENT_SCHEDULE_MAX_FAILURES` (3) occurrences in a row that do not succeed. `pause_reason`
+  says why, and the owner gets an [alert](#alerts).
+
+| Occurrence `status` | Means |
+|---|---|
+| `queued` | waiting for a worker; it can wait behind renders, which share the same worker slots |
+| `running` | a worker has it |
+| `succeeded`, `stopped`, `failed` | the run's own outcome; `detail` has its stop reason |
+| `missed`, `skipped` | no run was made |
+| `cancelled` | paused or cancelled, or the agent was off, before it started |
+| `lost` | no worker took it after 3 sends, or its worker died during the run |
+
+**Once per time.** A due time is one row, unique per schedule and time. Workers take due schedules under row locks, and a
+task takes its occurrence with one conditional update, so competing workers and a redelivered message cannot run it twice.
+A run that lost its worker is closed and **not run again**, because it may already have started a paid video; the next
+time runs as normal. Only an occurrence that never started is sent again.
+
+**Dispatch.** A thread in each worker checks every `VS_AGENT_SCHEDULE_POLL_SECONDS` (30), and does nothing, not even a
+query, while the agent is off. It is not a Celery beat process: a beat message would wait behind long renders for a worker
+slot and could arrive after the grace time, and this server has little memory to spare.
+
+## Continuous mode
+
+A continuous schedule runs a prompt again and again, with a wait between runs, and always stops by itself.
+
+```
+curl -X POST $API/v1/agent/schedules -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{
+  "name": "Series", "prompt": "List my jobs, then make the next video in the tides series", "mode": "continuous",
+  "delay_seconds": 3600, "max_runs": 10 }'
+```
+
+- **Bounded.** `max_runs` is required, at most `VS_AGENT_CONTINUOUS_MAX_RUNS` (100). A failed or lost run counts. At the
+  limit the status becomes `finished`, which is final, and no longer counts against the account's schedule limit.
+- **Timing.** The first run starts on the next dispatch pass. Each later run starts `delay_seconds` after the last one
+  ended, at least `VS_AGENT_CONTINUOUS_MIN_DELAY_SECONDS` (300). Runs never overlap, and there are no missed times to
+  make up: `cron`, `time_zone` and `missed_policy` do not apply.
+- **Backoff.** Each failure in a row doubles the wait, up to `VS_AGENT_CONTINUOUS_MAX_BACKOFF_SECONDS` (21600), or
+  `delay_seconds` if that is longer. A success returns it to `delay_seconds`.
+- **Auto-pause.** The same as other schedules: a depleted budget, an unreported cost or a wrong model pauses at once, and
+  `VS_AGENT_SCHEDULE_MAX_FAILURES` (3) failures in a row pause it. Resume clears the count and waits one delay. It keeps
+  `runs_done`.
+- **Each run is a new conversation** and is told only the prompt, so it knows of earlier runs only through tools such as
+  `list_jobs`. Write the prompt with that in mind.
+- **Cost.** Every run spends from the same monthly budget, with the same per-run limits. `max_usd_per_run` and
+  `max_paid_actions` lower them as for any schedule. The model can make one only with the `create_schedule` grant, and
+  cannot lift any limit.
+
+## Alerts
+
+When the server pauses or finishes a schedule, it stores an alert in the same transaction. A pause you asked for makes
+none. Unread alerts show at the top of the **Agent** screen until you mark them read.
+
+```
+curl "$API/v1/agent/alerts?unread=true" -H "Authorization: Bearer $KEY"
+curl -X POST $API/v1/agent/alerts/$ID/read -H "Authorization: Bearer $KEY"
+```
+
+These routes work while the agent is off. **No email or push is sent**: this product has no email service yet, so an owner
+who does not open the screen or call the route will not see an alert.
 
 ## Audit log
 
