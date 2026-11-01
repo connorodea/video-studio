@@ -1,14 +1,17 @@
 import logging
+import math
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi import Path as PathParam
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
 
@@ -19,7 +22,15 @@ from video_studio.config import get_settings
 from video_studio.db import TERMINAL, ApiKey, Batch, Job, JobStatus, Tenant, get_session, hash_key, utcnow
 from video_studio.edits import EditRequest
 from video_studio.observability import RequestContextMiddleware, audit, bind, configure_logging, render_prometheus
-from video_studio.storage import DOWNLOADABLE, SigningError, available_downloads, job_dir, sign, verify
+from video_studio.storage import (
+    DOWNLOADABLE,
+    SigningError,
+    available_downloads,
+    check_writable,
+    job_dir,
+    sign,
+    verify,
+)
 from video_studio.telemetry import init_telemetry
 
 log = logging.getLogger(__name__)
@@ -282,6 +293,28 @@ def _owned_job(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> Job:
     return job
 
 
+def _finite(value: Any) -> Any:
+    """A validation error echoes the input, and NaN or Infinity cannot be written as JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_finite(v) for v in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+def _invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse({"detail": _finite(jsonable_encoder(exc.errors()))}, status_code=422)
+
+
+@app.exception_handler(DataError)
+def _unstorable_value(_request: Request, exc: DataError) -> JSONResponse:
+    log.info("request value refused by the database: %s", type(exc.orig).__name__ if exc.orig else exc)
+    return JSONResponse({"detail": "a value in this request cannot be stored"}, status_code=422)
+
+
 @app.exception_handler(OperationalError)
 def _db_unavailable(_request: Request, exc: OperationalError) -> JSONResponse:
     log.error("database unavailable: %s", type(exc.orig).__name__ if exc.orig else exc)
@@ -312,7 +345,7 @@ def llms_txt() -> PlainTextResponse:
 
 @app.get("/ready")
 def ready() -> JSONResponse:
-    """Readiness: database and Redis reachable. 503 when either is down."""
+    """Readiness: database and Redis reachable, data directory writable. 503 when any of them fails."""
     from sqlalchemy import text
 
     from video_studio.db import get_engine
@@ -333,6 +366,12 @@ def ready() -> JSONResponse:
     except Exception as exc:
         log.warning("readiness: redis down (%s)", type(exc).__name__)
         checks["redis"] = "down"
+    try:
+        check_writable(get_settings().data_dir)
+        checks["storage"] = "ok"
+    except OSError as exc:
+        log.warning("readiness: storage down (%s)", type(exc).__name__)
+        checks["storage"] = "down"
     ok = all(v == "ok" for v in checks.values())
     return JSONResponse({"status": "ok" if ok else "degraded", **checks}, status_code=200 if ok else 503)
 
@@ -356,6 +395,15 @@ def metrics(db: DbSession, authorization: Annotated[str | None, Header()] = None
     return PlainTextResponse(render_prometheus() + "\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
 
+def _require_storage() -> None:
+    """Refuse new work before a job row exists: the render could not write its files anyway."""
+    try:
+        check_writable(get_settings().data_dir)
+    except OSError as exc:
+        log.error("data directory not writable: %s", type(exc).__name__)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "storage unavailable", {"Retry-After": "30"}) from exc
+
+
 @app.post("/v1/jobs", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
 def create_job(
     body: JobCreate,
@@ -365,6 +413,7 @@ def create_job(
 ) -> JobOut:
     from video_studio.worker import enqueue
 
+    _require_storage()
     if idempotency_key:
         existing = db.execute(
             select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key)
@@ -972,6 +1021,7 @@ def create_batch(body: BatchCreate, tenant_id: TenantId, db: DbSession) -> Batch
     in the queue); a batch that would overrun the queue cap or the monthly budget is rejected whole."""
     from video_studio.usage import bulk_rejection, current_usage, plan_for
 
+    _require_storage()
     _check_voice(db, tenant_id, body.voice)
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
     plan, usage = plan_for(tenant), current_usage(db, tenant, utcnow())
@@ -1080,6 +1130,7 @@ def edit_job(job_id: uuid.UUID, body: EditRequest, tenant_id: TenantId, db: DbSe
     """Re-render a finished job with edited captions as a new job; script, media and narration are reused."""
     from video_studio.edits import apply_edits
 
+    _require_storage()
     parent, tl = _finished_timeline(db, tenant_id, job_id)
     try:
         edited = apply_edits(tl, body)
@@ -1116,6 +1167,7 @@ class ExportRequest(BaseModel):
 @app.post("/v1/jobs/{job_id}/exports", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
 def export_job(job_id: uuid.UUID, body: ExportRequest, tenant_id: TenantId, db: DbSession) -> JobOut:
     """Re-render a finished job at another aspect ratio. Visuals are re-cropped; captions keep their style."""
+    _require_storage()
     parent, tl = _finished_timeline(db, tenant_id, job_id)
     width, height = EXPORT_PRESETS[body.preset]
     exported = tl.model_copy(update={"width": width, "height": height})
@@ -1275,6 +1327,7 @@ def create_experiment(body: ExperimentCreate, tenant_id: TenantId, db: DbSession
     from video_studio.templates import TEMPLATES
     from video_studio.usage import bulk_rejection, current_usage, plan_for
 
+    _require_storage()
     try:
         variants = plan_variants(body.templates, TEMPLATES)
     except ValueError as exc:
@@ -1477,6 +1530,7 @@ def media(token: str) -> FileResponse:
 
 # Upload routes live in their own module; imported last because it uses TenantId and DbSession from here.
 from video_studio.agent_api import router as _agent_router  # noqa: E402
+from video_studio.agent_schedule_api import router as _agent_schedule_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
@@ -1487,3 +1541,4 @@ app.include_router(_caption_router)
 app.include_router(_draft_router)
 app.include_router(_webhook_router)
 app.include_router(_agent_router)
+app.include_router(_agent_schedule_router)
