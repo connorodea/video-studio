@@ -943,14 +943,6 @@ class BatchCreate(BaseModel):
     speed: Speed = None
     visuals: Visuals = None
 
-    @field_validator("name")
-    @classmethod
-    def _clean_name(cls, name: str) -> str:
-        cleaned = " ".join(name.split())
-        if not cleaned:
-            raise ValueError("name must not be blank")
-        return cleaned
-
     @field_validator("topics")
     @classmethod
     def _clean_topics(cls, topics: list[str]) -> list[str]:
