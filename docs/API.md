@@ -718,7 +718,9 @@ A continuous schedule has `"mode": "continuous"`, `delay_seconds` and `max_runs`
 also has `mode`, `delay_seconds`, `max_runs` and `runs_done`, and `status` can be `finished`, which `pause` and `resume`
 answer with 409. See [AGENT.md](AGENT.md#continuous-mode).
 
-### `GET /v1/agent/alerts`, `POST /v1/agent/alerts/{alert_id}/read`
+### `GET /v1/agent/alerts`
+
+### `POST /v1/agent/alerts/{alert_id}/read`
 
 Schedules the server stopped, newest first: `id`, `schedule_id`, `schedule_name`, `reason`, `created_at`, `read_at`.
 `?unread=true` leaves out those already read. Both work while the agent is off; another tenant's alert is 404. See
