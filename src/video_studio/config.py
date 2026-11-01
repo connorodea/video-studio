@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,6 +10,12 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="VS_", env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+psycopg://video:video@localhost:5432/video_studio"
+    # One request holds at most one connection, so api_max_inflight must stay at or below the pool's total
+    # (backpressure.py says why). 0 turns the limit off. Each process has its own pool; Postgres allows 100 by default.
+    db_pool_size: int = Field(default=20, ge=1)
+    db_max_overflow: int = Field(default=40, ge=0)
+    db_pool_timeout_s: float = Field(default=10.0, gt=0)
+    api_max_inflight: int = Field(default=50, ge=0)
     redis_url: str = "redis://localhost:6379/0"
     data_dir: Path = Path("./var/data")
     public_base_url: str = "http://localhost:8080"
@@ -165,6 +171,13 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_is_off(cls, v: object) -> object:
         return None if v in ("", None) else v
+
+    @model_validator(mode="after")
+    def _inflight_fits_the_pool(self) -> "Settings":
+        total = self.db_pool_size + self.db_max_overflow
+        if self.api_max_inflight > total:
+            raise ValueError(f"VS_API_MAX_INFLIGHT ({self.api_max_inflight}) exceeds the database pool ({total})")
+        return self
 
 
 @lru_cache
