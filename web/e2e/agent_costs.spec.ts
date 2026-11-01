@@ -26,7 +26,7 @@ test("costs and trace show what one message did, and match the API", async ({ pa
   const tool = run.getByTestId("trace-tool-call");
   await expect(tool).toContainText("create_job");
   await expect(tool.getByRole("link", { name: /^Job:/ })).toHaveAttribute("href", /\/jobs\/[0-9a-f-]{36}$/);
-  await tool.getByText("Result").click();
+  await tool.getByText("Result", { exact: true }).click();
   await expect(tool.locator("pre")).toContainText("untrusted_data");
 
   await page.goto("/agent");

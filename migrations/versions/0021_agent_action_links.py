@@ -19,11 +19,11 @@ def upgrade() -> None:
         "agent_actions",
         sa.Column("job_id", sa.Uuid(), sa.ForeignKey("jobs.id", ondelete="SET NULL", name="fk_agent_actions_job_id")),
     )
-    op.create_index("ix_agent_actions_job", "agent_actions", ["job_id"])
+    op.create_index("ix_agent_actions_job_id", "agent_actions", ["job_id"])
 
 
 def downgrade() -> None:
-    op.drop_index("ix_agent_actions_job", table_name="agent_actions")
+    op.drop_index("ix_agent_actions_job_id", table_name="agent_actions")
     op.drop_constraint("fk_agent_actions_job_id", "agent_actions", type_="foreignkey")
     op.drop_column("agent_actions", "job_id")
     op.drop_column("agent_actions", "tool_use_id")
