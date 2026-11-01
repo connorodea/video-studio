@@ -697,13 +697,19 @@ max_paid_actions?}`. `missed_policy` is `skip` (default) or `run_once`. 201 with
 zone, a cron that never runs or runs too often, or a tool a schedule cannot be given. 409 at the account's limit of
 schedules. 503 while the agent is off. See [AGENT.md](AGENT.md#schedules).
 
-### `GET /v1/agent/schedules`, `GET /v1/agent/schedules/{schedule_id}`
+### `GET /v1/agent/schedules`
+
+### `GET /v1/agent/schedules/{schedule_id}`
 
 `{id, name, prompt, cron, time_zone, missed_policy, status, pause_reason, granted_tools, max_usd_per_run, max_paid_actions,
 next_run_at, consecutive_failures, created_at, updated_at}`. `status` is `active`, `paused` or `cancelled`. `limit` on the
 list: 1 to 100, default 50.
 
-### `POST /v1/agent/schedules/{schedule_id}/pause`, `/resume`, `/cancel`
+### `POST /v1/agent/schedules/{schedule_id}/pause`
+
+### `POST /v1/agent/schedules/{schedule_id}/resume`
+
+### `POST /v1/agent/schedules/{schedule_id}/cancel`
 
 200 with the schedule. 409 if it is cancelled, which is final. Pause and cancel work while the agent is off; resume answers
 503 then. Resume runs from the next time after now, and clears `pause_reason` and the failure count.
