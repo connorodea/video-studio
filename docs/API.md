@@ -1,7 +1,7 @@
 # Video Studio API
 
 Public reference for a self-hosted Video Studio deployment, derived from the server's
-OpenAPI 3.1 schema (API version 0.1.0). Requests and responses are JSON except `/metrics`
+OpenAPI 3.1 schema (API version 0.5.1). Requests and responses are JSON except `/metrics`
 (Prometheus text format) and media downloads. Examples use two shell variables:
 
 ```bash
@@ -146,8 +146,16 @@ curl -s "$BASE/health"
 
 ### `GET /ready`
 
-Readiness probe (no auth): `200 {"status":"ok","database":"ok","redis":"ok"}` when both dependencies answer,
-`503 {"status":"degraded", ...}` naming which one is down. `/health` is liveness only.
+Readiness probe (no auth): `200 {"status":"ok","database":"ok","redis":"ok","storage":"ok"}` when both dependencies
+answer and `VS_DATA_DIR` takes a new file, `503 {"status":"degraded", ...}` naming which one is down. `/health` is
+liveness only.
+
+When the data directory is not writable, routes that create jobs (`POST /v1/jobs`, `/v1/batches`, `/v1/experiments`,
+`/v1/jobs/{id}/edits`, `/v1/jobs/{id}/exports`) return `503 {"detail":"storage unavailable"}` with `Retry-After: 30` and
+create no job.
+
+A `VS_DATABASE_URL` that cannot be parsed, or names an unknown database driver, stops the server at start with a clear
+error. The error does not quote the URL.
 
 When the database is unavailable, every endpoint that needs it returns `503 {"detail":"database unavailable"}`
 with `Retry-After: 5`.
@@ -259,6 +267,10 @@ A captioning job's stages are `upload` (probe, extract audio, find pauses), `tra
 `cut` (edit decision list), `captions` (caption track, hook, zooms) and `render`. Its `result` adds `kind:
 "upload"`, `style`, `language`, `source_duration_ms`, `removed_ms`, `cuts`, `zooms` and `hook`. It cannot be
 edited or exported (`409`). Purging it also deletes its uploaded source unless another unfinished job uses it.
+The first captioning job on a server with an empty model cache also downloads the Whisper weights. That download has
+its own limit of 15 minutes and does not count against the transcription limit, which scales with the video's length.
+A job past the download limit fails with `the speech model is still downloading; try again in a few minutes`, and the
+download goes on, so the next job uses it.
 The finished video is at most the plan's `max_video_seconds` (free 60 s, pro 180 s, business 600 s), the same cap
 as generated videos: whatever remains after the cuts is trimmed from the end (an edit-list removal with reason
 `length`). The source itself may be longer, up to `max_upload_seconds`, because the cuts usually shorten it.
