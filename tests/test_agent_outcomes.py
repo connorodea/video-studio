@@ -9,7 +9,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from tests.test_agent import KEY, _conversation, _say, agent_on, model, text, tool_use  # noqa: F401
 from video_studio import worker
@@ -35,6 +35,10 @@ def _no_render(request, monkeypatch):
     """Jobs here are given their files by hand; only the test that says so makes a real one."""
     if "real_render" not in request.node.name:
         monkeypatch.setattr(worker, "enqueue", lambda *_args, **_kwargs: None)
+    if "client" in request.fixturenames:  # the worker's pass reads every account, so each test starts with none open
+        request.getfixturevalue("database")
+        with session_scope() as db:
+            db.execute(delete(AgentOutcome))
 
 
 SRT = "1\n00:00:00,000 --> 00:00:01,500\nThe tides, rise and fall.\n"
@@ -272,7 +276,7 @@ def test_revisions_are_bounded_and_each_pass_is_charged(client, make_tenant, mod
     with session_scope() as db:
         runs = db.scalars(select(AgentRun.id).where(AgentRun.conversation_id == uuid.UUID(conversation))).all()
         charged = db.scalars(select(AgentLedgerEntry).where(AgentLedgerEntry.run_id.in_(runs))).all()
-    assert len(runs) == 3 and len(charged) == 6 and all(e.status == "settled" for e in charged)
+    assert len(runs) == 3 and len(charged) == 6 and all(e.state == "settled" for e in charged)
 
 
 def test_a_revision_that_makes_no_video_ends_the_outcome(client, make_tenant, model, clips):  # noqa: F811
