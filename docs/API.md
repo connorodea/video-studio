@@ -1,7 +1,7 @@
 # Video Studio API
 
 Public reference for a self-hosted Video Studio deployment, derived from the server's
-OpenAPI 3.1 schema (API version 0.1.0). Requests and responses are JSON except `/metrics`
+OpenAPI 3.1 schema (API version 0.5.1). Requests and responses are JSON except `/metrics`
 (Prometheus text format) and media downloads. Examples use two shell variables:
 
 ```bash
@@ -960,7 +960,7 @@ Request body (`application/json`, required) — `BatchCreate`:
 
 | Field | Type | Required | Constraints / default |
 |---|---|---|---|
-| `name` | string | yes | 1–200 characters |
+| `name` | string | yes | 1–200 characters; spaces are collapsed, and a blank name gets `422` |
 | `topics` | array of strings | yes | 1–50 items |
 | `template` | string | no | Defaults to `"bold"` |
 | `voice` | string | no | As in `POST /v1/jobs`; applied to every job |

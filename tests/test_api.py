@@ -172,3 +172,17 @@ def test_purge_requires_confirmation_then_deletes_files(client, make_tenant, no_
     assert client.get(f"/v1/jobs/{job['id']}/files", headers=h).status_code == 410
     assert client.post(f"/v1/jobs/{job['id']}/exports", json={"preset": "square"}, headers=h).status_code == 410
     assert client.get(f"/v1/jobs/{job['id']}", headers=h).json()["purged_at"]
+
+
+@pytest.mark.parametrize("name", ["", " ", "\t\n "])
+def test_batch_refuses_a_blank_name(client, make_tenant, no_enqueue, name):
+    _, h = make_tenant("blank-batch-name")
+    r = client.post("/v1/batches", json={"name": name, "topics": ["How tides work"]}, headers=h)
+    assert r.status_code == 422
+
+
+def test_batch_name_spaces_are_collapsed(client, make_tenant, no_enqueue):
+    _, h = make_tenant("batch-name-spaces")
+    r = client.post("/v1/batches", json={"name": "  autumn   set ", "topics": ["How tides work"]}, headers=h)
+    assert r.status_code == 202
+    assert r.json()["name"] == "autumn set"

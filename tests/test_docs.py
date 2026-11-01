@@ -1,6 +1,7 @@
 import re
 from pathlib import Path
 
+from video_studio import __version__
 from video_studio.api import app
 
 DOC = Path(__file__).resolve().parents[1] / "docs" / "API.md"
@@ -11,3 +12,7 @@ def test_every_api_route_is_documented():
     headings = set(re.findall(r"^### `((?:GET|POST|PUT|PATCH|DELETE) [^`]+)`", DOC.read_text(), re.M))
     assert live - headings == set(), "routes missing from docs/API.md"
     assert headings - live == set(), "docs/API.md documents routes that do not exist"
+
+
+def test_api_doc_states_the_real_version():
+    assert f"API version {__version__}" in DOC.read_text()
