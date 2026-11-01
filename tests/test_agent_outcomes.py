@@ -387,8 +387,8 @@ def test_a_lost_message_is_sent_three_times_then_closed(client, make_tenant, mod
     settings, later = get_settings(), utcnow() + timedelta(days=1)
     assert _pass() == [outcome_id]
     assert outcomes.send_revisions(settings, lambda _id: None) == 0  # its lease still holds
-    for expected in (1, 1, 0):
-        assert outcomes.send_revisions(settings, lambda _id: None, later) == expected
+    for day, expected in enumerate((1, 1, 0)):
+        assert outcomes.send_revisions(settings, lambda _id: None, later + timedelta(days=day)) == expected
     row = _outcome(conversation)
     assert (row.status, row.reason) == ("failed", "no worker took the revision")
 
@@ -507,9 +507,10 @@ def test_a_real_render_too_short_goes_back_and_the_longer_one_passes(client, mak
     """No stand-ins: two real MP4s from the pipeline, the second made because the server measured the first."""
     tenant, h = make_tenant()
     conversation = _conversation(client, h)
-    long_script = " ".join(["The tides rise and fall each day because the moon pulls on the sea."] * 4)
+    sentence = "The tides rise and fall each day because the moon pulls on the sea."
+    long_script = " ".join([sentence] * 4)
     model(
-        tool_use("create_job", {"topic": "How tides work", "script": "The tides rise."}),
+        tool_use("create_job", {"topic": "How tides work", "script": sentence}),
         text("Started."),
         tool_use("create_job", {"topic": "How tides work", "script": long_script}, id_="toolu_2"),
         text("Longer now."),
