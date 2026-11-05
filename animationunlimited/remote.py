@@ -36,11 +36,13 @@ def _run(cmd: list[str]) -> None:
 
 
 def docker_command(c: dict[str, str], job: str, au_args: list[str]) -> str:
-    """The one command run on the host. Capped CPU and memory; no network, so the render can
-    neither reach nor disturb anything else that runs there."""
+    """The one command run on the host. CPU and memory capped, CPU weight a quarter of the default
+    (1024) so a busy neighbour always wins; no network, so the render can neither reach nor disturb
+    anything else that runs there."""
     return shlex.join([
         "docker", "run", "--rm", "--pull", "never", "--name", f"au-render-{job}",
-        "--cpus", c["AU_REMOTE_CPUS"], "--memory", c["AU_REMOTE_MEMORY"], "--pids-limit", "512",
+        "--cpus", c["AU_REMOTE_CPUS"], "--cpu-shares", "256", "--memory", c["AU_REMOTE_MEMORY"],
+        "--pids-limit", "512",
         "--network", "none", "-v", f"{c['AU_REMOTE_ROOT']}/{job}:/work",
         c["AU_REMOTE_IMAGE"], "au", "render", "/work", *au_args])
 
