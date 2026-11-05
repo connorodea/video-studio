@@ -14,7 +14,15 @@ from mcp.shared.memory import create_connected_server_and_client_session  # noqa
 from video_studio.client import Client, ClientConfig  # noqa: E402
 from video_studio.mcp_server import build_server  # noqa: E402
 
-TOOLS = {"create_job", "job_status", "job_files", "list_templates", "list_voices"}
+VIDEO_TOOLS = {"create_job", "job_status", "job_files", "list_templates", "list_voices"}
+STUDIO_TOOLS = {
+    "upload_media", "import_media_from_url", "create_project", "list_projects", "list_folders", "get_project",
+    "update_project", "delete_project", "transcribe", "get_transcript", "edit_transcript", "list_edits", "undo_edit",
+    "edit_with_instruction", "render", "make_clips", "clean_audio", "revoice_phrase", "export_timeline",
+    "make_animated_video", "list_jobs", "wait_for_job", "cancel_job", "download_job_files", "get_studio_usage",
+    "get_studio_capabilities",
+}  # fmt: skip
+TOOLS = VIDEO_TOOLS | STUDIO_TOOLS
 
 
 def _server(client, headers):
@@ -28,7 +36,7 @@ def _server(client, headers):
     return build_server(factory)
 
 
-def _call(server, name: str, **arguments):
+def _call(server, name: str, /, **arguments):
     async def go():
         async with create_connected_server_and_client_session(server._mcp_server) as session:
             return await session.call_tool(name, arguments)
@@ -47,7 +55,7 @@ def isolated_client(client):
     client.headers.pop("Authorization", None)
 
 
-def test_lists_the_five_tools_with_schemas():
+def test_lists_every_tool_with_a_schema():
     async def go():
         async with create_connected_server_and_client_session(build_server(mock.Mock)._mcp_server) as session:
             return (await session.list_tools()).tools
@@ -112,3 +120,89 @@ def test_main_exits_with_a_message_without_credentials(monkeypatch):
     monkeypatch.setattr("video_studio.client.CONFIG_PATH", Path("/nonexistent/config.json"))
     with pytest.raises(SystemExit, match="VS_API_KEY"):
         main()
+
+
+# ---------- the video-editing tools: a real MCP session, the real API, real ffmpeg ----------
+
+WORDS = [
+    ("Hello", 200, 600),
+    ("um", 650, 900),
+    ("world.", 950, 1300),
+    ("This", 2700, 2950),
+    ("is", 3000, 3150),
+    ("fast!", 3200, 3800),
+]
+
+
+@pytest.fixture
+def studio(isolated_client, make_tenant, monkeypatch, tmp_path):
+    import shutil
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    from tests.upload_fixtures import make_video
+    from video_studio.edit_ops import Word
+
+    monkeypatch.setattr(
+        "video_studio.studio.jobs.make_transcriber",
+        lambda settings, deadline, model: lambda wav, language, keep: ([Word(*w) for w in WORDS], "en"),
+    )
+
+    def download(self, url, dest):  # the signed link points at the test server, which only the test client reaches
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(isolated_client.get(url.replace("http://testserver", "")).content)
+        return dest
+
+    monkeypatch.setattr(Client, "download", download)
+    _, headers = make_tenant("mcp-studio")
+    return _server(isolated_client, headers), make_video(tmp_path / "talk.mp4", 4.0, "640x360"), tmp_path
+
+
+def test_edit_a_video_from_upload_to_download(studio):
+    server, video, tmp_path = studio
+    project = _json(_call(server, "upload_media", file_path=str(video), name="Demo", folder="/mcp"))
+    assert project["status"] == "needs_transcript" and project["folder"] == "/mcp"
+    job = _json(_call(server, "transcribe", project_id=project["id"]))
+    done = _json(_call(server, "wait_for_job", job_id=job["id"], timeout_seconds=30))
+    assert done["status"] == "succeeded" and done["result"]["words"] == len(WORDS)
+    words = json.loads(_call(server, "get_transcript", project_id=project["id"]).content[0].text)
+    assert [w["text"] for w in words["words"]][:3] == ["Hello", "um", "world."]
+    edit = _json(
+        _call(server, "edit_transcript", project_id=project["id"], ops=[{"op": "remove_fillers"}], label="fillers")
+    )
+    assert [r["text"] for r in edit["edit"]["diff"]["removed"]] == ["um"]
+    srt = _call(server, "get_transcript", project_id=project["id"], format="srt", edited=True).content[0].text
+    assert srt.startswith("1\n00:00:00,200") and "um" not in srt.split()
+    render = _json(_call(server, "render", project_id=project["id"], caption_style="pop"))
+    finished = _json(_call(server, "wait_for_job", job_id=render["id"], timeout_seconds=120))
+    assert finished["status"] == "succeeded", finished["error"]
+    saved = _json(
+        _call(
+            server,
+            "download_job_files",
+            job_id=finished["id"],
+            dest_dir=str(tmp_path / "out"),
+            names=["output.mp4", "edit.edl"],
+        )
+    )
+    assert (tmp_path / "out" / "output.mp4").stat().st_size > 1000 and set(saved["saved"]) == {"output.mp4", "edit.edl"}
+    saved_to = tmp_path / "cut.otio"
+    _call(server, "export_timeline", project_id=project["id"], format="otio", save_to=str(saved_to))
+    assert json.loads(saved_to.read_text())["OTIO_SCHEMA"].startswith("Timeline.")
+    assert _json(_call(server, "undo_edit", project_id=project["id"]))["edit"]["undone"] is True
+    listed = _call(server, "list_projects", query="demo")  # a list comes back as one content block per item
+    assert [json.loads(c.text)["name"] for c in listed.content] == ["Demo"]
+    assert _json(_call(server, "get_studio_usage", days=1))["totals"]["renders"]["quantity"] == 1
+    assert "move_words" in _json(_call(server, "get_studio_capabilities"))["edit_operations"]
+
+
+def test_studio_tool_errors_carry_the_api_reason(studio):
+    server, _, _ = studio
+    missing = _call(server, "upload_media", file_path="/nonexistent/file.mp4")
+    assert missing.isError and "no file" in missing.content[0].text
+    bad = _call(server, "get_project", project_id="00000000-0000-0000-0000-000000000000")
+    assert bad.isError and "404" in bad.content[0].text
+    refused = _call(server, "import_media_from_url", url="http://example.com/a.mp4")
+    assert refused.isError and "422" in refused.content[0].text
+    cancelled = _call(server, "make_animated_video", topic="Why we dream")
+    assert cancelled.isError and "503" in cancelled.content[0].text
