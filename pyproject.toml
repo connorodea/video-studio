@@ -13,7 +13,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["animationunlimited", "animationunlimited.formats", "animationunlimited.planner"]
+packages = ["animationunlimited", "animationunlimited.formats", "animationunlimited.planner", "animationunlimited.resolve"]
 
 [tool.setuptools.package-data]
 "animationunlimited.formats" = ["*.json"]
