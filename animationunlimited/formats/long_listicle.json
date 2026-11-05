@@ -48,7 +48,8 @@
   "particles": {
     "kind": "fireflies",
     "density": 14,
-    "color": "#f2c879"
+    "color": "#f2c879",
+    "coverage": 0.5
   },
   "tts_voice": "onyx",
   "tts_instructions": "Deep, low male narrator with a slow, reflective pace of about 130 words per minute. Warm, rich, low-register voice with gentle pitch movement. Pause about 1.3 seconds at the end of each sentence and about 0.8 seconds at commas. Calm, slightly hushed, close and intimate. No shouting, no sudden emphasis, no upward inflection at sentence ends.",

@@ -43,7 +43,8 @@
   "particles": {
     "kind": "dust",
     "density": 5,
-    "color": "#FFFFFF"
+    "color": "#FFFFFF",
+    "coverage": 1.0
   },
   "tts_voice": "ash",
   "tts_instructions": "Male narrator, calm, even, and steady. Light to mid-range voice with very little pitch movement, warm but not dramatic. Unhurried pace of about 135 to 150 words per minute. Pause about 0.9 seconds at the end of each sentence and about 0.7 seconds at commas. Soft, close-microphone intimacy. No theatrical emphasis, no rising intonation at sentence ends.",

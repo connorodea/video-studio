@@ -71,7 +71,8 @@ def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | N
 
     frames = mo.frames_per_beat([s["seconds"] for s in segs])
     print(f"[3/4] animating with {backend}")
-    silent = (render.opentoonz if backend == "opentoonz" else render.preview)(segs, frames, work)
+    silent = (render.opentoonz if backend == "opentoonz" else render.preview)(
+        segs, frames, work, spec=fmt.get("particles"))
 
     cap, cues = fmt.get("captions") or {}, []
     if cap.get("enabled"):
