@@ -24,6 +24,6 @@
 
 ## Unverified / notes
 1. **Image price $0.041 (medium, 1536x1024) is from third-party tables, not OpenAI's page.** `au make` prints "unverified".
-2. **Key issue:** `~/.zshrc` defines `OPENAI_API_KEY` three times. Sourcing it gives the key ending `xb0A`, which returns 401. The working key is line 571 (ends `kT4A`). I used that for the test. Fix the zshrc order or the plain `au make` will 401.
+2. **Key issue:** `~/.zshrc` defines `OPENAI_API_KEY` three times. Sourcing it gives the key ending `[redacted]`, which returns 401. The working key is line 571 (ends `[redacted]`). I used that for the test. Fix the zshrc order or the plain `au make` will 401.
 3. The director made only **3 beats of ~125 words** for a "2 minute" request, not ~12 short beats. Audio ran 2.6 min and each image holds ~50 s. This is director prompt behaviour (beat length), not the provider. Worth a prompt fix.
 4. Only the preview backend was run (no OpenToonz), as asked.
