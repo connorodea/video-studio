@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import openrouter
+from . import providers
 
 
 def read_topics(path: Path) -> list[str]:
@@ -98,7 +98,7 @@ def parse_ideas(text: str) -> list[str]:
 def ideas(fmt: dict, n: int, out_dir: Path, chat=None, log=print) -> list[str]:
     """Ask the director LLM for `n` novel topics for this format, skipping anything already made
     or too close to the format's own examples. One retry tops up a short answer."""
-    chat = chat or openrouter.chat
+    chat = chat or providers.chat
     avoid = used_titles(out_dir)
     examples = fmt.get("topic_examples", [])
     got: list[str] = []
