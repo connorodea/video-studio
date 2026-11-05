@@ -1,0 +1,9 @@
+beat_01 far     px= 727809  measured [109.0, 0.0, 1.0]  planned [108.6, 0.0, 1.0]
+beat_01 mid     px= 541918  measured [127.0, 0.0, 1.0]  planned [126.86, 0.0, 1.0]
+beat_01 figure  px=  38768  measured [-20.41, 2.13, 1.0]  planned [235.8, 0.97, 1.0]
+beat_01 near    px= 591779  measured [238.79, 0.0, 1.0]  planned [239.24, 0.0, 1.0]
+beat_02 far     px= 507181  measured [-3.14, -9.07, 1.04]  planned [-3.29, -9.26, 1.04]
+beat_02 figure  px= 293543  measured [18.43, -4.72, 1.06]  planned [17.84, -5.54, 1.04]
+beat_02 mid     px= 500877  measured [-11.7, -4.37, 1.05]  planned [-11.66, -4.53, 1.05]
+beat_02 near    px= 549182  measured [-1.33, 32.06, 1.08]  planned [-1.4, 32.47, 1.08]
+contact sheet: /Volumes/ToshibaODEA/lanes/au-animate/proof_sheet.jpg

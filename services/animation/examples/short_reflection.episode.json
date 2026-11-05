@@ -1,0 +1,45 @@
+{
+  "$schema": "../schemas/production.schema.json",
+  "extends": "short_reflection",
+  "variables": {
+    "topic": {"type": "string", "default": "The Moment You Stop Rehearsing Conversations That Never Happened"}
+  },
+  "project": {
+    "title": "{{topic}}",
+    "topic": "{{topic}}",
+    "description": "Most of the conversations you rehearse never happen. A calm look at what the rehearsing is for, and what changes when you let it go.",
+    "tags": ["overthinking", "self reflection", "inner calm", "rumination", "mindfulness"],
+    "thumbnail": {"text": "STOP the REPLAY"}
+  },
+  "seed": 7,
+  "intro_card": {"quote": null},
+  "key_art": {
+    "name": "key_art",
+    "prompt": "A lone figure seen from behind on a dark shore at night, one cobalt light low on the horizon, soft rim light, calm and still",
+    "reference": "none"
+  },
+  "beats": [
+    {
+      "id": "beat_001",
+      "narration": "You are standing in the kitchen, and you are not here. You are somewhere ahead of yourself, saying the perfect sentence to someone who is not even in the room.",
+      "image": {"name": "beat_001", "prompt": "A figure alone in a dim kitchen, a pale window, a second shadow on the wall that belongs to no one, cobalt accent"},
+      "camera": "zoom_out",
+      "layers": "calm"
+    },
+    {
+      "id": "beat_002",
+      "narration": "Imagine the conversation going exactly as planned. Now imagine it going wrong. Notice that your body answered both times as if each one were real.",
+      "image": {"name": "beat_002", "prompt": "Two doorways side by side in a dark hall, one lit gold, one lit violet, a figure between them, seen from behind"},
+      "camera": "pan_left",
+      "layers": "breathe"
+    },
+    {
+      "id": "beat_003",
+      "narration": "But what if the rehearsing is not preparation at all? What if it is only a way to feel safe in a moment that has not arrived?",
+      "image": {"name": "beat_003", "prompt": "A figure on a quiet hill at dusk, one warm amber light behind them, a wide open dark sky above"},
+      "camera": "drift_up",
+      "layers": "drift",
+      "seconds": 14
+    }
+  ]
+}

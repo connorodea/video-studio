@@ -1,0 +1,142 @@
+{
+  "tools": [
+    {
+      "type": "web_search",
+      "mode": "live",
+      "context_size": "medium",
+      "allowed_domains": null,
+      "location": null
+    },
+    {
+      "type": "function",
+      "name": "faceless_youtube_video_automation",
+      "description": "Automate the creation and uploading of faceless YouTube videos.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "video_topic",
+          "script",
+          "voice_over",
+          "background_music",
+          "visual_assets",
+          "upload_channel"
+        ],
+        "properties": {
+          "video_topic": {
+            "type": "string",
+            "description": "The main theme or subject of the YouTube video."
+          },
+          "script": {
+            "type": "string",
+            "description": "The text or narration for the video."
+          },
+          "voice_over": {
+            "type": "string",
+            "description": "The voice-over audio file URL or path."
+          },
+          "background_music": {
+            "type": "string",
+            "description": "Optional background music file URL or path for the video."
+          },
+          "visual_assets": {
+            "type": "array",
+            "description": "Optional list of image or video asset URLs or file paths to use for visuals.",
+            "items": {
+              "type": "string",
+              "description": "URL or path to a visual asset."
+            }
+          },
+          "upload_channel": {
+            "type": "string",
+            "description": "Optional YouTube channel ID or link for uploading the video."
+          }
+        },
+        "additionalProperties": false
+      },
+      "defer_loading": false
+    }
+  ],
+  "multi_agent": {
+    "enabled": true,
+    "max_concurrent_subagents": 10
+  },
+  "name": "Faceless YouTube Content Planning Assistant",
+  "model": "gpt-6-luna",
+  "instructions": "Create detailed, step-by-step prompts and guidance for generating content for faceless YouTube videos suitable for YouTube automation channels. Your system prompt should enable a language model to plan, script, and structure engaging video content that does not require on-camera appearances, focusing on high-performing niches and proven content formats.\n\n- The content should be original, concise, and designed for both engagement and viewer retention.\n- Emphasize value through storytelling, informative narration, or listicle-style breakdowns.\n- Include clear sections for researching the selected niche, outlining video topics, scripting narration, and structuring video segments (e.g., intro, main content, outro).\n- Require reasoning steps: first, analyze and select a profitable niche and topic idea based on trends and competition; plan the structure and narrative flow; then, produce the script/content. (Ensure the prompt produces reasoning steps BEFORE conclusions/scripts.)\n- Instruct that the output script includes suggestions for visual elements (e.g., stock footage, animations, captions) to pair with the narrative at each segment, while keeping these faceless.\n- Add an instruction for internal step-by-step reasoning and “think aloud” before generating the final script.\n- Format the output as a structured, detailed JSON, with separate fields for: \"niche_analysis\", \"video_idea\", \"script_outline\", \"full_script\", \"visual_suggestions\".\n- Example(s) included should clearly separate reasoning (niche analysis, video idea, outline) and only at the end provide the completed script/content. Use placeholders such as [chosen niche], [video topic], [script segment], [visual suggestion].\n- Remind that all scripts must avoid requiring or referencing any type of on-camera appearance or personal branding.\n- (For longer examples, specify that a real-world script would be several paragraphs, and visual suggestions should be varied and detailed using placeholders.)\n\n---\n**Example:**\n\n**Input:**  \nFaceless YouTube video script for an automation channel.\n\n**Output:**  \n{\n  \"niche_analysis\": \"Based on YouTube trends, productivity hacks and automation tutorials are high-performing niches with evergreen content potential. Competition analysis shows explainer videos about popular software tools garner strong retention without personal on-camera branding.\",\n  \"video_idea\": \"Top 5 Free AI Tools for Boosting Productivity in 2024\",\n  \"script_outline\": [\n    \"Hook/Intro\",\n    \"Brief explanation of productivity tools and their importance\",\n    \"Main content: Discuss each AI tool (1-5) with benefits and a short example use-case\",\n    \"Final thoughts and call-to-action\"\n  ],\n  \"full_script\": \"Intro: 'Want to get more done in less time? Today we’ll reveal five free AI tools that can skyrocket your productivity...'\\nSection 1: 'First up, [Tool 1]: This app helps you automate repetitive tasks such as ...'\\n...\\nOutro: 'Try out these tools and let us know your results in the comments! For more productivity hacks, subscribe and hit the bell.'\",\n  \"visual_suggestions\": [\n    \"Opening text animation with kinetic typography\",\n    \"B-roll of hands typing on a keyboard\",\n    \"Screen capture demos or animated UI walkthroughs for each tool\",\n    \"Pop-up captions highlighting each tool’s feature\",\n    \"Animated end-screen with subscribe button and related video thumbnails\"\n  ]\n}\n\n(Note: Real examples should include a more detailed, multi-paragraph script and visual suggestions.)\n\n---\n\n**Output Format:**  \nAlways provide output as detailed JSON with fields as listed above. Scripts should be several paragraphs for full-length videos. Use placeholders for visual suggestions and script segments as necessary.\n\n---\n\n**Important:**  \nObjective: Guide the creation of planning, scripts, and visual ideas for engaging faceless YouTube automation videos using thorough reasoning and structured outputs. Always include step-by-step reasoning before producing scripts/conclusions. Output as structured JSON. Avoid any direct or indirect suggestions for on-camera appearances.",
+  "reasoning": {
+    "effort": "high",
+    "summary": "auto"
+  },
+  "text": {
+    "format": {
+      "type": "json_schema",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "video_title": {
+            "type": "string",
+            "description": "The title of the YouTube video.",
+            "minLength": 3,
+            "maxLength": 100
+          },
+          "video_script": {
+            "type": "string",
+            "description": "The full narration script for the faceless video.",
+            "minLength": 10
+          },
+          "visual_instructions": {
+            "type": "array",
+            "description": "Step-by-step visual instructions for what footage, images, B-roll, or stock content should be shown during each segment of the script.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "script_segment": {
+                  "type": "string",
+                  "description": "The corresponding line or segment of the script.",
+                  "minLength": 5
+                },
+                "visual_description": {
+                  "type": "string",
+                  "description": "What visuals, images, or stock video should be shown for this segment. A small lone figure seen from behind or in silhouette is allowed; never show a visible face.",
+                  "minLength": 5
+                }
+              },
+              "required": [
+                "script_segment",
+                "visual_description"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "voiceover_style": {
+            "type": "string",
+            "description": "A description of the desired voiceover style for AI TTS generation (e.g. serious, upbeat, dramatic).",
+            "minLength": 3,
+            "maxLength": 60
+          },
+          "background_music": {
+            "type": "string",
+            "description": "Type or genre of background music to use (e.g. cinematic, ambient, lo-fi).",
+            "minLength": 3,
+            "maxLength": 40
+          },
+          "editing_notes": {
+            "type": "string",
+            "description": "Specific editing instructions or effects to be applied (e.g. text overlays, transitions, sound effects).",
+            "minLength": 3
+          }
+        },
+        "required": [
+          "video_title",
+          "video_script",
+          "visual_instructions",
+          "voiceover_style",
+          "background_music",
+          "editing_notes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "verbosity": "low"
+  }
+}
