@@ -872,13 +872,28 @@ def _menu(args: argparse.Namespace) -> int:
     return run(no_color=args.no_color)
 
 
+def _animate(rest: list[str]) -> int:
+    """`video-studio animate ...`: the long-form animation pipeline (make, render, batch, ideas, spec, assets, plan,
+    finish, resolve), which owns its own parser. Provider keys come from .env like every other command."""
+    from video_studio.animation import cli as animation_cli
+    from video_studio.animation.env import load_settings_keys
+
+    load_settings_keys()
+    return animation_cli.main(rest)
+
+
 def main(argv: list[str] | None = None) -> int:
+    raw = sys.argv[1:] if argv is None else argv
+    if raw[:1] == ["animate"]:
+        return _animate(raw[1:])
     parser = argparse.ArgumentParser(
         prog="video-studio", description="Video Studio CLI. Run with no command for the interactive app."
     )
     parser.add_argument("--no-color", action="store_true", help="no colors (same as NO_COLOR=1)")
     sub = parser.add_subparsers(dest="cmd")
 
+    # Listed for --help only: main() hands `animate ...` to the animation CLI before this parser runs.
+    sub.add_parser("animate", help="Long-form 16:9 animated videos: make, render, batch, ideas, spec (animate --help)")
     p = sub.add_parser("menu", help="Open the interactive full-screen app (the default with no command)")
     p.set_defaults(func=_menu)
 
