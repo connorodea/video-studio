@@ -123,12 +123,17 @@ def _make_args(q) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw = sys.argv[1:] if argv is None else argv
+    if raw[:1] == ["plan"]:  # thin hook: the planner package owns its parser
+        from .planner.cli import main as plan_main
+        return plan_main(raw[1:])
     p = argparse.ArgumentParser(prog="au", description="AI-directed faceless YouTube videos, animated in OpenToonz.")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("make", help="direct, animate and render one video")
     m.add_argument("topic")
     m.add_argument("--script", help="use this narration verbatim instead of letting the director write it")
     _make_args(m)
+    sub.add_parser("plan", help="content-planning assistant on the OpenAI Agents API (au plan --help)")
     r = sub.add_parser("render", help="voice + animate + render an existing storyboard folder")
     r.add_argument("work")
     b = sub.add_parser("batch", help="make one video per line of a topics file; keeps going past failures")
