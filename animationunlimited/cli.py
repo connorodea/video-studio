@@ -36,7 +36,7 @@ def plan(a, fmt: dict, topic: str) -> Path:
     price, verified = providers.image_price()
     cost = f"≈${budget * price:.2f}{'' if verified else ', unverified'}" if price else "price unknown"
     print(f"[1/4] director: {fmt['name']}, {fmt['target_minutes']} min, ~{beats} beats, "
-          f"image budget {budget} ({cost}; {providers.provider()})")
+          f"image budget {budget} ({cost}; {providers.image_provider()})")
     script = Path(a.script).read_text() if getattr(a, "script", None) else None
     sb = Director(fmt, work, budget, **({"plan_edit": True} if getattr(a, "finisher", "ffmpeg") == "resolve" else {})).run(topic, script)
     sb["format"] = fmt["name"]

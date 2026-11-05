@@ -115,6 +115,7 @@ def test_chapter_card_dips_through_black(tmp_path):
 
 def test_director_drops_invalid_quote_and_keeps_valid(tmp_path, monkeypatch):
     monkeypatch.setattr(openrouter, "generate_image", fake_image)
+    monkeypatch.setenv("AU_IMAGE_PROVIDER", "openai")  # fakes the legacy OpenRouter image call
     beat = {"narration": "Hello there.", "image": "beat_01", "motion": "zoom_in"}
     for quote, kept in ((Q, True), ({"text": "Nice.", "author": "unknown"}, False)):
         monkeypatch.setattr(openrouter, "chat", scripted_chat([
@@ -127,6 +128,7 @@ def test_director_drops_invalid_quote_and_keeps_valid(tmp_path, monkeypatch):
 
 def test_director_chapter_flow_requires_plan_and_every_chapter(tmp_path, monkeypatch):
     monkeypatch.setattr(openrouter, "generate_image", fake_image)
+    monkeypatch.setenv("AU_IMAGE_PROVIDER", "openai")  # fakes the legacy OpenRouter image call
     fmt = formats.size(formats.load("long_listicle"), chapters=2)
     names = [f"beat_{i:03}" for i in range(1, 5)]
     ch = lambda c, n: ("submit_chapter", {"chapter": c, "beats": [{"narration": f"Number {c}.", "image": n, "motion": "none"}]})
@@ -181,6 +183,7 @@ def test_produce_end_to_end_offline(tmp_path, monkeypatch):
 
 def test_director_rejects_a_beat_over_twice_the_target_length_then_accepts_split_beats(tmp_path, monkeypatch):
     monkeypatch.setattr(openrouter, "generate_image", fake_image)
+    monkeypatch.setenv("AU_IMAGE_PROVIDER", "openai")  # fakes the legacy OpenRouter image call
     fmt = formats.size(formats.load("short_reflection"))
     assert fmt["seconds_per_image"] == 12
     d = Director(fmt, tmp_path, 5, log=lambda *_: None)

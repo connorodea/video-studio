@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import animate, cards, formats, providers
+from . import images as flux  # generate_images() has a parameter named images
 
 COMMON = """
 
@@ -171,7 +172,12 @@ class Director:
         def one(spec):
             out = self.work / "images" / f"{spec['name']}.png"
             refs = [self.images[r] for r in spec.get("references", []) if r in self.images]
-            providers.generate_image(spec["prompt"], out, refs)
+            prompt = spec["prompt"]
+            if flux.selected() != "openai" and flux.reference_mode() == "none":
+                refs = []  # FLUX gets no reference: the style bible carries the look
+            if not refs and self.fmt.get("style_bible"):
+                prompt += f"\nStyle: {self.fmt['style_bible']}"
+            providers.generate_image(prompt, out, refs)
             return spec["name"], out
 
         ok, failed = [], {}
@@ -318,6 +324,7 @@ class Director:
     def finish(self, sb: dict) -> dict:
         for b in sb["beats"]:
             b["image"] = str(self.images[b["image"]])
+        sb["image_generation"] = flux.usage()  # images per "provider/reference" ("none" = no reference)
         sb["key_art"] = str(self.images.get("key_art", sb["beats"][0]["image"]))
         if "quote" in sb and not cards.valid_quote(sb["quote"]):
             self.log("[director] quote dropped: needs real words and a named author; the card is skipped")
