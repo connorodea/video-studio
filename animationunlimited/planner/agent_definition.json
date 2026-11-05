@@ -97,7 +97,7 @@
                 },
                 "visual_description": {
                   "type": "string",
-                  "description": "What visuals, images, or stock video should be shown for this segment (avoid showing any people or faces).",
+                  "description": "What visuals, images, or stock video should be shown for this segment. A small lone figure seen from behind or in silhouette is allowed; never show a visible face.",
                   "minLength": 5
                 }
               },
