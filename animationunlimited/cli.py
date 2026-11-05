@@ -16,7 +16,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import batch, captions, cards, formats, media, providers, remote, render, timeline
+from . import batch, captions, cards, finish, formats, media, providers, remote, render, timeline
 from . import motion as mo
 from .director import Director
 
@@ -60,7 +60,9 @@ def localize(sb: dict, work: Path) -> dict:
     return sb
 
 
-def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | None) -> Path:
+def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | None,
+            looks: dict | None = None) -> Path:
+    """`looks` = {"lut", "overlay", "skip"} from the command line (see finish.py)."""
     sb = localize(json.loads((work / "storyboard.json").read_text()), work)
     segs = timeline.build(sb, fmt, work)
     gap = fmt.get("audio", {}).get("sentence_pause_s", GAP)
@@ -80,6 +82,7 @@ def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | N
         media.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-af", f"apad=pad_dur={gap}", str(padded)])
         wavs.append(padded)
     timeline.starts(segs)
+    music = finish.music_for(fmt, music)
     lst = work / "audio" / "list.txt"
     lst.write_text("".join(f"file '{w.resolve()}'\n" for w in wavs))
     voice = work / "voice.wav"
@@ -96,6 +99,9 @@ def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | N
     print(f"[3/4] animating with {backend}")
     silent = (render.opentoonz if backend == "opentoonz" else render.preview)(
         segs, frames, work, spec=fmt.get("particles"))
+    looks = looks or {}
+    if not looks.get("skip"):
+        silent = finish.apply(silent, segs, fmt, work, looks.get("lut"), looks.get("overlay"))
 
     cap, cues = fmt.get("captions") or {}, []
     if cap.get("enabled"):
@@ -124,14 +130,21 @@ def make_one(a, topic: str) -> Path | None:
     if a.plan_only:
         print(f"storyboard ready: {work / 'storyboard.json'}")
         return None
-    return produce(work, fmt, a.backend, a.tts, a.music)
+    return produce(work, fmt, a.backend, a.tts, a.music, looks(a))
+
+
+def looks(a) -> dict:
+    return {"lut": a.lut, "overlay": a.overlay, "skip": a.no_finish}
 
 
 def _pipeline_args(q) -> None:
     q.add_argument("--format", default=formats.DEFAULT, help="preset name or path to a format JSON")
     q.add_argument("--backend", choices=["opentoonz", "preview", "remote"], default="opentoonz")
     q.add_argument("--tts", choices=["auto", "openai", "say"], default="auto")
-    q.add_argument("--music", help="background music file (looped, ducked under the voice)")
+    q.add_argument("--music", help="background music file (looped, ducked under the voice); default: the library's pick")
+    q.add_argument("--lut", help=".cube file or library LUT name (default: the format's pick)")
+    q.add_argument("--overlay", help="grain/dust overlay video or library overlay name (default: the format's pick)")
+    q.add_argument("--no-finish", action="store_true", help="skip LUT, overlay and transition clips")
     q.add_argument("--out", default="out")
 
 
@@ -147,12 +160,16 @@ def main(argv: list[str] | None = None) -> int:
     if raw[:1] == ["plan"]:  # thin hook: the planner package owns its parser
         from .planner.cli import main as plan_main
         return plan_main(raw[1:])
+    if raw[:1] == ["assets"]:  # thin hook: the asset library owns its parser
+        from .assets import main as assets_main
+        return assets_main(raw[1:])
     p = argparse.ArgumentParser(prog="au", description="AI-directed faceless YouTube videos, animated in OpenToonz.")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("make", help="direct, animate and render one video")
     m.add_argument("topic")
     m.add_argument("--script", help="use this narration verbatim instead of letting the director write it")
     _make_args(m)
+    sub.add_parser("assets", help="the editing-asset library: scan, list, show (au assets --help)")
     sub.add_parser("plan", help="content-planning assistant on the OpenAI Agents API (au plan --help)")
     r = sub.add_parser("render", help="voice + animate + render an existing storyboard folder")
     r.add_argument("work")
@@ -172,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "make":
             make_one(a, a.topic)
         elif a.cmd == "render":
-            produce(Path(a.work), formats.load(a.format), a.backend, a.tts, a.music)
+            produce(Path(a.work), formats.load(a.format), a.backend, a.tts, a.music, looks(a))
         elif a.cmd == "batch":
             topics = batch.read_topics(Path(a.topics))
             if not topics:

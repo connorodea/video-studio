@@ -17,6 +17,14 @@
     "still"
   ],
   "transition_seconds": 1.5,
+  "assets": {
+    "lut": ["cinematic"],
+    "overlay": ["grain"],
+    "overlay_opacity": 0.14,
+    "overlay_mode": "screen",
+    "transition": null,
+    "music": ["bed", "ambient"]
+  },
   "captions": {
     "enabled": true,
     "case": "sentence",
