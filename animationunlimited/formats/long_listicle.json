@@ -72,5 +72,18 @@
     "text_color": "#ffffff",
     "accent_color": "#9d7036",
     "words": 3
-  }
+  },
+  "topic_style": "Title formula: 'Signs Your [subject] [verb phrase] [promise phrase] - [named authority]'. The authority is a real thinker whose framework fits; the promise must be honest (capacities, not powers).",
+  "topic_examples": [
+    "Signs You Have Outgrown Needing Everyone's Approval - Epictetus",
+    "Signs Your Inner Critic Speaks in Someone Else's Voice - Alfred Adler",
+    "Signs You Are Living Inside a Family Script - Karen Horney",
+    "Signs Your Attention Has Been Captured by Other People's Agendas - William James",
+    "Signs You Confuse Busyness With Meaning - Seneca",
+    "Signs Your Solitude Has Become a Hiding Place - Thoreau",
+    "Signs Your Habits Have Started Thinking for You - Aristotle",
+    "Signs You Have Mistaken Fear for Discernment - Kierkegaard",
+    "Signs You Are Ready to Stop Needing a Villain - Carl Rogers",
+    "Signs You Have Stopped Performing Your Virtue - Montaigne"
+  ]
 }

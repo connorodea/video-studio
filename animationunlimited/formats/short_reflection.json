@@ -67,5 +67,18 @@
     "text_color": "#111111",
     "accent_color": "#d4141c",
     "words": 3
-  }
+  },
+  "topic_style": "Title formula: 'The Moment You [realize/know/stop] [state], [payoff clause]' or a close variant. One calm inner state a viewer already recognises.",
+  "topic_examples": [
+    "The Moment You Stop Rehearsing Conversations That Never Happened",
+    "The Moment You Realize Calm Is Not Yet Peace",
+    "The Moment You Stop Waiting to Feel Ready to Rest",
+    "The Moment You Notice Your Pride Is Guarding an Old Wound",
+    "The Moment You Stop Measuring Your Days Against Someone Else's Highlights",
+    "The Moment You Stop Apologizing for Needing Space",
+    "The Moment an Old Story About Failure Loses Its Authority",
+    "The Moment You Choose Curiosity Over Being Right",
+    "The Moment You Stop Tying Your Worth to Your Output",
+    "The Moment You Let a Question Stay Open Without Forcing an Answer"
+  ]
 }
