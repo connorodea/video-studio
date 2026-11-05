@@ -110,7 +110,7 @@ au render out/<slug> --backend remote
 
 Why these limits: the host also runs video-studio (4 CPUs, 7.5 GB). `--cpus 2` caps the render at half the CPUs,
 `--cpu-shares 256` gives it a quarter of the normal CPU weight so video-studio wins any contention, `--memory 3g` caps
-memory (the 2-beat test peaked at about 0.6 GB), `--network none` means the container joins no Docker network.
+memory (one sample during the 2-beat test showed 0.6 GB), `--network none` means the container joins no Docker network.
 
 Tests: `tests/test_remote.py` (ssh/rsync mocked: order of calls, docker flags, excludes, music, failure, missing file),
 `tests/test_core.py` (level names, `lv.path`), `cli.localize`.
