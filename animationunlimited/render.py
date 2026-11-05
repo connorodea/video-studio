@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -158,9 +159,60 @@ def dip_expr(cards: list[tuple[float, float]], fade_in: float, fade_out: float) 
     return expr
 
 
+DEFAULT_AUDIO = {"bed_db": -17, "duck": {"threshold": 0.02, "ratio": 2.5, "attack": 30, "release": 600},
+                 "target_lufs": -16, "true_peak": -1.5, "lra": 7, "bed_fade_out_s": 9}
+
+
+def _bed_graph(dur: float, a: dict) -> str:
+    """Voice is input 0 (already at the target loudness), the bed input 1. The bed is levelled to
+    `bed_db` below the target, faded out at the end, ducked by a sidechain keyed on the voice, mixed."""
+    d, f = a["duck"], a["bed_fade_out_s"]
+    return (f"[0:a]asplit=2[vsc][vmix];"
+            f"[1:a]loudnorm=I={a['target_lufs'] + a['bed_db']}:TP={a['true_peak']}:LRA={a['lra']},"
+            f"afade=t=out:st={max(0.0, dur - f):.3f}:d={min(f, dur):.3f}[b0];"
+            f"[b0][vsc]sidechaincompress=threshold={d['threshold']}:ratio={d['ratio']}:"
+            f"attack={d['attack']}:release={d['release']}:makeup=1[bed];"
+            f"[vmix][bed]amix=inputs=2:duration=first:weights='1 1',aresample=48000[a]")
+
+
+def normalise(src: Path, out: Path, a: dict) -> Path:
+    """Two-pass loudnorm: measure, then apply one constant gain (linear), so levels inside the
+    track keep their relation to each other."""
+    target = f"I={a['target_lufs']}:TP={a['true_peak']}:LRA={a['lra']}"
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(src), "-af",
+                        f"loudnorm={target}:print_format=json", "-f", "null", "-"], capture_output=True, text=True)
+    m = re.findall(r"\{[^{}]*\"input_i\"[^{}]*\}", r.stderr)
+    if r.returncode != 0 or not m:
+        raise RuntimeError(f"loudnorm measurement failed: {r.stderr.strip()[-400:]}")
+    j = json.loads(m[-1])
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-af",
+         f"loudnorm={target}:measured_I={j['input_i']}:measured_TP={j['input_tp']}:"
+         f"measured_LRA={j['input_lra']}:measured_thresh={j['input_thresh']}:offset={j['target_offset']}:"
+         f"linear=true,aresample=48000", "-ar", "48000", str(out)])
+    return out
+
+
+def mix_audio(voice: Path, music: Path | None, out: Path, audio: dict | None = None) -> Path:
+    """The final soundtrack, per docs/reference/audio.md: the voice normalised to the format's target
+    LUFS, with the music bed `bed_db` under it, ducked while the voice speaks, and the mix normalised
+    to the target again."""
+    a = {**DEFAULT_AUDIO, **(audio or {})}
+    tmp = [out.with_name(out.stem + "_voice.wav"), out.with_name(out.stem + "_raw.wav")]
+    v = normalise(voice, tmp[0] if music else out, a)
+    if music:
+        run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(v), "-stream_loop", "-1", "-i", str(music),
+             "-filter_complex", _bed_graph(media.duration(voice), a), "-map", "[a]",
+             "-t", f"{media.duration(voice):.3f}", "-ar", "48000", str(tmp[1])])
+        normalise(tmp[1], out, a)
+        for t in tmp:
+            t.unlink(missing_ok=True)
+    return out
+
+
 def mux(silent: Path, voice: Path, out: Path, cues: list | None = None, cap_style: dict | None = None,
         music: Path | None = None, fade: float = 0.8, work: Path | None = None,
-        dips: list[tuple[float, float]] | None = None, dip_fade: tuple[float, float] = (0.6, 0.7)) -> Path:
+        dips: list[tuple[float, float]] | None = None, dip_fade: tuple[float, float] = (0.6, 0.7),
+        audio: dict | None = None) -> Path:
     """Voice + (optional) music under the picture, phrase captions overlaid, fade in and out."""
     dur = media.duration(voice)
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(silent), "-i", str(voice)]
@@ -173,21 +225,16 @@ def mux(silent: Path, voice: Path, out: Path, cues: list | None = None, cap_styl
         graph.append(f"{chain}[cap]overlay=0:0:format=auto[ov]")
         chain, nxt = "[ov]", nxt + 1
     if dips:  # fade through black at the chapter cards: a black layer whose alpha follows the dip
-        k = dip_expr(dips, *dip_fade).replace("T", "T")
+        k = dip_expr(dips, *dip_fade)
         graph.append(f"color=c=black:s=16x9:r={mo.FPS},format=yuva420p,"
                      f"geq=lum='16':cb='128':cr='128':a='255*(1-({k}))',scale={mo.W}:{mo.H}:flags=neighbor[blk]")
         graph.append(f"{chain}[blk]overlay=0:0:format=auto:shortest=1[dip]")
         chain = "[dip]"
     graph.append(f"{chain}fade=t=in:st=0:d={fade}:color=black,"
                  f"fade=t=out:st={max(0, dur - fade):.3f}:d={fade}:color=black[v]")
-    amap = "1:a"
-    if music:  # loop the bed, keep it low, duck it under the voice
-        cmd += ["-stream_loop", "-1", "-i", str(music)]
-        graph.append(f"[{nxt}:a]volume=0.25[m];[m][1:a]sidechaincompress=threshold=0.03:ratio=8[d];"
-                     "[1:a][d]amix=inputs=2:duration=first:normalize=0[a]")
-        amap = "[a]"
-    cmd += ["-filter_complex", ";".join(graph), "-map", "[v]", "-map", amap,
-            "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-c:a", "aac", "-b:a", "192k",
+    cmd[cmd.index(str(voice))] = str(mix_audio(voice, music, (work or out.parent) / "mix.wav", audio))
+    cmd += ["-filter_complex", ";".join(graph), "-map", "[v]", "-map", "1:a",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
             "-t", f"{dur:.3f}", "-movflags", "+faststart", str(out)]
     run(cmd)
     return out

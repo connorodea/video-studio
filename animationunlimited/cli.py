@@ -82,7 +82,7 @@ def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | N
     dips = [(s["start"], s["start"] + s["seconds"]) for s in segs if s["kind"] == "chapter"]
     final = render.mux(silent, voice, work / f"{slug(sb['title'])}.mp4", cues, cap,
                        Path(music) if music else None, fmt.get("transition_seconds", 0.8), work,
-                       dips or None, (ch.get("fade_in_s", 0.6), ch.get("fade_out_s", 0.7)))
+                       dips or None, (ch.get("fade_in_s", 0.6), ch.get("fade_out_s", 0.7)), fmt.get("audio"))
     thumb = media.thumbnail(Path(sb["key_art"]), sb["thumbnail_text"], work / "thumbnail.png", fmt["thumbnail"])
     desc = sb.get("description", "")
     if rows := timeline.moments(segs, sb):
