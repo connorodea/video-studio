@@ -1,4 +1,4 @@
-# Handoff — 2026-11-04 (updated after feat/repeatable-formats)
+# Handoff — 2026-11-05 (updated after feat/remote-opentoonz)
 
 ## Done
 - Pipeline on main: director LLM (script + tool calls to image gen) -> OpenToonz `.toonzscript`
@@ -25,8 +25,11 @@
 - Raw reference material (NOT in repo, third-party): /private/tmp/claude-501/ytref/.
 
 ## Next (in order)
-7. Install OpenToonz (official GitHub release; brew cask disabled) and verify the OpenToonz backend end to end,
-   including the particle sprites (`ImageBuilder.add` with small images) and `Image.load` on the sprite PNGs.
+7. DONE in a Linux arm64 Docker image (`docker/opentoonz/`, `docs/OPENTOONZ_SERVER.md`): OpenToonz backend verified end to end
+   incl. particle sprites; fixed level names (hang) and `lv.path` (blank render). Still untested: the macOS app.
+7b. Branch `feat/remote-opentoonz`: `--backend remote` (ssh + rsync + `docker run` on HetznerVS). Nothing has been run on the host;
+   `docs/HETZNER_DRYRUN.md` lists the ordered commands. BLOCKER for long videos: PNG frames need ~90 MB per video second
+   (estimate); chunk render -> encode -> delete before using it for more than ~3 minutes.
 8. One paid end-to-end test: `au make "<topic>" --minutes 2 --max-images 8 --backend preview` (~$0.70).
 9. Known gaps found while building (not in the old list): v2 typewriter reveal on the quote card; v2 top-right logo
    watermark; real crossfades between images (formats name a `transition_seconds`, only the start/end fade exists);

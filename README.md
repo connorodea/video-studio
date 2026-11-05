@@ -67,6 +67,8 @@ Models (override with env): `AU_DIRECTOR_MODEL` (default `google/gemini-3.8-flas
 
 OpenToonz: install the macOS app to `/Applications/OpenToonz.app` (or set `OPENTOONZ_APP`
 and `OPENTOONZ_STUFF`). The Homebrew cask is disabled; use the official release page.
+On a Linux server use the Docker image and `--backend remote`: see `docs/OPENTOONZ_SERVER.md`
+(build, local proof) and `docs/HETZNER_DRYRUN.md` (the exact commands to ship it to HetznerVS).
 
 ## Tests
 
@@ -82,5 +84,6 @@ generation, the director and TTS are faked; ffmpeg, Pillow and node (for the Ope
 
 - Presets, director, phrase captions, quote and chapter cards, particles, music bed, batch and ideas: implemented and unit-tested offline.
 - Preview backend: runs end to end offline (fake voice and images).
-- OpenToonz backend: script generated from the documented script API, including the particle sprites; **not yet run against a real OpenToonz install**.
+- OpenToonz backend: run end to end in the arm64 Docker image (OpenToonz 1.8.0, Xvfb) on a 2-beat test with dust particles and captions; two real script-API bugs found and fixed (`docs/OPENTOONZ_SERVER.md`). Not yet run with real painterly images, on the macOS app, or on a server.
+- `--backend remote`: tested with ssh/rsync mocked only; **not yet run against HetznerVS**. Long videos need chunked frame rendering first (disk).
 - Not yet done: the v2 typewriter reveal on the quote card, the v2 logo watermark, crossfades between images (the formats list a transition length; today only the opening and closing fades exist), real runs with paid APIs.
