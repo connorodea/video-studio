@@ -167,3 +167,20 @@ def test_instruction_for_another_tenants_project_is_a_404(client, make_tenant, m
     p = transcribed(client, mine, media_bytes)
     r = client.post(f"/v1/studio/projects/{p['id']}/instructions", json={"instruction": "cut it"}, headers=theirs)
     assert r.status_code == 404
+
+
+def test_instruction_can_end_with_a_render_and_lists_the_job(client, make_tenant, model, media_bytes):
+    _, h = make_tenant("studio")
+    p = transcribed(client, h, media_bytes)
+    script = model(
+        tool_use("edit_transcript", {"project_id": p["id"], "ops": [{"op": "remove_fillers"}]}, id_="toolu_a"),
+        tool_use("render_project", {"project_id": p["id"]}, id_="toolu_b"),
+        text("Cut and rendered."),
+    )
+    body = {"instruction": "remove the ums and give me the video", "render": True}
+    out = client.post(f"/v1/studio/projects/{p['id']}/instructions", json=body, headers=h).json()
+    assert out["status"] == "succeeded" and len(out["edits"]) == 1 and len(out["jobs"]) == 1
+    assert "render_project" in script.requests[0]["messages"][0]["content"][0]["text"]
+    job = client.get(f"/v1/jobs/{out['jobs'][0]}", headers=h).json()
+    assert job["kind"] == "studio_render" and job["status"] == "succeeded", job["error"]
+    assert job["options"]["project_id"] == p["id"]

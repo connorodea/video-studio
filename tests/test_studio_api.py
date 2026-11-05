@@ -516,3 +516,31 @@ def test_capabilities_lists_what_the_server_offers(client, make_tenant):
     caps = client.get("/v1/studio/capabilities", headers=h).json()
     assert "move_words" in caps["edit_operations"] and caps["timeline_formats"] == ["otio", "fcpxml", "edl"]
     assert "base" in caps["transcription"]["models"] and "pop" in caps["caption_styles"]
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_audio_only_media_is_edited_and_rendered_as_audio(client, make_tenant, tmp_path):
+    _, h = make_tenant("studio")
+    wav = tmp_path / "pod.wav"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=300:duration=4", "-ar", "44100", str(wav)],
+        check=True,
+    )
+    r = client.post("/v1/studio/media", files={"file": ("pod.wav", wav.read_bytes(), "audio/wav")}, headers=h)
+    assert r.status_code == 201, r.text
+    p = r.json()
+    job = run(client, h, client.post(f"/v1/studio/projects/{p['id']}/transcribe", json={}, headers=h))
+    assert job["status"] == "succeeded", job["error"]
+    url = f"/v1/studio/projects/{p['id']}"
+    client.post(f"{url}/edits", json={"ops": [{"op": "remove_fillers"}]}, headers=h)
+    done = run(client, h, client.post(f"{url}/render", json={"caption_style": "pop"}, headers=h))
+    assert done["status"] == "succeeded", done["error"]
+    assert done["result"]["file"] == "output.m4a" and done["result"]["has_video"] is False
+    out = download(client, h, done["id"], "output.m4a", tmp_path)
+    assert [s["codec_type"] for s in probe(out)["streams"]] == ["audio"]
+    assert client.get(f"{url}/timeline?format=edl", headers=h).status_code == 200
+    no_picture = run(client, h, client.post(f"{url}/render", json={"aspect": "9:16"}, headers=h))
+    assert no_picture["status"] == "failed" and "no picture" in no_picture["error"]
+    clips = run(client, h, client.post(f"{url}/clips", json={}, headers=h))
+    assert clips["status"] == "failed" and "audio only" in clips["error"]

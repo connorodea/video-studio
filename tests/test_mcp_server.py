@@ -206,3 +206,58 @@ def test_studio_tool_errors_carry_the_api_reason(studio):
     assert refused.isError and "422" in refused.content[0].text
     cancelled = _call(server, "make_animated_video", topic="Why we dream")
     assert cancelled.isError and "503" in cancelled.content[0].text
+
+
+def test_every_other_tool_answers_through_the_api(studio, isolated_client, monkeypatch):
+    server, video, tmp_path = studio
+    # create_project from a ready upload made with the resumable protocol, as a client with a big file would.
+    _call(server, "get_studio_capabilities")  # signs the shared test client in as this tenant
+    raw = Client(ClientConfig("http://testserver", "unused"), http=isolated_client).upload(video)
+    made = _json(_call(server, "create_project", upload_id=raw["id"], name="Chunked", folder="/big"))
+    assert made["upload_id"] == raw["id"] and made["folder"] == "/big"
+    pid = made["id"]
+    assert [json.loads(c.text)["folder"] for c in _call(server, "list_folders").content] == ["/big"]
+    moved = _json(_call(server, "update_project", project_id=pid, name="Chunked 2", folder="/archive"))
+    assert moved["name"] == "Chunked 2" and moved["folder"] == "/archive"
+    done = _json(
+        _call(
+            server, "wait_for_job", job_id=_json(_call(server, "transcribe", project_id=pid))["id"], timeout_seconds=30
+        )
+    )
+    assert done["status"] == "succeeded"
+    _json(_call(server, "edit_transcript", project_id=pid, ops=[{"op": "delete_words", "from_word": 3, "to_word": 5}]))
+    assert [json.loads(c.text)["actor"] for c in _call(server, "list_edits", project_id=pid).content] == ["api"]
+
+    clips = _json(_call(server, "make_clips", project_id=pid, count=1))
+    ended = _json(_call(server, "wait_for_job", job_id=clips["id"], timeout_seconds=60))
+    assert ended["status"] == "failed" and "long enough" in ended["error"]  # a 4 s video has no 20 s clip
+
+    clean = _json(_call(server, "clean_audio", project_id=pid))
+    cleaned = _json(_call(server, "wait_for_job", job_id=clean["id"], timeout_seconds=120))
+    assert cleaned["status"] == "succeeded" and cleaned["result"]["parent_project_id"] == pid
+
+    monkeypatch.setattr("video_studio.api._check_voice", lambda db, tenant_id, voice: None)
+
+    def speak(ctx, text, voice, speed, out):
+        import subprocess
+
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", str(out)], check=True
+        )
+        return out
+
+    monkeypatch.setattr("video_studio.studio.jobs.synthesize", speak)
+    voice = _json(
+        _call(server, "revoice_phrase", project_id=pid, from_word=3, to_word=3, text="Right now", voice="af_heart")
+    )
+    voiced = _json(_call(server, "wait_for_job", job_id=voice["id"], timeout_seconds=120))
+    assert voiced["status"] == "succeeded" and voiced["result"]["voice"] == "af_heart"
+
+    kinds = [json.loads(c.text)["kind"] for c in _call(server, "list_jobs", limit=10).content]
+    assert {"studio_transcribe", "studio_clips", "studio_cleanup", "studio_revoice"} <= set(kinds)
+    cancel = _call(server, "cancel_job", job_id=voiced["id"])
+    assert cancel.isError and "409" in cancel.content[0].text  # it already ended
+    asked = _call(server, "edit_with_instruction", project_id=pid, instruction="tighten the intro")
+    assert asked.isError and "503" in asked.content[0].text  # the agent is off on this server
+    assert _json(_call(server, "delete_project", project_id=pid))["id"] == pid
+    assert _call(server, "get_project", project_id=pid).isError
