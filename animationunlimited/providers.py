@@ -1,4 +1,4 @@
-"""Provider layer: the director's chat and image calls go to OpenAI or OpenRouter.
+"""Provider layer: the director's chat goes to OpenAI or OpenRouter; images go to images.py (FLUX).
 
 AU_PROVIDER=openai|openrouter picks one; unset means openai when OPENAI_API_KEY is set,
 else openrouter. Signatures match openrouter.py so callers only change the module name.
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import openai
 
-from . import openrouter
+from . import images, openrouter
 from .openrouter import data_url  # noqa: F401  (re-exported: same data: URL for both providers)
 from .planner.config import PROJECT_ID
 
@@ -44,8 +44,18 @@ def image_quality() -> str:
     return os.environ.get("AU_IMAGE_QUALITY", "medium")
 
 
+def image_provider() -> str:
+    """Who makes the images: the first FLUX provider with a key, or openai/openrouter when opted in."""
+    if images.selected() != "openai":
+        c = images.chain()
+        return c[0] if c else images.selected()
+    return provider()
+
+
 def image_price() -> tuple[float | None, bool]:
-    """(USD per image or None if unknown, verified?). Nothing here is verified against OpenAI's page."""
+    """(USD per image or None if unknown, verified?). FLUX prices come from docs/IMAGE_PROVIDERS.md."""
+    if images.selected() != "openai":
+        return images.price()
     if provider() == "openrouter":
         return OPENROUTER_IMAGE_PRICE, False
     return OPENAI_IMAGE_PRICES.get(image_model(), {}).get(image_quality()), False
@@ -78,7 +88,9 @@ def chat(messages: list[dict], tools: list[dict] | None = None, model: str | Non
 
 
 def generate_image(prompt: str, out: Path, references: list[Path] = ()) -> Path:
-    """One 1536x1024 image. With references, images.edit keeps characters and style consistent."""
+    """One 16:9 image. FLUX schnell by default; AU_IMAGE_PROVIDER=openai opts in to the OpenAI path."""
+    if images.selected() != "openai":
+        return images.generate(prompt, out, list(references))
     if provider() == "openrouter":
         return openrouter.generate_image(prompt, out, references)
     text = prompt + "\nLandscape. No text, letters or watermarks."

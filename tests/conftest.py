@@ -4,7 +4,7 @@ import subprocess
 import pytest
 from PIL import Image
 
-from animationunlimited import media, openrouter, providers
+from animationunlimited import images, media, openrouter, providers
 
 
 @pytest.fixture(autouse=True)
@@ -20,6 +20,11 @@ def no_paid_apis(monkeypatch):
     monkeypatch.delenv("AU_PROVIDER", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    for k in (*images.KEYS.values(), "AU_IMAGE_PROVIDER", "AU_IMAGE_REFERENCE"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(images, "_request", boom)  # tests that want HTTP script it themselves
+    monkeypatch.setattr(images, "_dead", set())
+    monkeypatch.setattr(images, "_usage", {})
 
 
 def fake_image(prompt, out, references=()):

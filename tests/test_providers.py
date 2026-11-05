@@ -43,6 +43,7 @@ class FakeClient:
 def use(monkeypatch, client):
     monkeypatch.setattr(providers, "_client", lambda: client)
     monkeypatch.setenv("AU_PROVIDER", "openai")
+    monkeypatch.setenv("AU_IMAGE_PROVIDER", "openai")
     return client
 
 
@@ -122,6 +123,7 @@ def test_image_no_data_retries_then_fails(monkeypatch, tmp_path):
 
 def test_price_estimate(monkeypatch):
     monkeypatch.setenv("AU_PROVIDER", "openai")
+    monkeypatch.setenv("AU_IMAGE_PROVIDER", "openai")
     assert providers.image_price() == (0.041, False)
     monkeypatch.setenv("AU_IMAGE_QUALITY", "high")
     assert providers.image_price() == (0.165, False)
@@ -133,6 +135,7 @@ def test_price_estimate(monkeypatch):
 
 def test_make_prints_unverified_openai_cost(monkeypatch, capsys):
     monkeypatch.setenv("AU_PROVIDER", "openai")
+    monkeypatch.setenv("AU_IMAGE_PROVIDER", "openai")
     from animationunlimited import formats
 
     class Stop(Exception):

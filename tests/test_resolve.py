@@ -455,6 +455,7 @@ def test_cli_status_when_resolve_is_down(monkeypatch, capsys):
 def test_director_offers_and_validates_plan_edit(lib, tmp_path, monkeypatch):
     monkeypatch.setenv("AU_ASSETS", lib["root"])
     monkeypatch.setattr(openrouter, "generate_image", fake_image)
+    monkeypatch.setenv("AU_IMAGE_PROVIDER", "openai")  # fakes the legacy OpenRouter image call
     beat = {"narration": "Hello there.", "image": "beat_01", "motion": "zoom_in"}
     good = {"lut": {"tags": ["warm"]}, "transition": {"style": "cut"}, "reason": "calm"}
     monkeypatch.setattr(openrouter, "chat", scripted_chat([

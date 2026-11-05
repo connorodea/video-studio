@@ -57,17 +57,23 @@ topics and avoids every title already under `out/` and the format's own examples
 
 ```
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e . pytest
-export OPENAI_API_KEY=...            # director + images + voice (project proj_g5Rl9ogUI9VziduOr2slLeDg)
+export REPLICATE_API_TOKEN=...       # images (FLUX schnell, default)
+export OPENAI_API_KEY=...            # director + voice (images only if AU_IMAGE_PROVIDER=openai) (project proj_g5Rl9ogUI9VziduOr2slLeDg)
 export OPENROUTER_API_KEY=...        # only if AU_PROVIDER=openrouter
 ```
 
-`AU_PROVIDER=openai|openrouter` picks the director/image provider (default: `openai` when
-`OPENAI_API_KEY` is set, else `openrouter`). Models (override with env): `AU_DIRECTOR_MODEL`
+`AU_PROVIDER=openai|openrouter` picks the director's chat provider (default: `openai` when
+`OPENAI_API_KEY` is set, else `openrouter`). Director models (override with env): `AU_DIRECTOR_MODEL`
 (OpenAI default `gpt-6-luna`, called with `reasoning_effort=none` because it rejects tools otherwise;
-`AU_DIRECTOR_REASONING` overrides, `off` omits it), `AU_IMAGE_MODEL` (OpenAI default `gpt-image-2`,
-1536x1024, `AU_IMAGE_QUALITY` low|medium|high, default medium, about $0.041 per image: unverified,
-from third-party tables), OpenRouter defaults `google/gemini-3.8-flash` / `google/gemini-3.1-flash-image`
-(about $0.08 per image). `AU_TTS_MODEL` (default `gpt-4o-mini-tts`). `--max-images` is a hard cost cap.
+`AU_DIRECTOR_REASONING` overrides, `off` omits it); OpenRouter default `google/gemini-3.8-flash`.
+
+**Images:** `AU_IMAGE_PROVIDER=replicate|fal|runware|openai`, default `replicate` (FLUX schnell, 1344x768 PNG,
+$0.003 per image, `REPLICATE_API_TOKEN`). If a key is missing or a call fails with an auth/quota error the run falls
+back replicate -> fal (`FAL_KEY`) -> runware (`RUNWARE_API_KEY`). `openai` (`AU_IMAGE_MODEL`, `AU_IMAGE_QUALITY`,
+about $0.041 per image) is opt-in only and never a fallback. Prices, sources and reference support:
+`docs/IMAGE_PROVIDERS.md`. FLUX gets no style reference by default (the style bible is added to each prompt and the
+storyboard records `image_generation: {"replicate/none": N}`); `AU_IMAGE_REFERENCE=redux` uses Replicate's image-only Redux.
+`AU_TTS_MODEL` (default `gpt-4o-mini-tts`). `--max-images` is a hard cost cap.
 
 OpenToonz: install the macOS app to `/Applications/OpenToonz.app` (or set `OPENTOONZ_APP`
 and `OPENTOONZ_STUFF`). The Homebrew cask is disabled; use the official release page.
