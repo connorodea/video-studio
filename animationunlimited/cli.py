@@ -1,0 +1,112 @@
+"""AnimationUnlimited — topic in, finished faceless YouTube video out.
+
+  au make "the moment you know it's already done"
+  au make "..." --minutes 3 --backend preview      # quick test, no OpenToonz
+  au render out/<slug>                              # re-render an existing storyboard
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+from . import formats, media, render
+from . import motion as mo
+from .director import Director
+
+GAP = 0.6  # seconds of silence after each beat
+
+
+def slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:60] or "video"
+
+
+def plan(a, fmt: dict) -> Path:
+    work = Path(a.out) / slug(a.topic)
+    work.mkdir(parents=True, exist_ok=True)
+    beats = round(fmt["target_minutes"] * 60 / fmt["seconds_per_image"])
+    budget = a.max_images or beats + 4
+    print(f"[1/4] director: {fmt['name']}, {fmt['target_minutes']} min, ~{beats} beats, "
+          f"image budget {budget} (≈${budget * 0.08:.2f})")
+    script = Path(a.script).read_text() if a.script else None
+    sb = Director(fmt, work, budget).run(a.topic, script)
+    sb["format"] = fmt["name"]
+    (work / "storyboard.json").write_text(json.dumps(sb, indent=2))
+    return work
+
+
+def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | None) -> Path:
+    sb = json.loads((work / "storyboard.json").read_text())
+    beats = sb["beats"]
+    (work / "audio").mkdir(exist_ok=True)
+    wavs = []
+    for i, b in enumerate(beats):
+        wav = work / "audio" / f"vo_{i + 1:02}.wav"
+        if not wav.exists():
+            media.tts(b["narration"], wav, fmt, tts_engine)
+        b["seconds"] = media.duration(wav) + GAP
+        padded = work / "audio" / f"vo_{i + 1:02}_pad.wav"
+        media.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-af", f"apad=pad_dur={GAP}", str(padded)])
+        wavs.append(padded)
+    lst = work / "audio" / "list.txt"
+    lst.write_text("".join(f"file '{w.resolve()}'\n" for w in wavs))
+    voice = work / "voice.wav"
+    media.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(voice)])
+    print(f"[2/4] voiceover: {sum(b['seconds'] for b in beats) / 60:.1f} min")
+
+    frames = mo.frames_per_beat([b["seconds"] for b in beats])
+    print(f"[3/4] animating with {backend}")
+    silent = (render.opentoonz if backend == "opentoonz" else render.preview)(beats, frames, work)
+
+    srt = media.srt(beats, work / "captions.srt") if fmt.get("captions") else None
+    final = render.mux(silent, voice, work / f"{slug(sb['title'])}.mp4", srt,
+                       Path(music) if music else None, fmt.get("transition_seconds", 0.8))
+    thumb = media.thumbnail(Path(sb["key_art"]), sb["thumbnail_text"], work / "thumbnail.png", fmt["thumbnail"])
+    (work / "youtube.json").write_text(json.dumps(
+        {"title": sb["title"], "description": sb.get("description", ""), "tags": sb.get("tags", []),
+         "video": str(final), "thumbnail": str(thumb)}, indent=2))
+    (work / "storyboard.json").write_text(json.dumps(sb, indent=2))
+    print(f"[4/4] done: {final}\n      thumbnail: {thumb}\n      upload metadata: {work / 'youtube.json'}")
+    return final
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="au", description="AI-directed faceless YouTube videos, animated in OpenToonz.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    m = sub.add_parser("make", help="direct, animate and render one video")
+    m.add_argument("topic")
+    m.add_argument("--minutes", type=float, help="override the format's length")
+    m.add_argument("--script", help="use this narration verbatim instead of letting the director write it")
+    m.add_argument("--max-images", type=int, help="hard cap on generated images (cost guard)")
+    m.add_argument("--plan-only", action="store_true", help="stop after the storyboard + images")
+    r = sub.add_parser("render", help="voice + animate + render an existing storyboard folder")
+    r.add_argument("work")
+    for q in (m, r):
+        q.add_argument("--format", default="contemplative_ink", help="preset name or path to a format JSON")
+        q.add_argument("--backend", choices=["opentoonz", "preview"], default="opentoonz")
+        q.add_argument("--tts", choices=["auto", "openai", "say"], default="auto")
+        q.add_argument("--music", help="background music file (looped, ducked under the voice)")
+        q.add_argument("--out", default="out")
+    a = p.parse_args(argv)
+    try:
+        fmt = formats.load(a.format)
+        if a.cmd == "make":
+            if a.minutes:
+                fmt["target_minutes"] = a.minutes
+            work = plan(a, fmt)
+            if a.plan_only:
+                print(f"storyboard ready: {work / 'storyboard.json'}")
+                return 0
+        else:
+            work = Path(a.work)
+        produce(work, fmt, a.backend, a.tts, a.music)
+    except Exception as e:
+        print(f"au: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
