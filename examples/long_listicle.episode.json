@@ -1,0 +1,39 @@
+{
+  "$schema": "../schemas/production.schema.json",
+  "extends": "long_listicle",
+  "project": {
+    "title": "2 Signs You Have Outgrown Needing Everyone's Approval - Epictetus",
+    "topic": "Signs You Have Outgrown Needing Everyone's Approval - Epictetus",
+    "description": "Two signs, drawn from the Stoic Epictetus, that you no longer need every person's approval.",
+    "tags": ["Epictetus", "Epictetus wisdom", "Epictetus quotes", "stoicism", "self respect"],
+    "thumbnail": {"text": "OUTGREW their APPROVAL"}
+  },
+  "seed": 11,
+  "format": {"chapter_plan": {"count": 2}},
+  "intro_card": {
+    "quote": {
+      "text": "Men are disturbed, not by things, but by the views which they take of them.",
+      "author": "Epictetus",
+      "source": "Enchiridion, 5"
+    }
+  },
+  "chapters": [
+    {"title": "You can sit in silence without needing to fill it", "concept": "Epictetus: what is up to us"},
+    {"title": "You let a misunderstanding stand without defending yourself", "concept": "Epictetus: judgments, not events"}
+  ],
+  "key_art": {
+    "name": "key_art",
+    "prompt": "A small lone figure in a crimson robe on a mirror-still lake at dusk, oversized clouds, one amber lantern",
+    "reference": "none"
+  },
+  "beats": [
+    {"id": "beat_001", "chapter": 0, "narration": "Two signs show that you have outgrown the need for everyone's approval. Epictetus described both of them.",
+     "image": {"name": "beat_001", "prompt": "A lone figure on a wide dusk plain, giant rounded trees, haze"}, "camera": "none"},
+    {"id": "beat_002", "chapter": 1, "narration": "Number 1. A pause in the room no longer feels like a verdict on you.",
+     "image": {"name": "beat_002", "prompt": "A figure seated beside still water, a lantern glowing, a large cloud overhead"}, "camera": "none"},
+    {"id": "beat_003", "chapter": 2, "narration": "Number 2. Someone gets you wrong, and you let it be, because the opinion was never yours to carry.",
+     "image": {"name": "beat_003", "prompt": "A figure walking away along a ridge under a low golden sun, long shadows"}, "camera": "none"},
+    {"id": "beat_004", "chapter": 3, "narration": "That is the quiet freedom Epictetus pointed to: your peace depends on your judgments, and those are yours.",
+     "image": {"name": "beat_004", "prompt": "A figure at the edge of a calm lake at night, stars and soft glow"}, "camera": "none"}
+  ]
+}
