@@ -2,6 +2,7 @@
 
   au make "the moment you know it's already done"
   au make "..." --minutes 3 --backend preview      # quick test, no OpenToonz
+  au make "..." --backend remote                    # OpenToonz in Docker on the render host (see docs/OPENTOONZ_SERVER.md)
   au make "Signs You ..." --format long_listicle --chapters 12
   au render out/<slug>                              # re-render an existing storyboard
   au ideas -n 10 > topics.txt                       # the director proposes novel topics
@@ -15,7 +16,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import batch, captions, cards, formats, media, render, timeline
+from . import batch, captions, cards, formats, media, remote, render, timeline
 from . import motion as mo
 from .director import Director
 
@@ -46,8 +47,19 @@ def silence(seconds: float, out: Path) -> Path:
     return out
 
 
+def localize(sb: dict, work: Path) -> dict:
+    """A storyboard written on another machine names images by absolute path; find them in work/images."""
+    def here(p: str) -> str:
+        return p if Path(p).exists() else str(work / "images" / Path(p).name)
+    for b in sb["beats"]:
+        b["image"] = here(b["image"])
+    if sb.get("key_art"):
+        sb["key_art"] = here(sb["key_art"])
+    return sb
+
+
 def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | None) -> Path:
-    sb = json.loads((work / "storyboard.json").read_text())
+    sb = localize(json.loads((work / "storyboard.json").read_text()), work)
     segs = timeline.build(sb, fmt, work)
     gap = fmt.get("audio", {}).get("sentence_pause_s", GAP)
     (work / "audio").mkdir(exist_ok=True)
@@ -71,6 +83,12 @@ def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | N
     voice = work / "voice.wav"
     media.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(voice)])
     print(f"[2/4] voiceover: {sum(s['seconds'] for s in segs) / 60:.1f} min ({len(segs) - nb} cards)")
+
+    if backend == "remote":  # animate, mux and render on the render host; the video comes back here
+        print(f"[3/4] rendering remotely on {remote.conf()['AU_REMOTE_HOST']}")
+        final = remote.render(work, work / f"{slug(sb['title'])}.mp4", fmt, tts_engine, music)
+        print(f"[4/4] done: {final}\n      upload metadata: {work / 'youtube.json'}")
+        return final
 
     frames = mo.frames_per_beat([s["seconds"] for s in segs])
     print(f"[3/4] animating with {backend}")
@@ -109,7 +127,7 @@ def make_one(a, topic: str) -> Path | None:
 
 def _pipeline_args(q) -> None:
     q.add_argument("--format", default=formats.DEFAULT, help="preset name or path to a format JSON")
-    q.add_argument("--backend", choices=["opentoonz", "preview"], default="opentoonz")
+    q.add_argument("--backend", choices=["opentoonz", "preview", "remote"], default="opentoonz")
     q.add_argument("--tts", choices=["auto", "openai", "say"], default="auto")
     q.add_argument("--music", help="background music file (looped, ducked under the voice)")
     q.add_argument("--out", default="out")
