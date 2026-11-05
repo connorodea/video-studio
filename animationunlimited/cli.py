@@ -16,7 +16,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import batch, captions, cards, formats, media, remote, render, timeline
+from . import batch, captions, cards, formats, media, providers, remote, render, timeline
 from . import motion as mo
 from .director import Director
 
@@ -32,8 +32,10 @@ def plan(a, fmt: dict, topic: str) -> Path:
     work.mkdir(parents=True, exist_ok=True)
     beats = round(fmt["target_minutes"] * 60 / fmt["seconds_per_image"])
     budget = a.max_images or beats + 4
+    price, verified = providers.image_price()
+    cost = f"≈${budget * price:.2f}{'' if verified else ', unverified'}" if price else "price unknown"
     print(f"[1/4] director: {fmt['name']}, {fmt['target_minutes']} min, ~{beats} beats, "
-          f"image budget {budget} (≈${budget * 0.08:.2f})")
+          f"image budget {budget} ({cost}; {providers.provider()})")
     script = Path(a.script).read_text() if getattr(a, "script", None) else None
     sb = Director(fmt, work, budget).run(topic, script)
     sb["format"] = fmt["name"]
