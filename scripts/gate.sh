@@ -9,9 +9,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export DOCKER_CONTEXT="${DOCKER_CONTEXT:-orbstack}"
 
-# Optional features (Whisper alignment, YouTube publishing) have tests too: install every extra so a fresh
-# checkout runs the same suite as a long-lived one.
-uv sync -q --all-extras
+# Optional features (Whisper alignment, the MCP server, YouTube publishing) have tests too: install those extras so a
+# fresh checkout runs the same suite as a long-lived one. Not `--all-extras`: the animation extra is a private git repo.
+uv sync -q --extra asr --extra mcp --extra publish
 if [[ " $* " == *" --post-status "* ]]; then
   # The status names a commit, so the tested tree must be exactly that commit and GitHub must have it.
   [[ -z "$(git status --porcelain)" ]] || { echo "--post-status needs a clean tree" >&2; exit 1; }
