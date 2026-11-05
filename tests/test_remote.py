@@ -58,7 +58,7 @@ def test_docker_command_is_capped_isolated_and_stays_in_its_job_folder(work, mon
     assert flag("-v") == "/srv/animationunlimited/jobs/my-topic:/work"
     assert flag("--cpu-shares") == "256" and flag("--pids-limit") == "512"
     assert flag("--pull") == "never" and "--privileged" not in argv
-    i = argv.index("animationunlimited-render:0.1")
+    i = argv.index("animationunlimited-render:0.2")
     assert argv[i + 1:i + 4] == ["au", "render", "/work"] and flag("--backend") == "opentoonz"
     assert flag("--format") == "/work/format.json"
     assert json.loads((work / "format.json").read_text()) == {"name": "short_reflection"}
@@ -123,8 +123,8 @@ def test_video_is_archived_to_the_storage_box_before_scratch_is_cleaned(work, mo
     assert "mkdir -p /mnt/au-storage/videos/my-topic" in archive
     assert "cp -f my-video.mp4 thumbnail.png youtube.json /mnt/au-storage/videos/my-topic/" in archive
     assert "test -s /mnt/au-storage/videos/my-topic/my-video.mp4" in archive  # copy verified
-    assert clean == "cd /srv/animationunlimited/jobs/my-topic && rm -rf toonz captions silent.mp4"
-    assert "images" not in clean and "*.mp4" not in clean
+    assert clean == "cd /srv/animationunlimited/jobs/my-topic && rm -rf toonz captions silent.mp4 images/*_layers"
+    assert "rm -rf images" not in clean and "*.mp4" not in clean  # the reference pictures stay; only derived layer folders go
 
 
 def test_storage_root_can_be_overridden(work, monkeypatch):
