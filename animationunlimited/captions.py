@@ -95,11 +95,14 @@ def srt(rows: list[tuple[float, float, str]], out: Path, case: str = "sentence")
 
 # --- drawing -------------------------------------------------------------------
 _SANS = ["/System/Library/Fonts/HelveticaNeue.ttc", "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-         "/System/Library/Fonts/Supplemental/Verdana Bold.ttf"]
+         "/System/Library/Fonts/Supplemental/Verdana Bold.ttf",
+         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]  # Linux (the render image)
 _SERIF = ["/System/Library/Fonts/Supplemental/Didot.ttc", "/System/Library/Fonts/Supplemental/Georgia.ttf",
-          "/System/Library/Fonts/Supplemental/Times New Roman.ttf"]
+          "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+          "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf"]
 _SERIF_ITALIC = ["/System/Library/Fonts/Supplemental/Georgia Italic.ttf",
-                 "/System/Library/Fonts/Supplemental/Times New Roman Italic.ttf"]
+                 "/System/Library/Fonts/Supplemental/Times New Roman Italic.ttf",
+                 "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf"]
 
 
 def font(kind: str, size: int, bold: bool = False, italic: bool = False) -> ImageFont.FreeTypeFont:

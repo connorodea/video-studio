@@ -15,7 +15,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from PIL import Image
@@ -75,12 +77,23 @@ print("AnimationUnlimited: scene saved");
 """
 
 
-def opentoonz(beats: list[dict], frames: list[int], work: Path, log=print, spec: dict | None = None) -> Path:
+def toolchain() -> tuple[Path, Path, Path, list[str]]:
+    """(OpenToonz, tcomposer, stuff dir, command prefix). macOS finds them in the app bundle;
+    elsewhere (the Docker image) OPENTOONZ_BIN / OPENTOONZ_TCOMPOSER / OPENTOONZ_STUFF name them.
+    OpenToonz is a Qt GUI program, so with no display it runs under xvfb-run."""
     app = Path(os.environ.get("OPENTOONZ_APP", DEFAULT_APP))
-    binary, tcomposer = app / "Contents/MacOS/OpenToonz", app / "Contents/MacOS/tcomposer"
+    binary = Path(os.environ.get("OPENTOONZ_BIN") or app / "Contents/MacOS/OpenToonz")
+    tcomposer = Path(os.environ.get("OPENTOONZ_TCOMPOSER") or binary.with_name("tcomposer"))
     stuff = Path(os.environ.get("OPENTOONZ_STUFF", "/Applications/OpenToonz/OpenToonz_stuff"))
+    headless = sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and shutil.which("xvfb-run")
+    return binary, tcomposer, stuff, ["xvfb-run", "-a"] if headless else []
+
+
+def opentoonz(beats: list[dict], frames: list[int], work: Path, log=print, spec: dict | None = None) -> Path:
+    binary, tcomposer, stuff, prefix = toolchain()
     if not binary.exists():
-        raise RuntimeError(f"OpenToonz not found at {app}. Install it, set OPENTOONZ_APP, or use --backend preview.")
+        raise RuntimeError(f"OpenToonz not found at {binary}. Install it, set OPENTOONZ_APP or OPENTOONZ_BIN, "
+                           "or use --backend preview.")
     for b in beats:  # OpenToonz gets exact 1920x1080 sources; it does all the motion
         b["frame_image"] = str(fit(Path(b["image"]), work / "images" / (Path(b["image"]).stem + "_1080.png")))
     # OpenToonz only runs scripts that belong to a project; the sandbox project is always there.
@@ -94,13 +107,13 @@ def opentoonz(beats: list[dict], frames: list[int], work: Path, log=print, spec:
     script.write_text(toonz_script(beats, frames, tnz, levels, flds, sprites))
     (work / "toonz" / script.name).write_text(script.read_text())
     log(f"   OpenToonz: building {sum(frames)} frames from {len(beats)} images")
-    r = subprocess.run([str(binary), str(script)], capture_output=True, text=True)
+    r = subprocess.run([*prefix, str(binary), str(script)], capture_output=True, text=True)
     if not tnz.exists():
         raise RuntimeError(f"OpenToonz did not save {tnz}.\n{(r.stdout + r.stderr)[-1500:]}")
     out_dir = work / "toonz" / "render"
     out_dir.mkdir(exist_ok=True)
     log("   tcomposer: rendering scene")
-    run([str(tcomposer), str(tnz), "-o", str(out_dir / "f.png"), "-range", "1", str(sum(frames))])
+    run([*prefix, str(tcomposer), str(tnz), "-o", str(out_dir / "f.png"), "-range", "1", str(sum(frames))])
     pngs = sorted(out_dir.glob("f*.png"))
     if not pngs:
         raise RuntimeError("tcomposer produced no frames")

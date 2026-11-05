@@ -27,4 +27,46 @@ RUN mkdir /src/toonz/build && cd /src/toonz/build && cmake ../sources -DCMAKE_IN
 RUN cd /src/toonz/build && make -j"${JOBS}"
 RUN cd /src/toonz/build && make install
 
-FROM build AS inspect
+FROM ubuntu:24.04 AS runtime
+ENV DEBIAN_FRONTEND=noninteractive
+# Runtime libraries of OpenToonz/tcomposer (found with ldd on the build stage), a virtual X server with
+# software OpenGL for the Qt GUI program, ffmpeg and fonts for the AnimationUnlimited side.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      xvfb xauth libgl1-mesa-dri libegl1 libglx-mesa0 fonts-liberation fonts-dejavu-core ffmpeg \
+      python3 python3-venv ca-certificates \
+      libqt5core5t64 libqt5gui5t64 libqt5network5t64 libqt5opengl5t64 libqt5printsupport5t64 \
+      libqt5script5 libqt5serialport5 libqt5svg5 libqt5widgets5t64 libqt5xml5t64 libqt5multimedia5 \
+      libqt5multimedia5-plugins libglew2.2 libglu1-mesa libglut3.12 libjson-c5 liblz4-1 liblzo2-2 \
+      libmypaint-1.5-1 libsuperlu6 libturbojpeg libusb-1.0-0 libopenblas0-pthread libgslcblas0 \
+      libpng16-16t64 libjpeg-turbo8 libfreetype6 libtiff6 \
+      libopencv-core406t64 libopencv-imgproc406t64 libopencv-imgcodecs406t64 libopencv-videoio406t64 \
+      libopencv-calib3d406t64 libopencv-features2d406t64 libopencv-flann406t64 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /opt/opentoonz /opt/opentoonz
+ENV HOME=/root \
+    LD_LIBRARY_PATH=/opt/opentoonz/lib/opentoonz \
+    OPENTOONZ_BIN=/opt/opentoonz/bin/OpenToonz \
+    OPENTOONZ_TCOMPOSER=/opt/opentoonz/bin/tcomposer \
+    OPENTOONZ_STUFF=/root/.config/OpenToonz/stuff \
+    QT_QPA_PLATFORM=xcb
+# The "stuff" directory is OpenToonz's data root; SystemVar.ini points OpenToonz at it. Running a
+# script once makes OpenToonz create the sandbox project that scripts must belong to.
+RUN mkdir -p /root/.config/OpenToonz && cp -r /opt/opentoonz/share/opentoonz/stuff /root/.config/OpenToonz/ \
+ && mkdir -p /root/.config/OpenToonz/stuff/projects/library /root/.config/OpenToonz/stuff/projects/fxs \
+ && printf '%s\n' '[General]' \
+      'OPENTOONZROOT="/root/.config/OpenToonz/stuff"' 'OpenToonzPROFILES="/root/.config/OpenToonz/stuff/profiles"' \
+      'TOONZCACHEROOT="/root/.config/OpenToonz/stuff/cache"' 'TOONZCONFIG="/root/.config/OpenToonz/stuff/config"' \
+      'TOONZFXPRESETS="/root/.config/OpenToonz/stuff/fxs"' 'TOONZLIBRARY="/root/.config/OpenToonz/stuff/library"' \
+      'TOONZPROFILES="/root/.config/OpenToonz/stuff/profiles"' 'TOONZPROJECTS="/root/.config/OpenToonz/stuff/projects"' \
+      'TOONZROOT="/root/.config/OpenToonz/stuff"' 'TOONZSTUDIOPALETTE="/root/.config/OpenToonz/stuff/studiopalette"' \
+      > /root/.config/OpenToonz/SystemVar.ini \
+ && echo 'print("warm-up ok");' > /tmp/warm.toonzscript \
+ && { xvfb-run -a "$OPENTOONZ_BIN" /tmp/warm.toonzscript || echo "OpenToonz exit $? (script runs return 1; render.py checks the saved scene instead)"; }
+COPY pyproject.toml README.md /opt/au/src/
+COPY animationunlimited /opt/au/src/animationunlimited
+RUN python3 -m venv /opt/au/venv && /opt/au/venv/bin/pip install --no-cache-dir /opt/au/src && rm -rf /opt/au/src
+COPY docker/opentoonz/au-entry /usr/local/bin/au-entry
+RUN chmod +x /usr/local/bin/au-entry && ln -s /opt/au/venv/bin/au /usr/local/bin/au
+WORKDIR /work
+ENTRYPOINT ["/usr/local/bin/au-entry"]
+CMD ["au", "--help"]

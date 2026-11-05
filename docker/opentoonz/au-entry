@@ -1,0 +1,7 @@
+#!/bin/sh
+# Run the command, then give /work back to whoever owns the mounted folder on the host
+# (the container runs as root; the host user must still be able to read and delete the job).
+rc=0
+"$@" || rc=$?
+chown -R "$(stat -c %u:%g /work)" /work 2>/dev/null || true
+exit $rc
