@@ -123,7 +123,7 @@ def test_video_is_archived_to_the_storage_box_before_scratch_is_cleaned(work, mo
     assert "mkdir -p /mnt/au-storage/videos/my-topic" in archive
     assert "cp -f my-video.mp4 thumbnail.png youtube.json /mnt/au-storage/videos/my-topic/" in archive
     assert "test -s /mnt/au-storage/videos/my-topic/my-video.mp4" in archive  # copy verified
-    assert clean == "cd /srv/animationunlimited/jobs/my-topic && rm -rf toonz captions silent.mp4"
+    assert clean == "cd /srv/animationunlimited/jobs/my-topic && rm -rf toonz captions silent.mp4 images/*_layers"
     assert "images" not in clean and "*.mp4" not in clean
 
 
