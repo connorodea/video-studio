@@ -2,18 +2,29 @@ import copy
 import json
 from pathlib import Path
 
-HERE = Path(__file__).parent
 DEFAULT = "short_reflection"
 
 
 def load(name_or_path: str = DEFAULT) -> dict:
+    """The pipeline's `fmt` dict for a preset name or a file.
+
+    Presets now live as spec templates (animationunlimited/spec/templates); this stays as the thin layer
+    that turns a resolved template back into the dict the pipeline reads. A legacy format JSON (the old
+    shape, no `spec_version`) still loads as it is.
+    """
+    from ..spec import convert, templates
     p = Path(name_or_path)
-    if not p.exists():
-        p = HERE / f"{name_or_path}.json"
-    if not p.exists():
-        names = ", ".join(sorted(x.stem for x in HERE.glob("*.json")))
-        raise RuntimeError(f"unknown format '{name_or_path}'. Available: {names}")
-    return json.loads(p.read_text())
+    try:
+        if p.is_file():
+            data = json.loads(p.read_text())
+            if "spec_version" not in data and "extends" not in data:
+                return data
+            return convert.format_from_doc(templates.resolve(p))
+        return convert.format_from_doc(templates.resolve(templates.find(name_or_path)))
+    except templates.SpecError as e:
+        if p.is_file() or "unknown template" not in str(e):
+            raise
+        raise RuntimeError(f"unknown format '{name_or_path}'. Available: {', '.join(templates.names())}") from None
 
 
 def size(fmt: dict, minutes: float | None = None, chapters: int | None = None) -> dict:

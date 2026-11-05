@@ -1,0 +1,121 @@
+{
+  "$schema": "../../../schemas/production.schema.json",
+  "template": {
+    "name": "long_listicle",
+    "description": "About 2 hours: N numbered signs, black chapter cards, still painted scenes with a lone figure, all-caps serif captions. Reference: v2 (The Shadow Work)."
+  },
+  "spec_version": "1.0",
+  "format": {
+    "name": "long_listicle",
+    "description": "About 2 hours: N numbered signs, black chapter cards, still painted scenes with a lone figure, all-caps serif captions. Reference: v2 (The Shadow Work).",
+    "structure": "chapters",
+    "target_minutes": 142,
+    "words_per_minute": 131,
+    "seconds_per_image": 11,
+    "director_prompt": "You are the scriptwriter for a faceless YouTube channel about inner life, psychology and self-reflection. Write one new, original script per request. Each request gives a FORMAT, a TOPIC, and for long_listicle an integer N.\n\nFORMAT long_listicle (about {hook_words}-word hook, N chapters of about {chapter_words} words, about {conclusion_words}-word conclusion):\n- Hook opens with the tag DON'T SKIP and states \"In today's video, we will explore N signs...\"\n- Exactly N chapters, each opening \"Number {i}.\" Each has one named thinker concept, a plain definition, two or three second-person scenarios, one illustrative example, a reframe, one image, one limit statement, and one closer.\n- Comment prompts appear at chapters 2, 5, 9 and 12 only.\n\nSTYLE: plain words, about grade 10. Average sentence 18 words. Use \"you\" constantly.\n\nHARD RULES:\n1. Never promise health, healing, a cure, money, income, or guaranteed results. Never say a practice will manifest outcomes.\n2. Describe capacities, never supernatural powers, prophecy or mind-reading.\n3. Quote only real, verified words from a named source, 25 words or fewer. Otherwise paraphrase with \"described\", without quotation marks, or omit.\n4. Named people in examples are fictional composites. Say \"composite example\" once. Never present them as real viewers or testimonials.\n5. The sign count N must match in the title, hook, description and conclusion.\n6. Never copy sentences from any source.\n\nOUTPUT: title; two-sentence description; five tags; then the script with bracketed section labels.\n",
+    "tag_guidance": "Five tags: three name variants of the named authority plus two broad topic tags.",
+    "topic_style": "Title formula: 'Signs Your [subject] [verb phrase] [promise phrase] - [named authority]'. The authority is a real thinker whose framework fits; the promise must be honest (capacities, not powers).",
+    "topic_examples": [
+      "Signs You Have Outgrown Needing Everyone's Approval - Epictetus",
+      "Signs Your Inner Critic Speaks in Someone Else's Voice - Alfred Adler",
+      "Signs You Are Living Inside a Family Script - Karen Horney",
+      "Signs Your Attention Has Been Captured by Other People's Agendas - William James",
+      "Signs You Confuse Busyness With Meaning - Seneca",
+      "Signs Your Solitude Has Become a Hiding Place - Thoreau",
+      "Signs Your Habits Have Started Thinking for You - Aristotle",
+      "Signs You Have Mistaken Fear for Discernment - Kierkegaard",
+      "Signs You Are Ready to Stop Needing a Villain - Carl Rogers",
+      "Signs You Have Stopped Performing Your Virtue - Montaigne"
+    ],
+    "chapter_plan": {
+      "count": 12,
+      "hook_words": 260,
+      "chapter_words": 1300,
+      "conclusion_words": 250,
+      "card_seconds": 7.5,
+      "fade_in_s": 0.6,
+      "fade_out_s": 0.7,
+      "background": "#000000",
+      "color": "#FFFFFF"
+    }
+  },
+  "style": {
+    "bible": "Soft digital matte painting with fine painterly grain and smooth gradients. Wide 16:9 landscapes of dusk and night: deep teal and slate-blue shadows, luminous cumulus clouds, and warm amber lanterns or a low golden sun as the only light sources. Quiet surreal scale: oversized clouds, mirror-still water, giant rounded trees, soft haze. One small lone figure seen from behind, placed off-center, about one-tenth of frame height, wearing a crimson robe or a dark coat with a wide conical hat. No crowds, no faces in focus, no text, no logos, no photorealism. Horizon sits between 35 and 60 percent of frame height. Sparse floating particles and soft glow. Calm, contemplative, mysterious mood, consistent palette across all images.",
+    "motions": [
+      "none"
+    ],
+    "transition_seconds": 0.8
+  },
+  "voice": {
+    "voice": "onyx",
+    "instructions": "Deep, low male narrator with a slow, reflective pace of about 130 words per minute. Warm, rich, low-register voice with gentle pitch movement. Pause about 1.3 seconds at the end of each sentence and about 0.8 seconds at commas. Calm, slightly hushed, close and intimate. No shouting, no sudden emphasis, no upward inflection at sentence ends.",
+    "sentence_pause_s": 1.3,
+    "target_lufs": -20,
+    "true_peak": -1.5,
+    "lra": 7
+  },
+  "music": {
+    "mood": [
+      "bed",
+      "ambient"
+    ],
+    "level_db": -18,
+    "ducking": {
+      "threshold": 0.02,
+      "ratio": 2.5,
+      "attack": 30,
+      "release": 600
+    },
+    "fade_out_s": 9
+  },
+  "assets": {
+    "lut": [
+      "cinematic"
+    ],
+    "overlay": [
+      "grain"
+    ],
+    "overlay_opacity": 0.1,
+    "overlay_mode": "screen",
+    "transition": [
+      "film-burn"
+    ],
+    "transition_opacity": 0.6
+  },
+  "intro_card": {
+    "enabled": true,
+    "seconds": 9,
+    "background": "#14120a",
+    "font": "serif",
+    "italic": false,
+    "color": "#FFFFFF",
+    "attribution_color": "#b0aa98"
+  },
+  "captions": {
+    "enabled": true,
+    "case": "upper",
+    "font": "serif",
+    "bold": false,
+    "size_pct": 5.4,
+    "y_pct": 50,
+    "words_min": 3,
+    "words_max": 7,
+    "color": "#FFFFFF",
+    "shadow": true,
+    "fade_s": 0
+  },
+  "particles": {
+    "kind": "fireflies",
+    "density": 14,
+    "color": "#f2c879",
+    "coverage": 0.5
+  },
+  "project": {
+    "thumbnail": {
+      "background": "#07110c",
+      "text_color": "#ffffff",
+      "accent_color": "#9d7036",
+      "words": 3
+    }
+  }
+}

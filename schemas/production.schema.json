@@ -1,0 +1,1258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/connorodea/AnimationUnlimited/schemas/production.schema.json",
+  "title": "Production",
+  "description": "One video: project meta, format, style, voice, music, assets, beats, render targets, provenance.",
+  "$defs": {
+    "Assets": {
+      "additionalProperties": false,
+      "description": "Editing-library picks, by tag. Concrete files are chosen at finish time.",
+      "properties": {
+        "lut": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Lut",
+          "type": "array"
+        },
+        "overlay": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Overlay",
+          "type": "array"
+        },
+        "overlay_opacity": {
+          "default": 0.2,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Overlay Opacity",
+          "type": "number"
+        },
+        "overlay_mode": {
+          "default": "screen",
+          "title": "Overlay Mode",
+          "type": "string"
+        },
+        "transition": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transition"
+        },
+        "transition_opacity": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transition Opacity"
+        }
+      },
+      "title": "Assets",
+      "type": "object"
+    },
+    "Beat": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "chapter": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "0 = hook, 1..N = chapters, N+1 = conclusion.",
+          "title": "Chapter"
+        },
+        "narration": {
+          "minLength": 1,
+          "title": "Narration",
+          "type": "string"
+        },
+        "image": {
+          "$ref": "#/$defs/ImageSpec"
+        },
+        "camera": {
+          "default": "still",
+          "enum": [
+            "zoom_in",
+            "zoom_out",
+            "pan_left",
+            "pan_right",
+            "drift_up",
+            "still",
+            "none"
+          ],
+          "title": "Camera",
+          "type": "string"
+        },
+        "layers": {
+          "anyOf": [
+            {
+              "enum": [
+                "calm",
+                "breathe",
+                "drift",
+                "still_life"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Layer motion recipe for the layered animation.",
+          "title": "Layers"
+        },
+        "seconds": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            }
+          ],
+          "default": "auto",
+          "description": "Hold time; \"auto\" = the length of the voice.",
+          "title": "Seconds"
+        }
+      },
+      "required": [
+        "narration",
+        "image"
+      ],
+      "title": "Beat",
+      "type": "object"
+    },
+    "Captions": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "case": {
+          "default": "sentence",
+          "enum": [
+            "sentence",
+            "upper"
+          ],
+          "title": "Case",
+          "type": "string"
+        },
+        "font": {
+          "default": "sans",
+          "enum": [
+            "sans",
+            "serif"
+          ],
+          "title": "Font",
+          "type": "string"
+        },
+        "bold": {
+          "default": false,
+          "title": "Bold",
+          "type": "boolean"
+        },
+        "size_pct": {
+          "default": 5.0,
+          "exclusiveMinimum": 0,
+          "title": "Size Pct",
+          "type": "number"
+        },
+        "y_pct": {
+          "default": 55,
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Y Pct",
+          "type": "number"
+        },
+        "words_min": {
+          "default": 3,
+          "minimum": 1,
+          "title": "Words Min",
+          "type": "integer"
+        },
+        "words_max": {
+          "default": 9,
+          "minimum": 1,
+          "title": "Words Max",
+          "type": "integer"
+        },
+        "color": {
+          "default": "#FFFFFF",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Color",
+          "type": "string"
+        },
+        "shadow": {
+          "default": true,
+          "title": "Shadow",
+          "type": "boolean"
+        },
+        "fade_s": {
+          "default": 0.2,
+          "minimum": 0,
+          "title": "Fade S",
+          "type": "number"
+        }
+      },
+      "title": "Captions",
+      "type": "object"
+    },
+    "ChapterPlan": {
+      "additionalProperties": false,
+      "description": "Chapter-format pacing and the look of the numbered chapter cards.",
+      "properties": {
+        "count": {
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "hook_words": {
+          "minimum": 0,
+          "title": "Hook Words",
+          "type": "integer"
+        },
+        "chapter_words": {
+          "minimum": 1,
+          "title": "Chapter Words",
+          "type": "integer"
+        },
+        "conclusion_words": {
+          "minimum": 0,
+          "title": "Conclusion Words",
+          "type": "integer"
+        },
+        "card_seconds": {
+          "exclusiveMinimum": 0,
+          "title": "Card Seconds",
+          "type": "number"
+        },
+        "fade_in_s": {
+          "minimum": 0,
+          "title": "Fade In S",
+          "type": "number"
+        },
+        "fade_out_s": {
+          "minimum": 0,
+          "title": "Fade Out S",
+          "type": "number"
+        },
+        "background": {
+          "default": "#000000",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Background",
+          "type": "string"
+        },
+        "color": {
+          "default": "#FFFFFF",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Color",
+          "type": "string"
+        }
+      },
+      "required": [
+        "count",
+        "hook_words",
+        "chapter_words",
+        "conclusion_words",
+        "card_seconds",
+        "fade_in_s",
+        "fade_out_s"
+      ],
+      "title": "ChapterPlan",
+      "type": "object"
+    },
+    "ChapterRef": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "description": "A full sentence, no number in it.",
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "concept": {
+          "default": "",
+          "title": "Concept",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "title": "ChapterRef",
+      "type": "object"
+    },
+    "Ducking": {
+      "additionalProperties": false,
+      "properties": {
+        "threshold": {
+          "default": 0.02,
+          "exclusiveMinimum": 0,
+          "title": "Threshold",
+          "type": "number"
+        },
+        "ratio": {
+          "default": 2.5,
+          "exclusiveMinimum": 0,
+          "title": "Ratio",
+          "type": "number"
+        },
+        "attack": {
+          "default": 30,
+          "exclusiveMinimum": 0,
+          "title": "Attack",
+          "type": "number"
+        },
+        "release": {
+          "default": 600,
+          "exclusiveMinimum": 0,
+          "title": "Release",
+          "type": "number"
+        }
+      },
+      "title": "Ducking",
+      "type": "object"
+    },
+    "FormatRef": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Name of the format the document was built from.",
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "structure": {
+          "default": "single",
+          "enum": [
+            "single",
+            "chapters"
+          ],
+          "title": "Structure",
+          "type": "string"
+        },
+        "target_minutes": {
+          "exclusiveMinimum": 0,
+          "title": "Target Minutes",
+          "type": "number"
+        },
+        "words_per_minute": {
+          "exclusiveMinimum": 0,
+          "title": "Words Per Minute",
+          "type": "number"
+        },
+        "seconds_per_image": {
+          "exclusiveMinimum": 0,
+          "title": "Seconds Per Image",
+          "type": "number"
+        },
+        "chapter_plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChapterPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "director_prompt": {
+          "default": "",
+          "description": "The writing brief the director follows.",
+          "title": "Director Prompt",
+          "type": "string"
+        },
+        "tag_guidance": {
+          "default": "",
+          "title": "Tag Guidance",
+          "type": "string"
+        },
+        "topic_style": {
+          "default": "",
+          "title": "Topic Style",
+          "type": "string"
+        },
+        "topic_examples": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Topic Examples",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "target_minutes",
+        "words_per_minute",
+        "seconds_per_image"
+      ],
+      "title": "FormatRef",
+      "type": "object"
+    },
+    "ImageSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Image prompt (no text in the image). The style bible is added.",
+          "title": "Prompt"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An existing image file; wins over `prompt`.",
+          "title": "Path"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name the director gave the image (beat_001, key_art).",
+          "title": "Name"
+        },
+        "reference": {
+          "default": "key_art",
+          "description": "Reference policy for generation.",
+          "enum": [
+            "none",
+            "key_art"
+          ],
+          "title": "Reference",
+          "type": "string"
+        }
+      },
+      "title": "ImageSpec",
+      "type": "object"
+    },
+    "IntroCard": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "seconds": {
+          "default": 10,
+          "exclusiveMinimum": 0,
+          "title": "Seconds",
+          "type": "number"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Quote"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A REAL quote with its real author, or null. Never invented."
+        },
+        "background": {
+          "default": "#000000",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Background",
+          "type": "string"
+        },
+        "font": {
+          "default": "serif",
+          "enum": [
+            "sans",
+            "serif"
+          ],
+          "title": "Font",
+          "type": "string"
+        },
+        "italic": {
+          "default": false,
+          "title": "Italic",
+          "type": "boolean"
+        },
+        "color": {
+          "default": "#FFFFFF",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Color",
+          "type": "string"
+        },
+        "attribution_color": {
+          "default": "#9a9a9a",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Attribution Color",
+          "type": "string"
+        }
+      },
+      "title": "IntroCard",
+      "type": "object"
+    },
+    "ModelUse": {
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "enum": [
+            "director",
+            "image",
+            "voice",
+            "layers",
+            "other"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "provider": {
+          "title": "Provider",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        }
+      },
+      "required": [
+        "role",
+        "provider",
+        "model"
+      ],
+      "title": "ModelUse",
+      "type": "object"
+    },
+    "Music": {
+      "additionalProperties": false,
+      "properties": {
+        "mood": {
+          "default": [],
+          "description": "Library tags to pick a bed by (for example bed, ambient).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Mood",
+          "type": "array"
+        },
+        "asset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A file path or library id; wins over `mood`.",
+          "title": "Asset"
+        },
+        "level_db": {
+          "default": -17,
+          "description": "Bed level under the voice.",
+          "maximum": 0,
+          "title": "Level Db",
+          "type": "number"
+        },
+        "ducking": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ducking"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": {
+            "threshold": 0.02,
+            "ratio": 2.5,
+            "attack": 30.0,
+            "release": 600.0
+          }
+        },
+        "fade_out_s": {
+          "default": 9,
+          "minimum": 0,
+          "title": "Fade Out S",
+          "type": "number"
+        }
+      },
+      "title": "Music",
+      "type": "object"
+    },
+    "Particles": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "dust",
+            "stars",
+            "fireflies"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "density": {
+          "default": 5,
+          "exclusiveMinimum": 0,
+          "title": "Density",
+          "type": "number"
+        },
+        "color": {
+          "default": "#FFFFFF",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Color",
+          "type": "string"
+        },
+        "coverage": {
+          "default": 1.0,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Coverage",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Particles",
+      "type": "object"
+    },
+    "Project": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "description": "YouTube title (under 70 characters is better).",
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "topic": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The request that produced this video.",
+          "title": "Topic"
+        },
+        "language": {
+          "default": "en",
+          "title": "Language",
+          "type": "string"
+        },
+        "thumbnail": {
+          "$ref": "#/$defs/Thumbnail",
+          "default": {
+            "text": null,
+            "words": 3,
+            "background": "#ffffff",
+            "text_color": "#111111",
+            "accent_color": "#d4141c"
+          }
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "title": "Project",
+      "type": "object"
+    },
+    "Provenance": {
+      "additionalProperties": false,
+      "properties": {
+        "generator": {
+          "default": "animationunlimited",
+          "title": "Generator",
+          "type": "string"
+        },
+        "created_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Created At"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where this document came from (for example a migrated storyboard).",
+          "title": "Source"
+        },
+        "models": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ModelUse"
+          },
+          "title": "Models",
+          "type": "array"
+        },
+        "image_generation": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "default": {},
+          "description": "Images per \"provider/reference\".",
+          "title": "Image Generation",
+          "type": "object"
+        }
+      },
+      "title": "Provenance",
+      "type": "object"
+    },
+    "Quote": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "author": {
+          "title": "Author",
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        }
+      },
+      "required": [
+        "text",
+        "author"
+      ],
+      "title": "Quote",
+      "type": "object"
+    },
+    "Render": {
+      "additionalProperties": false,
+      "properties": {
+        "targets": {
+          "default": [
+            {
+              "name": "youtube-1080p",
+              "aspect": "16:9",
+              "width": 1920,
+              "height": 1080,
+              "fps": 24.0,
+              "codec": "h264"
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/RenderTarget"
+          },
+          "minItems": 1,
+          "title": "Targets",
+          "type": "array"
+        },
+        "backend": {
+          "default": "opentoonz",
+          "enum": [
+            "opentoonz",
+            "preview",
+            "remote"
+          ],
+          "title": "Backend",
+          "type": "string"
+        }
+      },
+      "title": "Render",
+      "type": "object"
+    },
+    "RenderTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "default": "youtube-1080p",
+          "title": "Name",
+          "type": "string"
+        },
+        "aspect": {
+          "default": "16:9",
+          "enum": [
+            "16:9",
+            "9:16"
+          ],
+          "title": "Aspect",
+          "type": "string"
+        },
+        "width": {
+          "default": 1920,
+          "minimum": 16,
+          "title": "Width",
+          "type": "integer"
+        },
+        "height": {
+          "default": 1080,
+          "minimum": 16,
+          "title": "Height",
+          "type": "integer"
+        },
+        "fps": {
+          "default": 24,
+          "exclusiveMinimum": 0,
+          "title": "Fps",
+          "type": "number"
+        },
+        "codec": {
+          "default": "h264",
+          "enum": [
+            "h264",
+            "h265",
+            "prores"
+          ],
+          "title": "Codec",
+          "type": "string"
+        }
+      },
+      "title": "RenderTarget",
+      "type": "object"
+    },
+    "Style": {
+      "additionalProperties": false,
+      "properties": {
+        "bible": {
+          "default": "",
+          "description": "Image style bible, appended to every image prompt.",
+          "title": "Bible",
+          "type": "string"
+        },
+        "motions": {
+          "description": "Camera moves a beat may use.",
+          "items": {
+            "enum": [
+              "zoom_in",
+              "zoom_out",
+              "pan_left",
+              "pan_right",
+              "drift_up",
+              "still",
+              "none"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Motions",
+          "type": "array"
+        },
+        "transition_seconds": {
+          "default": 0.8,
+          "minimum": 0,
+          "title": "Transition Seconds",
+          "type": "number"
+        }
+      },
+      "required": [
+        "motions"
+      ],
+      "title": "Style",
+      "type": "object"
+    },
+    "Thumbnail": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Thumbnail words, the most important one in CAPS. The director writes it.",
+          "title": "Text"
+        },
+        "words": {
+          "default": 3,
+          "maximum": 8,
+          "minimum": 1,
+          "title": "Words",
+          "type": "integer"
+        },
+        "background": {
+          "default": "#ffffff",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Background",
+          "type": "string"
+        },
+        "text_color": {
+          "default": "#111111",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Text Color",
+          "type": "string"
+        },
+        "accent_color": {
+          "default": "#d4141c",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Accent Color",
+          "type": "string"
+        }
+      },
+      "title": "Thumbnail",
+      "type": "object"
+    },
+    "Voice": {
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "openai",
+            "say"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "voice": {
+          "default": "sage",
+          "title": "Voice",
+          "type": "string"
+        },
+        "instructions": {
+          "default": "",
+          "title": "Instructions",
+          "type": "string"
+        },
+        "sentence_pause_s": {
+          "default": 0.6,
+          "minimum": 0,
+          "title": "Sentence Pause S",
+          "type": "number"
+        },
+        "target_lufs": {
+          "default": -16,
+          "maximum": 0,
+          "title": "Target Lufs",
+          "type": "number"
+        },
+        "true_peak": {
+          "default": -1.5,
+          "maximum": 0,
+          "title": "True Peak",
+          "type": "number"
+        },
+        "lra": {
+          "default": 7,
+          "exclusiveMinimum": 0,
+          "title": "Lra",
+          "type": "number"
+        }
+      },
+      "title": "Voice",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "$Schema"
+    },
+    "spec_version": {
+      "const": "1.0",
+      "default": "1.0",
+      "title": "Spec Version",
+      "type": "string"
+    },
+    "project": {
+      "$ref": "#/$defs/Project"
+    },
+    "format": {
+      "$ref": "#/$defs/FormatRef"
+    },
+    "style": {
+      "$ref": "#/$defs/Style"
+    },
+    "voice": {
+      "$ref": "#/$defs/Voice"
+    },
+    "music": {
+      "$ref": "#/$defs/Music",
+      "default": {
+        "mood": [],
+        "asset": null,
+        "level_db": -17.0,
+        "ducking": {
+          "attack": 30.0,
+          "ratio": 2.5,
+          "release": 600.0,
+          "threshold": 0.02
+        },
+        "fade_out_s": 9.0
+      }
+    },
+    "assets": {
+      "$ref": "#/$defs/Assets",
+      "default": {
+        "lut": [],
+        "overlay": [],
+        "overlay_opacity": 0.2,
+        "overlay_mode": "screen",
+        "transition": null,
+        "transition_opacity": null
+      }
+    },
+    "intro_card": {
+      "$ref": "#/$defs/IntroCard",
+      "default": {
+        "enabled": false,
+        "seconds": 10.0,
+        "quote": null,
+        "background": "#000000",
+        "font": "serif",
+        "italic": false,
+        "color": "#FFFFFF",
+        "attribution_color": "#9a9a9a"
+      }
+    },
+    "captions": {
+      "$ref": "#/$defs/Captions",
+      "default": {
+        "enabled": true,
+        "case": "sentence",
+        "font": "sans",
+        "bold": false,
+        "size_pct": 5.0,
+        "y_pct": 55.0,
+        "words_min": 3,
+        "words_max": 9,
+        "color": "#FFFFFF",
+        "shadow": true,
+        "fade_s": 0.2
+      }
+    },
+    "particles": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Particles"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "chapters": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ChapterRef"
+      },
+      "title": "Chapters",
+      "type": "array"
+    },
+    "key_art": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ImageSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "beats": {
+      "items": {
+        "$ref": "#/$defs/Beat"
+      },
+      "minItems": 1,
+      "title": "Beats",
+      "type": "array"
+    },
+    "render": {
+      "$ref": "#/$defs/Render",
+      "default": {
+        "targets": [
+          {
+            "aspect": "16:9",
+            "codec": "h264",
+            "fps": 24.0,
+            "height": 1080,
+            "name": "youtube-1080p",
+            "width": 1920
+          }
+        ],
+        "backend": "opentoonz"
+      }
+    },
+    "finisher": {
+      "default": "ffmpeg",
+      "enum": [
+        "ffmpeg",
+        "resolve"
+      ],
+      "title": "Finisher",
+      "type": "string"
+    },
+    "edit": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The director's Resolve plan_edit request, by library tag.",
+      "title": "Edit"
+    },
+    "seed": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Seeds the library picks and particles so a rerun looks the same.",
+      "title": "Seed"
+    },
+    "provenance": {
+      "$ref": "#/$defs/Provenance",
+      "default": {
+        "generator": "animationunlimited",
+        "created_at": null,
+        "source": null,
+        "models": [],
+        "image_generation": {}
+      }
+    }
+  },
+  "required": [
+    "project",
+    "format",
+    "style",
+    "voice",
+    "beats"
+  ],
+  "type": "object"
+}

@@ -16,5 +16,5 @@ build-backend = "setuptools.build_meta"
 packages = ["animationunlimited", "animationunlimited.formats", "animationunlimited.planner", "animationunlimited.resolve"]
 
 [tool.setuptools.package-data]
-"animationunlimited.formats" = ["*.json"]
+"animationunlimited.spec" = ["templates/*.json"]
 "animationunlimited.planner" = ["*.json"]

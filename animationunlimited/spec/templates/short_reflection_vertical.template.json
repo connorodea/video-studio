@@ -1,0 +1,26 @@
+{
+  "template": {
+    "name": "short_reflection_vertical",
+    "description": "A 9:16 cut of short_reflection for Shorts and Reels: shorter, captions lower and larger. Shows extends + variables."
+  },
+  "extends": "short_reflection",
+  "variables": {
+    "minutes": {"type": "number", "default": 1, "description": "Length in minutes."},
+    "voice": {"type": "string", "default": "ash", "description": "TTS voice."}
+  },
+  "format": {
+    "name": "short_reflection_vertical",
+    "description": "About a minute: short_reflection recut for a vertical screen.",
+    "target_minutes": "{{minutes}}",
+    "seconds_per_image": 6
+  },
+  "voice": {"voice": "{{voice}}"},
+  "captions": {"size_pct": 6.5, "y_pct": 62, "words_max": 6},
+  "intro_card": {"enabled": false},
+  "music": {"fade_out_s": 4},
+  "render": {
+    "targets": [
+      {"name": "shorts-1080x1920", "aspect": "9:16", "width": 1080, "height": 1920, "fps": 24, "codec": "h264"}
+    ]
+  }
+}
