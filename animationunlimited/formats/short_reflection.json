@@ -1,0 +1,84 @@
+{
+  "name": "short_reflection",
+  "description": "About 10 minutes: calm second-person reflection over dark painterly art, a black quote card, phrase captions. Reference: v1 (Sehnend).",
+  "structure": "single",
+  "target_minutes": 10,
+  "words_per_minute": 138,
+  "seconds_per_image": 42,
+  "director_prompt": "You are the scriptwriter for a faceless YouTube channel about inner life, psychology and self-reflection. Write one new, original script per request. Each request gives a FORMAT, a TOPIC, and for long_listicle an integer N.\n\nFORMAT short_reflection (about 1,400 words, 10 minutes):\n- Hook of about 220 words: a recognizable state, a \"Not because X, but because Y\" line, a list of waiting patterns, then one \"But what if...\" pivot.\n- Nine to eleven beats of 90 to 130 words. Use \"Imagine...\" in at least three beats and one everyday analogy.\n- Close with three reflection questions and a recap ending on the title's payoff line.\n\nSTYLE: plain words, about grade 10. Average sentence 14 words. Use \"you\" constantly. About one sentence in four is under 10 words: short ones for turns and emphasis, long ones for explanation.\n\nHARD RULES:\n1. Never promise health, healing, a cure, money, income, or guaranteed results. Never say a practice will manifest outcomes.\n2. Describe capacities, never supernatural powers, prophecy or mind-reading.\n3. Quote only real, verified words from a named source, 25 words or fewer. Otherwise paraphrase with \"described\", without quotation marks, or omit.\n4. Named people in examples are fictional composites. Say \"composite example\" once. Never present them as real viewers or testimonials.\n5. The sign count N must match in the title, hook, description and conclusion.\n6. Never copy sentences from any source.\n\nOUTPUT: title; two-sentence description; five tags; then the script with bracketed section labels.\n",
+  "tag_guidance": "15 to 25 phrases: the core concept, the emotional state, and two or three long-tail phrases. No misleading tags.",
+  "style_bible": "Painterly digital illustration with soft oil-like brushwork and glossy digital rendering. Dark, low-key scenes dominated by black and deep navy, with one saturated accent per image in cobalt, violet, gold, emerald, or warm amber. Single strong light source, rim lighting, soft glows, and occasional sparkle particles. One solitary human figure seen from behind, in profile, or in silhouette, centered or slightly off-center, with generous dark negative space in the middle third for overlaid text. Cinematic 16:9 composition, soft vignette, calm reflective fine-art mood, never cartoonish. No text, no logos, no watermarks.",
+  "motions": [
+    "zoom_out",
+    "pan_left",
+    "pan_right",
+    "drift_up",
+    "zoom_in",
+    "still"
+  ],
+  "transition_seconds": 1.5,
+  "captions": {
+    "enabled": true,
+    "case": "sentence",
+    "font": "sans",
+    "bold": true,
+    "size_pct": 5.0,
+    "y_pct": 55,
+    "words_min": 3,
+    "words_max": 9,
+    "color": "#FFFFFF",
+    "shadow": true,
+    "fade_s": 0.2
+  },
+  "intro_card": {
+    "enabled": true,
+    "seconds": 10,
+    "background": "#000000",
+    "font": "serif",
+    "italic": true,
+    "color": "#FFFFFF",
+    "attribution_color": "#9a9a9a"
+  },
+  "chapters": null,
+  "particles": {
+    "kind": "dust",
+    "density": 5,
+    "color": "#FFFFFF",
+    "coverage": 1.0
+  },
+  "tts_voice": "ash",
+  "tts_instructions": "Male narrator, calm, even, and steady. Light to mid-range voice with very little pitch movement, warm but not dramatic. Unhurried pace of about 135 to 150 words per minute. Pause about 0.9 seconds at the end of each sentence and about 0.7 seconds at commas. Soft, close-microphone intimacy. No theatrical emphasis, no rising intonation at sentence ends.",
+  "audio": {
+    "sentence_pause_s": 0.9,
+    "bed_db": -17,
+    "duck": {
+      "threshold": 0.02,
+      "ratio": 2.5,
+      "attack": 30,
+      "release": 600
+    },
+    "target_lufs": -16,
+    "true_peak": -1.5,
+    "lra": 7,
+    "bed_fade_out_s": 9
+  },
+  "thumbnail": {
+    "background": "#ffffff",
+    "text_color": "#111111",
+    "accent_color": "#d4141c",
+    "words": 3
+  },
+  "topic_style": "Title formula: 'The Moment You [realize/know/stop] [state], [payoff clause]' or a close variant. One calm inner state a viewer already recognises.",
+  "topic_examples": [
+    "The Moment You Stop Rehearsing Conversations That Never Happened",
+    "The Moment You Realize Calm Is Not Yet Peace",
+    "The Moment You Stop Waiting to Feel Ready to Rest",
+    "The Moment You Notice Your Pride Is Guarding an Old Wound",
+    "The Moment You Stop Measuring Your Days Against Someone Else's Highlights",
+    "The Moment You Stop Apologizing for Needing Space",
+    "The Moment an Old Story About Failure Loses Its Authority",
+    "The Moment You Choose Curiosity Over Being Right",
+    "The Moment You Stop Tying Your Worth to Your Output",
+    "The Moment You Let a Question Stay Open Without Forcing an Answer"
+  ]
+}

@@ -97,15 +97,3 @@ def thumbnail(key_art: Path, text: str, out: Path, style: dict) -> Path:
         y += size * 1.05
     img.save(out)
     return out
-
-
-def srt(beats: list[dict], out: Path) -> Path:
-    def ts(x: float) -> str:
-        ms = round(x * 1000)
-        return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
-    t, rows = 0.0, []
-    for i, b in enumerate(beats, 1):
-        rows.append(f"{i}\n{ts(t)} --> {ts(t + b['seconds'])}\n{b['narration']}\n")
-        t += b["seconds"]
-    out.write_text("\n".join(rows))
-    return out

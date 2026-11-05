@@ -3,6 +3,8 @@
 It writes the script, designs the look, calls the image generator (key art
 first, then one image per beat that references the key art), looks at the key
 art to check the style, picks a camera move per beat, and submits a storyboard.
+Chapter formats add a plan: the director fixes N chapter titles first, then
+submits the beats of each chapter (hook, 1..N, conclusion) one call at a time.
 """
 from __future__ import annotations
 
@@ -10,16 +12,28 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import openrouter
+from . import cards, formats, openrouter
 
-SYSTEM = """You are the director of a faceless YouTube channel. You run the whole production.
+COMMON = """
 
-FORMAT
+PRODUCTION
+You also direct the whole production with tools. The writing brief above says OUTPUT; deliver it
+through the tools below. The script is the narration only: no bracketed section labels in it.
+
+FORMAT SETTINGS
 {format_json}
 
+QUOTE CARD
+The video opens on a quote card. Give `quote` {{text, author, source}} in submit_storyboard ONLY if
+you are certain these are the real words of that real, named person (25 words or fewer, source
+if you know it). Never invent, merge or paraphrase a quote, and never use "unknown" or "anonymous".
+If you are not certain, leave `quote` out: the card is then skipped.
+"""
+
+SINGLE = """
 YOUR JOB, IN ORDER
 1. Write the full narration script for the topic. Length: about {words} words
-   ({minutes} minutes at {wpm} words per minute). Follow the format's script_voice exactly.
+   ({minutes} minutes at {wpm} words per minute). Follow the writing brief exactly.
 2. Split the script into beats of about {seconds_per_image} seconds each (about {beats} beats).
    Every word of the script belongs to exactly one beat. Never cut a sentence in half.
 3. Call generate_images ONCE with a single image named "key_art": the defining image
@@ -31,35 +45,76 @@ YOUR JOB, IN ORDER
 5. Call submit_storyboard. For each beat give its narration, its image name and a
    camera motion from the format's motions list (vary them; use "still" sparingly).
    Also give a YouTube title (under 70 characters), a description (2 short paragraphs),
-   up to 15 tags, and thumbnail_text: {thumb_words} words, the most important word in CAPS.
+   tags ({tag_guidance}), thumbnail_text: {thumb_words} words, the most important word in CAPS,
+   and `quote` if you have a real one.
 
 Rules: never put text in image prompts. Do not ask the user questions. Use the tools."""
 
-TOOLS = [
-    {"type": "function", "function": {
-        "name": "generate_images",
-        "description": "Generate images in parallel. Returns the names that succeeded or failed.",
-        "parameters": {"type": "object", "properties": {"images": {"type": "array", "items": {
-            "type": "object", "properties": {
-                "name": {"type": "string"},
-                "prompt": {"type": "string"},
-                "references": {"type": "array", "items": {"type": "string"}},
-            }, "required": ["name", "prompt"]}}}, "required": ["images"]}}},
-    {"type": "function", "function": {
-        "name": "submit_storyboard",
-        "description": "Submit the finished storyboard. Ends production planning.",
-        "parameters": {"type": "object", "properties": {
-            "title": {"type": "string"},
-            "description": {"type": "string"},
-            "tags": {"type": "array", "items": {"type": "string"}},
-            "thumbnail_text": {"type": "string"},
-            "beats": {"type": "array", "items": {"type": "object", "properties": {
-                "narration": {"type": "string"},
-                "image": {"type": "string"},
-                "motion": {"type": "string"},
-            }, "required": ["narration", "image", "motion"]}},
-        }, "required": ["title", "beats", "thumbnail_text"]}}},
-]
+CHAPTERS = """
+YOUR JOB, IN ORDER (chapter format, N = {n})
+1. Call generate_images ONCE with a single image named "key_art": the defining image of this
+   video in the format's style_bible. You will be shown the result. Regenerate it once if it
+   misses the style.
+2. Call plan_chapters with exactly {n} chapters: a title (a full sentence, the sign statement,
+   no number in it) and the named thinker concept each chapter is built on. Choose {n} different concepts.
+3. Work through the script in order: chapter 0 is the hook ({hook_words} words), chapters 1..{n}
+   are the numbered chapters (about {chapter_words} words each), chapter {after} is the
+   conclusion ({conclusion_words} words). For each chapter in turn: split its narration into beats of
+   about {seconds_per_image} seconds (every word in exactly one beat, never cut a sentence), call
+   generate_images with one image per beat (beat_001, beat_002, ... numbered across the whole video,
+   at most 12 per call, each listing "key_art" in references), then call submit_chapter with
+   the chapter number and its beats (narration, image, motion). The first words of chapter i
+   are "Number i." Do not read the chapter title aloud as a heading.
+4. Finally call submit_storyboard with: a YouTube title (under 70 characters), a description
+   ({n} signs, no timestamps: they are added for you), tags ({tag_guidance}),
+   thumbnail_text: {thumb_words} words with the most important one in CAPS, and `quote` if you have a real one.
+
+Rules: never put text in image prompts. Do not ask the user questions. Use the tools."""
+
+IMAGES_TOOL = {"type": "function", "function": {
+    "name": "generate_images",
+    "description": "Generate images in parallel. Returns the names that succeeded or failed.",
+    "parameters": {"type": "object", "properties": {"images": {"type": "array", "items": {
+        "type": "object", "properties": {
+            "name": {"type": "string"},
+            "prompt": {"type": "string"},
+            "references": {"type": "array", "items": {"type": "string"}},
+        }, "required": ["name", "prompt"]}}}, "required": ["images"]}}}
+
+BEAT = {"type": "object", "properties": {
+    "narration": {"type": "string"}, "image": {"type": "string"}, "motion": {"type": "string"},
+}, "required": ["narration", "image", "motion"]}
+
+QUOTE = {"type": "object", "description": "A REAL quote with its real author, or omit.", "properties": {
+    "text": {"type": "string"}, "author": {"type": "string"}, "source": {"type": "string"}},
+    "required": ["text", "author"]}
+
+
+def _submit_tool(with_beats: bool) -> dict:
+    props = {"title": {"type": "string"}, "description": {"type": "string"},
+             "tags": {"type": "array", "items": {"type": "string"}},
+             "thumbnail_text": {"type": "string"}, "quote": QUOTE}
+    req = ["title", "thumbnail_text"]
+    if with_beats:
+        props["beats"] = {"type": "array", "items": BEAT}
+        req.append("beats")
+    return {"type": "function", "function": {
+        "name": "submit_storyboard", "description": "Submit the finished storyboard. Ends production planning.",
+        "parameters": {"type": "object", "properties": props, "required": req}}}
+
+
+PLAN_TOOL = {"type": "function", "function": {
+    "name": "plan_chapters", "description": "Fix the chapter titles and concepts before writing them.",
+    "parameters": {"type": "object", "properties": {"chapters": {"type": "array", "items": {
+        "type": "object", "properties": {"title": {"type": "string"}, "concept": {"type": "string"}},
+        "required": ["title"]}}}, "required": ["chapters"]}}}
+
+CHAPTER_TOOL = {"type": "function", "function": {
+    "name": "submit_chapter",
+    "description": "Submit the beats of one chapter. 0 = hook, 1..N = numbered chapters, N+1 = conclusion.",
+    "parameters": {"type": "object", "properties": {
+        "chapter": {"type": "integer"}, "beats": {"type": "array", "items": BEAT}},
+        "required": ["chapter", "beats"]}}}
 
 
 class Director:
@@ -67,7 +122,19 @@ class Director:
         self.fmt, self.work, self.max_images, self.log = fmt, work, max_images, log
         self.images: dict[str, Path] = {}
         self.generated = 0
+        self.plan: list[dict] = []
+        self.chapter_beats: dict[int, list[dict]] = {}
         (work / "images").mkdir(parents=True, exist_ok=True)
+
+    @property
+    def n(self) -> int:
+        ch = self.fmt.get("chapters")
+        return ch["count"] if ch else 0
+
+    def tools(self) -> list[dict]:
+        if self.n:
+            return [IMAGES_TOOL, PLAN_TOOL, CHAPTER_TOOL, _submit_tool(False)]
+        return [IMAGES_TOOL, _submit_tool(True)]
 
     # --- tools -----------------------------------------------------------
     def generate_images(self, images: list[dict]) -> tuple[dict, list[dict]]:
@@ -101,21 +168,52 @@ class Director:
                 {"type": "image_url", "image_url": {"url": openrouter.data_url(self.images["key_art"])}}]}]
         return result, extra
 
+    def plan_chapters(self, chapters: list[dict]) -> dict:
+        if len(chapters) != self.n:
+            return {"rejected": [f"need exactly {self.n} chapters, got {len(chapters)}"]}
+        if any(not str(c.get("title", "")).strip() for c in chapters):
+            return {"rejected": ["every chapter needs a title"]}
+        self.plan = [{"title": str(c["title"]).strip(), "concept": c.get("concept", "")} for c in chapters]
+        return {"planned": [c["title"] for c in self.plan]}
+
+    def submit_chapter(self, chapter: int, beats: list[dict]) -> dict:
+        if not self.plan:
+            return {"rejected": ["call plan_chapters first"]}
+        if not 0 <= chapter <= self.n + 1:
+            return {"rejected": [f"chapter must be 0..{self.n + 1} (0 = hook, {self.n + 1} = conclusion)"]}
+        problems = self.check({"beats": beats})
+        if problems:
+            return {"rejected": problems}
+        self.chapter_beats[chapter] = [dict(b, chapter=chapter) for b in beats]
+        missing = [i for i in range(self.n + 2) if i not in self.chapter_beats]
+        return {"accepted": chapter, "beats": len(beats), "chapters_missing": missing}
+
     # --- loop ------------------------------------------------------------
-    def run(self, topic: str, script: str | None = None, max_turns: int = 30) -> dict:
+    def system_prompt(self) -> str:
         f = self.fmt
-        words = f["target_minutes"] * f["words_per_minute"]
+        words = f.get("words") or round(f["target_minutes"] * f["words_per_minute"])
         beats = round(f["target_minutes"] * 60 / f["seconds_per_image"])
-        system = SYSTEM.format(format_json=json.dumps(f, indent=1), words=words, minutes=f["target_minutes"],
-                               wpm=f["words_per_minute"], seconds_per_image=f["seconds_per_image"],
-                               beats=beats, thumb_words=f["thumbnail"]["words"])
+        settings = {k: v for k, v in f.items() if k not in ("director_prompt", "description")}
+        ch = f.get("chapters") or {}
+        job = (CHAPTERS if self.n else SINGLE).format(
+            words=words, minutes=f["target_minutes"], wpm=f["words_per_minute"], beats=beats,
+            seconds_per_image=f["seconds_per_image"], thumb_words=f["thumbnail"]["words"],
+            tag_guidance=f.get("tag_guidance", "up to 15 tags"), n=self.n, after=self.n + 1,
+            hook_words=ch.get("hook_words"), chapter_words=ch.get("chapter_words"),
+            conclusion_words=ch.get("conclusion_words"))
+        return formats.director_prompt(f) + COMMON.format(format_json=json.dumps(settings, indent=1)) + job
+
+    def run(self, topic: str, script: str | None = None, max_turns: int | None = None) -> dict:
+        system = self.system_prompt()
+        max_turns = max_turns or (30 if not self.n else 40 + 12 * self.n)
         user = f"Topic: {topic}"
         if script:
             user += "\n\nUse THIS script verbatim as the narration (skip step 1):\n\n" + script
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        tools = self.tools()
 
         for turn in range(max_turns):
-            msg = openrouter.chat(msgs, TOOLS)
+            msg = openrouter.chat(msgs, tools)
             msgs.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")})
             calls = msg.get("tool_calls") or []
             if not calls:
@@ -133,8 +231,13 @@ class Director:
                         self.log(f"[director] generate_images × {len(args.get('images', []))}")
                         out, extra = self.generate_images(args.get("images", []))
                         extras += extra
+                    elif name == "plan_chapters" and self.n:
+                        out = self.plan_chapters(args.get("chapters", []))
+                    elif name == "submit_chapter" and self.n:
+                        out = self.submit_chapter(int(args.get("chapter", -1)), args.get("beats", []))
+                        self.log(f"[director] chapter {args.get('chapter')}: {out}")
                     elif name == "submit_storyboard":
-                        problems = self.check(args)
+                        problems = self.assemble(args)
                         if not problems:
                             self.log(f"[director] storyboard submitted: {len(args['beats'])} beats")
                             return self.finish(args)
@@ -144,6 +247,18 @@ class Director:
                 msgs.append({"role": "tool", "tool_call_id": c["id"], "content": json.dumps(out)})
             msgs += extras
         raise RuntimeError(f"director did not finish within {max_turns} turns")
+
+    def assemble(self, sb: dict) -> list[str]:
+        """For chapter formats, build sb['beats'] from the submitted chapters, then validate."""
+        if self.n:
+            missing = [i for i in range(self.n + 2) if i not in self.chapter_beats]
+            if not self.plan:
+                return ["call plan_chapters first"]
+            if missing:
+                return [f"chapters not submitted yet: {missing} (0 = hook, {self.n + 1} = conclusion)"]
+            sb["beats"] = [b for i in range(self.n + 2) for b in self.chapter_beats[i]]
+            sb["chapters"] = [c["title"] for c in self.plan]
+        return self.check(sb)
 
     def check(self, sb: dict) -> list[str]:
         p = []
@@ -163,4 +278,7 @@ class Director:
         for b in sb["beats"]:
             b["image"] = str(self.images[b["image"]])
         sb["key_art"] = str(self.images.get("key_art", sb["beats"][0]["image"]))
+        if "quote" in sb and not cards.valid_quote(sb["quote"]):
+            self.log("[director] quote dropped: needs real words and a named author; the card is skipped")
+            sb.pop("quote")
         return sb

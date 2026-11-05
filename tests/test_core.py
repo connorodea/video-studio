@@ -15,7 +15,7 @@ def test_frames_stay_in_sync_with_audio():
 
 
 def test_motions_never_show_the_frame_edge():
-    for m in formats.load("contemplative_ink")["motions"]:
+    for m in formats.load("short_reflection")["motions"]:
         for t in (0, 0.5, 1):
             s, dx, dy = mo.pose(m, t)
             assert s * mo.W / 2 - abs(dx) >= mo.W / 2 - 1, (m, t)
@@ -32,7 +32,7 @@ def test_toonz_script_builds_every_drawing_in_opentoonz(tmp_path):
 
 
 def test_director_rejects_storyboard_with_missing_images(tmp_path):
-    d = Director(formats.load("contemplative_ink"), tmp_path, 5, log=lambda *_: None)
+    d = Director(formats.load("short_reflection"), tmp_path, 5, log=lambda *_: None)
     d.images["beat_01"] = tmp_path / "x.png"
     problems = d.check({"beats": [{"narration": "a", "image": "beat_01", "motion": "zoom_in"},
                                   {"narration": "b", "image": "beat_02", "motion": "spin"}]})

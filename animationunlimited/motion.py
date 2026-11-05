@@ -16,6 +16,9 @@ def ease(t: float) -> float:
     return 0.5 - 0.5 * math.cos(math.pi * t)
 
 
+MOTIONS = ("zoom_in", "zoom_out", "pan_left", "pan_right", "drift_up", "still", "none")
+
+
 def pose(motion: str, t: float) -> tuple[float, float, float]:
     e = ease(t)
     pan = 0.06 * W
@@ -26,6 +29,7 @@ def pose(motion: str, t: float) -> tuple[float, float, float]:
         "pan_right": (1.14, -pan + 2 * pan * e, 0.0),
         "drift_up": (1.10 + 0.03 * e, 0.0, 0.04 * H - 0.08 * H * e),
         "still": (1.02 + 0.01 * e, 0.0, 0.0),
+        "none": (1.0, 0.0, 0.0),  # camera does not move at all
     }.get(motion, (1.0 + 0.08 * e, 0.0, 0.0))
 
 
