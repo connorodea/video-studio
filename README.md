@@ -57,13 +57,17 @@ topics and avoids every title already under `out/` and the format's own examples
 
 ```
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e . pytest
-export OPENROUTER_API_KEY=...        # director + images
-export OPENAI_API_KEY=...            # optional: natural TTS
+export OPENAI_API_KEY=...            # director + images + voice (project proj_g5Rl9ogUI9VziduOr2slLeDg)
+export OPENROUTER_API_KEY=...        # only if AU_PROVIDER=openrouter
 ```
 
-Models (override with env): `AU_DIRECTOR_MODEL` (default `google/gemini-3.8-flash`),
-`AU_IMAGE_MODEL` (default `google/gemini-3.1-flash-image`, about $0.08 per image),
-`AU_TTS_MODEL` (default `gpt-4o-mini-tts`). `--max-images` is a hard cost cap.
+`AU_PROVIDER=openai|openrouter` picks the director/image provider (default: `openai` when
+`OPENAI_API_KEY` is set, else `openrouter`). Models (override with env): `AU_DIRECTOR_MODEL`
+(OpenAI default `gpt-6-luna`, called with `reasoning_effort=none` because it rejects tools otherwise;
+`AU_DIRECTOR_REASONING` overrides, `off` omits it), `AU_IMAGE_MODEL` (OpenAI default `gpt-image-2`,
+1536x1024, `AU_IMAGE_QUALITY` low|medium|high, default medium, about $0.041 per image: unverified,
+from third-party tables), OpenRouter defaults `google/gemini-3.8-flash` / `google/gemini-3.1-flash-image`
+(about $0.08 per image). `AU_TTS_MODEL` (default `gpt-4o-mini-tts`). `--max-images` is a hard cost cap.
 
 OpenToonz: install the macOS app to `/Applications/OpenToonz.app` (or set `OPENTOONZ_APP`
 and `OPENTOONZ_STUFF`). The Homebrew cask is disabled; use the official release page.

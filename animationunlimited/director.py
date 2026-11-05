@@ -12,7 +12,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import cards, formats, openrouter
+from . import cards, formats, providers
 
 COMMON = """
 
@@ -144,7 +144,7 @@ class Director:
         def one(spec):
             out = self.work / "images" / f"{spec['name']}.png"
             refs = [self.images[r] for r in spec.get("references", []) if r in self.images]
-            openrouter.generate_image(spec["prompt"], out, refs)
+            providers.generate_image(spec["prompt"], out, refs)
             return spec["name"], out
 
         ok, failed = [], {}
@@ -165,7 +165,7 @@ class Director:
         if "key_art" in ok:  # let the director see the key art and judge the style
             extra = [{"role": "user", "content": [
                 {"type": "text", "text": "Here is key_art. Check it against the style_bible, then continue."},
-                {"type": "image_url", "image_url": {"url": openrouter.data_url(self.images["key_art"])}}]}]
+                {"type": "image_url", "image_url": {"url": providers.data_url(self.images["key_art"])}}]}]
         return result, extra
 
     def plan_chapters(self, chapters: list[dict]) -> dict:
@@ -213,7 +213,7 @@ class Director:
         tools = self.tools()
 
         for turn in range(max_turns):
-            msg = openrouter.chat(msgs, tools)
+            msg = providers.chat(msgs, tools)
             msgs.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")})
             calls = msg.get("tool_calls") or []
             if not calls:

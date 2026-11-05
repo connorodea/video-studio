@@ -4,7 +4,7 @@ import subprocess
 import pytest
 from PIL import Image
 
-from animationunlimited import media, openrouter
+from animationunlimited import media, openrouter, providers
 
 
 @pytest.fixture(autouse=True)
@@ -14,6 +14,8 @@ def no_paid_apis(monkeypatch):
         raise AssertionError("a test tried to call a paid API")
     monkeypatch.setattr(openrouter, "post", boom)
     monkeypatch.setattr(media.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(providers, "_client", boom)
+    monkeypatch.delenv("AU_PROVIDER", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
