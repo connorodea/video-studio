@@ -12,7 +12,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import captions, formats, media, render
+from . import captions, cards, formats, media, render, timeline
 from . import motion as mo
 from .director import Director
 
@@ -37,45 +37,58 @@ def plan(a, fmt: dict) -> Path:
     return work
 
 
+def silence(seconds: float, out: Path) -> Path:
+    media.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+               "-t", f"{seconds:.3f}", str(out)])
+    return out
+
+
 def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | None) -> Path:
     sb = json.loads((work / "storyboard.json").read_text())
-    beats = sb["beats"]
+    segs = timeline.build(sb, fmt, work)
+    gap = fmt.get("audio", {}).get("sentence_pause_s", GAP)
     (work / "audio").mkdir(exist_ok=True)
-    wavs = []
-    for i, b in enumerate(beats):
-        wav = work / "audio" / f"vo_{i + 1:02}.wav"
+    wavs, nb = [], 0
+    for i, sg in enumerate(segs):
+        if sg["kind"] != "beat":  # cards are silent: music only
+            wavs.append(silence(sg["seconds"], work / "audio" / f"card_{i:03}.wav"))
+            continue
+        nb += 1
+        wav = work / "audio" / f"vo_{nb:02}.wav"
         if not wav.exists():
-            media.tts(b["narration"], wav, fmt, tts_engine)
-        b["voiced"] = media.duration(wav)
-        b["seconds"] = b["voiced"] + GAP
-        padded = work / "audio" / f"vo_{i + 1:02}_pad.wav"
-        media.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-af", f"apad=pad_dur={GAP}", str(padded)])
+            media.tts(sg["narration"], wav, fmt, tts_engine)
+        sg["voiced"] = media.duration(wav)
+        sg["seconds"] = sg["voiced"] + gap
+        padded = work / "audio" / f"vo_{nb:02}_pad.wav"
+        media.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-af", f"apad=pad_dur={gap}", str(padded)])
         wavs.append(padded)
+    timeline.starts(segs)
     lst = work / "audio" / "list.txt"
     lst.write_text("".join(f"file '{w.resolve()}'\n" for w in wavs))
     voice = work / "voice.wav"
     media.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(voice)])
-    print(f"[2/4] voiceover: {sum(b['seconds'] for b in beats) / 60:.1f} min")
+    print(f"[2/4] voiceover: {sum(s['seconds'] for s in segs) / 60:.1f} min ({len(segs) - nb} cards)")
 
-    frames = mo.frames_per_beat([b["seconds"] for b in beats])
+    frames = mo.frames_per_beat([s["seconds"] for s in segs])
     print(f"[3/4] animating with {backend}")
-    silent = (render.opentoonz if backend == "opentoonz" else render.preview)(beats, frames, work)
+    silent = (render.opentoonz if backend == "opentoonz" else render.preview)(segs, frames, work)
 
     cap, cues = fmt.get("captions") or {}, []
     if cap.get("enabled"):
-        t = 0.0
-        for b in beats:
-            b["start"] = t
-            t += b["seconds"]
-        cues = captions.cues(beats, cap["words_min"], cap["words_max"])
+        cues = captions.cues([s for s in segs if s["kind"] == "beat"], cap["words_min"], cap["words_max"])
         captions.srt(cues, work / "captions.srt", cap["case"])
+    ch = fmt.get("chapters") or {}
+    dips = [(s["start"], s["start"] + s["seconds"]) for s in segs if s["kind"] == "chapter"]
     final = render.mux(silent, voice, work / f"{slug(sb['title'])}.mp4", cues, cap,
-                       Path(music) if music else None, fmt.get("transition_seconds", 0.8), work)
+                       Path(music) if music else None, fmt.get("transition_seconds", 0.8), work,
+                       dips or None, (ch.get("fade_in_s", 0.6), ch.get("fade_out_s", 0.7)))
     thumb = media.thumbnail(Path(sb["key_art"]), sb["thumbnail_text"], work / "thumbnail.png", fmt["thumbnail"])
+    desc = sb.get("description", "")
+    if rows := timeline.moments(segs, sb):
+        desc = f"{desc}\n\n{cards.key_moments(rows)}".strip()
     (work / "youtube.json").write_text(json.dumps(
-        {"title": sb["title"], "description": sb.get("description", ""), "tags": sb.get("tags", []),
+        {"title": sb["title"], "description": desc, "tags": sb.get("tags", []),
          "video": str(final), "thumbnail": str(thumb)}, indent=2))
-    (work / "storyboard.json").write_text(json.dumps(sb, indent=2))
     print(f"[4/4] done: {final}\n      thumbnail: {thumb}\n      upload metadata: {work / 'youtube.json'}")
     return final
 

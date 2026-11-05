@@ -119,8 +119,25 @@ def preview(beats: list[dict], frames: list[int], work: Path, log=print) -> Path
     return silent
 
 
+def dip_expr(cards: list[tuple[float, float]], fade_in: float, fade_out: float) -> str:
+    """ffmpeg expression (variable T) for the brightness of a dip through black at each
+    chapter card: the picture before dims to black over fade_in, the card text rises over fade_in,
+    holds, falls over fade_out, and the next picture rises over fade_out."""
+    def one(s: float, e: float) -> str:
+        a, b = s - fade_in, e + fade_out
+        return (f"if(lt(T,{a:.3f}),1,if(lt(T,{s:.3f}),({s:.3f}-T)/{fade_in:.3f},"
+                f"if(lt(T,{s + fade_in:.3f}),(T-{s:.3f})/{fade_in:.3f},"
+                f"if(lt(T,{e - fade_out:.3f}),1,if(lt(T,{e:.3f}),({e:.3f}-T)/{fade_out:.3f},"
+                f"if(lt(T,{b:.3f}),(T-{e:.3f})/{fade_out:.3f},1))))))")
+    expr = one(*cards[0])
+    for c in cards[1:]:
+        expr = f"min({expr},{one(*c)})"
+    return expr
+
+
 def mux(silent: Path, voice: Path, out: Path, cues: list | None = None, cap_style: dict | None = None,
-        music: Path | None = None, fade: float = 0.8, work: Path | None = None) -> Path:
+        music: Path | None = None, fade: float = 0.8, work: Path | None = None,
+        dips: list[tuple[float, float]] | None = None, dip_fade: tuple[float, float] = (0.6, 0.7)) -> Path:
     """Voice + (optional) music under the picture, phrase captions overlaid, fade in and out."""
     dur = media.duration(voice)
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(silent), "-i", str(voice)]
@@ -132,6 +149,12 @@ def mux(silent: Path, voice: Path, out: Path, cues: list | None = None, cap_styl
         graph.append(f"[{nxt}:v]fps={mo.FPS}[cap]")
         graph.append(f"{chain}[cap]overlay=0:0:format=auto[ov]")
         chain, nxt = "[ov]", nxt + 1
+    if dips:  # fade through black at the chapter cards: a black layer whose alpha follows the dip
+        k = dip_expr(dips, *dip_fade).replace("T", "T")
+        graph.append(f"color=c=black:s=16x9:r={mo.FPS},format=yuva420p,"
+                     f"geq=lum='16':cb='128':cr='128':a='255*(1-({k}))',scale={mo.W}:{mo.H}:flags=neighbor[blk]")
+        graph.append(f"{chain}[blk]overlay=0:0:format=auto:shortest=1[dip]")
+        chain = "[dip]"
     graph.append(f"{chain}fade=t=in:st=0:d={fade}:color=black,"
                  f"fade=t=out:st={max(0, dur - fade):.3f}:d={fade}:color=black[v]")
     amap = "1:a"
