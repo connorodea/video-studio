@@ -123,6 +123,16 @@
     },
     {
       "phase": "P10",
+      "name": "Finished-video quality: transitions, effects, subtitles, voiceovers",
+      "exit_gate": "All critical tasks accepted with evidence"
+    },
+    {
+      "phase": "P11",
+      "name": "Conversational agent: chat, schedules, continuous runs, Claude budget",
+      "exit_gate": "docs/agent/AGENT-CONTROL-DESIGN.md acceptance evidence, with the live part on a real Anthropic key"
+    },
+    {
+      "phase": "P10",
       "name": "YouTube channel operations (24h loop 2026-10-29)",
       "exit_gate": "Repaired uploader, channel profiles, publication records and one verified OPERATOR DAILY production package, each with evidence"
     }
@@ -138,7 +148,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vRwpH4v62rxj",
       "evidence": "docs/P0_LICENSE_AUDIT.md; tests/test_license_check.py; 56/56 runtime packages ALLOW",
       "acceptance": [
         "Working implementation or documented decision",
@@ -157,7 +167,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vV6HQxc6GCwj",
       "evidence": "docs/P0_LICENSE_AUDIT.md: licenses via gh/HF/PyPI APIs, commits pinned",
       "acceptance": [
         "Working implementation or documented decision",
@@ -176,7 +186,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vVF54hm9PHHj",
       "evidence": "PR #1/#2 on connorodea/video-studio; scripts/gate.sh",
       "acceptance": [
         "Working implementation or documented decision",
@@ -195,7 +205,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vVRm2V39q8cj",
       "evidence": "docs/THREAT_MODEL.md, docs/MEDIA_RIGHTS.md (every cited path/identifier checked against the code)",
       "acceptance": [
         "Working implementation or documented decision",
@@ -214,7 +224,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vVcqF9w6HvcC",
       "evidence": "gate runs throughout PRs #1-#21",
       "acceptance": [
         "Working implementation or documented decision",
@@ -233,7 +243,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vVqpV7gmC8RC",
       "evidence": "PR #1/#2 on connorodea/video-studio; scripts/gate.sh",
       "acceptance": [
         "Working implementation or documented decision",
@@ -252,7 +262,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vW3VcR378W7j",
       "evidence": "PR #1/#2 on connorodea/video-studio; scripts/gate.sh",
       "acceptance": [
         "Working implementation or documented decision",
@@ -271,7 +281,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vWCfJGqPMx3C",
       "evidence": "PR #1/#2 on connorodea/video-studio; scripts/gate.sh",
       "acceptance": [
         "Working implementation or documented decision",
@@ -290,7 +300,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vWPpPRGWMJwj",
       "evidence": "tests/test_objectstore.py, tests/test_s3_backend.py (moto, real render)",
       "acceptance": [
         "Working implementation or documented decision",
@@ -309,7 +319,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vWXjJHqp5hfj",
       "evidence": "PR #1/#2 on connorodea/video-studio; scripts/gate.sh",
       "acceptance": [
         "Working implementation or documented decision",
@@ -328,7 +338,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vWqQhPXmH9jC",
       "evidence": "PR #1/#2 on connorodea/video-studio; scripts/gate.sh",
       "acceptance": [
         "Working implementation or documented decision",
@@ -347,7 +357,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vX4Ch9rhW37j",
       "evidence": "real Kokoro render 21.1 s 1080x1920; tests/test_kokoro_proc.py incl. no-GPL-import check",
       "acceptance": [
         "Working implementation or documented decision",
@@ -366,7 +376,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vX9j9pPhXGrC",
       "evidence": "tests/test_align.py, whisper pipeline test; real Kokoro narration: 67 words in 4.3 s, corrections up to -317 ms",
       "acceptance": [
         "Working implementation or documented decision",
@@ -385,7 +395,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vXRJxxFCG2gj",
       "evidence": "PR #1/#2 on connorodea/video-studio; scripts/gate.sh",
       "acceptance": [
         "Working implementation or documented decision",
@@ -404,7 +414,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vXmhMQfPcJrC",
       "evidence": "PR #1/#2 on connorodea/video-studio; scripts/gate.sh",
       "acceptance": [
         "Working implementation or documented decision",
@@ -423,7 +433,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vXx45C5WCW8C",
       "evidence": "PR #1/#2 on connorodea/video-studio; scripts/gate.sh",
       "acceptance": [
         "Working implementation or documented decision",
@@ -442,7 +452,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vc6xfc83wVcC",
       "evidence": "PR #10 agent-browser run",
       "acceptance": [
         "Working implementation or documented decision",
@@ -461,7 +471,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vcG235vv4FgC",
       "evidence": "tests/test_templates.py, test_template_drives_timeline, karaoke render contact sheet",
       "acceptance": [
         "Working implementation or documented decision",
@@ -480,7 +490,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vccr63qHWH5C",
       "evidence": "test_export_presets_rerender_at_new_aspect (real renders, ffprobe dims)",
       "acceptance": [
         "Working implementation or documented decision",
@@ -499,7 +509,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vcjHg8J3JpgC",
       "evidence": "Playwright 8/8 incl. browser edit -> child SRT contains the edit; tests/test_edit_api.py",
       "acceptance": [
         "Working implementation or documented decision",
@@ -518,7 +528,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vcw87PCGQgWj",
       "evidence": "8/8 passed 2026-10-21",
       "acceptance": [
         "Working implementation or documented decision",
@@ -537,7 +547,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vf699pcJW6xC",
       "evidence": "tests/test_quotas.py, test_quota_api.py, test_batches.py, max_duration render tests",
       "acceptance": [
         "Working implementation or documented decision",
@@ -556,8 +566,8 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
-      "evidence": "tests/test_billing.py, tests/test_billing_api.py",
+      "todoist_id": "6hv3vfG7f5MvMwmC",
+      "evidence": "tests/test_billing.py, tests/test_billing_api.py Stays In Progress 2026-10-31: checkout, portal and webhooks merged (#37, 77413c8), test mode only; live billing is held for Connor.",
       "acceptance": [
         "Working implementation or documented decision",
         "Automated positive/negative tests",
@@ -575,7 +585,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vfP3X345ghvj",
       "evidence": "promtool check rules/config SUCCESS; live Prometheus scraped api (up), 6 rules loaded",
       "acceptance": [
         "Working implementation or documented decision",
@@ -594,7 +604,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vfXGJ5HQJvPj",
       "evidence": "manual restore test 2026-10-21: 13->12 jobs, marker row gone, alembic 0003, /data restored",
       "acceptance": [
         "Working implementation or documented decision",
@@ -613,7 +623,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vfhRmvxFX7FC",
       "evidence": "docs/OPERATIONS.md baseline (0 errors, read p95 80-130 ms); tests/test_security.py",
       "acceptance": [
         "Working implementation or documented decision",
@@ -632,7 +642,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vfv2VpPq3FpC",
       "evidence": "tests/test_longvideo.py; real 105 s source -> 2 clips 1080x1920 with SRT",
       "acceptance": [
         "Working implementation or documented decision",
@@ -651,7 +661,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vg4cqXHRHWwj",
       "evidence": "tests/test_batches.py; Docker run: 4/4 succeeded on free plan, 1 at a time",
       "acceptance": [
         "Working implementation or documented decision",
@@ -670,8 +680,8 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
-      "evidence": "tests/test_youtube.py",
+      "todoist_id": "6hv3vgCQvQQrCM8j",
+      "evidence": "tests/test_youtube.py Stays In Progress 2026-10-31: YouTube publishing merged (#35, dc3e385); no live upload yet (OAuth client file from Connor), uploader repair is draft PR #96; other platforms are VS-07-010.",
       "acceptance": [
         "Working implementation or documented decision",
         "Automated positive/negative tests",
@@ -689,7 +699,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vgJ3rR8wGcGC",
       "evidence": "tests/test_experiments.py, test_experiment_api.py; live CLI experiment: winner A p=0.0032",
       "acceptance": [
         "Working implementation or documented decision",
@@ -708,7 +718,7 @@
       "dependencies": [],
       "points": 3,
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6hv3vgXC8Ff7XhqC",
       "evidence": "tests/test_recommend.py, tests/test_experiment_api.py::test_recommendation_follows_significant_winner, tests/test_docs.py; live `video-studio recommend` on the dev stack returned bold (confidence low) from the real A/B experiment (p=0.0032)",
       "acceptance": [
         "Working implementation or documented decision",
@@ -748,14 +758,14 @@
       "id": "VS-07-002",
       "phase": "P6",
       "title": "Voice picker and speed per job",
-      "status": "In Review",
+      "status": "Done",
       "priority": "P1",
       "owner": "",
       "dependencies": [],
       "points": 2,
       "linear_id": "",
       "todoist_id": "6hqcWcRvfQwW3J6C",
-      "evidence": "PR feat/voice-picker. Local stack (uvicorn + celery solo worker, VS_TTS_PROVIDER=kokoro, scratch DB): GET /v1/voices lists 54 installed voices; preview 200 audio/wav; unknown voice 422; idempotent replay with other voice 409; job bf_emma speed 1.2 succeeded; ffprobe 1080x1920 h264+aac, duration 20.545 s = timeline 20545 ms (0 ms delta), mean -23.8 dB; narration.json + timeline provenance engine=kokoro voice=bf_emma speed=1.2; other tenant 404 on job and files. MP4 at /Volumes/ToshibaODEA/agent-runs/voice-picker/evidence/voice-picker-bf_emma-1.2.mp4. Tests: tests/test_voices.py 23, TUI pilot create tests, docs route test.",
+      "evidence": "Merged #82 9d75fe4; live 0.5.1-9db07c2 (ancestor of live tag, routes in live /openapi.json). PR feat/voice-picker. Local stack (uvicorn + celery solo worker, VS_TTS_PROVIDER=kokoro, scratch DB): GET /v1/voices lists 54 installed voices; preview 200 audio/wav; unknown voice 422; idempotent replay with other voice 409; job bf_emma speed 1.2 succeeded; ffprobe 1080x1920 h264+aac, duration 20.545 s = timeline 20545 ms (0 ms delta), mean -23.8 dB; narration.json + timeline provenance engine=kokoro voice=bf_emma speed=1.2; other tenant 404 on job and files. MP4 at /Volumes/ToshibaODEA/agent-runs/voice-picker/evidence/voice-picker-bf_emma-1.2.mp4. Tests: tests/test_voices.py 23, TUI pilot create tests, docs route test.",
       "acceptance": [
         "GET /v1/voices lists the Kokoro voices that are installed, with language and gender",
         "POST /v1/jobs and /v1/batches accept voice and speed (0.7-1.3); unknown voice is 422",
@@ -832,7 +842,7 @@
       "id": "VS-07-005",
       "phase": "P6",
       "title": "Caption style pack: 12+ templates, active-word highlight, emojis, custom fonts",
-      "status": "In Review",
+      "status": "Done",
       "priority": "P1",
       "owner": "",
       "dependencies": [
@@ -841,7 +851,7 @@
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWcxFMr6PhRvj",
-      "evidence": "Delivered as VS-11-003 (PR feat/caption-styles); see that entry.",
+      "evidence": "Merged #87 13f5a48; live 0.5.1-9db07c2 (ancestor of live tag, routes in live /openapi.json). Delivered as VS-11-003 (PR feat/caption-styles); see that entry.",
       "acceptance": [
         "At least 12 caption templates, each with a preview frame in GET /v1/templates",
         "Per-word highlight color and emphasis words in CaptionStyle and the caption editor",
@@ -864,14 +874,14 @@
       "id": "VS-11-003",
       "phase": "P6",
       "title": "Subtitles: caption style pack, tenant fonts, per-job caption_style",
-      "status": "In Review",
+      "status": "Done",
       "priority": "P1",
       "owner": "",
       "dependencies": [],
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hrG74Mm2wfXx3wj",
-      "evidence": "PR feat/caption-styles. 14 named styles (5 existing + classic, neon, typewriter, underline, minimal, headline, bounce, fire, soft-fade) kept inside the 9:16 safe zone (10% top, 20% bottom); active-word looks (highlight, sweep, boxed, underline) use Whisper word timings when present, else character-weighted cue timing; emoji icons on key words per style or caption_emoji. Tenant TTF/OTF fonts: POST/GET/DELETE /v1/caption-fonts, 5 MiB default limit, sfnt check + sandboxed load, license_attestation required, 20 per tenant. POST /v1/jobs caption_style/caption_font/caption_emoji (defaults unchanged); GET /v1/caption-styles + /v1/caption-styles/{id}/preview.png. CLI make/render flags, caption-styles + fonts commands; TUI and dashboard pickers. API stack (uvicorn + celery solo, espeak, scratch DB): font 201, bad font 422, other tenant font 404 and job-with-font 404, unknown style 422, replay 409; job fire+tenant font+emoji succeeded, ffprobe 1080x1920 h264+aac 27.000 s vs timeline 26987 ms, mean -24.1 dB; frames show block font, orange active word, icons. Combined 4-style MP4 (neon, headline, bounce, underline+tenant font) 32.000 s h264+aac. Evidence: /Volumes/ToshibaODEA/agent-runs/subtitles/evidence/.",
+      "evidence": "Merged #87 13f5a48; live 0.5.1-9db07c2 (ancestor of live tag, routes in live /openapi.json). PR feat/caption-styles. 14 named styles (5 existing + classic, neon, typewriter, underline, minimal, headline, bounce, fire, soft-fade) kept inside the 9:16 safe zone (10% top, 20% bottom); active-word looks (highlight, sweep, boxed, underline) use Whisper word timings when present, else character-weighted cue timing; emoji icons on key words per style or caption_emoji. Tenant TTF/OTF fonts: POST/GET/DELETE /v1/caption-fonts, 5 MiB default limit, sfnt check + sandboxed load, license_attestation required, 20 per tenant. POST /v1/jobs caption_style/caption_font/caption_emoji (defaults unchanged); GET /v1/caption-styles + /v1/caption-styles/{id}/preview.png. CLI make/render flags, caption-styles + fonts commands; TUI and dashboard pickers. API stack (uvicorn + celery solo, espeak, scratch DB): font 201, bad font 422, other tenant font 404 and job-with-font 404, unknown style 422, replay 409; job fire+tenant font+emoji succeeded, ffprobe 1080x1920 h264+aac 27.000 s vs timeline 26987 ms, mean -24.1 dB; frames show block font, orange active word, icons. Combined 4-style MP4 (neon, headline, bounce, underline+tenant font) 32.000 s h264+aac. Evidence: /Volumes/ToshibaODEA/agent-runs/subtitles/evidence/.",
       "acceptance": [
         "12+ named caption styles (font, colour, outline, box, position within safe zones, animation incl. active-word highlight, optional emoji)",
         "Custom font upload per tenant (TTF/OTF, size limit, license attestation)",
@@ -894,14 +904,14 @@
       "id": "VS-07-006",
       "phase": "P6",
       "title": "Multilingual captions and caption translation",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P1",
       "owner": "",
       "dependencies": [],
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWf2Rr63Q2c9C",
-      "evidence": "",
+      "evidence": "PR feat/caption-translations; tests/test_caption_translations.py; loop-12h/evidence/iter31 (es/de upload with Whisper base, generated es/de, upload es to de: h264 1080x1920 aac); caller-written lines only, no real model call; generated topic jobs still narrate in English only",
       "acceptance": [
         "Job accepts language; ASR uses multilingual Whisper weights (MIT) with pinned revision in docs/P0_LICENSE_AUDIT.md",
         "POST /v1/jobs/{id}/translations re-renders captions in a target language as a child job",
@@ -922,14 +932,14 @@
       "id": "VS-07-007",
       "phase": "P6",
       "title": "Draft step: review and edit the script before rendering",
-      "status": "Backlog",
+      "status": "Done",
       "priority": "P1",
       "owner": "",
       "dependencies": [],
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWf7Mx83XmpxC",
-      "evidence": "",
+      "evidence": "agent-runs/loop-12h/evidence/iter5: draft-render.mp4 (1080x1920 h264+aac, 8.472 s, max -4.8 dB), script-spoken.txt matches the edit, account diff charged only at render; Playwright reached the job page, final GET timed out on a dev compile, job script confirmed in the DB",
       "acceptance": [
         "POST /v1/drafts returns a script (with optional style: listicle, story, how-to, news, motivational) without rendering",
         "PATCH the draft, then POST /v1/drafts/{id}/render creates the job; the rendered narration matches the edited text",
@@ -949,7 +959,7 @@
       "id": "VS-07-008",
       "phase": "P6",
       "title": "AI metadata bundle: hook title, description, hashtags, cover image",
-      "status": "In Review",
+      "status": "Done",
       "priority": "P1",
       "owner": "",
       "dependencies": [
@@ -958,7 +968,7 @@
       "points": 2,
       "linear_id": "",
       "todoist_id": "6hqcWfFmX3Qg77wj",
-      "evidence": "Rendered through the local API (uvicorn from the worktree, VS_CELERY_EAGER=true, throwaway DB video_studio_metadata, procedural media, espeak, deterministic script, no LLM): /Volumes/ToshibaODEA/agent-runs/metadata-bundle/evidence/final/output.mp4 (1080x1920 h264+aac, 25.367 s vs timeline 25358 ms, max_volume -4.8 dB), metadata.json (fallback: title, description quoting the script, 3 hashtags) and cover.jpg (JPEG 1080x1920, title in the caption font, text box [179,477,901,905] inside safe zone [151,230,929,1440]) listed in GET /files and downloaded via signed URLs; other tenant 404 on job/files/purge; purge of a script job made both bundle links 404 and /files 410. Tests: tests/test_metadata.py (37), tests/test_metadata_api.py (5, topic/script/upload/edit); gate: not run (left to the orchestrator)",
+      "evidence": "Merged #83 02427c9; live 0.5.1-9db07c2 (ancestor of live tag, routes in live /openapi.json). Rendered through the local API (uvicorn from the worktree, VS_CELERY_EAGER=true, throwaway DB video_studio_metadata, procedural media, espeak, deterministic script, no LLM): /Volumes/ToshibaODEA/agent-runs/metadata-bundle/evidence/final/output.mp4 (1080x1920 h264+aac, 25.367 s vs timeline 25358 ms, max_volume -4.8 dB), metadata.json (fallback: title, description quoting the script, 3 hashtags) and cover.jpg (JPEG 1080x1920, title in the caption font, text box [179,477,901,905] inside safe zone [151,230,929,1440]) listed in GET /files and downloaded via signed URLs; other tenant 404 on job/files/purge; purge of a script job made both bundle links 404 and /files 410. Tests: tests/test_metadata.py (37), tests/test_metadata_api.py (5, topic/script/upload/edit); gate: not run (left to the orchestrator)",
       "acceptance": [
         "Each succeeded job has metadata.json (title, description, hashtags) and cover.jpg in GET /files",
         "video-studio publish uses this metadata by default; flags still override",
@@ -980,14 +990,14 @@
       "id": "VS-07-009",
       "phase": "P6",
       "title": "Job webhooks, MCP server and llms.txt for agents",
-      "status": "Backlog",
+      "status": "Done",
       "priority": "P1",
       "owner": "",
       "dependencies": [],
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWfQMFHFWVFGC",
-      "evidence": "",
+      "evidence": "agent-runs/loop-12h/evidence/iter6: e2e.log (video-studio-mcp over stdio against a local API: all 5 tools, real render h264 1080x1920 + aac, real TLS webhook attempt recorded); tests/test_webhooks.py, tests/test_mcp_server.py; agent-runs/ship-103/SHIP.RESULT.md",
       "acceptance": [
         "Job create accepts webhook_url; delivery is HMAC-signed, retried with backoff, SSRF-guarded via providers/netguard.py",
         "MCP server (MCP Python SDK, MIT) exposes create job, status, files, templates, voices using the tenant's API key",
@@ -1952,17 +1962,58 @@
       "decision_question": "Face swap carries deepfake risk; the recommendation is to not build it. Confirm skip, or approve with what safeguards?"
     },
     {
+      "id": "VS-11-001",
+      "title": "Transitions on every video: every template (incl. default) cuts scenes with a transition; per-job transition choice in API/dashboard/TUI",
+      "priority": "P1",
+      "points": 5,
+      "todoist_id": "6hrG7469M2F2MM3C",
+      "acceptance": [
+        "Every template, including the default, has scene transitions from the FilmFusion pack",
+        "Without the pack, render succeeds with plain ffmpeg xfade transitions and result.warnings",
+        "POST /v1/jobs `transition` (GET /v1/transitions lists names; unknown = 422) in API, dashboard create form and TUI create screen",
+        "Unit + integration tests, positive and negative"
+      ],
+      "phase": "P10",
+      "owner": "claude",
+      "dependencies": [],
+      "linear_id": "",
+      "effort": "M",
+      "evidence_required": "Real 1080x1920 MP4 per template; ffprobe h264+aac, duration within 150 ms; frames checked",
+      "status": "Done",
+      "evidence": "Merged #86 6ad5770; live 0.5.1-9db07c2 (ancestor of live tag, routes in live /openapi.json). Evidence in /Volumes/ToshibaODEA/agent-runs/transitions-effects/evidence/: one 1080x1920 h264+aac MP4 per template (bold, minimal, karaoke, calm, vintage-film, vhs, cinematic) with the pack, plus bold-nopack (xfade fallback + warning), minimal-circleopen-noeffects and a hard-cut control; ffprobe.txt (duration diff 0-2 ms), cut-check.txt (frame change at every cut), frames/*.png Re-merged with main (caption styles, voiceovers, visuals) 2026-10-30: /Volumes/ToshibaODEA/agent-runs/loop-12h/iter1/pr86-evidence/ transition=circleopen + caption_style=neon render, ffprobe h264 1080x1920 + aac, 23.900 s = timeline; test_transition_and_caption_style_render_together."
+    },
+    {
+      "id": "VS-11-002",
+      "title": "Effects on every video: grade/texture/overlay presets per template, per-job effects option, render evidence per template",
+      "priority": "P1",
+      "points": 5,
+      "todoist_id": "6hrG74CvCxg597JC",
+      "acceptance": [
+        "Every template has an effects preset (grade, texture/overlay)",
+        "POST /v1/jobs `effects` on/off in API, dashboard and TUI",
+        "One evidence MP4 per template"
+      ],
+      "phase": "P10",
+      "owner": "claude",
+      "dependencies": [],
+      "linear_id": "",
+      "effort": "M",
+      "evidence_required": "Real 1080x1920 MP4 per template; ffprobe h264+aac, duration within 150 ms; frames checked",
+      "status": "Done",
+      "evidence": "Merged #86 6ad5770; live 0.5.1-9db07c2 (ancestor of live tag, routes in live /openapi.json). Evidence in /Volumes/ToshibaODEA/agent-runs/transitions-effects/evidence/: one 1080x1920 h264+aac MP4 per template (bold, minimal, karaoke, calm, vintage-film, vhs, cinematic) with the pack, plus bold-nopack (xfade fallback + warning), minimal-circleopen-noeffects and a hard-cut control; ffprobe.txt (duration diff 0-2 ms), cut-check.txt (frame change at every cut), frames/*.png Re-merged with main (caption styles, voiceovers, visuals) 2026-10-30: /Volumes/ToshibaODEA/agent-runs/loop-12h/iter1/pr86-evidence/ transition=circleopen + caption_style=neon render, ffprobe h264 1080x1920 + aac, 23.900 s = timeline; test_transition_and_caption_style_render_together."
+    },
+    {
       "id": "VS-11-004",
       "title": "Voiceovers: per-template voices and bring-your-own voiceover uploads",
-      "status": "In Review",
+      "status": "Done",
       "todoist_id": "6hrG74X38c43PrXj",
-      "evidence": "tests/test_voiceover.py 38 passed (incl. measured music ducking >=6 dB under a -45 dBFS voiceover); real-Whisper render /Volumes/ToshibaODEA/agent-runs/voiceovers/evidence/voiceover_cinematic.mp4: h264 1080x1920 + aac, 11.177 s = timeline 11177 ms, 4 scenes, 8 captions"
+      "evidence": "Merged #85 3f4adb1; live 0.5.1-9db07c2 (ancestor of live tag, routes in live /openapi.json). tests/test_voiceover.py 38 passed (incl. measured music ducking >=6 dB under a -45 dBFS voiceover); real-Whisper render /Volumes/ToshibaODEA/agent-runs/voiceovers/evidence/voiceover_cinematic.mp4: h264 1080x1920 + aac, 11.177 s = timeline 11177 ms, 4 scenes, 8 captions"
     },
     {
       "id": "VS-11-005",
       "phase": "P6",
       "title": "Voicebox BYO voices: a tenant connects their own Voicebox server and narrates jobs with its profiles",
-      "status": "In Review",
+      "status": "Done",
       "priority": "P2",
       "owner": "",
       "dependencies": [
@@ -1971,7 +2022,7 @@
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hrHVh7849RjWcgC",
-      "evidence": "PR feat/voicebox-byo. Real Voicebox 0.6.0 (jamiepine/voicebox 8af7efe, native, kokoro engine) behind a temporary cloudflared https tunnel; local API (uvicorn, scratch DB) + dashboard (standalone build). Playwright e2e/voicebox.spec.ts 4/4 (http refused, private IP refused, unreachable host reported, real connect -> picker group -> preview 200 audio/wav). API: PUT connection 200, test ok version 0.6.0 profiles 1, GET /v1/voices lists voicebox:9f531aea-..., POST /v1/jobs voice=voicebox:9f531aea-... succeeded in 34 s; narration.json engine=voicebox. ffprobe 1080x1920 h264 + aac, duration 20.700 s vs timeline 20690 ms (10 ms), mean -23.5 dB; frame at 3 s shows burned captions. MP4 /Volumes/ToshibaODEA/agent-runs/voicebox/evidence/voicebox-9f531aea-0a687d6f.mp4. Tests: tests/test_voicebox.py 34 (fake Voicebox: private IPs, http, redirect-to-private, DNS rebinding, size cap, token never echoed, tenant isolation, worker failure without fallback, full render).",
+      "evidence": "Merged #84 1856fc3; live 0.5.1-9db07c2 (ancestor of live tag, routes in live /openapi.json). PR feat/voicebox-byo. Real Voicebox 0.6.0 (jamiepine/voicebox 8af7efe, native, kokoro engine) behind a temporary cloudflared https tunnel; local API (uvicorn, scratch DB) + dashboard (standalone build). Playwright e2e/voicebox.spec.ts 4/4 (http refused, private IP refused, unreachable host reported, real connect -> picker group -> preview 200 audio/wav). API: PUT connection 200, test ok version 0.6.0 profiles 1, GET /v1/voices lists voicebox:9f531aea-..., POST /v1/jobs voice=voicebox:9f531aea-... succeeded in 34 s; narration.json engine=voicebox. ffprobe 1080x1920 h264 + aac, duration 20.700 s vs timeline 20690 ms (10 ms), mean -23.5 dB; frame at 3 s shows burned captions. MP4 /Volumes/ToshibaODEA/agent-runs/voicebox/evidence/voicebox-9f531aea-0a687d6f.mp4. Tests: tests/test_voicebox.py 34 (fake Voicebox: private IPs, http, redirect-to-private, DNS rebinding, size cap, token never echoed, tenant isolation, worker failure without fallback, full render).",
       "acceptance": [
         "Per-tenant Voicebox URL + optional token; token sealed at rest and never returned; set/get/delete + test-connection endpoints",
         "https + public-only addresses at save time and on every request; redirects re-checked; timeouts and size caps; DNS rebinding cannot reach internal hosts",
@@ -1988,6 +2039,32 @@
       "needs_decision": false
     },
     {
+      "id": "VS-11-006",
+      "phase": "P6",
+      "title": "Voicebox on this computer (browser relay): the dashboard's browser calls a local Voicebox, uploads the voiceover, and the job narrates with it",
+      "status": "Done",
+      "priority": "P2",
+      "owner": "",
+      "dependencies": [
+        "VS-11-004",
+        "VS-11-005"
+      ],
+      "points": 5,
+      "linear_id": "",
+      "todoist_id": "6hrVfhc924Qh23qC",
+      "evidence": "PR feat/voicebox-local. Local stack (uvicorn API + Celery worker with faster-whisper base + standalone dashboard, scratch DB) in Chrome. Real Voicebox 0.6.0 (jamiepine/voicebox 8af7efe, native, kokoro 'Heart') on 127.0.0.1:17494 with VOICEBOX_CORS_ORIGINS=http://127.0.0.1:3390: browser relay script -> /generate -> upload -> job succeeded; ffprobe h264 1080x1920 + aac, 22.900 s = voiceover 22400 ms + bold tail 500 ms (0 ms off); 19 caption cues, burned (frame at 3.6 s). Fake Voicebox (espeak-ng) run: 24.267 s vs 24258 ms (9 ms). MP4s /Volumes/ToshibaODEA/agent-runs/voicebox-local/evidence/{real,fake}-output.mp4. Tests: web/e2e/voicebox-local.spec.ts 5/5 (settings ok/CORS/unreachable/bad response/invalid URL, address never sent to API, medical refused at script step, full relay fake + real); web/unit/localVoicebox.test.ts 21 (ok, CORS, unreachable, bad JSON, timeout, cancel, failed generation, deadline); tests/test_scripts_api.py 17; e2e voicebox.spec + create-flow.spec regression 6 passed. Re-verified after merging main (caption styles, transitions, visuals) at 349d268: e2e/voicebox-local.spec.ts 4 passed 1 skipped (real Voicebox not rerun), asserting a relayed job carries the form's effects choice; e2e voicebox + create-flow 6 passed 1 skipped; unit 21 passed; ffprobe /Volumes/ToshibaODEA/agent-runs/voicebox-local/evidence-merge/fake-output.mp4 h264 1080x1920 + aac, 24.267 s vs 23758+500 ms (9 ms), 19 cues, captions burned. Fake espeak voice is misheard by Whisper base ('tidesack truly' for 'tides actually'): caption text accuracy comes from the real-Voicebox run only.",
+      "acceptance": [
+        "Settings → Integrations → Voicebox has a second mode 'On this computer': URL (default http://127.0.0.1:17493) saved in the browser only (localStorage), never sent to the API",
+        "Test connection is a browser fetch of /health; errors say which failed: unreachable / CORS blocked / bad response / timeout; help explains VOICEBOX_CORS_ORIGINS and Chrome's local-network prompt",
+        "Create flow lists the local Voicebox profiles; a local voice runs: server writes the script (POST /v1/scripts, tenant-authenticated) -> browser POST /generate on the local Voicebox -> upload audio (POST /v1/uploads) -> POST /v1/jobs voiceover_upload_id; each step shows progress",
+        "The server never fetches the local URL; the server-side BYO Voicebox (VS-11-005) and its SSRF guard are unchanged",
+        "Unit tests for the browser client (ok, CORS/network error, bad JSON, timeout); Playwright e2e with a fake Voicebox on 127.0.0.1 runs the whole flow to a finished job; API tests for POST /v1/scripts",
+        "docs/VOICEBOX.md covers both modes, CORS, Chrome local-network prompt, Safari/Firefox; docs/API.md documents POST /v1/scripts"
+      ],
+      "evidence_required": "Real playable 1080x1920 MP4 made through the browser relay flow: ffprobe h264 + aac, captions present, duration matches the voiceover audio within 150 ms",
+      "needs_decision": false
+    },
+    {
       "acceptance": [
         "Create flow is one numbered path: topic or own script -> look (captions and effects) -> voice incl. the Voicebox group -> render, with a summary next to the one Generate action",
         "Own-script mode sends POST /v1/jobs script (20-5000 chars, markup help); API 422/429/503 reasons shown in plain words",
@@ -2000,7 +2077,7 @@
         "VS-11-005"
       ],
       "effort": "M",
-      "evidence": "PR feat/ui-ux-pass. docs/UX-AUDIT.md (findings with screenshot refs). Before/after: /Volumes/ToshibaODEA/agent-runs/voicebox/ui-shots/{before,after}/ (54 each: 14 pages x 390/1440 x light/dark). Local stack (uvicorn + Celery worker + next standalone, scratch DB): Playwright 27 passed, 2 skipped (real-Voicebox tunnel test, Kokoro voice list on espeak). UI-made MP4 /Volumes/ToshibaODEA/agent-runs/voicebox/evidence/ui-render-b601e454-4d85-4b2a-a478-11148cac2db0.mp4: ffprobe 1080x1920 h264 + aac, 11.4 s, mean -25.4 dB, karaoke captions burned (ui-render-frame-3s.png); played in the dashboard player (currentTime 2.59 s).",
+      "evidence": "Merged #88 1a73d9a; live 0.5.1-9db07c2 (ancestor of live tag, routes in live /openapi.json). PR feat/ui-ux-pass. docs/UX-AUDIT.md (findings with screenshot refs). Before/after: /Volumes/ToshibaODEA/agent-runs/voicebox/ui-shots/{before,after}/ (54 each: 14 pages x 390/1440 x light/dark). Local stack (uvicorn + Celery worker + next standalone, scratch DB): Playwright 27 passed, 2 skipped (real-Voicebox tunnel test, Kokoro voice list on espeak). UI-made MP4 /Volumes/ToshibaODEA/agent-runs/voicebox/evidence/ui-render-b601e454-4d85-4b2a-a478-11148cac2db0.mp4: ffprobe 1080x1920 h264 + aac, 11.4 s, mean -25.4 dB, karaoke captions burned (ui-render-frame-3s.png); played in the dashboard player (currentTime 2.59 s).",
       "evidence_required": "Before/after screenshots at 390 and 1440, light and dark; full e2e green; one real MP4 rendered through the UI, ffprobe 1080x1920 h264+aac",
       "feature_map": [],
       "id": "VS-11-007",
@@ -2010,9 +2087,190 @@
       "phase": "P6",
       "points": 5,
       "priority": "P2",
-      "status": "In Review",
+      "status": "Done",
       "title": "Dashboard UI/UX pass: one create path, actionable job errors, download-then-delete",
       "todoist_id": "6hrJcM9qCWRj3P3C"
+    },
+    {
+      "acceptance": [
+        "POST /v1/jobs and POST /v1/batches accept visuals = ai | stock; any other value is 422; not with source_upload_id",
+        "No choice keeps current behaviour: ai on a server whose VS_MEDIA_PROVIDER is replicate/fal",
+        "stock uses only free stock providers (Pixabay/Pexels, else procedural) and makes zero paid media calls (test fails if any paid provider is built)",
+        "ai on a server without an AI provider falls back to stock with a job warning (result.warnings)",
+        "GET /v1/visuals lists the choices, the default and a cost note built from the server's price settings; dashboard create form and TUI create screen show the choice and its cost note; CLI make/batch/render --visuals and `video-studio visuals`",
+        "Choice recorded in job result.visuals {requested, used, warning?}; docs/API.md and docs/CLI.md updated"
+      ],
+      "dependencies": [],
+      "effort": "M",
+      "evidence": "Merged #94 b66d997; live 0.5.1-9db07c2 (ancestor of live tag, routes in live /openapi.json). PR feat/visuals-choice. tests/test_visuals.py (14 tests, DB tests run). Real render with visuals=stock on a server configured for Replicate+fal (dummy keys, every paid media class guarded): /Volumes/ToshibaODEA/agent-runs/e2e-fixes/visuals-choice/evidence/visuals-stock.mp4: ffprobe 1080x1920 h264 + aac, 24.5 s, mean -24.4 dB, 6 Pexels clips (media_sources.txt), captions burned (contact.png), PAID_MEDIA_CALLS=0.",
+      "evidence_required": "Test proving zero paid media calls for stock; one real 1080x1920 MP4 with visuals=stock, ffprobe h264+aac, frames checked",
+      "feature_map": [],
+      "id": "VS-11-008",
+      "linear_id": "",
+      "needs_decision": false,
+      "owner": "",
+      "phase": "P6",
+      "points": 3,
+      "priority": "P2",
+      "status": "Done",
+      "title": "Per-job visuals: ai | stock",
+      "todoist_id": "6hrWW6mP5vmpFWGj"
+    },
+    {
+      "id": "VS-13-001",
+      "title": "Agent core: budget, tools for jobs/drafts/scripts, conversation API",
+      "status": "Done",
+      "priority": "P1",
+      "dependencies": [],
+      "points": 8,
+      "effort": "L",
+      "todoist_id": "6hv59wwC8hqxQQ9C",
+      "evidence": "tests/test_agent.py (real SDK on a scripted transport, no live call); agent-runs/ship-104/SHIP.RESULT.md; agent-runs/loop-12h/evidence/iter7/. Live Anthropic call NOT made: no key, agent off in production.",
+      "acceptance": [
+        "VS_AGENT_ENABLED=false or no key: 503, nothing stored, no model call",
+        "Budget reservation is atomic across workers; unknown charges keep counting",
+        "Tools run the same route functions, tenant bound by the run; cross-tenant and prompt-injection tests"
+      ],
+      "feature_map": [],
+      "phase": "P11",
+      "owner": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
+    },
+    {
+      "id": "VS-13-002",
+      "title": "Agent tools: uploads, edits, exports, cancel, assets, analytics; grants; audit log",
+      "status": "Done",
+      "priority": "P1",
+      "dependencies": [
+        "VS-13-001"
+      ],
+      "points": 5,
+      "effort": "M",
+      "todoist_id": "6hv59x38qfxmVGRC",
+      "evidence": "tests/test_agent.py (real SDK on a scripted transport; real MP4s from edit_job, export_job and caption_upload checked with ffprobe); agent-runs/ship-105/SHIP.RESULT.md; agent-runs/loop-12h/evidence/iter8/. No publishing tool exists on main, so only destructive tools take a grant today. Live Anthropic call NOT made: no key, agent off in production.",
+      "acceptance": [
+        "Publishing and destructive tools need an explicit grant, default not granted",
+        "Audit log holds no credentials"
+      ],
+      "feature_map": [],
+      "phase": "P11",
+      "owner": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
+    },
+    {
+      "id": "VS-13-003",
+      "title": "Agent dashboard chat screen and run history",
+      "status": "Done",
+      "priority": "P1",
+      "dependencies": [
+        "VS-13-001"
+      ],
+      "points": 5,
+      "effort": "M",
+      "todoist_id": "6hv59x3jPGHrvrcj",
+      "evidence": "web/e2e/agent.spec.ts in a real browser against the real API and agent code with a scripted model: chat to a real job, cancel_job denied without a grant then ok with one, run history, audit actions, spend, model markup shown as text, agent-off state; web/unit/agent.test.ts; agent-runs/loop-12h/evidence/iter12/. Live Anthropic call NOT made: no key, agent off in production.",
+      "acceptance": [
+        "Chat and run history in the dashboard, checked with Playwright or equivalent"
+      ],
+      "feature_map": [],
+      "phase": "P11",
+      "owner": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
+    },
+    {
+      "id": "VS-13-004",
+      "title": "Agent schedules",
+      "status": "Done",
+      "priority": "P1",
+      "dependencies": [
+        "VS-13-002"
+      ],
+      "points": 8,
+      "effort": "L",
+      "todoist_id": "6hv59x7jpF39vFXC",
+      "evidence": "tests/test_agent_schedules.py with real Postgres and the real SDK on a scripted transport; agent-runs/loop-12h/evidence/iter20/e2e.txt: two real Celery workers, one occurrence, job succeeded h264 1080x1920 aac 26.71 s with captions.srt; all workers killed mid-run, occurrence lost and not rerun, later schedule ran; pause stopped dispatch; lost message resent. Dispatch is a worker thread, not Celery beat (docs/AGENT.md#schedules). Dashboard screen is VS-13-007. No live Anthropic call: no key, agent off in production. Merged #120, live 0.5.1-e3f1cd4 (agent-runs/ship-120/SHIP.RESULT.md); agent stays off in production.",
+      "acceptance": [
+        "Postgres tables, time zone, Celery beat dispatch, atomic claim, occurrence key, lease, recovery, missed-run policy, pause and cancel"
+      ],
+      "feature_map": [],
+      "phase": "P11",
+      "owner": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
+    },
+    {
+      "id": "VS-13-007",
+      "title": "Schedules on the agent dashboard screen",
+      "status": "Backlog",
+      "priority": "P1",
+      "dependencies": [
+        "VS-13-004"
+      ],
+      "points": 3,
+      "effort": "S",
+      "todoist_id": "6hvG2PWgVmpCRp9C",
+      "evidence": "",
+      "acceptance": [
+        "List, create, pause, resume and cancel schedules and read occurrences on the Agent screen, checked with Playwright or equivalent"
+      ],
+      "feature_map": [],
+      "phase": "P11",
+      "owner": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
+    },
+    {
+      "id": "VS-13-005",
+      "title": "Agent continuous mode",
+      "status": "Done",
+      "priority": "P1",
+      "dependencies": [
+        "VS-13-004"
+      ],
+      "points": 5,
+      "effort": "M",
+      "todoist_id": "6hv59xFCPQCQV3vj",
+      "evidence": "tests/test_agent_continuous.py; agent-runs/loop-12h/evidence/iter21/: e2e.txt (real worker, solo pool, scripted model: 2 real MP4s 60 s apart then finished; waits 120 s and 240 s then paused with an alert; pause and cancel), browser.txt (banner in Chrome through the real API). Alerts show in the dashboard and API only: no email service exists. Live Anthropic call NOT made: no key, agent off in production. Merged #121, live 0.5.1-d7a9132 (agent-runs/ship-121/SHIP.RESULT.md); agent stays off in production.",
+      "acceptance": [
+        "Bounded runs, delay, backoff, auto-pause on depleted budget or repeated failures, owner alert"
+      ],
+      "feature_map": [],
+      "phase": "P11",
+      "owner": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
+    },
+    {
+      "id": "VS-13-006",
+      "title": "Agent cost view, docs and acceptance evidence",
+      "status": "Backlog",
+      "priority": "P1",
+      "dependencies": [
+        "VS-13-005"
+      ],
+      "points": 5,
+      "effort": "M",
+      "todoist_id": "6hv59xHFFH4W4VcC",
+      "evidence": "",
+      "acceptance": [
+        "Estimate vs reconciled, Claude vs provider, reconciliation of uncertain charges",
+        "Live evidence on a real key, or BLOCKED in QUESTIONS.md"
+      ],
+      "feature_map": [],
+      "phase": "P11",
+      "owner": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
     },
     {
       "id": "VS-12-001",

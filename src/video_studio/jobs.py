@@ -23,6 +23,8 @@ class RetryableJobError(Exception):
 
 HEARTBEAT_S = 15
 STALE_AFTER_S = 90
+# Longer than the largest retry countdown in worker.generate (300 s), so a job waiting on its own retry is left alone.
+LOST_QUEUED_AFTER_S = 600
 
 
 class JobDeferred(Exception):
@@ -31,6 +33,14 @@ class JobDeferred(Exception):
 
 def claim(job_id: uuid.UUID) -> Job | None:
     """Move a queued (or interrupted running) job to RUNNING. Returns None if nothing to do."""
+    try:
+        return _claim(job_id)
+    except JobDeferred:
+        _set(job_id, heartbeat_at=utcnow())  # its broker message is alive: requeue_lost must leave it alone
+        raise
+
+
+def _claim(job_id: uuid.UUID) -> Job | None:
     with session_scope() as db:
         job = db.execute(select(Job).where(Job.id == job_id).with_for_update()).scalar_one_or_none()
         if job is None or job.status in TERMINAL:
@@ -82,12 +92,38 @@ def reap_stale(stale_after_s: int = STALE_AFTER_S) -> list[uuid.UUID]:
         rows = db.execute(
             update(Job)
             .where(Job.status == JobStatus.RUNNING, stale)
-            .values(status=JobStatus.QUEUED, detail="worker lost; re-queued")
+            .values(status=JobStatus.QUEUED, detail="worker lost; re-queued", heartbeat_at=utcnow())
             .returning(Job.id)
         ).all()
     ids = [r[0] for r in rows]
     if ids:
         log.warning("re-queued %d stale running job(s): %s", len(ids), ", ".join(str(i)[:8] for i in ids))
+    return ids
+
+
+def requeue_lost(lost_after_s: int = LOST_QUEUED_AFTER_S) -> list[uuid.UUID]:
+    """Find QUEUED jobs that no worker has touched for lost_after_s: their broker message is probably gone.
+
+    Redis restarted, or the message was dropped between commit and delivery. A worker can't see the queue's contents,
+    so this can also pick a job that is only waiting behind a long backlog. That is safe: claim() lets one message win
+    and the other does nothing. Stamping heartbeat_at in the UPDATE limits each job to one extra message per window,
+    however many workers run this pass.
+    """
+    from datetime import timedelta
+
+    cutoff = utcnow() - timedelta(seconds=lost_after_s)
+    with session_scope() as db:
+        rows = db.execute(
+            update(Job)
+            .where(Job.status == JobStatus.QUEUED, func.coalesce(Job.heartbeat_at, Job.created_at) < cutoff)
+            .values(heartbeat_at=utcnow())
+            .returning(Job.id)
+        ).all()
+    ids = [r[0] for r in rows]
+    if ids:
+        log.warning(
+            "re-sent %d queued job(s) with no sign of a message: %s", len(ids), ", ".join(str(i)[:8] for i in ids)
+        )
     return ids
 
 
@@ -212,13 +248,13 @@ def _job_providers(settings: Settings, template, tenant_id: uuid.UUID, opts: dic
     from video_studio.pipeline import build_providers
     from video_studio.voicebox import PREFIX, tts_for_job
 
-    voice, speed = opts.get("voice"), opts.get("speed")
+    voice, speed, visuals = opts.get("voice"), opts.get("speed"), opts.get("visuals")
     if not (isinstance(voice, str) and voice.startswith(PREFIX)):
-        return build_providers(settings, template, voice=voice, speed=speed)
+        return build_providers(settings, template, voice=voice, speed=speed, visuals=visuals)
     from dataclasses import replace
 
     tts = tts_for_job(settings, tenant_id, voice, speed)
-    providers = build_providers(settings, template)
+    providers = build_providers(settings, template, visuals=visuals)
     director = providers.director
     if director is not None:
         director = replace(director, tts=lambda _voice, _speed: tts, voice=None)
@@ -266,6 +302,17 @@ def _caption_choice(job: Job, settings: Settings):
     return replace(choice, font_id=font_id, font_name=name, font_file=path, font_sha256=sha)
 
 
+def _record_visuals(summary: dict, job: Job, settings: Settings) -> None:
+    """The job's visuals choice (asked for and used) in its result, with a warning when "ai" fell back to stock."""
+    from video_studio.pipeline import resolve_visuals
+
+    choice = resolve_visuals(settings, (job.options or {}).get("visuals"))
+    summary["visuals"] = choice.provenance()
+    if choice.warning:
+        summary["warnings"] = [*summary.get("warnings", []), choice.warning]
+        log.warning("job %s: %s", job.id, choice.warning)
+
+
 def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
     job = claim(job_id)
     if job is None:
@@ -279,13 +326,14 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
 
     set_job_context(str(job.id), str(job.tenant_id))
     log.info("job started", extra={"attempt": job.attempts})
-    from video_studio.templates import get_template
+    from video_studio.templates import Look, get_template
 
     uploaded = job.source_upload_id is not None
     voiceover = None
     if not uploaded:
         template = get_template(job.template)
         opts = job.options or {}
+        look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
         providers = providers or _job_providers(settings, template, job.tenant_id, opts)
         if opts.get("script"):
             providers = _with_custom_script(providers, job.options["script"])
@@ -323,9 +371,14 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
                     on_progress=on_progress,
                     template=template,
                     max_duration_ms=_max_duration_ms(job.tenant_id),
+                    look=look,
                     voiceover=voiceover,
                     **({"captions": captions} if captions is not None else {}),
                 )
+            if not uploaded:
+                _record_visuals(summary, job, settings)
+            if (job.options or {}).get("caption_language"):
+                summary["caption_language"] = job.options["caption_language"]
             from video_studio.metadata import write_bundle
 
             try:

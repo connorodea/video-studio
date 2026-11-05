@@ -1,7 +1,7 @@
 # Video Studio API
 
 Public reference for a self-hosted Video Studio deployment, derived from the server's
-OpenAPI 3.1 schema (API version 0.1.0). Requests and responses are JSON except `/metrics`
+OpenAPI 3.1 schema (API version 0.5.1). Requests and responses are JSON except `/metrics`
 (Prometheus text format) and media downloads. Examples use two shell variables:
 
 ```bash
@@ -11,7 +11,7 @@ KEY=your-api-key             # an API key issued to you
 
 ## Authentication
 
-All endpoints except `GET /health` and `GET /v1/media/{token}` require an API key sent
+All endpoints except `GET /health`, `GET /llms.txt` and `GET /v1/media/{token}` require an API key sent
 as a Bearer token:
 
 ```http
@@ -88,7 +88,7 @@ characters), scoped to your API key. Choose a fresh key for each logical job (a 
 works) and reuse it only for retries of that same request: a replay of a known key
 returns the job originally created for it instead of queueing a duplicate. A replay
 with a different `topic`, explicit `template`, `source_upload_id`, `captions` options,
-`script`, `voice` or `speed` answers `409`. Only `POST /v1/jobs` honors the header.
+`script`, `voice`, `speed` or `visuals` answers `409`. Only `POST /v1/jobs` honors the header.
 
 ## Errors
 
@@ -126,12 +126,12 @@ Every job endpoint returns `JobOut`, and `BatchOut.jobs` nests it.
 | `detail` | string or null | Human-readable detail for the current stage |
 | `attempts` | integer | Number of processing attempts so far |
 | `error` | string or null | Error message once the job has failed |
-| `result` | object or null | Result payload once the job has succeeded. Director jobs add `director`: `stages` (id, label, status, attempts, score, threshold, degraded, problems, cost_usd, tokens, seconds), `cost_usd`, `cap_usd`, `degraded`, `failed`; a failed director job keeps `{"director": ...}` here |
+| `result` | object or null | Result payload once the job has succeeded. Director jobs add `director`: `stages` (id, label, status, attempts, score, threshold, degraded, problems, cost_usd, tokens, seconds), `cost_usd`, `cap_usd`, `degraded`, `failed`; a failed director job keeps `{"director": ...}` here. `warnings` (list of strings) is present when the video was made with less than was asked, e.g. no effects pack |
 | `created_at` | string (date-time) | When the job was queued |
 | `started_at` | string (date-time) or null | When processing began |
 | `finished_at` | string (date-time) or null | When the job reached a terminal status |
 | `source_upload_id` | string (uuid) or null | The upload a captioning job was made from |
-| `options` | object or null | That job's `CaptionOptions` for a captioning job; for a topic job, only the options the caller set: `script`, `voice`, `speed` (null when none) |
+| `options` | object or null | That job's `CaptionOptions` for a captioning job; for a topic job, only the options the caller set: `script`, `voice`, `speed`, `visuals`, and `transition`/`effects` when not the default (null when none) |
 
 ## Endpoints
 
@@ -146,8 +146,16 @@ curl -s "$BASE/health"
 
 ### `GET /ready`
 
-Readiness probe (no auth): `200 {"status":"ok","database":"ok","redis":"ok"}` when both dependencies answer,
-`503 {"status":"degraded", ...}` naming which one is down. `/health` is liveness only.
+Readiness probe (no auth): `200 {"status":"ok","database":"ok","redis":"ok","storage":"ok"}` when both dependencies
+answer and `VS_DATA_DIR` takes a new file, `503 {"status":"degraded", ...}` naming which one is down. `/health` is
+liveness only.
+
+When the data directory is not writable, routes that create jobs (`POST /v1/jobs`, `/v1/batches`, `/v1/experiments`,
+`/v1/jobs/{id}/edits`, `/v1/jobs/{id}/exports`) return `503 {"detail":"storage unavailable"}` with `Retry-After: 30` and
+create no job.
+
+A `VS_DATABASE_URL` that cannot be parsed, or names an unknown database driver, stops the server at start with a clear
+error. The error does not quote the URL.
 
 When the database is unavailable, every endpoint that needs it returns `503 {"detail":"database unavailable"}`
 with `Retry-After: 5`.
@@ -155,13 +163,15 @@ with `Retry-After: 5`.
 ### `GET /metrics`
 
 Prometheus text-format exposition. Job counts come from the database, so they include
-every worker process. Requires the Bearer key.
+every worker process, across all tenants. This route takes the server's `VS_METRICS_TOKEN`, not a
+tenant API key.
 
-Parameters: `Authorization` header (see Authentication).
-Responses: `200` — `text/plain` metrics exposition; `422` — validation error.
+Parameters: `Authorization: Bearer <VS_METRICS_TOKEN>` header.
+Responses: `200` — `text/plain` metrics exposition; `401` — missing or wrong token; `503` — `VS_METRICS_TOKEN`
+is not set on the server, so the route is off.
 
 ```bash
-curl -s -H "Authorization: Bearer $KEY" "$BASE/metrics"
+curl -s -H "Authorization: Bearer $VS_METRICS_TOKEN" "$BASE/metrics"
 ```
 
 ### `POST /v1/jobs`
@@ -180,12 +190,16 @@ Request body (`application/json`, required) — `JobCreate`:
 | `source_upload_id` | string (uuid) | no | A `ready` upload from `POST /v1/uploads`: caption that video instead of generating one. The job's `topic` becomes the file name and `template` the caption style |
 | `captions` | object | no | Only with `source_upload_id` — `CaptionOptions`, below |
 | `script` | string | no | Narrate this text instead of a written script; not with `source_upload_id`. 20–5000 characters, at most 40 narration lines after splitting on `. ! ? …` (and CJK/Arabic marks; `2.5` and `1,000` are not breaks) and at each `<break>`. May use [script markup](#script-markup): blank lines for scenes, `[notes]` for visuals, `<break 1s>` for pauses; malformed markup is `422`. The `topic` becomes the title and the footage search term (a scene's `[note]` replaces the search term for that scene). Research and the director pipeline are skipped; a script that reads as medical fails the job (`error` says why) unless the operator set `VS_RESEARCH=off`. Echoed in `JobOut.options.script`; an `Idempotency-Key` replay with a different script is `409` |
+| `transition` | string | no | Scene transition, default `"auto"` (the template's own). `"none"` = hard cuts. `"film-burn"`, `"film-gate"`, `"glitch"` = FilmFusion pack transitions (need `effects: true`; without the pack the template's plain transition is used and `result.warnings` says so). Any other name from `GET /v1/transitions` is a plain ffmpeg xfade (`fade`, `dissolve`, `slideup`, `circleopen`, …) that needs no pack. Unknown name: `422`. Topic jobs only |
+| `effects` | boolean | no | Default `true`: the template's effects preset from the FilmFusion pack (colour grade, film/VHS texture, caption font, SFX, music bed). `false` = none of these; transitions still follow `transition`. When the server has no pack, the video still renders, with plain xfade transitions, and `result.warnings` says so. Topic jobs only |
+| `webhook_url` | string | no | `https` URL, at most 2048 characters, no username or password, host resolving to public addresses only (`422` otherwise). Needs a signing secret first (`422` without one). Gets one signed `POST` when the job finishes; see [Webhooks](#webhooks). An `Idempotency-Key` replay with a different URL is `409` |
 | `voice` | string | no | A voice `id` from `GET /v1/voices`; not with `source_upload_id`. Default: the template's voice (`voice` in `GET /v1/templates`) when it is installed on this server, else the server's voice (`VS_KOKORO_VOICE`); an espeak server ignores template voices. A voice that is not installed is `422`; so is any voice on a server that narrates with espeak (`VS_TTS_PROVIDER=espeak`): espeak voices are not mapped to Kokoro ones, so a job never silently gets a voice the caller did not pick. A `voicebox:<profile id>` voice narrates with the tenant's own Voicebox server (see [Voicebox](#voicebox-bring-your-own-voices)); it needs a saved connection that lists that profile (`422` otherwise, `503` when the Voicebox cannot be reached). Echoed in `JobOut.options.voice` |
 | `voiceover_upload_id` | string (uuid) | no | A `ready` audio upload (`kind: "audio"`, see [Voiceovers](#voiceovers)) that narrates the video instead of text-to-speech. Needs `topic` (the title and fallback footage search term); not with `source_upload_id`, `script`, `voice` or `speed` (`422`). Another tenant's or an unknown upload is `404`; one that is not `ready` is `409`; a video upload, a voiceover longer than the plan's video length minus the template's closing hold (`tail_ms`, 400–1200 ms), or a server without speech recognition (the `asr` extra) is `422`. Echoed in `JobOut.options.voiceover_upload_id`; an `Idempotency-Key` replay with a different one is `409` |
 | `caption_style` | string | no | A caption style `id` from `GET /v1/caption-styles`; not with `source_upload_id` (uploads use `captions.style`). Replaces the template's static captions with that style's animated caption track, timed per word (Whisper word timings when the `asr` extra is installed, else the cue's time shared by word length). Default (omitted): the template's own captions, exactly as before. Burned-in captions are on either way. Unknown id is `422`. A job with a caption style runs the one-shot pipeline even when `VS_PIPELINE=director` |
 | `caption_font` | string (uuid) | no | A font `id` from `GET /v1/caption-fonts` (this tenant's). Another tenant's or a deleted font is `404`. Without `caption_style` it changes only the template captions' font |
 | `caption_emoji` | boolean | no | Icons above key words (money, fast, idea …) on or off; needs `caption_style` (`422` without). Default: the style's own setting |
 | `speed` | number | no | 0.7–1.3, narration speed; 1.0 is the voice's natural pace (about 172 wpm). Default: the template's pace. Works with every engine (espeak: 172 × speed wpm; Voicebox: the audio's tempo is changed by this factor); not with `source_upload_id`. The director pipeline keeps its own 140–160 wpm pace gate and ignores it. Echoed in `JobOut.options.speed` |
+| `visuals` | string | no | `"ai"` (paid AI images, plus an AI clip for the first scenes) or `"stock"` (free Pexels/Pixabay footage, else procedural; **no paid media call is made**). Default: `"ai"` on a server whose `VS_MEDIA_PROVIDER` is `replicate` or `fal`, else `"stock"` (see `GET /v1/visuals`). Any other value is `422`; not with `source_upload_id` (`422`). `"ai"` on a server without a Replicate or fal key falls back to stock and the job's `result.warnings` says so. With the director pipeline, `"stock"` gives it no image generators. Echoed in `JobOut.options.visuals` |
 
 Caption options are echoed in `JobOut.options` (`caption_style`, `caption_font`, `caption_emoji`) and recorded in
 the job's `timeline.json` (`caption_preset`, and `caption_font` with the font copied into the job directory, so a
@@ -194,6 +208,10 @@ later font delete does not change a finished video). An `Idempotency-Key` replay
 
 The voice, engine and speed that narrated a job are recorded in its `narration.json` (`engine`, `voice`,
 `speed`) and in the timeline's `narration` asset `provenance`.
+
+A finished topic job records its visuals in `result.visuals`: `{"requested": "ai" | "stock" | "default", "used":
+"ai" | "stock"}`, plus `warning` when `"ai"` fell back to stock (the same text is in `result.warnings`). Each
+visual's source (`replicate`, `fal`, `pexels`, `pixabay`, `procedural`) is in the timeline's asset `provenance`.
 
 `429` responses: `{"detail": "concurrency limit reached"}` with `Retry-After: 30` when the tenant already has
 `max_concurrent_jobs` jobs `queued` or `running` — the job is **not** queued (see
@@ -249,6 +267,10 @@ A captioning job's stages are `upload` (probe, extract audio, find pauses), `tra
 `cut` (edit decision list), `captions` (caption track, hook, zooms) and `render`. Its `result` adds `kind:
 "upload"`, `style`, `language`, `source_duration_ms`, `removed_ms`, `cuts`, `zooms` and `hook`. It cannot be
 edited or exported (`409`). Purging it also deletes its uploaded source unless another unfinished job uses it.
+The first captioning job on a server with an empty model cache also downloads the Whisper weights. That download has
+its own limit of 15 minutes and does not count against the transcription limit, which scales with the video's length.
+A job past the download limit fails with `the speech model is still downloading; try again in a few minutes`, and the
+download goes on, so the next job uses it.
 The finished video is at most the plan's `max_video_seconds` (free 60 s, pro 180 s, business 600 s), the same cap
 as generated videos: whatever remains after the cuts is trimmed from the end (an edit-list removal with reason
 `length`). The source itself may be longer, up to `max_upload_seconds`, because the cuts usually shorten it.
@@ -313,6 +335,108 @@ curl -s -X POST "$BASE/v1/jobs" -H "Authorization: Bearer $KEY" -H "Content-Type
   -d "{\"source_upload_id\": \"$UPLOAD_ID\", \"captions\": {\"style\": \"highlight\", \"zoom\": true}}"
 ```
 
+### `POST /v1/scripts`
+
+The narration a topic job would speak, without starting a job. Nothing is stored. The dashboard's **Voicebox on
+this computer** mode uses it: the browser sends `text` to the user's own Voicebox, uploads the speech
+(`POST /v1/uploads`, an audio file), then starts the job with `voiceover_upload_id` (see docs/VOICEBOX.md).
+Rate-limited as a write.
+
+Request body (`application/json`, required):
+
+| Field | Type | Required | Constraints / default |
+|---|---|---|---|
+| `topic` | string | yes | 3–500 characters. Without `script`, the server's script writer (`VS_SCRIPT_PROVIDER`) writes the script for it |
+| `script` | string | no | At most 5000 characters, same markup and checks as `POST /v1/jobs` `script`. Returned as the words to speak: `[notes]` and `<break>` marks removed |
+
+Response `200`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `title` | string | The video title |
+| `text` | string | The words to narrate: `sentences` joined with spaces |
+| `sentences` | string[] | One entry per narration line |
+| `provider` | string | `custom` for your script, else the script writer's name (`deterministic`, `openrouter`, `openai_compatible`) |
+
+Errors: `401` without a valid key; `422` for a bad `topic`/`script`, or a medical topic or script (a voiceover
+is not fact-checked, so it is refused here as the job would be; operators can turn this off with
+`VS_RESEARCH=off`); `429` over the write rate limit; `503` when the script writer fails (the reason is logged,
+not returned).
+
+```bash
+curl -s -X POST "$BASE/v1/scripts" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"topic": "How tides work"}'
+# {"title": "How tides work", "text": "...", "sentences": ["...", "..."], "provider": "openrouter"}
+```
+
+### `POST /v1/drafts`
+
+Write a script without rendering, so it can be reviewed and edited first. Nothing is charged until
+`POST /v1/drafts/{id}/render`. Rate-limited as a write. A tenant can hold 500 drafts.
+
+Request body (`application/json`, required):
+
+| Field | Type | Required | Constraints / default |
+|---|---|---|---|
+| `topic` | string | yes | 3–500 characters. Without `script`, the server's script writer writes the script for it |
+| `script` | string | no | Your own script, at most 5000 characters, same markup and checks as `POST /v1/jobs` `script` |
+| `style` | string | no | `listicle`, `story`, `how-to`, `news` or `motivational`. Only without `script` |
+
+Response `201`: a draft.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | uuid | The draft |
+| `topic` | string | The topic it was made from |
+| `title` | string | The video title; the job's topic when rendered |
+| `script` | string | The text to narrate, in script markup: one scene per blank line, a `[note]` steers that scene's visual |
+| `style` | string or null | The requested style |
+| `provider` | string | `custom` for your script, else the script writer's name |
+| `job_id` | uuid or null | The draft's job, once rendered |
+| `created_at`, `updated_at` | datetime | |
+
+Errors: `401` without a valid key; `422` for a bad field, `style` with `script`, or a medical topic or script
+(a draft is an editable script and is not fact-checked; start the video with `POST /v1/jobs` and a topic so it is
+researched; operators can turn this off with `VS_RESEARCH=off`); `429` at the draft limit or over the write rate
+limit; `503` when the script writer fails (the reason is logged, not returned).
+
+```bash
+curl -s -X POST "$BASE/v1/drafts" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"topic": "How tides work", "style": "how-to"}'
+```
+
+### `GET /v1/drafts`
+
+Your drafts, newest first. Query: `limit` (1–100, default 50). Response `200`: a list of drafts.
+
+### `GET /v1/drafts/{draft_id}`
+
+One draft. Errors: `404` when it does not exist or belongs to another tenant.
+
+### `PATCH /v1/drafts/{draft_id}`
+
+Edit `title` (3–500 characters) or `script` (same rules as above). Give at least one. Response `200`: the draft.
+
+Errors: `404` as above; `409` once the draft has a queued, running or finished job; `422` for a bad field or a
+medical title or script.
+
+### `DELETE /v1/drafts/{draft_id}`
+
+Delete the draft. A job already made from it stays. Response `204`. Errors: `404` as above.
+
+### `POST /v1/drafts/{draft_id}/render`
+
+Start the draft's job; this is when quota is charged. The video narrates the draft's `script` exactly, under its
+`title`. Body (optional fields, same meaning as `POST /v1/jobs`): `template`, `transition`, `effects`, `voice`,
+`speed`, `visuals`, `caption_style`, `caption_font`, `caption_emoji`. Send `{}` for the defaults.
+
+Response `202`: the job, as in `POST /v1/jobs`. A draft has one job at a time: if that job fails or is cancelled,
+edit the draft if needed and render again.
+
+Errors: `404` as above; `409` when the draft already has a queued, running or finished job (the message names it);
+`422` for a bad option or a medical draft; `429` over your plan's quota or the rate limit; `503` when the job queue
+is down.
+
 ### `GET /v1/jobs`
 
 List your jobs, newest first.
@@ -374,6 +498,42 @@ Responses: `200` — array of template objects; `422` — validation error.
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/templates"
 ```
 
+### `GET /v1/transitions`
+
+The names `transition` accepts in `POST /v1/jobs`. Each entry: `id`, `name` (a label), `kind`: `template`
+(`auto`), `none`, `pack` (FilmFusion pack transitions; need the pack and `effects: true`) or `xfade` (plain
+ffmpeg transitions, always available).
+
+Parameters: `Authorization` header.
+
+Responses: `200` — array of transition objects.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/transitions"
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" "$BASE/v1/jobs" \
+  -d '{"topic": "How tides work", "transition": "circleopen", "effects": false}'
+```
+
+### `GET /v1/visuals`
+
+The per-job visuals choices, the one a job gets when it does not choose, and what each costs on this server. The
+`ai` cost note is built from the server's own price settings (`VS_REPLICATE_IMAGE_PRICE_USD`,
+`VS_REPLICATE_VIDEO_PRICE_USD`, `VS_REPLICATE_VIDEO_SCENES`, `VS_REPLICATE_MAX_USD_PER_JOB`, or the fal cap).
+
+```json
+{
+  "default": "ai",
+  "options": [
+    {"id": "ai", "name": "AI images", "available": true,
+     "cost_note": "paid: about $0.003 per AI image plus $0.05 per AI clip for the first 1 scene; capped at $0.25 a video"},
+    {"id": "stock", "name": "Free stock", "available": true,
+     "cost_note": "free: Pexels/Pixabay stock footage, no paid media calls"}
+  ]
+}
+```
+
+`available: false` on `ai` means the server has no AI media provider; a job that asks for it uses stock.
+
 ### `GET /v1/voices`
 
 Narration voices this tenant can pick, as one array in two groups (`provider`):
@@ -429,6 +589,184 @@ its host); `503` — the preview could not be rendered.
 ```bash
 curl -s -H "Authorization: Bearer $KEY" -o heart.wav "$BASE/v1/voices/af_heart/preview"
 ```
+
+## Webhooks
+
+Pass `webhook_url` to `POST /v1/jobs` to be called when that job reaches `succeeded`, `failed` or `cancelled`, instead
+of polling. Create the signing secret once with `POST /v1/webhooks/secret`.
+
+Each delivery is a `POST` with a JSON body:
+
+```json
+{
+  "id": "<delivery id>",
+  "event": "job.succeeded",
+  "job": {
+    "id": "<job id>", "status": "succeeded", "topic": "How tides work", "template": "bold", "error": null,
+    "duration_ms": 41230, "created_at": "...", "finished_at": "...",
+    "url": "https://<your server>/v1/jobs/<job id>", "files_url": "https://<your server>/v1/jobs/<job id>/files"
+  }
+}
+```
+
+Headers: `X-VS-Event` (`job.succeeded`, `job.failed`, `job.cancelled`), `X-VS-Delivery` (the delivery id, the same on
+every retry) and `X-VS-Signature`.
+
+**Verify the signature** on the raw body. `X-VS-Signature` is `t=<unix seconds>,v1=<hex>`, where `v1` is
+HMAC-SHA256 with your secret over `<t>.<raw body>`. Refuse a `t` older than 5 minutes.
+
+```python
+import hashlib, hmac, time
+
+
+def verified(secret: str, header: str, raw_body: bytes) -> bool:
+    fields = dict(part.split("=", 1) for part in header.split(","))
+    mac = hmac.new(secret.encode(), fields["t"].encode() + b"." + raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(mac, fields["v1"]) and time.time() - int(fields["t"]) < 300
+```
+
+**Answer with any 2xx within 10 seconds.** Anything else is a failure, including a redirect: redirects are not
+followed. After a failure the delivery is sent again after 30 s, 2 min, 10 min, 1 h and 6 h (6 attempts), then it is
+marked `failed`. A host that resolves to a non-public address when sending is refused and not retried. Delivery is
+at-least-once, so dedupe on `X-VS-Delivery`. A sweep runs every 10 s, so a call arrives up to about 10 s after the job
+ends. Only `POST /v1/jobs` takes a `webhook_url`; batches, draft renders, edits and exports do not.
+
+### `POST /v1/webhooks/secret`
+
+Creates the tenant's signing secret, or replaces it. The old secret stops at once, including for retries of earlier
+jobs. Answers `201` with `{"secret": "whsec_...", "created_at": "..."}`. The secret is shown only here, so store it. It
+is stored encrypted; changing the server's `VS_SIGNING_SECRET` makes it unreadable, deliveries then fail with
+`signing secret unavailable` (never sent unsigned) until you create a new one. `503` when the server has no
+`VS_SIGNING_SECRET`.
+
+### `GET /v1/webhooks/secret`
+
+`{"configured": true, "created_at": "..."}`. Never returns the secret.
+
+### `GET /v1/jobs/{job_id}/webhook`
+
+The delivery state of one job: `id`, `job_id`, `url`, `status` (`pending`, `delivered`, `failed`), `attempts`,
+`next_attempt_at` (only while `pending`), `last_status_code`, `last_error` (a fixed phrase such as `timed out` or
+`non-2xx response`) and `delivered_at`. `404` for a job with no webhook and for another tenant's job.
+
+## The agent
+
+Talk to the server in plain language; see [AGENT.md](AGENT.md). Off by default: until the operator turns it on, the two
+POST routes answer 503 with the reason, store nothing and make no model call. Another tenant's conversation is 404.
+
+### `GET /v1/agent/status`
+
+`{"available": bool, "reason": string|null, "model": string, "tenant_month_usd": number}`. `tenant_month_usd` is this
+tenant's Claude spend this calendar month (UTC), counting open and uncertain reservations. Video provider costs are not
+included.
+
+### `POST /v1/agent/conversations`
+
+Body: `{"title": string?}` (at most 200 characters). 201 with `{id, title, granted_tools, created_at, updated_at}`.
+
+### `GET /v1/agent/conversations`
+
+This tenant's conversations, most recently active first. Query `limit` (1-100, default 50).
+
+### `GET /v1/agent/conversations/{conversation_id}`
+
+One conversation with `messages`: `{seq, role, content, created_at}`. `content` is a list of `text`, `tool_use` and
+`tool_result` blocks.
+
+### `POST /v1/agent/conversations/{conversation_id}/messages`
+
+Body: `{"text": string}` (1-8000 characters). Waits for the answer and returns `{"run": <run>, "reply": string|null}`.
+A model failure or a used-up budget is still a 200: read `run.status` and `run.stop_reason`. 409 if this conversation is
+still answering another message.
+
+### `GET /v1/agent/conversations/{conversation_id}/runs`
+
+What each message did, newest first; query `limit` (1-100, default 50). A run is `{id, conversation_id, status,
+stop_reason, error, model, tool_calls, model_calls, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens,
+claude_usd, claude_unsettled_usd, started_at, finished_at}`. `claude_usd` is computed from provider-reported usage;
+`claude_unsettled_usd` is what is still reserved because the charge is not known.
+
+### `GET /v1/agent/conversations/{conversation_id}/actions`
+
+Every tool call the model asked for, newest first; query `run_id` (optional) and `limit` (1-200, default 100). An action
+is `{id, run_id, tool, outcome, status_code, arguments, created_at, finished_at}`. `outcome` is `started`, `ok`,
+`refused`, `denied`, `invalid`, `unknown_tool` or `failed`. `arguments` keeps ids, numbers, true/false and known option
+words; other text is `<text, N characters>`. See [AGENT.md](AGENT.md#audit-log).
+
+### `PUT /v1/agent/conversations/{conversation_id}/grants`
+
+Body: `{"tools": [string]}`, the whole list: anything left out is taken back. Allows the agent to use these destructive
+tools in this conversation. 200 with the conversation. 422 for a name that is not a tool taking a grant. Works while the
+agent is off. See [AGENT.md](AGENT.md#grants).
+
+### `GET /v1/agent/tools`
+
+What the agent can do: `[{name, description, paid, needs_grant}]`.
+
+### `POST /v1/agent/schedules`
+
+Run a prompt at set times. Body: `{name, prompt, cron, time_zone, missed_policy?, granted_tools?, max_usd_per_run?,
+max_paid_actions?}`. `missed_policy` is `skip` (default) or `run_once`. 201 with the schedule. 422 for a bad cron or time
+zone, a cron that never runs or runs too often, or a tool a schedule cannot be given. 409 at the account's limit of
+schedules. 503 while the agent is off. See [AGENT.md](AGENT.md#schedules).
+
+### `GET /v1/agent/schedules`
+
+### `GET /v1/agent/schedules/{schedule_id}`
+
+`{id, name, prompt, cron, time_zone, missed_policy, status, pause_reason, granted_tools, max_usd_per_run, max_paid_actions,
+next_run_at, consecutive_failures, created_at, updated_at}`. `status` is `active`, `paused` or `cancelled`. `limit` on the
+list: 1 to 100, default 50.
+
+### `POST /v1/agent/schedules/{schedule_id}/pause`
+
+### `POST /v1/agent/schedules/{schedule_id}/resume`
+
+### `POST /v1/agent/schedules/{schedule_id}/cancel`
+
+200 with the schedule. 409 if it is cancelled, which is final. Pause and cancel work while the agent is off; resume answers
+503 then. Resume runs from the next time after now, and clears `pause_reason` and the failure count.
+
+A continuous schedule has `"mode": "continuous"`, `delay_seconds` and `max_runs`, and no `cron` or `time_zone`. The answer
+also has `mode`, `delay_seconds`, `max_runs` and `runs_done`, and `status` can be `finished`, which `pause` and `resume`
+answer with 409. See [AGENT.md](AGENT.md#continuous-mode).
+
+### `GET /v1/agent/alerts`
+
+### `POST /v1/agent/alerts/{alert_id}/read`
+
+Schedules the server stopped, newest first: `id`, `schedule_id`, `schedule_name`, `reason`, `created_at`, `read_at`.
+`?unread=true` leaves out those already read. Both work while the agent is off; another tenant's alert is 404. See
+[AGENT.md](AGENT.md#alerts).
+
+### `GET /v1/agent/schedules/{schedule_id}/occurrences`
+
+Newest first: `[{id, scheduled_for, status, detail, conversation_id, run_id, started_at, finished_at}]`. `limit`: 1 to 200,
+default 50.
+
+## For agents: llms.txt and MCP
+
+### `GET /llms.txt`
+
+Public, plain text: what an agent needs to use this API ([llmstxt.org](https://llmstxt.org) layout). The dashboard's
+domain serves the same text at `/llms.txt`.
+
+**MCP server.** `video-studio-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio. It
+runs on your machine and calls this API with your API key, so quotas and tenant isolation are the same as for any API
+call. Tools: `create_job`, `job_status`, `job_files`, `list_templates`, `list_voices`.
+
+```bash
+uv tool install 'video-studio[mcp] @ <path to this repository>'
+```
+
+```json
+{"mcpServers": {"video-studio": {
+  "command": "video-studio-mcp",
+  "env": {"VS_API_URL": "https://<your server>", "VS_API_KEY": "<api-key>"}
+}}}
+```
+
+Without the two variables it uses the login saved by `video-studio login`, and exits with a message if there is none.
 
 ## Voicebox: bring your own voices
 
@@ -603,6 +941,10 @@ for f in part_*; do
 done
 ```
 
+### `GET /v1/uploads`
+
+This tenant's uploads, newest first, without the deleted ones. Query `limit` (1-100, default 20).
+
 ### `GET /v1/uploads/{upload_id}`
 
 The `UploadOut` (use `received_bytes` to resume). `404` for other tenants' uploads.
@@ -677,6 +1019,7 @@ Request body (`application/json`, required) — `BatchCreate`:
 | `template` | string | no | Defaults to `"bold"` |
 | `voice` | string | no | As in `POST /v1/jobs`; applied to every job |
 | `speed` | number | no | 0.7–1.3, as in `POST /v1/jobs`; applied to every job |
+| `visuals` | string | no | `"ai"` or `"stock"`, as in `POST /v1/jobs`; applied to every job (`422` on any other value) |
 
 Responses: `202` — `BatchOut`; `422` — validation error (including an unknown voice); `429` — queue cap or
 monthly budget (`detail` says which).
@@ -760,6 +1103,38 @@ curl -s -X POST "$BASE/v1/jobs/$JOB_ID/edits" \
   -H "Content-Type: application/json" \
   -d '{"captions": [{"index": 0, "text": "Octopuses are escape artists"}],
        "caption_style": {"font_size": 72, "y_ratio": 0.8}}'
+```
+
+### `POST /v1/jobs/{job_id}/translations`
+
+Re-render a finished job with its captions in another language, as a new job. The speech
+does not change: this is subtitles, not dubbing. Works on generated and uploaded videos,
+and the new job's `source_job_id` records the original. It counts against the plan's job
+limits like any other job.
+
+Parameters: `Authorization` header; path `job_id` (string, uuid) — the finished job.
+
+Request body (`application/json`, required) — `TranslationCreate`:
+
+| Field | Type | Required | Constraints / default |
+|---|---|---|---|
+| `language` | string | yes | One of `cs da de el en es fi fr hu it nl no pl pt ro ru sv tr uk`. The caption font has no Chinese, Japanese or Korean letters, and cannot shape Arabic or Hebrew, so those are refused rather than drawn wrong |
+| `captions` | array of string | no | Your own translation: one line per caption, each 1–200 characters. Without it the server's script model writes the lines |
+| `hook` | string or null | no | Max 80 characters. Your translation of an uploaded video's hook title, used only with `captions`. Without it the hook stays as it is |
+
+A model translation is not checked by a person. The finished job's `result.caption_language`
+holds the new language. The title, description and hashtags stay in the original language.
+
+Errors: `404` not this tenant's job; `409` job not succeeded, no captions, or the uploaded
+source was deleted; `410` files purged; `422` unknown language, the captions are already in
+that language, line count differs from the video's captions, the video was fact-checked
+(a translation has not been checked), or the server has no model and `captions` is missing;
+`429` over the plan's limits; `503` the model failed (nothing was charged, try again).
+
+```bash
+curl -s -X POST "$BASE/v1/jobs/$JOB_ID/translations" \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"language": "es"}'
 ```
 
 ### `POST /v1/jobs/{job_id}/exports`

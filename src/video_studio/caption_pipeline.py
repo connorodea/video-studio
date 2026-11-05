@@ -5,6 +5,7 @@ Stages (each writes its artifact into the job directory; a re-run skips finished
   transcribe  Whisper word timings, language auto-detected                  -> words.json
   cut         edit decision list: silences, fillers and retakes removed     -> edl.json
   captions    caption pages, hook title, zoom track; caption PNG track      -> captions.json, captions.srt
+              (a translation child job has translation.json and reuses the stages above)
   render      one ffmpeg pass: cut + crop to 9:16 + zoom + captions + audio -> output.mp4, timeline.json
 """
 
@@ -39,6 +40,7 @@ WIDTH, HEIGHT, FPS = 1080, 1920, 30
 FILLER_PROMPT = "Umm, let me think like, hmm... Okay, here's what I'm, like, thinking. Uh, so, er, yeah."
 # Speech recognition gets BASE + PER_S x source seconds before the job fails (CPU Whisper runs near real time).
 TRANSCRIBE_TIMEOUT_BASE_S, TRANSCRIBE_TIMEOUT_PER_S = 60, 3.0
+MODEL_LOAD_TIMEOUT_S = 900  # the first job on an empty model cache downloads the weights
 
 
 class CaptionOptions(BaseModel):
@@ -157,27 +159,36 @@ def transcribe_timeout_s(duration_ms: int) -> float:
     return TRANSCRIBE_TIMEOUT_BASE_S + TRANSCRIBE_TIMEOUT_PER_S * duration_ms / 1000
 
 
-def _transcribe_with_timeout(transcriber, wav: Path, language: str | None, keep: bool, limit_s: float):
-    """Run speech recognition in a helper thread and give up after `limit_s`. The Whisper path also stops itself
-    at the same deadline (between segments), so an abandoned thread does not keep burning CPU for long."""
+def _run_limited(work, limit_s: float, overrun_message: str):
+    """Run `work` in a helper thread and give up after `limit_s`. A TimeoutError from `work` counts as an overrun."""
     import threading
 
     box: dict = {}
 
-    def work() -> None:
+    def run() -> None:
         try:
-            box["result"] = transcriber(wav, language, keep)
+            box["result"] = work()
         except BaseException as exc:  # re-raised in the caller's thread
             box["error"] = exc
 
-    thread = threading.Thread(target=work, name="transcribe", daemon=True)
+    thread = threading.Thread(target=run, name="transcribe", daemon=True)
     thread.start()
     thread.join(limit_s)
     if thread.is_alive() or isinstance(box.get("error"), TimeoutError):
-        raise RenderError(f"speech recognition took longer than {limit_s:.0f} s; try a shorter video")
+        raise RenderError(overrun_message)
     if "error" in box:
         raise box["error"]
     return box["result"]
+
+
+def _transcribe_with_timeout(transcriber, wav: Path, language: str | None, keep: bool, limit_s: float):
+    """Give up on speech recognition after `limit_s`. The Whisper path also stops itself at the same deadline
+    (between segments), so an abandoned thread does not keep burning CPU for long."""
+    return _run_limited(
+        lambda: transcriber(wav, language, keep),
+        limit_s,
+        f"speech recognition took longer than {limit_s:.0f} s; try a shorter video",
+    )
 
 
 def detect_silences(wav: Path, duration_ms: int, timeout: int, noise_db: int = -35, min_s: float = 0.2) -> list:
@@ -393,24 +404,68 @@ def output_timeline(
     )
 
 
+# ---------- translated captions ----------
+
+
+def translated_pages(pages: list[cs.Page], lines: list[str]) -> list[cs.Page]:
+    """The same pages at the same times with `lines` as their words. The speech is in another language, so no word
+    has a measured time: each page's spoken time is shared out by word length."""
+    if len(pages) != len(lines):
+        raise RenderError(f"the translation has {len(lines)} lines for {len(pages)} captions")
+    out: list[cs.Page] = []
+    for page, line in zip(pages, lines, strict=True):
+        tokens = line.split()
+        start, spoken = page.start_ms, max(page.words[-1].end_ms - page.start_ms, 1)
+        if spoken < len(tokens):  # too short to give each word a moment: the line appears as one piece
+            tokens = [line]
+        total = sum(len(t) for t in tokens)
+        words, used = [], 0
+        for token in tokens:
+            first = start + spoken * used // total
+            used += len(token)
+            words.append(eo.Word(token, first, max(start + spoken * used // total, first + 1)))
+        out.append(cs.Page(tuple(words), page.start_ms, page.end_ms))
+    return out
+
+
 # ---------- the pipeline ----------
 
 Transcriber = Callable[[Path, str | None, bool], tuple[list[eo.Word], str | None]]
 _ALIGNERS: dict[str, object] = {}
 
 
-def whisper_transcriber(settings: Settings, deadline: float | None = None) -> Transcriber:
+def _speech_aligner(settings: Settings):
     from importlib.util import find_spec
 
     from video_studio.align import WhisperAligner
 
     if find_spec("faster_whisper") is None:
         raise RenderError("speech recognition is not installed on this server (install the asr extra)")
+    model = settings.upload_whisper_model
+    return _ALIGNERS.setdefault(model, WhisperAligner(model_size=model))
 
+
+def load_speech_model(settings: Settings) -> None:
+    """Load Whisper with its own limit, so a download never spends the deadline that scales with the video.
+
+    An abandoned load keeps running, and the next job waits for it instead of starting the download again."""
+    aligner = _speech_aligner(settings)
+
+    def work() -> None:
+        try:
+            aligner.load()
+        except Exception as exc:
+            log.warning("speech model %s failed to load", settings.upload_whisper_model, exc_info=True)
+            raise RenderError("the speech model could not be loaded; try again in a few minutes") from exc
+
+    _run_limited(work, MODEL_LOAD_TIMEOUT_S, "the speech model is still downloading; try again in a few minutes")
+
+
+def whisper_transcriber(settings: Settings, deadline: float | None = None) -> Transcriber:
+    aligner = _speech_aligner(settings)
     model = settings.upload_whisper_model
 
     def transcribe(wav: Path, language: str | None, keep_fillers: bool) -> tuple[list[eo.Word], str | None]:
-        aligner = _ALIGNERS.setdefault(model, WhisperAligner(model_size=model))
         if model.endswith(".en"):
             language = "en"
         prompt = FILLER_PROMPT if keep_fillers and language in (None, "en") else None
@@ -476,6 +531,9 @@ def run_caption_pipeline(
     if not words_path.exists():
         if not wav.exists():
             extract_audio(source, container, wav, timeout, media["duration_ms"])
+        if transcriber is None:
+            report("transcribe", 0.02, "loading the speech model")
+            load_speech_model(settings)
         report("transcribe", 0.05, "listening")
         limit = transcribe_timeout_s(media["duration_ms"])
         fn = transcriber or whisper_transcriber(settings, deadline=time.monotonic() + limit)
@@ -507,6 +565,9 @@ def run_caption_pipeline(
     concat = work / "captions" / "captions.txt"
     if not plan_path.exists() or not concat.exists():
         pages = cs.group_pages(out_words, spec.words_per_page)
+        translation = job_dir / "translation.json"
+        if translation.exists():
+            pages = translated_pages(pages, json.loads(translation.read_text())["lines"])
         transcript = " ".join(w.text for w in out_words)
         hook = None
         if options.hook_title and (options.hook_text or transcript):
