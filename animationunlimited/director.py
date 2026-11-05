@@ -13,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import animate, cards, formats, providers
+from .spec import schema as spec_schema
+from .spec.models import DirectorBeat, DirectorSubmission
 from . import images as flux  # generate_images() has a parameter named images
 
 COMMON = """
@@ -86,27 +88,21 @@ IMAGES_TOOL = {"type": "function", "function": {
             "references": {"type": "array", "items": {"type": "string"}},
         }, "required": ["name", "prompt"]}}}, "required": ["images"]}}}
 
-BEAT = {"type": "object", "properties": {
-    "narration": {"type": "string"}, "image": {"type": "string"}, "motion": {"type": "string"},
-    "recipe": {"type": "string", "enum": list(animate.RECIPES)},
-}, "required": ["narration", "image", "motion"]}
-
-QUOTE = {"type": "object", "description": "A REAL quote with its real author, or omit.", "properties": {
-    "text": {"type": "string"}, "author": {"type": "string"}, "source": {"type": "string"}},
-    "required": ["text", "author"]}
+BEAT = spec_schema.beat_schema()  # the spec's DirectorBeat: narration, image, motion, recipe, optional seconds
+QUOTE = spec_schema.director_schema()["properties"]["quote"]
 
 
 def _submit_tool(with_beats: bool) -> dict:
-    props = {"title": {"type": "string"}, "description": {"type": "string"},
-             "tags": {"type": "array", "items": {"type": "string"}},
-             "thumbnail_text": {"type": "string"}, "quote": QUOTE}
+    """submit_storyboard takes the spec's DirectorSubmission schema (its JSON Schema, not a hand-kept copy)."""
+    params = spec_schema.director_schema()
     req = ["title", "thumbnail_text"]
     if with_beats:
-        props["beats"] = {"type": "array", "items": BEAT}
         req.append("beats")
+    else:
+        params["properties"].pop("beats", None)
     return {"type": "function", "function": {
         "name": "submit_storyboard", "description": "Submit the finished storyboard. Ends production planning.",
-        "parameters": {"type": "object", "properties": props, "required": req}}}
+        "parameters": {**params, "required": req}}}
 
 
 PLAN_TOOL = {"type": "function", "function": {
@@ -299,7 +295,20 @@ class Director:
                 return [f"chapters not submitted yet: {missing} (0 = hook, {self.n + 1} = conclusion)"]
             sb["beats"] = [b for i in range(self.n + 2) for b in self.chapter_beats[i]]
             sb["chapters"] = [c["title"] for c in self.plan]
-        return self.check(sb)
+        return self.check(sb) or self.validate_submission(sb)
+
+    @staticmethod
+    def validate_submission(sb: dict) -> list[str]:
+        """The structured-output check: the submission must satisfy the spec's DirectorSubmission model."""
+        try:
+            body = {k: v for k, v in sb.items() if k != "chapters"}
+            if body.get("beats"):  # assembled chapter beats also carry `chapter`; the submission itself does not
+                body["beats"] = [{k: v for k, v in b.items() if k in DirectorBeat.model_fields} for b in body["beats"]]
+            DirectorSubmission.model_validate(body)
+        except Exception as e:  # pydantic.ValidationError; reported to the director as plain lines
+            errs = getattr(e, "errors", lambda: [{"loc": (), "msg": str(e)}])()
+            return [f"{'.'.join(str(x) for x in er['loc']) or 'submission'}: {er['msg']}" for er in errs]
+        return []
 
     def check(self, sb: dict) -> list[str]:
         p = []
@@ -324,6 +333,8 @@ class Director:
     def finish(self, sb: dict) -> dict:
         for b in sb["beats"]:
             b["image"] = str(self.images[b["image"]])
+            if "seconds" in b:  # the spec's per-beat hold time; the pipeline calls it `hold`
+                b["hold"] = b.pop("seconds")
         sb["image_generation"] = flux.usage()  # images per "provider/reference" ("none" = no reference)
         sb["key_art"] = str(self.images.get("key_art", sb["beats"][0]["image"]))
         if "quote" in sb and not cards.valid_quote(sb["quote"]):
