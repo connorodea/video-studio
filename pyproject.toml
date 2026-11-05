@@ -38,6 +38,13 @@ publish = [
     "google-auth>=2.62.0",
     "google-auth-oauthlib>=1.5.0",
 ]
+animation = [
+    "numpy>=1.26",
+    "onnxruntime>=1.18",
+    "openai>=3.46",
+    "opencv-python-headless>=4.9",
+    "opentimelineio>=0.17",
+]
 
 [dependency-groups]
 dev = [
@@ -77,3 +84,7 @@ ignore = ["S101", "S603", "S607"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S105", "S106"]
 "migrations/*" = ["E501"]
+# Imported from AnimationUnlimited with its history; its own style differs. Tightening these is follow-up work.
+"src/video_studio/animation/**" = ["E501", "E731", "E741", "B007", "B905", "F841", "S108", "S110", "S310", "S311", "S314"]
+"tests/animation/**" = ["E501", "E731", "E741", "B007", "B905", "F841", "S105", "S106", "S108", "S110", "S310", "S311", "S314"]
+"services/animation/**" = ["E501", "E731", "E741", "B007", "B905", "F841", "S108", "S110", "S310", "S311"]

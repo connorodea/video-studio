@@ -134,6 +134,12 @@ class JobCreate(BaseModel):
     caption_emoji: bool | None = Field(default=None, description="icons on key words; None keeps the style's own")
     # Called once when the job finishes (docs/API.md "Webhooks"); needs POST /v1/webhooks/secret first.
     webhook_url: str | None = Field(default=None, max_length=2048)
+    # short = the 1080x1920 video made from a template; animated = a long-form 1920x1080 animated video made from a
+    # format preset (docs/animation/README.md, GET /v1/animation). The three fields after it apply to animated only.
+    kind: Literal["short", "animated"] = "short"
+    animation_format: Literal["short_reflection", "long_listicle"] | None = None
+    minutes: float | None = Field(default=None, gt=0, le=180, description="length; capped by the plan's longest video")
+    chapters: int | None = Field(default=None, ge=1, le=40, description="chapter count (long_listicle)")
 
     @field_validator("webhook_url")
     @classmethod
@@ -165,6 +171,15 @@ class JobCreate(BaseModel):
 
     @model_validator(mode="after")
     def _one_source(self) -> "JobCreate":
+        if self.kind == "short" and (self.animation_format, self.minutes, self.chapters) != (None, None, None):
+            raise ValueError("animation_format, minutes and chapters apply only to kind animated")
+        if self.kind == "animated":
+            if self.topic is None or self.source_upload_id is not None:
+                raise ValueError("an animated job is made from a topic; leave out source_upload_id")
+            if self.voiceover_upload_id is not None or self.voice is not None or self.speed is not None:
+                raise ValueError("an animated job uses its format's narrator; leave out voice, speed and voiceover")
+            if self.visuals is not None or self.transition != "auto" or not self.effects or self.caption_options():
+                raise ValueError("visuals, transition, effects and caption options apply to short jobs only")
         if self.source_upload_id is None and self.topic is None:
             raise ValueError("give a topic, or a source_upload_id to caption an uploaded video")
         if self.source_upload_id is None and self.captions is not None:
@@ -209,6 +224,14 @@ class JobCreate(BaseModel):
             "voiceover_upload_id": voiceover,
             "visuals": self.visuals,
         }
+        return {k: v for k, v in opts.items() if v is not None}
+
+    def animation_options(self) -> dict:
+        """The stored options of an animated job; empty for a short one."""
+        if self.kind != "animated":
+            return {}
+        opts = {"kind": "animated", "format": self.animation_format or "short_reflection", "script": self.script}
+        opts |= {"minutes": self.minutes, "chapters": self.chapters}
         return {k: v for k, v in opts.items() if v is not None}
 
     def look_options(self) -> dict:
@@ -422,6 +445,11 @@ def create_job(
                 return _out(existing)
             if existing.topic != body.topic:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different topic")
+            stored = existing.options or {}
+            if {k: stored.get(k) for k in ("kind", "format", "minutes", "chapters")} != {
+                k: body.animation_options().get(k) for k in ("kind", "format", "minutes", "chapters")
+            }:
+                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different kind or format")
             if (existing.options or {}).get("script") != body.script:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different script")
             wanted = body.narration_options()
@@ -460,8 +488,18 @@ def create_job(
             decision.reason,
             headers={"Retry-After": str(decision.retry_after_s or 60)},
         )
+    if body.kind == "animated":
+        from video_studio.animation.job import unavailable_reason
+
+        problem = unavailable_reason(get_settings())
+        if problem:
+            db.rollback()
+            raise _unprocessable("kind", problem)
     if body.source_upload_id is not None:
         job = _upload_job(db, tenant_id, body, idempotency_key)
+    elif body.kind == "animated":
+        job = Job(tenant_id=tenant_id, topic=body.topic, template=AUTO_TEMPLATE, idempotency_key=idempotency_key)
+        job.options = body.animation_options()
     else:
         template = _resolve_template(db, tenant_id, body.template)
         if body.voiceover_upload_id is not None:

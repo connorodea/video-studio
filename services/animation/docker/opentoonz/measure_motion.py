@@ -8,6 +8,7 @@ plan asked for. Also writes a contact sheet.
 
 JOB_DIR holds what `au render` left behind: toonz/au_*.toonzscript, toonz/render/f.NNNN.png, images/*_layers/.
 """
+
 import json
 import re
 import sys
@@ -18,8 +19,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from animationunlimited import animate  # noqa: E402
-from animationunlimited import motion as mo  # noqa: E402
+from video_studio.animation import animate  # noqa: E402
+from video_studio.animation import motion as mo  # noqa: E402
 
 W, H, STEP = mo.W, mo.H, mo.STEP
 
@@ -36,7 +37,7 @@ def gray(path: Path) -> np.ndarray:
 def visible_region(masks: list[np.ndarray], i: int) -> np.ndarray:
     """Pixels where layer i is solid and no layer in front of it has any coverage (eroded, so edges are not measured)."""
     solid = masks[i] > 250
-    for m in masks[i + 1:]:
+    for m in masks[i + 1 :]:
         solid &= cv2.dilate((m > 4).astype(np.uint8), np.ones((15, 15), np.uint8)) == 0
     return cv2.erode(solid.astype(np.uint8), np.ones((15, 15), np.uint8)).astype(bool)
 
@@ -62,7 +63,7 @@ def measure(a: np.ndarray, b: np.ndarray, region: np.ndarray, patches: int = 24,
     pick = rng.choice(len(xs), size=patches, replace=False)
     pos, mv = [], []
     for x, y in zip(xs[pick], ys[pick]):
-        t = a[y - h:y + h, x - h:x + h]
+        t = a[y - h : y + h, x - h : x + h]
         if t.std() < 4:
             continue  # flat patch: nothing to match
         x0, y0 = max(0, x - h - 340), max(0, y - h - 340)
@@ -99,6 +100,7 @@ def silhouette(ca: np.ndarray, cb: np.ndarray, region: np.ndarray):
         m = np.abs(c.astype(np.float32) - col).sum(-1) < 70
         ys, xs = np.nonzero(m)
         return (xs.mean(), ys.mean(), np.ptp(xs) + 1) if len(xs) > 500 else None
+
     ka, kb = key(ca), key(cb)
     return None if ka is None or kb is None else (float(kb[0] - ka[0]), float(kb[1] - ka[1]), float(kb[2] / ka[2]))
 
@@ -130,14 +132,22 @@ def main(job: Path, sheet: Path, report: Path | None):
             m = silhouette(ca, cb, reg) if kind == "figure" else measure(ga, gb, reg)
             ys, xs = np.nonzero(reg)
             e = expected(l["poses"][i0], l["poses"][i1], l["anchor"], (xs.mean(), ys.mean())) if len(xs) else None
-            rows.append({"beat": p["name"], "layer": kind, "pixels": int(reg.sum()),
-                         "measured_dx_dy_scale": None if m is None else [round(v, 2) for v in m],
-                         "planned_dx_dy_scale": None if e is None else [round(v, 2) for v in e]})
+            rows.append(
+                {
+                    "beat": p["name"],
+                    "layer": kind,
+                    "pixels": int(reg.sum()),
+                    "measured_dx_dy_scale": None if m is None else [round(v, 2) for v in m],
+                    "planned_dx_dy_scale": None if e is None else [round(v, 2) for v in e],
+                }
+            )
         row0 += n * STEP
         pts = [frames[row0 - n * STEP + int(f * (n * STEP - 1))] for f in (0, 0.5, 1.0)]
         thumbs.append((p["name"], pts, [l["src"] for l in p["layers"]]))
     for r in rows:
-        print(f"{r['beat']} {r['layer']:7} px={r['pixels']:7}  measured {r['measured_dx_dy_scale']}  planned {r['planned_dx_dy_scale']}")
+        print(
+            f"{r['beat']} {r['layer']:7} px={r['pixels']:7}  measured {r['measured_dx_dy_scale']}  planned {r['planned_dx_dy_scale']}"
+        )
     if report:
         report.write_text(json.dumps(rows, indent=2))
     # contact sheet: per beat, the layer PNGs (on magenta) and frames at 0 %, 50 %, 100 %
@@ -147,7 +157,9 @@ def main(job: Path, sheet: Path, report: Path | None):
     d = ImageDraw.Draw(img)
     for r, (name, pts, srcs) in enumerate(thumbs):
         y = r * (th + 18)
-        d.text((4, y + 2), f"{name}: layers back-to-front, then rendered frames at 0 %, 50 %, 100 %", fill=(230, 230, 230))
+        d.text(
+            (4, y + 2), f"{name}: layers back-to-front, then rendered frames at 0 %, 50 %, 100 %", fill=(230, 230, 230)
+        )
         for c, s in enumerate(srcs):
             im = Image.open(str(s).replace("/work", str(job))).convert("RGBA").resize((tw, th))
             bg = Image.new("RGBA", im.size, (255, 0, 255, 255))

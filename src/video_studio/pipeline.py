@@ -170,6 +170,11 @@ def _tts_factory(settings: Settings):
     return make
 
 
+def studio_tts(settings: Settings, voice: str | None = None, speed: float = 1.0) -> TTSProvider:
+    """The narrator a topic job gets with no voice chosen; the animated pipeline narrates with it too."""
+    return _tts_factory(settings)(voice or settings.kokoro_voice, speed)
+
+
 # espeak's words per minute at what Kokoro calls speed 1.0, so a job's speed means the same pace on both engines.
 ESPEAK_BASE_WPM = 172
 

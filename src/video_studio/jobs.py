@@ -329,15 +329,17 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
     from video_studio.templates import Look, get_template
 
     uploaded = job.source_upload_id is not None
+    # Long-form 16:9 animation (video_studio.animation): its own director, images and renderer.
+    animated = (job.options or {}).get("kind") == "animated"
     voiceover = None
-    if not uploaded:
+    if not uploaded and not animated:
         template = get_template(job.template)
         opts = job.options or {}
         look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
         providers = providers or _job_providers(settings, template, job.tenant_id, opts)
         if opts.get("script"):
             providers = _with_custom_script(providers, job.options["script"])
-    captions = None if uploaded else _caption_choice(job, settings)
+    captions = None if uploaded or animated else _caption_choice(job, settings)
     if captions is not None and providers is not None and providers.director is not None:
         # The director renders its own captions; a job that picks its caption look runs the one-shot pipeline.
         from dataclasses import replace
@@ -356,10 +358,23 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
 
     try:
         with _Heartbeat(job_id):
-            if not uploaded:
+            if not uploaded and not animated:
                 voiceover = _voiceover(job, settings)
             if uploaded:
                 summary = _run_upload_job(job, settings, directory, on_progress)
+            elif animated:
+                from video_studio.animation.job import run_animated_job
+
+                summary = run_animated_job(
+                    job.topic,
+                    directory,
+                    settings,
+                    job.options,
+                    on_stage=lambda s: _set(job_id, stage=s),
+                    is_cancelled=lambda: _cancel_requested(job_id),
+                    on_progress=on_progress,
+                    max_duration_ms=_max_duration_ms(job.tenant_id),
+                )
             else:
                 summary = run_pipeline(
                     job.topic,
@@ -375,7 +390,7 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
                     voiceover=voiceover,
                     **({"captions": captions} if captions is not None else {}),
                 )
-            if not uploaded:
+            if not uploaded and not animated:
                 _record_visuals(summary, job, settings)
             if (job.options or {}).get("caption_language"):
                 summary["caption_language"] = job.options["caption_language"]

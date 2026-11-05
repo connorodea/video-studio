@@ -149,6 +149,18 @@ class Settings(BaseSettings):
     fal_video_scenes: int = Field(default=1, ge=0, le=20)
     fal_max_usd_per_job: float = Field(default=0.25, gt=0, le=10)
 
+    # Long-form animated videos (docs/animation/README.md): 1920x1080, an AI director plus generated images, about
+    # $0.20-0.50 for a 10-minute video. Paid, so off until the operator turns it on. The director needs
+    # VS_OPENAI_API_KEY or VS_OPENROUTER_API_KEY; images use VS_REPLICATE_API_TOKEN, VS_FAL_API_KEY or
+    # VS_RUNWARE_API_KEY. Other VS_ANIMATION_* knobs are read from the environment by video_studio.animation.env.
+    animation_enabled: bool = False
+    openai_api_key: str = Field(default="", repr=False)
+    runware_api_key: str = Field(default="", repr=False)
+    # preview = Pillow + ffmpeg in the worker; opentoonz = OpenToonz installed next to the worker (the render image);
+    # remote = ssh + docker run of the animationunlimited-render image on VS_ANIMATION_REMOTE_HOST.
+    animation_backend: Literal["preview", "opentoonz", "remote"] = "preview"
+    animation_max_images: int = Field(default=60, ge=1, le=1000)
+
     # Sentry error tracking; off unless a DSN is set. See video_studio.telemetry for what is scrubbed.
     sentry_dsn: str = Field(default="", repr=False)
     sentry_environment: str = "production"
