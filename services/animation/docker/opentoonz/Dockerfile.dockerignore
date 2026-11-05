@@ -1,6 +1,6 @@
 *
-!pyproject.toml
-!README.md
-!animationunlimited
-!docker/opentoonz/au-entry
+!src/video_studio/__init__.py
+!src/video_studio/captions.py
+!src/video_studio/animation
+!services/animation/docker/opentoonz/au-entry
 **/__pycache__

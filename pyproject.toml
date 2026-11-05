@@ -48,6 +48,7 @@ animation = [
 
 [dependency-groups]
 dev = [
+    "jsonschema>=4.23",
     "moto[s3]>=5.2.4",
     "packaging>=26.3",
     "pytest>=8.3",

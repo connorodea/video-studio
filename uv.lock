@@ -1819,6 +1819,7 @@ publish = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "jsonschema" },
     { name = "moto", extra = ["s3"] },
     { name = "packaging" },
     { name = "pytest" },
@@ -1860,6 +1861,7 @@ provides-extras = ["asr", "mcp", "publish", "animation"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "jsonschema", specifier = ">=4.23" },
     { name = "moto", extras = ["s3"], specifier = ">=5.2.4" },
     { name = "packaging", specifier = ">=26.3" },
     { name = "pytest", specifier = ">=8.3" },

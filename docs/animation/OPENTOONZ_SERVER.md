@@ -11,10 +11,10 @@ Everything below was run on 2026-11-05 on an Apple Silicon Mac (Docker Desktop 2
 ## 1. Build the image
 
 ```
-docker buildx build --platform linux/arm64 --load -f docker/opentoonz/Dockerfile -t animationunlimited-render:0.2 .
+docker buildx build --platform linux/arm64 --load -f services/animation/docker/opentoonz/Dockerfile -t animationunlimited-render:0.3 .
 ```
 
-Run it from the repo root (the build needs `animationunlimited/` and `pyproject.toml`; `.dockerignore` keeps the
+Run it from the FilmFusion repo root (the build needs `src/video_studio/animation/`; `Dockerfile.dockerignore` keeps the
 context small). Cold build: about 25 minutes (OpenToonz compile, `-j6`). Rebuild after a code change: seconds.
 
 | Measure | Value |

@@ -87,6 +87,22 @@ Needs `ffmpeg` and `espeak-ng` on PATH for local renders.
 an MCP server with the tools `create_job`, `job_status`, `job_files`, `list_templates`, `list_voices`. See
 [docs/API.md](docs/API.md#webhooks).
 
+## Animated videos (16:9)
+
+Next to 9:16 shorts, FilmFusion makes long-form 1920x1080 animated videos (formerly the separate
+AnimationUnlimited repo, now `video_studio.animation`): an AI director writes and storyboards the video, an image
+provider draws it, and ffmpeg or OpenToonz animates it. Off unless `VS_ANIMATION_ENABLED=true` and the keys in
+`.env.example` are set.
+
+```bash
+curl -s -X POST "$BASE/v1/jobs" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"topic": "Why we keep small promises", "kind": "animated", "animation_format": "short_reflection"}'
+video-studio animate --help                         # the full animation CLI: make, render, batch, ideas, spec, ...
+docker compose -f compose.animation.yaml build render   # the OpenToonz render image (about 25 min cold)
+```
+
+The web app's create page has an "Animated (16:9)" tab. See `docs/animation/README.md`.
+
 ## Docs
 
 - `docs/CLI.md` — the interactive terminal app: every screen, key and example.
@@ -95,6 +111,7 @@ an MCP server with the tools `create_job`, `job_status`, `job_files`, `list_temp
 - `docs/ARCHITECTURE.md` — how it works and which rules the code enforces.
 - `docs/OPERATIONS.md` — monitoring, alerts, backup/restore, load testing.
 - `docs/EFFECTS.md` — the FilmFusion effects pack: build, templates, render, sync.
+- `docs/animation/` — long-form animated videos: director, images, OpenToonz render image, Resolve finishing.
 - `docs/THREAT_MODEL.md`, `docs/MEDIA_RIGHTS.md` — security and content policy.
 - `docs/P0_LICENSE_AUDIT.md` — licenses, pinned upstream commits, obligations.
 - `tracker/status.json` — task status keyed by `plan.json` IDs.

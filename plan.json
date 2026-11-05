@@ -2266,6 +2266,29 @@
       "linear_id": "",
       "needs_decision": false,
       "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
+    },
+    {
+      "id": "VS-14-001",
+      "title": "Unify AnimationUnlimited into FilmFusion (long-form 16:9 animated jobs)",
+      "status": "In Review",
+      "priority": "P1",
+      "dependencies": [],
+      "points": 13,
+      "effort": "L",
+      "todoist_id": "6hwMhH43J9P9qv8C",
+      "evidence": "PR feat/unify-animationunlimited; tests/animation + tests/test_animation_api.py; see /Volumes/ToshibaODEA/lanes/ff-unify/RESULT.md",
+      "acceptance": [
+        "AnimationUnlimited history kept (git subtree) and its code lives in video_studio.animation",
+        "One CLI (video-studio animate), one VS_ env scheme with AU_ fallbacks, shared narrator and SRT writer",
+        "POST /v1/jobs kind animated (short_reflection, long_listicle) runs in the worker; GET /v1/animation; web tab",
+        "Render image builds from this repo; animation stays off by default; no paid call in tests"
+      ],
+      "feature_map": [],
+      "phase": "P12",
+      "owner": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence_required": "scripts/gate.sh --web green on the PR head; docs/API.md updated; animation off by default"
     }
   ],
   "integration": {

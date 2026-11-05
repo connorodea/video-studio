@@ -50,6 +50,8 @@ file shipped). Feature map: `docs/integrations/MONEYPRINTERTURBO.md`.
 | onnx-community/Kokoro-82M-v1.0-ONNX | Apache-2.0 | `1939ad2a8e41` |
 | Systran/faster-whisper-small | MIT | `536b0662742c` |
 | Systran/faster-whisper-base (multilingual; speech recognition for uploads and voiceovers) | MIT | `ebe41f70d5b6` |
+| U2-Net (`u2net.onnx`, rembg release; figure matte for animated videos, render image only) | Apache-2.0 | sha256 `8d10d2f3bb75` |
+| onnx-community/depth-anything-v2-small (depth for animated videos, render image only) | Apache-2.0 | sha256-pinned in the Dockerfile |
 
 ## Runtime binaries and libraries in use
 
@@ -59,6 +61,8 @@ file shipped). Feature map: `docs/integrations/MONEYPRINTERTURBO.md`.
 | eSpeak NG 1.52 | GPL-3.0 | Separate process | Same as FFmpeg. Output audio is not covered by the GPL. |
 | phonemizer 3.4 (dep of kokoro-onnx) | GPL-3.0 | Only inside `services/kokoro_tts` (own uv project, separate process); a test asserts the main process never imports it | Sidecar is GPL-3.0-or-later; distribute its source with it. |
 | espeakng-loader | MIT | — | — |
+| OpenToonz v1.8.0 (built from source in `services/animation/docker/opentoonz`) | BSD-3-Clause | Separate process, render image only (`animationunlimited-render`) | Keep its LICENSE in the image (`/opt/opentoonz/share`). |
+| numpy, opencv-python-headless, onnxruntime, openai, opentimelineio (`animation` extra) | BSD-3 / Apache-2.0 / MIT / Apache-2.0 / Apache-2.0 | Imported by `video_studio.animation` | Keep the license files in distributions. |
 | DejaVu Sans Bold (bundled font) | Bitstream Vera license + public-domain changes | Embedded in renders | License file shipped at `src/video_studio/assets/fonts/DejaVu-LICENSE.txt`. |
 | cryptography | Apache-2.0 OR BSD-3-Clause (PyPI metadata) | Imported: seals tenant secrets (Voicebox token) | Keep the license files in distributions. |
 | Python deps (FastAPI, SQLAlchemy, psycopg, Celery, Pillow, httpx, Alembic) | MIT / BSD / LGPL-3 (psycopg) / HPND (Pillow) | Imported | psycopg is LGPL-3: dynamic use is fine; do not modify-and-ship without source. |

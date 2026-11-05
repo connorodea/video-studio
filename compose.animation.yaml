@@ -1,0 +1,11 @@
+# Optional: build the OpenToonz render image that animated jobs use with VS_ANIMATION_BACKEND=remote (or locally).
+#   docker compose -f compose.animation.yaml build render
+# The API and worker images do not contain OpenToonz; the render runs in this image, started per job by
+# video_studio.animation.remote (ssh + docker run on VS_ANIMATION_REMOTE_HOST). Cold build: about 25 minutes.
+services:
+  render:
+    image: animationunlimited-render:0.3
+    profiles: ["animation"]
+    build:
+      context: .
+      dockerfile: services/animation/docker/opentoonz/Dockerfile

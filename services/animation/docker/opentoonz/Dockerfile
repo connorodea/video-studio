@@ -1,6 +1,8 @@
-# OpenToonz v1.8.0 built from source (doc/how_to_build_linux.md) on ubuntu:24.04, plus AnimationUnlimited.
-# Build from the repo root:
-#   docker buildx build --platform linux/arm64 --load -f docker/opentoonz/Dockerfile -t animationunlimited-render:0.2 .
+# OpenToonz v1.8.0 built from source (doc/how_to_build_linux.md) on ubuntu:24.04, plus FilmFusion's animation
+# package (video_studio.animation) without the rest of FilmFusion. Build from the FilmFusion repo root:
+#   docker buildx build --platform linux/arm64 --load -f services/animation/docker/opentoonz/Dockerfile \
+#     -t animationunlimited-render:0.3 .
+# or `docker compose -f compose.animation.yaml build render`.
 
 FROM ubuntu:24.04 AS build
 ARG OPENTOONZ_TAG=v1.8.0
@@ -74,11 +76,18 @@ RUN mkdir -p /root/.config/OpenToonz && cp -r /opt/opentoonz/share/opentoonz/stu
       > /root/.config/OpenToonz/SystemVar.ini \
  && echo 'print("warm-up ok");' > /tmp/warm.toonzscript \
  && { xvfb-run -a "$OPENTOONZ_BIN" /tmp/warm.toonzscript || echo "OpenToonz exit $? (script runs return 1; render.py checks the saved scene instead)"; }
-COPY pyproject.toml README.md /opt/au/src/
-COPY animationunlimited /opt/au/src/animationunlimited
-RUN python3 -m venv /opt/au/venv && /opt/au/venv/bin/pip install --no-cache-dir /opt/au/src && rm -rf /opt/au/src
-COPY docker/opentoonz/au-entry /usr/local/bin/au-entry
-RUN chmod +x /usr/local/bin/au-entry && ln -s /opt/au/venv/bin/au /usr/local/bin/au
+# Only the animation package and the two plain FilmFusion modules it imports on the render path: the image
+# does not need FilmFusion's API, database or worker dependencies.
+RUN python3 -m venv /opt/au/venv && /opt/au/venv/bin/pip install --no-cache-dir \
+      "pillow>=10" "openai>=3.46" "numpy>=1.26" "opencv-python-headless>=4.9" "onnxruntime>=1.18" "opentimelineio>=0.17" "pydantic>=2.9"
+COPY src/video_studio/__init__.py src/video_studio/captions.py /opt/au/lib/video_studio/
+COPY src/video_studio/animation /opt/au/lib/video_studio/animation
+ENV PYTHONPATH=/opt/au/lib
+COPY services/animation/docker/opentoonz/au-entry /usr/local/bin/au-entry
+# `au` stays the command name: remote.docker_command and existing render hosts call `au render /work`.
+RUN chmod +x /usr/local/bin/au-entry \
+ && printf '#!/bin/sh\nexec /opt/au/venv/bin/python -m video_studio.animation "$@"\n' > /usr/local/bin/au \
+ && chmod +x /usr/local/bin/au && au --help >/dev/null
 WORKDIR /work
 ENTRYPOINT ["/usr/local/bin/au-entry"]
 CMD ["au", "--help"]
