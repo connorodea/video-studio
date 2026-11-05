@@ -12,6 +12,15 @@
     "none"
   ],
   "transition_seconds": 0.8,
+  "assets": {
+    "lut": ["cinematic"],
+    "overlay": ["grain"],
+    "overlay_opacity": 0.1,
+    "overlay_mode": "screen",
+    "transition": ["film-burn"],
+    "transition_opacity": 0.6,
+    "music": ["bed", "ambient"]
+  },
   "captions": {
     "enabled": true,
     "case": "upper",

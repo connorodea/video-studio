@@ -167,5 +167,5 @@ def test_localize_keeps_a_path_that_exists(tmp_path):
 
 def test_cli_accepts_remote_backend(monkeypatch, tmp_path):
     seen = []
-    monkeypatch.setattr(cli, "produce", lambda work, fmt, backend, tts, music: seen.append(backend))
+    monkeypatch.setattr(cli, "produce", lambda work, fmt, backend, tts, music, looks=None: seen.append(backend))
     assert cli.main(["render", str(tmp_path), "--backend", "remote"]) == 0 and seen == ["remote"]
