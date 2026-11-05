@@ -123,8 +123,10 @@ CHAPTER_TOOL = {"type": "function", "function": {
 
 
 class Director:
-    def __init__(self, fmt: dict, work: Path, max_images: int, log=print):
+    def __init__(self, fmt: dict, work: Path, max_images: int, log=print, plan_edit: bool = False):
         self.fmt, self.work, self.max_images, self.log = fmt, work, max_images, log
+        self.edit_tool = plan_edit  # offer plan_edit (the Resolve edit, by library tag)
+        self.edit: dict | None = None
         self.images: dict[str, Path] = {}
         self.generated = 0
         self.plan: list[dict] = []
@@ -145,8 +147,21 @@ class Director:
 
     def tools(self) -> list[dict]:
         if self.n:
-            return [IMAGES_TOOL, PLAN_TOOL, CHAPTER_TOOL, _submit_tool(False)]
-        return [IMAGES_TOOL, _submit_tool(True)]
+            tools = [IMAGES_TOOL, PLAN_TOOL, CHAPTER_TOOL, _submit_tool(False)]
+        else:
+            tools = [IMAGES_TOOL, _submit_tool(True)]
+        if self.edit_tool:
+            from .resolve import planedit
+            tools.insert(-1, planedit.tool())
+        return tools
+
+    def plan_edit(self, args: dict) -> dict:
+        from .resolve import planedit
+        problems = planedit.check(args)
+        if problems:
+            return {"rejected": problems}
+        self.edit = args
+        return {"accepted": True}
 
     # --- tools -----------------------------------------------------------
     def generate_images(self, images: list[dict]) -> tuple[dict, list[dict]]:
@@ -214,7 +229,11 @@ class Director:
             tag_guidance=f.get("tag_guidance", "up to 15 tags"), n=self.n, after=self.n + 1,
             hook_words=ch.get("hook_words"), chapter_words=ch.get("chapter_words"),
             conclusion_words=ch.get("conclusion_words"))
-        return formats.director_prompt(f) + COMMON.format(format_json=json.dumps(settings, indent=1)) + job
+        edit = ""
+        if self.edit_tool:
+            from .resolve import planedit
+            edit = planedit.EDIT_STEP
+        return formats.director_prompt(f) + COMMON.format(format_json=json.dumps(settings, indent=1)) + job + edit
 
     def run(self, topic: str, script: str | None = None, max_turns: int | None = None) -> dict:
         system = self.system_prompt()
@@ -249,6 +268,9 @@ class Director:
                     elif name == "submit_chapter" and self.n:
                         out = self.submit_chapter(int(args.get("chapter", -1)), args.get("beats", []))
                         self.log(f"[director] chapter {args.get('chapter')}: {out}")
+                    elif name == "plan_edit" and self.edit_tool:
+                        out = self.plan_edit(args)
+                        self.log(f"[director] plan_edit: {out}")
                     elif name == "submit_storyboard":
                         problems = self.assemble(args)
                         if not problems:
@@ -300,4 +322,6 @@ class Director:
         if "quote" in sb and not cards.valid_quote(sb["quote"]):
             self.log("[director] quote dropped: needs real words and a named author; the card is skipped")
             sb.pop("quote")
+        if self.edit:
+            sb["edit"] = self.edit
         return sb

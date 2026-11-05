@@ -38,10 +38,15 @@ def plan(a, fmt: dict, topic: str) -> Path:
     print(f"[1/4] director: {fmt['name']}, {fmt['target_minutes']} min, ~{beats} beats, "
           f"image budget {budget} ({cost}; {providers.provider()})")
     script = Path(a.script).read_text() if getattr(a, "script", None) else None
-    sb = Director(fmt, work, budget).run(topic, script)
+    sb = Director(fmt, work, budget, **({"plan_edit": True} if getattr(a, "finisher", "ffmpeg") == "resolve" else {})).run(topic, script)
     sb["format"] = fmt["name"]
     (work / "storyboard.json").write_text(json.dumps(sb, indent=2))
     return work
+
+
+def finisher_kw(a) -> dict:
+    """Only name the finisher when it is not the default, so the ffmpeg path keeps its old call shape."""
+    return {"finisher": a.finisher} if getattr(a, "finisher", "ffmpeg") != "ffmpeg" else {}
 
 
 def silence(seconds: float, out: Path) -> Path:
@@ -62,8 +67,8 @@ def localize(sb: dict, work: Path) -> dict:
 
 
 def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | None,
-            looks: dict | None = None) -> Path:
-    """`looks` = {"lut", "overlay", "skip"} from the command line (see finish.py)."""
+            looks: dict | None = None, finisher: str = "ffmpeg") -> Path:
+    """`looks` = {"lut", "overlay", "skip"} from the command line (see finish.py); `finisher` = ffmpeg | resolve."""
     sb = localize(json.loads((work / "storyboard.json").read_text()), work)
     segs = timeline.build(sb, fmt, work)
     gap = fmt.get("audio", {}).get("sentence_pause_s", GAP)
@@ -103,8 +108,12 @@ def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | N
     silent = (render.opentoonz if backend == "opentoonz" else render.preview)(
         segs, frames, work, spec=fmt.get("particles"))
     looks = looks or {}
-    if not looks.get("skip"):
-        silent = finish.apply(silent, segs, fmt, work, looks.get("lut"), looks.get("overlay"))
+    ffmpeg_finish = lambda pic: pic if looks.get("skip") else finish.apply(pic, segs, fmt, work, looks.get("lut"), looks.get("overlay"))
+    if finisher == "resolve":  # picture graded and assembled in DaVinci Resolve; ffmpeg finisher if it is unavailable
+        from .resolve import finisher as resolve_finisher
+        silent, music = resolve_finisher.picture_or_fallback(work, fmt, sb, segs, silent, voice, music, fallback=ffmpeg_finish)
+    else:
+        silent = ffmpeg_finish(silent)
 
     cap, cues = fmt.get("captions") or {}, []
     if cap.get("enabled"):
@@ -133,7 +142,7 @@ def make_one(a, topic: str) -> Path | None:
     if a.plan_only:
         print(f"storyboard ready: {work / 'storyboard.json'}")
         return None
-    return produce(work, fmt, a.backend, a.tts, a.music, looks(a))
+    return produce(work, fmt, a.backend, a.tts, a.music, looks(a), **finisher_kw(a))
 
 
 def looks(a) -> dict:
@@ -148,6 +157,8 @@ def _pipeline_args(q) -> None:
     q.add_argument("--lut", help=".cube file or library LUT name (default: the format's pick)")
     q.add_argument("--overlay", help="grain/dust overlay video or library overlay name (default: the format's pick)")
     q.add_argument("--no-finish", action="store_true", help="skip LUT, overlay and transition clips")
+    q.add_argument("--finisher", choices=["ffmpeg", "resolve"], default="ffmpeg",
+                   help="resolve = grade and assemble the picture in DaVinci Resolve Studio (falls back to ffmpeg)")
     q.add_argument("--out", default="out")
 
 
@@ -166,6 +177,9 @@ def main(argv: list[str] | None = None) -> int:
     if raw[:1] == ["assets"]:  # thin hook: the asset library owns its parser
         from .assets import main as assets_main
         return assets_main(raw[1:])
+    if raw[:1] in (["finish"], ["resolve"]):  # thin hook: the resolve package owns these parsers
+        from .resolve.cli import main as resolve_main
+        return resolve_main(raw)
     p = argparse.ArgumentParser(prog="au", description="AI-directed faceless YouTube videos, animated in OpenToonz.")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("make", help="direct, animate and render one video")
@@ -192,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "make":
             make_one(a, a.topic)
         elif a.cmd == "render":
-            produce(Path(a.work), formats.load(a.format), a.backend, a.tts, a.music, looks(a))
+            produce(Path(a.work), formats.load(a.format), a.backend, a.tts, a.music, looks(a), **finisher_kw(a))
         elif a.cmd == "batch":
             topics = batch.read_topics(Path(a.topics))
             if not topics:
