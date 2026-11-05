@@ -3,6 +3,7 @@ import { parseCaptionFonts, type CaptionFont } from "./captionFonts";
 import { parseCaptionStyles, type CaptionStyleOption } from "./captionStyles";
 import { parseTemplates, type Template } from "./templates";
 import { parseVisuals, type VisualsCatalog } from "./visuals";
+import { parseAnimation, type AnimationInfo } from "./animation";
 import { parseVoices, type Voice } from "./voices";
 import type { Account, Job } from "./types";
 
@@ -87,6 +88,17 @@ export async function getVisuals(): Promise<VisualsCatalog> {
     return parseVisuals(await res.json());
   } catch {
     return { default: null, options: [] };
+  }
+}
+
+/** Whether this server takes animated jobs; off (with no reason) when the API is down. */
+export async function getAnimation(): Promise<AnimationInfo> {
+  try {
+    const res = await api("/v1/animation");
+    if (!res.ok) return parseAnimation(null);
+    return parseAnimation(await res.json());
+  } catch {
+    return parseAnimation(null);
   }
 }
 

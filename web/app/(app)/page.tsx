@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { getAccount, getCaptionFonts, getCaptionStyles, getJobs, getTemplates, getVisuals, getVoices } from "@/lib/server";
+import { getAccount, getAnimation, getCaptionFonts, getCaptionStyles, getJobs, getTemplates, getVisuals, getVoices } from "@/lib/server";
+import { AnimatedForm } from "../components/AnimatedForm";
 import { CreateForm } from "../components/CreateForm";
 import { CreateTabs } from "../components/CreateTabs";
 import { UploadForm } from "../components/UploadForm";
@@ -9,7 +10,7 @@ import { Notice, PageHeader } from "../components/ui";
 export const dynamic = "force-dynamic";
 
 export default async function CreatePage() {
-  const [templates, jobs, styles, account, catalog, fonts, visuals] = await Promise.all([
+  const [templates, jobs, styles, account, catalog, fonts, visuals, animation] = await Promise.all([
     getTemplates(),
     getJobs(5),
     getCaptionStyles(),
@@ -17,6 +18,7 @@ export default async function CreatePage() {
     getVoices(),
     getCaptionFonts(),
     getVisuals(),
+    getAnimation(),
   ]);
 
   return (
@@ -24,7 +26,7 @@ export default async function CreatePage() {
       <div className="space-y-8">
         <PageHeader
           title="Make a video"
-          description="Topic or script, a look, a voice: four steps to a narrated, captioned 9:16 video. Or upload your own clip for animated captions."
+          description="Topic or script, a look, a voice: four steps to a narrated, captioned 9:16 video. Or upload your own clip for animated captions, or make a long-form 16:9 animated video."
         />
         <CreateTabs
           topic={
@@ -38,6 +40,7 @@ export default async function CreatePage() {
             />
           }
           upload={<UploadForm styles={styles} account={account} />}
+          animated={<AnimatedForm info={animation} />}
         />
       </div>
 

@@ -3,14 +3,17 @@
 import { useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
 
-const TABS: { id: "topic" | "upload"; label: string; icon: IconName }[] = [
+type TabId = "topic" | "upload" | "animated";
+
+const TABS: { id: TabId; label: string; icon: IconName }[] = [
   { id: "topic", label: "Generate a video", icon: "spark" },
   { id: "upload", label: "Caption my video", icon: "upload" },
+  { id: "animated", label: "Animated (16:9)", icon: "film" },
 ];
 
-/** Two ways to make a short: generate from a topic, or caption your own video. */
-export function CreateTabs({ topic, upload }: { topic: ReactNode; upload: ReactNode }) {
-  const [tab, setTab] = useState<"topic" | "upload">("topic");
+/** Generate a short from a topic, caption your own video, or make a long-form animated video. */
+export function CreateTabs({ topic, upload, animated }: { topic: ReactNode; upload: ReactNode; animated: ReactNode }) {
+  const [tab, setTab] = useState<TabId>("topic");
   return (
     <div className="space-y-8">
       <div role="tablist" aria-label="How to make the video" className="inline-flex rounded-xl bg-sunken p-1">
@@ -33,7 +36,7 @@ export function CreateTabs({ topic, upload }: { topic: ReactNode; upload: ReactN
         ))}
       </div>
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
-        {tab === "topic" ? topic : upload}
+        {tab === "topic" ? topic : tab === "upload" ? upload : animated}
       </div>
     </div>
   );

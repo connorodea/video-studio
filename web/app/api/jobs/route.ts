@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { api } from "@/lib/api";
 import { FONT_ID, STYLE_ID } from "@/lib/captionFonts";
+import { isAnimationFormat } from "@/lib/animation";
 import { isVisualsId } from "@/lib/visuals";
 import { VOICE_ID, validSpeed } from "@/lib/voices";
 
@@ -41,6 +42,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     });
     return new NextResponse(await res.text(), { status: res.status, headers: { "Content-Type": "application/json" } });
   }
+  if (input?.kind === "animated") return animatedJob(input);
   const topic = input?.topic;
   const template = typeof input?.template === "string" ? input.template : "bold";
   if (typeof topic !== "string" || topic.trim().length < 3 || topic.length > 500) {
@@ -110,4 +112,39 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   });
   const body = await res.text();
   return new NextResponse(body, { status: res.status, headers: { "Content-Type": "application/json" } });
+}
+
+/** A long-form animated job: only the topic, format, length and chapter count are forwarded. */
+async function animatedJob(input: Record<string, unknown>): Promise<NextResponse> {
+  const topic = input.topic;
+  if (typeof topic !== "string" || topic.trim().length < 3 || topic.length > 500) {
+    return NextResponse.json({ error: "topic must be 3-500 characters" }, { status: 400 });
+  }
+  const job: Record<string, unknown> = { kind: "animated", topic: topic.trim() };
+  if (input.animation_format != null) {
+    if (!isAnimationFormat(input.animation_format)) {
+      return NextResponse.json({ error: "animation_format must be short_reflection or long_listicle" }, { status: 400 });
+    }
+    job.animation_format = input.animation_format;
+  }
+  if (input.minutes != null) {
+    const m = input.minutes;
+    if (typeof m !== "number" || !(m > 0 && m <= 180)) {
+      return NextResponse.json({ error: "minutes must be above 0 and at most 180" }, { status: 400 });
+    }
+    job.minutes = m;
+  }
+  if (input.chapters != null) {
+    const c = input.chapters;
+    if (typeof c !== "number" || !Number.isInteger(c) || c < 1 || c > 40) {
+      return NextResponse.json({ error: "chapters must be 1-40" }, { status: 400 });
+    }
+    job.chapters = c;
+  }
+  const res = await api("/v1/jobs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(job),
+  });
+  return new NextResponse(await res.text(), { status: res.status, headers: { "Content-Type": "application/json" } });
 }

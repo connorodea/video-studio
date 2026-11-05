@@ -1015,6 +1015,7 @@
           "enum": [
             "auto",
             "openai",
+            "studio",
             "say"
           ],
           "title": "Provider",

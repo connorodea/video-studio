@@ -60,6 +60,11 @@ export interface Job {
 
 /** Choices a topic job was made with (JobOut.options). */
 export interface TopicOptions {
+  /** "animated" for a long-form 16:9 video; absent for a short. */
+  kind?: "animated";
+  format?: string;
+  minutes?: number;
+  chapters?: number;
   script?: string | null;
   voice?: string | null;
   speed?: number | null;
