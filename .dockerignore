@@ -1,0 +1,6 @@
+*
+!pyproject.toml
+!README.md
+!animationunlimited
+!docker/opentoonz/au-entry
+**/__pycache__

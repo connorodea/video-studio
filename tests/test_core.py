@@ -1,3 +1,5 @@
+import json
+import re
 from pathlib import Path
 
 from PIL import Image
@@ -27,8 +29,17 @@ def test_toonz_script_builds_every_drawing_in_opentoonz(tmp_path):
     js = render.toonz_script(beats, [48, 24], tmp_path / "v.tnz", tmp_path)
     assert 'new ImageBuilder(W, H, "Raster")' in js
     assert "new Transform().scale(q[0]).translate(q[1], q[2])" in js
-    assert '"name": "beat_01"' in js and '"src": "/b.png"' in js
+    assert '"name": "beat_01_lv"' in js and '"src": "/b.png"' in js
     assert f's.save("{tmp_path / "v.tnz"}")' in js
+    assert js.index("lv.save(png)") < js.index("lv.path = png") < js.index("s.save(")  # scene must point at the saved PNGs
+
+
+def test_toonz_level_names_never_end_in_a_digit(tmp_path):
+    """OpenToonz 1.8 hangs in Scene.newLevel on the second of 'beat_01', 'beat_02' (seen in the Docker run)."""
+    beats = [{"frame_image": f"/{i}.png", "motion": "none"} for i in range(12)]
+    plan = json.loads(re.search(r"var plan = (\[.*\]);\nvar sprites", render.toonz_script(beats, [2] * 12, tmp_path / "v.tnz", tmp_path)).group(1))
+    names = [p["name"] for p in plan]
+    assert len(set(names)) == 12 and not any(n[-1].isdigit() for n in names)
 
 
 def test_director_rejects_storyboard_with_missing_images(tmp_path):
