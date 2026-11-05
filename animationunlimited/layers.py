@@ -193,4 +193,8 @@ def split(src: Path, out_dir: Path, *, bands: int = 3, depth_fn=None, matte_fn=N
 
 
 def load(out_dir: Path) -> list[dict]:
-    return json.loads((out_dir / "layers.json").read_text())
+    """The manifest of a split, with file paths re-based on out_dir (the folder may have moved machines)."""
+    ls = json.loads((out_dir / "layers.json").read_text())
+    for e in ls:
+        e["file"], e["mask"] = str(out_dir / Path(e["file"]).name), str(out_dir / Path(e["mask"]).name)
+    return ls

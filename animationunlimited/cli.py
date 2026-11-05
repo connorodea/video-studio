@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -94,6 +95,8 @@ def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | N
 
     frames = mo.frames_per_beat([s["seconds"] for s in segs])
     print(f"[3/4] animating with {backend}")
+    if os.environ.get("AU_LAYERS", "1") != "0":  # split each beat's picture into depth layers (local ONNX models)
+        render.layerize(segs, work)
     silent = (render.opentoonz if backend == "opentoonz" else render.preview)(
         segs, frames, work, spec=fmt.get("particles"))
 
