@@ -162,4 +162,11 @@ class MemoryRateLimiter:
 
 
 # Upload chunks (PATCH /v1/uploads/{id}) have their own bucket: a 1 GB file is ~250 chunks, far past the write burst.
-LIMITS = {"write": Limit(30, 0.5), "read": Limit(240, 4.0), "upload": Limit(300, 10.0)}
+# Studio calls that start a job (transcribe, render, clips, cleanup, re-voice, animate, an agent instruction) cost far
+# more than a read, so a key gets its own, smaller bucket for them: ten at once, then one every five seconds.
+LIMITS = {
+    "write": Limit(30, 0.5),
+    "read": Limit(240, 4.0),
+    "upload": Limit(300, 10.0),
+    "studio": Limit(10, 0.2),
+}

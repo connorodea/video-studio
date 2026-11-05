@@ -39,7 +39,15 @@ from video_studio.studio.render import RenderOptions, render_cut
 from video_studio.studio.sources import Source, locate
 
 log = logging.getLogger(__name__)
-KINDS = ("studio_transcribe", "studio_render", "studio_clips", "studio_cleanup", "studio_revoice", "studio_animate")
+KINDS = (
+    "studio_import",
+    "studio_transcribe",
+    "studio_render",
+    "studio_clips",
+    "studio_cleanup",
+    "studio_revoice",
+    "studio_animate",
+)
 WHISPER_MODELS = ("tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en")
 ProgressFn = Callable[[float, str], None]
 
@@ -629,7 +637,115 @@ def run_animate(ctx: Context) -> dict:
     }
 
 
+# ---------- import from a link ----------
+
+MAX_REDIRECTS = 3
+# Tests replace this with an httpx.MockTransport; production leaves it None.
+fetch_transport = None
+
+
+def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0) -> str:
+    """Download `url` to `dest` over the address netguard checked (the name is looked up once, so a second answer cannot
+    point it inward), following at most MAX_REDIRECTS and checking each hop. Returns the final URL."""
+    from urllib.parse import urljoin, urlsplit, urlunsplit
+
+    import httpx
+
+    from video_studio.providers import netguard
+
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
+        raise RenderError("only https links can be imported")
+    port = parts.port or 443
+    try:
+        ip = netguard.public_addresses(parts.hostname, port)[0]
+    except ProviderError as exc:
+        raise RenderError(f"cannot import that link: {exc}") from exc
+    netloc = f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
+    target = urlunsplit(("https", netloc, parts.path or "/", parts.query, ""))
+    with httpx.Client(timeout=30, follow_redirects=False, trust_env=False, transport=fetch_transport) as http:
+        with http.stream(
+            "GET", target, headers={"Host": parts.netloc}, extensions={"sni_hostname": parts.hostname}
+        ) as resp:
+            if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
+                if redirects >= MAX_REDIRECTS:
+                    raise RenderError("the link redirects too many times")
+                return _get(urljoin(url, resp.headers["location"]), dest, max_bytes, redirects + 1)
+            if resp.status_code != 200:
+                raise RenderError(f"the link answered {resp.status_code}")
+            size = int(resp.headers.get("content-length") or 0)
+            if size > max_bytes:
+                raise RenderError(f"the file is {size} bytes; this plan accepts {max_bytes}")
+            written = 0
+            with dest.open("wb") as out:
+                for block in resp.iter_bytes(1 << 20):
+                    written += len(block)
+                    if written > max_bytes:
+                        raise RenderError(f"the file is over {max_bytes} bytes, the most this plan accepts")
+                    out.write(block)
+    return url
+
+
+def run_import(ctx: Context) -> dict:
+    from video_studio import upload_api
+    from video_studio.db import Upload, UploadStatus
+    from video_studio.ingest import UploadRejected, check_extension, clean_filename, part_path
+    from video_studio.studio_api import ProjectCreate, make_project
+
+    o = ctx.options
+    name = clean_filename(o.get("filename") or o["url"].split("?")[0].rstrip("/").rsplit("/", 1)[-1] or "media")
+    try:
+        check_extension(name)
+    except UploadRejected as exc:
+        raise RenderError(f"{exc} (give `filename` with the right extension if the link has none)") from exc
+    with session_scope() as db:
+        plan = upload_api._plan(db, ctx.job.tenant_id)
+    limit = upload_api.max_bytes(plan, name)
+    ctx.stage("download", 0.05, "downloading")
+    work = ctx.dir / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    got = work / "download"
+    _get(o["url"], got, limit)
+    size = got.stat().st_size
+    if size == 0:
+        raise RenderError("the link gave an empty file")
+    ctx.stage("check", 0.6, "checking the file")
+    with session_scope() as db:
+        upload = Upload(
+            tenant_id=ctx.job.tenant_id,
+            filename=name,
+            size_bytes=size,
+            received_bytes=size,
+            status=UploadStatus.PENDING,
+        )
+        db.add(upload)
+        db.flush()
+        upload_id = upload.id
+    part = part_path(ctx.settings.data_dir, ctx.job.tenant_id, upload_id)
+    part.parent.mkdir(parents=True, exist_ok=True)
+    got.replace(part)
+    with session_scope() as db:
+        try:
+            upload_api.complete_upload(upload_id, ctx.job.tenant_id, db)
+        except Exception as exc:
+            detail = getattr(exc, "detail", None) or str(exc)
+            raise RenderError(f"the file was refused: {detail}") from exc
+        project = make_project(
+            db, ctx.job.tenant_id, ProjectCreate(upload_id=upload_id, name=o.get("name"), folder=o.get("folder", "/"))
+        )
+        project_id, media_ms = project.id, project.duration_ms or 0
+    return {
+        "kind": "studio_import",
+        "project_id": str(project_id),
+        "upload_id": str(upload_id),
+        "size_bytes": size,
+        "media_ms": media_ms,
+        "usage": [meter.charge("media_minutes", meter.minutes(media_ms))],
+    }
+
+
 RUNNERS = {
+    "studio_import": run_import,
     "studio_transcribe": run_transcribe,
     "studio_render": run_render,
     "studio_clips": run_clips,

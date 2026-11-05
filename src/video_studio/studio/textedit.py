@@ -131,6 +131,18 @@ EditOp = Annotated[
 ]
 
 
+OPS = (
+    "delete_words",
+    "keep_words",
+    "delete_range",
+    "keep_range",
+    "move_words",
+    "remove_fillers",
+    "remove_silences",
+    "reset",
+)
+
+
 class TextEditRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

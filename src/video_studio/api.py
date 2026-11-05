@@ -1,5 +1,7 @@
 import logging
 import math
+import threading
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -17,7 +19,18 @@ from sqlalchemy.orm import Session
 from video_studio import __version__
 from video_studio.caption_pipeline import CaptionOptions
 from video_studio.config import get_settings
-from video_studio.db import TERMINAL, ApiKey, Batch, Job, JobStatus, Tenant, get_session, hash_key, utcnow
+from video_studio.db import (
+    TERMINAL,
+    ApiKey,
+    Batch,
+    Job,
+    JobStatus,
+    Tenant,
+    get_session,
+    hash_key,
+    session_scope,
+    utcnow,
+)
 from video_studio.edits import EditRequest
 from video_studio.observability import RequestContextMiddleware, audit, bind, configure_logging, render_prometheus
 from video_studio.storage import DOWNLOADABLE, SigningError, available_downloads, job_dir, sign, verify
@@ -70,6 +83,12 @@ def current_tenant(request: Request, db: DbSession, authorization: Annotated[str
         kind = "read" if request.method in ("GET", "HEAD") else "write"
         if request.method == "PATCH" and request.url.path.startswith("/v1/uploads/"):
             kind = "upload"
+        elif (
+            request.method == "POST"
+            and request.url.path.startswith("/v1/studio/")
+            and _starts_studio_job(request.url.path)
+        ):
+            kind = "studio"
         verdict = limiter.hit(f"{key.id}:{kind}", LIMITS[kind])
         if not verdict.allowed:
             audit("rate_limited", kind=kind)
@@ -82,6 +101,15 @@ def current_tenant(request: Request, db: DbSession, authorization: Annotated[str
 
 
 TenantId = Annotated[uuid.UUID, Depends(current_tenant)]
+
+# POST /v1/studio/... calls that queue work (rate limited per key as "studio"); the other studio writes are cheap.
+_STUDIO_JOB_ACTIONS = frozenset(
+    {"transcribe", "render", "clips", "cleanup", "revoice", "animate", "instructions", "import"}
+)
+
+
+def _starts_studio_job(path: str) -> bool:
+    return path.rstrip("/").rsplit("/", 1)[-1] in _STUDIO_JOB_ACTIONS
 
 
 # Resolved at creation time to the tenant's recommended template (GET /v1/recommendations).
@@ -254,6 +282,7 @@ class JobOut(BaseModel):
     id: uuid.UUID
     topic: str
     template: str
+    kind: str = "video"
     source_job_id: uuid.UUID | None = None
     source_upload_id: uuid.UUID | None = None
     options: dict | None = None
@@ -910,9 +939,35 @@ def list_jobs(
     return [_out(j) for j in jobs]
 
 
+# Callers that wait on a job hold a worker thread each, so only this many may wait at once; a caller past the limit
+# gets the job's state at once and asks again.
+MAX_WAIT_S = 30
+_WAITERS = threading.BoundedSemaphore(16)
+
+
 @app.get("/v1/jobs/{job_id}", response_model=JobOut)
-def get_job(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> JobOut:
-    return _out(_owned_job(db, tenant_id, job_id))
+def get_job(
+    job_id: uuid.UUID,
+    tenant_id: TenantId,
+    db: DbSession,
+    wait_s: Annotated[
+        int, Query(ge=0, le=MAX_WAIT_S, description="hold the request until the job ends, up to this long")
+    ] = 0,
+) -> JobOut:
+    job = _owned_job(db, tenant_id, job_id)
+    if wait_s and job.status not in TERMINAL and _WAITERS.acquire(blocking=False):
+        db.rollback()  # no connection is held while waiting
+        try:
+            deadline = time.monotonic() + wait_s
+            while time.monotonic() < deadline:
+                time.sleep(0.5)
+                with session_scope() as poll:
+                    if poll.scalar(select(Job.status).where(Job.id == job_id)) in TERMINAL:
+                        break
+        finally:
+            _WAITERS.release()
+        db.refresh(job)
+    return _out(job)
 
 
 @app.post("/v1/jobs/{job_id}/cancel", response_model=JobOut)
@@ -1406,6 +1461,18 @@ def purge_job(job_id: uuid.UUID, body: PurgeRequest, tenant_id: TenantId, db: Db
     job = _owned_job(db, tenant_id, job_id)
     if job.status not in TERMINAL:
         raise HTTPException(status.HTTP_409_CONFLICT, "job is still running; cancel it or wait until it finishes")
+    from video_studio.db import StudioProject
+
+    if db.scalar(
+        select(StudioProject.id).where(
+            StudioProject.source_job_id == job_id,
+            StudioProject.tenant_id == tenant_id,
+            StudioProject.deleted_at.is_(None),
+        )
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "a studio project is made from this video; delete the project first"
+        )
     if job.purged_at is None:
         s = get_settings()
         purge_job_files(s, tenant_id, job_id)
@@ -1453,7 +1520,7 @@ def job_files(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> Download
     if job.status != JobStatus.SUCCEEDED:
         raise HTTPException(status.HTTP_409_CONFLICT, "job has not succeeded")
     s = get_settings()
-    names = available_downloads(job_dir(s.data_dir, tenant_id, job_id))
+    names = available_downloads(job_dir(s.data_dir, tenant_id, job_id), only_existing=job.kind != "video")
     if s.storage_backend == "s3":
         from video_studio.objectstore import from_settings, object_key
 
@@ -1495,6 +1562,7 @@ from video_studio.agent_memory_api import router as _agent_memory_router  # noqa
 from video_studio.agent_schedule_api import router as _agent_schedule_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
+from video_studio.studio_api import router as _studio_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402
 
@@ -1506,3 +1574,4 @@ app.include_router(_webhook_router)
 app.include_router(_agent_router)
 app.include_router(_agent_schedule_router)
 app.include_router(_agent_cost_router)
+app.include_router(_studio_router)
