@@ -58,7 +58,7 @@ def test_docker_command_is_capped_isolated_and_stays_in_its_job_folder(work, mon
     assert flag("-v") == "/srv/animationunlimited/jobs/my-topic:/work"
     assert flag("--cpu-shares") == "256" and flag("--pids-limit") == "512"
     assert flag("--pull") == "never" and "--privileged" not in argv
-    i = argv.index("animationunlimited-render:0.1")
+    i = argv.index("animationunlimited-render:0.2")
     assert argv[i + 1:i + 4] == ["au", "render", "/work"] and flag("--backend") == "opentoonz"
     assert flag("--format") == "/work/format.json"
     assert json.loads((work / "format.json").read_text()) == {"name": "short_reflection"}

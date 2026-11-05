@@ -17,7 +17,7 @@ from pathlib import Path
 from . import animate
 
 DEFAULTS = {"AU_REMOTE_HOST": "HetznerVS", "AU_REMOTE_ROOT": "/srv/animationunlimited/jobs",
-            "AU_REMOTE_IMAGE": "animationunlimited-render:0.1", "AU_REMOTE_CPUS": "2", "AU_REMOTE_MEMORY": "3g",
+            "AU_REMOTE_IMAGE": "animationunlimited-render:0.2", "AU_REMOTE_CPUS": "2", "AU_REMOTE_MEMORY": "3g",
             "AU_REMOTE_STORAGE": "/mnt/au-storage"}
 
 # The remote side rebuilds all of these, so they are not worth sending.

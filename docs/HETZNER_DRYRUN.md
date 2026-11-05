@@ -28,14 +28,14 @@ Expect: no `animationunlimited-render` image, `/srv/animationunlimited` does not
 ## Step 1. Send the image
 
 ```
-docker save animationunlimited-render:0.1 | gzip -1 | ssh HetznerVS docker load
+docker save animationunlimited-render:0.2 | gzip -1 | ssh HetznerVS docker load
 ```
 
 - Sends about 362 MB (measured: `docker save | gzip -1 | wc -c` = 361,928,571 bytes). `docker load` reads gzip as is.
 - Disk on the host: about **+1.4 GB** under `/var/lib/docker` (what `docker images` reports on the Mac).
 - Adds one image tag. It does not start a container, create a network, or change an existing image or container.
 - Check: `ssh HetznerVS 'docker images animationunlimited-render --format "{{.Repository}}:{{.Tag}} {{.Size}}"'`
-- **Undo:** `ssh HetznerVS docker rmi animationunlimited-render:0.1` (frees the layers that no other image uses).
+- **Undo:** `ssh HetznerVS docker rmi animationunlimited-render:0.2` (frees the layers that no other image uses).
 
 ## Step 2. Create the job folder
 
@@ -53,7 +53,7 @@ On the Mac:
 ```
 python3 docker/opentoonz/make_test_job.py /tmp/au-test-job
 rsync -az --exclude=toonz/ --exclude=silent.mp4 --exclude='*.mp4' --exclude=mix.wav --exclude=frames.txt /tmp/au-test-job/ HetznerVS:/srv/animationunlimited/jobs/au-test-job/
-ssh HetznerVS 'docker run --rm --pull never --name au-render-au-test-job --cpus 2 --cpu-shares 256 --memory 3g --pids-limit 512 --network none -v /srv/animationunlimited/jobs/au-test-job:/work animationunlimited-render:0.1 au render /work --backend opentoonz'
+ssh HetznerVS 'docker run --rm --pull never --name au-render-au-test-job --cpus 2 --cpu-shares 256 --memory 3g --pids-limit 512 --network none -v /srv/animationunlimited/jobs/au-test-job:/work animationunlimited-render:0.2 au render /work --backend opentoonz'
 rsync -az --exclude=silent.mp4 --include='*.mp4' --include=thumbnail.png --include=youtube.json --include=captions.srt --exclude='*' HetznerVS:/srv/animationunlimited/jobs/au-test-job/ /tmp/au-test-job/
 ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames -of compact /tmp/au-test-job/test-render-two-beats.mp4
 ```
@@ -90,7 +90,7 @@ No. Every command above is listed here; check this against them:
 | Networks | `--network none`: the render joins no network, publishes no port, and cannot reach postgres/redis/api. No `docker network` command is run. |
 | Volumes | No named volume. One bind mount: `/srv/animationunlimited/jobs/<job>` only. `/var/lib/docker/volumes` is not used. |
 | Compose files / nginx | Not read, written or reloaded. No `docker compose` command anywhere. |
-| Images | One new tag, `animationunlimited-render:0.1`. No `prune`, no `rmi` of anything else. Undo removes only that tag. |
+| Images | One new tag, `animationunlimited-render:0.2`. No `prune`, no `rmi` of anything else. Undo removes only that tag. |
 | CPU | `--cpus 2` (of 4) and `--cpu-shares 256` (a quarter of the default 1024): video-studio wins any contention. |
 | Memory | `--memory 3g` hard cap (one sample during the test showed 0.6 GB). If the cap is hit the render container is killed, not a neighbour. |
 | Processes | `--pids-limit 512`. |

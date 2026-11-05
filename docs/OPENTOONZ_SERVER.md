@@ -11,7 +11,7 @@ Everything below was run on 2026-11-05 on an Apple Silicon Mac (Docker Desktop 2
 ## 1. Build the image
 
 ```
-docker buildx build --platform linux/arm64 --load -f docker/opentoonz/Dockerfile -t animationunlimited-render:0.1 .
+docker buildx build --platform linux/arm64 --load -f docker/opentoonz/Dockerfile -t animationunlimited-render:0.2 .
 ```
 
 Run it from the repo root (the build needs `animationunlimited/` and `pyproject.toml`; `.dockerignore` keeps the
@@ -46,7 +46,7 @@ can read and delete the job (the container itself runs as root).
 
 ```
 python3 docker/opentoonz/make_test_job.py /tmp/au-test-job     # 2 generated PNGs, 2 sine-tone voice clips, a storyboard
-docker run --rm --cpus 2 --memory 3g --network none -v /tmp/au-test-job:/work animationunlimited-render:0.1 au render /work --backend opentoonz
+docker run --rm --cpus 2 --memory 3g --network none -v /tmp/au-test-job:/work animationunlimited-render:0.2 au render /work --backend opentoonz
 ```
 
 Output:
@@ -98,14 +98,14 @@ au render out/<slug> --backend remote
 1. Local: director, images, voice, `storyboard.json` (as for any backend). `format.json` is written into the job folder.
 2. `ssh HOST mkdir -p $AU_REMOTE_ROOT/<slug>`
 3. `rsync -az` the job folder to `HOST:$AU_REMOTE_ROOT/<slug>/` (skips `toonz/`, `*.mp4`, `mix.wav`, `frames.txt`; no `--delete`).
-4. `ssh HOST docker run --rm --pull never --name au-render-<slug> --cpus 2 --cpu-shares 256 --memory 3g --pids-limit 512 --network none -v $AU_REMOTE_ROOT/<slug>:/work animationunlimited-render:0.1 au render /work --backend opentoonz --format /work/format.json ...`
+4. `ssh HOST docker run --rm --pull never --name au-render-<slug> --cpus 2 --cpu-shares 256 --memory 3g --pids-limit 512 --network none -v $AU_REMOTE_ROOT/<slug>:/work animationunlimited-render:0.2 au render /work --backend opentoonz --format /work/format.json ...`
 5. `rsync -az` back only `*.mp4` (not `silent.mp4`), `thumbnail.png`, `youtube.json`, `captions.srt`; `youtube.json` is rewritten to local paths.
 
 | Variable | Default |
 |---|---|
 | `AU_REMOTE_HOST` | `HetznerVS` |
 | `AU_REMOTE_ROOT` | `/srv/animationunlimited/jobs` |
-| `AU_REMOTE_IMAGE` | `animationunlimited-render:0.1` |
+| `AU_REMOTE_IMAGE` | `animationunlimited-render:0.2` |
 | `AU_REMOTE_CPUS` / `AU_REMOTE_MEMORY` | `2` / `3g` |
 
 Why these limits: the host also runs video-studio (4 CPUs, 7.5 GB). `--cpus 2` caps the render at half the CPUs,
