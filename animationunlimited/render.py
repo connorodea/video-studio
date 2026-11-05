@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from PIL import Image
@@ -204,13 +205,16 @@ def opentoonz(beats: list[dict], frames: list[int], work: Path, log=print, spec:
     script.write_text(toonz_script(beats, frames, tnz, levels, flds, sprites, work.name, grain))
     (work / "toonz" / script.name).write_text(script.read_text())
     log(f"   OpenToonz: building {sum(frames)} frames from {len(beats)} images")
+    t0 = time.monotonic()
     r = subprocess.run([*prefix, str(binary), str(script)], capture_output=True, text=True)
     if not tnz.exists():
         raise RuntimeError(f"OpenToonz did not save {tnz}.\n{(r.stdout + r.stderr)[-1500:]}")
     out_dir = work / "toonz" / "render"
     out_dir.mkdir(exist_ok=True)
-    log("   tcomposer: rendering scene")
+    t1 = time.monotonic()
+    log(f"   OpenToonz: scene built in {t1 - t0:.0f} s; tcomposer: rendering")
     run([*prefix, str(tcomposer), str(tnz), "-o", str(out_dir / "f.png"), "-range", "1", str(sum(frames))])
+    log(f"   tcomposer: {sum(frames)} frames in {time.monotonic() - t1:.0f} s")
     pngs = sorted(out_dir.glob("f*.png"))
     if not pngs:
         raise RuntimeError("tcomposer produced no frames")
