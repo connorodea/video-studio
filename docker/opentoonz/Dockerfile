@@ -1,6 +1,6 @@
 # OpenToonz v1.8.0 built from source (doc/how_to_build_linux.md) on ubuntu:24.04, plus AnimationUnlimited.
 # Build from the repo root:
-#   docker buildx build --platform linux/arm64 --load -f docker/opentoonz/Dockerfile -t animationunlimited-render:0.1 .
+#   docker buildx build --platform linux/arm64 --load -f docker/opentoonz/Dockerfile -t animationunlimited-render:0.2 .
 
 FROM ubuntu:24.04 AS build
 ARG OPENTOONZ_TAG=v1.8.0
@@ -27,6 +27,16 @@ RUN mkdir /src/toonz/build && cd /src/toonz/build && cmake ../sources -DCMAKE_IN
 RUN cd /src/toonz/build && make -j"${JOBS}"
 RUN cd /src/toonz/build && make install
 
+# Local models for animationunlimited.layers: U2-Net (figure matte, Apache-2.0, the rembg release weights) and
+# Depth-Anything-V2-Small (depth, Apache-2.0, onnx-community export). Checked by sha256, no network at render time.
+FROM ubuntu:24.04 AS models
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN mkdir /models && cd /models \
+ && curl -fsSL -o u2net.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx \
+ && curl -fsSL -o depth_anything_v2_small.onnx https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx \
+ && printf '%s\n' '8d10d2f3bb75ae3b6d527c77944fc5e7dcd94b29809d47a739a7a728a912b491  u2net.onnx' \
+      'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c  depth_anything_v2_small.onnx' | sha256sum -c -
+
 FROM ubuntu:24.04 AS runtime
 ENV DEBIAN_FRONTEND=noninteractive
 # Runtime libraries of OpenToonz/tcomposer (found with ldd on the build stage), a virtual X server with
@@ -43,12 +53,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libopencv-calib3d406t64 libopencv-features2d406t64 libopencv-flann406t64 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/opentoonz /opt/opentoonz
+COPY --from=models /models /opt/au/models
 ENV HOME=/root \
     LD_LIBRARY_PATH=/opt/opentoonz/lib/opentoonz \
     OPENTOONZ_BIN=/opt/opentoonz/bin/OpenToonz \
     OPENTOONZ_TCOMPOSER=/opt/opentoonz/bin/tcomposer \
     OPENTOONZ_STUFF=/root/.config/OpenToonz/stuff \
-    QT_QPA_PLATFORM=xcb
+    QT_QPA_PLATFORM=xcb \
+    AU_MODELS_DIR=/opt/au/models
 # The "stuff" directory is OpenToonz's data root; SystemVar.ini points OpenToonz at it. Running a
 # script once makes OpenToonz create the sandbox project that scripts must belong to.
 RUN mkdir -p /root/.config/OpenToonz && cp -r /opt/opentoonz/share/opentoonz/stuff /root/.config/OpenToonz/ \

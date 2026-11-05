@@ -12,7 +12,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import cards, formats, providers
+from . import animate, cards, formats, providers
 
 COMMON = """
 
@@ -44,7 +44,9 @@ YOUR JOB, IN ORDER
    symbolic picture for that beat, restates the style, and lists "key_art" in references.
    You may send several calls of up to 12 images each.
 5. Call submit_storyboard. For each beat give its narration, its image name and a
-   camera motion from the format's motions list (vary them; use "still" sparingly).
+   camera motion from the format's motions list (vary them; use "still" sparingly), and optionally a
+   motion "recipe" for the layered secondary motion: breathe (a figure up close), drift (wide sky or
+   landscape), still_life (a quiet object), or calm (default).
    Also give a YouTube title (under 70 characters), a description (2 short paragraphs),
    tags ({tag_guidance}), thumbnail_text: {thumb_words} words, the most important word in CAPS,
    and `quote` if you have a real one.
@@ -64,7 +66,8 @@ YOUR JOB, IN ORDER (chapter format, N = {n})
    about {seconds_per_image} seconds (about {beat_words} words, never over {max_beat_words}; every word in exactly one beat, never cut a sentence), call
    generate_images with one image per beat (beat_001, beat_002, ... numbered across the whole video,
    at most 12 per call, each listing "key_art" in references), then call submit_chapter with
-   the chapter number and its beats (narration, image, motion). The first words of chapter i
+   the chapter number and its beats (narration, image, motion, optional recipe: calm, breathe, drift or
+   still_life). The first words of chapter i
    are "Number i." Do not read the chapter title aloud as a heading.
 4. Finally call submit_storyboard with: a YouTube title (under 70 characters), a description
    ({n} signs, no timestamps: they are added for you), tags ({tag_guidance}),
@@ -84,6 +87,7 @@ IMAGES_TOOL = {"type": "function", "function": {
 
 BEAT = {"type": "object", "properties": {
     "narration": {"type": "string"}, "image": {"type": "string"}, "motion": {"type": "string"},
+    "recipe": {"type": "string", "enum": list(animate.RECIPES)},
 }, "required": ["narration", "image", "motion"]}
 
 QUOTE = {"type": "object", "description": "A REAL quote with its real author, or omit.", "properties": {
@@ -277,6 +281,8 @@ class Director:
                 p.append(f"beat {i}: image '{b.get('image')}' was not generated")
             if b.get("motion") not in motions:
                 p.append(f"beat {i}: motion '{b.get('motion')}' not in {sorted(motions)}")
+            if b.get("recipe") not in (None, *animate.RECIPES):
+                p.append(f"beat {i}: recipe '{b.get('recipe')}' not in {sorted(animate.RECIPES)}")
             if not str(b.get("narration", "")).strip():
                 p.append(f"beat {i}: empty narration")
             elif (w := len(str(b["narration"]).split())) > self.max_beat_words():

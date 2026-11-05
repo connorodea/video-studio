@@ -14,8 +14,10 @@ import shlex
 import subprocess
 from pathlib import Path
 
+from . import animate
+
 DEFAULTS = {"AU_REMOTE_HOST": "HetznerVS", "AU_REMOTE_ROOT": "/srv/animationunlimited/jobs",
-            "AU_REMOTE_IMAGE": "animationunlimited-render:0.1", "AU_REMOTE_CPUS": "2", "AU_REMOTE_MEMORY": "3g",
+            "AU_REMOTE_IMAGE": "animationunlimited-render:0.2", "AU_REMOTE_CPUS": "2", "AU_REMOTE_MEMORY": "3g",
             "AU_REMOTE_STORAGE": "/mnt/au-storage"}
 
 # The remote side rebuilds all of these, so they are not worth sending.
@@ -59,6 +61,7 @@ def render(work: Path, final: Path, fmt: dict, tts: str, music: str | None, log=
         keep.parent.mkdir(exist_ok=True)
         keep.write_bytes(Path(music).read_bytes())
         args += ["--music", f"/work/music/{keep.name}"]
+    animate.grain_frames(work / "overlay")  # the host has no Drive assets: ship the film-grain frames with the job
     ssh = ["ssh", "-o", "BatchMode=yes", c["AU_REMOTE_HOST"]]
     log(f"   remote: shipping {work} -> {c['AU_REMOTE_HOST']}:{remote_dir}")
     _run([*ssh, "mkdir", "-p", shlex.quote(remote_dir)])
@@ -72,7 +75,7 @@ def render(work: Path, final: Path, fmt: dict, tts: str, music: str | None, log=
     _run([*ssh, f"cd {shlex.quote(remote_dir)} && test -s {mp4} && mkdir -p {shlex.quote(store)} && "
                 f"cp -f {keep} {shlex.quote(store)}/ && test -s {shlex.quote(store)}/{mp4}"])
     # Only now, with the encode safe on the Storage Box, drop the frames and PNG overlays that fill the scratch volume.
-    _run([*ssh, f"cd {shlex.quote(remote_dir)} && rm -rf toonz captions silent.mp4"])
+    _run([*ssh, f"cd {shlex.quote(remote_dir)} && rm -rf toonz captions silent.mp4 images/*_layers"])
     log("   remote: fetching the video")
     _run(["rsync", "-az", "--exclude=silent.mp4", "--include=*.mp4", "--include=thumbnail.png",
           "--include=youtube.json", "--include=captions.srt", "--exclude=*",

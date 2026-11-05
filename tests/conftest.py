@@ -15,6 +15,8 @@ def no_paid_apis(monkeypatch):
     monkeypatch.setattr(openrouter, "post", boom)
     monkeypatch.setattr(media.urllib.request, "urlopen", boom)
     monkeypatch.setattr(providers, "_client", boom)
+    monkeypatch.setenv("AU_ASSETS", "/nonexistent-au-assets")  # no film grain from the real Drive
+    monkeypatch.setenv("AU_LAYERS", "0")  # no ONNX models in unit tests; layered runs opt in
     monkeypatch.delenv("AU_PROVIDER", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
