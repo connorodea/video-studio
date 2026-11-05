@@ -78,13 +78,14 @@ def main(argv: list[str] | None = None) -> int:
     m = sub.add_parser("make", help="direct, animate and render one video")
     m.add_argument("topic")
     m.add_argument("--minutes", type=float, help="override the format's length")
+    m.add_argument("--chapters", type=int, help="chapter count N (chapter formats only)")
     m.add_argument("--script", help="use this narration verbatim instead of letting the director write it")
     m.add_argument("--max-images", type=int, help="hard cap on generated images (cost guard)")
     m.add_argument("--plan-only", action="store_true", help="stop after the storyboard + images")
     r = sub.add_parser("render", help="voice + animate + render an existing storyboard folder")
     r.add_argument("work")
     for q in (m, r):
-        q.add_argument("--format", default="contemplative_ink", help="preset name or path to a format JSON")
+        q.add_argument("--format", default=formats.DEFAULT, help="preset name or path to a format JSON")
         q.add_argument("--backend", choices=["opentoonz", "preview"], default="opentoonz")
         q.add_argument("--tts", choices=["auto", "openai", "say"], default="auto")
         q.add_argument("--music", help="background music file (looped, ducked under the voice)")
@@ -93,8 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         fmt = formats.load(a.format)
         if a.cmd == "make":
-            if a.minutes:
-                fmt["target_minutes"] = a.minutes
+            fmt = formats.size(fmt, a.minutes, a.chapters)
             work = plan(a, fmt)
             if a.plan_only:
                 print(f"storyboard ready: {work / 'storyboard.json'}")

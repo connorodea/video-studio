@@ -10,16 +10,20 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import openrouter
+from . import formats, openrouter
 
-SYSTEM = """You are the director of a faceless YouTube channel. You run the whole production.
+PRODUCTION = """
 
-FORMAT
+PRODUCTION
+You also direct the whole production with tools. The writing brief above says OUTPUT; deliver it
+through the tools below. The script is the narration only: no bracketed section labels in it.
+
+FORMAT SETTINGS
 {format_json}
 
 YOUR JOB, IN ORDER
 1. Write the full narration script for the topic. Length: about {words} words
-   ({minutes} minutes at {wpm} words per minute). Follow the format's script_voice exactly.
+   ({minutes} minutes at {wpm} words per minute). Follow the writing brief exactly.
 2. Split the script into beats of about {seconds_per_image} seconds each (about {beats} beats).
    Every word of the script belongs to exactly one beat. Never cut a sentence in half.
 3. Call generate_images ONCE with a single image named "key_art": the defining image
@@ -31,7 +35,7 @@ YOUR JOB, IN ORDER
 5. Call submit_storyboard. For each beat give its narration, its image name and a
    camera motion from the format's motions list (vary them; use "still" sparingly).
    Also give a YouTube title (under 70 characters), a description (2 short paragraphs),
-   up to 15 tags, and thumbnail_text: {thumb_words} words, the most important word in CAPS.
+   tags ({tag_guidance}), and thumbnail_text: {thumb_words} words, the most important word in CAPS.
 
 Rules: never put text in image prompts. Do not ask the user questions. Use the tools."""
 
@@ -101,14 +105,19 @@ class Director:
                 {"type": "image_url", "image_url": {"url": openrouter.data_url(self.images["key_art"])}}]}]
         return result, extra
 
+    def system_prompt(self) -> str:
+        f = self.fmt
+        words = f.get("words") or round(f["target_minutes"] * f["words_per_minute"])
+        beats = round(f["target_minutes"] * 60 / f["seconds_per_image"])
+        settings = {k: v for k, v in f.items() if k not in ("director_prompt", "description")}
+        return formats.director_prompt(f) + PRODUCTION.format(
+            format_json=json.dumps(settings, indent=1), words=words, minutes=f["target_minutes"],
+            wpm=f["words_per_minute"], seconds_per_image=f["seconds_per_image"], beats=beats,
+            thumb_words=f["thumbnail"]["words"], tag_guidance=f.get("tag_guidance", "up to 15 tags"))
+
     # --- loop ------------------------------------------------------------
     def run(self, topic: str, script: str | None = None, max_turns: int = 30) -> dict:
-        f = self.fmt
-        words = f["target_minutes"] * f["words_per_minute"]
-        beats = round(f["target_minutes"] * 60 / f["seconds_per_image"])
-        system = SYSTEM.format(format_json=json.dumps(f, indent=1), words=words, minutes=f["target_minutes"],
-                               wpm=f["words_per_minute"], seconds_per_image=f["seconds_per_image"],
-                               beats=beats, thumb_words=f["thumbnail"]["words"])
+        system = self.system_prompt()
         user = f"Topic: {topic}"
         if script:
             user += "\n\nUse THIS script verbatim as the narration (skip step 1):\n\n" + script
