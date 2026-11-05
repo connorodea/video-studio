@@ -41,8 +41,8 @@ def test_ships_runs_and_fetches_in_order(work, monkeypatch):
     calls = Calls(work, work / "my-video.mp4")
     assert render(work, calls, monkeypatch) == work / "my-video.mp4"
     kinds = [c[0] + (" docker" if "docker" in c[-1] else "") for c in calls.cmds]
-    assert kinds == ["ssh", "rsync", "ssh docker", "rsync"]
-    mkdir, ship, run, fetch = calls.cmds
+    assert kinds == ["ssh", "rsync", "ssh docker", "ssh", "ssh", "rsync"]
+    mkdir, ship, run, _archive, _clean, fetch = calls.cmds
     assert mkdir[-3:-1] == ["mkdir", "-p"] and mkdir[-1] == "/srv/animationunlimited/jobs/my-topic"
     assert ship[-2:] == [f"{work}/", "HetznerVS:/srv/animationunlimited/jobs/my-topic/"]
     assert fetch[-2:] == ["HetznerVS:/srv/animationunlimited/jobs/my-topic/", f"{work}/"]
@@ -79,7 +79,7 @@ def test_environment_overrides_host_image_and_caps(work, monkeypatch):
 def test_ship_leaves_out_what_the_host_rebuilds_and_fetch_leaves_out_silent_video(work, monkeypatch):
     calls = Calls(work, work / "v.mp4")
     render(work, calls, monkeypatch)
-    ship, fetch = calls.cmds[1], calls.cmds[3]
+    ship, fetch = calls.cmds[1], calls.cmds[5]
     assert "--exclude=toonz/" in ship and "--exclude=*.mp4" in ship and "--delete" not in ship
     assert fetch.index("--exclude=silent.mp4") < fetch.index("--include=*.mp4") and fetch[-3] == "--exclude=*"
     assert "--delete" not in fetch
@@ -106,13 +106,45 @@ def test_a_failed_docker_run_raises_with_the_host_message_and_does_not_fetch(wor
     calls = Calls(work, work / "v.mp4", rc=125)
     with pytest.raises(RuntimeError, match="no such image"):
         render(work, calls, monkeypatch)
-    assert [c[0] for c in calls.cmds] == ["ssh", "rsync", "ssh"]
+    assert [c[0] for c in calls.cmds] == ["ssh", "rsync", "ssh"]  # no archive, no clean-up, no fetch
 
 
 def test_missing_video_after_fetch_is_an_error(work, monkeypatch):
     calls = Calls(work, work / "v.mp4", produce=False)
     with pytest.raises(RuntimeError, match="did not come back"):
         render(work, calls, monkeypatch)
+
+
+def test_video_is_archived_to_the_storage_box_before_scratch_is_cleaned(work, monkeypatch):
+    calls = Calls(work, work / "my-video.mp4")
+    render(work, calls, monkeypatch)
+    archive, clean = calls.cmds[3][-1], calls.cmds[4][-1]
+    assert "cd /srv/animationunlimited/jobs/my-topic" in archive
+    assert "mkdir -p /mnt/au-storage/videos/my-topic" in archive
+    assert "cp -f my-video.mp4 thumbnail.png youtube.json /mnt/au-storage/videos/my-topic/" in archive
+    assert "test -s /mnt/au-storage/videos/my-topic/my-video.mp4" in archive  # copy verified
+    assert clean == "cd /srv/animationunlimited/jobs/my-topic && rm -rf toonz captions silent.mp4"
+    assert "images" not in clean and "*.mp4" not in clean
+
+
+def test_storage_root_can_be_overridden(work, monkeypatch):
+    monkeypatch.setenv("AU_REMOTE_STORAGE", "/mnt/other")
+    calls = Calls(work, work / "v.mp4")
+    render(work, calls, monkeypatch)
+    assert "/mnt/other/videos/my-topic" in calls.cmds[3][-1]
+
+
+def test_failed_archive_keeps_the_frames_and_stops(work, monkeypatch):
+    calls = Calls(work, work / "v.mp4")
+
+    def run(cmd, **kw):
+        if cmd[0] == "ssh" and "au-storage" in cmd[-1]:
+            return subprocess.CompletedProcess(cmd, 1, "", "No space left")
+        return calls(cmd, **kw)
+    monkeypatch.setattr(remote.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="No space left"):
+        remote.render(work, calls.final, {}, "auto", None, log=lambda m: None)
+    assert not any("rm -rf" in c[-1] for c in calls.cmds)
 
 
 def test_job_name_is_a_safe_folder_name(tmp_path):
