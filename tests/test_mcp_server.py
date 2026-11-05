@@ -14,7 +14,7 @@ from mcp.shared.memory import create_connected_server_and_client_session  # noqa
 from video_studio.client import Client, ClientConfig  # noqa: E402
 from video_studio.mcp_server import build_server  # noqa: E402
 
-TOOLS = {"create_job", "job_status", "job_files", "list_templates", "list_voices"}
+TOOLS = {"create_job", "job_status", "job_files", "list_templates", "list_voices", "suggest_clips"}
 
 
 def _server(client, headers):
@@ -112,3 +112,11 @@ def test_main_exits_with_a_message_without_credentials(monkeypatch):
     monkeypatch.setattr("video_studio.client.CONFIG_PATH", Path("/nonexistent/config.json"))
     with pytest.raises(SystemExit, match="VS_API_KEY"):
         main()
+
+
+def test_suggest_clips_through_the_api(isolated_client, make_tenant):
+    _, headers = make_tenant("mcp-clips")
+    server = _server(isolated_client, headers)
+    srt = "1\n00:00:00,000 --> 00:00:30,000\nWhy do 90% of creators fail? They never plan.\n"
+    out = _json(_call(server, "suggest_clips", srt=srt, min_seconds=15, max_seconds=60, count=2))
+    assert out["clips"][0]["virality"]["total"] >= 0
