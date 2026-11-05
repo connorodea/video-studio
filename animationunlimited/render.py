@@ -19,6 +19,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from . import captions, media
 from . import motion as mo
 from .media import fit, run
 
@@ -118,19 +119,29 @@ def preview(beats: list[dict], frames: list[int], work: Path, log=print) -> Path
     return silent
 
 
-def mux(silent: Path, voice: Path, out: Path, srt: Path | None = None,
-        music: Path | None = None, fade: float = 0.8) -> Path:
-    dur = float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                     "-of", "default=nw=1:nk=1", str(voice)]).strip())
-    vf = f"fade=t=in:st=0:d={fade}:color=white,fade=t=out:st={max(0, dur - fade)}:d={fade}:color=white"
-    if srt:
-        vf += f",subtitles={srt}:force_style='FontName=Georgia,FontSize=13,Outline=1,MarginV=36'"
+def mux(silent: Path, voice: Path, out: Path, cues: list | None = None, cap_style: dict | None = None,
+        music: Path | None = None, fade: float = 0.8, work: Path | None = None) -> Path:
+    """Voice + (optional) music under the picture, phrase captions overlaid, fade in and out."""
+    dur = media.duration(voice)
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(silent), "-i", str(voice)]
+    chain, nxt = "[0:v]", 2
+    graph = []
+    if cues:
+        lst = captions.overlay_list(cues, dur, cap_style, work or out.parent)
+        cmd += ["-f", "concat", "-safe", "0", "-i", str(lst)]
+        graph.append(f"[{nxt}:v]fps={mo.FPS}[cap]")
+        graph.append(f"{chain}[cap]overlay=0:0:format=auto[ov]")
+        chain, nxt = "[ov]", nxt + 1
+    graph.append(f"{chain}fade=t=in:st=0:d={fade}:color=black,"
+                 f"fade=t=out:st={max(0, dur - fade):.3f}:d={fade}:color=black[v]")
+    amap = "1:a"
     if music:  # loop the bed, keep it low, duck it under the voice
-        cmd += ["-stream_loop", "-1", "-i", str(music), "-filter_complex",
-                "[2:a]volume=0.25[m];[m][1:a]sidechaincompress=threshold=0.03:ratio=8[d];"
-                "[1:a][d]amix=inputs=2:duration=first:normalize=0[a]", "-map", "0:v", "-map", "[a]"]
-    cmd += ["-vf", vf, "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-c:a", "aac", "-b:a", "192k",
+        cmd += ["-stream_loop", "-1", "-i", str(music)]
+        graph.append(f"[{nxt}:a]volume=0.25[m];[m][1:a]sidechaincompress=threshold=0.03:ratio=8[d];"
+                     "[1:a][d]amix=inputs=2:duration=first:normalize=0[a]")
+        amap = "[a]"
+    cmd += ["-filter_complex", ";".join(graph), "-map", "[v]", "-map", amap,
+            "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-c:a", "aac", "-b:a", "192k",
             "-t", f"{dur:.3f}", "-movflags", "+faststart", str(out)]
     run(cmd)
     return out

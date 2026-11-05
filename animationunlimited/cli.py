@@ -12,7 +12,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import formats, media, render
+from . import captions, formats, media, render
 from . import motion as mo
 from .director import Director
 
@@ -46,7 +46,8 @@ def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | N
         wav = work / "audio" / f"vo_{i + 1:02}.wav"
         if not wav.exists():
             media.tts(b["narration"], wav, fmt, tts_engine)
-        b["seconds"] = media.duration(wav) + GAP
+        b["voiced"] = media.duration(wav)
+        b["seconds"] = b["voiced"] + GAP
         padded = work / "audio" / f"vo_{i + 1:02}_pad.wav"
         media.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-af", f"apad=pad_dur={GAP}", str(padded)])
         wavs.append(padded)
@@ -60,9 +61,16 @@ def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | N
     print(f"[3/4] animating with {backend}")
     silent = (render.opentoonz if backend == "opentoonz" else render.preview)(beats, frames, work)
 
-    srt = media.srt(beats, work / "captions.srt") if fmt.get("captions") else None
-    final = render.mux(silent, voice, work / f"{slug(sb['title'])}.mp4", srt,
-                       Path(music) if music else None, fmt.get("transition_seconds", 0.8))
+    cap, cues = fmt.get("captions") or {}, []
+    if cap.get("enabled"):
+        t = 0.0
+        for b in beats:
+            b["start"] = t
+            t += b["seconds"]
+        cues = captions.cues(beats, cap["words_min"], cap["words_max"])
+        captions.srt(cues, work / "captions.srt", cap["case"])
+    final = render.mux(silent, voice, work / f"{slug(sb['title'])}.mp4", cues, cap,
+                       Path(music) if music else None, fmt.get("transition_seconds", 0.8), work)
     thumb = media.thumbnail(Path(sb["key_art"]), sb["thumbnail_text"], work / "thumbnail.png", fmt["thumbnail"])
     (work / "youtube.json").write_text(json.dumps(
         {"title": sb["title"], "description": sb.get("description", ""), "tags": sb.get("tags", []),
