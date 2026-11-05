@@ -47,14 +47,14 @@ def pose_matrix(q, anchor):
     return animate.forward((sc, dx, -dy, bs, rot, g), a)
 
 
-def measure(a: np.ndarray, b: np.ndarray, region: np.ndarray, patches: int = 24):
+def measure(a: np.ndarray, b: np.ndarray, region: np.ndarray, patches: int = 24, h: int = 48):
     """(dx, dy, scale) of `region` between gray frames a and b, at the region's centroid; None if too small or untextured.
-    Block matching: 96 px patches that lie wholly inside the region are searched for in frame b (normalised
+    Block matching: patches (2h px square) that lie wholly inside the region are searched for in frame b (normalised
     cross-correlation, +-340 px). dx, dy are the patches' median move; scale comes from regressing move on position."""
     if region.sum() < 4000:
         return None
-    inner = cv2.distanceTransform(region.astype(np.uint8), cv2.DIST_L2, 3) > 48
-    inner[:48], inner[-48:], inner[:, :48], inner[:, -48:] = False, False, False, False  # a patch must lie inside the frame
+    inner = cv2.distanceTransform(region.astype(np.uint8), cv2.DIST_L2, 3) > h
+    inner[:h], inner[-h:], inner[:, :h], inner[:, -h:] = False, False, False, False  # a patch must lie inside the frame
     ys, xs = np.nonzero(inner)
     if len(xs) < patches:
         return None
@@ -62,16 +62,16 @@ def measure(a: np.ndarray, b: np.ndarray, region: np.ndarray, patches: int = 24)
     pick = rng.choice(len(xs), size=patches, replace=False)
     pos, mv = [], []
     for x, y in zip(xs[pick], ys[pick]):
-        t = a[y - 48:y + 48, x - 48:x + 48]
+        t = a[y - h:y + h, x - h:x + h]
         if t.std() < 4:
             continue  # flat patch: nothing to match
-        x0, y0 = max(0, x - 48 - 340), max(0, y - 48 - 340)
-        x1, y1 = min(W, x + 48 + 340), min(H, y + 48 + 340)
+        x0, y0 = max(0, x - h - 340), max(0, y - h - 340)
+        x1, y1 = min(W, x + h + 340), min(H, y + h + 340)
         res = cv2.matchTemplate(b[y0:y1, x0:x1], t, cv2.TM_CCOEFF_NORMED)
         _, score, _, loc = cv2.minMaxLoc(res)
         if score > 0.7:
             pos.append((x, y))
-            mv.append((x0 + loc[0] - (x - 48), y0 + loc[1] - (y - 48)))
+            mv.append((x0 + loc[0] - (x - h), y0 + loc[1] - (y - h)))
     if len(mv) < 5:
         return None
     pos, mv = np.array(pos, float), np.array(mv, float)
@@ -88,6 +88,19 @@ def measure(a: np.ndarray, b: np.ndarray, region: np.ndarray, patches: int = 24)
         keep = new
     dx, dy = fx @ [cx, cy, 1], fy @ [cx, cy, 1]
     return (float(dx), float(dy), float(1 + (fx[0] + fy[1]) / 2))
+
+
+def silhouette(ca: np.ndarray, cb: np.ndarray, region: np.ndarray):
+    """(dx, dy, scale) of a flat-coloured figure: colour-key the figure's mean colour in both colour frames and compare
+    the centroids and widths of the keyed pixels. For figures whose cloth has no texture to match."""
+    col = ca[region].mean(0)
+
+    def key(c):
+        m = np.abs(c.astype(np.float32) - col).sum(-1) < 70
+        ys, xs = np.nonzero(m)
+        return (xs.mean(), ys.mean(), np.ptp(xs) + 1) if len(xs) > 500 else None
+    ka, kb = key(ca), key(cb)
+    return None if ka is None or kb is None else (float(kb[0] - ka[0]), float(kb[1] - ka[1]), float(kb[2] / ka[2]))
 
 
 def expected(pa, pb, anchor, c):
@@ -107,15 +120,16 @@ def main(job: Path, sheet: Path, report: Path | None):
         i0, i1 = 2, n - 3  # drawings well inside the beat
         fa, fb = frames[row0 + i0 * STEP], frames[row0 + i1 * STEP]
         ga, gb = gray(fa), gray(fb)
+        ca, cb = cv2.imread(str(fa)), cv2.imread(str(fb))
         # a layer's mask sits next to its picture: L0_far.png -> M0_far.png (paths are the container's /work)
         local = [Path(str(l["src"]).replace("/work", str(job))) for l in p["layers"]]
         masks = [np.asarray(Image.open(f.with_name("M" + f.name[1:])).convert("L")) for f in local]
         for i, l in enumerate(p["layers"]):
             reg = visible_region(masks, i)
-            m = measure(ga, gb, reg)
+            kind = l["name"].split("_")[2]
+            m = silhouette(ca, cb, reg) if kind == "figure" else measure(ga, gb, reg)
             ys, xs = np.nonzero(reg)
             e = expected(l["poses"][i0], l["poses"][i1], l["anchor"], (xs.mean(), ys.mean())) if len(xs) else None
-            kind = l["name"].split("_")[2]
             rows.append({"beat": p["name"], "layer": kind, "pixels": int(reg.sum()),
                          "measured_dx_dy_scale": None if m is None else [round(v, 2) for v in m],
                          "planned_dx_dy_scale": None if e is None else [round(v, 2) for v in e]})

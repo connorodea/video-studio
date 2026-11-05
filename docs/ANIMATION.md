@@ -93,3 +93,23 @@ OpenToonz builds one drawing per layer per 2 frames, so cost rises with layer co
 ### 5. Not done (on purpose)
 
 Frame-by-frame redrawing, lip sync, character rigging, per-limb animation, any generative video model.
+
+## Measured (2026-11-05, arm64 container, 2 CPUs, 3 GB, no network)
+
+Two synthetic scene images (`docker/opentoonz/make_layered_job.py`), 13.6 s of video, rendered by OpenToonz in
+`animationunlimited-render:0.2`. `docker/opentoonz/measure_motion.py` compares rendered frames with the plan
+(block matching on each layer's visible pixels). Move in px between an early and a late frame, measured vs planned:
+
+| Beat | Layer | Measured dx,dy | Planned dx,dy |
+|---|---|---|---|
+| 1 pan_right | far | 109.0, 0.0 | 108.6, 0.0 |
+| 1 | mid | 127.0, 0.0 | 126.9, 0.0 |
+| 1 | near | 238.8, 0.0 | 239.2, 0.0 |
+| 2 zoom_in | far | -3.1, -9.1 | -3.3, -9.3 |
+| 2 | figure | 18.0, -5.4 | 17.8, -5.5 |
+| 2 | mid | -11.7, -4.4 | -11.7, -4.5 |
+| 2 | near | -1.3, 32.1 | -1.4, 32.5 |
+
+The beat 1 figure could not be measured (colour-key method failed); it is visibly moving in `proof_sheet.jpg`.
+Cost: 36 s of render time per video second here (scene build 234 s, tcomposer 153 s for 326 frames). Peak memory
+about 1.7 GB with drawings built in chunks of 72; unchunked it rose past 2.9 GB for 10 s of video.
