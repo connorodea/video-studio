@@ -21,8 +21,9 @@ from . import motion as mo
 
 W, H = mo.W, mo.H
 MODEL_FILES = {"depth": "depth_anything_v2_small.onnx", "matte": "u2net.onnx"}
-BAND_NAMES = {3: ["far", "mid", "near"], 4: ["far", "midfar", "midnear", "near"]}
+BAND_NAMES = {2: ["far", "near"], 3: ["far", "mid", "near"], 4: ["far", "midfar", "midnear", "near"]}
 MIN_FIGURE, MAX_FIGURE = 0.004, 0.6  # matte area, as a fraction of the frame, that counts as "a figure"
+REVEAL = 80  # px of the back layer behind a nearer band that are in-painted (the most a layer can uncover)
 BLEED = 7  # px a band's alpha extends under the nearer band, so moving layers show no seam
 
 
@@ -126,17 +127,23 @@ def _inpaint(rgb: np.ndarray, hole: np.ndarray) -> np.ndarray:
 
 
 def _bands(depth: np.ndarray, valid: np.ndarray, n: int) -> np.ndarray:
-    """Band label 0 (far) .. n-1 (near) for every pixel, from depth quantiles over `valid`. A (nearly) flat depth
+    """Band label 0 (far) .. n-1 (near) for every pixel, from depth quantiles over `valid`. A plateau of equal depth
+    (a flat sky is often exactly 0) stays whole in one band instead of emptying its neighbour. A (nearly) flat depth
     map says nothing, so the picture is cut into horizontal bands instead (top = far, as in a landscape)."""
     h, w = depth.shape
     vals = depth[valid] if valid.any() else depth.ravel()
+    d = depth
     if float(np.ptp(vals)) < 0.03:
         d = np.tile(np.linspace(0, 1, h, dtype=np.float32)[:, None], (1, w))
         vals = d[valid] if valid.any() else d.ravel()
-    else:
-        d = depth
-    cuts = np.quantile(vals, [i / n for i in range(1, n)])
-    lab = np.digitize(d, cuts).astype(np.uint8)
+    cuts, rest = [], vals
+    for left in range(n, 1, -1):
+        if rest.size == 0:
+            break
+        q = float(np.quantile(rest, 1 / left))
+        cuts.append(q)
+        rest = rest[rest > q]
+    lab = np.digitize(d, cuts, right=True).astype(np.uint8)  # ties go to the lower (farther) band
     return cv2.medianBlur(lab, 15)  # no salt-and-pepper bands from depth noise
 
 
@@ -158,24 +165,29 @@ def split(src: Path, out_dir: Path, *, bands: int = 3, depth_fn=None, matte_fn=N
     hole_fig = cv2.dilate(fig, np.ones((13, 13), np.uint8)).astype(bool) if fig is not None else np.zeros((H, W), bool)
     plate = _inpaint(rgb, hole_fig)  # the picture with the figure removed
     lab = _bands(depth, ~hole_fig, bands)
-    names = BAND_NAMES[bands]
+    present = [i for i in range(bands) if ((lab == i) & ~hole_fig).any()]
+    if len(present) < 2:  # depth gave one band only: cut by height instead
+        lab = _bands(np.zeros((H, W), np.float32), ~hole_fig, bands)
+        present = [i for i in range(bands) if ((lab == i) & ~hole_fig).any()]
+    names = BAND_NAMES.get(len(present), BAND_NAMES[bands][:len(present)])
 
-    items = []  # (depth, kind, rgb, alpha, anchor)
-    for i, name in enumerate(names):
+    items, prev = [], 0.0  # (depth, kind, rgb, alpha, anchor): bands in order, then the figure slotted in by its depth
+    for rank, i in enumerate(present):
         band = ((lab == i) & ~hole_fig).astype(np.uint8)
-        d = float(depth[band.astype(bool)].mean()) if band.any() else (i + 0.5) / bands
-        if i == 0:  # the back layer is opaque everywhere; whatever is nearer is filled from the far pixels
-            img, alpha = _inpaint(plate, ~band.astype(bool) & ~hole_fig), np.full((H, W), 255, np.uint8)
+        prev = max(prev, float(depth[band.astype(bool)].mean()))  # band depth never goes down the stack
+        if rank == 0:  # the back layer is opaque everywhere; nearer content next to it is in-painted so its edges can be revealed
+            near = cv2.distanceTransform((1 - band).astype(np.uint8), cv2.DIST_L2, 3)
+            img, alpha = _inpaint(plate, (near <= REVEAL) & (band == 0)), np.full((H, W), 255, np.uint8)
         else:  # a band's alpha reaches BLEED px under the band in front of it
             grown = cv2.dilate(band, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * BLEED + 1,) * 2))
             alpha, img = _soft(np.minimum(grown, ((lab >= i) | (band > 0)).astype(np.uint8))), plate
-        items.append((d, name, img, alpha, None))
+        items.append((prev, names[rank], img, alpha, None))
     if fig is not None:
         ys, xs = np.nonzero(fig)
         foot = ys >= ys.max() - max(2, int(0.03 * (ys.max() - ys.min())))
-        items.append((float(np.median(depth[fig.astype(bool)])), "figure", rgb, _soft(fig),
-                      [round(float(xs[foot].mean()), 1), float(ys.max())]))
-    items.sort(key=lambda t: t[0])
+        fd = float(np.median(depth[fig.astype(bool)]))
+        at = sum(1 for it in items if it[0] <= fd)  # behind every band that is no nearer than the figure
+        items.insert(max(at, 1), (fd, "figure", rgb, _soft(fig), [round(float(xs[foot].mean()), 1), float(ys.max())]))
 
     manifest = []
     for order, (d, kind, img, alpha, anchor) in enumerate(items):
