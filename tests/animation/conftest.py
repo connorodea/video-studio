@@ -4,7 +4,7 @@ import subprocess
 import pytest
 from PIL import Image
 
-from video_studio.animation import images, media, openrouter, providers
+from video_studio.animation import env, images, media, openrouter, providers
 
 
 @pytest.fixture(autouse=True)
@@ -19,11 +19,19 @@ def no_paid_apis(monkeypatch):
     monkeypatch.setattr(providers, "_client", boom)
     monkeypatch.setenv("AU_ASSETS", "/nonexistent-au-assets")  # no film grain from the real Drive
     monkeypatch.setenv("AU_LAYERS", "0")  # no ONNX models in unit tests; layered runs opt in
-    monkeypatch.delenv("AU_PROVIDER", raising=False)
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    for k in (*images.KEYS.values(), "AU_IMAGE_PROVIDER", "AU_IMAGE_REFERENCE"):
+    # Clear each setting under both names: env.get reads the VS_ name first, so a developer's .env must not leak in.
+    for k in (
+        "AU_PROVIDER",
+        "OPENROUTER_API_KEY",
+        "OPENAI_API_KEY",
+        *images.KEYS.values(),
+        "AU_IMAGE_PROVIDER",
+        "AU_IMAGE_REFERENCE",
+    ):
         monkeypatch.delenv(k, raising=False)
+        monkeypatch.delenv(env.vs_name(k), raising=False)
+    for k in ("AU_ASSETS", "AU_LAYERS"):
+        monkeypatch.delenv(env.vs_name(k), raising=False)
     monkeypatch.setattr(images, "_request", boom)  # tests that want HTTP script it themselves
     monkeypatch.setattr(images, "_dead", set())
     monkeypatch.setattr(images, "_usage", {})

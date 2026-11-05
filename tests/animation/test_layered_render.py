@@ -6,8 +6,8 @@ import subprocess
 import numpy as np
 import pytest
 from PIL import Image
-from test_layers import fake_depth, fake_matte, scene
 
+from tests.animation.test_layers import fake_depth, fake_matte, scene
 from video_studio.animation import animate, layers, render
 from video_studio.animation import motion as mo
 

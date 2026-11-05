@@ -750,6 +750,15 @@ def visuals(_tenant_id: TenantId) -> dict:
     return visuals_catalog(get_settings())
 
 
+@app.get("/v1/animation")
+def animation(_tenant_id: TenantId) -> dict:
+    """Whether this server takes animated jobs (kind "animated"), why not when it does not, and the formats."""
+    from video_studio.animation.job import FORMATS, unavailable_reason
+
+    reason = unavailable_reason(get_settings())
+    return {"enabled": reason is None, "reason": reason, "formats": list(FORMATS)}
+
+
 @app.get("/v1/templates")
 def templates(_tenant_id: TenantId) -> list[dict]:
     from video_studio.templates import catalog

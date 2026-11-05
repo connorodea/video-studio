@@ -200,6 +200,10 @@ Request body (`application/json`, required) — `JobCreate`:
 | `caption_emoji` | boolean | no | Icons above key words (money, fast, idea …) on or off; needs `caption_style` (`422` without). Default: the style's own setting |
 | `speed` | number | no | 0.7–1.3, narration speed; 1.0 is the voice's natural pace (about 172 wpm). Default: the template's pace. Works with every engine (espeak: 172 × speed wpm; Voicebox: the audio's tempo is changed by this factor); not with `source_upload_id`. The director pipeline keeps its own 140–160 wpm pace gate and ignores it. Echoed in `JobOut.options.speed` |
 | `visuals` | string | no | `"ai"` (paid AI images, plus an AI clip for the first scenes) or `"stock"` (free Pexels/Pixabay footage, else procedural; **no paid media call is made**). Default: `"ai"` on a server whose `VS_MEDIA_PROVIDER` is `replicate` or `fal`, else `"stock"` (see `GET /v1/visuals`). Any other value is `422`; not with `source_upload_id` (`422`). `"ai"` on a server without a Replicate or fal key falls back to stock and the job's `result.warnings` says so. With the director pipeline, `"stock"` gives it no image generators. Echoed in `JobOut.options.visuals` |
+| `kind` | string | no | `"short"` (default): the 1080x1920 video made from a template. `"animated"`: a long-form 1920x1080 animated video made from a format preset by the animation director (see [`GET /v1/animation`](#get-v1animation)). An animated job needs `topic`; `script` is optional; `source_upload_id`, `voiceover_upload_id`, `voice`, `speed`, `visuals`, `transition`, `effects` and caption options are `422`. A server that does not take animated jobs answers `422` with the reason. Echoed in `JobOut.options.kind` |
+| `animation_format` | string | no | `"short_reflection"` (default) or `"long_listicle"`; `kind: "animated"` only (`422` otherwise). Echoed in `JobOut.options.format` |
+| `minutes` | number | no | Above 0, at most 180: the animated video's length. Default: the format's own. A length above the plan's longest video is shortened to it. `kind: "animated"` only |
+| `chapters` | integer | no | 1–40: chapter count for `long_listicle`. `kind: "animated"` only |
 
 Caption options are echoed in `JobOut.options` (`caption_style`, `caption_font`, `caption_emoji`) and recorded in
 the job's `timeline.json` (`caption_preset`, and `caption_font` with the font copied into the job directory, so a
@@ -477,6 +481,21 @@ Responses: `200` — `{"tenant_id", "name", "plan", "limits": {"monthly_render_s
 
 ```bash
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/account"
+```
+
+### `GET /v1/animation`
+
+Whether this server takes animated jobs (`kind: "animated"` in `POST /v1/jobs`). The operator turns them on with
+`VS_ANIMATION_ENABLED=true`; they also need a director key (`VS_OPENAI_API_KEY` or `VS_OPENROUTER_API_KEY`) and an
+image key (`VS_REPLICATE_API_TOKEN`, `VS_FAL_API_KEY` or `VS_RUNWARE_API_KEY`).
+
+Parameters: `Authorization` header.
+
+Responses: `200` — `{"enabled": bool, "reason": string | null, "formats": ["short_reflection", "long_listicle"]}`;
+`reason` says why `enabled` is `false` and is `null` when it is `true`.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/animation"
 ```
 
 ### `GET /v1/templates`
