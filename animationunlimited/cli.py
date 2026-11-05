@@ -73,6 +73,10 @@ def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | N
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw = sys.argv[1:] if argv is None else argv
+    if raw[:1] == ["plan"]:  # thin hook: the planner package owns its parser
+        from .planner.cli import main as plan_main
+        return plan_main(raw[1:])
     p = argparse.ArgumentParser(prog="au", description="AI-directed faceless YouTube videos, animated in OpenToonz.")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("make", help="direct, animate and render one video")
@@ -81,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--script", help="use this narration verbatim instead of letting the director write it")
     m.add_argument("--max-images", type=int, help="hard cap on generated images (cost guard)")
     m.add_argument("--plan-only", action="store_true", help="stop after the storyboard + images")
+    sub.add_parser("plan", help="content-planning assistant on the OpenAI Agents API (au plan --help)")
     r = sub.add_parser("render", help="voice + animate + render an existing storyboard folder")
     r.add_argument("work")
     for q in (m, r):

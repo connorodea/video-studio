@@ -3,7 +3,7 @@ name = "animationunlimited"
 version = "0.1.0"
 description = "AI-directed faceless YouTube videos, animated in OpenToonz"
 requires-python = ">=3.12"
-dependencies = ["pillow>=10"]
+dependencies = ["pillow>=10", "openai>=3.46"]
 
 [project.scripts]
 au = "animationunlimited.cli:main"
@@ -13,7 +13,8 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["animationunlimited", "animationunlimited.formats"]
+packages = ["animationunlimited", "animationunlimited.formats", "animationunlimited.planner"]
 
 [tool.setuptools.package-data]
 "animationunlimited.formats" = ["*.json"]
+"animationunlimited.planner" = ["*.json"]
