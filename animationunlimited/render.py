@@ -38,7 +38,9 @@ def fields(beats: list[dict], spec: dict | None, salt: str) -> list[list[list[fl
 
 def toonz_script(beats: list[dict], frames: list[int], tnz: Path, levels_dir: Path,
                  flds: list | None = None, sprites: dict | None = None) -> str:
-    plan = [{"name": f"beat_{i + 1:02}", "src": b["frame_image"],
+    # Level names must not end in a digit: OpenToonz 1.8 Scene.newLevel hangs forever on the second of
+    # "beat_01", "beat_02" (it looks for a free numbered name), so every name ends in "_lv".
+    plan = [{"name": f"beat_{i + 1:02}_lv", "src": b["frame_image"],
              "poses": [[round(s, 5), round(dx, 2), round(-dy, 2)]  # OpenToonz y is up
                        for s, dx, dy in mo.drawings(b["motion"], n)],
              "parts": (flds[i] if flds else [])}
@@ -69,7 +71,9 @@ for (var i = 0; i < plan.length; i++) {{
     lv.setFrame(k + 1, b.image);
     for (var r = 0; r < STEP; r++) s.setCell(row++, 0, lv, k + 1);
   }}
-  lv.save({json.dumps(str(levels_dir))} + "/" + p.name + "..png");
+  var png = {json.dumps(str(levels_dir))} + "/" + p.name + "..png";
+  lv.save(png);
+  lv.path = png;  // Level.save() alone leaves the scene pointing at an unsaved +extras .tif: tcomposer renders blank frames
   print("AnimationUnlimited: " + p.name + " done (" + p.poses.length + " drawings)");
 }}
 s.save({json.dumps(str(tnz))});
