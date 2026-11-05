@@ -35,3 +35,5 @@
    watermark; real crossfades between images (formats name a `transition_seconds`, only the start/end fade exists);
    exact pause control (one TTS call per sentence + measured silence; today one call per beat + `sentence_pause_s`);
    a long (2 h) director run keeps one growing conversation and has never been tried; its budget is ~650 images (~$50).
+
+10. DONE (feat/production-spec): JSON production spec + templates + `au spec` + OTIO/FCPXML export; see `docs/PRODUCTION_SPEC.md`.

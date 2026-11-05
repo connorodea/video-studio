@@ -27,9 +27,14 @@ au batch topics.txt --backend preview                        # one video per lin
 
 The `.tnz` scene stays editable in OpenToonz, so any beat can be hand-tuned.
 
+## Production spec
+
+One JSON file (`schemas/production.schema.json`) describes a whole video; templates with `extends` and `{{variables}}`
+build it, `au spec render` runs it, `au spec export` writes OTIO / FCPXML 1.10. See `docs/PRODUCTION_SPEC.md`.
+
 ## Formats
 
-A format preset (`animationunlimited/formats/*.json`) holds everything that makes one video type
+A format preset (a spec template, `animationunlimited/spec/templates/*.template.json`) holds everything that makes one video type
 repeatable: length and pacing, the director's system-prompt text, image style bible, camera moves,
 caption style, intro/chapter cards, particles, voice, music mix and thumbnail. Numbers come from
 the measurements in `docs/reference/`. `--format PATH` loads your own JSON.

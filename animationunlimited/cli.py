@@ -41,6 +41,9 @@ def plan(a, fmt: dict, topic: str) -> Path:
     sb = Director(fmt, work, budget, **({"plan_edit": True} if getattr(a, "finisher", "ffmpeg") == "resolve" else {})).run(topic, script)
     sb["format"] = fmt["name"]
     (work / "storyboard.json").write_text(json.dumps(sb, indent=2))
+    from .spec import convert  # the same run as a validated production spec, next to the storyboard
+    spec = convert.storyboard_to_spec(sb, fmt, topic, models=convert.models_used(), source="director")
+    (work / "production.json").write_text(spec.model_dump_json(indent=2, by_alias=True, exclude_none=True))
     return work
 
 
@@ -83,9 +86,9 @@ def produce(work: Path, fmt: dict, backend: str, tts_engine: str, music: str | N
         if not wav.exists():
             media.tts(sg["narration"], wav, fmt, tts_engine)
         sg["voiced"] = media.duration(wav)
-        sg["seconds"] = sg["voiced"] + gap
+        sg["seconds"] = max(sg["voiced"] + gap, float(sg.get("hold") or 0))  # spec beat `seconds` is a minimum hold
         padded = work / "audio" / f"vo_{nb:02}_pad.wav"
-        media.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-af", f"apad=pad_dur={gap}", str(padded)])
+        media.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-af", f"apad=pad_dur={sg['seconds'] - sg['voiced']:.3f}", str(padded)])
         wavs.append(padded)
     timeline.starts(segs)
     music = finish.music_for(fmt, music)
@@ -177,6 +180,9 @@ def main(argv: list[str] | None = None) -> int:
     if raw[:1] == ["assets"]:  # thin hook: the asset library owns its parser
         from .assets import main as assets_main
         return assets_main(raw[1:])
+    if raw[:1] == ["spec"]:  # thin hook: the spec package owns its parser
+        from .spec.cli import main as spec_main
+        return spec_main(raw[1:])
     if raw[:1] in (["finish"], ["resolve"]):  # thin hook: the resolve package owns these parsers
         from .resolve.cli import main as resolve_main
         return resolve_main(raw)
@@ -187,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--script", help="use this narration verbatim instead of letting the director write it")
     _make_args(m)
     sub.add_parser("assets", help="the editing-asset library: scan, list, show (au assets --help)")
+    sub.add_parser("spec", help="production spec: new, validate, render, export OTIO/FCPXML (au spec --help)")
     sub.add_parser("plan", help="content-planning assistant on the OpenAI Agents API (au plan --help)")
     r = sub.add_parser("render", help="voice + animate + render an existing storyboard folder")
     r.add_argument("work")
