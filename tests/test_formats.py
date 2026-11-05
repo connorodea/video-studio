@@ -30,7 +30,7 @@ def test_short_matches_measured_v1():
     assert f["tts_voice"] == "ash" and f["audio"]["target_lufs"] == -16
     assert f["captions"]["case"] == "sentence" and (f["captions"]["words_min"], f["captions"]["words_max"]) == (3, 9)
     assert f["captions"]["y_pct"] == 55 and f["intro_card"]["seconds"] == 10 and f["chapters"] is None
-    assert 35 <= f["seconds_per_image"] <= 50
+    assert f["seconds_per_image"] == 12  # Connor, 2026-11-05: faster than v1's measured 42 s so short cuts stay lively
 
 
 def test_long_matches_measured_v2():

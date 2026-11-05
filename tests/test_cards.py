@@ -177,3 +177,24 @@ def test_produce_end_to_end_offline(tmp_path, monkeypatch):
     assert "KEY MOMENTS\n00:00 INTRO\n00:03 1. FIRST SIGN" in yt["description"]
     assert yt["description"].rstrip().endswith("CONCLUSION") or "CONCLUSION" in yt["description"]
     assert (tmp_path / "captions.srt").read_text().count("-->") >= 5
+
+
+def test_director_rejects_a_beat_over_twice_the_target_length_then_accepts_split_beats(tmp_path, monkeypatch):
+    monkeypatch.setattr(openrouter, "generate_image", fake_image)
+    fmt = formats.size(formats.load("short_reflection"))
+    assert fmt["seconds_per_image"] == 12
+    d = Director(fmt, tmp_path, 5, log=lambda *_: None)
+    assert round(d.beat_words()) == 28 and d.max_beat_words() == 55
+    long = {"narration": " ".join(["word"] * 125), "image": "beat_01", "motion": "zoom_in"}
+    ok = {"narration": " ".join(["word"] * 30), "image": "beat_01", "motion": "zoom_in"}
+    d.images["beat_01"] = tmp_path / "x.png"
+    assert any("125 words" in p for p in d.check({"beats": [long]}))
+    assert d.check({"beats": [ok]}) == []
+    d.images["beat_02"] = tmp_path / "y.png"
+    assert d.check({"beats": [dict(ok, narration=" ".join(["w"] * 55))]}) == []   # at the limit
+
+
+def test_director_prompt_states_words_per_beat(tmp_path):
+    p = Director(formats.size(formats.load("short_reflection"), 3), tmp_path, 18, log=print).system_prompt()
+    flat = " ".join(p.split())
+    assert "about 12 seconds" in flat and "about 28 words per beat" in flat and "over 55 words is rejected" in flat

@@ -37,7 +37,7 @@ the measurements in `docs/reference/`. `--format PATH` loads your own JSON.
 | | `short_reflection` (default) | `long_listicle` |
 |---|---|---|
 | Length | ~10 min, ~1,400 words, 138 wpm | ~2 h, hook + N chapters x ~1,300 words + conclusion (`--chapters N`, default 12) |
-| Image | one every ~42 s, dark painterly, one figure | one every ~11 s, dusk matte painting, lone figure |
+| Image | one every ~12 s, dark painterly, one figure | one every ~11 s, dusk matte painting, lone figure |
 | Camera | slow zoom / pan / drift | none (still) |
 | Captions | 3-9 word phrases, sentence case, bold sans, 55% height, fade | 3-7 word phrases, ALL CAPS serif, 50% height, hard cut |
 | Cards | black quote card, 10 s | quote card 9 s + black `N. TITLE` chapter cards 7.5 s, dip to black |

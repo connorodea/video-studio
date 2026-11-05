@@ -34,7 +34,8 @@ SINGLE = """
 YOUR JOB, IN ORDER
 1. Write the full narration script for the topic. Length: about {words} words
    ({minutes} minutes at {wpm} words per minute). Follow the writing brief exactly.
-2. Split the script into beats of about {seconds_per_image} seconds each (about {beats} beats).
+2. Split the script into beats of about {seconds_per_image} seconds each (about {beats} beats, about
+   {beat_words} words per beat; a beat over {max_beat_words} words is rejected, so split it).
    Every word of the script belongs to exactly one beat. Never cut a sentence in half.
 3. Call generate_images ONCE with a single image named "key_art": the defining image
    of this video in the format's style_bible. You will be shown the result.
@@ -60,7 +61,7 @@ YOUR JOB, IN ORDER (chapter format, N = {n})
 3. Work through the script in order: chapter 0 is the hook ({hook_words} words), chapters 1..{n}
    are the numbered chapters (about {chapter_words} words each), chapter {after} is the
    conclusion ({conclusion_words} words). For each chapter in turn: split its narration into beats of
-   about {seconds_per_image} seconds (every word in exactly one beat, never cut a sentence), call
+   about {seconds_per_image} seconds (about {beat_words} words, never over {max_beat_words}; every word in exactly one beat, never cut a sentence), call
    generate_images with one image per beat (beat_001, beat_002, ... numbered across the whole video,
    at most 12 per call, each listing "key_art" in references), then call submit_chapter with
    the chapter number and its beats (narration, image, motion). The first words of chapter i
@@ -131,6 +132,13 @@ class Director:
         ch = self.fmt.get("chapters")
         return ch["count"] if ch else 0
 
+    def beat_words(self) -> float:
+        """Words one beat should hold: the format's seconds per image at its speaking rate."""
+        return self.fmt["seconds_per_image"] * self.fmt["words_per_minute"] / 60
+
+    def max_beat_words(self) -> int:
+        return int(2 * self.beat_words())
+
     def tools(self) -> list[dict]:
         if self.n:
             return [IMAGES_TOOL, PLAN_TOOL, CHAPTER_TOOL, _submit_tool(False)]
@@ -197,7 +205,8 @@ class Director:
         ch = f.get("chapters") or {}
         job = (CHAPTERS if self.n else SINGLE).format(
             words=words, minutes=f["target_minutes"], wpm=f["words_per_minute"], beats=beats,
-            seconds_per_image=f["seconds_per_image"], thumb_words=f["thumbnail"]["words"],
+            seconds_per_image=f["seconds_per_image"], beat_words=round(self.beat_words()),
+            max_beat_words=self.max_beat_words(), thumb_words=f["thumbnail"]["words"],
             tag_guidance=f.get("tag_guidance", "up to 15 tags"), n=self.n, after=self.n + 1,
             hook_words=ch.get("hook_words"), chapter_words=ch.get("chapter_words"),
             conclusion_words=ch.get("conclusion_words"))
@@ -270,6 +279,10 @@ class Director:
                 p.append(f"beat {i}: motion '{b.get('motion')}' not in {sorted(motions)}")
             if not str(b.get("narration", "")).strip():
                 p.append(f"beat {i}: empty narration")
+            elif (w := len(str(b["narration"]).split())) > self.max_beat_words():
+                p.append(f"beat {i}: {w} words is too long for one image; keep beats to about "
+                         f"{round(self.beat_words())} words ({self.fmt['seconds_per_image']} s), never over "
+                         f"{self.max_beat_words()}. Split it into more beats, each with its own image.")
         if not sb.get("beats"):
             p.append("no beats")
         return p
