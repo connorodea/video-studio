@@ -137,10 +137,12 @@ def classify(rel: str, ext: str, info: dict) -> str:
 
 
 def rights_for(rel: str, cat: str) -> str:
-    """Only music can be someone else's work: covers and streaming songs are `unlicensed`, never auto-selected."""
+    """Music covers and streaming songs, and trial/demo fonts, are `unlicensed`: indexed, never auto-selected."""
+    low = rel.lower()
+    if cat == "font":  # trial / demo / personal-use builds forbid commercial video work
+        return "unlicensed" if re.search(r"trial|personaluse|personal.use|[-_ ]demo", low) else "own"
     if cat != "music":
         return "own"
-    low = rel.lower()
     if any(f in low for f in UNLICENSED_FOLDERS):
         return "unlicensed"
     if "music - audio recordings" in low:

@@ -152,3 +152,9 @@ def test_unusable_override_is_an_error(lib_root, tmp_path):
     lib = assets.scan(lib_root, log=lambda *a: None)
     with pytest.raises(RuntimeError):
         finish.choose({"name": "t"}, lut="not-a-lut", lib=lib)
+
+
+def test_trial_fonts_are_unlicensed():
+    assert assets.rights_for("raw/x/EastmanRomanTrial-Bold.otf", "font") == "unlicensed"
+    assert assets.rights_for("raw/x/CFJohnDoePERSONALUSE-Regula.ttf", "font") == "unlicensed"
+    assert assets.rights_for("raw/x/Inter-Regular.ttf", "font") == "own"
