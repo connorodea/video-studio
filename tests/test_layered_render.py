@@ -31,9 +31,10 @@ def test_layered_script_has_one_level_and_column_per_layer(tmp_path, split_beat)
     assert [l["name"] for l in p["layers"]] == ["beat_01_far_lv", "beat_01_mid_lv", "beat_01_figure_lv", "beat_01_near_lv"]
     assert not any(l["name"][-1].isdigit() for l in p["layers"])
     assert all(len(l["poses"]) == 24 and len(l["poses"][0]) == 6 for l in p["layers"])
-    assert "s.setCell(row, li, cols[li], k + 1)" in js          # layer li -> column li
+    assert "s.setCell(row, li, cols[li][Math.floor(k / CH)], k % CH + 1)" in js  # layer li -> column li
     assert "OCOL = 4" in js                                      # overlay column above the four layers
     assert js.index("lv.save(png)") < js.index("lv.path = png") < js.index("s.save(")
+    assert f"CH = {render.CHUNK}" in js and "gc();" in js     # levels are built, saved and freed in chunks
     assert 'new Transform();' in js and ".rotate(q[4])" in js    # sway about the feet
 
 
@@ -125,3 +126,14 @@ def test_overlay_grain_goes_on_the_top_column_only_when_present(tmp_path, split_
     some = render.toonz_script([split_beat], [48], tmp_path / "v.tnz", tmp_path, grain=["/g0.png", "/g1.png"])
     assert "var grain = [];" in none and '"/g0.png"' in some
     assert mo.W == 1920
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_chunk_names_are_unique_and_never_end_in_a_digit(tmp_path, split_beat):
+    js = render.toonz_script([split_beat], [48], tmp_path / "v.tnz", tmp_path)
+    fn = re.search(r"function chunkName.*?\n\}", js, re.S).group(0)
+    out = subprocess.run(["node", "-e", fn + "; var n = []; for (var c = 0; c < 80; c++) n.push(chunkName('beat_01_far_lv', c));"
+                          "console.log(JSON.stringify(n));"], capture_output=True, text=True, check=True).stdout
+    names = json.loads(out)
+    assert len(set(names)) == 80 and not any(n[-1].isdigit() for n in names) and names[0] == "beat_01_far_lv"
+    assert names[1] == "beat_01_far_a_lv"
