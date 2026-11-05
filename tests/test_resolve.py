@@ -523,3 +523,48 @@ def test_au_finish_reuses_the_folder_without_reanimating(tmp_path, monkeypatch):
     assert cli.main(["finish", str(tmp_path), "--with", "resolve"]) == 0
     assert (tmp_path / "quiet.mp4").exists() and (tmp_path / "youtube.json").exists()
     assert cli.main(["finish", str(tmp_path / "missing"), "--with", "resolve"]) == 1
+
+
+# --- pack inventory and install ---------------------------------------------------
+@pytest.fixture
+def packdir(tmp_path):
+    root = tmp_path / "pack"
+    files = {"LUTS/Warm.cube": "a", "LUTS/Cold.cube": "bb", "TRANSITIONS/burn.mov": "c" * 10, "OVERLAYS/grain.mp4": "d" * 20,
+             "MOTION TEMPLATES/Clean Title.setting": "t", "DAVINCI RESOLVE/Pack.drfx": "p", "FONTS/x.ttf": "f",
+             "SFX/whoosh.wav": "w", "BG_MUSIC/bed.mp3": "m", "Webshare 1 proxy.txt": "SECRET", "VIDMATION/.DS_Store": "x"}
+    for rel, body in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(body)
+    return root
+
+
+def test_inventory_counts_by_type_and_skips_credentials(packdir):
+    from animationunlimited.resolve import pack
+    inv = pack.inventory(packdir)
+    assert inv["LUTs"]["files"] == 2 and inv["Transitions"]["files"] == 1 and inv["Overlays"]["files"] == 1
+    assert inv["Resolve .drfx"]["files"] == 1 and inv["Fusion .setting / .comp"]["files"] == 1
+    assert inv["Titles / templates"]["files"] == 2 and inv["SFX"]["files"] == 1 and inv["Music"]["files"] == 1
+    assert "Other" not in inv and "SECRET" not in pack.markdown(packdir) and "proxy" not in pack.markdown(packdir).lower().replace("inventory", "")
+    assert "| LUTs | 2 | 3 B |" in pack.markdown(packdir)
+
+
+def test_install_copies_never_overwrites_and_uninstall_undoes(packdir, tmp_path, monkeypatch):
+    from animationunlimited.resolve import pack
+    sup = tmp_path / "Resolve"
+    monkeypatch.setattr(pack, "LUT_DIR", sup / "LUT/AnimationUnlimited")
+    monkeypatch.setattr(pack, "TEMPLATES", sup / "Fusion/Templates")
+    man = sup / "m.json"
+    quiet = lambda *_: None
+    dry = pack.install(packdir, dry_run=True, manifest=man, log=quiet)
+    assert len(dry["planned"]) == 4 and not sup.exists()
+    r = pack.install(packdir, manifest=man, log=quiet)
+    assert r["copied"] == 4 and (sup / "LUT/AnimationUnlimited/Warm.cube").read_text() == "a"
+    assert (sup / "Fusion/Templates/Edit/Titles/AnimationUnlimited/Clean Title.setting").exists()
+    assert (sup / "Fusion/Templates/Pack.drfx").exists() and not list(sup.rglob("*roxy*"))
+    assert pack.install(packdir, manifest=man, log=quiet)["same"] == 4              # idempotent
+    mine = sup / "LUT/AnimationUnlimited/Warm.cube"
+    mine.write_text("edited by hand")                                               # a different file of that name
+    r = pack.install(packdir, manifest=man, log=quiet)
+    assert len(r["conflict"]) == 1 and mine.read_text() == "edited by hand"
+    assert pack.uninstall(man, log=quiet) == 4 + 1 - 1 and mine.read_text() == "edited by hand"
+    assert not (sup / "Fusion/Templates/Pack.drfx").exists()
