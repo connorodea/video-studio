@@ -152,6 +152,10 @@ def tags_for(rel: str, cat: str, info: dict) -> list[str]:
     t = {SYNONYMS.get(w, w) for w in tokens(Path(rel).with_suffix("").as_posix())}
     t = {w for w in t if not re.fullmatch(r"\d+", w)}
     low = rel.lower()
+    if re.search(r"film.?burn", low):
+        t.add("film-burn")
+    if re.search(r"light.?leak", low):
+        t.add("light-leak")
     if "black & white" in low or "b&w" in low:
         t.add("bw")
     if cat == "music" and ("background_music" in low or "bg_music" in low):
