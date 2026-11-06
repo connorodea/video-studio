@@ -154,6 +154,9 @@ class Client:
     def caption_fonts(self) -> list:
         return self._check(self._get("/v1/caption-fonts"))
 
+    def get_font(self, font_id: str) -> dict:
+        return self._check(self._get(f"/v1/caption-fonts/{font_id}"))
+
     def upload_caption_font(self, path: Path, license_attestation: str, name: str = "") -> dict:
         params = {"filename": path.name, "license_attestation": license_attestation, "name": name}
         r = self.http.post("/v1/caption-fonts", params=params, content=path.read_bytes(), timeout=60)

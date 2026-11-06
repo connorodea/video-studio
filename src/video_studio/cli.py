@@ -10,6 +10,11 @@ from pathlib import Path
 
 TERMINAL = {"succeeded", "failed", "cancelled"}
 
+# Command groups that live in their own module, video_studio/cli_<name>.py. Each module has register(sub), which adds
+# its parsers to the top-level sub-command action and sets func=<handler> on each; main() dispatches them like the
+# built-in commands. A group can add to a built-in command (e.g. `fonts show`) through subcommands().
+GROUP_MODULES: tuple[str, ...] = ("fonts",)
+
 
 # ---------- server-side admin commands (run where the database is reachable) ----------
 
@@ -1147,6 +1152,26 @@ def _demo(args: argparse.Namespace) -> int:
     return 0 if passed else 1
 
 
+def subcommands(sub: argparse._SubParsersAction, name: str, **kw) -> argparse._SubParsersAction:
+    """The sub-command action of top-level command `name`, so a group module can add to a built-in command.
+    If `name` is not a command yet, it is created with `kw` (e.g. help=...) and an empty sub-command action."""
+    parser = sub.choices.get(name)
+    if parser is None:
+        parser = sub.add_parser(name, **kw)
+        return parser.add_subparsers(dest=f"{name}_cmd", required=True)
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action
+    raise ValueError(f"command {name!r} has no sub-commands to add to")
+
+
+def _register_groups(sub: argparse._SubParsersAction) -> None:
+    import importlib
+
+    for name in GROUP_MODULES:
+        importlib.import_module(f"video_studio.cli_{name}").register(sub)
+
+
 def _menu(args: argparse.Namespace) -> int:
     from video_studio.menu.app import run
 
@@ -1454,6 +1479,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--usd", required=True, help="the charge in the provider's console; 0 if it did not bill")
     p.add_argument("--note", required=True, help="where the figure came from")
     p.set_defaults(func=_agent_reconcile)
+
+    _register_groups(sub)
 
     args = parser.parse_args(argv)
     if args.no_color:
