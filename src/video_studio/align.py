@@ -18,6 +18,7 @@ class Word:
     text: str
     start_ms: int
     end_ms: int
+    probability: float | None = None  # ASR confidence 0-1 when the engine reports it
 
 
 def _load_wav_16k(path: Path):
@@ -115,7 +116,8 @@ class WhisperAligner:
                     continue
                 start_ms = max(0, round(float(w.start) * 1000))
                 end_ms = max(start_ms + 1, round(float(w.end) * 1000))
-                raw.append(Word(text, start_ms, end_ms))
+                prob = getattr(w, "probability", None)
+                raw.append(Word(text, start_ms, end_ms, float(prob) if prob is not None else None))
         raw.sort(key=lambda word: (word.start_ms, word.end_ms))
         clamped: list[Word] = []
         for word in raw:
@@ -123,7 +125,7 @@ class WhisperAligner:
             if clamped and start < clamped[-1].end_ms:
                 start = clamped[-1].end_ms
             end = max(start + 1, word.end_ms)
-            clamped.append(Word(word.text, start, end))
+            clamped.append(Word(word.text, start, end, word.probability))
         return clamped
 
 
