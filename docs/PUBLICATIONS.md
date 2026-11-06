@@ -1,7 +1,7 @@
 # Publications
 
 A publication is the durable record of one intent: put one rendered video file on one channel profile
-(`docs/CHANNELS.md`). Code: `src/video_studio/publications.py`, table `publications` (migration `0016`).
+(`docs/CHANNELS.md`). Code: `src/video_studio/publications.py`, table `publications` (migration `0022`).
 
 Status: domain layer, HTTP API (`/v1/publications`, `src/video_studio/publication_api.py`; see docs/API.md
 "Publications") and the worker loop (Celery task `video_studio.publish_due` plus the periodic pass), off by default

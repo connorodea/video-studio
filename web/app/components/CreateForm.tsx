@@ -5,7 +5,17 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CaptionFont } from "@/lib/captionFonts";
 import { previewUrl, type CaptionStyleOption } from "@/lib/captionStyles";
+import {
+  LOCAL_VOICE_PREFIX,
+  LocalVoiceboxClient,
+  LocalVoiceboxError,
+  isLocalVoice,
+  type LocalProfile,
+} from "@/lib/localVoicebox";
+import { useLocalVoicebox } from "@/lib/useLocalVoicebox";
 import { parseRecommendation, type Recommendation, type Template } from "@/lib/templates";
+import { UploadError, uploadFile } from "@/lib/upload";
+import type { VisualsCatalog, VisualsId } from "@/lib/visuals";
 import { MAX_SPEED, MIN_SPEED, isVoiceboxVoice, type Voice } from "@/lib/voices";
 import { Icon } from "./Icon";
 import { TemplateFrame } from "./TemplateFrame";
@@ -21,6 +31,26 @@ const EXAMPLES = [
   "The 5-minute history of coffee",
 ];
 
+interface Transition {
+  id: string;
+  kind: string;
+  name: string;
+}
+
+const DEFAULT_TRANSITIONS: Transition[] = [
+  { id: "auto", kind: "template", name: "Template default" },
+  { id: "none", kind: "none", name: "Hard cuts" },
+];
+
+function parseTransitions(raw: unknown): Transition[] {
+  if (!Array.isArray(raw)) return DEFAULT_TRANSITIONS;
+  const rows = raw.filter(
+    (t): t is Transition =>
+      typeof t === "object" && t !== null && typeof t.id === "string" && typeof t.name === "string" && typeof t.kind === "string",
+  );
+  return rows.some((t) => t.id === "auto") ? rows : DEFAULT_TRANSITIONS;
+}
+
 const SCRIPT_EXAMPLE = `[ocean waves at sunset] The moon pulls on the ocean.
 
 [earth from space] As Earth turns, coasts pass through the bulge. <break 1s> Then the water drops away.`;
@@ -34,6 +64,29 @@ const SCRIPT_MAX = 5000;
 const WPM = 172;
 
 type Mode = "topic" | "script";
+
+// POST /v1/drafts `style`; "" lets the writer choose.
+const SCRIPT_STYLES: [string, string][] = [
+  ["", "Any style"],
+  ["listicle", "List"],
+  ["story", "Story"],
+  ["how-to", "How-to"],
+  ["news", "News"],
+  ["motivational", "Motivational"],
+];
+
+// "Voicebox on this computer" (VS-11-006): the browser runs these steps; the server never calls the local URL.
+type RelayStep = "script" | "speech" | "upload" | "job";
+type StepState = "pending" | "active" | "done" | "failed";
+const RELAY_STEPS: [RelayStep, string][] = [
+  ["script", "Write the script"],
+  ["speech", "Make the voiceover on your Voicebox"],
+  ["upload", "Upload the voiceover"],
+  ["job", "Start the video"],
+];
+const PREVIEW_LINE = "Hi! This is how I sound narrating your video.";
+
+class StepError extends Error {}
 
 /** The text a caption preview shows: the first spoken words, without markup. */
 function sampleLine(mode: Mode, topic: string, script: string): string {
@@ -67,12 +120,14 @@ export function CreateForm({
   voiceboxError = null,
   captionStyles = [],
   fonts = [],
+  visuals = { default: null, options: [] },
 }: {
   initialTemplates: Template[];
   voices?: Voice[];
   voiceboxError?: string | null;
   captionStyles?: CaptionStyleOption[];
   fonts?: CaptionFont[];
+  visuals?: VisualsCatalog;
 }) {
   const router = useRouter();
   const notify = useToast();
@@ -80,8 +135,15 @@ export function CreateForm({
   const [mode, setMode] = useState<Mode>("topic");
   const [topic, setTopic] = useState("");
   const [script, setScript] = useState("");
+  const [scriptStyle, setScriptStyle] = useState("");
+  // Set after "Write the script first": the script fields then edit this draft, and Generate renders it.
+  const [draftId, setDraftId] = useState<string | null>(null);
+  const [drafting, setDrafting] = useState(false);
   const [template, setTemplate] = useState(templates.some((t) => t.id === "bold") ? "bold" : templates[0].id);
   const [recommended, setRecommended] = useState<Recommendation | null>(null);
+  const [transitions, setTransitions] = useState<Transition[]>(DEFAULT_TRANSITIONS);
+  const [transition, setTransition] = useState("auto");
+  const [effects, setEffects] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [voice, setVoice] = useState("");
   // "" = the template's own captions (captions are burned in either way).
@@ -89,12 +151,21 @@ export function CreateForm({
   const [captionFont, setCaptionFont] = useState("");
   // null = the template's pace; a number is sent as the job's speed.
   const [speed, setSpeed] = useState<number | null>(null);
+  // null = the server's default visuals; only an explicit pick is sent with the job.
+  const [visualsChoice, setVisualsChoice] = useState<VisualsId | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const kokoroVoices = voices.filter((v) => v.provider !== "voicebox");
   const voiceboxVoices = voices.filter((v) => v.provider === "voicebox");
   const [busy, setBusy] = useState(false);
+  const localUrl = useLocalVoicebox();
+  const [localProfiles, setLocalProfiles] = useState<LocalProfile[]>([]);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [relay, setRelay] = useState<Record<RelayStep, StepState> | null>(null);
+  const [relayDetail, setRelayDetail] = useState<Partial<Record<RelayStep, string>>>({});
+  const relayAbort = useRef<AbortController | null>(null);
+  const previews = useRef(new Map<string, string>());
   const touched = useRef(false);
   const topicRef = useRef<HTMLTextAreaElement>(null);
   const scriptRef = useRef<HTMLTextAreaElement>(null);
@@ -119,6 +190,47 @@ export function CreateForm({
     };
   }, [templates]);
 
+  // A Voicebox on this computer: the browser lists its profiles. Nothing here reaches our server.
+  useEffect(() => {
+    if (!localUrl) return;
+    const ctl = new AbortController();
+    new LocalVoiceboxClient(localUrl)
+      .profiles(ctl.signal)
+      .then((p) => {
+        setLocalProfiles(p);
+        setLocalError(null);
+      })
+      .catch((err) => {
+        if (err instanceof LocalVoiceboxError && err.kind === "cancelled") return;
+        setLocalError(err instanceof Error ? err.message : "Your Voicebox could not be reached.");
+      });
+    return () => ctl.abort();
+  }, [localUrl]);
+
+  useEffect(() => {
+    const urls = previews.current;
+    return () => urls.forEach((u) => URL.revokeObjectURL(u));
+  }, []);
+
+  const localProfile = isLocalVoice(voice) ? localProfiles.find((p) => p.id === voice.slice(LOCAL_VOICE_PREFIX.length)) : undefined;
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/transitions")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (!cancelled && body) setTransitions(parseTransitions(body));
+      })
+      .catch(() => {
+        // Without the list the form still offers the template default and hard cuts.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const packOnly = transitions.find((t) => t.id === transition)?.kind === "pack";
+
   function pick(id: string) {
     touched.current = true;
     setTemplate(id);
@@ -129,6 +241,24 @@ export function CreateForm({
     if (!voice || !audio) return;
     setPreviewing(true);
     setPreviewError(null);
+    if (isLocalVoice(voice)) {
+      try {
+        if (!localUrl || !localProfile) throw new Error("This voice is no longer on your Voicebox.");
+        let src = previews.current.get(voice);
+        if (!src) {
+          const speech = await new LocalVoiceboxClient(localUrl).speak(localProfile, PREVIEW_LINE, { deadlineMs: 5 * 60_000 });
+          src = URL.createObjectURL(speech.audio);
+          previews.current.set(voice, src);
+        }
+        audio.src = src;
+        await audio.play();
+      } catch (err) {
+        setPreviewError(err instanceof Error ? err.message : "Your Voicebox could not make a preview.");
+      } finally {
+        setPreviewing(false);
+      }
+      return;
+    }
     audio.src = `/api/voices/${encodeURIComponent(voice)}/preview`;
     try {
       await audio.play();
@@ -146,6 +276,54 @@ export function CreateForm({
   function applyExample(text: string) {
     setTopic(text);
     topicRef.current?.focus();
+  }
+
+  /** The script for review only: no job, no quota. The "My own script" fields become its editor. */
+  async function writeDraft() {
+    const trimmed = topic.trim();
+    if (trimmed.length < MIN) {
+      setError(`Write at least ${MIN} characters so the script has something to work with.`);
+      topicRef.current?.focus();
+      return;
+    }
+    setDrafting(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/drafts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic: trimmed, ...(scriptStyle ? { style: scriptStyle } : {}) }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || typeof body.id !== "string") {
+        setError(apiError(res.status, body));
+        return;
+      }
+      setDraftId(body.id);
+      setTopic(body.title);
+      setScript(body.script);
+      setMode("script");
+      scriptRef.current?.focus();
+    } catch {
+      setError("Could not reach the server. Check your connection and try again.");
+    } finally {
+      setDrafting(false);
+    }
+  }
+
+  /** Save the edits, then start the draft's job with the options on this form. */
+  async function renderDraft(id: string, title: string, text: string, options: Record<string, unknown>): Promise<Response> {
+    const saved = await fetch(`/api/drafts/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, script: text }),
+    });
+    if (!saved.ok) return saved;
+    return fetch(`/api/drafts/${id}/render`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(options),
+    });
   }
 
   async function submit(e: React.FormEvent) {
@@ -166,22 +344,30 @@ export function CreateForm({
       scriptRef.current?.focus();
       return;
     }
+    if (isLocalVoice(voice)) {
+      await relayJob(trimmed, mode === "script" ? scriptText : null);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/jobs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          topic: trimmed,
-          template,
-          ...(mode === "script" ? { script: scriptText } : {}),
-          ...(voice ? { voice } : {}),
-          ...(speed !== null ? { speed } : {}),
-          ...(captionStyle ? { caption_style: captionStyle } : {}),
-          ...(captionStyle && captionFont ? { caption_font: captionFont } : {}),
-        }),
-      });
+      const options = {
+        template,
+        ...(voice ? { voice } : {}),
+        ...(speed !== null ? { speed } : {}),
+        ...(transition !== "auto" ? { transition } : {}),
+        ...(effects ? {} : { effects: false }),
+        ...(captionStyle ? { caption_style: captionStyle } : {}),
+        ...(captionStyle && captionFont ? { caption_font: captionFont } : {}),
+        ...(visualsChoice ? { visuals: visualsChoice } : {}),
+      };
+      const res = draftId
+        ? await renderDraft(draftId, trimmed, scriptText, options)
+        : await fetch("/api/jobs", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ topic: trimmed, ...(mode === "script" ? { script: scriptText } : {}), ...options }),
+          });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(apiError(res.status, body));
@@ -197,17 +383,105 @@ export function CreateForm({
     }
   }
 
+  function stepTo(step: RelayStep, state: StepState, detail?: string) {
+    setRelay((r) => (r ? { ...r, [step]: state } : r));
+    if (detail !== undefined) setRelayDetail((d) => ({ ...d, [step]: detail }));
+  }
+
+  /** Script from our API -> speech from the local Voicebox (browser fetch) -> voiceover upload -> job. */
+  async function relayJob(title: string, ownScript: string | null) {
+    if (!localUrl || !localProfile) {
+      setError("This voice is no longer on your Voicebox. Pick another voice, or test the connection in Settings.");
+      return;
+    }
+    const ctl = new AbortController();
+    relayAbort.current = ctl;
+    setBusy(true);
+    setError(null);
+    setRelayDetail({});
+    setRelay({ script: "active", speech: "pending", upload: "pending", job: "pending" });
+    let step: RelayStep = "script";
+    try {
+      const res = await fetch("/api/scripts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic: title, ...(ownScript ? { script: ownScript } : {}) }),
+        signal: ctl.signal,
+      });
+      const written = await res.json().catch(() => ({}));
+      if (!res.ok || typeof written.text !== "string") throw new StepError(apiError(res.status, written));
+      const words = written.text.split(/\s+/).filter(Boolean).length;
+      stepTo("script", "done", `${words} words`);
+
+      step = "speech";
+      stepTo("speech", "active", "Sending the script to your Voicebox…");
+      const speech = await new LocalVoiceboxClient(localUrl).speak(localProfile, written.text, {
+        signal: ctl.signal,
+        onState: (s) => stepTo("speech", "active", s === "loading_model" ? "Voicebox is loading its model…" : "Voicebox is speaking…"),
+      });
+      stepTo("speech", "done", `${(speech.audio.size / 1024 / 1024).toFixed(1)} MB of audio`);
+
+      step = "upload";
+      stepTo("upload", "active", "0%");
+      const file = new File([speech.audio], speech.filename, { type: speech.audio.type || "audio/wav" });
+      const upload = await uploadFile(file, (sent, total) => stepTo("upload", "active", `${Math.floor((sent / total) * 100)}%`), ctl.signal);
+      if (upload.status !== "ready") throw new StepError(upload.error ?? "The voiceover was not accepted.");
+      stepTo("upload", "done", `${((upload.duration_ms ?? 0) / 1000).toFixed(1)} s`);
+
+      step = "job";
+      stepTo("job", "active");
+      const jobRes = await fetch("/api/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic: title,
+          template,
+          voiceover_upload_id: upload.id,
+          ...(transition !== "auto" ? { transition } : {}),
+          ...(effects ? {} : { effects: false }),
+          ...(captionStyle ? { caption_style: captionStyle } : {}),
+          ...(captionStyle && captionFont ? { caption_font: captionFont } : {}),
+          ...(visualsChoice ? { visuals: visualsChoice } : {}),
+        }),
+        signal: ctl.signal,
+      });
+      const job = await jobRes.json().catch(() => ({}));
+      if (!jobRes.ok) throw new StepError(apiError(jobRes.status, job));
+      stepTo("job", "done");
+      notify("Video queued with your Voicebox voiceover.", "success");
+      if (typeof job.id === "string") router.push(`/jobs/${job.id}`);
+      else router.refresh();
+    } catch (err) {
+      const cancelled = ctl.signal.aborted || (err instanceof LocalVoiceboxError && err.kind === "cancelled");
+      const msg = cancelled
+        ? "Cancelled. No video was started."
+        : err instanceof StepError || err instanceof LocalVoiceboxError || err instanceof UploadError
+          ? err.message === "network"
+            ? "The upload lost its connection. Try again."
+            : err.message
+          : "Could not reach the server. Check your connection and try again.";
+      stepTo(step, "failed");
+      setError(msg);
+    } finally {
+      relayAbort.current = null;
+      setBusy(false);
+    }
+  }
+
   const selected = templates.find((t) => t.id === template);
-  const voiceName = voices.find((v) => v.id === voice)?.name ?? "Server default";
+  const voiceName = localProfile?.name ?? voices.find((v) => v.id === voice)?.name ?? "Server default";
+  const visualsOptions = visuals.options.filter((o) => o.available);
+  const visualsShown = visuals.options.find((o) => o.id === (visualsChoice ?? visuals.default));
   const scriptWords = script.replace(/\[[^\]]*\]/g, " ").replace(/<break[^>]*>/gi, " ").trim().split(/\s+/).filter(Boolean).length;
   const estSeconds = mode === "script" && scriptWords > 0 ? Math.round((scriptWords / (WPM * (speed ?? 1))) * 60) : null;
 
   const summary: [string, string][] = [
-    ["Source", mode === "script" ? "Your script" : "Topic, script written for you"],
+    ["Source", draftId ? "Drafted script, edited by you" : mode === "script" ? "Your script" : "Topic, script written for you"],
     ["Look", selected?.name ?? "Bold"],
-    ["Voice", voiceName + (voice && isVoiceboxVoice(voice) ? " (Voicebox)" : "")],
-    ["Speed", speed === null ? "Template pace" : `${speed.toFixed(2)}×`],
+    ["Voice", voiceName + (voice && isVoiceboxVoice(voice) ? " (Voicebox)" : localProfile ? " (this computer)" : "")],
+    ["Speed", localProfile ? "Set by your Voicebox" : speed === null ? "Template pace" : `${speed.toFixed(2)}×`],
     ["Captions", captionStyles.find((c) => c.id === captionStyle)?.name ?? "Template captions"],
+    ["Visuals", visualsShown?.name ?? "Server default"],
     ["Format", "9:16 · 1080×1920 MP4"],
     ...(estSeconds !== null ? ([["Length", `About ${estSeconds} s`]] as [string, string][]) : []),
   ];
@@ -217,7 +491,7 @@ export function CreateForm({
       {busy ? (
         <>
           <span aria-hidden className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-          Starting…
+          {relay ? "Working…" : "Starting…"}
         </>
       ) : (
         <>
@@ -253,6 +527,7 @@ export function CreateForm({
                     checked={mode === id}
                     onChange={() => {
                       setMode(id);
+                      setDraftId(null);
                       setError(null);
                     }}
                     className="sr-only"
@@ -294,6 +569,7 @@ export function CreateForm({
             </div>
 
             {mode === "topic" ? (
+              <>
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <span className="mr-1 text-sm text-muted">Try</span>
                 {EXAMPLES.map((ex) => (
@@ -307,8 +583,35 @@ export function CreateForm({
                   </button>
                 ))}
               </div>
+              <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-line pt-4">
+                <label className="flex items-center gap-2 text-sm">
+                  <span className="font-medium">Script style</span>
+                  <select
+                    data-testid="script-style"
+                    value={scriptStyle}
+                    onChange={(e) => setScriptStyle(e.target.value)}
+                    className="rounded-xl bg-sunken px-3 py-2 text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {SCRIPT_STYLES.map(([id, name]) => (
+                      <option key={id} value={id}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button type="button" data-testid="write-draft" onClick={writeDraft} disabled={drafting || busy} className={button.secondary}>
+                  {drafting ? "Writing…" : "Write the script first"}
+                </button>
+                <p className="w-full text-[13px] text-muted">Read and edit the script before you render. Nothing is charged until you render.</p>
+              </div>
+              </>
             ) : (
               <div className="mt-5">
+                {draftId ? (
+                  <p data-testid="draft-notice" className="mb-3 rounded-xl bg-sunken px-3 py-2 text-sm">
+                    Your draft is ready. Edit it, then generate the video. Nothing is charged until then.
+                  </p>
+                ) : null}
                 <label htmlFor="script" className="block text-sm font-medium">
                   Script
                 </label>
@@ -409,6 +712,41 @@ export function CreateForm({
             ) : null}
           </fieldset>
 
+          <fieldset className="mt-6">
+            <legend className="text-sm font-medium">Transitions and effects</legend>
+            <p className="mt-1 text-sm text-muted">Every look adds scene transitions, a colour grade and film texture. Change them here.</p>
+            <div className="mt-3 flex flex-col gap-4 sm:flex-row sm:items-center">
+              <label className="flex items-center gap-3 text-sm">
+                <span className="font-medium">Transition</span>
+                <select
+                  data-testid="transition"
+                  value={transition}
+                  onChange={(e) => {
+                    setTransition(e.target.value);
+                    if (transitions.find((t) => t.id === e.target.value)?.kind === "pack") setEffects(true);
+                  }}
+                  className="rounded-xl bg-sunken px-3 py-2 text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {transitions.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  data-testid="effects"
+                  checked={effects}
+                  disabled={packOnly}
+                  onChange={(e) => setEffects(e.target.checked)}
+                  className="size-4 accent-current"
+                />
+                <span>Film effects (grade, texture, music, sound)</span>
+              </label>
+            </div>
+          </fieldset>
           {captionStyles.length > 0 ? (
             <fieldset className="mt-6 rounded-3xl bg-surface p-5 ring-1 ring-line sm:p-7">
               <legend className="sr-only">Caption style</legend>
@@ -479,6 +817,47 @@ export function CreateForm({
               </div>
             </fieldset>
           ) : null}
+
+          {visualsOptions.length > 0 ? (
+            <fieldset className="mt-6 rounded-3xl bg-surface p-5 ring-1 ring-line sm:p-7">
+              <legend className="sr-only">Visuals</legend>
+              <p className="font-display text-xl font-semibold tracking-[-0.01em]" aria-hidden>
+                Visuals
+              </p>
+              <p className="mt-1 text-sm text-muted">AI images cost money per video; free stock costs nothing.</p>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Visuals">
+                {visualsOptions.map((o) => {
+                  const checked = (visualsChoice ?? visuals.default) === o.id;
+                  return (
+                    <label
+                      key={o.id}
+                      data-testid={`visuals-${o.id}`}
+                      className={`block cursor-pointer rounded-2xl p-4 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring ${
+                        checked ? "bg-sunken ring-2 ring-ink" : "ring-1 ring-line hover:bg-sunken"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="visuals-create"
+                        value={o.id}
+                        checked={checked}
+                        onChange={() => setVisualsChoice(o.id)}
+                        aria-label={o.name}
+                        className="sr-only"
+                      />
+                      <span className="block text-[15px] font-semibold">
+                        {o.name}
+                        {o.id === visuals.default ? <span className="ml-2 text-[13px] font-normal text-muted">default</span> : null}
+                      </span>
+                      <span className="mt-1 block text-[13px] text-muted" data-testid={`visuals-${o.id}-cost`}>
+                        {o.cost_note}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+          ) : null}
         </Step>
 
         <Step n={3} id="step-voice" title="Pick a voice">
@@ -496,7 +875,7 @@ export function CreateForm({
                     setVoice(e.target.value);
                     setPreviewError(null);
                   }}
-                  disabled={voices.length === 0}
+                  disabled={voices.length === 0 && localProfiles.length === 0}
                   className="block h-11 w-full min-w-0 rounded-xl bg-sunken px-3 text-[15px] text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
                 >
                   <option value="">Server default voice</option>
@@ -505,6 +884,15 @@ export function CreateForm({
                       {kokoroVoices.map((v) => (
                         <option key={v.id} value={v.id}>
                           {v.name} · {v.language_name} · {v.gender}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null}
+                  {localProfiles.length > 0 ? (
+                    <optgroup label="On this computer" data-testid="local-voices">
+                      {localProfiles.map((p) => (
+                        <option key={p.id} value={`${LOCAL_VOICE_PREFIX}${p.id}`}>
+                          {p.name} · {p.language.toUpperCase()} · this computer
                         </option>
                       ))}
                     </optgroup>
@@ -529,21 +917,36 @@ export function CreateForm({
                   className={`${button.secondary} h-11 shrink-0`}
                 >
                   <Icon name="play" className="size-4" />
-                  {previewing ? (isVoiceboxVoice(voice) ? "Generating…" : "Loading…") : "Preview"}
+                  {previewing ? (isVoiceboxVoice(voice) || isLocalVoice(voice) ? "Generating…" : "Loading…") : "Preview"}
                 </button>
               </div>
               <audio ref={audioRef} preload="none" className="hidden" onError={() => voice && setPreviewError("No preview for this voice.")} />
               <p className="mt-2 text-[13px] text-muted" data-testid="voice-help" aria-live="polite">
                 {previewError ??
-                  (voices.length === 0
+                  (voices.length === 0 && localProfiles.length === 0
                     ? "This server narrates with its default voice."
                     : [
                         kokoroVoices.length ? `${kokoroVoices.length} built-in voices` : "",
+                        localProfiles.length ? `${localProfiles.length} on this computer` : "",
                         voiceboxVoices.length ? `${voiceboxVoices.length} from your Voicebox` : "",
                       ]
                         .filter(Boolean)
                         .join(" · ") + ".")}
               </p>
+              {localError ? (
+                <p className="mt-1 text-[13px] text-warn" data-testid="local-voicebox-unreachable">
+                  Voicebox on this computer: {localError}{" "}
+                  <Link href="/settings#integrations" className="font-medium underline underline-offset-4">
+                    Test it in Settings
+                  </Link>
+                </p>
+              ) : null}
+              {localProfile ? (
+                <p className="mt-1 text-[13px] text-muted" data-testid="local-voice-help">
+                  Your browser sends the script to Voicebox at {localUrl?.replace(/^https?:\/\//, "")}, then uploads the
+                  speech. Keep this page open until the video starts.
+                </p>
+              ) : null}
               {voiceboxError ? (
                 <p className="mt-1 text-[13px] text-warn" data-testid="voicebox-unreachable">
                   Your Voicebox could not be reached, so its voices are hidden.{" "}
@@ -577,16 +980,18 @@ export function CreateForm({
                 value={speed ?? 1}
                 aria-valuetext={speed === null ? "Template pace" : `${speed.toFixed(2)} times`}
                 onChange={(e) => setSpeed(Number(e.target.value))}
-                className="mt-2 block h-11 w-full cursor-pointer accent-[var(--color-accent)]"
+                disabled={!!localProfile}
+                className="mt-2 block h-11 w-full cursor-pointer accent-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
               />
               <div className="flex justify-between text-xs text-muted" aria-hidden>
                 <span>Slower</span>
                 <span>Faster</span>
               </div>
+              {localProfile ? <p className="mt-1 text-[13px] text-muted">Your Voicebox sets the pace of its voiceover.</p> : null}
               <button
                 type="button"
                 onClick={() => setSpeed(null)}
-                disabled={speed === null}
+                disabled={speed === null || !!localProfile}
                 className={`${button.ghost} -ml-3 mt-1 h-9`}
               >
                 Use the template&apos;s pace
@@ -621,6 +1026,37 @@ export function CreateForm({
               </div>
             ))}
           </dl>
+          {relay ? (
+            <ol className="mt-4 space-y-2 text-sm" data-testid="relay-progress" aria-live="polite" aria-label="Progress">
+              {RELAY_STEPS.map(([id, label]) => {
+                const st = relay[id];
+                return (
+                  <li key={id} data-testid={`relay-step-${id}`} data-state={st} className="flex items-start gap-2">
+                    <span aria-hidden className="mt-0.5 grid size-4 shrink-0 place-items-center">
+                      {st === "done" ? (
+                        <Icon name="check" className="size-4 text-success" />
+                      ) : st === "active" ? (
+                        <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                      ) : st === "failed" ? (
+                        <Icon name="alert" className="size-4 text-danger" />
+                      ) : (
+                        <span className="size-2 rounded-full bg-faint" />
+                      )}
+                    </span>
+                    <span className={st === "pending" ? "text-muted" : ""}>
+                      {label}
+                      {relayDetail[id] ? <span className="block text-xs text-muted">{relayDetail[id]}</span> : null}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          ) : null}
+          {busy && relay ? (
+            <button type="button" onClick={() => relayAbort.current?.abort()} className={`${button.ghost} mt-2 w-full`}>
+              Cancel
+            </button>
+          ) : null}
           {error ? (
             <div className="mt-4">
               <Notice title="Video not created">{error}</Notice>

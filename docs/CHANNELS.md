@@ -3,7 +3,7 @@
 A channel profile is one YouTube channel a tenant runs. It drives production (voice, template, captions,
 format, length) and will drive publication (destination channel, credential, timezone, cadence, spend limits).
 API: [API.md#channel-profiles](API.md#channel-profiles). Code: `src/video_studio/channels.py`,
-`src/video_studio/channel_api.py`. Migration `0015`.
+`src/video_studio/channel_api.py`. Migration `0021`.
 
 ## Versioning and job snapshots
 
