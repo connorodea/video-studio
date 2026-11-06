@@ -902,7 +902,7 @@ on the project. `{conversation_id, run_id, status, reply, edits, diff, jobs}`: t
 
 Body `{aspect: source|9:16, caption_style?, normalize}`. Queues a job that renders the current cut. Files: `output.mp4`
 (or `output.m4a` for audio), `captions.srt`, `transcript.{txt,srt,vtt,json}`, `edit.otio`, `edit.fcpxml`, `edit.edl`,
-`edl.json`. The result has `duration_ms`, `width`, `height`, `cuts`, `removed_ms`.
+`cut.json`. The result has `duration_ms`, `width`, `height`, `cuts`, `removed_ms`.
 
 ### `POST /v1/studio/projects/{project_id}/clips`
 

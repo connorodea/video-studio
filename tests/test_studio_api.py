@@ -176,7 +176,7 @@ def test_render_makes_a_playable_video_of_the_cut_with_captions_and_edit_files(
     assert (streams["video"]["width"], streams["video"]["height"]) == (640, 360)
     assert abs(float(probe(video)["format"]["duration"]) * 1000 - edited) < 250
     files = client.get(f"/v1/jobs/{job['id']}/files", headers=h).json()["files"]
-    assert {"edit.otio", "edit.fcpxml", "edit.edl", "captions.srt", "transcript.json", "edl.json"} <= set(files)
+    assert {"edit.otio", "edit.fcpxml", "edit.edl", "captions.srt", "transcript.json", "cut.json"} <= set(files)
     assert "um" not in (tmp_path / "x").name  # keeps the linter honest about tmp_path use
     srt = download(client, h, job["id"], "captions.srt", tmp_path).read_text()
     assert "Hello" in srt and "um" not in srt.split()

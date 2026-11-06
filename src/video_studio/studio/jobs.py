@@ -270,7 +270,7 @@ def run_render(ctx: Context) -> dict:
         write_transcript_files(ctx.dir, transcript, edl)
         _caption_file(ctx.dir, words)
     _timeline_files(ctx.dir, edl, source, words, project.name, f"{project.name}")
-    (ctx.dir / "edl.json").write_text(json.dumps(edl.to_json(), indent=2), encoding="utf-8")
+    (ctx.dir / "cut.json").write_text(json.dumps(edl.to_json(), indent=2), encoding="utf-8")
     summary.update(
         {
             "kind": "studio_render",

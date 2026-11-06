@@ -32,7 +32,7 @@ DOWNLOADABLE = {
     "edit.otio": "application/json",
     "edit.fcpxml": "application/xml",
     "edit.edl": "text/plain; charset=utf-8",
-    "edl.json": "application/json",
+    "cut.json": "application/json",
     "production.json": "application/json",
     "clips.json": "application/json",
     **{f"clip-{n}.mp4": "video/mp4" for n in range(1, 11)},
