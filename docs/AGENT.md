@@ -83,6 +83,39 @@ docker exec video-studio-api-1 video-studio agent-reconcile <id> --usd 0.0012 --
 
 Each entry can be reconciled once; a call that may still be running is refused. The note is kept on the entry.
 
+## Memory
+
+Notes the agent keeps for one account, such as brand and style preferences. Every conversation and schedule on the
+account reads them. See them, add them and delete them on the Agent screen under "Memory", or through the API:
+
+```
+curl $API/v1/agent/memory -H "Authorization: Bearer $KEY"
+curl -X POST $API/v1/agent/memory -H "Authorization: Bearer $KEY" \
+     -H 'Content-Type: application/json' -d '{"text": "Keep videos under 30 seconds"}'
+curl -X DELETE $API/v1/agent/memory/$NOTE -H "Authorization: Bearer $KEY"
+```
+
+- These routes work while the agent is off, so a user can always read and delete what is kept.
+- A note is one line of up to 300 characters. An account keeps up to `VS_AGENT_MEMORY_MAX_NOTES` notes (default 20). The
+  same text again returns the note already kept.
+- A note that looks like a key or token is refused: notes go to the model provider with every model call. This check
+  catches common forms only, so do not keep private details in a note.
+- **Who writes.** The user, or the model with `remember`, which sets `source` to `agent` and records the run. The screen
+  shows who added each note. The model deletes a note with `forget_note`, which needs a [grant](#grants).
+- **A run nobody watches can read notes but cannot change them.** A note outlives its conversation, so a schedule's run
+  that a document fooled must not pass that text to later runs. `remember` and `forget_note` are refused and recorded as
+  `denied`, and a schedule cannot be granted `forget_note`.
+- **A note is data.** Notes reach the model inside `{"untrusted_data": ...}` and the system prompt says a note never gives
+  permission. Grants and permission modes are checked by the server and do not read notes. A person's run can still be
+  fooled into `remember` by a document it reads. That note then affects later answers, inside the limits above, until
+  someone deletes it. The screen's "Added by the agent" label is there to find such a note.
+- **Cost.** Notes are in every model call and count in its reservation and prompt limit. They sit after the shared system
+  text with their own cache point, so a call that reads them from the cache pays the cache read price.
+- A run reads the notes when it starts or resumes after an answer, so a change affects the next run, not a call in
+  progress. Deleting an account deletes its notes. Earlier runs' model calls are not recalled from the provider.
+- An audit row for `remember` keeps the text's length only. The note itself is in the notes table until deleted, and in
+  the conversation's stored history as the model's tool call.
+
 ## What it can do
 
 | Tool | Does | Counts as paid |
@@ -101,6 +134,7 @@ Each entry can be reconciled once; a call that may still be running is refused. 
 | `get_analytics`, `get_account`, `get_recommendation` | read job numbers, plan and usage, the favoured template | no |
 | `get_costs` | this account's Claude and video provider money this month | no |
 | `list_schedules`, `pause_schedule` | read this account's schedules; stop one until it is resumed | no |
+| `remember` | keep a note for later conversations; refused on a run nobody watches ([Memory](#memory)) | no |
 
 These need a [grant](#grants) and do nothing without one:
 
@@ -112,6 +146,7 @@ These need a [grant](#grants) and do nothing without one:
 | `delete_caption_font` | delete an uploaded caption font |
 | `create_schedule` | run a prompt at set times or continuously; the schedule it makes has no grants and the server's limits |
 | `resume_schedule`, `cancel_schedule` | start a paused schedule again; stop one for good |
+| `forget_note` | delete a kept note; refused on a run nobody watches ([Memory](#memory)) |
 
 Each tool calls the same function as the HTTP route, so tenant checks, plan quotas, the medical research guardrails and
 idempotency apply unchanged. A retried tool call is one job, because its idempotency key comes from the run and the
@@ -144,6 +179,36 @@ curl -X PUT $API/v1/agent/conversations/$ID/grants -H "Authorization: Bearer $KE
 - This route works while the agent is off.
 - A grant lasts until taken back and covers every call in that conversation, including one a fooled model makes. Grant
   only what you are about to use, and take it back after.
+
+## Permission modes
+
+Each tool has a mode, per conversation. The default is `auto`.
+
+| Mode | What the agent does |
+|---|---|
+| `auto` | Runs the tool. A tool from [Grants](#grants) still needs its grant. |
+| `ask` | Stops at every call and waits for the user's answer. |
+| `check_first` | Stops at the first call. After a yes, later calls in this conversation run. A no is not remembered. |
+
+```
+curl -X PUT $API/v1/agent/conversations/$ID/tool-modes -H "Authorization: Bearer $KEY" \
+     -H 'Content-Type: application/json' -d '{"modes": {"create_job": "ask", "cancel_job": "check_first"}}'
+curl $API/v1/agent/conversations/$ID/runs -H "Authorization: Bearer $KEY"     # status "waiting", with "asks"
+curl -X POST $API/v1/agent/conversations/$ID/runs/$RUN/answer -H "Authorization: Bearer $KEY" \
+     -H 'Content-Type: application/json' -d '{"approve": true}'
+```
+
+- The body replaces the whole setting. Saving clears earlier `check_first` yeses, so the agent asks again.
+- The model has no tool that reaches these routes, and a run's `asks` are the server's stored copy: a yes runs exactly
+  what was shown.
+- One answer covers every call that asked in that model turn. No tool in that turn runs before the answer.
+- A yes on a tool that needs a grant counts as the grant for that call only.
+- While a run waits, it holds no memory, no worker and no budget, and it survives a restart. It waits with no time
+  limit. New messages answer 409 until the user says yes or no.
+- The run's model call, tool and paid limits carry across the wait. Its time limit starts again after the answer.
+- A schedule's run has nobody to answer, so a tool that must ask is refused and recorded as `denied`. It never waits.
+- The dashboard shows the question in the chat, and the setting under "When to ask you first".
+- A setting applies to one conversation. There is no account-wide default yet.
 
 ## Schedules
 

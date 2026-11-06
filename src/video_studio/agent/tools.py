@@ -5,7 +5,13 @@ anyone, so it reaches the model marked as untrusted data.
 
 A tool that destroys or stops something, or publishes, needs a grant the user gave through the API. The model has no
 tool that can give one, and the grant is read when the tool is called, so taking it back works at once. Download links
-are never returned: they are bearer capabilities, and this text goes to the model provider and into stored history."""
+are never returned: they are bearer capabilities, and this text goes to the model provider and into stored history.
+
+A tool's mode says when the run stops to ask the user first: auto never, ask every time, check_first once per
+conversation. Only the API sets a mode, and the arguments the user approves are the ones that run.
+
+A note outlives its conversation, so text that fools an unattended run must not get into later ones: tools that change
+notes refuse to run when no user is there."""
 
 import hashlib
 import json
@@ -163,6 +169,14 @@ class FontRef(_Params):
 
 class Analytics(_Params):
     days: int = Field(default=30, ge=1, le=365)
+
+
+class Remember(_Params):
+    text: str = Field(min_length=1, max_length=300, description="one short preference the user asked you to keep")
+
+
+class NoteRef(_Params):
+    note_id: uuid.UUID
 
 
 @dataclass(frozen=True)
@@ -352,6 +366,18 @@ def _get_recommendation(c: Context, _p: Nothing) -> dict:
     return api.get_recommendation(c.tenant_id, c.db)
 
 
+def _remember(c: Context, p: Remember) -> Any:
+    from video_studio import agent_memory_api as memory_api
+
+    return memory_api.add_note(c.db, c.tenant_id, p.text, "agent", c.run_id)
+
+
+def _forget_note(c: Context, p: NoteRef) -> Any:
+    from video_studio import agent_memory_api as memory_api
+
+    return memory_api.delete_note(p.note_id, c.tenant_id, c.db)
+
+
 @dataclass(frozen=True)
 class Tool:
     name: str
@@ -360,6 +386,7 @@ class Tool:
     handler: Callable[[Context, Any], Any]
     paid: bool = False  # starts a video or a paid script call
     needs_grant: bool = False  # destroys, stops or publishes something
+    needs_user: bool = False  # refused on a run nobody is watching, such as a schedule's
 
 
 # Sorted and fixed, so the prompt's prefix stays byte-identical between calls and can be cached.
@@ -471,6 +498,21 @@ _TOOLS = (
     ),
     Tool("delete_upload", "Delete an uploaded file for good.", UploadRef, _delete_upload, needs_grant=True),
     Tool("delete_caption_font", "Delete an uploaded caption font.", FontRef, _delete_caption_font, needs_grant=True),
+    Tool(
+        "remember",
+        "Keep a short preference for this account's later conversations, when the user asks you to.",
+        Remember,
+        _remember,
+        needs_user=True,
+    ),
+    Tool(
+        "forget_note",
+        "Delete a kept note by its id, when the user asks you to.",
+        NoteRef,
+        _forget_note,
+        needs_grant=True,
+        needs_user=True,
+    ),
 )
 TOOLS = tuple(sorted(_TOOLS, key=lambda t: t.name))
 _BY_NAME = {t.name: t for t in TOOLS}
@@ -488,6 +530,16 @@ def is_paid(name: str) -> bool:
 
 def grantable() -> list[str]:
     return [t.name for t in TOOLS if t.needs_grant]
+
+
+def needs_user_present(name: str) -> bool:
+    tool = _BY_NAME.get(name)
+    return tool is not None and tool.needs_user
+
+
+def needs_answer(name: str, modes: dict, approved: list) -> bool:
+    mode = modes.get(name, "auto")
+    return mode == "ask" or (mode == "check_first" and name not in approved)
 
 
 def _plain(value: Any) -> Any:
@@ -581,12 +633,36 @@ def _run_tool(
     return (text if len(text) <= limit else text[:limit] + "...[cut]"), "ok", None, job_id
 
 
+def refuse(name: str, raw: Any, tenant_id: uuid.UUID, run_id: uuid.UUID, tool_use_id: str, answered: bool) -> str:
+    """Record a call the user said no to, or could not be asked about because nobody is there. Nothing runs."""
+    tool = _BY_NAME[name]
+    outcome = "declined" if answered else "denied"
+    try:
+        arguments = _audit_value("", tool.params.model_validate(raw).model_dump(exclude_unset=True))
+    except ValidationError:
+        arguments = None
+    _begin_action(tenant_id, run_id, tool.name, outcome, arguments, tool_use_id)
+    audit("agent.tool", run_id=str(run_id), tool=tool.name, ok=False, outcome=outcome)
+    if answered:
+        return f"error: the user said no to this {tool.name} call. Do not try it again unless they ask."
+    if tool.needs_user:
+        return f"error: {tool.name} works only when the user is in the conversation, so it did not run."
+    return f"error: {tool.name} must ask the user first and nobody is here to answer, so it did not run."
+
+
 def execute(
-    settings: Settings, name: str, raw: Any, tenant_id: uuid.UUID, run_id: uuid.UUID, tool_use_id: str
+    settings: Settings,
+    name: str,
+    raw: Any,
+    tenant_id: uuid.UUID,
+    run_id: uuid.UUID,
+    tool_use_id: str,
+    approved: bool = False,
 ) -> tuple[str, bool]:
     """Run one tool call. Returns (text for the model, is_error). A failed tool is the model's to explain, so nothing
     a tool does can raise past here. The audit row is committed before the action, so a destructive action is never
-    unrecorded and a worker that dies mid-action leaves `started`."""
+    unrecorded and a worker that dies mid-action leaves `started`. `approved` means the user said yes to this tool
+    through the API, which counts as a grant for this call."""
     tool = _BY_NAME.get(name)
     label = tool.name if tool else "unknown"  # the model chose `name`, so an unknown one is not kept
     outcome = "failed"
@@ -602,7 +678,7 @@ def execute(
             _begin_action(tenant_id, run_id, label, outcome, None, tool_use_id)
             return f"error: invalid arguments: {_problem(exc)}", True
         arguments = _audit_value("", params.model_dump(exclude_unset=True))
-        if tool.needs_grant and tool.name not in _granted(tenant_id, run_id):
+        if tool.needs_grant and not approved and tool.name not in _granted(tenant_id, run_id):
             outcome = "denied"
             _begin_action(tenant_id, run_id, label, outcome, arguments, tool_use_id)
             return (
