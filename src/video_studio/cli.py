@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 TERMINAL = {"succeeded", "failed", "cancelled"}
@@ -44,6 +45,67 @@ def _render(args: argparse.Namespace) -> int:
     return 0
 
 
+def _pilot(args: argparse.Namespace) -> int:
+    from video_studio.channels import ChannelConfig
+    from video_studio.config import get_settings
+    from video_studio.pilot import PilotBrief, PilotError, build_package, load_json_model
+
+    try:
+        channel = load_json_model(ChannelConfig, Path(args.channel_config))
+        brief = load_json_model(PilotBrief, Path(args.brief))
+        slug = args.channel_slug or Path(args.channel_config).stem
+        manifest = build_package(
+            channel,
+            brief,
+            Path(args.out),
+            get_settings(),
+            channel_slug=slug,
+            on_stage=lambda s: print(f"stage: {s}", file=sys.stderr),
+        )
+    except PilotError as exc:
+        raise SystemExit(f"pilot: {exc}") from exc
+    print(json.dumps({k: manifest[k] for k in ("verification", "degraded", "review", "costs")}, indent=2))
+    return 0 if manifest["verification"]["ok"] else 1
+
+
+def _pilot_register(args: argparse.Namespace) -> int:
+    import uuid
+    from datetime import datetime
+
+    from video_studio.config import get_settings
+    from video_studio.db import session_scope
+    from video_studio.pilot import PilotError, register_package
+
+    publish_at = None
+    if args.publish_at:
+        publish_at = datetime.fromisoformat(args.publish_at)
+        if publish_at.tzinfo is None:
+            raise SystemExit("pilot-register: --publish-at needs a timezone offset, e.g. 2026-11-02T14:00:00+00:00")
+    try:
+        with session_scope() as db:
+            job, pub = register_package(
+                db,
+                get_settings(),
+                uuid.UUID(args.tenant),
+                args.channel,
+                Path(args.package),
+                publish_at=publish_at,
+            )
+            out = {
+                "job_id": str(job.id),
+                "publication_id": str(pub.id),
+                "state": pub.state.value,
+                "metadata_version": pub.metadata_version,
+                "next": "review it, then approve: POST /v1/publications/{id}/approve (docs/PUBLICATIONS.md)",
+            }
+    except PilotError as exc:
+        raise SystemExit(f"pilot-register: {exc}") from exc
+    except ValueError as exc:
+        raise SystemExit(f"pilot-register: {exc}") from exc
+    print(json.dumps(out, indent=2))
+    return 0
+
+
 def _local_caption_choice(args: argparse.Namespace):
     """--caption-style/--caption-emoji/--caption-font-file for a local render; None keeps the template's captions."""
     style, emoji, font = args.caption_style, args.caption_emoji, args.caption_font_file
@@ -80,6 +142,68 @@ def _create_tenant(args: argparse.Namespace) -> int:
     with session_scope() as db:
         tenant, key = create_tenant(db, args.name, args.plan)
         print(json.dumps({"tenant_id": str(tenant.id), "api_key": key}))
+    return 0
+
+
+def _agent_costs(args: argparse.Namespace) -> int:
+    """The deployment's month: the cap is one number for all tenants, so only the server's operator sees the total."""
+    from video_studio.agent import budget, costs
+    from video_studio.config import get_settings
+    from video_studio.db import session_scope, utcnow
+
+    settings, now = get_settings(), utcnow()
+    try:
+        start, end = costs.month_range(args.month, now)
+    except ValueError:
+        print("month must look like 2026-10", file=sys.stderr)
+        return 2
+    with session_scope() as db:
+        summary = costs.claude_summary(db, start, end)
+        open_entries = [
+            {
+                "id": str(e.id),
+                "state": e.state,
+                "tenant_id": str(e.tenant_id) if e.tenant_id else None,
+                "reserved_usd": e.reserved_micros / budget.MICROS,
+                "provider_message_id": e.provider_message_id,
+                "note": e.note,
+                "created_at": e.created_at.isoformat(),
+            }
+            for e in budget.unresolved(settings, db, now)
+        ]
+    print(
+        json.dumps(
+            {
+                "month": start.strftime("%Y-%m"),
+                "budget_usd": settings.agent_monthly_budget_usd,
+                "remaining_usd": max(0.0, settings.agent_monthly_budget_usd - summary["charged_usd"]),
+                "price_version": settings.agent_price_version,
+                **summary,
+                "to_reconcile": open_entries,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _agent_reconcile(args: argparse.Namespace) -> int:
+    from decimal import Decimal, InvalidOperation
+
+    from video_studio.agent import budget
+    from video_studio.config import get_settings
+
+    try:
+        actual = int(Decimal(args.usd) * budget.MICROS)
+        entry_id = uuid.UUID(args.entry_id)
+        budget.reconcile(get_settings(), entry_id, actual, args.note)
+    except (InvalidOperation, ValueError, OverflowError):
+        print("give a ledger entry id and a dollar amount such as 0.0123", file=sys.stderr)
+        return 2
+    except budget.ReconcileRefused as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(json.dumps({"id": str(entry_id), "state": "settled", "charged_usd": actual / budget.MICROS}))
     return 0
 
 
@@ -830,6 +954,113 @@ def _channels(args: argparse.Namespace) -> int:
     return 0
 
 
+PUBLICATION_STATES = (
+    "draft",
+    "awaiting_review",
+    "approved",
+    "uploading",
+    "processing",
+    "scheduled",
+    "published",
+    "failed",
+    "canceled",
+    "reconciliation_required",
+)
+
+
+def _publication_line(pub: dict) -> str:
+    when = pub.get("publish_at_local") or "not scheduled"
+    video = f" video {pub['external_video_id']}" if pub.get("external_video_id") else ""
+    return f"publication [magenta]{pub['id']}[/] {pub['state']} v{pub['metadata_version']} ({when}){video}"
+
+
+def _publication_metadata(args: argparse.Namespace) -> dict:
+    body: dict = {}
+    if args.title:
+        body["title"] = args.title
+    if args.description is not None:
+        body["description"] = args.description
+    if args.tags is not None:
+        body["tags"] = [t.strip() for t in args.tags.split(",") if t.strip()]
+    if args.privacy:
+        body["privacy"] = args.privacy
+    if args.publish_at:
+        body["publish_at"] = args.publish_at
+    return body
+
+
+def _publications(args: argparse.Namespace) -> int:
+    import json
+
+    c, console = _client(), _console()
+    cmd = args.pcmd
+    if cmd == "list":
+        from rich.table import Table
+
+        t = Table(title="Publications")
+        for col in ("id", "state", "title", "version", "publish at (channel time)", "video", "last error"):
+            t.add_column(col)
+        for pub in c.publications(channel_id=args.channel, state=args.state, limit=args.limit):
+            t.add_row(
+                pub["id"],
+                pub["state"],
+                str(pub["metadata"].get("title", ""))[:40],
+                str(pub["metadata_version"]),
+                pub.get("publish_at_local") or "",
+                pub.get("external_video_id") or "",
+                (pub.get("last_error") or "")[:40],
+            )
+        console.print(t)
+        return 0
+    if cmd == "show":
+        console.print_json(json.dumps(c.publication(args.pub_id)))
+        return 0
+    if cmd == "create":
+        body = {"job_id": args.job_id, **_publication_metadata(args)}
+        if args.channel:
+            body["channel_id"] = args.channel
+        if args.next_slot:
+            body["next_slot"] = True
+        pub = c.create_publication(body)
+    elif cmd == "edit":
+        body = _publication_metadata(args)
+        if args.clear_schedule:
+            body["publish_at"] = None
+        if not body:
+            raise SystemExit("nothing to change: give --title, --description, --tags, --privacy or --publish-at")
+        pub = c.update_publication(args.pub_id, body)
+    elif cmd == "approve":
+        # Approve exactly the video and metadata version shown here; a later edit makes the server refuse it.
+        pub = c.publication(args.pub_id)
+        meta = pub["metadata"]
+        console.print(f"title: {meta.get('title', '')}")
+        console.print(f"privacy: {meta.get('privacy', '')}  publish at: {pub.get('publish_at_local') or 'on upload'}")
+        console.print(f"metadata version {pub['metadata_version']}, video sha256 {pub['artifact_sha256']}")
+        if not args.yes:
+            answer = input("Type 'approve' to let the worker upload this exact video and metadata: ")
+            if answer.strip().lower() != "approve":
+                console.print("not approved")
+                return 1
+        body = {"metadata_version": pub["metadata_version"], "artifact_sha256": pub["artifact_sha256"]}
+        pub = c.publication_action(args.pub_id, "approve", body)
+    elif cmd == "cancel":
+        out = c.publication_action(args.pub_id, "cancel")
+        pub = out["publication"]
+        if out.get("note"):
+            console.print(out["note"])
+    elif cmd == "resolve":
+        if bool(args.video_id) == bool(args.confirmed_absent):
+            raise SystemExit("give exactly one of --video-id or --confirmed-absent")
+        body = {"video_id": args.video_id} if args.video_id else {"confirmed_absent": True}
+        pub = c.publication_action(args.pub_id, "resolve", body)
+    else:  # submit, reconcile
+        pub = c.publication_action(args.pub_id, cmd)
+    console.print(_publication_line(pub))
+    if pub.get("last_error"):
+        console.print(f"last error: {pub['last_error']}")
+    return 0
+
+
 def _cancel(args: argparse.Namespace) -> int:
     job = _client().cancel(args.job_id)
     _console().print(f"job {job['id'][:8]} -> {job['status']}")
@@ -1109,6 +1340,51 @@ def main(argv: list[str] | None = None) -> int:
         f.add_argument("--config", help="JSON file with the whole ChannelConfig (edit: replaces it, new version)")
         f.set_defaults(func=_channels)
 
+    p = sub.add_parser(
+        "publications",
+        help="YouTube publications (docs/PUBLICATIONS.md): list, show, create, edit, submit, approve, cancel, ...",
+    )
+    psub = p.add_subparsers(dest="pcmd", required=True)
+    f = psub.add_parser("list")
+    f.add_argument("--channel", help="channel profile id")
+    f.add_argument("--state", choices=PUBLICATION_STATES)
+    f.add_argument("--limit", type=int, default=100)
+    f.set_defaults(func=_publications)
+    for name in ("create", "edit"):
+        f = psub.add_parser(name)
+        if name == "create":
+            f.add_argument("job_id", help="a succeeded job whose files are still kept")
+            f.add_argument("--channel", help="channel profile id (default: the job's channel)")
+        else:
+            f.add_argument("pub_id")
+        f.add_argument("--title")
+        f.add_argument("--description")
+        f.add_argument("--tags", help="comma-separated")
+        f.add_argument("--privacy", choices=("private", "unlisted", "public"))
+        when = f.add_mutually_exclusive_group()
+        when.add_argument("--publish-at", help="ISO 8601 time with offset, e.g. 2026-11-02T09:00:00-07:00")
+        if name == "create":
+            when.add_argument("--next-slot", action="store_true", help="the channel's next cadence slot")
+        else:
+            when.add_argument("--clear-schedule", action="store_true", help="remove publish_at")
+        f.set_defaults(func=_publications)
+    for name in ("show", "submit", "reconcile"):
+        f = psub.add_parser(name)
+        f.add_argument("pub_id")
+        f.set_defaults(func=_publications)
+    f = psub.add_parser("approve", help="approve the shown video + metadata version for upload")
+    f.add_argument("pub_id")
+    f.add_argument("--yes", action="store_true", help="do not ask")
+    f.set_defaults(func=_publications)
+    f = psub.add_parser("cancel", help="cancel before upload (cannot remove a video YouTube already has)")
+    f.add_argument("pub_id")
+    f.set_defaults(func=_publications)
+    f = psub.add_parser("resolve", help="settle reconciliation_required after checking YouTube Studio")
+    f.add_argument("pub_id")
+    f.add_argument("--video-id", help="the video YouTube did create")
+    f.add_argument("--confirmed-absent", action="store_true", help="you checked: no video was created")
+    f.set_defaults(func=_publications)
+
     p = sub.add_parser("watch", help="Live progress for a job")
     p.add_argument("job_id")
     p.add_argument("--download", action="store_true")
@@ -1150,10 +1426,41 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("visuals", help="Show the visuals choices (ai | stock), the default and what each costs")
     p.set_defaults(func=_visuals)
 
+    p = sub.add_parser(
+        "pilot", help="[server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md)"
+    )
+    p.add_argument("--channel-config", required=True, help="channel profile config JSON (as for `channels create`)")
+    p.add_argument("--brief", required=True, help="episode brief JSON")
+    p.add_argument("--out", required=True, help="Job directory (re-run to resume)")
+    p.add_argument("--channel-slug", help="slug recorded in package.json (default: the config file name)")
+    p.set_defaults(func=_pilot)
+
+    p = sub.add_parser(
+        "pilot-register",
+        help="[server] Register a verified pilot package as a job and a publication awaiting review",
+    )
+    p.add_argument("--tenant", required=True, help="tenant id")
+    p.add_argument("--channel", required=True, help="channel profile slug (its config must match the package's)")
+    p.add_argument("--package", required=True, help="pilot job directory with package.json")
+    p.add_argument("--publish-at", help="ISO time with offset; the video stays private until then")
+    p.set_defaults(func=_pilot_register)
+
     p = sub.add_parser("create-tenant", help="[server] Create a tenant and print its API key once")
     p.add_argument("name")
     p.add_argument("--plan", default="free", choices=["free", "pro", "business"])
     p.set_defaults(func=_create_tenant)
+
+    p = sub.add_parser(
+        "agent-costs", help="[server] The agent's Claude spend for the whole server, and what to reconcile"
+    )
+    p.add_argument("--month", help="YYYY-MM, UTC; default this month")
+    p.set_defaults(func=_agent_costs)
+
+    p = sub.add_parser("agent-reconcile", help="[server] Record the real charge of a call whose cost is unknown")
+    p.add_argument("entry_id")
+    p.add_argument("--usd", required=True, help="the charge in the provider's console; 0 if it did not bill")
+    p.add_argument("--note", required=True, help="where the figure came from")
+    p.set_defaults(func=_agent_reconcile)
 
     args = parser.parse_args(argv)
     if args.no_color:
