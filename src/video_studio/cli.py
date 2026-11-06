@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 TERMINAL = {"succeeded", "failed", "cancelled"}
@@ -80,6 +81,68 @@ def _create_tenant(args: argparse.Namespace) -> int:
     with session_scope() as db:
         tenant, key = create_tenant(db, args.name, args.plan)
         print(json.dumps({"tenant_id": str(tenant.id), "api_key": key}))
+    return 0
+
+
+def _agent_costs(args: argparse.Namespace) -> int:
+    """The deployment's month: the cap is one number for all tenants, so only the server's operator sees the total."""
+    from video_studio.agent import budget, costs
+    from video_studio.config import get_settings
+    from video_studio.db import session_scope, utcnow
+
+    settings, now = get_settings(), utcnow()
+    try:
+        start, end = costs.month_range(args.month, now)
+    except ValueError:
+        print("month must look like 2026-10", file=sys.stderr)
+        return 2
+    with session_scope() as db:
+        summary = costs.claude_summary(db, start, end)
+        open_entries = [
+            {
+                "id": str(e.id),
+                "state": e.state,
+                "tenant_id": str(e.tenant_id) if e.tenant_id else None,
+                "reserved_usd": e.reserved_micros / budget.MICROS,
+                "provider_message_id": e.provider_message_id,
+                "note": e.note,
+                "created_at": e.created_at.isoformat(),
+            }
+            for e in budget.unresolved(settings, db, now)
+        ]
+    print(
+        json.dumps(
+            {
+                "month": start.strftime("%Y-%m"),
+                "budget_usd": settings.agent_monthly_budget_usd,
+                "remaining_usd": max(0.0, settings.agent_monthly_budget_usd - summary["charged_usd"]),
+                "price_version": settings.agent_price_version,
+                **summary,
+                "to_reconcile": open_entries,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _agent_reconcile(args: argparse.Namespace) -> int:
+    from decimal import Decimal, InvalidOperation
+
+    from video_studio.agent import budget
+    from video_studio.config import get_settings
+
+    try:
+        actual = int(Decimal(args.usd) * budget.MICROS)
+        entry_id = uuid.UUID(args.entry_id)
+        budget.reconcile(get_settings(), entry_id, actual, args.note)
+    except (InvalidOperation, ValueError, OverflowError):
+        print("give a ledger entry id and a dollar amount such as 0.0123", file=sys.stderr)
+        return 2
+    except budget.ReconcileRefused as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(json.dumps({"id": str(entry_id), "state": "settled", "charged_usd": actual / budget.MICROS}))
     return 0
 
 
@@ -513,8 +576,28 @@ def _publish(args: argparse.Namespace) -> int:
             task = bar.add_task(f"uploading {kind}", total=1.0)
             video_id = upload(creds, video, body, progress=lambda f: bar.update(task, completed=f))
     url = f"https://youtube.com/shorts/{video_id}" if kind == "short" else f"https://youtu.be/{video_id}"
+    record_publication(YT_DIR / "publications.jsonl", job["id"], video_id, kind, args.privacy, url)
     console.print(f"[green]published as {kind}[/] ({args.privacy}): {url}")
     return 0
+
+
+def record_publication(path: Path, job_id: str, video_id: str, kind: str, privacy: str, url: str) -> None:
+    """Append the upload to a local JSONL log (mode 600) so the YouTube video id outlives the terminal."""
+    import os
+    from datetime import UTC, datetime
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = {
+        "job_id": job_id,
+        "video_id": video_id,
+        "kind": kind,
+        "privacy": privacy,
+        "url": url,
+        "uploaded_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a") as f:
+        f.write(json.dumps(line) + "\n")
 
 
 def _export(args: argparse.Namespace) -> int:
@@ -779,6 +862,36 @@ def _fonts(args: argparse.Namespace) -> int:
     return 0
 
 
+def _channels(args: argparse.Namespace) -> int:
+    import json
+
+    c, console = _client(), _console()
+    config = json.loads(Path(args.config).expanduser().read_text()) if getattr(args, "config", None) else None
+    if args.ccmd in ("create", "edit"):
+        body = {k: v for k, v in (("name", args.name), ("youtube_channel_id", args.youtube_channel_id)) if v}
+        if config is not None:
+            body["config"] = config
+        if args.ccmd == "create":
+            ch = c.create_channel({"slug": args.slug, "name": args.name or args.slug, **body})
+        else:
+            ch = c.update_channel(args.profile_id, body)
+        console.print(f"channel [magenta]{ch['id']}[/] {ch['slug']} version {ch['version']}")
+        return 0
+    if args.ccmd == "show":
+        console.print_json(json.dumps(c.channel(args.profile_id)))
+        return 0
+    from rich.table import Table
+
+    t = Table(title="Channels")
+    for col in ("id", "slug", "name", "version", "youtube channel", "credential"):
+        t.add_column(col)
+    for ch in c.channels():
+        connected = "connected" if ch["credential"]["connected"] else ""
+        t.add_row(ch["id"], ch["slug"], ch["name"], str(ch["version"]), ch["youtube_channel_id"] or "", connected)
+    console.print(t)
+    return 0
+
+
 def _cancel(args: argparse.Namespace) -> int:
     job = _client().cancel(args.job_id)
     _console().print(f"job {job['id'][:8]} -> {job['status']}")
@@ -1034,6 +1147,24 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("font_id")
     f.set_defaults(func=_fonts)
 
+    p = sub.add_parser("channels", help="Your channel profiles (docs/CHANNELS.md): list, show, create, edit")
+    csub = p.add_subparsers(dest="ccmd", required=True)
+    f = csub.add_parser("list")
+    f.set_defaults(func=_channels)
+    f = csub.add_parser("show")
+    f.add_argument("profile_id")
+    f.set_defaults(func=_channels)
+    for name in ("create", "edit"):
+        f = csub.add_parser(name)
+        if name == "create":
+            f.add_argument("slug", help="short id, a-z 0-9 -")
+        else:
+            f.add_argument("profile_id")
+        f.add_argument("--name")
+        f.add_argument("--youtube-channel-id", help="UC... id of the channel this profile publishes to")
+        f.add_argument("--config", help="JSON file with the whole ChannelConfig (edit: replaces it, new version)")
+        f.set_defaults(func=_channels)
+
     p = sub.add_parser("watch", help="Live progress for a job")
     p.add_argument("job_id")
     p.add_argument("--download", action="store_true")
@@ -1079,6 +1210,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("name")
     p.add_argument("--plan", default="free", choices=["free", "pro", "business"])
     p.set_defaults(func=_create_tenant)
+
+    p = sub.add_parser(
+        "agent-costs", help="[server] The agent's Claude spend for the whole server, and what to reconcile"
+    )
+    p.add_argument("--month", help="YYYY-MM, UTC; default this month")
+    p.set_defaults(func=_agent_costs)
+
+    p = sub.add_parser("agent-reconcile", help="[server] Record the real charge of a call whose cost is unknown")
+    p.add_argument("entry_id")
+    p.add_argument("--usd", required=True, help="the charge in the provider's console; 0 if it did not bill")
+    p.add_argument("--note", required=True, help="where the figure came from")
+    p.set_defaults(func=_agent_reconcile)
 
     args = parser.parse_args(argv)
     if args.no_color:
