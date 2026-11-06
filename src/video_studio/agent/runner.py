@@ -567,11 +567,12 @@ def _loop(
             return ended
 
     while True:
+        # Read the clock before the checkpoint query, so its database time does not count against the first call.
+        remaining = deadline - time.monotonic()
         halted, steers = _checkpoint(run_id)
         if halted:
             return stopped("interrupted")
         messages.extend({"role": "user", "content": [{"type": "text", "text": words}]} for words in steers)
-        remaining = deadline - time.monotonic()
         if remaining <= 0:
             return stopped("time_limit")
         if calls >= settings.agent_max_calls_per_run:
