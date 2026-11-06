@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -51,6 +52,7 @@ class CaptionOptions(BaseModel):
     silence_threshold_ms: int = Field(default=400, ge=200, le=3000, description="pauses at least this long are cut")
     remove_fillers: bool = True
     zoom: bool = True
+    zoom_style: Literal["smooth", "linear", "expo", "crash", "pulse", "drift"] = "smooth"
     hook_title: bool = True
     hook_text: str | None = Field(default=None, max_length=80)
     language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$", description="ISO 639-1 code; None detects")
@@ -572,7 +574,7 @@ def run_caption_pipeline(
         hook = None
         if options.hook_title and (options.hook_text or transcript):
             hook = cs.Hook(options.hook_text or hook_text(transcript, settings, hook_provider))
-        zooms = eo.plan_zooms(edl, out_words) if options.zoom else []
+        zooms = eo.plan_zooms(edl, out_words, style=options.zoom_style) if options.zoom else []
         cs.rasterize(
             pages,
             spec,
