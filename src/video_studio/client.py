@@ -174,6 +174,27 @@ class Client:
     def update_channel(self, profile_id: str, body: dict) -> dict:
         return self._check(self.http.patch(f"/v1/channels/{profile_id}", json=body))
 
+    def publications(self, channel_id: str | None = None, state: str | None = None, limit: int = 100) -> list:
+        params: dict = {"limit": limit}
+        if channel_id:
+            params["channel_id"] = channel_id
+        if state:
+            params["state"] = state
+        return self._check(self._get("/v1/publications", params=params))
+
+    def publication(self, pub_id: str) -> dict:
+        return self._check(self._get(f"/v1/publications/{pub_id}"))
+
+    def create_publication(self, body: dict) -> dict:
+        return self._check(self.http.post("/v1/publications", json=body))
+
+    def update_publication(self, pub_id: str, body: dict) -> dict:
+        return self._check(self.http.patch(f"/v1/publications/{pub_id}", json=body))
+
+    def publication_action(self, pub_id: str, action: str, body: dict | None = None) -> dict:
+        """POST submit | approve | cancel | reconcile | resolve."""
+        return self._check(self.http.post(f"/v1/publications/{pub_id}/{action}", json=body or {}))
+
     def voices(self) -> list:
         return self._check(self._get("/v1/voices"))
 
@@ -265,6 +286,19 @@ class Client:
 
     def job(self, job_id: str) -> dict:
         return self._check(self._get(f"/v1/jobs/{job_id}"))
+
+    def wait(self, job_id: str, timeout_s: float = 3600, poll_s: float = 3, sleep=time.sleep) -> dict:
+        """Poll a job until it leaves queued/running; raise ClientError if it fails, is cancelled or times out."""
+        deadline = time.monotonic() + timeout_s
+        while True:
+            job = self.job(job_id)
+            if job["status"] == "succeeded":
+                return job
+            if job["status"] in ("failed", "cancelled"):
+                raise ClientError(f"job {job_id} {job['status']}: {job.get('error') or job.get('detail') or ''}")
+            if time.monotonic() >= deadline:
+                raise ClientError(f"job {job_id} still {job['status']} after {timeout_s:.0f}s")
+            sleep(poll_s)
 
     def jobs(self, limit: int = 20, before: str | None = None) -> list:
         params: dict = {"limit": limit}
