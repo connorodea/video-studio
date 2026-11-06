@@ -13,6 +13,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -21,6 +22,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     create_engine,
+    event,
 )
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -168,6 +170,27 @@ class CaptionFont(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class Draft(Base):
+    """A script waiting for review. Rendering it makes an ordinary custom-script job, so quota is charged only then."""
+
+    __tablename__ = "drafts"
+    __table_args__ = (Index("ix_drafts_tenant_created", "tenant_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    topic: Mapped[str] = mapped_column(String(500))
+    title: Mapped[str] = mapped_column(String(500))
+    script: Mapped[str] = mapped_column(Text)
+    style: Mapped[str | None] = mapped_column(String(32))
+    provider: Mapped[str] = mapped_column(String(32))
+    # Part of the job's idempotency key: one job per attempt; a failed or cancelled job frees the next attempt.
+    render_attempt: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="SET NULL", name="fk_drafts_job_id")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class Job(Base):
     __tablename__ = "jobs"
     __table_args__ = (
@@ -244,6 +267,33 @@ class ChannelProfileVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class WebhookSecret(Base):
+    """The tenant's webhook signing secret, sealed by tenant_secrets. The worker needs the plaintext to sign."""
+
+    __tablename__ = "webhook_secrets"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    sealed: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class WebhookDelivery(Base):
+    """One job's completion callback. Stored with the job, sent once the job is terminal (video_studio.webhooks)."""
+
+    __tablename__ = "webhook_deliveries"
+    __table_args__ = (Index("ix_webhook_deliveries_due", "status", "next_attempt_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), unique=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    url: Mapped[str] = mapped_column(String(2048))
+    status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_status_code: Mapped[int | None] = mapped_column(Integer)
+    last_error: Mapped[str | None] = mapped_column(String(200))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class VoiceboxConnection(Base):
     """A tenant's own Voicebox server (docs/VOICEBOX.md). One per tenant; the token is sealed by tenant_secrets."""
 
@@ -255,9 +305,187 @@ class VoiceboxConnection(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class AgentConversation(Base):
+    """A tenant's chat with the agent (docs/AGENT.md)."""
+
+    __tablename__ = "agent_conversations"
+    __table_args__ = (Index("ix_agent_conversations_tenant", "tenant_id", "updated_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    title: Mapped[str | None] = mapped_column(String(200))
+    # Tools the user allowed here that need a grant (agent/tools.py). Set only by the API, never by the model.
+    granted_tools: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AgentMessage(Base):
+    """One message in Anthropic's shape: `content` is a list of text, tool_use or tool_result blocks."""
+
+    __tablename__ = "agent_messages"
+    __table_args__ = (UniqueConstraint("conversation_id", "seq"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_conversations.id", ondelete="CASCADE"))
+    seq: Mapped[int] = mapped_column(Integer)
+    role: Mapped[str] = mapped_column(String(16))
+    content: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AgentRun(Base):
+    """One user message and every model call and tool call it caused. Costs are summed from agent_ledger."""
+
+    __tablename__ = "agent_runs"
+    __table_args__ = (Index("ix_agent_runs_conversation", "conversation_id", "started_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_conversations.id", ondelete="CASCADE"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(String(16), default="running", server_default="running")
+    stop_reason: Mapped[str | None] = mapped_column(String(32))
+    error: Mapped[str | None] = mapped_column(String(200))
+    model: Mapped[str] = mapped_column(String(100))
+    tool_calls: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentSchedule(Base):
+    """A prompt the agent runs at the times a cron expression names, in the schedule's time zone (docs/AGENT.md).
+
+    active: due times are dispatched. paused: nothing is dispatched; pause_reason says why when the server did it.
+    cancelled: final. granted_tools and the limits are chosen when it is created and apply to every occurrence.
+
+    mode cron: next_run_at comes from `cron`. mode continuous: `cron` is empty, the next run is delay_seconds after the
+    last one ended, and at runs_done == max_runs the status becomes finished, which is final."""
+
+    __tablename__ = "agent_schedules"
+    __table_args__ = (
+        Index("ix_agent_schedules_tenant", "tenant_id", "created_at"),
+        Index("ix_agent_schedules_due", "status", "next_run_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(200))
+    prompt: Mapped[str] = mapped_column(Text)
+    cron: Mapped[str] = mapped_column(String(100))
+    time_zone: Mapped[str] = mapped_column(String(64))
+    missed_policy: Mapped[str] = mapped_column(String(16))
+    mode: Mapped[str] = mapped_column(String(16), default="cron", server_default="cron")
+    delay_seconds: Mapped[int | None] = mapped_column(Integer)
+    max_runs: Mapped[int | None] = mapped_column(Integer)
+    runs_done: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
+    pause_reason: Mapped[str | None] = mapped_column(String(200))
+    granted_tools: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    max_usd_per_run: Mapped[float | None] = mapped_column(Float)
+    max_paid_actions: Mapped[int | None] = mapped_column(Integer)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AgentOccurrence(Base):
+    """One due time of a schedule. (schedule_id, scheduled_for) is its key, so a time can never be dispatched twice.
+
+    queued: waiting for a worker. running: a worker holds it until lease_until. Then succeeded, failed or stopped from
+    its run; missed or skipped (no run was made); cancelled (paused or cancelled before it started); lost (the worker
+    died, or no worker took it)."""
+
+    __tablename__ = "agent_occurrences"
+    __table_args__ = (
+        UniqueConstraint("schedule_id", "scheduled_for"),
+        Index("ix_agent_occurrences_open", "status", "lease_until"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    schedule_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_schedules.id", ondelete="CASCADE"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    scheduled_for: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16))
+    detail: Mapped[str | None] = mapped_column(String(200))
+    sends: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agent_conversations.id", ondelete="SET NULL"))
+    run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agent_runs.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentAlert(Base):
+    """The server stopped a schedule. Nobody watches an unattended run, so this waits until the owner reads it."""
+
+    __tablename__ = "agent_alerts"
+    __table_args__ = (Index("ix_agent_alerts_tenant", "tenant_id", "read_at", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    schedule_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_schedules.id", ondelete="CASCADE"))
+    schedule_name: Mapped[str] = mapped_column(String(200))
+    reason: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentAction(Base):
+    """One tool call the model asked for, whatever became of it. `arguments` keeps ids, numbers and known option words;
+    other text is reduced to its length, so no credential can land here.
+
+    started: the action began, and stays this way if the worker died during it. ok: it ran. refused: the route said
+    no (status_code). denied: it needs a grant. invalid: bad arguments. unknown_tool: no such tool. failed: server
+    error."""
+
+    __tablename__ = "agent_actions"
+    __table_args__ = (Index("ix_agent_actions_conversation", "conversation_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_conversations.id", ondelete="CASCADE"))
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    tool: Mapped[str] = mapped_column(String(64))
+    outcome: Mapped[str] = mapped_column(String(16))
+    status_code: Mapped[int | None] = mapped_column(Integer)
+    arguments: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentLedgerEntry(Base):
+    """One model call's charge, in millionths of a dollar. It outlives its tenant and run: the money was spent.
+
+    reserved: written before the call. settled: the provider's usage is known. released: the provider refused the
+    call, so nothing was charged. uncertain: the outcome is unknown, so the reservation keeps counting."""
+
+    __tablename__ = "agent_ledger"
+    __table_args__ = (Index("ix_agent_ledger_created", "created_at"), Index("ix_agent_ledger_run", "run_id"))
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tenants.id", ondelete="SET NULL"))
+    run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agent_runs.id", ondelete="SET NULL"))
+    state: Mapped[str] = mapped_column(String(16), default="reserved", server_default="reserved")
+    model: Mapped[str] = mapped_column(String(100))
+    price_version: Mapped[str] = mapped_column(String(64))
+    reserved_micros: Mapped[int] = mapped_column(BigInteger)
+    actual_micros: Mapped[int | None] = mapped_column(BigInteger)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    cache_write_tokens: Mapped[int | None] = mapped_column(Integer)
+    cache_read_tokens: Mapped[int | None] = mapped_column(Integer)
+    provider_message_id: Mapped[str | None] = mapped_column(String(100))
+    note: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 @lru_cache
 def get_engine() -> Engine:
-    return create_engine(get_settings().database_url, pool_pre_ping=True)
+    engine = create_engine(get_settings().database_url, pool_pre_ping=True)
+
+    @event.listens_for(engine, "connect")
+    def _utc_session(connection, _record) -> None:
+        # Timestamps come back in the session's zone, so a server not set to UTC would change what the API returns.
+        with connection.cursor() as cursor:
+            cursor.execute("SET TIME ZONE 'UTC'")
+        connection.commit()
+
+    return engine
 
 
 @lru_cache

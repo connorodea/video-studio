@@ -1,14 +1,18 @@
+import json
 import logging
+import math
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi import Path as PathParam
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from video_studio import __version__
@@ -17,7 +21,15 @@ from video_studio.config import get_settings
 from video_studio.db import TERMINAL, ApiKey, Batch, Job, JobStatus, Tenant, get_session, hash_key, utcnow
 from video_studio.edits import EditRequest
 from video_studio.observability import RequestContextMiddleware, audit, bind, configure_logging, render_prometheus
-from video_studio.storage import DOWNLOADABLE, SigningError, available_downloads, job_dir, sign, verify
+from video_studio.storage import (
+    DOWNLOADABLE,
+    SigningError,
+    available_downloads,
+    check_writable,
+    job_dir,
+    sign,
+    verify,
+)
 from video_studio.telemetry import init_telemetry
 
 log = logging.getLogger(__name__)
@@ -92,6 +104,10 @@ VoiceId = Annotated[
 ]
 # Kokoro speed: 1.0 is the voice's natural pace. None keeps the template's pace.
 Speed = Annotated[float | None, Field(ge=0.7, le=1.3, allow_inf_nan=False)]
+# Paid AI images/clips or free stock (GET /v1/visuals). None = the server default: "ai" when it has an AI provider.
+Visuals = Annotated[
+    Literal["ai", "stock"] | None, Field(description="ai (paid AI images) or stock (free); see GET /v1/visuals")
+]
 
 
 class JobCreate(BaseModel):
@@ -102,9 +118,13 @@ class JobCreate(BaseModel):
     captions: CaptionOptions | None = None
     # Narrate this script instead of writing one (docs/integrations/MONEYPRINTERTURBO.md); the topic is its title.
     script: str | None = Field(default=None, max_length=5000)
+    # Scene transitions (GET /v1/transitions) and the template's FilmFusion effects preset; topic jobs only.
+    transition: str = "auto"
+    effects: bool = True
     # Narrator for a topic job (GET /v1/voices) and its speed.
     voice: VoiceId = None
     speed: Speed = None
+    visuals: Visuals = None
     # Narrate with this audio upload (POST /v1/uploads, kind "audio") instead of text-to-speech.
     voiceover_upload_id: uuid.UUID | None = None
     # Generated videos only (uploads use captions.style). None keeps the template's own captions; burned-in
@@ -115,6 +135,18 @@ class JobCreate(BaseModel):
     # Make the video for this channel profile (POST /v1/channels): its voice, speed, caption style and template
     # fill in whatever this request leaves out, and the job records the profile version (docs/CHANNELS.md).
     channel_id: uuid.UUID | None = None
+    # Called once when the job finishes (docs/API.md "Webhooks"); needs POST /v1/webhooks/secret first.
+    webhook_url: str | None = Field(default=None, max_length=2048)
+
+    @field_validator("webhook_url")
+    @classmethod
+    def _webhook_url_shape(cls, v: str | None) -> str | None:
+        from video_studio.webhooks import url_shape_problem
+
+        problem = url_shape_problem(v) if v is not None else None
+        if problem:
+            raise ValueError(problem)
+        return v
 
     @field_validator("caption_style")
     @classmethod
@@ -144,6 +176,14 @@ class JobCreate(BaseModel):
             raise ValueError("script applies only to a job made from a topic")
         if self.source_upload_id is not None and (self.voice is not None or self.speed is not None):
             raise ValueError("voice and speed apply only to a job made from a topic")
+        if self.source_upload_id is not None and (self.transition != "auto" or not self.effects):
+            raise ValueError("transition and effects apply only to a job made from a topic")
+        from video_studio.templates import PACK_TRANSITIONS
+
+        if self.transition in PACK_TRANSITIONS and not self.effects:
+            raise ValueError(f"transition {self.transition!r} comes from the effects pack; it needs effects on")
+        if self.source_upload_id is not None and self.visuals is not None:
+            raise ValueError("visuals apply only to a job made from a topic")
         if self.source_upload_id is not None and self.caption_options():
             raise ValueError("caption_style, caption_font and caption_emoji apply to generated videos; use captions")
         if self.caption_emoji is not None and self.caption_style is None and self.channel_id is None:
@@ -159,11 +199,40 @@ class JobCreate(BaseModel):
                 raise ValueError("voice and speed do not apply to a job narrated by a voiceover")
         return self
 
+    def look(self):
+        from video_studio.templates import Look
+
+        return Look(transition=self.transition, effects=self.effects)
+
     def narration_options(self) -> dict:
         """The job's stored options for a topic job: only what the caller set."""
         voiceover = str(self.voiceover_upload_id) if self.voiceover_upload_id else None
-        opts = {"script": self.script, "voice": self.voice, "speed": self.speed, "voiceover_upload_id": voiceover}
+        opts = {
+            "script": self.script,
+            "voice": self.voice,
+            "speed": self.speed,
+            "voiceover_upload_id": voiceover,
+            "visuals": self.visuals,
+        }
         return {k: v for k, v in opts.items() if v is not None}
+
+    def look_options(self) -> dict:
+        """The job's stored look: only what differs from the defaults, so existing jobs keep the same options."""
+        opts: dict = {}
+        if self.transition != "auto":
+            opts["transition"] = self.transition
+        if not self.effects:
+            opts["effects"] = False
+        return opts
+
+    @field_validator("transition")
+    @classmethod
+    def _known_transition(cls, v: str) -> str:
+        from video_studio.templates import TRANSITIONS
+
+        if v not in TRANSITIONS:
+            raise ValueError(f"unknown transition; choose one of {', '.join(TRANSITIONS)}")
+        return v
 
     @field_validator("script")
     @classmethod
@@ -226,6 +295,28 @@ def _owned_job(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> Job:
     return job
 
 
+def _finite(value: Any) -> Any:
+    """A validation error echoes the input, and NaN or Infinity cannot be written as JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_finite(v) for v in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+def _invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse({"detail": _finite(jsonable_encoder(exc.errors()))}, status_code=422)
+
+
+@app.exception_handler(DataError)
+def _unstorable_value(_request: Request, exc: DataError) -> JSONResponse:
+    log.info("request value refused by the database: %s", type(exc.orig).__name__ if exc.orig else exc)
+    return JSONResponse({"detail": "a value in this request cannot be stored"}, status_code=422)
+
+
 @app.exception_handler(OperationalError)
 def _db_unavailable(_request: Request, exc: OperationalError) -> JSONResponse:
     log.error("database unavailable: %s", type(exc.orig).__name__ if exc.orig else exc)
@@ -238,9 +329,17 @@ def health() -> dict:
     return {"status": "ok", "version": __version__}
 
 
+@app.get("/llms.txt", response_class=PlainTextResponse)
+def llms_txt() -> PlainTextResponse:
+    """Public, like /health: it describes the API and holds nothing about a tenant."""
+    from video_studio.llms import render
+
+    return PlainTextResponse(render(get_settings().public_base_url))
+
+
 @app.get("/ready")
 def ready() -> JSONResponse:
-    """Readiness: database and Redis reachable. 503 when either is down."""
+    """Readiness: database and Redis reachable, data directory writable. 503 when any of them fails."""
     from sqlalchemy import text
 
     from video_studio.db import get_engine
@@ -261,6 +360,12 @@ def ready() -> JSONResponse:
     except Exception as exc:
         log.warning("readiness: redis down (%s)", type(exc).__name__)
         checks["redis"] = "down"
+    try:
+        check_writable(get_settings().data_dir)
+        checks["storage"] = "ok"
+    except OSError as exc:
+        log.warning("readiness: storage down (%s)", type(exc).__name__)
+        checks["storage"] = "down"
     ok = all(v == "ok" for v in checks.values())
     return JSONResponse({"status": "ok" if ok else "degraded", **checks}, status_code=200 if ok else 503)
 
@@ -271,7 +376,10 @@ def metrics(db: DbSession, authorization: Annotated[str | None, Header()] = None
     import hmac
 
     token = get_settings().metrics_token
-    if token and not hmac.compare_digest(authorization or "", f"Bearer {token}"):
+    if not token:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "metrics are off: set VS_METRICS_TOKEN")
+    # bytes: compare_digest raises TypeError on a non-ASCII str, and a header can hold one
+    if not hmac.compare_digest((authorization or "").encode(), f"Bearer {token}".encode()):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "metrics token required")
     from sqlalchemy import func
 
@@ -279,6 +387,15 @@ def metrics(db: DbSession, authorization: Annotated[str | None, Header()] = None
     lines = ["# HELP video_studio_jobs Jobs currently in each status (all tenants).", "# TYPE video_studio_jobs gauge"]
     lines += [f'video_studio_jobs{{status="{s.value}"}} {counts.get(s, 0)}' for s in JobStatus]
     return PlainTextResponse(render_prometheus() + "\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
+
+
+def _require_storage() -> None:
+    """Refuse new work before a job row exists: the render could not write its files anyway."""
+    try:
+        check_writable(get_settings().data_dir)
+    except OSError as exc:
+        log.error("data directory not writable: %s", type(exc).__name__)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "storage unavailable", {"Retry-After": "30"}) from exc
 
 
 @app.post("/v1/jobs", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
@@ -290,11 +407,16 @@ def create_job(
 ) -> JobOut:
     from video_studio.worker import enqueue
 
+    _require_storage()
     if idempotency_key:
         existing = db.execute(
             select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key)
         ).scalar_one_or_none()
         if existing:
+            from video_studio.webhooks import url_of
+
+            if url_of(db, existing.id) != body.webhook_url:
+                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different webhook_url")
             if body.source_upload_id is not None or existing.source_upload_id is not None:
                 if existing.source_upload_id != body.source_upload_id:
                     raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different upload")
@@ -313,9 +435,16 @@ def create_job(
             if (existing.options or {}).get("script") != body.script:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different script")
             wanted = body.narration_options()
-            for option in ("voice", "speed", "voiceover_upload_id"):
+            for option in ("voice", "speed", "voiceover_upload_id", "visuals"):
                 if (existing.options or {}).get(option) != wanted.get(option):
                     raise HTTPException(status.HTTP_409_CONFLICT, f"idempotency key reused with a different {option}")
+            look_keys = ("transition", "effects")
+            if {k: (existing.options or {}).get(k) for k in look_keys} != {
+                k: body.look_options().get(k) for k in look_keys
+            }:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "idempotency key reused with different transition or effects"
+                )
             stored = {k: v for k, v in (existing.options or {}).items() if k.startswith("caption_")}
             if stored != body.caption_options():
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with different caption options")
@@ -325,6 +454,12 @@ def create_job(
             return _out(existing)
     channel = _apply_channel(db, tenant_id, body) if body.channel_id is not None else None
     _check_voice(db, tenant_id, body.voice)
+    if body.webhook_url is not None:
+        from video_studio.webhooks import target_problem
+
+        problem = target_problem(db, tenant_id, body.webhook_url)
+        if problem:
+            raise _unprocessable("webhook_url", problem)
     from video_studio.usage import admit
 
     decision = admit(db, tenant_id, utcnow())
@@ -350,7 +485,7 @@ def create_job(
             except HTTPException:
                 db.rollback()
                 raise
-        options = {**body.narration_options(), **body.caption_options()}
+        options = {**body.narration_options(), **body.look_options(), **body.caption_options()}
         if channel is not None:
             options["channel"] = channel
         job = Job(
@@ -363,6 +498,11 @@ def create_job(
         )
     db.add(job)
     try:
+        if body.webhook_url is not None:
+            from video_studio.db import WebhookDelivery
+
+            db.flush()
+            db.add(WebhookDelivery(job_id=job.id, tenant_id=tenant_id, url=body.webhook_url))
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -484,6 +624,74 @@ def _upload_job(db: Session, tenant_id: uuid.UUID, body: JobCreate, idempotency_
     )
 
 
+class ScriptCreate(BaseModel):
+    topic: str = Field(min_length=3, max_length=500)
+    # The user's own script (same markup as POST /v1/jobs `script`); returned as the words to speak.
+    script: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("topic")
+    @classmethod
+    def _clean(cls, v: str) -> str:
+        return JobCreate._clean(v)
+
+    @field_validator("script")
+    @classmethod
+    def _valid_script(cls, v: str | None) -> str | None:
+        return JobCreate._valid_script(v)
+
+
+class ScriptOut(BaseModel):
+    title: str
+    # The words to narrate, markup removed: one sentence per line of `sentences`, joined with spaces in `text`.
+    text: str
+    sentences: list[str]
+    provider: str
+
+
+@app.post("/v1/scripts", response_model=ScriptOut)
+def write_script(body: ScriptCreate, _tenant_id: TenantId) -> ScriptOut:
+    """The narration a topic job would speak, without starting a job. The dashboard's "Voicebox on this computer"
+    mode sends it to the user's own Voicebox from the browser, then uploads the speech as a voiceover
+    (POST /v1/uploads, then POST /v1/jobs `voiceover_upload_id`). Nothing is stored.
+
+    A voiceover is not fact-checked, so a medical topic or script is refused here (422) as the job would be."""
+    from video_studio.pipeline import build_script_provider
+    from video_studio.providers.base import ProviderError
+    from video_studio.research import unresearched_medical
+    from video_studio.script_text import CustomScriptProvider
+
+    settings = get_settings()
+    guarded = settings.research != "off"
+
+    def refuse_medical(texts: list[str]) -> None:
+        why = unresearched_medical(texts) if guarded else None
+        if why:
+            raise _unprocessable(
+                "script" if body.script is not None else "topic",
+                f"This is about a medical subject ({why}). A voiceover from your own Voicebox is not fact-checked, "
+                "so medical ones are refused. Pick a built-in voice instead and the script is researched for you.",
+            )
+
+    refuse_medical([body.topic])
+    try:
+        provider = CustomScriptProvider(body.script) if body.script is not None else build_script_provider(settings)
+        result = provider.generate(body.topic)
+    except ProviderError as exc:
+        if body.script is not None:
+            raise _unprocessable("script", str(exc)) from exc
+        # The writer's own errors can name server settings, so the caller gets a plain message.
+        log.warning("script writer failed: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "the script could not be written right now; try again in a minute"
+        ) from exc
+    sentences = [" ".join(s.split()) for s in result.sentences if s.strip()]
+    if not sentences:
+        raise _unprocessable("topic", "no script could be written for this topic")
+    refuse_medical([result.title, *sentences])
+    audit("script.written", provider=provider.name, sentences=len(sentences))
+    return ScriptOut(title=result.title, text=" ".join(sentences), sentences=sentences, provider=provider.name)
+
+
 @app.get("/v1/analytics")
 def analytics(tenant_id: TenantId, db: DbSession, days: Annotated[int, Query(ge=1, le=365)] = 30) -> dict:
     from datetime import timedelta
@@ -540,11 +748,27 @@ def account(tenant_id: TenantId, db: DbSession) -> dict:
     }
 
 
+@app.get("/v1/visuals")
+def visuals(_tenant_id: TenantId) -> dict:
+    """The per-job visuals choices ("ai" | "stock"), the default a job gets, and a cost note for each."""
+    from video_studio.pipeline import visuals_catalog
+
+    return visuals_catalog(get_settings())
+
+
 @app.get("/v1/templates")
 def templates(_tenant_id: TenantId) -> list[dict]:
     from video_studio.templates import catalog
 
     return catalog()
+
+
+@app.get("/v1/transitions")
+def transitions(_tenant_id: TenantId) -> list[dict]:
+    """Names accepted by POST /v1/jobs `transition`."""
+    from video_studio.templates import transition_catalog
+
+    return transition_catalog()
 
 
 def _voice_problem(problem: str, voice: str | None) -> HTTPException:
@@ -786,6 +1010,14 @@ class BatchCreate(BaseModel):
     template: str = "bold"
     voice: VoiceId = None
     speed: Speed = None
+    visuals: Visuals = None
+
+    @field_validator("name")
+    @classmethod
+    def _name_has_text(cls, name: str) -> str:
+        if not name.strip():
+            raise ValueError("name must not be blank")
+        return name
 
     @field_validator("topics")
     @classmethod
@@ -829,6 +1061,7 @@ def create_batch(body: BatchCreate, tenant_id: TenantId, db: DbSession) -> Batch
     in the queue); a batch that would overrun the queue cap or the monthly budget is rejected whole."""
     from video_studio.usage import bulk_rejection, current_usage, plan_for
 
+    _require_storage()
     _check_voice(db, tenant_id, body.voice)
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
     plan, usage = plan_for(tenant), current_usage(db, tenant, utcnow())
@@ -839,7 +1072,8 @@ def create_batch(body: BatchCreate, tenant_id: TenantId, db: DbSession) -> Batch
     batch = Batch(tenant_id=tenant_id, name=body.name, template=template)
     db.add(batch)
     db.flush()
-    opts = {k: v for k, v in (("voice", body.voice), ("speed", body.speed)) if v is not None} or None
+    chosen = (("voice", body.voice), ("speed", body.speed), ("visuals", body.visuals))
+    opts = {k: v for k, v in chosen if v is not None} or None
     jobs = [Job(tenant_id=tenant_id, topic=t, template=template, batch_id=batch.id, options=opts) for t in body.topics]
     db.add_all(jobs)
     db.commit()
@@ -872,6 +1106,10 @@ _EDIT_REUSE = (
 )
 
 
+# What a translation of an uploaded video re-uses: everything before the captions stage.
+_TRANSLATE_UPLOAD_REUSE = ("media.json", "silences.json", "words.json", "edl.json")
+
+
 def _link_or_copy(src, dst) -> None:
     """Hardlink unchanged inputs into a child job (no extra disk); copy if the filesystem refuses links."""
     import os
@@ -883,10 +1121,7 @@ def _link_or_copy(src, dst) -> None:
         shutil.copy2(src, dst)
 
 
-def _derive_job(db: Session, tenant_id: uuid.UUID, parent: Job, timeline, event: str, **audit_fields) -> JobOut:
-    """Create a child job that re-renders `timeline`, reusing the parent's script, media and narration."""
-    import shutil
-
+def _admit_or_429(db: Session, tenant_id: uuid.UUID) -> None:
     from video_studio.usage import admit
 
     decision = admit(db, tenant_id, utcnow())
@@ -897,10 +1132,21 @@ def _derive_job(db: Session, tenant_id: uuid.UUID, parent: Job, timeline, event:
             decision.reason,
             headers={"Retry-After": str(decision.retry_after_s or 60)},
         )
+
+
+def _derive_job(
+    db: Session, tenant_id: uuid.UUID, parent: Job, timeline, event: str, options: dict | None = None, **audit_fields
+) -> JobOut:
+    """Create a child job that re-renders `timeline`, reusing the parent's script, media and narration."""
+    import shutil
+
+    _admit_or_429(db, tenant_id)
     _require_files(parent)
     s = get_settings()
     src = job_dir(s.data_dir, tenant_id, parent.id)
-    child = Job(tenant_id=tenant_id, topic=parent.topic, template=parent.template, source_job_id=parent.id)
+    child = Job(
+        tenant_id=tenant_id, topic=parent.topic, template=parent.template, source_job_id=parent.id, options=options
+    )
     db.add(child)
     db.flush()
     dst = job_dir(s.data_dir, tenant_id, child.id)
@@ -936,6 +1182,7 @@ def edit_job(job_id: uuid.UUID, body: EditRequest, tenant_id: TenantId, db: DbSe
     """Re-render a finished job with edited captions as a new job; script, media and narration are reused."""
     from video_studio.edits import apply_edits
 
+    _require_storage()
     parent, tl = _finished_timeline(db, tenant_id, job_id)
     try:
         edited = apply_edits(tl, body)
@@ -955,6 +1202,162 @@ def edit_job(job_id: uuid.UUID, body: EditRequest, tenant_id: TenantId, db: DbSe
     return _derive_job(db, tenant_id, parent, edited, "job.edited", captions=len(body.captions))
 
 
+class TranslationCreate(BaseModel):
+    language: str = Field(description="ISO 639-1 code of the new captions")
+    # Your own translation, one line per caption. Without it the server's script model writes them.
+    captions: list[str] | None = Field(default=None, min_length=1, max_length=500)
+    # Your own translation of an uploaded video's hook title. Ignored without `captions` or without a hook.
+    hook: str | None = Field(default=None, max_length=80)
+
+    @field_validator("language")
+    @classmethod
+    def _known_language(cls, v: str) -> str:
+        from video_studio.translate import CAPTION_LANGUAGES
+
+        if v not in CAPTION_LANGUAGES:
+            raise ValueError(f"unknown caption language; choose one of {', '.join(CAPTION_LANGUAGES)}")
+        return v
+
+    @field_validator("captions")
+    @classmethod
+    def _clean_captions(cls, v: list[str] | None) -> list[str] | None:
+        from video_studio.translate import MAX_LINE_CHARS, clean_line
+
+        if v is None:
+            return None
+        lines = [clean_line(line) for line in v]
+        for i, line in enumerate(lines):
+            if not 1 <= len(line) <= MAX_LINE_CHARS:
+                raise ValueError(f"caption {i} must be 1-{MAX_LINE_CHARS} characters after spaces are collapsed")
+        return lines
+
+
+def _translated_text(db: Session, body: TranslationCreate, source: list[str]) -> list[str]:
+    """The new lines, from the caller or the server's model, always one for each line in `source`."""
+    from video_studio.providers.base import ProviderError
+    from video_studio.translate import NoTranslator, translate_lines
+
+    if body.captions is not None:
+        if len(body.captions) != len(source):
+            raise _unprocessable("captions", f"this video has {len(source)} captions, not {len(body.captions)}")
+        return body.captions
+    db.rollback()  # a model call can take a minute; hold no connection or row lock through it
+    try:
+        return translate_lines(source, body.language, get_settings())
+    except NoTranslator as exc:
+        raise _unprocessable("captions", "this server has no translation model; send your own lines") from exc
+    except ProviderError as exc:
+        # The model's own errors can name server settings, so the caller gets a plain message.
+        log.warning("caption translation failed: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "the captions could not be translated right now; try again in a minute"
+        ) from exc
+
+
+def _translate_upload_job(db: Session, tenant_id: uuid.UUID, parent: Job, body: TranslationCreate) -> JobOut:
+    """A child job that draws translated captions on the parent's cut. Speech recognition and cuts are reused, so
+    the child costs only drawing and encoding. The uploaded source must still exist."""
+    from video_studio.db import Upload, UploadStatus
+
+    s = get_settings()
+    src = job_dir(s.data_dir, tenant_id, parent.id)
+
+    def locked_upload() -> Upload:
+        # Locked so the expiry sweep cannot delete it between this check and the job's commit.
+        upload = db.execute(
+            select(Upload).where(Upload.id == parent.source_upload_id, Upload.tenant_id == tenant_id).with_for_update()
+        ).scalar_one_or_none()
+        if upload is None or upload.status != UploadStatus.READY:
+            db.rollback()
+            raise HTTPException(status.HTTP_409_CONFLICT, "the uploaded video is no longer available; upload it again")
+        return upload
+
+    locked_upload()
+    plan = json.loads((src / "captions.json").read_text())
+    source = [" ".join(w["text"] for w in page["words"]) for page in plan["pages"]]
+    if not source:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this video has no captions to translate")
+    hook = plan.get("hook")
+    new_hook = None
+    if hook:
+        if body.captions is None:
+            lines = _translated_text(db, body, [*source, hook])
+            lines, new_hook = lines[:-1], lines[-1][:80]
+        else:
+            lines = _translated_text(db, body, source)
+            new_hook = body.hook or hook
+    else:
+        lines = _translated_text(db, body, source)
+    upload = locked_upload()
+    _admit_or_429(db, tenant_id)
+    child = Job(
+        tenant_id=tenant_id,
+        topic=parent.topic,
+        template=parent.template,
+        source_job_id=parent.id,
+        source_upload_id=upload.id,
+        options={
+            **(parent.options or {}),
+            "hook_title": new_hook is not None,
+            "hook_text": new_hook,
+            "caption_language": body.language,
+        },
+    )
+    db.add(child)
+    db.flush()
+    dst = job_dir(s.data_dir, tenant_id, child.id)
+    dst.mkdir(parents=True)
+    for name in _TRANSLATE_UPLOAD_REUSE:
+        _link_or_copy(src / name, dst / name)
+    (dst / "translation.json").write_text(json.dumps({"language": body.language, "lines": lines}, ensure_ascii=False))
+    db.commit()
+    _enqueue_all(db, [child])
+    audit("job.translated", job_id=str(child.id), source_job_id=str(parent.id), language=body.language)
+    db.refresh(child)
+    return _out(child)
+
+
+@app.post("/v1/jobs/{job_id}/translations", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
+def translate_job(job_id: uuid.UUID, body: TranslationCreate, tenant_id: TenantId, db: DbSession) -> JobOut:
+    """Re-render a finished job with its captions in another language, as a new job. The speech does not change."""
+    from video_studio.edits import CaptionEdit, EditRequest, apply_edits
+    from video_studio.timeline import Timeline
+
+    _require_storage()
+    parent = _owned_job(db, tenant_id, job_id)
+    _require_files(parent)
+    if parent.status != JobStatus.SUCCEEDED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "only succeeded jobs can be translated")
+    result = parent.result or {}
+    if body.language == (result.get("caption_language") or result.get("language")):
+        raise _unprocessable("language", f"the captions are already in {body.language}")
+    src = job_dir(get_settings().data_dir, tenant_id, parent.id)
+    if (src / "research.json").exists():
+        # The fact-check covers the English words. A new translation has not been checked, so it must not carry
+        # the parent's report and sources card.
+        raise _unprocessable("language", "this video was fact-checked in its own language, so it cannot be translated")
+    _admit_or_429(db, tenant_id)  # before the model call: a tenant at its limit costs nothing
+    if parent.source_upload_id is not None:
+        return _translate_upload_job(db, tenant_id, parent, body)
+    tl = Timeline.model_validate_json((src / "timeline.json").read_text())
+    source = [c.text for c in tl.captions()]
+    if not source:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this video has no captions to translate")
+    if len(source) > 500:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this video has too many captions to translate")
+    lines = _translated_text(db, body, source)
+    edits = [CaptionEdit(index=i, text=line) for i, line in enumerate(lines)]
+    return _derive_job(
+        db,
+        tenant_id,
+        parent,
+        apply_edits(tl, EditRequest(captions=edits)),
+        "job.translated",
+        options={"caption_language": body.language},
+        language=body.language,
+    )
+
+
 EXPORT_PRESETS = {"vertical": (1080, 1920), "square": (1080, 1080), "landscape": (1920, 1080)}
 
 
@@ -972,6 +1375,7 @@ class ExportRequest(BaseModel):
 @app.post("/v1/jobs/{job_id}/exports", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
 def export_job(job_id: uuid.UUID, body: ExportRequest, tenant_id: TenantId, db: DbSession) -> JobOut:
     """Re-render a finished job at another aspect ratio. Visuals are re-cropped; captions keep their style."""
+    _require_storage()
     parent, tl = _finished_timeline(db, tenant_id, job_id)
     width, height = EXPORT_PRESETS[body.preset]
     exported = tl.model_copy(update={"width": width, "height": height})
@@ -1131,6 +1535,7 @@ def create_experiment(body: ExperimentCreate, tenant_id: TenantId, db: DbSession
     from video_studio.templates import TEMPLATES
     from video_studio.usage import bulk_rejection, current_usage, plan_for
 
+    _require_storage()
     try:
         variants = plan_variants(body.templates, TEMPLATES)
     except ValueError as exc:
@@ -1332,10 +1737,18 @@ def media(token: str) -> FileResponse:
 
 
 # Upload routes live in their own module; imported last because it uses TenantId and DbSession from here.
+from video_studio.agent_api import router as _agent_router  # noqa: E402
+from video_studio.agent_schedule_api import router as _agent_schedule_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.channel_api import router as _channel_router  # noqa: E402
+from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
+from video_studio.webhook_api import router as _webhook_router  # noqa: E402
 
 app.include_router(_upload_router)
 app.include_router(_caption_router)
 app.include_router(_channel_router)
+app.include_router(_draft_router)
+app.include_router(_webhook_router)
+app.include_router(_agent_router)
+app.include_router(_agent_schedule_router)

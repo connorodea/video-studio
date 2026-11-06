@@ -22,14 +22,24 @@ def _render(args: argparse.Namespace) -> int:
 
     if problem := check_choice(settings, getattr(args, "voice", None)):
         raise SystemExit(problem)
+    picked = {}
+    if args.visuals is not None:  # no flag: the server's default visuals, as before
+        from video_studio.pipeline import resolve_visuals
+
+        visuals = resolve_visuals(settings, args.visuals)
+        if visuals.warning:
+            print(f"warning: {visuals.warning}", file=sys.stderr)
+        picked = {"visuals": args.visuals}
     summary = run_pipeline(
         args.topic,
         Path(args.out),
-        build_providers(settings, **_voice_kwargs(args)),
+        build_providers(settings, **_voice_kwargs(args), **picked),
         settings,
         on_stage=lambda s: print(f"stage: {s}", file=sys.stderr),
         **({"captions": choice} if (choice := _local_caption_choice(args)) is not None else {}),
     )
+    if picked:
+        summary["visuals"] = visuals.provenance()
     print(json.dumps(summary, indent=2))
     return 0
 
@@ -191,9 +201,15 @@ def _make(args: argparse.Namespace) -> int:
             parse_script(script)
         except ValueError as exc:
             raise SystemExit(f"script file: {exc}") from exc
-    extra = {"script": script} if script is not None else {}
+    extra: dict = {"script": script} if script is not None else {}
+    if getattr(args, "transition", None):
+        extra["transition"] = args.transition
+    if getattr(args, "no_effects", False):
+        extra["effects"] = False
     if getattr(args, "voiceover", None):
         extra["voiceover_upload_id"] = _upload_voiceover(c, Path(args.voiceover).expanduser(), console)
+    if args.visuals:
+        extra["visuals"] = args.visuals
     job = c.create_job(
         args.topic, args.idempotency_key, args.template, **extra, **_voice_kwargs(args), **_caption_kwargs(args)
     )
@@ -202,8 +218,18 @@ def _make(args: argparse.Namespace) -> int:
     if job["status"] != "succeeded":
         console.print(f"[red]job {job['status']}:[/] {job.get('error') or ''}")
         return 1
+    _print_visuals(job, console)
     _report(c, job, Path(args.out), console, args.open)
     return 0
+
+
+def _print_visuals(job: dict, console) -> None:
+    """Which visuals the job used, and any warning (an "ai" job on a server without AI falls back to stock)."""
+    result = job.get("result") or {}
+    if v := result.get("visuals"):
+        console.print(f"visuals: [bold]{v.get('used')}[/] (asked for {v.get('requested')})")
+    for w in result.get("warnings") or []:
+        console.print(f"[yellow]warning:[/] {w}")
 
 
 def _upload_voiceover(c, src: Path, console) -> str:
@@ -343,7 +369,8 @@ def _batch(args: argparse.Namespace) -> int:
     console = _console()
     topics = [line.strip() for line in Path(args.file).read_text().splitlines() if line.strip()]
     c = _client()
-    batch = c.create_batch(args.name or Path(args.file).stem, topics, args.template, **_voice_kwargs(args))
+    visuals = {"visuals": args.visuals} if args.visuals else {}
+    batch = c.create_batch(args.name or Path(args.file).stem, topics, args.template, **_voice_kwargs(args), **visuals)
     console.print(f"created batch [magenta]{batch['id']}[/] with {len(batch['jobs'])} jobs")
     started = time.monotonic()
     with Live(batch_table(batch, started), console=console, refresh_per_second=4) as live:
@@ -603,6 +630,18 @@ def _stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _transitions(args: argparse.Namespace) -> int:
+    from rich.table import Table
+
+    t = Table(title="Transitions")
+    for col in ("id", "kind", "name"):
+        t.add_column(col)
+    for tr in _client().transitions():
+        t.add_row(tr["id"], tr["kind"], tr["name"])
+    _console().print(t)
+    return 0
+
+
 def _templates(args: argparse.Namespace) -> int:
     from rich.table import Table
 
@@ -658,6 +697,24 @@ def _voice_kwargs(args: argparse.Namespace) -> dict:
 def _add_voice_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--voice", help="Kokoro voice id from `video-studio voices` (default: the template's voice)")
     p.add_argument("--speed", type=_speed, help="narration speed 0.7-1.3; 1.0 = natural (default: template pace)")
+
+
+def _add_visuals_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--visuals",
+        choices=("ai", "stock"),
+        help="ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`)",
+    )
+
+
+def _visuals(args: argparse.Namespace) -> int:
+    console = _console()
+    info = _client().visuals()
+    for o in info["options"]:
+        mark = " (default)" if o["id"] == info["default"] else ""
+        state = "" if o["available"] else " [dim]not available[/]"
+        console.print(f"[bold]{o['id']}[/]{mark}  {o['name']}{state}  ·  {o['cost_note']}")
+    return 0
 
 
 def _caption_kwargs(args: argparse.Namespace) -> dict:
@@ -871,8 +928,15 @@ def main(argv: list[str] | None = None) -> int:
         default="bold",
         help="bold | minimal | karaoke | calm | vintage-film | vhs | cinematic | auto (= `recommend` pick)",
     )
+    p.add_argument(
+        "--transition",
+        help="scene transition: auto (template default) | none | film-burn | film-gate | glitch | an ffmpeg xfade "
+        "name such as fade, slideup, circleopen (list: `video-studio transitions`)",
+    )
+    p.add_argument("--no-effects", action="store_true", help="no grade, texture, music or SFX from the effects pack")
     _add_voice_args(p)
     _add_caption_args(p)
+    _add_visuals_arg(p)
     p.add_argument(
         "--voiceover",
         metavar="FILE",
@@ -900,6 +964,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--name")
     p.add_argument("--template", default="bold", help="template id, or auto")
     _add_voice_args(p)
+    _add_visuals_arg(p)
     p.add_argument("--download", action="store_true")
     p.add_argument("--out", default="videos")
     p.set_defaults(func=_batch)
@@ -971,6 +1036,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("templates", help="List video templates")
     p.set_defaults(func=_templates)
+
+    p = sub.add_parser("transitions", help="List scene transitions for `make --transition`")
+    p.set_defaults(func=_transitions)
 
     p = sub.add_parser("voices", help="List narration voices, or save (and play) a voice's preview")
     p.add_argument("--preview", metavar="VOICE_ID", help="download this voice's preview WAV")
@@ -1049,7 +1117,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True, help="Job directory")
     _add_voice_args(p)
     _add_caption_args(p, local=True)
+    _add_visuals_arg(p)
     p.set_defaults(func=_render)
+
+    p = sub.add_parser("visuals", help="Show the visuals choices (ai | stock), the default and what each costs")
+    p.set_defaults(func=_visuals)
 
     p = sub.add_parser("create-tenant", help="[server] Create a tenant and print its API key once")
     p.add_argument("name")

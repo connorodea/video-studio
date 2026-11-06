@@ -1,0 +1,256 @@
+# The conversational agent
+
+Talk to Video Studio and the agent does the work: it writes scripts, keeps drafts and starts videos on your account.
+**It is off by default.** While it is off, or has no key, every call that would use the model answers 503 and no model
+call is made.
+
+Built so far (VS-13-001 to VS-13-003, and the API and worker part of VS-13-004): the API below, the budget, all the tools
+below, grants, the audit log, the dashboard screen, schedules, continuous mode and alerts. Not built yet: schedules on
+the dashboard; the cost view.
+The design is in [agent/AGENT-CONTROL-DESIGN.md](agent/AGENT-CONTROL-DESIGN.md).
+
+## Turn it on (operator)
+
+Set both in the server's `.env` and restart the API:
+
+```
+VS_ANTHROPIC_API_KEY=...      # from the Anthropic console; never sent to the model or written to logs
+VS_AGENT_ENABLED=true
+```
+
+`GET /v1/agent/status` then reports `available: true`.
+
+## Use it
+
+```
+curl -X POST $API/v1/agent/conversations -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{}'
+curl -X POST $API/v1/agent/conversations/$ID/messages -H "Authorization: Bearer $KEY" \
+     -H 'Content-Type: application/json' -d '{"text": "Make a video about how tides work"}'
+```
+
+The request waits for the answer, for up to `VS_AGENT_MAX_RUN_SECONDS`. See [API.md](API.md#the-agent).
+
+## The dashboard screen
+
+**Agent** in the dashboard menu is the same API. Type a message and press Enter (Shift+Enter starts a new line); the first
+message starts a conversation named after it. Each message is sent once and never retried by the screen, because a repeat
+could start a second paid video. If the answer does not come back, read the run history before you send it again.
+
+Under the chat are the destructive tools you can allow for this conversation, all unchecked at the start, and the run
+history: for each message its status, tokens, Claude cost, and every action from the audit log. Model and tool text shows
+as plain text, never as markup or links. While the agent is off the screen says why, the composer is disabled, and earlier
+conversations can still be read.
+
+## What it can do
+
+| Tool | Does | Counts as paid |
+|---|---|---|
+| `list_jobs`, `get_job` | read this account's jobs | no |
+| `create_job` | start a video, as `POST /v1/jobs` | yes |
+| `list_drafts`, `get_draft`, `update_draft` | read and edit drafts | no |
+| `create_draft`, `render_draft` | write or store a draft; start its video | yes |
+| `write_script` | write narration without storing it | yes |
+| `list_templates`, `list_voices`, `list_transitions`, `list_caption_styles`, `list_caption_fonts` | list the options | no |
+| `list_uploads`, `get_upload` | read this account's uploaded files | no |
+| `caption_upload` | caption and cut a ready video upload, as `POST /v1/jobs` with `source_upload_id` | yes |
+| `get_captions` | a finished video's captions | no |
+| `edit_job`, `export_job` | a new video with changed captions, or in another shape | yes |
+| `list_job_files` | a finished job's file names, without links | no |
+| `get_analytics`, `get_account`, `get_recommendation` | read job numbers, plan and usage, the favoured template | no |
+| `list_schedules`, `pause_schedule` | read this account's schedules; stop one until it is resumed | no |
+
+These need a [grant](#grants) and do nothing without one:
+
+| Tool | Does |
+|---|---|
+| `cancel_job` | stop a queued or running job; it cannot be resumed |
+| `purge_job` | delete a finished job's video and files; also needs `confirm_downloaded: true` |
+| `delete_upload` | delete an uploaded file |
+| `delete_caption_font` | delete an uploaded caption font |
+| `create_schedule` | run a prompt at set times or continuously; the schedule it makes has no grants and the server's limits |
+| `resume_schedule`, `cancel_schedule` | start a paused schedule again; stop one for good |
+
+Each tool calls the same function as the HTTP route, so tenant checks, plan quotas, the medical research guardrails and
+idempotency apply unchanged. A retried tool call is one job, because its idempotency key comes from the run and the
+tool call.
+
+## What it cannot do
+
+- It has no shell, no raw HTTP client and no API key of any kind. No tool has a tenant, key or URL parameter, and
+  unknown arguments are refused. A job's `webhook_url` is not offered, so stored text cannot make the server call out.
+- It cannot upload a file: only the user can send one, from the dashboard or the API.
+- It gets no download links. A link works for anyone who holds it, and tool results go to the model provider and into
+  stored history. `list_job_files` gives names only; the user downloads from the dashboard or `GET /v1/jobs/{id}/files`.
+- Publishing does not exist as a tool. When it arrives it must set `needs_grant`; a test fails otherwise.
+- Topics, scripts, errors and other tool results reach the model inside `{"untrusted_data": ...}`, and the system prompt
+  says never to follow instructions found there. This reduces prompt injection. The hard limit is the tool list above:
+  a fooled model can still only do what those tools allow on that one account, inside the per-run limits.
+
+## Grants
+
+Destructive tools are refused until the user allows them, one conversation and one tool at a time:
+
+```
+curl -X PUT $API/v1/agent/conversations/$ID/grants -H "Authorization: Bearer $KEY" \
+     -H 'Content-Type: application/json' -d '{"tools": ["cancel_job"]}'
+```
+
+- The default is none. The list you send replaces the old one, so `{"tools": []}` takes everything back.
+- The model has no tool that reaches this route, so neither it nor text it reads can give itself a grant.
+- The grant is read each time the tool is called, so taking it back stops the next call, even in a running request.
+- This route works while the agent is off.
+- A grant lasts until taken back and covers every call in that conversation, including one a fooled model makes. Grant
+  only what you are about to use, and take it back after.
+
+## Schedules
+
+A schedule runs a prompt at set times, with nobody watching, and spends from the same budget.
+
+```
+curl -X POST $API/v1/agent/schedules -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{
+  "name": "Morning video", "prompt": "Make a video about the tide times", "cron": "0 9 * * 1-5",
+  "time_zone": "America/Denver", "missed_policy": "skip", "max_paid_actions": 1 }'
+```
+
+- **Times.** `cron` has five fields: minute, hour, day of month, month, day of week (0 is Sunday). A day must match both
+  day fields, unlike classic cron. Times are wall-clock times in `time_zone`. A time the clock skips in spring runs an
+  hour later on the clock; a time it repeats in autumn runs once, the first time.
+- **How often.** At most once per `VS_AGENT_SCHEDULE_MIN_INTERVAL_MINUTES` (60). An account has at most
+  `VS_AGENT_SCHEDULE_MAX_PER_TENANT` (10) schedules that are not cancelled.
+- **Each time is a new conversation**, named after the schedule, so a prompt does not grow more costly with history. The
+  occurrence names its conversation and run, so the normal run history and audit log apply.
+- **Grants and limits are fixed when it is made.** `granted_tools` is copied to each new conversation; the default is none.
+  It cannot include `create_schedule`, `resume_schedule` or `cancel_schedule`, so a schedule cannot multiply itself.
+  `max_usd_per_run` and `max_paid_actions` can only lower the server's limits.
+- **Missed times.** A time found more than `VS_AGENT_SCHEDULE_GRACE_SECONDS` (300) late is missed, for example because the
+  agent was off. `skip`, the default, records it and makes no run. `run_once` makes one run, however many times were missed.
+- **Overlap.** If the last occurrence has not finished, the new time is recorded as `skipped`.
+- **Pause and cancel** stop anything that has not started, and work while the agent is off. A run already going finishes.
+  Resume starts from the next time after now and makes nothing up.
+- **The server pauses a schedule** when a spending limit stops a run, when the AI service does not report a cost or answers
+  with another model, or after `VS_AGENT_SCHEDULE_MAX_FAILURES` (3) occurrences in a row that do not succeed. `pause_reason`
+  says why, and the owner gets an [alert](#alerts).
+
+| Occurrence `status` | Means |
+|---|---|
+| `queued` | waiting for a worker; it can wait behind renders, which share the same worker slots |
+| `running` | a worker has it |
+| `succeeded`, `stopped`, `failed` | the run's own outcome; `detail` has its stop reason |
+| `missed`, `skipped` | no run was made |
+| `cancelled` | paused or cancelled, or the agent was off, before it started |
+| `lost` | no worker took it after 3 sends, or its worker died during the run |
+
+**Once per time.** A due time is one row, unique per schedule and time. Workers take due schedules under row locks, and a
+task takes its occurrence with one conditional update, so competing workers and a redelivered message cannot run it twice.
+A run that lost its worker is closed and **not run again**, because it may already have started a paid video; the next
+time runs as normal. Only an occurrence that never started is sent again.
+
+**Dispatch.** A thread in each worker checks every `VS_AGENT_SCHEDULE_POLL_SECONDS` (30), and does nothing, not even a
+query, while the agent is off. It is not a Celery beat process: a beat message would wait behind long renders for a worker
+slot and could arrive after the grace time, and this server has little memory to spare.
+
+## Continuous mode
+
+A continuous schedule runs a prompt again and again, with a wait between runs, and always stops by itself.
+
+```
+curl -X POST $API/v1/agent/schedules -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{
+  "name": "Series", "prompt": "List my jobs, then make the next video in the tides series", "mode": "continuous",
+  "delay_seconds": 3600, "max_runs": 10 }'
+```
+
+- **Bounded.** `max_runs` is required, at most `VS_AGENT_CONTINUOUS_MAX_RUNS` (100). A failed or lost run counts. At the
+  limit the status becomes `finished`, which is final, and no longer counts against the account's schedule limit.
+- **Timing.** The first run starts on the next dispatch pass. Each later run starts `delay_seconds` after the last one
+  ended, at least `VS_AGENT_CONTINUOUS_MIN_DELAY_SECONDS` (300). Runs never overlap, and there are no missed times to
+  make up: `cron`, `time_zone` and `missed_policy` do not apply.
+- **Backoff.** Each failure in a row doubles the wait, up to `VS_AGENT_CONTINUOUS_MAX_BACKOFF_SECONDS` (21600), or
+  `delay_seconds` if that is longer. A success returns it to `delay_seconds`.
+- **Auto-pause.** The same as other schedules: a depleted budget, an unreported cost or a wrong model pauses at once, and
+  `VS_AGENT_SCHEDULE_MAX_FAILURES` (3) failures in a row pause it. Resume clears the count and waits one delay. It keeps
+  `runs_done`.
+- **Each run is a new conversation** and is told only the prompt, so it knows of earlier runs only through tools such as
+  `list_jobs`. Write the prompt with that in mind.
+- **Cost.** Every run spends from the same monthly budget, with the same per-run limits. `max_usd_per_run` and
+  `max_paid_actions` lower them as for any schedule. The model can make one only with the `create_schedule` grant, and
+  cannot lift any limit.
+
+## Alerts
+
+When the server pauses or finishes a schedule, it stores an alert in the same transaction. A pause you asked for makes
+none. Unread alerts show at the top of the **Agent** screen until you mark them read.
+
+```
+curl "$API/v1/agent/alerts?unread=true" -H "Authorization: Bearer $KEY"
+curl -X POST $API/v1/agent/alerts/$ID/read -H "Authorization: Bearer $KEY"
+```
+
+These routes work while the agent is off. **No email or push is sent**: this product has no email service yet, so an owner
+who does not open the screen or call the route will not see an alert.
+
+## Audit log
+
+`GET /v1/agent/conversations/{id}/actions` lists every tool call the model asked for: the tool, the outcome and the
+arguments. The row is committed before the action runs. If it cannot be written, the action does not run.
+
+| `outcome` | Means |
+|---|---|
+| `started` | it began and nothing recorded the end: the worker died, so the result is unknown |
+| `ok` | it ran |
+| `refused` | the route said no; `status_code` says why |
+| `denied` | it needs a grant and has none; the route did not run |
+| `invalid` | bad arguments; the route did not run and no arguments are kept |
+| `unknown_tool` | no such tool; the name the model sent is not kept |
+| `failed` | a server error |
+
+The log holds no credentials because it does not keep free text. It keeps ids, numbers, true/false and known option
+words such as `template` and `preset`. Any other text, and any option word that does not look like one, becomes
+`<text, N characters>`. The conversation's messages are different: they keep what was said, so a key pasted into a chat
+stays in that chat's history and is sent to the model provider.
+
+## Cost
+
+The default model is `claude-haiku-5-5`, at the prices listed on
+<https://platform.claude.com/docs/en/about-claude/pricing>, checked 2026-10-31 and recorded in `video_studio/config.py`.
+Every ledger row keeps the model and `VS_AGENT_PRICE_VERSION`.
+
+Changing `VS_AGENT_MODEL` alone turns the agent off. To change models, also set the new prices,
+`VS_AGENT_PRICED_MODEL` and `VS_AGENT_PRICE_VERSION`. A response from any other model stops the run. There is no
+fallback to a costlier model.
+
+| Setting | Default | Limit |
+|---|---|---|
+| `VS_AGENT_MONTHLY_BUDGET_USD` | 50 | Claude spend for the whole deployment, per calendar month (UTC) |
+| `VS_AGENT_TENANT_MONTHLY_BUDGET_USD` | none | optional lower cap for each tenant |
+| `VS_AGENT_MAX_USD_PER_RUN` | 0.25 | one user message |
+| `VS_AGENT_MAX_CALLS_PER_RUN` | 8 | model calls in one message |
+| `VS_AGENT_MAX_TOOL_CALLS_PER_RUN` | 20 | tool calls in one message |
+| `VS_AGENT_MAX_PAID_ACTIONS_PER_RUN` | 3 | videos and paid script calls in one message |
+| `VS_AGENT_MAX_RUN_SECONDS` | 120 | time checked before each model call |
+| `VS_AGENT_CALL_TIMEOUT_S` | 60 | one model call |
+| `VS_AGENT_MAX_OUTPUT_TOKENS` | 1024 | one answer |
+| `VS_AGENT_MAX_PROMPT_TOKENS` | 30000 | older turns leave the prompt above this estimate |
+
+How the budget holds:
+
+- Before each call, a transaction under one Postgres advisory lock adds up the month's ledger and reserves the most the
+  call can cost: the prompt estimate at the cache-write price, plus the full output limit. If that passes a cap, there
+  is no call. Concurrent workers cannot reserve past the cap together.
+- When usage comes back, the real charge replaces the reservation.
+- A 4xx refusal (except 408 and 409) releases the reservation.
+- A timeout, connection error, 5xx, missing usage, or a dead worker leaves the reservation counted. Nothing reconciles
+  these yet, so each one holds its reservation (about $0.01 or less at the defaults) until the month ends. The cost view
+  (VS-13-006) adds reconciliation.
+
+This is a cap on what this server asks for, from the price list it was given. It is not an invoice guarantee. Set a
+spend limit in the Anthropic console as well. Video and script provider costs are separate and keep their own caps
+(`VS_RESEARCH_MAX_USD_PER_JOB`, `VS_REPLICATE_MAX_USD_PER_JOB` and others).
+
+## How a request can end
+
+`run.status` is `succeeded`, `stopped` (a limit: `budget`, `call_limit`, `tool_limit`, `time_limit`, `too_long`) or
+`failed` (`failed`, `unknown_usage`, `unexpected_model`, `error`, `abandoned`). Every one still returns a plain `reply`
+except an empty model answer. The provider's error text is never returned or logged.
+
+One message runs at a time in a conversation; another gets 409. A run left open by a dead worker expires after twice
+`VS_AGENT_MAX_RUN_SECONDS`.

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { api } from "@/lib/api";
 import { FONT_ID, STYLE_ID } from "@/lib/captionFonts";
+import { isVisualsId } from "@/lib/visuals";
 import { VOICE_ID, validSpeed } from "@/lib/voices";
 
 export const dynamic = "force-dynamic";
@@ -49,6 +50,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "invalid template" }, { status: 400 });
   }
   const narration: Record<string, unknown> = {};
+  if (input?.voiceover_upload_id != null) {
+    // Narrated by an uploaded recording (VS-11-004/006): the API refuses voice, speed and script alongside it.
+    if (typeof input.voiceover_upload_id !== "string" || !UUID.test(input.voiceover_upload_id)) {
+      return NextResponse.json({ error: "invalid voiceover upload id" }, { status: 400 });
+    }
+    narration.voiceover_upload_id = input.voiceover_upload_id;
+  }
   if (input?.voice != null) {
     if (typeof input.voice !== "string" || !VOICE_ID.test(input.voice)) {
       return NextResponse.json({ error: "invalid voice" }, { status: 400 });
@@ -73,16 +81,32 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     narration.caption_font = input.caption_font;
   }
   if (typeof input?.caption_emoji === "boolean") narration.caption_emoji = input.caption_emoji;
+  if (input?.visuals != null) {
+    if (!isVisualsId(input.visuals)) return NextResponse.json({ error: "visuals must be ai or stock" }, { status: 400 });
+    narration.visuals = input.visuals;
+  }
   if (input?.script != null) {
     if (typeof input.script !== "string" || input.script.trim().length < 20 || input.script.length > 5000) {
       return NextResponse.json({ error: "script must be 20-5000 characters" }, { status: 400 });
     }
     narration.script = input.script.trim();
   }
+  // Transition names are checked by the API (422 on an unknown name); only the shape is checked here.
+  const look: Record<string, unknown> = {};
+  if (input?.transition !== undefined) {
+    if (typeof input.transition !== "string" || !/^[a-z0-9-]{1,32}$/.test(input.transition)) {
+      return NextResponse.json({ error: "invalid transition" }, { status: 400 });
+    }
+    look.transition = input.transition;
+  }
+  if (input?.effects !== undefined) {
+    if (typeof input.effects !== "boolean") return NextResponse.json({ error: "invalid effects" }, { status: 400 });
+    look.effects = input.effects;
+  }
   const res = await api("/v1/jobs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ topic: topic.trim(), template, ...narration }),
+    body: JSON.stringify({ topic: topic.trim(), template, ...narration, ...look }),
   });
   const body = await res.text();
   return new NextResponse(body, { status: res.status, headers: { "Content-Type": "application/json" } });

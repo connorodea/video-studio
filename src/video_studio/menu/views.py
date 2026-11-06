@@ -12,6 +12,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import (
     Button,
+    Checkbox,
     DataTable,
     Input,
     Label,
@@ -105,7 +106,7 @@ class DashboardView(View):
         t = Table.grid(padding=(0, 2))
         t.add_column(style="bold")
         t.add_column()
-        for name in ("status", "database", "redis"):
+        for name in ("status", "database", "redis", "storage"):
             value = ready.get(name, "?")
             t.add_row(name, Text(f"● {value}", style="green" if value == "ok" else "red"))
         t.add_row("version", health.get("version", "?"))
@@ -175,19 +176,43 @@ class CreateView(View):
         yield Label("Template", classes="subtitle")
         yield OptionList(Option("loading templates…", id="_loading", disabled=True), id="template-list")
         yield Static("", id="template-detail", classes="dim")
+        from video_studio.templates import transition_catalog
+
+        with Horizontal(classes="look"):
+            yield Select(
+                [(t["name"], t["id"]) for t in transition_catalog()],
+                value="auto",
+                allow_blank=False,
+                prompt="Transition",
+                id="transition",
+            )
+            yield Checkbox("Film effects (grade, texture, music)", value=True, id="effects")
         yield Label("Voice and speed", classes="subtitle")
         with Horizontal(classes="buttons"):
             yield Select([], prompt="Server default voice", allow_blank=True, id="voice")
             yield Input(placeholder="speed 0.7-1.3 (blank = template pace)", id="speed", max_length=4)
             yield Button("▶ Preview voice", id="preview-voice", disabled=True)
         yield Static("", id="voice-detail", classes="dim")
-        yield Label("Captions", classes="subtitle")
+        yield Label("Captions and visuals", classes="subtitle")
         with Horizontal(classes="buttons"):
             yield Select([], prompt="Template captions", allow_blank=True, id="caption-style")
             yield Select([], prompt="Default font", allow_blank=True, id="caption-font", disabled=True)
+            yield Select([], prompt="Server default visuals", allow_blank=True, id="visuals")
         yield Static("", id="caption-detail", classes="dim")
-        with Horizontal(classes="buttons"):
+        yield Static("", id="visuals-detail", classes="dim")
+        with Horizontal(id="create-actions"):  # docked: the form is taller than most terminals
             yield Button("Render video  ⏎", id="submit", variant="success")
+
+    def look(self) -> dict:
+        """Create-job options that differ from the defaults (template transition, effects on)."""
+        transition = self.query_one("#transition", Select).value
+        effects = self.query_one("#effects", Checkbox).value
+        out: dict = {}
+        if transition not in ("auto", Select.BLANK):
+            out["transition"] = transition
+        if not effects:
+            out["effects"] = False
+        return out
 
     def on_mount(self) -> None:
         self.templates: list[dict] = []
@@ -231,6 +256,36 @@ class CreateView(View):
         self.query_one("#caption-detail", Static).update(
             spec["description"] if spec else "Burned-in captions are always on. Pick a style to change their look."
         )
+
+    def selected_visuals(self) -> str | None:
+        """ "ai" | "stock" for create_job, or None for the server default."""
+        value = self.query_one("#visuals", Select).value
+        return value if isinstance(value, str) else None
+
+    async def _load_visuals(self) -> None:
+        try:
+            self.visuals = await self.app.call(self.app.require_client().visuals, quiet=True)
+        except ApiFailed:
+            self.visuals = {"default": None, "options": []}
+        default = self.visuals.get("default")
+        self.query_one("#visuals", Select).set_options(
+            (f"{o['name']}{' (default)' if o['id'] == default else ''}  ·  {o['cost_note']}", o["id"])
+            for o in self.visuals.get("options", [])
+            if o["available"]
+        )
+        self._visuals_detail()
+
+    def _visuals_detail(self) -> None:
+        info = getattr(self, "visuals", None) or {"default": None, "options": []}
+        wanted = self.selected_visuals() or info.get("default")
+        spec = next((o for o in info.get("options", []) if o["id"] == wanted), None)
+        self.query_one("#visuals-detail", Static).update(
+            f"{spec['name']}: {spec['cost_note']}" if spec else "Visuals: the server's default."
+        )
+
+    @on(Select.Changed, "#visuals")
+    def _visuals_changed(self) -> None:
+        self._visuals_detail()
 
     def selected_voice(self) -> str | None:
         value = self.query_one("#voice", Select).value
@@ -301,6 +356,7 @@ class CreateView(View):
             return
         await self._load_voices()
         await self._load_captions()
+        await self._load_visuals()
         try:
             rec = await app.call(client.recommendation, quiet=True)
             self.recommended = rec.get("template")
@@ -376,7 +432,9 @@ class CreateView(View):
                 self.selected_template,
                 voice=self.selected_voice(),
                 speed=speed,
+                **self.look(),
                 **self.selected_caption(),
+                **({"visuals": v} if (v := self.selected_visuals()) else {}),
             )
         except ApiFailed:
             return

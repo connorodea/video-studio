@@ -4,10 +4,13 @@ from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="VS_", env_file=".env", extra="ignore")
+    # hide_input_in_errors: a refused VS_DATABASE_URL holds a password, and startup errors go to the logs.
+    model_config = SettingsConfigDict(env_prefix="VS_", env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     database_url: str = "postgresql+psycopg://video:video@localhost:5432/video_studio"
     redis_url: str = "redis://localhost:6379/0"
@@ -67,6 +70,54 @@ class Settings(BaseSettings):
     director_max_retries: int = Field(default=2, ge=0, le=4)
     director_music: Literal["auto", "off"] = "auto"  # auto: a ducked music bed when the template has none
     director_align: Literal["auto", "off"] = "auto"  # auto: Whisper word timing when the asr extra is installed
+    # Conversational agent (docs/AGENT.md). Off unless VS_AGENT_ENABLED=true and a key is set; both are the operator's
+    # step. Prices are per million tokens for `agent_priced_model` (platform.claude.com/docs/en/about-claude/pricing,
+    # checked 2026-10-31). Changing agent_model alone turns the agent off: its prices must be set and named too.
+    agent_enabled: bool = False
+    anthropic_api_key: str = Field(default="", repr=False)
+    agent_model: str = "claude-haiku-5-5"
+    agent_priced_model: str = "claude-haiku-5-5"
+    agent_price_version: str = "anthropic-2026-10-31"
+    agent_input_usd_per_mtok: float = Field(default=0.10, gt=0)
+    agent_output_usd_per_mtok: float = Field(default=0.50, gt=0)
+    agent_cache_write_usd_per_mtok: float = Field(default=0.125, gt=0)
+    agent_cache_read_usd_per_mtok: float = Field(default=0.01, gt=0)
+    # Haiku 5.5 bills every token of a request at these prices once its prompt passes the threshold.
+    agent_long_prompt_tokens: int = Field(default=100_000, gt=0)
+    agent_long_input_usd_per_mtok: float = Field(default=0.50, gt=0)
+    agent_long_output_usd_per_mtok: float = Field(default=2.50, gt=0)
+    agent_long_cache_write_usd_per_mtok: float = Field(default=0.625, gt=0)
+    agent_long_cache_read_usd_per_mtok: float = Field(default=0.05, gt=0)
+    # One cap for the whole deployment, per calendar month (UTC); the tenant cap is optional and can only lower it.
+    agent_monthly_budget_usd: float = Field(default=50.0, ge=0)
+    agent_tenant_monthly_budget_usd: float | None = Field(default=None, ge=0)
+    agent_max_usd_per_run: float = Field(default=0.25, gt=0)
+    agent_max_calls_per_run: int = Field(default=8, ge=1, le=50)
+    agent_max_tool_calls_per_run: int = Field(default=20, ge=0, le=200)
+    # Actions that start a video or a paid script call, on top of the plan's own quotas.
+    agent_max_paid_actions_per_run: int = Field(default=3, ge=0, le=50)
+    agent_max_run_seconds: float = Field(default=120.0, gt=0, le=600)
+    agent_call_timeout_s: float = Field(default=60.0, gt=0, le=600)
+    agent_max_output_tokens: int = Field(default=1024, ge=1, le=16000)
+    # Older turns are left out of the prompt to stay under this estimate. Below the long-prompt threshold on purpose.
+    agent_max_prompt_tokens: int = Field(default=30_000, ge=1000, le=100_000)
+    agent_max_tool_result_chars: int = Field(default=8000, ge=500, le=100_000)
+    # Schedules (docs/AGENT.md#schedules). A worker checks for due schedules this often, only while the agent is on.
+    agent_schedule_poll_seconds: float = Field(default=30.0, ge=5, le=600)
+    # An occurrence found later than this after its time is handled by the schedule's missed-run policy.
+    agent_schedule_grace_seconds: int = Field(default=300, ge=30)
+    # A queued occurrence no worker took within this time has its message sent again, at most three times in all.
+    agent_schedule_queue_lease_seconds: int = Field(default=900, ge=60)
+    agent_schedule_min_interval_minutes: int = Field(default=60, ge=1)
+    agent_schedule_max_per_tenant: int = Field(default=10, ge=0)
+    # This many occurrences in a row that do not succeed pause the schedule.
+    agent_schedule_max_failures: int = Field(default=3, ge=1)
+    # Continuous schedules (docs/AGENT.md#continuous-mode): the shortest wait between runs, the most runs one may ask
+    # for, and the longest wait after failures double it.
+    agent_continuous_min_delay_seconds: int = Field(default=300, ge=60)
+    agent_continuous_max_runs: int = Field(default=100, ge=1)
+    agent_continuous_max_backoff_seconds: int = Field(default=21600, ge=60)
+
     pexels_api_key: str = Field(default="", repr=False)
     pixabay_api_key: str = Field(default="", repr=False)
     # Any OpenAI-compatible chat endpoint for scripts (VS_SCRIPT_PROVIDER=openai_compatible): OpenAI, DeepSeek,
@@ -128,10 +179,23 @@ class Settings(BaseSettings):
     render_threads: int = 2
     max_retries: int = 3
 
-    @field_validator("effects_dir", mode="before")
+    @field_validator("effects_dir", "agent_tenant_monthly_budget_usd", mode="before")
     @classmethod
     def _empty_is_off(cls, v: object) -> object:
         return None if v in ("", None) else v
+
+    @field_validator("database_url")
+    @classmethod
+    def _database_url_parses(cls, v: str) -> str:
+        """Refuse to start on a URL SQLAlchemy cannot use; otherwise every keyed route answers 500 at run time."""
+        try:
+            make_url(v).get_dialect()
+        except ArgumentError:
+            # from None: the original message and traceback both quote the URL
+            raise ValueError(
+                "VS_DATABASE_URL is not a usable database URL; expected postgresql+psycopg://user:pass@host:5432/name"
+            ) from None
+        return v
 
 
 @lru_cache

@@ -186,6 +186,14 @@ def test_enqueue_dispatches_the_generate_task_with_a_string_job_id(monkeypatch):
     assert dispatched == [str(job_id)]  # the broker payload must be a plain string
 
 
+class _NullScope:
+    def __enter__(self):
+        return None
+
+    def __exit__(self, *_exc):
+        return False
+
+
 def test_reaper_thread_requeues_reaped_jobs_through_enqueue(monkeypatch):
     from video_studio import worker
 
@@ -200,6 +208,7 @@ def test_reaper_thread_requeues_reaped_jobs_through_enqueue(monkeypatch):
 
     enqueued = []
     monkeypatch.setattr("video_studio.jobs.reap_stale", fake_reap_stale)
+    monkeypatch.setattr("video_studio.jobs.requeue_lost", lambda: [])
     monkeypatch.setattr(worker, "enqueue", lambda job_id: enqueued.append(job_id))
     seen: list = []
     monkeypatch.setattr("threading.Thread", _fake_thread_cls(seen))
@@ -212,6 +221,28 @@ def test_reaper_thread_requeues_reaped_jobs_through_enqueue(monkeypatch):
     (thread,) = seen
     assert thread.started is True
     assert thread.name == "stale-job-reaper" and thread.daemon is True
+
+
+def test_periodic_pass_sends_lost_jobs_even_when_the_stale_pass_fails(monkeypatch, caplog):
+    from video_studio import worker
+
+    lost = uuid.uuid4()
+
+    def broken():
+        raise RuntimeError("stale pass down")
+
+    enqueued = []
+    monkeypatch.setattr("video_studio.jobs.reap_stale", broken)
+    monkeypatch.setattr("video_studio.jobs.requeue_lost", lambda: [lost])
+    monkeypatch.setattr("video_studio.ingest.expire_uploads", lambda *_: 0)
+    monkeypatch.setattr("video_studio.db.session_scope", _NullScope)
+    monkeypatch.setattr(worker, "enqueue", enqueued.append)
+
+    with caplog.at_level(logging.WARNING, logger="video_studio.worker"):
+        worker.periodic_pass()
+
+    assert enqueued == [lost]
+    assert "reaper pass failed" in caplog.text
 
 
 def test_reaper_thread_survives_a_failed_pass_and_keeps_looping(monkeypatch, caplog):
@@ -229,6 +260,7 @@ def test_reaper_thread_survives_a_failed_pass_and_keeps_looping(monkeypatch, cap
 
     enqueued = []
     monkeypatch.setattr("video_studio.jobs.reap_stale", fake_reap_stale)
+    monkeypatch.setattr("video_studio.jobs.requeue_lost", lambda: [])
     monkeypatch.setattr(worker, "enqueue", lambda job_id: enqueued.append(job_id))
     seen: list = []
     monkeypatch.setattr("threading.Thread", _fake_thread_cls(seen))
@@ -500,11 +532,13 @@ def test_execute_success_records_progress_and_result(make_tenant, monkeypatch):
         on_progress,
         template,
         max_duration_ms,
+        look,
         **_options,
     ):
         assert topic == "runtime test"
         assert providers_arg is _FAKE_PROVIDERS and template is _FAKE_TEMPLATE
         assert max_duration_ms > 0
+        assert look.transition == "auto" and look.effects is True  # defaults when the job set neither
         on_stage("scripting")
         on_progress(0.0, "starting")  # the first write always lands
         on_progress(0.005, "tiny")  # throttled: too soon and too small a jump
@@ -525,6 +559,8 @@ def test_execute_success_records_progress_and_result(make_tenant, monkeypatch):
         row = db.get(Job, job_id)
         assert row.status == JobStatus.SUCCEEDED and row.error is None
         assert row.progress == 1.0 and row.detail == "done" and row.stage is None
+        visuals = row.result.pop("visuals")  # every job records the visuals it asked for and used
+        assert {"requested", "used"} <= set(visuals)
         assert row.result == {"duration_ms": 250, "size_bytes": 1024, "metadata": _FAKE_BUNDLE}
         assert row.finished_at is not None and row.attempts == 1 and row.heartbeat_at is not None
 
@@ -545,6 +581,7 @@ def test_execute_cancellation_mid_run_marks_the_job_cancelled(make_tenant, monke
         on_progress,
         template,
         max_duration_ms,
+        look,
         **_options,
     ):
         on_stage("rendering")
