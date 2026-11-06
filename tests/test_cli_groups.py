@@ -43,8 +43,67 @@ def test_group_module_is_registered_and_dispatched(monkeypatch, console):  # noq
     assert "hello bees" in _out(console)
 
 
-def test_fonts_is_a_listed_group():
-    assert "fonts" in cli.GROUP_MODULES
+def test_every_listed_group_imports_and_has_register():
+    import importlib
+
+    assert cli.GROUP_MODULES
+    for name in cli.GROUP_MODULES:
+        assert callable(importlib.import_module(f"video_studio.cli_{name}").register)
+
+
+def _install_newgrp(monkeypatch, ran):
+    def _x(args):
+        ran.append(args.newgrp_cmd)
+        return 0
+
+    def register(sub):
+        g = cli.subcommands(sub, "newgrp", help="a new group")
+        g.add_parser("x").set_defaults(func=_x)
+
+    monkeypatch.setitem(sys.modules, "video_studio.cli_newgrp", types.SimpleNamespace(register=register))
+    monkeypatch.setattr(cli, "GROUP_MODULES", ("newgrp",))
+
+
+def test_new_group_created_by_subcommands_dispatches(monkeypatch):
+    ran = []
+    _install_newgrp(monkeypatch, ran)
+    assert cli.main(["newgrp", "x"]) == 0
+    assert ran == ["x"]
+
+
+def test_new_group_without_subcommand_exits_2(monkeypatch, capsys):
+    _install_newgrp(monkeypatch, [])
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["newgrp"])
+    assert exc.value.code == 2
+    assert "COMMAND" in capsys.readouterr().err
+
+
+def _top_level():
+    import argparse
+
+    return argparse.ArgumentParser().add_subparsers(dest="cmd")
+
+
+def test_subcommands_on_a_leaf_command_raises():
+    sub = _top_level()
+    sub.add_parser("login")
+    with pytest.raises(ValueError, match="login"):
+        cli.subcommands(sub, "login")
+
+
+def test_subcommands_hyphenated_name_gets_underscore_dest():
+    sub = _top_level()
+    action = cli.subcommands(sub, "my-group", help="h")
+    assert action.dest == "my_group_cmd"
+    assert action.metavar == "COMMAND"
+    assert cli.subcommands(sub, "other", metavar="THING").metavar == "THING"
+
+
+def test_fonts_help_mentions_show(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    assert "list, upload (TTF/OTF), show or delete" in " ".join(capsys.readouterr().out.split())
 
 
 def test_fonts_show_prints_one_font(console, use_client):  # noqa: F811

@@ -1,5 +1,6 @@
 import argparse
 import getpass
+import importlib
 import json
 import re
 import subprocess
@@ -13,7 +14,15 @@ TERMINAL = {"succeeded", "failed", "cancelled"}
 # Command groups that live in their own module, video_studio/cli_<name>.py. Each module has register(sub), which adds
 # its parsers to the top-level sub-command action and sets func=<handler> on each; main() dispatches them like the
 # built-in commands. A group can add to a built-in command (e.g. `fonts show`) through subcommands().
-GROUP_MODULES: tuple[str, ...] = ("fonts",)
+# - One module per line, with a trailing comma, so parallel branches each add one line and merge cleanly.
+# - A group that extends a built-in command must also update that command's help text in main().
+# - Every module is imported on every run: one that fails to import breaks the whole CLI, so keep heavy or optional
+#   imports inside the handlers.
+# fmt: off
+GROUP_MODULES: tuple[str, ...] = (
+    "fonts",
+)
+# fmt: on
 
 
 # ---------- server-side admin commands (run where the database is reachable) ----------
@@ -1152,13 +1161,16 @@ def _demo(args: argparse.Namespace) -> int:
     return 0 if passed else 1
 
 
-def subcommands(sub: argparse._SubParsersAction, name: str, **kw) -> argparse._SubParsersAction:
+def subcommands(
+    sub: argparse._SubParsersAction, name: str, metavar: str = "COMMAND", **kw
+) -> argparse._SubParsersAction:
     """The sub-command action of top-level command `name`, so a group module can add to a built-in command.
-    If `name` is not a command yet, it is created with `kw` (e.g. help=...) and an empty sub-command action."""
+    If `name` is not a command yet, it is created with `kw` (e.g. help=...) and an empty, required sub-command action
+    whose dest is `<name>_cmd` (hyphens become underscores)."""
     parser = sub.choices.get(name)
     if parser is None:
         parser = sub.add_parser(name, **kw)
-        return parser.add_subparsers(dest=f"{name}_cmd", required=True)
+        return parser.add_subparsers(dest=f"{name.replace('-', '_')}_cmd", required=True, metavar=metavar)
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
             return action
@@ -1166,8 +1178,6 @@ def subcommands(sub: argparse._SubParsersAction, name: str, **kw) -> argparse._S
 
 
 def _register_groups(sub: argparse._SubParsersAction) -> None:
-    import importlib
-
     for name in GROUP_MODULES:
         importlib.import_module(f"video_studio.cli_{name}").register(sub)
 
@@ -1327,7 +1337,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default="videos")
     p.set_defaults(func=_caption_styles)
 
-    p = sub.add_parser("fonts", help="Your caption fonts: list, upload (TTF/OTF) or delete")
+    p = sub.add_parser("fonts", help="Your caption fonts: list, upload (TTF/OTF), show or delete")
     fsub = p.add_subparsers(dest="fcmd", required=True)
     f = fsub.add_parser("list")
     f.set_defaults(func=_fonts)
