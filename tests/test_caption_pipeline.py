@@ -396,3 +396,10 @@ def test_jobs_that_arrive_during_a_load_share_one_load():
     for t in threads:
         t.join()
     assert len(calls) == 1
+
+
+def test_silence_pace_option_is_validated_and_overrides_the_threshold():
+    assert cp.CaptionOptions().silence_pace is None
+    assert cp.CaptionOptions(silence_pace="fast").silence_pace == "fast"
+    with pytest.raises(ValidationError):
+        cp.CaptionOptions(silence_pace="warp")
