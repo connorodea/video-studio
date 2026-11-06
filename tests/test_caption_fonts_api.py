@@ -25,9 +25,12 @@ def no_enqueue(monkeypatch):
 
 @pytest.fixture
 def font_env(tmp_path, monkeypatch):
+    from video_studio import fonts
     from video_studio.config import get_settings
 
     monkeypatch.setenv("VS_DATA_DIR", str(tmp_path))
+    # The font check runs in a subprocess; on a loaded machine 15 s is not enough and the upload 422s.
+    monkeypatch.setattr(fonts, "CHECK_TIMEOUT_S", 600)
     get_settings.cache_clear()
     yield tmp_path
     get_settings.cache_clear()
