@@ -335,7 +335,14 @@ def test_a_person_stopping_a_schedule_run_does_not_count_as_a_failure(client, ma
 
     def stop():
         with session_scope() as db:
-            run = db.execute(select(AgentRun).where(AgentRun.status == "running")).scalars().one()
+            # Scoped to this tenant: the suite shares one database, so other tests can leave running rows.
+            run = (
+                db.execute(
+                    select(AgentRun).where(AgentRun.tenant_id == uuid.UUID(tenant), AgentRun.status == "running")
+                )
+                .scalars()
+                .one()
+            )
             conversation, run_id = run.conversation_id, run.id
         runner.request_interrupt(get_settings(), uuid.UUID(tenant), conversation, run_id)
 
