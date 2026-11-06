@@ -513,8 +513,28 @@ def _publish(args: argparse.Namespace) -> int:
             task = bar.add_task(f"uploading {kind}", total=1.0)
             video_id = upload(creds, video, body, progress=lambda f: bar.update(task, completed=f))
     url = f"https://youtube.com/shorts/{video_id}" if kind == "short" else f"https://youtu.be/{video_id}"
+    record_publication(YT_DIR / "publications.jsonl", job["id"], video_id, kind, args.privacy, url)
     console.print(f"[green]published as {kind}[/] ({args.privacy}): {url}")
     return 0
+
+
+def record_publication(path: Path, job_id: str, video_id: str, kind: str, privacy: str, url: str) -> None:
+    """Append the upload to a local JSONL log (mode 600) so the YouTube video id outlives the terminal."""
+    import os
+    from datetime import UTC, datetime
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = {
+        "job_id": job_id,
+        "video_id": video_id,
+        "kind": kind,
+        "privacy": privacy,
+        "url": url,
+        "uploaded_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a") as f:
+        f.write(json.dumps(line) + "\n")
 
 
 def _export(args: argparse.Namespace) -> int:
@@ -779,6 +799,36 @@ def _fonts(args: argparse.Namespace) -> int:
     return 0
 
 
+def _channels(args: argparse.Namespace) -> int:
+    import json
+
+    c, console = _client(), _console()
+    config = json.loads(Path(args.config).expanduser().read_text()) if getattr(args, "config", None) else None
+    if args.ccmd in ("create", "edit"):
+        body = {k: v for k, v in (("name", args.name), ("youtube_channel_id", args.youtube_channel_id)) if v}
+        if config is not None:
+            body["config"] = config
+        if args.ccmd == "create":
+            ch = c.create_channel({"slug": args.slug, "name": args.name or args.slug, **body})
+        else:
+            ch = c.update_channel(args.profile_id, body)
+        console.print(f"channel [magenta]{ch['id']}[/] {ch['slug']} version {ch['version']}")
+        return 0
+    if args.ccmd == "show":
+        console.print_json(json.dumps(c.channel(args.profile_id)))
+        return 0
+    from rich.table import Table
+
+    t = Table(title="Channels")
+    for col in ("id", "slug", "name", "version", "youtube channel", "credential"):
+        t.add_column(col)
+    for ch in c.channels():
+        connected = "connected" if ch["credential"]["connected"] else ""
+        t.add_row(ch["id"], ch["slug"], ch["name"], str(ch["version"]), ch["youtube_channel_id"] or "", connected)
+    console.print(t)
+    return 0
+
+
 def _cancel(args: argparse.Namespace) -> int:
     job = _client().cancel(args.job_id)
     _console().print(f"job {job['id'][:8]} -> {job['status']}")
@@ -1033,6 +1083,24 @@ def main(argv: list[str] | None = None) -> int:
     f = fsub.add_parser("delete")
     f.add_argument("font_id")
     f.set_defaults(func=_fonts)
+
+    p = sub.add_parser("channels", help="Your channel profiles (docs/CHANNELS.md): list, show, create, edit")
+    csub = p.add_subparsers(dest="ccmd", required=True)
+    f = csub.add_parser("list")
+    f.set_defaults(func=_channels)
+    f = csub.add_parser("show")
+    f.add_argument("profile_id")
+    f.set_defaults(func=_channels)
+    for name in ("create", "edit"):
+        f = csub.add_parser(name)
+        if name == "create":
+            f.add_argument("slug", help="short id, a-z 0-9 -")
+        else:
+            f.add_argument("profile_id")
+        f.add_argument("--name")
+        f.add_argument("--youtube-channel-id", help="UC... id of the channel this profile publishes to")
+        f.add_argument("--config", help="JSON file with the whole ChannelConfig (edit: replaces it, new version)")
+        f.set_defaults(func=_channels)
 
     p = sub.add_parser("watch", help="Live progress for a job")
     p.add_argument("job_id")
