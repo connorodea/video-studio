@@ -49,8 +49,9 @@ def test_jobs_pagination(client, make_tenant):
     ids = [_job(client, h, f"t{i}")["id"] for i in range(3)]
     first = gql(client, h, "{ jobs(limit: 2) { id createdAt } }").json()["data"]["jobs"]
     assert len(first) == 2
-    rest = gql(client, h, "query($b: DateTime) { jobs(limit: 2, before: $b) { id } }",
-               {"b": first[-1]["createdAt"]}).json()["data"]["jobs"]
+    rest = gql(
+        client, h, "query($b: DateTime) { jobs(limit: 2, before: $b) { id } }", {"b": first[-1]["createdAt"]}
+    ).json()["data"]["jobs"]
     assert {j["id"] for j in first} | {j["id"] for j in rest} == set(ids)
 
 

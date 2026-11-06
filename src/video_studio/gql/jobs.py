@@ -57,3 +57,7 @@ class JobsMutation:
     @strawberry.mutation(description="Ask a job to stop. A queued job is cancelled at once.")
     def cancel_job(self, info: Info, id: uuid.UUID) -> Job:
         return to_job(rest(api.cancel_job, id, info.context.tenant_id, info.context.db))
+
+
+QUERY = JobsQuery
+MUTATION = JobsMutation
