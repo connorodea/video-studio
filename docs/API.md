@@ -746,6 +746,22 @@ tenant's conversation.
 - `tool_call`: `tool`, `outcome`, `status_code`, `arguments`, `result` (the text the model got, at most 2000 characters;
   untrusted data), and for a paid tool that started a job, `job_id`, `job_status` and `provider_usd`.
 
+### `GET /v1/agent/memory`
+
+This tenant's notes, oldest first: `[{id, text, source, run_id, created_at}]`. `source` is `user` or `agent`; `run_id` is
+the run that wrote an agent's note. Works while the agent is off. See [AGENT.md](AGENT.md#memory).
+
+### `POST /v1/agent/memory`
+
+Body: `{"text": string}`, 1-300 characters; whitespace folds to one line. 201 with the note, or the note already kept with
+the same text. 422 if it is blank, holds control characters or looks like a key or token (the text is not echoed). 409 at
+the limit, `VS_AGENT_MEMORY_MAX_NOTES`. Works while the agent is off.
+
+### `DELETE /v1/agent/memory/{note_id}`
+
+200 with the deleted note. 404 if there is no such note on this tenant. The next run no longer sends it to the model. Works
+while the agent is off.
+
 ### `GET /v1/agent/tools`
 
 What the agent can do: `[{name, description, paid, needs_grant}]`.
@@ -942,6 +958,30 @@ One font. `404` when it does not exist or belongs to another tenant.
 Delete the font file and record. Finished videos keep their look (each job holds its own copy); a queued job
 that has not started rendering falls back to the default font. `404` when it does not exist or belongs to
 another tenant.
+
+## B-roll library
+
+Clips a tenant uploads are matched to the narration (by tags) and used before any stock footage when a captioned
+upload asks for B-roll. A clip is used in place; its `license` and `author` go into the video's credits. Every
+route is per tenant: another tenant's clips never appear and cannot be deleted.
+
+### `POST /v1/assets`
+
+Query: `filename`, `tags`, `license`, `author`. Raw video bytes as the body. `filename` must end in `.mp4`, `.mov`, `.webm` or `.mkv`; it is lower-cased and
+reduced to `a-z0-9-`, and its words are tags too. `tags` is comma-separated. Limits: `VS_ASSET_MAX_BYTES`
+(default 500 MiB, else `413`) and `VS_ASSETS_PER_TENANT` (default 200). Responses: `201` `AssetOut`
+(`name`, `size_bytes`, `tags`, `license`, `author`); `409` when the name exists or the limit is reached;
+`422` for a bad name, wrong ending or empty body.
+
+### `GET /v1/assets`
+
+This tenant's clips, sorted by name.
+
+### `DELETE /v1/assets/{name}`
+
+Deletes the clip and its tags. `404` when it does not exist or belongs to another tenant.
+
+The MCP server exposes `list_assets`, `upload_asset` and `delete_asset`.
 
 ## Channel profiles
 

@@ -23,6 +23,9 @@ TOOLS = {
     "list_presets",
     "create_preset",
     "delete_preset",
+    "list_assets",
+    "upload_asset",
+    "delete_asset",
 }
 
 
@@ -37,7 +40,7 @@ def _server(client, headers):
     return build_server(factory)
 
 
-def _call(server, tool: str, **arguments):
+def _call(server, tool: str, /, **arguments):
     async def go():
         async with create_connected_server_and_client_session(server._mcp_server) as session:
             return await session.call_tool(tool, arguments)
@@ -136,3 +139,17 @@ def test_main_exits_with_a_message_without_credentials(monkeypatch):
     monkeypatch.setattr("video_studio.client.CONFIG_PATH", Path("/nonexistent/config.json"))
     with pytest.raises(SystemExit, match="VS_API_KEY"):
         main()
+
+
+def test_asset_tools_call_the_client(tmp_path):
+    api = mock.Mock()
+    api.assets.return_value = [{"name": "a.mp4"}]
+    api.upload_asset.return_value = {"name": "sea.mp4"}
+    api.delete_asset.return_value = {"deleted": "sea.mp4"}
+    server = build_server(lambda: api)
+    clip = tmp_path / "sea.mp4"
+    assert _json(_call(server, "list_assets")) == {"name": "a.mp4"}  # one content block per list item
+    assert _json(_call(server, "upload_asset", path=str(clip), tags="ocean", license="CC0")) == {"name": "sea.mp4"}
+    api.upload_asset.assert_called_once_with(clip, "ocean", "CC0", "")
+    assert _json(_call(server, "delete_asset", name="sea.mp4")) == {"deleted": "sea.mp4"}
+    api.delete_asset.assert_called_once_with("sea.mp4")
