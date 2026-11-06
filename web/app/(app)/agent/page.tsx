@@ -1,9 +1,10 @@
 import Link from "next/link";
-import type { AgentAction, AgentAlert, AgentRun, AgentStatus, AgentTool, Conversation, ConversationDetail } from "@/lib/agent";
+import type { AgentAction, AgentAlert, AgentNote, AgentRun, AgentStatus, AgentTool, Conversation, ConversationDetail } from "@/lib/agent";
 import { api, isJobId } from "@/lib/api";
 import { formatUsd } from "@/lib/agent";
 import { AgentAlerts } from "../../components/AgentAlerts";
 import { AgentChat } from "../../components/AgentChat";
+import { AgentMemory } from "../../components/AgentMemory";
 import { Notice, PageHeader, button, card } from "../../components/ui";
 
 export const dynamic = "force-dynamic";
@@ -21,11 +22,12 @@ async function read<T>(path: string): Promise<T | null> {
 export default async function AgentPage({ searchParams }: { searchParams: Promise<{ c?: string }> }) {
   const { c } = await searchParams;
   const asked = typeof c === "string" && isJobId(c) ? c : null;
-  const [status, conversations, tools, alerts] = await Promise.all([
+  const [status, conversations, tools, alerts, notes] = await Promise.all([
     read<AgentStatus>("/v1/agent/status"),
     read<Conversation[]>("/v1/agent/conversations"),
     read<AgentTool[]>("/v1/agent/tools"),
     read<AgentAlert[]>("/v1/agent/alerts?unread=true"),
+    read<AgentNote[]>("/v1/agent/memory"),
   ]);
   if (!status || !conversations || !tools) {
     return (
@@ -49,9 +51,22 @@ export default async function AgentPage({ searchParams }: { searchParams: Promis
         title="Agent"
         description="Ask for what you want in plain words. The agent writes scripts, keeps drafts and starts videos on your account."
         actions={
-          <p className="text-sm text-muted" data-testid="agent-month-spend">
-            Claude this month: <span className="font-mono text-ink">{formatUsd(status.tenant_month_usd)}</span>
-          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-sm text-muted" data-testid="agent-month-spend">
+              Claude this month: <span className="font-mono text-ink">{formatUsd(status.tenant_month_usd)}</span>
+            </p>
+            {detail ? (
+              <Link href={`/agent/trace?c=${detail.id}`} className={button.secondary}>
+                Trace
+              </Link>
+            ) : null}
+            <Link href="/agent/schedules" className={button.secondary}>
+              Schedules
+            </Link>
+            <Link href="/agent/costs" className={button.secondary}>
+              Costs
+            </Link>
+          </div>
         }
       />
       {status.available ? null : (
@@ -92,11 +107,13 @@ export default async function AgentPage({ searchParams }: { searchParams: Promis
           key={detail?.id ?? "new"}
           available={status.available}
           grantable={tools.filter((tool) => tool.needs_grant)}
+          allTools={tools}
           initial={detail}
           initialRuns={runs ?? []}
           initialActions={actions ?? []}
         />
       </div>
+      {notes ? <AgentMemory initial={notes} /> : <Notice title="Could not load the notes">Try again in a moment.</Notice>}
     </div>
   );
 }
