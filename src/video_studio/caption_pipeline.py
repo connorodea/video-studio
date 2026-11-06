@@ -50,6 +50,9 @@ class CaptionOptions(BaseModel):
     remove_silences: bool = True
     silence_threshold_ms: int = Field(default=400, ge=200, le=3000, description="pauses at least this long are cut")
     remove_fillers: bool = True
+    remove_bad_takes: bool | None = Field(
+        default=None, description="cut abandoned takes and keep the last; None follows remove_fillers"
+    )
     zoom: bool = True
     hook_title: bool = True
     hook_text: str | None = Field(default=None, max_length=80)
@@ -550,7 +553,7 @@ def run_caption_pipeline(
             remove_silences=options.remove_silences,
             min_silence_ms=options.silence_threshold_ms,
             remove_fillers=options.remove_fillers,
-            remove_retakes=options.remove_fillers,
+            remove_retakes=options.remove_fillers if options.remove_bad_takes is None else options.remove_bad_takes,
         )
         edl = eo.build_edl(words, silences, media["duration_ms"], cut)
         if max_output_ms:
