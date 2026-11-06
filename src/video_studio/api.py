@@ -140,6 +140,10 @@ class JobCreate(BaseModel):
     # Make the video for this channel profile (POST /v1/channels): its voice, speed, caption style and template
     # fill in whatever this request leaves out, and the job records the profile version (docs/CHANNELS.md).
     channel_id: uuid.UUID | None = None
+    # Saved settings (POST /v1/presets) that fill whatever this request leaves out; precedence: request, preset,
+    # brand kit, channel. The job copies the values and records which ones it used.
+    preset_id: uuid.UUID | None = None
+    brand_kit_id: uuid.UUID | None = None
     # Called once when the job finishes (docs/API.md "Webhooks"); needs POST /v1/webhooks/secret first.
     webhook_url: str | None = Field(default=None, max_length=2048)
 
@@ -191,10 +195,13 @@ class JobCreate(BaseModel):
             raise ValueError("visuals apply only to a job made from a topic")
         if self.source_upload_id is not None and self.caption_options():
             raise ValueError("caption_style, caption_font and caption_emoji apply to generated videos; use captions")
-        if self.caption_emoji is not None and self.caption_style is None and self.channel_id is None:
+        saved = self.channel_id or self.preset_id or self.brand_kit_id
+        if self.caption_emoji is not None and self.caption_style is None and saved is None:
             raise ValueError("caption_emoji needs a caption_style")
         if self.source_upload_id is not None and self.channel_id is not None:
             raise ValueError("channel_id applies only to a job made from a topic")
+        if self.source_upload_id is not None and (self.preset_id is not None or self.brand_kit_id is not None):
+            raise ValueError("preset_id and brand_kit_id apply only to a job made from a topic")
         if self.voiceover_upload_id is not None:
             if self.source_upload_id is not None:
                 raise ValueError("voiceover_upload_id applies only to a job made from a topic")
@@ -440,6 +447,11 @@ def create_job(
                 return _out(existing)
             if existing.channel_profile_id != body.channel_id:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different channel")
+            for field, key in (("preset_id", "preset"), ("brand_kit_id", "brand_kit")):
+                used = ((existing.options or {}).get(key) or {}).get("id")
+                if used != (str(getattr(body, field)) if getattr(body, field) else None):
+                    raise HTTPException(status.HTTP_409_CONFLICT, f"idempotency key reused with a different {key}")
+            saved_presets = _apply_presets(db, tenant_id, body)
             if body.channel_id is not None:
                 # Compare against the profile version the first request used, not one edited since.
                 _apply_channel(db, tenant_id, body, version=(existing.options or {}).get("channel", {}).get("version"))
@@ -465,6 +477,7 @@ def create_job(
             if body.template != AUTO_TEMPLATE and existing.template != body.template:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different template")
             return _out(existing)
+    saved_presets = _apply_presets(db, tenant_id, body)
     channel = _apply_channel(db, tenant_id, body) if body.channel_id is not None else None
     _check_voice(db, tenant_id, body.voice)
     if body.webhook_url is not None:
@@ -501,6 +514,7 @@ def create_job(
         options = {**body.narration_options(), **body.look_options(), **body.caption_options()}
         if channel is not None:
             options["channel"] = channel
+        options.update(saved_presets)
         job = Job(
             tenant_id=tenant_id,
             topic=body.topic,
@@ -530,6 +544,34 @@ def create_job(
     db.refresh(job)
     audit("job.created", job_id=str(job.id))
     return _out(job)
+
+
+def _apply_presets(db: Session, tenant_id: uuid.UUID, body: JobCreate) -> dict:
+    """Fill the request's unset options from its preset, then its brand kit, in place; return the {preset, brand_kit}
+    snapshots the job stores. A wrong id or the wrong kind of row is 404 (as is another tenant's)."""
+    from video_studio import presets
+
+    snapshots: dict = {}
+    for field, kind in (("preset_id", "preset"), ("brand_kit_id", "brand_kit")):
+        wanted = getattr(body, field)
+        if wanted is None:
+            continue
+        row = presets.owned(db, tenant_id, wanted, kind)
+        if row is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"{kind.replace('_', ' ')} not found")
+        defaults = presets.job_defaults(row)
+        if body.voiceover_upload_id is not None:
+            defaults.pop("voice", None), defaults.pop("speed", None)
+        for key, value in defaults.items():
+            if key in ("template", "transition", "effects"):
+                if key not in body.model_fields_set:
+                    setattr(body, key, value)
+            elif getattr(body, key) is None:
+                setattr(body, key, value)
+        snapshots[kind] = presets.snapshot(row)
+    if body.caption_emoji is not None and body.caption_style is None and body.channel_id is None:
+        raise _unprocessable("caption_emoji", "caption_emoji needs a caption_style (none set here or on the preset)")
+    return snapshots
 
 
 def _apply_channel(db: Session, tenant_id: uuid.UUID, body: JobCreate, version: int | None = None) -> dict:
@@ -1756,6 +1798,7 @@ from video_studio.agent_schedule_api import router as _agent_schedule_router  # 
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.channel_api import router as _channel_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
+from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402
@@ -1763,6 +1806,7 @@ from video_studio.webhook_api import router as _webhook_router  # noqa: E402
 app.include_router(_upload_router)
 app.include_router(_caption_router)
 app.include_router(_channel_router)
+app.include_router(_preset_router)
 app.include_router(_publication_router)
 app.include_router(_draft_router)
 app.include_router(_webhook_router)
