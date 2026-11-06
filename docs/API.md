@@ -934,9 +934,9 @@ Clips a tenant uploads are matched to the narration (by tags) and used before an
 upload asks for B-roll. A clip is used in place; its `license` and `author` go into the video's credits. Every
 route is per tenant: another tenant's clips never appear and cannot be deleted.
 
-### `POST /v1/assets?filename=&tags=&license=&author=`
+### `POST /v1/assets`
 
-Raw video bytes as the body. `filename` must end in `.mp4`, `.mov`, `.webm` or `.mkv`; it is lower-cased and
+Query: `filename`, `tags`, `license`, `author`. Raw video bytes as the body. `filename` must end in `.mp4`, `.mov`, `.webm` or `.mkv`; it is lower-cased and
 reduced to `a-z0-9-`, and its words are tags too. `tags` is comma-separated. Limits: `VS_ASSET_MAX_BYTES`
 (default 500 MiB, else `413`) and `VS_ASSETS_PER_TENANT` (default 200). Responses: `201` `AssetOut`
 (`name`, `size_bytes`, `tags`, `license`, `author`); `409` when the name exists or the limit is reached;
