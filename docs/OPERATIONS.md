@@ -70,14 +70,17 @@ Production runs on the Video Studio VPS (`ssh HetznerVS`, `/opt/video-studio`, `
 | `/data` (job media, uploads, assets, fonts) | `.../video-studio/media/files/`, incremental | same run | `OffsiteBackupStale` |
 | Whole disk | Hetzner server backups, same account | daily | none; never restore-tested |
 
-Nothing on the server is deleted by the backup. Off-site, database sets follow `VS_BACKUP_KEEP_DAILY` /
-`VS_BACKUP_KEEP_WEEKLY` (defaults 14 / 8); the media mirror keeps files even after they are deleted on the server.
+Nothing is deleted by default, on the server or off-site (litigation hold). Off-site retention stays off, and the
+backup logs `retention off: keeping all off-site backups`, until both `VS_BACKUP_KEEP_DAILY` and
+`VS_BACKUP_KEEP_WEEKLY` are set in `offsite.env`. **Setting both deletes older off-site database sets** (all but the
+newest backup of each of the newest N days and M ISO weeks), so it needs Connor's written OK first because of the
+hold. The media mirror keeps files even after they are deleted on the server, with or without retention.
 
 ### Off-site backups
 
 `deploy/server/vs-backup.sh` dumps and verifies locally, then encrypts the dump with gpg on the host, and runs
 `python -m video_studio.offsite_backup` inside the app image (boto3 is already there) to upload the dump, upload
-new or changed `/data` files, and apply retention. It then writes
+new or changed `/data` files, and apply retention (off unless configured, see above). It then writes
 `vs_offsite_backup_last_success_timestamp_seconds` to the node-exporter textfile directory.
 
 One-time setup on the server (needs Connor: bucket, key and passphrase):

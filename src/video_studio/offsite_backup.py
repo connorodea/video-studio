@@ -12,8 +12,10 @@ Layout under ``s3://$VS_BACKUP_S3_BUCKET/$VS_BACKUP_S3_PREFIX/``::
     media/index.json             relpath -> size, mtime_ns, sha256 of what was uploaded (makes the copy incremental)
     media/runs/<stamp>.json      what one run uploaded
 
-Retention (``prune``) applies to db/ sets only: newest VS_BACKUP_KEEP_DAILY days plus newest VS_BACKUP_KEEP_WEEKLY
-ISO weeks. Nothing on the server's own disk is ever deleted by this module.
+Retention (``prune``) is OFF by default because of the litigation hold: nothing off-site is deleted unless BOTH
+VS_BACKUP_KEEP_DAILY and VS_BACKUP_KEEP_WEEKLY are set (that needs Connor's written OK). When both are set it
+deletes db/ sets outside the newest N days plus newest M ISO weeks. Media and the server's own disk are never
+deleted by this module.
 
 Exit codes: 0 ok, 2 bad arguments, 3 missing or unsafe configuration, 4 no such backup, 5 verification failed.
 """
@@ -216,8 +218,16 @@ def cmd_push_dump(target: Target, args) -> int:
 
 
 def cmd_prune(target: Target, args) -> int:
-    daily = _int_env("VS_BACKUP_KEEP_DAILY", 14)
-    weekly = _int_env("VS_BACKUP_KEEP_WEEKLY", 8)
+    names = ("VS_BACKUP_KEEP_DAILY", "VS_BACKUP_KEEP_WEEKLY")
+    if not all(os.environ.get(name, "").strip() for name in names):
+        print(
+            "retention off: keeping all off-site backups (set both " + " and ".join(names) + " to prune)",
+            file=sys.stderr,
+        )
+        _emit({"retention": "off", "deleted": 0})
+        return 0
+    daily = _int_env("VS_BACKUP_KEEP_DAILY", 0)
+    weekly = _int_env("VS_BACKUP_KEEP_WEEKLY", 0)
     sets = target.db_sets()
     complete = [s for s, keys in sets.items() if target.key("db", s, "MANIFEST.json") in keys]
     keep = select_keep(complete, daily, weekly)
@@ -353,7 +363,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--stamp", required=True)
     p.add_argument("--file", required=True)
     p.add_argument("--plain-sha256", required=True, help="sha256 of the unencrypted dump, checked after decrypting")
-    p = sub.add_parser("prune", help="apply VS_BACKUP_KEEP_DAILY / VS_BACKUP_KEEP_WEEKLY to db/ sets")
+    p = sub.add_parser(
+        "prune",
+        help="delete old db/ sets; does nothing unless VS_BACKUP_KEEP_DAILY and VS_BACKUP_KEEP_WEEKLY are both set",
+    )
     p.add_argument("--dry-run", action="store_true")
     sub.add_parser("list", help="print complete db/ stamps, oldest first")
     p = sub.add_parser("fetch", help="download and checksum one db/ set")

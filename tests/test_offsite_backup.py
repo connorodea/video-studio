@@ -21,7 +21,14 @@ ENV = {
 
 @pytest.fixture()
 def s3(monkeypatch):
-    for name in list(ENV) + ["VS_BACKUP_S3_ENDPOINT_URL", "VS_BACKUP_S3_PREFIX", "VS_S3_BUCKET"]:
+    unset = [
+        "VS_BACKUP_S3_ENDPOINT_URL",
+        "VS_BACKUP_S3_PREFIX",
+        "VS_S3_BUCKET",
+        "VS_BACKUP_KEEP_DAILY",
+        "VS_BACKUP_KEEP_WEEKLY",
+    ]
+    for name in list(ENV) + unset:
         monkeypatch.delenv(name, raising=False)
     for name, value in ENV.items():
         monkeypatch.setenv(name, value)
@@ -120,6 +127,54 @@ def test_push_dump_rejects_bad_stamp(s3, tmp_path):
     f = tmp_path / "x.gpg"
     f.write_bytes(b"x")
     assert ob.main(["push-dump", "--stamp", "../etc", "--file", str(f), "--plain-sha256", "ab" * 32]) == 2
+
+
+def _forbid_deletes(monkeypatch, target_cls=ob.Target):
+    calls = []
+
+    def boom(self, keys):
+        calls.append(keys)
+        raise AssertionError("prune must not delete anything with retention off")
+
+    monkeypatch.setattr(target_cls, "delete_keys", boom)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"VS_BACKUP_KEEP_DAILY": "3"},
+        {"VS_BACKUP_KEEP_WEEKLY": "2"},
+        {"VS_BACKUP_KEEP_DAILY": " ", "VS_BACKUP_KEEP_WEEKLY": ""},
+    ],
+)
+def test_prune_deletes_nothing_unless_both_counts_are_set(s3, tmp_path, monkeypatch, capsys, env):
+    # Litigation hold: the default keeps every off-site backup; deleting needs both counts set on purpose.
+    for stamp in _stamps(dt.date(2026, 10, 1), 10):
+        _push(tmp_path, stamp)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    calls = _forbid_deletes(monkeypatch)
+    # Any S3 delete from any client (not only via delete_keys) is recorded.
+    from botocore.client import BaseClient
+
+    real_call = BaseClient._make_api_call
+
+    def spy(self, operation, params):
+        if operation.startswith("Delete"):
+            calls.append((operation, params))
+        return real_call(self, operation, params)
+
+    monkeypatch.setattr(BaseClient, "_make_api_call", spy)
+    capsys.readouterr()
+
+    assert ob.main(["prune"]) == 0
+    out = capsys.readouterr()
+    assert "retention off: keeping all off-site backups" in out.err
+    assert json.loads(out.out.strip().splitlines()[-1]) == {"retention": "off", "deleted": 0}
+    assert calls == []
+    assert len(_keys(s3, "video-studio/db/")) == 20
 
 
 def test_prune_deletes_only_sets_outside_retention(s3, tmp_path, monkeypatch):

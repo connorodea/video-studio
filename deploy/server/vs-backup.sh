@@ -5,7 +5,8 @@
 #   VS_BACKUP_LOCAL_ONLY=1 vs-backup.sh       (local dump only; vs-deploy.sh uses this before migrating)
 # 1. Writes /var/backups/video-studio/video_studio-<UTC timestamp>.dump (pg_dump custom format) + .sha256, verifies it.
 # 2. Encrypts the dump with gpg (AES256, passphrase file) into /var/backups/video-studio/offsite/, uploads it,
-#    uploads new or changed files under /data, and applies the off-site retention (VS_BACKUP_KEEP_DAILY/WEEKLY).
+#    uploads new or changed files under /data, and runs off-site retention, which deletes nothing unless both
+#    VS_BACKUP_KEEP_DAILY and VS_BACKUP_KEEP_WEEKLY are set (legal hold: needs Connor's written OK).
 #    Off-site settings: /etc/video-studio/offsite.env (see offsite.env.example). Missing settings: exit 3 after
 #    step 1, so the service fails and OffsiteBackupStale fires.
 # Nothing on this disk is deleted automatically; the disk alert (HostDiskSpaceLow) warns before space runs out.
@@ -114,7 +115,8 @@ push_out="$(offsite push-dump --stamp "$STAMP" --file "/backups/$(basename "$ENC
 dump_bytes="$(json_int bytes <<<"$push_out")"
 media_out="$(offsite sync-media --root /data --stamp "$STAMP")" || offsite_fail "media upload"
 media_bytes="$(json_int uploaded_bytes <<<"$media_out")"
-offsite prune >/dev/null || offsite_fail "off-site retention"
+prune_out="$(offsite prune)" || offsite_fail "off-site retention"
+log "off-site retention: $prune_out"
 log "off-site ok: dump ${dump_bytes:-?} bytes, media $(json_int uploaded <<<"$media_out") files / ${media_bytes:-?} bytes new"
 
 # OffsiteBackupStale fires when this stops advancing (26 h).

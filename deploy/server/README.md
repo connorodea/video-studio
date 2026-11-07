@@ -63,6 +63,7 @@ After editing `.env` alert settings, run `monitoring/render-alertmanager.sh` and
   alerts after 30 h). Nothing on the server is pruned automatically.
 - Same run, off-site: the dump is gpg-encrypted and uploaded, and `/data` is copied incrementally, to the bucket in
   `/etc/video-studio/offsite.env` (template `offsite.env.example`); `OffsiteBackupStale` alerts after 26 h.
+  Off-site retention is off by default (nothing deleted); turning it on needs Connor's written OK (legal hold).
 - Hetzner daily server backups (7 kept) cover the whole disk, including rendered media, but live in the same
   account and have never been restore-tested.
 - Restore: `vs-restore.sh --from-offsite DATE [--dry-run | --apply --yes]`. Runbook: `docs/OPERATIONS.md`,
