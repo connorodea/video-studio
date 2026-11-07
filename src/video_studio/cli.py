@@ -20,6 +20,7 @@ TERMINAL = {"succeeded", "failed", "cancelled"}
 #   imports inside the handlers.
 # fmt: off
 GROUP_MODULES: tuple[str, ...] = (
+    "assets",
     "fonts",
 )
 # fmt: on
