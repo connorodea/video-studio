@@ -224,6 +224,15 @@ class Client:
     def delete_asset(self, name: str) -> dict:
         return self._check(self.http.delete(f"/v1/assets/{name}"))
 
+    def create_webhook_secret(self) -> dict:
+        return self._check(self.http.post("/v1/webhooks/secret"))
+
+    def webhook_secret(self) -> dict:
+        return self._check(self._get("/v1/webhooks/secret"))
+
+    def job_webhook(self, job_id: str) -> dict:
+        return self._check(self._get(f"/v1/jobs/{job_id}/webhook"))
+
     def channels(self) -> list:
         return self._check(self._get("/v1/channels"))
 
