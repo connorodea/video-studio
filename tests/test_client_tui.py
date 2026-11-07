@@ -164,6 +164,16 @@ def test_client_endpoints_payload_and_params():
             return httpx.Response(200, json=[{"id": "job1"}])
         if path == "/v1/caption-fonts/f1":
             return httpx.Response(200, json={"id": "f1", "family": "Brand Sans"})
+        if path == "/v1/drafts" and request.method == "POST":
+            return httpx.Response(201, json={"id": "d1"})
+        if path == "/v1/drafts":
+            return httpx.Response(200, json=[{"id": "d1"}])
+        if path == "/v1/drafts/d1/render":
+            return httpx.Response(202, json={"id": "job9"})
+        if path == "/v1/drafts/d1" and request.method == "DELETE":
+            return httpx.Response(204)
+        if path == "/v1/drafts/d1":
+            return httpx.Response(200, json={"id": "d1", "title": "t"})
         raise AssertionError(path)
 
     c = Client(ClientConfig("http://api", "sek"), http=_mock(handler))
@@ -198,6 +208,19 @@ def test_client_endpoints_payload_and_params():
     assert c.files("job1") == [{"name": "f.mp4"}]  # unwraps the "files" envelope
     assert c.get_font("f1") == {"id": "f1", "family": "Brand Sans"}
     assert seen[-1][:2] == ("GET", "/v1/caption-fonts/f1")
+    assert c.create_draft("cats", style="story") == {"id": "d1"}
+    assert seen[-1][:2] == ("POST", "/v1/drafts") and seen[-1][3] == {"topic": "cats", "style": "story"}
+    assert c.create_draft("cats", script="Hi.")["id"] == "d1" and seen[-1][3] == {"topic": "cats", "script": "Hi."}
+    assert c.drafts(limit=5) == [{"id": "d1"}]
+    assert seen[-1][:3] == ("GET", "/v1/drafts", {"limit": "5"})
+    assert c.draft("d1")["title"] == "t"
+    assert seen[-1][:2] == ("GET", "/v1/drafts/d1")
+    assert c.update_draft("d1", title="New") == {"id": "d1", "title": "t"}
+    assert seen[-1][:2] == ("PATCH", "/v1/drafts/d1") and seen[-1][3] == {"title": "New"}
+    assert c.delete_draft("d1") is None  # 204 has no body
+    assert seen[-1][:2] == ("DELETE", "/v1/drafts/d1")
+    assert c.render_draft("d1", template="calm", effects=False, voice=None) == {"id": "job9"}
+    assert seen[-1][:2] == ("POST", "/v1/drafts/d1/render") and seen[-1][3] == {"template": "calm", "effects": False}
 
 
 def test_client_default_http_uses_base_url_and_auth():
