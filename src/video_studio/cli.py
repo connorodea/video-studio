@@ -624,13 +624,14 @@ def _repurpose(args: argparse.Namespace) -> int:
 
 
 YT_DIR = Path.home() / ".config" / "video-studio"
+YT_TOKEN = "youtube_token.json"  # noqa: S105  (a file name: the token file `youtube login` saves in YT_DIR)
 
 
 def _youtube_login(args: argparse.Namespace) -> int:
     from video_studio.youtube import login
 
-    login(Path(args.client_secrets).expanduser(), YT_DIR / "youtube_token.json", open_browser=not args.no_browser)
-    _console().print(f"[green]YouTube connected[/] — token saved to {YT_DIR / 'youtube_token.json'} (mode 600)")
+    login(Path(args.client_secrets).expanduser(), YT_DIR / YT_TOKEN, open_browser=not args.no_browser)
+    _console().print(f"[green]YouTube connected[/] — token saved to {YT_DIR / YT_TOKEN} (mode 600)")
     return 0
 
 
@@ -673,7 +674,7 @@ def _publish(args: argparse.Namespace) -> int:
     if job["status"] != "succeeded":
         console.print(f"[red]job is {job['status']}; only succeeded jobs can be published[/]")
         return 1
-    creds = load_credentials(YT_DIR / "youtube_token.json")
+    creds = load_credentials(YT_DIR / YT_TOKEN)
     with tempfile.TemporaryDirectory() as tmp:
         files = c.files(job["id"])
         video = c.download(files["output.mp4"], Path(tmp) / "output.mp4")

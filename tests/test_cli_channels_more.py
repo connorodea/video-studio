@@ -22,7 +22,12 @@ TOKEN = {
     "scopes": ["https://www.googleapis.com/auth/youtube.upload"],
 }
 SENT = {k: TOKEN[k] for k in ("client_id", "client_secret", "refresh_token")}
-CHANNEL = {"id": PID, "slug": "daily", "version": 3, "credential": {"connected": True, "bound_at": "2026-11-06"}}
+CHANNEL = {
+    "id": "server-id-not-shown",
+    "slug": "daily",
+    "version": 3,
+    "credential": {"connected": True, "bound_at": "2026-11-06"},
+}
 
 
 def _token_file(tmp_path, mode=0o600, data=TOKEN):
@@ -66,7 +71,7 @@ def test_credential_set_from_file(tmp_path, capsys, console, use_client):  # noq
     assert cli.main(argv) == 0
     assert fake.calls == [("put_channel_credential", (PID, SENT), {})]
     out, err = _out(console), capsys.readouterr()
-    assert "connected" in out
+    assert "connected" in out and PID in out
     assert "warning" not in err.err
     _no_secret(out, err.out, err.err, " ".join(argv))
 
@@ -109,6 +114,35 @@ def test_credential_set_refuses_missing_fields(tmp_path, capsys, use_client):  #
     assert fake.calls == []
 
 
+@pytest.mark.parametrize(("field", "limit"), [("client_id", 512), ("client_secret", 512), ("refresh_token", 2048)])
+def test_credential_set_refuses_oversize_field(tmp_path, capsys, console, use_client, field, limit):  # noqa: F811
+    big = "Z" * (limit + 1)
+    path = _token_file(tmp_path, data={**TOKEN, field: big})
+    fake = use_client(FakeClient(put_channel_credential=CHANNEL))
+    assert cli.main(["channels", "credential", "set", PID, "--file", str(path)]) == 1
+    err = capsys.readouterr()
+    assert field in err.err and str(limit) in err.err
+    _no_secret(err.out, err.err, _out(console))
+    assert big not in err.out + err.err + _out(console)
+    assert fake.calls == []
+
+
+def test_credential_set_accepts_field_at_limit(tmp_path, use_client):  # noqa: F811
+    path = _token_file(tmp_path, data={**TOKEN, "refresh_token": "R" * 2048})
+    fake = use_client(FakeClient(put_channel_credential=CHANNEL))
+    assert cli.main(["channels", "credential", "set", PID, "--file", str(path)]) == 0
+    assert len(fake.calls) == 1
+
+
+def test_length_limits_match_the_api():
+    import video_studio.api  # noqa: F401  (channel_api is loaded by the app; importing it alone is circular)
+    from video_studio.channel_api import CredentialIn
+
+    for name, limit in cli_channels.MAX_LENGTHS.items():
+        meta = CredentialIn.model_fields[name].metadata
+        assert [m.max_length for m in meta if hasattr(m, "max_length")] == [limit]
+
+
 def test_credential_set_from_youtube_login(tmp_path, capsys, console, use_client, monkeypatch):  # noqa: F811
     path = _token_file(tmp_path)
     monkeypatch.setattr(cli_channels, "youtube_login_token_path", lambda: path)
@@ -120,7 +154,8 @@ def test_credential_set_from_youtube_login(tmp_path, capsys, console, use_client
 
 
 def test_youtube_login_path_is_where_login_saves():
-    assert cli_channels.youtube_login_token_path() == cli.YT_DIR / "youtube_token.json"
+    assert cli.YT_TOKEN == "youtube_token.json"
+    assert cli_channels.youtube_login_token_path() == cli.YT_DIR / cli.YT_TOKEN
 
 
 def test_credential_set_not_logged_in(tmp_path, capsys, use_client, monkeypatch):  # noqa: F811
@@ -131,7 +166,7 @@ def test_credential_set_not_logged_in(tmp_path, capsys, use_client, monkeypatch)
     assert fake.calls == []
 
 
-def test_credential_set_needs_exactly_one_source(capsys, use_client):  # noqa: F811
+def test_credential_set_needs_exactly_one_source(use_client):  # noqa: F811
     use_client(FakeClient(put_channel_credential=CHANNEL))
     with pytest.raises(SystemExit):
         cli.main(["channels", "credential", "set", PID])
@@ -191,7 +226,7 @@ def test_channels_help_lists_new_verbs(capsys):
 def test_existing_channel_verbs_still_work(console, use_client):  # noqa: F811
     use_client(FakeClient(channel=CHANNEL))
     assert cli.main(["channels", "show", PID]) == 0
-    assert PID in _out(console)
+    assert "server-id-not-shown" in _out(console)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")

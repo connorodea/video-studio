@@ -12,13 +12,16 @@ from pathlib import Path
 
 # CredentialIn on the server; the token file's other fields (access token, scopes, expiry) stay on this machine.
 _FIELDS = ("client_id", "client_secret", "refresh_token")
+# CredentialIn's max_length per field (channel_api.py; a test checks they match). Copied, not imported, so the CLI
+# needs no server code. Checked here because the API's 422 body echoes the rejected value.
+MAX_LENGTHS = {"client_id": 512, "client_secret": 512, "refresh_token": 2048}
 
 
 def youtube_login_token_path() -> Path:
     """Where `video-studio youtube login` saves its token (cli._youtube_login)."""
     from video_studio import cli
 
-    return cli.YT_DIR / "youtube_token.json"
+    return cli.YT_DIR / cli.YT_TOKEN
 
 
 def too_open(path: Path) -> bool:
@@ -48,6 +51,10 @@ def _read_credential(path: Path, missing_hint: str) -> dict | None:
     if missing:
         print(f"error: {path} has no {', '.join(missing)}", file=sys.stderr)
         return None
+    if long := [k for k in _FIELDS if len(data[k]) > MAX_LENGTHS[k]]:
+        limits = ", ".join(f"{k} (at most {MAX_LENGTHS[k]} characters)" for k in long)
+        print(f"error: {path} has a value that is too long: {limits}", file=sys.stderr)
+        return None
     return {k: data[k] for k in _FIELDS}
 
 
@@ -71,7 +78,7 @@ def _credential_set(args: argparse.Namespace) -> int:
         return 1
     ch = cli._client().put_channel_credential(args.profile_id, credential)
     state = "connected" if (ch.get("credential") or {}).get("connected") else "saved, but not connected"
-    cli._console().print(f"channel [magenta]{ch['id']}[/] credential {state}")
+    cli._console().print(f"channel [magenta]{args.profile_id}[/] credential {state}")
     return 0
 
 
