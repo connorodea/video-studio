@@ -113,6 +113,17 @@ def test_edit_only_title_sends_only_title(console, use_client):  # noqa: F811
     c = use_client(FakeClient(update_draft=DRAFT))
     assert cli.main(["drafts", "edit", DID, "--title", "New title"]) == 0
     assert c.calls == [("update_draft", (DID,), {"title": "New title"})]
+    assert "script" not in c.calls[0][2]
+
+
+def test_edit_only_script_file_sends_only_script(console, use_client, tmp_path):  # noqa: F811
+    f = tmp_path / "s.txt"
+    f.write_text("[a] Only words.", encoding="utf-8")
+    c = use_client(FakeClient(update_draft=DRAFT))
+    assert cli.main(["drafts", "edit", DID, "--script-file", str(f)]) == 0
+    ((name, args, kwargs),) = c.calls
+    assert (name, args) == ("update_draft", (DID,))
+    assert kwargs == {"script": "[a] Only words."} and "title" not in kwargs
 
 
 def test_edit_with_nothing_to_change_exits(use_client):  # noqa: F811
