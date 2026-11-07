@@ -1,103 +1,169 @@
 """Run the gate's migration check and test suite on Modal instead of this machine.
 
 scripts/gate.sh calls this with --remote, or by itself when the machine is overloaded. Lint, format and the
-license check stay local (they take seconds); the test suite is split into shards, and each shard runs in its
-own container with a private Postgres, so no shard shares a database or a port with another.
+license check stay local (they take seconds). This script ships the committed tree (`git archive HEAD`, so a
+run maps to exactly one SHA), runs `alembic upgrade head` + `alembic check` once against a fresh Postgres, and
+runs the test files in parallel shards. Each container has its own Postgres and Redis, so no shard shares a
+database or a port with another.
 
-Usage: uvx --from modal==1.4.3 modal run scripts/modal_gate.py [--shards 8]
+Usage: MODAL_PROFILE=connorodea uvx --from modal==1.4.3 modal run scripts/modal_gate.py [--shards 16] [--require-clean]
 No secrets are sent: the suite runs on the deterministic script and procedural media providers.
 """
 
+import io
 import pathlib
 import subprocess
 import sys
+import tarfile
+import time
 
 import modal
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PG_PORT = "55432"
-DB_URL = f"postgresql+psycopg://video:video@localhost:{PG_PORT}/video_studio_test"
+TEST_DB = f"postgresql+psycopg://video:video@localhost:{PG_PORT}/video_studio_test"
+MIG_DB = f"postgresql+psycopg://video:video@localhost:{PG_PORT}/video_studio_migcheck"
+PATH = "/opt/venv/bin:/usr/local/bin:/usr/bin:/bin"
 
 image = (
-    modal.Image.debian_slim(python_version="3.13")
-    .apt_install("ffmpeg", "espeak-ng", "postgresql", "git")
+    # Same base as the Dockerfile, so ffmpeg is the same major version as production (Debian trixie ships 7.x;
+    # the renderer uses 7.x syntax such as `-/filter_complex`, which bookworm's 5.1 rejects).
+    modal.Image.from_registry("python:3.13-slim")
+    # The Dockerfile's runtime deps (ffmpeg, espeak-ng) plus what the gate needs around them: Postgres and
+    # Redis to test against, and fontconfig + DejaVu so libass resolves a fallback font like the dev machines.
+    .apt_install("ffmpeg", "espeak-ng", "postgresql", "redis-server", "fontconfig", "fonts-dejavu-core")
     .pip_install("uv==0.11.7")
-    .env(
-        {
-            "UV_PROJECT_ENVIRONMENT": "/opt/venv",
-            "UV_LINK_MODE": "copy",
-            "PATH": "/opt/venv/bin:/usr/local/bin:/usr/bin:/bin",
-        }
-    )
-    # Dependencies are a cached layer keyed on the lock file; only the project itself installs per run.
+    .env({"UV_PROJECT_ENVIRONMENT": "/opt/venv", "UV_LINK_MODE": "copy", "PATH": PATH, "TZ": "UTC"})
+    # Third-party dependencies are a cached layer keyed on the lock file. Each run still syncs against the
+    # lock inside the shipped archive, so a lock change in the commit under test is what actually installs.
     .add_local_file(ROOT / "pyproject.toml", "/deps/pyproject.toml", copy=True)
     .add_local_file(ROOT / "uv.lock", "/deps/uv.lock", copy=True)
     .run_commands("cd /deps && uv sync --frozen --all-extras --no-install-project")
-    .add_local_dir(
-        ROOT,
-        "/app",
-        ignore=[
-            ".git",
-            "**/.venv",
-            "**/.env",
-            "**/node_modules",
-            "web/.next",
-            "var",
-            "**/__pycache__",
-            ".pytest_cache",
-            ".ruff_cache",
-            "*.zip",
-        ],
-    )
 )
 app = modal.App("video-studio-gate", image=image)
 
 
-def _start_postgres() -> None:
+def _prepare(tree: bytes) -> None:
+    """Unpack the commit, install the project, and start a private Postgres and Redis."""
+    app_dir = pathlib.Path("/app")
+    app_dir.mkdir(exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(tree)) as tar:
+        tar.extractall(app_dir, filter="data")
+    subprocess.run(["uv", "sync", "--frozen", "--all-extras", "-q"], cwd=app_dir, check=True)
     pg_bin = next(pathlib.Path("/usr/lib/postgresql").glob("*/bin"))
-    data = "/tmp/pgdata"  # noqa: S108 - throwaway container
-    run = lambda cmd: subprocess.run(["su", "postgres", "-c", cmd], check=True, capture_output=True)  # noqa: E731
+    data = "/var/lib/vsgate-pg"
+
+    def as_pg(cmd: str) -> None:
+        subprocess.run(["su", "postgres", "-c", cmd], check=True, capture_output=True)
+
     subprocess.run(["install", "-d", "-o", "postgres", data, "/var/run/postgresql"], check=True)
-    run(f"{pg_bin}/initdb -D {data} -A trust -U postgres")
-    run(f"{pg_bin}/pg_ctl -D {data} -o '-p {PG_PORT} -c fsync=off -c timezone=UTC' -w start")
-    run(f"psql -p {PG_PORT} -c \"CREATE ROLE video LOGIN SUPERUSER PASSWORD 'video'\"")
-    run(f"psql -p {PG_PORT} -c 'CREATE DATABASE video_studio OWNER video'")
+    as_pg(f"{pg_bin}/initdb -D {data} -A trust -U postgres")
+    as_pg(f"{pg_bin}/pg_ctl -D {data} -l {data}/log -o '-p {PG_PORT} -c fsync=off -c timezone=UTC' -w start")
+    as_pg(f"psql -p {PG_PORT} -c \"CREATE ROLE video LOGIN SUPERUSER PASSWORD 'video'\"")
+    as_pg(f"psql -p {PG_PORT} -c 'CREATE DATABASE video_studio_migcheck OWNER video'")
+    subprocess.run(["redis-server", "--daemonize", "yes", "--save", ""], check=True, capture_output=True)
 
 
-@app.function(cpu=4, memory=8192, timeout=3600)
-def run_shard(index: int, files: list[str], check_migrations: bool) -> tuple[int, int, str]:
-    _start_postgres()
-    env = {"VS_TEST_DATABASE_URL": DB_URL, "TZ": "UTC", "PATH": "/opt/venv/bin:/usr/local/bin:/usr/bin:/bin"}
-    sh = lambda cmd, **kw: subprocess.run(cmd, cwd="/app", env=env, capture_output=True, text=True, **kw)  # noqa: E731
-    out = sh(["uv", "sync", "--frozen", "--all-extras", "-q"])
-    if out.returncode:
-        return index, out.returncode, "uv sync failed:\n" + out.stderr[-4000:]
+def _env(**extra: str) -> dict[str, str]:
+    return {"PATH": PATH, "TZ": "UTC", "HOME": "/root", "UV_PROJECT_ENVIRONMENT": "/opt/venv", **extra}
+
+
+@app.function(cpu=2, memory=4096, timeout=1800)
+def check_migrations(tree: bytes) -> tuple[int, str]:
+    _prepare(tree)
     log = ""
-    if check_migrations:
-        mig_env = {**env, "VS_DATABASE_URL": DB_URL.replace("video_studio_test", "video_studio")}
-        for cmd in (["alembic", "upgrade", "head"], ["alembic", "check"]):
-            m = subprocess.run(
-                ["uv", "run", "--no-sync", *cmd], cwd="/app", env=mig_env, capture_output=True, text=True
-            )
-            if m.returncode:
-                return index, m.returncode, f"{' '.join(cmd)} failed:\n{(m.stdout + m.stderr)[-4000:]}"
-        log += "migrations ok\n"
-    t = sh(["uv", "run", "--no-sync", "pytest", "-q", "-p", "no:cacheprovider", *files])
-    return index, t.returncode, log + (t.stdout + t.stderr)[-6000:]
+    for cmd in (["alembic", "upgrade", "head"], ["alembic", "check"]):
+        r = subprocess.run(cmd, cwd="/app", env=_env(VS_DATABASE_URL=MIG_DB), capture_output=True, text=True)
+        log += f"$ {' '.join(cmd)}\n{r.stdout}{r.stderr}"
+        if r.returncode:
+            return r.returncode, log[-4000:]
+    return 0, log[-1000:]
+
+
+@app.function(cpu=2, memory=4096, timeout=3600)
+def run_shard(index: int, files: list[str], tree: bytes) -> tuple[int, int, str, str, float]:
+    """Run one group of test files; returns (index, exit code, JUnit XML, output tail, seconds)."""
+    start = time.monotonic()
+    _prepare(tree)
+    junit = f"/tmp/shard-{index}.xml"  # noqa: S108 - throwaway container
+    r = subprocess.run(
+        ["pytest", "-q", "-rfE", "-p", "no:cacheprovider", f"--junitxml={junit}", *files],
+        cwd="/app",
+        env=_env(VS_TEST_DATABASE_URL=TEST_DB),
+        capture_output=True,
+        text=True,
+    )
+    xml = pathlib.Path(junit).read_text() if pathlib.Path(junit).exists() else ""
+    return index, r.returncode, xml, (r.stdout + r.stderr)[-6000:], time.monotonic() - start
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
 
 
 @app.local_entrypoint()
-def main(shards: int = 8) -> None:
-    files = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "tests").glob("test_*.py"))
-    groups = [files[i::shards] for i in range(shards)]
-    failed = 0
-    for index, rc, log in run_shard.starmap((i, g, i == 0) for i, g in enumerate(groups) if g):
-        last = log.strip().splitlines()[-1] if log.strip() else "(no output)"
-        print(f"== shard {index}: {'ok' if rc == 0 else f'FAILED (exit {rc})'}  {last}")
-        if rc:
-            failed += 1
-            print(log)
-    if failed:
-        print(f"MODAL GATE FAILED: {failed} of {shards} shards")
+def main(shards: int = 16, require_clean: bool = False) -> None:
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from gate_shards import read_junit, split_shards
+
+    started = time.monotonic()
+    sha = _git("rev-parse", "HEAD")
+    dirty = bool(_git("status", "--porcelain"))
+    if dirty and require_clean:
+        print("modal gate: the tree has uncommitted changes; commit them first (the status names one SHA)")
+        sys.exit(2)
+    note = " (uncommitted changes are NOT included)" if dirty else ""
+    tree = subprocess.run(["git", "archive", "--format=tar.gz", "HEAD"], cwd=ROOT, check=True, capture_output=True)
+    # `ls-tree -l` lists "<mode> blob <sha> <size>\t<path>": weigh each committed test file by its size.
+    files: dict[str, int] = {}
+    for line in _git("ls-tree", "-r", "-l", "HEAD", "tests").splitlines():
+        meta, path = line.split("\t", 1)
+        name = pathlib.PurePosixPath(path).name
+        if name.startswith("test_") and name.endswith(".py"):
+            files[path] = int(meta.split()[3])
+    groups = split_shards(files, shards)
+    print(f"== modal gate: {sha[:12]}{note}, {len(files)} test files in {len(groups)} shards")
+
+    mig = check_migrations.spawn(tree.stdout)
+    total = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0}
+    failed_tests: list[str] = []
+    bad_shards = 0
+    for index, rc, xml, tail, secs in run_shard.starmap((i, g, tree.stdout) for i, g in enumerate(groups)):
+        res = read_junit(xml) if xml else None
+        if res is None:
+            print(f"== shard {index:>2}: NO REPORT (exit {rc}, {secs:.0f}s)\n{tail}")
+            bad_shards += 1
+            continue
+        for k in total:
+            total[k] += getattr(res, k)
+        failed_tests += res.failures
+        good = res.ok and rc == 0
+        counts = f"{res.passed} passed, {res.failed} failed, {res.errors} errors, {res.skipped} skipped"
+        verdict = "ok    " if good else "FAILED"
+        print(f"== shard {index:>2}: {verdict} {counts} ({len(groups[index])} files, {secs:.0f}s)")
+        if res.db_skips:
+            print(f"   {res.db_skips} tests skipped because Postgres was not reachable")
+        if not good:
+            bad_shards += 1
+            # pytest's short summary (-rfE) names each failure with its first error line; show the raw tail
+            # only when there is no summary, i.e. the shard crashed before pytest could report.
+            summary = [ln for ln in tail.splitlines() if ln.startswith(("FAILED ", "ERROR "))]
+            print("\n".join(f"   {ln}" for ln in summary) if summary else tail)
+
+    mig_rc, mig_log = mig.get()
+    print(f"== migrations: {'ok' if mig_rc == 0 else 'FAILED'}")
+    if mig_rc:
+        print(mig_log)
+    wall = time.monotonic() - started
+    print(
+        f"== totals: {total['passed']} passed, {total['failed']} failed, {total['errors']} errors, "
+        f"{total['skipped']} skipped; {len(groups)} shards; {wall:.0f}s wall"
+    )
+    if failed_tests:
+        print("== failed tests:")
+    for name in failed_tests:
+        print(f"   {name}")
+    if bad_shards or mig_rc:
+        print(f"MODAL GATE FAILED: {bad_shards} of {len(groups)} shards, migrations {'ok' if not mig_rc else 'failed'}")
         sys.exit(1)
-    print("MODAL GATE PASSED")
+    print(f"MODAL GATE PASSED for {sha}")
