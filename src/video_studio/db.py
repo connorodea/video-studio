@@ -67,7 +67,19 @@ class Tenant(Base):
     name: Mapped[str] = mapped_column(String(200))
     plan: Mapped[str] = mapped_column(String(32), default="free", server_default="free")
     stripe_customer_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    # The subscription that set `plan`, and the Stripe `created` time of that event: older or
+    # foreign subscription events must not overwrite a newer state.
+    stripe_subscription_id: Mapped[str | None] = mapped_column(String(255))
+    plan_event_created: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StripeEvent(Base):
+    """Stripe webhook event ids already handled; Stripe retries and replays deliver duplicates."""
+
+    __tablename__ = "stripe_events"
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class ApiKey(Base):
