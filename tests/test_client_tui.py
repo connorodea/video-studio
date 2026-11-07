@@ -174,6 +174,10 @@ def test_client_endpoints_payload_and_params():
             return httpx.Response(204)
         if path == "/v1/drafts/d1":
             return httpx.Response(200, json={"id": "d1", "title": "t"})
+        if path == "/v1/uploads":
+            return httpx.Response(200, json=[{"id": "u1"}])
+        if path == "/v1/uploads/u1":
+            return httpx.Response(200, json={"id": "u1", "status": "deleted"})
         raise AssertionError(path)
 
     c = Client(ClientConfig("http://api", "sek"), http=_mock(handler))
@@ -221,6 +225,10 @@ def test_client_endpoints_payload_and_params():
     assert seen[-1][:2] == ("DELETE", "/v1/drafts/d1")
     assert c.render_draft("d1", template="calm", effects=False, voice=None) == {"id": "job9"}
     assert seen[-1][:2] == ("POST", "/v1/drafts/d1/render") and seen[-1][3] == {"template": "calm", "effects": False}
+    assert c.uploads(limit=5) == [{"id": "u1"}]
+    assert seen[-1][:3] == ("GET", "/v1/uploads", {"limit": "5"})
+    assert c.delete_upload("u1")["status"] == "deleted"
+    assert seen[-1][:2] == ("DELETE", "/v1/uploads/u1")
 
 
 def test_client_default_http_uses_base_url_and_auth():
