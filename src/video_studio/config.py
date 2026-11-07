@@ -30,7 +30,10 @@ class Settings(BaseSettings):
     # replicate and fal both mean "AI visuals": Replicate first when its token is set, then fal when its key is set,
     # then free stock (Pexels, else procedural).
     media_provider: Literal["procedural", "pexels", "pixabay", "replicate", "fal"] = "procedural"
-    tts_provider: Literal["espeak", "kokoro"] = "espeak"
+    tts_provider: Literal["espeak", "kokoro", "fish_audio"] = "espeak"
+    fish_api_key: str = Field(default="", repr=False)
+    fish_audio_tts_model: str = "s2.1-pro-free"
+    fish_audio_voice: str = ""
     kokoro_command: str = "uv run -q --project services/kokoro_tts python services/kokoro_tts/synth.py"
     kokoro_model: Path = Path("var/models/kokoro-v1.0.onnx")
     kokoro_voices: Path = Path("var/models/voices-v1.0.bin")
