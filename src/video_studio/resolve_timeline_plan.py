@@ -29,9 +29,9 @@ class CreateTimelinePlan:
             not isinstance(self.name, str)
             or not self.name.strip()
             or len(self.name) > 200
-            or any(ord(char) < 32 or ord(char) == 127 for char in self.name)
+            or any(ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF for char in self.name)
         ):
-            raise ValueError("name must be nonempty text of at most 200 characters without controls")
+            raise ValueError("name must be valid text of at most 200 characters without controls or surrogates")
         if not isinstance(self.clip_ids, tuple) or not 1 <= len(self.clip_ids) <= 1000:
             raise ValueError("clip_ids must be a tuple of 1 to 1000 identifiers")
         if not all(isinstance(value, str) and _ID.fullmatch(value) for value in self.clip_ids):

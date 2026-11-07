@@ -28,6 +28,7 @@ def test_plan_emits_scoped_timeline_intent_and_stable_fingerprint():
         ("../project", "Cut", ("clip",)),
         ("project", "", ("clip",)),
         ("project", "cut\nother", ("clip",)),
+        ("project", "cut\ud800", ("clip",)),
         ("project", "Cut", ()),
         ("project", "Cut", ("../file",)),
         ("project", "Cut", ["clip"]),
@@ -46,7 +47,7 @@ def test_fingerprint_preserves_clip_order():
 
 
 def test_recovery_record_round_trips_without_changing_intent():
-    plan = CreateTimelinePlan("project", "Cut", ("clip_1", "clip_2"))
+    plan = CreateTimelinePlan("project", "Café 🎬", ("clip_1", "clip_2"))
     restored = CreateTimelinePlan.from_recovery_record(plan.recovery_record())
     assert restored == plan
     assert restored.fingerprint() == plan.fingerprint()
