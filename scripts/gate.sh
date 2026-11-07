@@ -41,7 +41,10 @@ if [[ "$remote" == 1 ]]; then
   echo "== migrations + tests (modal)"
   modal_args=()
   [[ " $* " == *" --post-status "* ]] && modal_args+=(--require-clean)
-  MODAL_PROFILE="${MODAL_PROFILE:-connorodea}" uvx -q --from "modal==$MODAL_VERSION" modal run scripts/modal_gate.py ${modal_args[@]+"${modal_args[@]}"}
+  # uvx gets its own small cache: under load the shared uv cache lock is held for hours by other syncs, and the
+  # remote path exists precisely for that situation.
+  UV_CACHE_DIR="${VS_GATE_UVX_CACHE:-${TMPDIR:-/tmp}/vs-gate-uvx}" MODAL_PROFILE="${MODAL_PROFILE:-connorodea}" \
+    uvx -q --from "modal==$MODAL_VERSION" modal run scripts/modal_gate.py ${modal_args[@]+"${modal_args[@]}"}
 else
 # A Postgres already answering on :55432 (another worktree's stack, or a host server) is reused: each
 # checkout gets its own test database (tests/conftest.py), so parallel gates no longer collide on the port.
