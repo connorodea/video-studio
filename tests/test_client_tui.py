@@ -164,6 +164,10 @@ def test_client_endpoints_payload_and_params():
             return httpx.Response(200, json=[{"id": "job1"}])
         if path == "/v1/caption-fonts/f1":
             return httpx.Response(200, json={"id": "f1", "family": "Brand Sans"})
+        if path == "/v1/uploads":
+            return httpx.Response(200, json=[{"id": "u1"}])
+        if path == "/v1/uploads/u1":
+            return httpx.Response(200, json={"id": "u1", "status": "deleted"})
         raise AssertionError(path)
 
     c = Client(ClientConfig("http://api", "sek"), http=_mock(handler))
@@ -198,6 +202,10 @@ def test_client_endpoints_payload_and_params():
     assert c.files("job1") == [{"name": "f.mp4"}]  # unwraps the "files" envelope
     assert c.get_font("f1") == {"id": "f1", "family": "Brand Sans"}
     assert seen[-1][:2] == ("GET", "/v1/caption-fonts/f1")
+    assert c.uploads(limit=5) == [{"id": "u1"}]
+    assert seen[-1][:3] == ("GET", "/v1/uploads", {"limit": "5"})
+    assert c.delete_upload("u1")["status"] == "deleted"
+    assert seen[-1][:2] == ("DELETE", "/v1/uploads/u1")
 
 
 def test_client_default_http_uses_base_url_and_auth():

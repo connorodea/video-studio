@@ -248,6 +248,12 @@ class Client:
                 on_progress(offset, total)
         return self._check(self.http.post(f"/v1/uploads/{up['id']}/complete", timeout=300))
 
+    def uploads(self, limit: int = 20) -> list:
+        return self._check(self._get("/v1/uploads", params={"limit": limit}))
+
+    def delete_upload(self, upload_id: str) -> dict:
+        return self._check(self.http.delete(f"/v1/uploads/{upload_id}"))
+
     def create_caption_job(self, upload_id: str, options: dict | None = None) -> dict:
         body: dict = {"source_upload_id": upload_id}
         if options:
