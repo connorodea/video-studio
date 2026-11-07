@@ -7,6 +7,12 @@ pytestmark = pytest.mark.db
 JOB_FIELDS = "id topic template status stage progress attempts createdAt"
 
 
+@pytest.fixture
+def no_enqueue(monkeypatch):
+    """Keep new jobs queued so they can still be cancelled."""
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+
+
 def gql(client, headers, query, variables=None):
     return client.post("/v1/graphql", json={"query": query, "variables": variables or {}}, headers=headers)
 
@@ -46,7 +52,7 @@ def test_other_tenant_cannot_read_job(client, make_tenant):
 
 def test_jobs_pagination(client, make_tenant):
     _, h = make_tenant()
-    ids = [_job(client, h, f"t{i}")["id"] for i in range(3)]
+    ids = [_job(client, h, f"topic {i}")["id"] for i in range(3)]
     first = gql(client, h, "{ jobs(limit: 2) { id createdAt } }").json()["data"]["jobs"]
     assert len(first) == 2
     rest = gql(
@@ -61,7 +67,7 @@ def test_bad_limit_is_a_clear_error(client, make_tenant):
     assert "between 1 and 100" in err["message"]
 
 
-def test_cancel_job(client, make_tenant):
+def test_cancel_job(client, make_tenant, no_enqueue):
     _, h = make_tenant()
     job = _job(client, h)
     r = gql(client, h, "mutation($id: UUID!) { cancelJob(id: $id) { id status } }", {"id": job["id"]})
@@ -72,7 +78,8 @@ def test_cancel_job(client, make_tenant):
 
 def test_depth_limit(client, make_tenant):
     _, h = make_tenant()
-    deep = "{ __schema { types { fields { type { ofType { ofType { ofType { ofType { name } } } } } } } } }"
+    # Strawberry's depth limiter skips introspection fields, so the deep query uses ordinary selections.
+    deep = '{ job(id: "00000000-0000-0000-0000-000000000000") { a { b { c { d { e { f { g { h { i } } } } } } } } } }'
     r = gql(client, h, deep)
     assert "exceeds maximum operation depth" in r.json()["errors"][0]["message"]
 

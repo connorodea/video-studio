@@ -1470,6 +1470,32 @@ Responses: `200` — the requested artifact (the schema declares no specific sha
 curl -fL -o video.mp4 "$VIDEO_URL"
 ```
 
+### `POST /v1/graphql`
+
+GraphQL over the same handlers as the REST routes: one request can read and change several
+resources. It uses the same `Authorization` API key, the same tenant isolation and the same
+rate limits (a POST is charged to the `write` bucket). Body: `{"query": "...", "variables": {...}}`.
+
+Available now: `job(id)`, `jobs(limit, before)` (limit 1 to 100, newest first) and the
+mutation `cancelJob(id)`. Field names are camelCase (`createdAt`).
+
+Errors come back in `errors[]` with HTTP `200`. A REST error keeps its message and adds
+`extensions.code` (`NOT_FOUND`, `CONFLICT`, `FORBIDDEN`, `INVALID`, ...) and
+`extensions.status` (the REST status code). Other server errors are masked. An operation
+deeper than 8 levels or with more than 20 aliases is refused.
+
+Responses: `200` — GraphQL result; `401` — missing or invalid key; `429` — rate limit.
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"query": "{ jobs(limit: 5) { id topic status createdAt } }"}' "$BASE/v1/graphql"
+```
+
+### `GET /v1/graphql`
+
+The same endpoint for read-only queries passed as `?query=...` (charged to the `read`
+bucket). Mutations are refused over GET. Needs the `Authorization` header.
+
 ## End-to-end walkthrough
 
 Create a job, poll it to completion, fetch the signed links, download. Needs `curl`
