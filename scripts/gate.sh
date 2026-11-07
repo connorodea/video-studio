@@ -3,6 +3,7 @@
 # Usage: scripts/gate.sh          lint + full test suite (needs Postgres on :55432)
 #        scripts/gate.sh --docker  also builds the stack and renders one job end to end
 #        scripts/gate.sh --web     also lints, type-checks and builds the Next.js dashboard
+#        scripts/gate.sh --remote  runs migrations + tests on Modal (needs `modal token` once); automatic under load
 #        scripts/gate.sh --post-status  on success, marks HEAD green on GitHub (status "local-gate"),
 #                                       which the main branch ruleset requires before a PR can merge
 set -euo pipefail
@@ -22,9 +23,21 @@ fi
 echo "== lint"; uv run ruff check src tests migrations scripts
 echo "== format"; uv run ruff format --check src tests migrations scripts >/dev/null
 echo "== licenses"; uv run python scripts/license_check.py | tail -1
+# Migrations and tests run on Modal (scripts/modal_gate.py) with --remote, or by themselves when this machine is
+# overloaded (1-minute load above twice the CPU count). VS_GATE_REMOTE=0 forces local, VS_GATE_REMOTE=1 remote.
+remote="${VS_GATE_REMOTE:-}"
+[[ " $* " == *" --remote "* ]] && remote=1
+if [[ -z "$remote" ]]; then
+  load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print int($2)}'); cpus=$(sysctl -n hw.ncpu 2>/dev/null || nproc)
+  if (( ${load:-0} > 2 * ${cpus:-8} )); then remote=1; echo "== load $load on $cpus CPUs: tests go to Modal"; fi
+fi
+if [[ "$remote" == 1 ]]; then
+echo "== migrations + tests (modal)"; uvx -q --from modal==1.4.3 modal run scripts/modal_gate.py
+else
 echo "== postgres"; docker compose up -d --wait postgres redis >/dev/null
 echo "== migrations"; uv run alembic upgrade head >/dev/null && uv run alembic check
 echo "== tests"; uv run pytest -q
+fi
 
 if [[ " $* " == *" --web "* ]]; then
   echo "== web"; (cd web && pnpm install --frozen-lockfile --silent && pnpm -s lint && pnpm -s typecheck && pnpm -s build >/dev/null)
@@ -48,6 +61,7 @@ if [[ " $* " == *" --docker "* ]]; then
 fi
 if [[ " $* " == *" --post-status "* ]]; then
   ran="lint format licenses migrations tests"
+  [[ "$remote" == 1 ]] && ran+=" (modal)"
   [[ " $* " == *" --web "* ]] && ran+=" web"
   [[ " $* " == *" --docker "* ]] && ran+=" docker-e2e"
   sha="$(git rev-parse HEAD)"
