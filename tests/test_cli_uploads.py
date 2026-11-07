@@ -83,3 +83,13 @@ def test_client_error_exits_1(use_client, console, capsys):  # noqa: F811
     use_client(FakeClient(delete_upload=ClientError("a job is using this upload", 409)))
     assert cli.main(["uploads", "delete", UP["id"], "--yes"]) == 1
     assert "a job is using this upload" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bad", ["0", "101", "-3", "abc"])
+def test_list_limit_is_range_checked(use_client, console, capsys, bad):  # noqa: F811
+    c = use_client(FakeClient(uploads=[UP]))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["uploads", "list", "--limit", bad])
+    assert exc.value.code == 2
+    assert "1 and 100" in capsys.readouterr().err
+    assert c.calls == []

@@ -5,6 +5,17 @@ import argparse
 from pathlib import Path
 
 
+def _limit(text: str) -> int:
+    """argparse type for --limit: the API accepts 1..100."""
+    try:
+        n = int(text)
+    except ValueError:
+        n = 0
+    if not 1 <= n <= 100:
+        raise argparse.ArgumentTypeError("limit must be a whole number between 1 and 100")
+    return n
+
+
 def _list(args: argparse.Namespace) -> int:
     from rich.table import Table
 
@@ -70,7 +81,7 @@ def register(sub: argparse._SubParsersAction) -> None:
 
     g = subcommands(sub, "uploads", help="Your uploaded source and voiceover files: list, add or delete")
     p = g.add_parser("list", help="List your uploads")
-    p.add_argument("--limit", type=int, default=20, help="how many to show (1-100, default 20)")
+    p.add_argument("--limit", type=_limit, default=20, help="how many to show (1-100, default 20)")
     p.set_defaults(func=_list)
     p = g.add_parser("add", help="Upload a video or .wav/.mp3/.m4a voiceover and print its id")
     p.add_argument("file")
