@@ -30,12 +30,36 @@ ACCOUNT = {
 }
 
 
-def test_account_prints_plan_limits_and_usage(use_client, console):  # noqa: F811
+def test_account_prints_every_field(use_client, console):  # noqa: F811
     use_client(FakeClient(account=ACCOUNT))
     assert cli.main(["account"]) == 0
     out = _out(console)
-    for text in ("Acme Studio", "pro", "monthly_render_seconds", "3600", "1234.5", "2026-12-01", "jobs_running"):
+    for text in ("Acme Studio", "pro", "t-1"):
         assert text in out
+    for key in (*ACCOUNT["limits"], *ACCOUNT["usage"]):
+        assert key in out, f"{key} missing from account output"
+    assert "2026-11-01" in out and "2026-12-01" in out
+
+
+def test_account_humanizes_sizes_and_durations_and_pairs_usage_with_limits(use_client, console):  # noqa: F811
+    use_client(FakeClient(account=ACCOUNT))
+    cli.main(["account"])
+    out = _out(console)
+    assert "476.8 MB" in out  # max_upload_bytes 500_000_000
+    assert "4.7 GB" in out  # max_upload_storage_bytes 5_000_000_000
+    assert "1.0 h" in out  # monthly_render_seconds 3600
+    assert "10.0 min" in out  # max_upload_seconds 600
+    assert "90 s" in out  # small durations stay in seconds
+    assert "20.6 min / 1.0 h" in out  # render_seconds_used 1234.5 against its monthly limit
+    assert "1 / 3" in out  # jobs_running against max_concurrent_jobs
+
+
+def test_account_unknown_fields_print_as_is(use_client, console):  # noqa: F811
+    acct = {**ACCOUNT, "limits": {**ACCOUNT["limits"], "max_widgets": 7}, "usage": {**ACCOUNT["usage"], "gizmos": "x"}}
+    use_client(FakeClient(account=acct))
+    cli.main(["account"])
+    out = _out(console)
+    assert "max_widgets" in out and "7" in out and "gizmos" in out
 
 
 def test_account_json_prints_raw_body(use_client, console):  # noqa: F811

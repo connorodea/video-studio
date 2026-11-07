@@ -5,6 +5,35 @@ clock, /ready, API key, latency, ffmpeg/ffprobe) and exits 1 when any fails."""
 import argparse
 import json
 
+# usage field -> the limit it counts against; any other field prints as-is
+USAGE_LIMITS = {"render_seconds_used": "monthly_render_seconds", "jobs_running": "max_concurrent_jobs"}
+
+
+def _bytes(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if abs(n) < 1024:
+            return f"{n:.0f} B" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
+
+
+def _seconds(n: float) -> str:
+    if n >= 3600:
+        return f"{n / 3600:.1f} h"
+    if n >= 600:
+        return f"{n / 60:.1f} min"
+    return f"{n:g} s"
+
+
+def _fmt(key: str, value) -> str:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return str(value)
+    if "bytes" in key:
+        return _bytes(value)
+    if "seconds" in key:
+        return _seconds(value)
+    return str(value)
+
 
 def _account(args: argparse.Namespace) -> int:
     from rich.table import Table
@@ -23,8 +52,12 @@ def _account(args: argparse.Namespace) -> int:
         t = Table(title=title)
         t.add_column("name")
         t.add_column("value")
+        limits = acct.get("limits") or {}
         for name, value in (acct.get(key) or {}).items():
-            t.add_row(name, str(value))
+            shown = _fmt(name, value)
+            if key == "usage" and USAGE_LIMITS.get(name) in limits:
+                shown = f"{shown} / {_fmt(USAGE_LIMITS[name], limits[USAGE_LIMITS[name]])}"
+            t.add_row(name, shown)
         console.print(t)
     return 0
 
