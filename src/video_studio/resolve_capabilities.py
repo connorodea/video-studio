@@ -8,7 +8,7 @@ PROBE_METHODS = frozenset({("Resolve", "GetProductName"), ("Resolve", "GetVersio
 
 
 def capability_report(reference=None) -> dict:
-    """Compare the installed reference with FilmFusion's verified integration surface."""
+    """Compare a reference with FilmFusion's verified integration surface."""
     classes = inventory() if reference is None else inventory(reference)
     methods = [
         {
@@ -21,7 +21,7 @@ def capability_report(reference=None) -> dict:
         for method in names
     ]
     return {
-        "source": "installed_resolve_python_reference",
+        "source": "installed_resolve_python_reference" if reference is None else "supplied_resolve_python_reference",
         "methods": methods,
         "counts": {
             "documented": len(methods),
