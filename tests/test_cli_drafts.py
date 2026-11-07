@@ -2,7 +2,14 @@
 
 import pytest
 
-from tests.test_cli_more import FakeClient, _job, _out, console, use_client  # noqa: F401  (pytest fixtures)
+from tests.test_cli_more import (  # noqa: F401  (pytest fixtures)
+    FakeClient,
+    _job,
+    _out,
+    console,
+    no_ffmpeg,
+    use_client,
+)
 from video_studio import cli
 from video_studio.client import ClientError
 
@@ -11,7 +18,7 @@ DRAFT = {
     "id": DID,
     "topic": "How bees make honey",
     "title": "Honey, made",
-    "script": "[bees] Bees gather nectar.\n\n[hive] They fan it into honey.",
+    "script": "[bees] Bees gather nectar from many flowers.\n\n[hive] They fan it into honey.",
     "style": "story",
     "provider": "fake",
     "job_id": None,
@@ -30,10 +37,10 @@ def test_create_with_style_sends_topic_and_style(console, use_client):  # noqa: 
 
 def test_create_with_script_file_stores_the_text(console, use_client, tmp_path):  # noqa: F811
     f = tmp_path / "s.txt"
-    f.write_text("[bees] Bees gather nectar.", encoding="utf-8")
+    f.write_text("[bees] Bees gather nectar from many flowers.", encoding="utf-8")
     c = use_client(FakeClient(create_draft=DRAFT))
     assert cli.main(["drafts", "create", "Honey", "--script-file", str(f)]) == 0
-    assert c.calls == [("create_draft", ("Honey",), {"script": "[bees] Bees gather nectar."})]
+    assert c.calls == [("create_draft", ("Honey",), {"script": "[bees] Bees gather nectar from many flowers."})]
 
 
 def test_create_style_and_script_file_are_exclusive(use_client, tmp_path, capsys):  # noqa: F811
@@ -102,10 +109,12 @@ def test_show_unknown_id_is_an_error(use_client, capsys):  # noqa: F811
 
 def test_edit_title_and_script_file(console, use_client, tmp_path):  # noqa: F811
     f = tmp_path / "s.txt"
-    f.write_text("[a] New words.", encoding="utf-8")
+    f.write_text("[a] New words, long enough to pass.", encoding="utf-8")
     c = use_client(FakeClient(update_draft=DRAFT))
     assert cli.main(["drafts", "edit", DID, "--title", "New title", "--script-file", str(f)]) == 0
-    assert c.calls == [("update_draft", (DID,), {"title": "New title", "script": "[a] New words."})]
+    assert c.calls == [
+        ("update_draft", (DID,), {"title": "New title", "script": "[a] New words, long enough to pass."})
+    ]
     assert "updated draft" in _out(console).lower()
 
 
@@ -118,12 +127,12 @@ def test_edit_only_title_sends_only_title(console, use_client):  # noqa: F811
 
 def test_edit_only_script_file_sends_only_script(console, use_client, tmp_path):  # noqa: F811
     f = tmp_path / "s.txt"
-    f.write_text("[a] Only words.", encoding="utf-8")
+    f.write_text("[a] Only words, but enough of them here.", encoding="utf-8")
     c = use_client(FakeClient(update_draft=DRAFT))
     assert cli.main(["drafts", "edit", DID, "--script-file", str(f)]) == 0
     ((name, args, kwargs),) = c.calls
     assert (name, args) == ("update_draft", (DID,))
-    assert kwargs == {"script": "[a] Only words."} and "title" not in kwargs
+    assert kwargs == {"script": "[a] Only words, but enough of them here."} and "title" not in kwargs
 
 
 def test_edit_with_nothing_to_change_exits(use_client):  # noqa: F811
@@ -251,9 +260,10 @@ def test_drafts_without_subcommand_exits_2(capsys):
     assert exc.value.code == 2
 
 
-@pytest.fixture
-def no_ffmpeg(monkeypatch):
-    from video_studio import tui
-
-    monkeypatch.setattr(tui, "waveform", lambda *_a, **_k: None)
-    monkeypatch.setattr(tui, "extract_frames", lambda *_a, **_k: [])
+def test_create_script_file_gets_the_same_early_markup_check(use_client, tmp_path):  # noqa: F811
+    c = use_client(FakeClient())
+    bad = tmp_path / "bad.txt"
+    bad.write_text("Fine.\n\n[never closed. Oops.", encoding="utf-8")
+    with pytest.raises(SystemExit, match=r"script file: scene 2: \[ is never closed"):
+        cli.main(["drafts", "create", "T", "--script-file", str(bad)])
+    assert c.calls == []

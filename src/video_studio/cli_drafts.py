@@ -2,16 +2,8 @@
 and edit it, then render it into one job with the same options as `make`."""
 
 import argparse
-from pathlib import Path
 
 STYLES = ("listicle", "story", "how-to", "news", "motivational")
-
-
-def _read_script(path: str) -> str:
-    try:
-        return Path(path).expanduser().read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise SystemExit(f"cannot read script file: {exc}") from exc
 
 
 def _show_draft(draft: dict) -> None:
@@ -33,8 +25,13 @@ def _show_draft(draft: dict) -> None:
 def _create(args: argparse.Namespace) -> int:
     from video_studio import cli
 
-    script = _read_script(args.script_file) if args.script_file else None
-    options = {"script": script} if script is not None else {"style": args.style} if args.style else {}
+    script = cli.read_script_file(args.script_file) if args.script_file else None
+    if script is not None:
+        options = {"script": script}
+    elif args.style:
+        options = {"style": args.style}
+    else:
+        options = {}
     draft = cli._client().create_draft(args.topic, **options)
     cli._console().print(f"created draft [magenta]{draft['id']}[/]")
     _show_draft(draft)
@@ -74,7 +71,7 @@ def _edit(args: argparse.Namespace) -> int:
     if args.title is not None:
         changes["title"] = args.title
     if args.script_file:
-        changes["script"] = _read_script(args.script_file)
+        changes["script"] = cli.read_script_file(args.script_file)
     if not changes:
         raise SystemExit("nothing to change: give --title or --script-file")
     draft = cli._client().update_draft(args.draft_id, **changes)
@@ -86,13 +83,10 @@ def _delete(args: argparse.Namespace) -> int:
     from video_studio import cli
 
     console = cli._console()
-    if not args.yes:
-        answer = input(f"Delete draft {args.draft_id}? It cannot be recovered. Type 'delete' to confirm: ")
-        if answer.strip().lower() != "delete":
-            console.print("not deleted")
-            return 1
+    if not cli.confirm_delete(console, f"Delete draft {args.draft_id[:8]}? It cannot be recovered.", args.yes):
+        return 1
     cli._client().delete_draft(args.draft_id)
-    console.print(f"deleted draft {args.draft_id}")
+    console.print(f"deleted draft {args.draft_id[:8]}")
     return 0
 
 
@@ -115,13 +109,7 @@ def _render(args: argparse.Namespace) -> int:
     if not args.watch:
         console.print(f"follow it with `video-studio watch {job['id']}`")
         return 0
-    job = cli._watch(c, job["id"], console)
-    if job["status"] != "succeeded":
-        console.print(f"[red]job {job['status']}:[/] {job.get('error') or ''}")
-        return 1
-    cli._print_visuals(job, console)
-    cli._report(c, job, Path(args.out), console, args.open)
-    return 0
+    return cli.finish_job(c, job["id"], args, console)
 
 
 def register(sub: argparse._SubParsersAction) -> None:
@@ -137,7 +125,7 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=_create)
 
     p = g.add_parser("list", help="Your drafts, newest first")
-    p.add_argument("--limit", type=int, default=50, help="how many to show (1-100, default 50)")
+    p.add_argument("--limit", type=cli.limit_1_100, default=50, help="how many to show (1-100, default 50)")
     p.set_defaults(func=_list)
 
     p = g.add_parser("show", help="One draft: its fields and full script")
