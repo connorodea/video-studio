@@ -338,11 +338,11 @@ def limit_1_100(value: str) -> int:
     return n
 
 
-def confirm_delete(console, what: str, yes: bool) -> bool:
-    """True on --yes or a typed 'delete'; otherwise says so and returns False. `what` is the whole question."""
+def confirm_delete(console, question: str, yes: bool) -> bool:
+    """True on --yes or a typed 'delete'; otherwise says so and returns False. `question` is the whole question."""
     if yes:
         return True
-    answer = input(f"{what} Type 'delete' to confirm: ")
+    answer = input(f"{question} Type 'delete' to confirm: ")
     if answer.strip().lower() != "delete":
         console.print("not deleted")
         return False
@@ -355,6 +355,7 @@ def read_script_file(path: str) -> str:
         script = Path(path).expanduser().read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise SystemExit(f"cannot read script file: {exc}") from exc
+    # lazy on purpose: script_text pulls in pydantic and the timeline models, which every other command avoids
     from video_studio.script_text import parse_script
 
     try:
@@ -364,14 +365,23 @@ def read_script_file(path: str) -> str:
     return script
 
 
-def finish_job(c, job_id: str, args: argparse.Namespace, console) -> int:
+def upload_with_progress(c, src: Path, console) -> dict:
+    """Resumable upload of `src` with a progress bar; returns the server's upload record."""
+    from rich.progress import BarColumn, DownloadColumn, Progress, TransferSpeedColumn
+
+    with Progress("uploading", BarColumn(), DownloadColumn(), TransferSpeedColumn(), console=console) as bar:
+        task = bar.add_task("upload", total=src.stat().st_size)
+        return c.upload(src, lambda sent, _total: bar.update(task, completed=sent))
+
+
+def finish_job(c, job_id: str, console, out: Path, open_after: bool = False) -> int:
     """Watch a job, then print the visuals note and download and preview the files. 1 if it did not succeed."""
     job = _watch(c, job_id, console)
     if job["status"] != "succeeded":
         console.print(f"[red]job {job['status']}:[/] {job.get('error') or ''}")
         return 1
     _print_visuals(job, console)
-    _report(c, job, Path(args.out), console, args.open)
+    _report(c, job, out, console, open_after)
     return 0
 
 
@@ -392,7 +402,7 @@ def _make(args: argparse.Namespace) -> int:
         args.topic, args.idempotency_key, args.template, **extra, **_voice_kwargs(args), **_caption_kwargs(args)
     )
     console.print(f"created job [magenta]{job['id']}[/] with template [bold]{job['template']}[/]")
-    return finish_job(c, job["id"], args, console)
+    return finish_job(c, job["id"], console, Path(args.out), args.open)
 
 
 def _print_visuals(job: dict, console) -> None:
@@ -441,12 +451,8 @@ def _caption(args: argparse.Namespace) -> int:
     options = _caption_options(args)
     if args.local:
         return _caption_local(src, options, Path(args.out), console, args.open)
-    from rich.progress import BarColumn, DownloadColumn, Progress, TransferSpeedColumn
-
     c = _client()
-    with Progress("uploading", BarColumn(), DownloadColumn(), TransferSpeedColumn(), console=console) as bar:
-        task = bar.add_task("upload", total=src.stat().st_size)
-        up = c.upload(src, lambda sent, _total: bar.update(task, completed=sent))
+    up = upload_with_progress(c, src, console)
     size = f"{up['width']}x{up['height']}, {up['duration_ms'] / 1000:.1f} s"
     console.print(f"upload [magenta]{up['id']}[/] ready: {size}")
     job = c.create_caption_job(up["id"], options)

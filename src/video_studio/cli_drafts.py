@@ -2,6 +2,7 @@
 and edit it, then render it into one job with the same options as `make`."""
 
 import argparse
+from pathlib import Path
 
 STYLES = ("listicle", "story", "how-to", "news", "motivational")
 
@@ -109,7 +110,7 @@ def _render(args: argparse.Namespace) -> int:
     if not args.watch:
         console.print(f"follow it with `video-studio watch {job['id']}`")
         return 0
-    return cli.finish_job(c, job["id"], args, console)
+    return cli.finish_job(c, job["id"], console, Path(args.out), args.open)
 
 
 def register(sub: argparse._SubParsersAction) -> None:

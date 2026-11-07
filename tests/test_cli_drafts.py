@@ -153,7 +153,8 @@ def test_delete_with_yes_skips_the_question(console, use_client, monkeypatch):  
     c = use_client(FakeClient(delete_draft=None))
     assert cli.main(["drafts", "delete", DID, "--yes"]) == 0
     assert c.calls == [("delete_draft", (DID,), {})]
-    assert "deleted draft" in _out(console).lower()
+    out = _out(console).lower()
+    assert f"deleted draft {DID[:8]}" in out and DID not in out
 
 
 def test_delete_asks_and_confirms(console, use_client, monkeypatch):  # noqa: F811

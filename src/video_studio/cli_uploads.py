@@ -41,11 +41,7 @@ def _add(args: argparse.Namespace) -> int:
     if not src.is_file():
         console.print(f"[red]no such file:[/] {src}")
         return 1
-    from rich.progress import BarColumn, DownloadColumn, Progress, TransferSpeedColumn
-
-    with Progress("uploading", BarColumn(), DownloadColumn(), TransferSpeedColumn(), console=console) as bar:
-        task = bar.add_task("upload", total=src.stat().st_size)
-        up = cli._client().upload(src, lambda sent, _total: bar.update(task, completed=sent))
+    up = cli.upload_with_progress(cli._client(), src, console)
     if up.get("status") != "ready":
         console.print(f"[red]upload rejected:[/] {up.get('error') or up}")
         return 1
