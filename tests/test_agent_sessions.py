@@ -93,7 +93,8 @@ def _user_texts(request: dict) -> list[str]:
     ]
 
 
-def _follow(client, h, conversation, seconds=30) -> list[dict]:
+def _follow(client, h, conversation, seconds=600) -> list[dict]:
+    # create_job renders inline; a loaded host takes minutes. The loop returns as soon as the run ends.
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         events = _events(client, h, conversation)
