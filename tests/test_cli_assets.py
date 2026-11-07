@@ -103,3 +103,25 @@ def test_delete_client_error_exits_1(capsys, use_client):  # noqa: F811
     use_client(FakeClient(delete_asset=ClientError("asset not found")))
     assert cli.main(["assets", "delete", "nope.mp4", "--yes"]) == 1
     assert "asset not found" in capsys.readouterr().err
+
+
+def test_upload_expands_a_tilde_path(tmp_path, monkeypatch, console, use_client):  # noqa: F811
+    (tmp_path / "Sea.mp4").write_bytes(b"x")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fake = use_client(FakeClient(upload_asset=CLIP))
+    assert cli.main(["assets", "upload", "~/Sea.mp4"]) == 0
+    assert fake.calls[0][1][0] == tmp_path / "Sea.mp4"
+
+
+def test_suffixes_match_server():
+    from video_studio import asset_library, cli_assets
+
+    assert set(cli_assets._SUFFIXES) == set(asset_library.VIDEO_SUFFIXES)
+
+
+def test_upload_error_lists_suffixes_sorted(tmp_path, capsys, use_client):  # noqa: F811
+    doc = tmp_path / "notes.txt"
+    doc.write_text("x")
+    use_client(FakeClient(upload_asset=CLIP))
+    assert cli.main(["assets", "upload", str(doc)]) == 1
+    assert ".mkv, .mov, .mp4, .webm" in capsys.readouterr().err

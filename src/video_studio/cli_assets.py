@@ -41,12 +41,12 @@ def _list(args: argparse.Namespace) -> int:
 def _upload(args: argparse.Namespace) -> int:
     from video_studio import cli
 
-    path = Path(args.file)
+    path = Path(args.file).expanduser()
     if not path.is_file():
         print(f"error: file not found: {path}", file=sys.stderr)
         return 1
     if path.suffix.lower() not in _SUFFIXES:
-        print(f"error: {path.name} must end in {', '.join(_SUFFIXES)}", file=sys.stderr)
+        print(f"error: {path.name} must end in {', '.join(sorted(_SUFFIXES))}", file=sys.stderr)
         return 1
     asset = cli._client().upload_asset(path, tags=args.tags, license=args.license, author=args.author)
     cli._console().print(f"uploaded {asset['name']} ({asset['size_bytes']} bytes)")
@@ -57,11 +57,8 @@ def _delete(args: argparse.Namespace) -> int:
     from video_studio import cli
 
     console = cli._console()
-    if not args.yes:
-        answer = input(f"Delete asset {args.name} from the library? It cannot be recovered. Type 'delete' to confirm: ")
-        if answer.strip().lower() != "delete":
-            console.print("not deleted")
-            return 1
+    if not cli.confirm_delete(console, f"Delete asset {args.name} from the library? It cannot be recovered.", args.yes):
+        return 1
     result = cli._client().delete_asset(args.name)
     console.print(f"deleted {result['deleted']}")
     return 0
