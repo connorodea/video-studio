@@ -1,7 +1,9 @@
 import array
 import json
+import os
 import stat
 import time as time_mod
+from pathlib import Path
 
 import httpx
 import pytest
@@ -56,6 +58,29 @@ def test_config_save_atomic_and_private(monkeypatch, tmp_path):
     assert not path.with_suffix(".tmp").exists()
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert json.loads(path.read_text()) == {"url": "http://x", "api_key": "k"}
+
+
+def test_config_save_never_creates_a_readable_file(monkeypatch, tmp_path):
+    """The key file is 0600 from the moment it exists, even under a permissive umask (PR-02 review)."""
+    path = tmp_path / "config.json"
+    monkeypatch.setattr(client_mod, "CONFIG_PATH", path)
+    created = []
+    real_open = os.open
+
+    def spy_open(name, flags, mode=0o777, *a, **k):
+        fd = real_open(name, flags, mode, *a, **k)
+        if flags & os.O_CREAT:
+            created.append((Path(name).name, stat.S_IMODE(os.fstat(fd).st_mode)))
+        return fd
+
+    monkeypatch.setattr(client_mod.os, "open", spy_open)
+    old_umask = os.umask(0)
+    try:
+        ClientConfig("http://x", "k").save()
+    finally:
+        os.umask(old_umask)
+    assert created == [("config.tmp", 0o600)]
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 # ---------------------------------------------------------------- client GETs

@@ -120,10 +120,11 @@ def test_keys_rotate_needs_typed_confirmation(use_client, console, config_path, 
     assert [name for name, *_ in c.calls] == ["keys"] and not config_path.exists()
 
 
-def test_keys_rotate_warns_when_vs_api_key_overrides_the_config(use_client, console, config_path, monkeypatch):
-    use_client(FakeClient(keys=[OLD], create_key=NEW))
+def test_keys_rotate_refuses_when_vs_api_key_overrides_the_config(use_client, console, config_path, monkeypatch):
+    c = use_client(FakeClient(keys=[OLD], create_key=NEW, revoke_key={**OLD, "active": False}))
     monkeypatch.setenv("VS_API_KEY", "vs_old")
-    fresh = FakeClient(keys=[{**NEW, "current": True}], revoke_key={**OLD, "active": False})
-    monkeypatch.setattr(cli, "_client_for", lambda url, key: fresh)
-    assert cli.main(["keys", "rotate", "--yes"]) == 0
-    assert "VS_API_KEY" in _out(console)
+    monkeypatch.setattr(cli, "_client_for", lambda url, key: pytest.fail("must not build a client for a new key"))
+    assert cli.main(["keys", "rotate", "--yes"]) == 1
+    assert c.calls == [] and not config_path.exists()
+    out = _out(console)
+    assert "VS_API_KEY" in out and "keys create" in out and "keys revoke" in out

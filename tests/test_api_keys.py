@@ -160,12 +160,15 @@ def test_operator_revoke_key_command(make_tenant, capsys):
     assert cli.main(["revoke-key", "not-a-uuid"]) == 2
 
 
-def test_operator_create_key_command(client, make_tenant, capsys):
+def test_operator_create_key_command(client, make_tenant, capsys, audit_log):
     from video_studio import cli
 
     tenant_id, _ = make_tenant()
     assert cli.main(["create-key", tenant_id]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["tenant_id"] == tenant_id and out["api_key"].startswith("vs_")
+    (event,) = [e for e in audit_log() if e["msg"] == "api_key.created"]
+    assert event["credential_id"] == out["id"] and event["via"] == "operator" and event["tenant"] == tenant_id
+    assert out["api_key"] not in json.dumps(audit_log())
     assert client.get("/v1/keys", headers=_bearer(out["api_key"])).status_code == 200
     assert cli.main(["create-key", str(uuid.uuid4())]) == 1

@@ -41,8 +41,11 @@ class ClientConfig:
     def save(self) -> Path:
         CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
         tmp = CONFIG_PATH.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"url": self.url, "api_key": self.api_key}))
-        tmp.chmod(stat.S_IRUSR | stat.S_IWUSR)
+        # Created 0600 (the umask can only narrow it), so the key is never readable by others, even briefly.
+        fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
+        with os.fdopen(fd, "w") as fh:
+            os.fchmod(fh.fileno(), stat.S_IRUSR | stat.S_IWUSR)  # an older .tmp left behind keeps its own mode
+            fh.write(json.dumps({"url": self.url, "api_key": self.api_key}))
         tmp.replace(CONFIG_PATH)
         return CONFIG_PATH
 

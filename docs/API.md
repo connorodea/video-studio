@@ -604,6 +604,7 @@ Every key change writes an audit event (`api_key.created`, `api_key.revoked`) wi
 
 From the CLI: `video-studio keys list | create | revoke ID [--yes] [--confirm-self] | rotate [--yes]`. `rotate` creates
 a key, checks it works, saves it to the CLI config the way `login` does, then revokes the old key with the new one.
+It refuses when `VS_API_KEY` is set, since that variable overrides the config; then use `keys create` and `keys revoke`.
 Operators on the server: `video-studio revoke-key KEY_ID` (no last-key check) and `video-studio create-key TENANT_ID`
 (for a tenant that lost every key).
 

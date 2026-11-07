@@ -148,6 +148,7 @@ def _create_tenant(args: argparse.Namespace) -> int:
 def _create_key(args: argparse.Namespace) -> int:
     """Operator path for a tenant that lost every key: issue a new one and print it once."""
     from video_studio.db import Tenant, create_api_key, session_scope
+    from video_studio.observability import audit
 
     try:
         tenant_id = uuid.UUID(args.tenant_id)
@@ -159,6 +160,7 @@ def _create_key(args: argparse.Namespace) -> int:
             print(f"no tenant {tenant_id}", file=sys.stderr)
             return 1
         key, raw = create_api_key(db, tenant_id)
+        audit("api_key.created", credential_id=str(key.id), tenant=str(tenant_id), via="operator")
         print(json.dumps({"tenant_id": str(tenant_id), "id": str(key.id), "api_key": raw}))
     return 0
 
@@ -1187,7 +1189,16 @@ def _keys_rotate(args: argparse.Namespace) -> int:
 
     from video_studio.client import CONFIG_PATH, ClientConfig, ClientError
 
-    console, old_client = _console(), _client()
+    console = _console()
+    if os.environ.get("VS_API_KEY"):
+        # The env var overrides the config, so a rotated key saved there would leave this CLI on a revoked key.
+        console.print(
+            "[red]VS_API_KEY is set and overrides the CLI config; not rotated.[/] Unset VS_API_KEY and run "
+            "`video-studio keys rotate`, or run `video-studio keys create`, set VS_API_KEY to the new key, then "
+            "`video-studio keys revoke <old key id>`."
+        )
+        return 1
+    old_client = _client()
     old = next((k for k in old_client.keys() if k["current"]), None)
     if old is None:
         console.print("[red]cannot find the key in use[/]")
@@ -1209,8 +1220,6 @@ def _keys_rotate(args: argparse.Namespace) -> int:
         console.print(f"run `video-studio keys revoke {old['id']}` to finish")
         return 1
     console.print(f"old key {old['id']} revoked")
-    if os.environ.get("VS_API_KEY"):
-        console.print(f"[yellow]VS_API_KEY is set and overrides the config: update it from {path}[/]")
     return 0
 
 
