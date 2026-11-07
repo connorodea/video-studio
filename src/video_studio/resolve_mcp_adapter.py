@@ -121,6 +121,7 @@ class ResolveMCPAdapter:
         # Upstream nests a caught Resolve exception inside the codecs object.
         if (
             not isinstance(codecs, dict)
+            or len(codecs) > 128
             or "error" in codecs
             or not all(
                 isinstance(name, str) and name and isinstance(value, str) and value for name, value in codecs.items()

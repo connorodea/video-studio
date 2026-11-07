@@ -142,6 +142,19 @@ def test_render_codecs_reject_nested_upstream_error():
         asyncio.run(ResolveMCPAdapter(session)._get_render_codecs("mp4"))
 
 
+@pytest.mark.parametrize("count, accepted", [(128, True), (129, False)])
+def test_render_codecs_limit_response_entries(count, accepted):
+    codecs = {f"Codec {i}": f"codec_{i}" for i in range(count)}
+    session = SimpleNamespace(
+        call_tool=AsyncMock(return_value=SimpleNamespace(isError=False, structuredContent={"codecs": codecs}))
+    )
+    if accepted:
+        assert asyncio.run(ResolveMCPAdapter(session)._get_render_codecs("mp4")) == codecs
+    else:
+        with pytest.raises(ResolveMCPError, match="invalid render codecs"):
+            asyncio.run(ResolveMCPAdapter(session)._get_render_codecs("mp4"))
+
+
 @pytest.mark.parametrize("data", [{"id": "", "name": "Cut"}, {"id": "project_42"}, {"error": "No project"}])
 def test_current_project_rejects_incomplete_result(data):
     session = SimpleNamespace(call_tool=AsyncMock(return_value=SimpleNamespace(isError=False, structuredContent=data)))
