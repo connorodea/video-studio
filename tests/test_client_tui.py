@@ -178,6 +178,12 @@ def test_client_endpoints_payload_and_params():
             return httpx.Response(200, json=[{"id": "u1"}])
         if path == "/v1/uploads/u1":
             return httpx.Response(200, json={"id": "u1", "status": "deleted"})
+        if path == "/v1/webhooks/secret" and request.method == "POST":
+            return httpx.Response(201, json={"secret": "whsec_x", "created_at": "2026-11-06T12:00:00"})
+        if path == "/v1/webhooks/secret":
+            return httpx.Response(200, json={"configured": True, "created_at": "2026-11-01T10:00:00"})
+        if path == "/v1/jobs/job1/webhook":
+            return httpx.Response(200, json={"status": "delivered", "attempts": 1})
         raise AssertionError(path)
 
     c = Client(ClientConfig("http://api", "sek"), http=_mock(handler))
@@ -229,6 +235,12 @@ def test_client_endpoints_payload_and_params():
     assert seen[-1][:3] == ("GET", "/v1/uploads", {"limit": "5"})
     assert c.delete_upload("u1")["status"] == "deleted"
     assert seen[-1][:2] == ("DELETE", "/v1/uploads/u1")
+    assert c.create_webhook_secret()["secret"] == "whsec_x"
+    assert seen[-1][:2] == ("POST", "/v1/webhooks/secret")
+    assert c.webhook_secret() == {"configured": True, "created_at": "2026-11-01T10:00:00"}
+    assert seen[-1][:2] == ("GET", "/v1/webhooks/secret")
+    assert c.job_webhook("job1")["status"] == "delivered"
+    assert seen[-1][:2] == ("GET", "/v1/jobs/job1/webhook")
 
 
 def test_client_default_http_uses_base_url_and_auth():
