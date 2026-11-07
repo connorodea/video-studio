@@ -141,8 +141,13 @@ def test_uvicorn_access_formatter_redacts_query_on_other_routes():
     from uvicorn.logging import AccessFormatter
 
     record = logging.LogRecord(
-        "uvicorn.access", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d',
-        ("127.0.0.1:1234", "GET", "/v1/jobs?token=fake-query-token", "1.1", 200), None,
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:1234", "GET", "/v1/jobs?token=fake-query-token", "1.1", 200),
+        None,
     )
     assert obs._AccessLogFilter().filter(record)
     line = AccessFormatter("%(message)s", use_colors=False).format(record)
