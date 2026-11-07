@@ -174,6 +174,10 @@ def test_client_endpoints_payload_and_params():
             return httpx.Response(204)
         if path == "/v1/drafts/d1":
             return httpx.Response(200, json={"id": "d1", "title": "t"})
+        if path == "/v1/account":
+            return httpx.Response(200, json={"plan": "pro"})
+        if path == "/ready":
+            return httpx.Response(503, json={"status": "degraded", "redis": "down"})
         if path == "/v1/uploads":
             return httpx.Response(200, json=[{"id": "u1"}])
         if path == "/v1/uploads/u1":
@@ -212,6 +216,10 @@ def test_client_endpoints_payload_and_params():
     assert c.files("job1") == [{"name": "f.mp4"}]  # unwraps the "files" envelope
     assert c.get_font("f1") == {"id": "f1", "family": "Brand Sans"}
     assert seen[-1][:2] == ("GET", "/v1/caption-fonts/f1")
+    assert c.account() == {"plan": "pro"}
+    assert seen[-1][:2] == ("GET", "/v1/account")
+    assert c.ready() == {"status": "degraded", "redis": "down"}  # a 503 still returns the per-dependency body
+    assert seen[-1][:2] == ("GET", "/ready")
     assert c.create_draft("cats", style="story") == {"id": "d1"}
     assert seen[-1][:2] == ("POST", "/v1/drafts") and seen[-1][3] == {"topic": "cats", "style": "story"}
     assert c.create_draft("cats", script="Hi.")["id"] == "d1" and seen[-1][3] == {"topic": "cats", "script": "Hi."}
