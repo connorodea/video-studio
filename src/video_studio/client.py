@@ -172,6 +172,17 @@ class Client:
     def delete_asset(self, name: str) -> dict:
         return self._check(self.http.delete(f"/v1/assets/{name}"))
 
+    def keys(self) -> list:
+        return self._check(self._get("/v1/keys"))
+
+    def create_key(self) -> dict:
+        """A new API key for this tenant; `api_key` in the answer is the raw key, shown only this once."""
+        return self._check(self.http.post("/v1/keys"))
+
+    def revoke_key(self, key_id: str, confirm_self: bool = False) -> dict:
+        params = {"confirm_self": "true"} if confirm_self else None
+        return self._check(self.http.post(f"/v1/keys/{key_id}/revoke", params=params))
+
     def channels(self) -> list:
         return self._check(self._get("/v1/channels"))
 

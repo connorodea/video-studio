@@ -162,6 +162,12 @@ def test_client_endpoints_payload_and_params():
             return httpx.Response(200, json={"files": [{"name": "f.mp4"}]})
         if path == "/v1/jobs":
             return httpx.Response(200, json=[{"id": "job1"}])
+        if path == "/v1/keys" and request.method == "GET":
+            return httpx.Response(200, json=[{"id": "k1", "current": True}])
+        if path == "/v1/keys":
+            return httpx.Response(201, json={"id": "k2", "api_key": "vs_new"})
+        if path == "/v1/keys/k1/revoke":
+            return httpx.Response(200, json={"id": "k1", "active": False})
         raise AssertionError(path)
 
     c = Client(ClientConfig("http://api", "sek"), http=_mock(handler))
@@ -194,6 +200,14 @@ def test_client_endpoints_payload_and_params():
     assert c.purge("job1")["purged_at"] == "2026-01-01T00:00:00"
     assert seen[-1][:4] == ("POST", "/v1/jobs/job1/purge", {}, {"confirm_downloaded": True})
     assert c.files("job1") == [{"name": "f.mp4"}]  # unwraps the "files" envelope
+    assert c.keys() == [{"id": "k1", "current": True}]
+    assert seen[-1][:2] == ("GET", "/v1/keys")
+    assert c.create_key() == {"id": "k2", "api_key": "vs_new"}
+    assert seen[-1][:2] == ("POST", "/v1/keys")
+    assert c.revoke_key("k1")["active"] is False
+    assert seen[-1][:3] == ("POST", "/v1/keys/k1/revoke", {})
+    c.revoke_key("k1", confirm_self=True)
+    assert seen[-1][:3] == ("POST", "/v1/keys/k1/revoke", {"confirm_self": "true"})
 
 
 def test_client_default_http_uses_base_url_and_auth():

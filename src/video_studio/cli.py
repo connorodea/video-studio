@@ -145,6 +145,64 @@ def _create_tenant(args: argparse.Namespace) -> int:
     return 0
 
 
+def _create_key(args: argparse.Namespace) -> int:
+    """Operator path for a tenant that lost every key: issue a new one and print it once."""
+    from video_studio.db import Tenant, create_api_key, session_scope
+
+    try:
+        tenant_id = uuid.UUID(args.tenant_id)
+    except ValueError:
+        print("give a tenant id (a UUID)", file=sys.stderr)
+        return 2
+    with session_scope() as db:
+        if db.get(Tenant, tenant_id) is None:
+            print(f"no tenant {tenant_id}", file=sys.stderr)
+            return 1
+        key, raw = create_api_key(db, tenant_id)
+        print(json.dumps({"tenant_id": str(tenant_id), "id": str(key.id), "api_key": raw}))
+    return 0
+
+
+def _revoke_key(args: argparse.Namespace) -> int:
+    """Operator path for a leaked or lost key. No last-key guard: the operator can issue a new one with create-key."""
+    from sqlalchemy import func, select
+
+    from video_studio.db import ApiKey, session_scope, utcnow
+    from video_studio.observability import audit
+
+    try:
+        key_id = uuid.UUID(args.key_id)
+    except ValueError:
+        print("give an API key id (a UUID, from `video-studio keys list`)", file=sys.stderr)
+        return 2
+    with session_scope() as db:
+        key = db.get(ApiKey, key_id)
+        if key is None:
+            print(f"no API key {key_id}", file=sys.stderr)
+            return 1
+        if key.revoked_at is None:
+            key.revoked_at = utcnow()
+            audit("api_key.revoked", credential_id=str(key.id), tenant=str(key.tenant_id), via="operator")
+        db.flush()
+        left = db.execute(
+            select(func.count(ApiKey.id)).where(ApiKey.tenant_id == key.tenant_id, ApiKey.revoked_at.is_(None))
+        ).scalar_one()
+        print(
+            json.dumps(
+                {
+                    "id": str(key.id),
+                    "tenant_id": str(key.tenant_id),
+                    "revoked_at": key.revoked_at.isoformat(),
+                    "active_keys_left": left,
+                }
+            )
+        )
+        if left == 0:
+            hint = f"tenant has no active key now; issue one with `video-studio create-key {key.tenant_id}`"
+            print(hint, file=sys.stderr)
+    return 0
+
+
 def _agent_costs(args: argparse.Namespace) -> int:
     """The deployment's month: the cap is one number for all tenants, so only the server's operator sees the total."""
     from video_studio.agent import budget, costs
@@ -1081,6 +1139,81 @@ def _purge(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---------- API keys (PR-02). Kept as one block so it can move to cli_keys.py behind the GROUP_MODULES seam. ----------
+
+
+def _client_for(url: str, key: str):
+    from video_studio.client import Client, ClientConfig
+
+    return Client(ClientConfig(url, key))
+
+
+def _confirm(prompt: str, word: str) -> bool:
+    return input(f"{prompt} Type '{word}' to confirm: ").strip().lower() == word
+
+
+def _keys_list(args: argparse.Namespace) -> int:
+    from rich.table import Table
+
+    table = Table("id", "created", "status")
+    for k in _client().keys():
+        state = "revoked " + k["revoked_at"][:19] if k["revoked_at"] else "active"
+        table.add_row(k["id"], k["created_at"][:19], state + (" (in use)" if k["current"] else ""))
+    _console().print(table)
+    return 0
+
+
+def _keys_create(args: argparse.Namespace) -> int:
+    made = _client().create_key()
+    console = _console()
+    console.print(f"[green]created key[/] {made['id']} — the key is shown once, store it now:")
+    console.print(made["api_key"], markup=False, highlight=False, soft_wrap=True)
+    return 0
+
+
+def _keys_revoke(args: argparse.Namespace) -> int:
+    console = _console()
+    if not args.yes and not _confirm(f"Revoke API key {args.key_id}? Calls made with it will fail at once.", "revoke"):
+        console.print("not revoked")
+        return 1
+    key = _client().revoke_key(args.key_id, confirm_self=args.confirm_self)
+    console.print(f"key {key['id']} revoked at {key['revoked_at']}")
+    return 0
+
+
+def _keys_rotate(args: argparse.Namespace) -> int:
+    """Create a key, save it to the CLI config, then revoke the old key using the new one (which proves it works)."""
+    import os
+
+    from video_studio.client import CONFIG_PATH, ClientConfig, ClientError
+
+    console, old_client = _console(), _client()
+    old = next((k for k in old_client.keys() if k["current"]), None)
+    if old is None:
+        console.print("[red]cannot find the key in use[/]")
+        return 1
+    if not args.yes and not _confirm(
+        f"Create a new key, save it to {CONFIG_PATH}, then revoke key {old['id']}?", "rotate"
+    ):
+        console.print("not rotated")
+        return 1
+    made = old_client.create_key()
+    new_client = _client_for(old_client.cfg.url, made["api_key"])
+    new_client.keys()  # the new key works before anything is saved or revoked
+    path = ClientConfig(old_client.cfg.url, made["api_key"]).save()
+    console.print(f"[green]new key[/] {made['id']} saved to {path} (mode 600)")
+    try:
+        new_client.revoke_key(old["id"])
+    except ClientError as exc:
+        console.print(f"[red]could not revoke the old key {old['id']}; it is still active:[/] {exc}")
+        console.print(f"run `video-studio keys revoke {old['id']}` to finish")
+        return 1
+    console.print(f"old key {old['id']} revoked")
+    if os.environ.get("VS_API_KEY"):
+        console.print(f"[yellow]VS_API_KEY is set and overrides the config: update it from {path}[/]")
+    return 0
+
+
 def _demo(args: argparse.Namespace) -> int:
     """Full product check through the public API, with a PASS/FAIL table at the end."""
     import httpx
@@ -1403,6 +1536,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("job_id")
     p.set_defaults(func=_cancel)
 
+    # API keys (PR-02): one block, ready to move behind the GROUP_MODULES seam.
+    p = sub.add_parser("keys", help="List, create, revoke or rotate this tenant's API keys")
+    ks = p.add_subparsers(dest="keys_cmd", required=True)
+    k = ks.add_parser("list", help="Every key: id, created, active or revoked, and which one is in use")
+    k.set_defaults(func=_keys_list)
+    k = ks.add_parser("create", help="Create a key and print it once (not saved)")
+    k.set_defaults(func=_keys_create)
+    k = ks.add_parser("revoke", help="Revoke a key by id; calls made with it fail at once")
+    k.add_argument("key_id")
+    k.add_argument("--yes", action="store_true", help="do not ask")
+    k.add_argument("--confirm-self", action="store_true", help="allow revoking the key this CLI uses")
+    k.set_defaults(func=_keys_revoke)
+    k = ks.add_parser("rotate", help="Create a new key, save it to the CLI config, then revoke the old one")
+    k.add_argument("--yes", action="store_true", help="do not ask")
+    k.set_defaults(func=_keys_rotate)
+
     p = sub.add_parser("demo", help="Run a full end-to-end product check with PASS/FAIL results")
     p.add_argument("--topic", default="How bees make honey")
     p.add_argument("--out", default="videos")
@@ -1442,6 +1591,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("name")
     p.add_argument("--plan", default="free", choices=["free", "pro", "business"])
     p.set_defaults(func=_create_tenant)
+
+    p = sub.add_parser("create-key", help="[server] Issue a new API key for a tenant and print it once")
+    p.add_argument("tenant_id")
+    p.set_defaults(func=_create_key)
+
+    p = sub.add_parser("revoke-key", help="[server] Revoke an API key by id (a leaked or lost key)")
+    p.add_argument("key_id")
+    p.set_defaults(func=_revoke_key)
 
     p = sub.add_parser(
         "agent-costs", help="[server] The agent's Claude spend for the whole server, and what to reconcile"
