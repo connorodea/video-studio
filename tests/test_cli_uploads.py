@@ -93,3 +93,19 @@ def test_list_limit_is_range_checked(use_client, console, capsys, bad):  # noqa:
     assert exc.value.code == 2
     assert "1 and 100" in capsys.readouterr().err
     assert c.calls == []
+
+
+def test_add_client_error_exits_1_with_message(use_client, console, capsys, tmp_path):  # noqa: F811
+    f = tmp_path / "bad.mp4"
+    f.write_bytes(b"x")
+    use_client(FakeClient(upload=ClientError("not a video", 422)))
+    assert cli.main(["uploads", "add", str(f)]) == 1
+    assert "not a video" in capsys.readouterr().err
+
+
+def test_add_reports_progress_through_the_callback(use_client, console, tmp_path):  # noqa: F811
+    f = tmp_path / "talk.mp4"
+    f.write_bytes(b"x" * 10)
+    c = use_client(FakeClient(upload=dict(UP)))
+    assert cli.main(["uploads", "add", str(f)]) == 0
+    assert callable(c.calls[0][1][1])  # the same progress callback `caption` passes

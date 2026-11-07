@@ -5,17 +5,6 @@ import argparse
 from pathlib import Path
 
 
-def _limit(text: str) -> int:
-    """argparse type for --limit: the API accepts 1..100."""
-    try:
-        n = int(text)
-    except ValueError:
-        n = 0
-    if not 1 <= n <= 100:
-        raise argparse.ArgumentTypeError("limit must be a whole number between 1 and 100")
-    return n
-
-
 def _list(args: argparse.Namespace) -> int:
     from rich.table import Table
 
@@ -52,7 +41,11 @@ def _add(args: argparse.Namespace) -> int:
     if not src.is_file():
         console.print(f"[red]no such file:[/] {src}")
         return 1
-    up = cli._client().upload(src)
+    from rich.progress import BarColumn, DownloadColumn, Progress, TransferSpeedColumn
+
+    with Progress("uploading", BarColumn(), DownloadColumn(), TransferSpeedColumn(), console=console) as bar:
+        task = bar.add_task("upload", total=src.stat().st_size)
+        up = cli._client().upload(src, lambda sent, _total: bar.update(task, completed=sent))
     if up.get("status") != "ready":
         console.print(f"[red]upload rejected:[/] {up.get('error') or up}")
         return 1
@@ -64,24 +57,20 @@ def _delete(args: argparse.Namespace) -> int:
     from video_studio import cli
 
     console = cli._console()
-    if not args.yes:
-        answer = input(
-            f"Delete upload {args.upload_id[:8]} from the server? It cannot be recovered. Type 'delete' to confirm: "
-        )
-        if answer.strip().lower() != "delete":
-            console.print("not deleted")
-            return 1
+    question = f"Delete upload {args.upload_id[:8]} from the server? It cannot be recovered."
+    if not cli.confirm_delete(console, question, args.yes):
+        return 1
     cli._client().delete_upload(args.upload_id)
     console.print(f"upload {args.upload_id[:8]} deleted")
     return 0
 
 
 def register(sub: argparse._SubParsersAction) -> None:
-    from video_studio.cli import subcommands
+    from video_studio.cli import limit_1_100, subcommands
 
     g = subcommands(sub, "uploads", help="Your uploaded source and voiceover files: list, add or delete")
     p = g.add_parser("list", help="List your uploads")
-    p.add_argument("--limit", type=_limit, default=20, help="how many to show (1-100, default 20)")
+    p.add_argument("--limit", type=limit_1_100, default=20, help="how many to show (1-100, default 20)")
     p.set_defaults(func=_list)
     p = g.add_parser("add", help="Upload a video or .wav/.mp3/.m4a voiceover and print its id")
     p.add_argument("file")
