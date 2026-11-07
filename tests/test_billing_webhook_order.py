@@ -7,9 +7,11 @@ import pytest
 from sqlalchemy import select
 
 from tests.test_billing_api import _hook, _signed, _sub_event
+from tests.test_billing_api import billing_env as _billing_env
 from video_studio.db import StripeEvent, Tenant, session_scope
 
 pytestmark = pytest.mark.db
+billing_env = _billing_env  # the shared fixture: Stripe mocked, webhook secret set
 
 
 def _event(kind: str, tid: str, sub_id: str, created: int, status: str = "active", event_id: str | None = None):
@@ -33,7 +35,8 @@ def _tenant(tid: str) -> Tenant:
         return tenant
 
 
-def test_late_update_after_delete_keeps_tenant_free(client, make_tenant, billing_env):
+@pytest.mark.usefixtures("billing_env")
+def test_late_update_after_delete_keeps_tenant_free(client, make_tenant):
     tid, _ = make_tenant("late", plan="free")
     t0 = int(time.time()) - 100
     assert _send(client, _event("customer.subscription.created", tid, "sub_a", t0)).json()["plan"] == "pro"
@@ -43,7 +46,8 @@ def test_late_update_after_delete_keeps_tenant_free(client, make_tenant, billing
     assert _tenant(tid).plan == "free"
 
 
-def test_same_event_id_applies_once(client, make_tenant, billing_env):
+@pytest.mark.usefixtures("billing_env")
+def test_same_event_id_applies_once(client, make_tenant):
     tid, _ = make_tenant("dupe", plan="free")
     t0 = int(time.time()) - 100
     evt_id = f"evt_{uuid.uuid4().hex}"
@@ -59,7 +63,8 @@ def test_same_event_id_applies_once(client, make_tenant, billing_env):
         assert db.execute(select(StripeEvent).where(StripeEvent.id == evt_id)).scalars().all() != []
 
 
-def test_deleting_old_subscription_after_upgrade_keeps_plan(client, make_tenant, billing_env):
+@pytest.mark.usefixtures("billing_env")
+def test_deleting_old_subscription_after_upgrade_keeps_plan(client, make_tenant):
     tid, _ = make_tenant("upgrade", plan="free")
     t0 = int(time.time()) - 100
     _send(client, _event("customer.subscription.created", tid, "sub_old", t0))
@@ -72,7 +77,8 @@ def test_deleting_old_subscription_after_upgrade_keeps_plan(client, make_tenant,
     assert tenant.plan == "business" and tenant.stripe_subscription_id == "sub_new"
 
 
-def test_update_changes_plan_and_stores_ids(client, make_tenant, billing_env):
+@pytest.mark.usefixtures("billing_env")
+def test_update_changes_plan_and_stores_ids(client, make_tenant):
     tid, _ = make_tenant("normal", plan="free")
     t0 = int(time.time()) - 100
     r = _send(client, _event("customer.subscription.updated", tid, "sub_n", t0))
@@ -83,7 +89,8 @@ def test_update_changes_plan_and_stores_ids(client, make_tenant, billing_env):
     assert tenant.plan_event_created == t0
 
 
-def test_bad_signature_is_rejected_and_not_recorded(client, make_tenant, billing_env):
+@pytest.mark.usefixtures("billing_env")
+def test_bad_signature_is_rejected_and_not_recorded(client, make_tenant):
     tid, _ = make_tenant("badsig", plan="free")
     event = _event("customer.subscription.created", tid, "sub_x", int(time.time()))
     payload, sig = _signed(event, secret="wrong")
@@ -91,3 +98,32 @@ def test_bad_signature_is_rejected_and_not_recorded(client, make_tenant, billing
     assert _tenant(tid).plan == "free"
     with session_scope() as db:
         assert db.get(StripeEvent, event["id"]) is None
+
+
+def test_migration_0028_downgrades_and_upgrades_cleanly(database):
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, inspect
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "migrations"))
+    engine = create_engine(database)
+
+    def shape() -> tuple[set[str], bool]:
+        insp = inspect(engine)
+        return {c["name"] for c in insp.get_columns("tenants")}, insp.has_table("stripe_events")
+
+    try:
+        command.downgrade(cfg, "0025")
+        cols, has_events = shape()
+        assert "stripe_subscription_id" not in cols and "plan_event_created" not in cols and not has_events
+        command.upgrade(cfg, "head")
+        cols, has_events = shape()
+        assert {"stripe_subscription_id", "plan_event_created"} <= cols and has_events
+        command.check(cfg)
+    finally:
+        command.upgrade(cfg, "head")
+        engine.dispose()

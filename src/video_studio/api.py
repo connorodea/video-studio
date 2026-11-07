@@ -1458,11 +1458,62 @@ def billing_portal(tenant_id: TenantId, db: DbSession) -> dict:
         raise HTTPException(exc.status, str(exc)) from exc
 
 
+def _apply_stripe_event(event: dict) -> dict:
+    """Apply one verified Stripe event once, and never let an older or foreign one win.
+
+    Runs in a worker thread: it is sync DB work. The event id insert and the plan change share one
+    transaction, so a crash leaves neither and Stripe's retry applies it cleanly.
+    """
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from video_studio.billing import plan_change_from_event, subscription_ref
+    from video_studio.db import StripeEvent, session_scope
+
+    skipped = {"received": True, "applied": False}
+    event_id = event.get("id")
+    change = plan_change_from_event(event)
+    sub_id, created = subscription_ref(event)
+    with session_scope() as db:
+        if isinstance(event_id, str) and event_id:
+            first = db.execute(
+                pg_insert(StripeEvent)
+                .values(id=event_id, received_at=utcnow())
+                .on_conflict_do_nothing(index_elements=["id"])
+                .returning(StripeEvent.id)
+            ).scalar_one_or_none()
+            if first is None:
+                return skipped
+        if not (change and change[0] and change[1]):
+            return skipped
+        try:
+            tenant_uuid = uuid.UUID(str(change[0]))
+        except ValueError:
+            return skipped
+        tenant = db.execute(select(Tenant).where(Tenant.id == tenant_uuid).with_for_update()).scalar_one_or_none()
+        if tenant is None:
+            return skipped
+        if created is not None and tenant.plan_event_created is not None and created < tenant.plan_event_created:
+            return skipped
+        plan = change[1]
+        if plan == "free":
+            # A cancelled subscription only downgrades the tenant if it is the one that set the plan.
+            if tenant.stripe_subscription_id is not None and sub_id != tenant.stripe_subscription_id:
+                return skipped
+        elif sub_id:
+            tenant.stripe_subscription_id = sub_id
+        tenant.plan = plan
+        if created is not None:
+            tenant.plan_event_created = created
+    audit("billing.plan_changed", tenant=change[0], plan=plan, stripe_event=event.get("type"))
+    return {"received": True, "applied": True, "plan": plan}
+
+
 @app.post("/v1/billing/webhook")
 async def billing_webhook(request: Request) -> dict:
     """Stripe webhook: signature-verified; switches the tenant's plan on subscription changes."""
-    from video_studio.billing import BillingError, plan_change_from_event, verify_webhook
-    from video_studio.db import session_scope
+    from fastapi.concurrency import run_in_threadpool
+
+    from video_studio.billing import BillingError, verify_webhook
 
     secret = get_settings().stripe_webhook_secret
     if not secret:
@@ -1472,20 +1523,9 @@ async def billing_webhook(request: Request) -> dict:
         event = verify_webhook(payload, request.headers.get("stripe-signature", ""), secret)
     except BillingError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-    change = plan_change_from_event(event)
-    if change and change[0] and change[1]:
-        try:
-            tenant_uuid = uuid.UUID(change[0])
-        except ValueError:
-            return {"received": True, "applied": False}
-        with session_scope() as db:
-            tenant = db.get(Tenant, tenant_uuid)
-            if tenant is None:
-                return {"received": True, "applied": False}
-            tenant.plan = change[1]
-        audit("billing.plan_changed", tenant=change[0], plan=change[1], stripe_event=event.get("type"))
-        return {"received": True, "applied": True, "plan": change[1]}
-    return {"received": True, "applied": False}
+    if not isinstance(event, dict):
+        return {"received": True, "applied": False}
+    return await run_in_threadpool(_apply_stripe_event, event)
 
 
 class ExperimentCreate(BaseModel):

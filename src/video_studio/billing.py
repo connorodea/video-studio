@@ -199,6 +199,17 @@ def verify_webhook(
         raise BillingError("invalid payload", status=400) from exc
 
 
+def subscription_ref(event: Mapping[str, Any]) -> tuple[str | None, int | None]:
+    """Return (subscription id, event `created` unix time) for ordering subscription events."""
+    subscription = event.get("data", {}).get("object", {})
+    sub_id = subscription.get("id") if isinstance(subscription, Mapping) else None
+    created = event.get("created")
+    return (
+        sub_id if isinstance(sub_id, str) and sub_id else None,
+        created if isinstance(created, int) and not isinstance(created, bool) else None,
+    )
+
+
 def plan_change_from_event(event: Mapping[str, Any]) -> tuple[str | str | None, ...] | None:
     """Map a webhook event to a (tenant_id, plan) change, or None if N/A.
 
