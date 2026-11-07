@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -13,6 +13,12 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="VS_", env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     database_url: str = "postgresql+psycopg://video:video@localhost:5432/video_studio"
+    # One request holds at most one connection, so api_max_inflight must stay at or below the pool's total
+    # (backpressure.py says why). 0 turns the limit off. Each process has its own pool; Postgres allows 100 by default.
+    db_pool_size: int = Field(default=20, ge=1)
+    db_max_overflow: int = Field(default=40, ge=0)
+    db_pool_timeout_s: float = Field(default=10.0, gt=0)
+    api_max_inflight: int = Field(default=50, ge=0)
     redis_url: str = "redis://localhost:6379/0"
     data_dir: Path = Path("./var/data")
     public_base_url: str = "http://localhost:8080"
@@ -41,6 +47,8 @@ class Settings(BaseSettings):
     # Tenant caption fonts (POST /v1/caption-fonts): largest accepted file and how many one tenant may keep.
     caption_font_max_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
     caption_fonts_per_tenant: int = Field(default=20, ge=1, le=500)
+    asset_max_bytes: int = Field(default=500 * 1024 * 1024, ge=1024)
+    assets_per_tenant: int = Field(default=200, ge=1, le=5000)
 
     openrouter_api_key: str = Field(default="", repr=False)
     openrouter_model: str = "z-ai/glm-5.3"
@@ -102,6 +110,8 @@ class Settings(BaseSettings):
     # Older turns are left out of the prompt to stay under this estimate. Below the long-prompt threshold on purpose.
     agent_max_prompt_tokens: int = Field(default=30_000, ge=1000, le=100_000)
     agent_max_tool_result_chars: int = Field(default=8000, ge=500, le=100_000)
+    # Notes go into every model call of this tenant, so this count is also a limit on what each call costs.
+    agent_memory_max_notes: int = Field(default=20, ge=1, le=100)
     # Schedules (docs/AGENT.md#schedules). A worker checks for due schedules this often, only while the agent is on.
     agent_schedule_poll_seconds: float = Field(default=30.0, ge=5, le=600)
     # An occurrence found later than this after its time is handled by the schedule's missed-run policy.
@@ -175,6 +185,10 @@ class Settings(BaseSettings):
     effects_dir: Path | None = None
 
     celery_eager: bool = False
+    # Off by default: when on, the worker uploads approved publications to YouTube with each channel's own bound
+    # credential and polls processing status (docs/PUBLICATIONS.md). Lease expiry runs either way.
+    publishing_enabled: bool = False
+    publish_batch: int = Field(default=3, ge=1, le=20)
     render_timeout_s: int = 900
     render_threads: int = 2
     max_retries: int = 3
@@ -196,6 +210,13 @@ class Settings(BaseSettings):
                 "VS_DATABASE_URL is not a usable database URL; expected postgresql+psycopg://user:pass@host:5432/name"
             ) from None
         return v
+
+    @model_validator(mode="after")
+    def _inflight_fits_the_pool(self) -> "Settings":
+        total = self.db_pool_size + self.db_max_overflow
+        if self.api_max_inflight > total:
+            raise ValueError(f"VS_API_MAX_INFLIGHT ({self.api_max_inflight}) exceeds the database pool ({total})")
+        return self
 
 
 @lru_cache
