@@ -37,10 +37,10 @@ class ResolveMCPAdapter:
         data = getattr(result, "structuredContent", None)
         if data is None:
             content = getattr(result, "content", [])
-            if len(content) != 1 or getattr(content[0], "type", None) != "text":
+            if not isinstance(content, list) or len(content) != 1 or getattr(content[0], "type", None) != "text":
                 raise ResolveMCPError("Resolve MCP returned an invalid response")
             try:
-                data = json.loads(content[0].text)
+                data = json.loads(getattr(content[0], "text", None))
             except (TypeError, ValueError) as exc:
                 raise ResolveMCPError("Resolve MCP returned an invalid response") from exc
         if not isinstance(data, dict) or data.get("error"):

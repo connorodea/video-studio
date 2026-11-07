@@ -31,6 +31,14 @@ def test_get_version_accepts_text_envelope():
     assert asyncio.run(ResolveMCPAdapter(session).get_version())["version"] == "21"
 
 
+@pytest.mark.parametrize("content", [None, {}, [SimpleNamespace(type="text")], [SimpleNamespace(type="text", text=3)]])
+def test_get_version_rejects_malformed_text_envelope(content):
+    result = SimpleNamespace(isError=False, structuredContent=None, content=content)
+    session = SimpleNamespace(call_tool=AsyncMock(return_value=result))
+    with pytest.raises(ResolveMCPError, match="invalid response"):
+        asyncio.run(ResolveMCPAdapter(session).get_version())
+
+
 @pytest.mark.parametrize(
     "result",
     [
