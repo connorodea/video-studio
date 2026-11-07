@@ -7,6 +7,7 @@ runs the test files in parallel shards. Each container has its own Postgres and 
 database or a port with another.
 
 Usage: MODAL_PROFILE=connorodea uvx --from modal==1.4.3 modal run scripts/modal_gate.py [--shards 16] [--require-clean]
+       [--only tests/test_render.py,tests/test_transitions.py]   (run only these files; prints full failure output)
 No secrets are sent: the suite runs on the deterministic script and procedural media providers.
 """
 
@@ -81,7 +82,7 @@ def check_migrations(tree: bytes) -> tuple[int, str]:
 
 
 @app.function(cpu=2, memory=4096, timeout=3600)
-def run_shard(index: int, files: list[str], tree: bytes) -> tuple[int, int, str, str, float]:
+def run_shard(index: int, files: list[str], tree: bytes, tail: int = 6000) -> tuple[int, int, str, str, float]:
     """Run one group of test files; returns (index, exit code, JUnit XML, output tail, seconds)."""
     start = time.monotonic()
     _prepare(tree)
@@ -94,7 +95,7 @@ def run_shard(index: int, files: list[str], tree: bytes) -> tuple[int, int, str,
         text=True,
     )
     xml = pathlib.Path(junit).read_text() if pathlib.Path(junit).exists() else ""
-    return index, r.returncode, xml, (r.stdout + r.stderr)[-6000:], time.monotonic() - start
+    return index, r.returncode, xml, (r.stdout + r.stderr)[-tail:], time.monotonic() - start
 
 
 def _git(*args: str) -> str:
@@ -102,7 +103,7 @@ def _git(*args: str) -> str:
 
 
 @app.local_entrypoint()
-def main(shards: int = 16, require_clean: bool = False) -> None:
+def main(shards: int = 16, require_clean: bool = False, only: str = "") -> None:
     sys.path.insert(0, str(ROOT / "scripts"))
     from gate_shards import read_junit, split_shards
 
@@ -121,17 +122,25 @@ def main(shards: int = 16, require_clean: bool = False) -> None:
         name = pathlib.PurePosixPath(path).name
         if name.startswith("test_") and name.endswith(".py"):
             files[path] = int(meta.split()[3])
-    groups = split_shards(files, shards)
+    wanted = [f.strip() for f in only.split(",") if f.strip()]
+    if wanted:
+        missing = [f for f in wanted if f not in files]
+        if missing:
+            print(f"modal gate: --only names files that are not committed test files: {', '.join(missing)}")
+            sys.exit(2)
+        files = {f: files[f] for f in wanted}
+    groups = split_shards(files, min(shards, len(files)))
+    tail = 200_000 if wanted else 6000
     print(f"== modal gate: {sha[:12]}{note}, {len(files)} test files in {len(groups)} shards")
 
     mig = check_migrations.spawn(tree.stdout)
     total = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0}
     failed_tests: list[str] = []
     bad_shards = 0
-    for index, rc, xml, tail, secs in run_shard.starmap((i, g, tree.stdout) for i, g in enumerate(groups)):
+    for index, rc, xml, tail_text, secs in run_shard.starmap((i, g, tree.stdout, tail) for i, g in enumerate(groups)):
         res = read_junit(xml) if xml else None
         if res is None:
-            print(f"== shard {index:>2}: NO REPORT (exit {rc}, {secs:.0f}s)\n{tail}")
+            print(f"== shard {index:>2}: NO REPORT (exit {rc}, {secs:.0f}s)\n{tail_text}")
             bad_shards += 1
             continue
         for k in total:
@@ -143,12 +152,15 @@ def main(shards: int = 16, require_clean: bool = False) -> None:
         print(f"== shard {index:>2}: {verdict} {counts} ({len(groups[index])} files, {secs:.0f}s)")
         if res.db_skips:
             print(f"   {res.db_skips} tests skipped because Postgres was not reachable")
-        if not good:
+        if not good and wanted:
+            bad_shards += 1
+            print(tail_text)
+        elif not good:
             bad_shards += 1
             # pytest's short summary (-rfE) names each failure with its first error line; show the raw tail
             # only when there is no summary, i.e. the shard crashed before pytest could report.
-            summary = [ln for ln in tail.splitlines() if ln.startswith(("FAILED ", "ERROR "))]
-            print("\n".join(f"   {ln}" for ln in summary) if summary else tail)
+            summary = [ln for ln in tail_text.splitlines() if ln.startswith(("FAILED ", "ERROR "))]
+            print("\n".join(f"   {ln}" for ln in summary) if summary else tail_text)
 
     mig_rc, mig_log = mig.get()
     print(f"== migrations: {'ok' if mig_rc == 0 else 'FAILED'}")
