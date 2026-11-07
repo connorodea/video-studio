@@ -236,6 +236,17 @@ class Client:
     def update_channel(self, profile_id: str, body: dict) -> dict:
         return self._check(self.http.patch(f"/v1/channels/{profile_id}", json=body))
 
+    def channel_version(self, profile_id: str, version: int) -> dict:
+        return self._check(self._get(f"/v1/channels/{profile_id}/versions/{version}"))
+
+    def put_channel_credential(self, profile_id: str, credential: dict) -> dict:
+        return self._check(self.http.put(f"/v1/channels/{profile_id}/credential", json=credential))
+
+    def delete_channel_credential(self, profile_id: str) -> None:
+        r = self.http.delete(f"/v1/channels/{profile_id}/credential")
+        if r.is_error:
+            self._check(r)
+
     def publications(self, channel_id: str | None = None, state: str | None = None, limit: int = 100) -> list:
         params: dict = {"limit": limit}
         if channel_id:

@@ -24,6 +24,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "fonts",
     "drafts",
     "uploads",
+    "channels",
 )
 # fmt: on
 
@@ -1382,7 +1383,9 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("font_id")
     f.set_defaults(func=_fonts)
 
-    p = sub.add_parser("channels", help="Your channel profiles (docs/CHANNELS.md): list, show, create, edit")
+    p = sub.add_parser(
+        "channels", help="Your channel profiles (docs/CHANNELS.md): list, show, create, edit, version, credential"
+    )
     csub = p.add_subparsers(dest="ccmd", required=True)
     f = csub.add_parser("list")
     f.set_defaults(func=_channels)
