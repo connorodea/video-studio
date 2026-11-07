@@ -77,6 +77,24 @@ def test_job_dispatch_is_tenant_scoped_and_retains_intent(journal_store):
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("action", ["applied", "unknown"])
+def test_unbound_completion_cannot_finish_a_currently_job_bound_attempt(journal_store, action):
+    async def check():
+        journal = ResolveJournal(journal_store)
+        plan = CreateTimelinePlan("project_a", "Cut", ("clip_1",))
+        assert await journal.dispatch_for_job(TENANT_A, JOB_A, "op_1", plan)
+        with pytest.raises(ResolveJournalError):
+            if action == "applied":
+                await journal.applied(TENANT_A, "op_1", "timeline_1")
+            else:
+                await journal.unknown(TENANT_A, "op_1")
+        assert (await journal.get(TENANT_A, "op_1")).status == "dispatched"
+        await ResolveJobTimelineJournal(journal, TENANT_A, JOB_A).unknown(TENANT_A, "op_1")
+        assert (await journal.get(TENANT_A, "op_1")).status == "unknown"
+
+    asyncio.run(check())
+
+
 def test_executor_uses_job_bound_journal_without_cross_job_completion(tmp_path, journal_store):
     async def check():
         plan = CreateTimelinePlan("project_a", "Cut", ("clip_1",))

@@ -290,6 +290,10 @@ class ResolveJournal:
                     ResolveAttempt.job_id == expected_job_id,
                     select(Job.id).where(Job.id == expected_job_id, Job.tenant_id == tenant_id).exists(),
                 )
+            else:
+                # This prevents bypassing an existing binding. An orphan whose
+                # job was deleted is still indistinguishable from unbound work.
+                statement = statement.where(ResolveAttempt.job_id.is_(None))
             result = db.execute(statement.values(status=status, timeline_id=timeline_id))
             if result.rowcount != 1:
                 db.rollback()
