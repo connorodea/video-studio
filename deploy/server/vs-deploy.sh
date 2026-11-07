@@ -48,9 +48,10 @@ compose() { VS_IMAGE_TAG="$1" docker compose -f "$(compose_for "$1")" "${@:2}"; 
 # Migrations run forward only; a rollback keeps the newer schema, so migrations must stay backward compatible.
 compose "$TAG" up -d postgres redis
 # A verified dump right before migrating bounds data loss from a bad migration to zero (RPO 0 for the schema step).
+# Local only: a deploy must not wait on, or fail because of, the off-site upload; the nightly run ships it.
 if [[ -n "$previous" && -x "$APP_DIR/vs-backup.sh" ]]; then
   log "pre-migration backup"
-  "$APP_DIR/vs-backup.sh"
+  VS_BACKUP_LOCAL_ONLY=1 "$APP_DIR/vs-backup.sh"
 fi
 compose "$TAG" --profile migrate run --rm migrate
 compose "$TAG" up -d --remove-orphans api worker web

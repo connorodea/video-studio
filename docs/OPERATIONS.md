@@ -57,16 +57,77 @@ startup failures (OOM, bad config).
 
 ## Backup / Restore
 
-Backup the database and data volume:
+Production runs on the Video Studio VPS (`ssh HetznerVS`, `/opt/video-studio`, `compose.prod.yaml`). The
+`scripts/backup.sh` / `scripts/restore.sh` pair works on the **local dev stack** (`docker compose` with the root
+`compose.yaml`) only; never use them on the server.
+
+### What is backed up
+
+| Copy | Where | When | Alert |
+| --- | --- | --- | --- |
+| Verified `pg_dump -Fc` | `/var/backups/video-studio/` on the server disk | `vs-backup.timer`, 03:30 UTC | `BackupStale` (30 h) |
+| Same dump, gpg AES256 | `s3://$VS_BACKUP_S3_BUCKET/video-studio/db/<stamp>/` | same run | `OffsiteBackupStale` (26 h) |
+| `/data` (job media, uploads, assets, fonts) | `.../video-studio/media/files/`, incremental | same run | `OffsiteBackupStale` |
+| Whole disk | Hetzner server backups, same account | daily | none; never restore-tested |
+
+Nothing on the server is deleted by the backup. Off-site, database sets follow `VS_BACKUP_KEEP_DAILY` /
+`VS_BACKUP_KEEP_WEEKLY` (defaults 14 / 8); the media mirror keeps files even after they are deleted on the server.
+
+### Off-site backups
+
+`deploy/server/vs-backup.sh` dumps and verifies locally, then encrypts the dump with gpg on the host, and runs
+`python -m video_studio.offsite_backup` inside the app image (boto3 is already there) to upload the dump, upload
+new or changed `/data` files, and apply retention. It then writes
+`vs_offsite_backup_last_success_timestamp_seconds` to the node-exporter textfile directory.
+
+One-time setup on the server (needs Connor: bucket, key and passphrase):
+
+1. Create a bucket in a provider account separate from Hetzner, and a key scoped to that bucket.
+2. `install -d -m 700 /etc/video-studio`; copy `deploy/server/offsite.env.example` to
+   `/etc/video-studio/offsite.env` (mode 600) and fill it in.
+3. Create the passphrase file as described in the example, and store a copy in the password manager.
+4. Copy `vs-backup.sh` and `vs-restore.sh` to `/opt/video-studio/` (`release.sh` copies neither), then
+   `systemctl start vs-backup.service && journalctl -u vs-backup.service -n 30` and look for `off-site ok`.
+
+If `offsite.env` is missing or incomplete, the local dump still completes, the service exits 3, and
+`OffsiteBackupStale` fires. Deploys call `VS_BACKUP_LOCAL_ONLY=1 vs-backup.sh`, so they never wait on the upload.
+
+### Restore drill (monthly, touches nothing)
+
+```
+ssh HetznerVS
+/opt/video-studio/vs-restore.sh --from-offsite latest --dry-run
+```
+
+This downloads the newest off-site set into `/var/backups/video-studio/restore/<stamp>/`, checks the encrypted
+file against `MANIFEST.json`, decrypts it, checks the plain dump's sha256, and runs `pg_restore --list` in a
+throwaway container with no network and no database. `--dry-run` also prints the commands `--apply` would run
+and how many media files are missing locally. Exit codes: 3 config, 4 no backup for that date, 5 verify failed.
+
+### Restore into production
+
+```
+/opt/video-studio/vs-restore.sh --from-offsite 2026-11-05 --apply --yes
+```
+
+Order: verify (as above), safety dump of the live database to
+`/var/backups/video-studio/pre-restore-<stamp>.dump`, stop `api` + `worker`, `pg_restore --clean --if-exists`,
+download media files missing from `/data` (existing files are never overwritten or deleted), start `api` + `worker`.
+If a step fails, api/worker stay stopped and the safety dump path is printed.
+
+### Server lost (new VPS)
+
+1. Provision the host per `deploy/server/README.md`, deploy the same release (`CURRENT_TAG`), so Postgres starts
+   empty and migrations run.
+2. Restore `/etc/video-studio/offsite.env` and the passphrase file from the password manager.
+3. `vs-restore.sh --from-offsite latest --apply --yes`.
+4. Check `/ready`, log in, open a recent job's media.
+
+### Local dev stack
 
 ```
 scripts/backup.sh /path/to/destination
-```
-
-Restore from a backup directory (destructive, requires confirmation):
-
-```
-scripts/restore.sh /path/to/backup-dir --yes
+scripts/restore.sh /path/to/backup-dir --yes   # destructive
 ```
 
 ## Local Gate

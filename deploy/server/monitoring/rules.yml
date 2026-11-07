@@ -131,6 +131,16 @@ groups:
           description: "vs-backup.timer has not completed a verified backup recently."
           runbook: "journalctl -u vs-backup.service -n 50; systemctl start vs-backup.service"
 
+      - alert: OffsiteBackupStale
+        expr: time() - vs_offsite_backup_last_success_timestamp_seconds > 26 * 3600 or absent(vs_offsite_backup_last_success_timestamp_seconds)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No off-site backup in 26 hours"
+          description: "vs-backup.sh has not copied the database dump and /data off the server in 26 hours (or never); one disk or account failure would lose everything newer than the last off-site copy."
+          runbook: "journalctl -u vs-backup.service -n 80 (exit 3 = /etc/video-studio/offsite.env missing or incomplete); fix, then systemctl start vs-backup.service. See docs/OPERATIONS.md, Off-site backups."
+
   - name: meta
     rules:
       - alert: RebootPending

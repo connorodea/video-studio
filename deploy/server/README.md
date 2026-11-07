@@ -60,9 +60,13 @@ After editing `.env` alert settings, run `monitoring/render-alertmanager.sh` and
 
 - `vs-backup.timer` (03:30 UTC): `pg_dump -Fc` to `/var/backups/video-studio/`, then restores it into a throwaway
   Postgres and checks row counts before marking success (`vs_backup_last_success_timestamp_seconds`; `BackupStale`
-  alerts after 30 h). Nothing is pruned automatically.
-- Hetzner daily server backups (7 kept) cover the whole disk, including rendered media.
-- Restore: `docker compose -f compose.prod.yaml exec -T postgres pg_restore -U video -d video_studio --clean --no-owner < <dump>`.
+  alerts after 30 h). Nothing on the server is pruned automatically.
+- Same run, off-site: the dump is gpg-encrypted and uploaded, and `/data` is copied incrementally, to the bucket in
+  `/etc/video-studio/offsite.env` (template `offsite.env.example`); `OffsiteBackupStale` alerts after 26 h.
+- Hetzner daily server backups (7 kept) cover the whole disk, including rendered media, but live in the same
+  account and have never been restore-tested.
+- Restore: `vs-restore.sh --from-offsite DATE [--dry-run | --apply --yes]`. Runbook: `docs/OPERATIONS.md`,
+  "Backup / Restore".
 
 ## Hardening
 
