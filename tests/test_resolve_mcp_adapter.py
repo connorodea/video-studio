@@ -81,6 +81,14 @@ def test_version_support_rejects_mismatched_response():
         asyncio.run(ResolveMCPAdapter(session).check_version_support("Timeline.GetName", "21.2"))
 
 
+@pytest.mark.parametrize("status", [None, [], {}, 1])
+def test_version_support_rejects_non_string_status(status):
+    data = {"live_version": "21.2", "support": {"symbol": "Timeline.GetName", "status": status}}
+    session = SimpleNamespace(call_tool=AsyncMock(return_value=SimpleNamespace(isError=False, structuredContent=data)))
+    with pytest.raises(ResolveMCPError, match="invalid version support evidence"):
+        asyncio.run(ResolveMCPAdapter(session).check_version_support("Timeline.GetName", "21.2"))
+
+
 def test_describe_api_returns_documentation_without_claiming_support():
     data = {"symbol": "Timeline.GetName", "object": "Timeline", "kind": "method", "signatures": ["GetName() -> str"]}
     session = SimpleNamespace(call_tool=AsyncMock(return_value=SimpleNamespace(isError=False, structuredContent=data)))

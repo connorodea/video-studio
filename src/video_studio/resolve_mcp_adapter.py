@@ -71,6 +71,7 @@ class ResolveMCPAdapter:
             data.get("live_version") != version
             or not isinstance(support, dict)
             or support.get("symbol") != symbol
+            or not isinstance(support.get("status"), str)
             or support.get("status") not in {"available", "unavailable", "unknown"}
         ):
             raise ResolveMCPError("Resolve MCP returned invalid version support evidence")
