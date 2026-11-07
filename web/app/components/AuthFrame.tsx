@@ -25,12 +25,6 @@ export function AuthFrame({ children }: { children: ReactNode }) {
             </div>
           ))}
         </div>
-        <div className="max-w-md">
-          <p className="font-display text-[32px] font-semibold leading-[1.1] tracking-[-0.02em]">
-            Type a topic. Get a narrated, captioned short.
-          </p>
-          <p className="mt-3 text-white/65">Script, visuals, voice and captions in one 1080×1920 MP4, on your own server.</p>
-        </div>
       </div>
       <div className="flex flex-col">
         <div className="flex items-center justify-between p-4 sm:p-6">

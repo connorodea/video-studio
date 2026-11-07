@@ -41,12 +41,12 @@ function Dot({ ok }: { ok: boolean | null }) {
   );
 }
 
-function Section({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
+function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
   return (
     <section className={`${card} grid gap-5 p-5 sm:p-6 md:grid-cols-[240px_1fr] md:gap-8`}>
       <div>
         <h2 className="font-semibold">{title}</h2>
-        <p className="mt-1 text-sm text-muted">{description}</p>
+        {description ? <p className="mt-1 text-sm text-muted">{description}</p> : null}
       </div>
       <div className="min-w-0">{children}</div>
     </section>
@@ -71,10 +71,7 @@ export default async function SettingsPage() {
 
   return (
     <div className="space-y-8">
-      <PageHeader
-        title="Settings"
-        description="Your API key, connected services, the server you are connected to, and how the app looks."
-      />
+      <PageHeader title="Settings" />
 
       <div className="space-y-4">
         <Section title="API key" description="This key signs you in here and works with the API and CLI. Keep it private.">
@@ -102,8 +99,7 @@ export default async function SettingsPage() {
                 </div>
               </div>
               <p className="text-sm text-muted">
-                Your plan&apos;s monthly limit is not shared with the dashboard yet. When you reach it, new videos are refused
-                with a clear message until the next billing month.
+                The monthly limit is not shown here. New jobs stop when the limit is reached until the next billing month.
               </p>
               <Link href="/stats" className={button.secondary}>
                 <Icon name="stats" className="size-4" />
@@ -117,10 +113,7 @@ export default async function SettingsPage() {
 
         <div id="integrations" className="scroll-mt-24 space-y-4">
           <h2 className="px-1 text-sm font-semibold uppercase tracking-wide text-muted">Integrations</h2>
-          <Section
-            title="Voicebox"
-            description="Narrate videos with the voices on your own Voicebox: presets, clones and designed voices. Run it on this computer or on a server. We never host it; your voice samples stay with you."
-          >
+          <Section title="Voicebox">
             <VoiceboxModes initial={voicebox} />
             <p className="mt-4 text-sm text-muted">
               <a
@@ -130,13 +123,12 @@ export default async function SettingsPage() {
                 className="font-medium text-ink underline underline-offset-4"
               >
                 Get Voicebox
-              </a>{" "}
-              (free, open source). Setup guide: docs/VOICEBOX.md in the Video Studio repository.
+              </a>
             </p>
           </Section>
         </div>
 
-        <Section title="Server" description="The Video Studio API this dashboard talks to.">
+        <Section title="Server">
           <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
             <div>
               <dt className="text-sm text-muted">Status</dt>
@@ -163,7 +155,7 @@ export default async function SettingsPage() {
           </dl>
         </Section>
 
-        <Section title="Appearance" description="Follow your system, or pick light or dark.">
+        <Section title="Appearance">
           <ThemePicker />
         </Section>
 

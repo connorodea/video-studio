@@ -24,13 +24,6 @@ import { Notice, button } from "./ui";
 
 const FALLBACK: Template[] = [{ id: "bold", name: "Bold", description: "", caption_style: null }];
 
-const EXAMPLES = [
-  "Why octopuses have three hearts",
-  "How tides actually work",
-  "3 habits that make mornings easier",
-  "The 5-minute history of coffee",
-];
-
 interface Transition {
   id: string;
   kind: string;
@@ -271,11 +264,6 @@ export function CreateForm({
     } finally {
       setPreviewing(false);
     }
-  }
-
-  function applyExample(text: string) {
-    setTopic(text);
-    topicRef.current?.focus();
   }
 
   /** The script for review only: no job, no quota. The "My own script" fields become its editor. */
@@ -561,7 +549,7 @@ export function CreateForm({
               <p id="topic-hint" className="text-[13px] text-muted">
                 {mode === "script"
                   ? "Shown as the title and used to search footage when a scene has no [note]."
-                  : "One sentence is enough. We write the script, find visuals, add a voice and captions."}
+                  : "Used to write the script."}
               </p>
               <span id="topic-count" className={`tabular shrink-0 text-xs ${topic.length > MAX - 50 ? "text-warn" : "text-muted"}`}>
                 {topic.length}/{MAX}
@@ -570,19 +558,6 @@ export function CreateForm({
 
             {mode === "topic" ? (
               <>
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                <span className="mr-1 text-sm text-muted">Try</span>
-                {EXAMPLES.map((ex) => (
-                  <button
-                    key={ex}
-                    type="button"
-                    onClick={() => applyExample(ex)}
-                    className="min-h-8 rounded-full bg-sunken px-3 py-1.5 text-left text-sm text-ink/80 transition-colors hover:bg-accent hover:text-on-accent"
-                  >
-                    {ex}
-                  </button>
-                ))}
-              </div>
               <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-line pt-4">
                 <label className="flex items-center gap-2 text-sm">
                   <span className="font-medium">Script style</span>

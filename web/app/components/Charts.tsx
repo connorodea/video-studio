@@ -135,7 +135,7 @@ export function TemplateBars({ rows }: { rows: { name: string; jobs: number; suc
           </div>
           <div className="mt-1.5 flex h-2.5 overflow-hidden rounded-full bg-sunken" aria-hidden>
             <div className="h-full bg-ink" style={{ width: `${(r.succeeded / max) * 100}%` }} />
-            <div className="h-full bg-danger/70" style={{ width: `${((r.jobs - r.succeeded) / max) * 100}%` }} />
+            <div className="h-full bg-line-strong" style={{ width: `${((r.jobs - r.succeeded) / max) * 100}%` }} />
           </div>
         </li>
       ))}

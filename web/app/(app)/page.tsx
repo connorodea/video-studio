@@ -22,10 +22,7 @@ export default async function CreatePage() {
   return (
     <div className="space-y-14 max-lg:pb-20">
       <div className="space-y-8">
-        <PageHeader
-          title="Make a video"
-          description="Topic or script, a look, a voice: four steps to a narrated, captioned 9:16 video. Or upload your own clip for animated captions."
-        />
+        <PageHeader title="Make a video" />
         <CreateTabs
           topic={
             <CreateForm
@@ -58,7 +55,7 @@ export default async function CreatePage() {
           </Notice>
         ) : jobs.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-line-strong px-6 py-10 text-center text-sm text-muted">
-            Your videos will show up here as soon as you generate the first one.
+            No videos yet.
           </p>
         ) : (
           <RecentStrip initial={jobs} templates={templates} />

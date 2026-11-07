@@ -13,7 +13,6 @@ export default async function LibraryPage() {
     <div className="space-y-8">
       <PageHeader
         title="Library"
-        description="Every video you have made, newest first."
         actions={
           <Link href="/" className={button.primary}>
             <Icon name="create" className="size-[18px]" />
