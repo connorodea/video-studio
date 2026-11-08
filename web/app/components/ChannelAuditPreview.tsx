@@ -23,7 +23,7 @@ export function ChannelAuditPreview() {
     try {
       const res = await fetch("/api/channel-audits/preview", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ videos: [{ video_id: videoId, title, description }] }),
+        body: JSON.stringify({ videos: [{ video_id: videoId, title: title.trim() ? title : null, description: description.trim() ? description : null }] }),
       });
       if (!res.ok) throw new Error("Could not review this video. Check the video ID and try again.");
       setFindings(await res.json() as Finding[]);
