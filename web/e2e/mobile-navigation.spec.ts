@@ -36,4 +36,5 @@ test("mobile navigation keeps focus inside and restores it on close", async ({ p
   await expect(close).toBeFocused();
   await page.setViewportSize({ width: 1200, height: 800 });
   await expect(background).not.toHaveAttribute("inert", "");
+  await expect(sidebar.getByRole("link", { name: "Create" })).toBeFocused();
 });

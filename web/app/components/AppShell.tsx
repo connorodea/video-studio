@@ -55,7 +55,10 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
       }
     };
     const onResize = () => {
-      if (desktop.matches) setOpenOn(null);
+      if (desktop.matches) {
+        setOpenOn(null);
+        sidebar.current?.querySelector<HTMLAnchorElement>('a[aria-current="page"]')?.focus();
+      }
     };
     window.addEventListener("keydown", onKey);
     desktop.addEventListener("change", onResize);
