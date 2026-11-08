@@ -4,6 +4,7 @@ This module accepts already-extracted text only. It does not parse uploads,
 provide durable storage, or connect the passages to video generation.
 """
 
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ MAX_PAGES = 500
 MAX_PAGE_CHARS = 100_000
 MAX_TOTAL_CHARS = 1_000_000
 _WORD = re.compile(r"\w+", re.UNICODE)
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,7 @@ def chunk_pages(
             if text.strip():
                 chunks.append(Passage(tenant_id, document_id, number, start, end, text))
             start = end
+    logger.info("Document passage preparation completed: pages=%d passages=%d", len(pages), len(chunks))
     return tuple(chunks)
 
 
@@ -75,4 +78,6 @@ def search_passages(
         if score:
             scored.append((-score, index, passage))
     scored.sort(key=lambda entry: (entry[0], entry[1]))
-    return tuple(entry[2] for entry in scored[:limit])
+    results = tuple(entry[2] for entry in scored[:limit])
+    logger.info("Document passage search completed: matches=%d", len(results))
+    return results
