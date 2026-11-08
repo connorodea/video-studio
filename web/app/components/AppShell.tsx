@@ -85,6 +85,8 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
       <aside
         ref={sidebar}
         id="sidebar"
+        role={open ? "dialog" : undefined}
+        aria-modal={open ? true : undefined}
         aria-label="Main"
         className={`fixed inset-y-0 left-0 z-40 w-64 border-r border-line bg-surface transition-transform duration-200 lg:relative lg:inset-auto lg:w-auto lg:translate-x-0 ${
           open ? "translate-x-0" : "max-lg:invisible max-lg:-translate-x-full"

@@ -12,6 +12,7 @@ test("mobile navigation keeps focus inside and restores it on close", async ({ p
   const background = page.locator("main").locator("..");
   await menu.click();
   await expect(close).toBeFocused();
+  await expect(page.getByRole("dialog", { name: "Main" })).toHaveAttribute("aria-modal", "true");
   await expect(background).toHaveAttribute("inert", "");
 
   const first = sidebar.locator("a[href], button:not([disabled])").first();
