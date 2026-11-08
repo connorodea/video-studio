@@ -27,6 +27,11 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
   const sidebar = useRef<HTMLElement>(null);
   // The menu belongs to the page it was opened on, so navigating closes it.
   const [openOn, setOpenOn] = useState<string | null>(null);
+  const [previousPathname, setPreviousPathname] = useState(pathname);
+  if (pathname !== previousPathname) {
+    setPreviousPathname(pathname);
+    setOpenOn(null);
+  }
   const open = openOn === pathname;
   const setOpen = (value: boolean) => setOpenOn(value ? pathname : null);
 
