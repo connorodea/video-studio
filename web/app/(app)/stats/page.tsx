@@ -93,7 +93,7 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
     <PageHeader
       title="Stats"
       description={`How your videos performed over the last ${days} days.`}
-      actions={<WindowPicker days={days} />}
+      actions={<><Link href="/channel-audit" className={button.secondary}>Review video details</Link><WindowPicker days={days} /></>}
     />
   );
 
