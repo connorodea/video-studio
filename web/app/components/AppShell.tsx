@@ -100,7 +100,7 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
           open ? "translate-x-0" : "max-lg:invisible max-lg:-translate-x-full"
         }`}
       >
-        <div className="flex h-full flex-col lg:sticky lg:top-0 lg:h-dvh">
+        <div className="flex h-full flex-col overflow-y-auto lg:sticky lg:top-0 lg:h-dvh">
         <div className="flex h-16 items-center justify-between px-5">
           <Link href="/" onClick={() => {
             if (open) {
