@@ -97,7 +97,12 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
       >
         <div className="flex h-full flex-col lg:sticky lg:top-0 lg:h-dvh">
         <div className="flex h-16 items-center justify-between px-5">
-          <Link href="/" className="flex items-center gap-2.5 rounded-lg">
+          <Link href="/" onClick={() => {
+            if (open && pathname === "/") {
+              setOpen(false);
+              requestAnimationFrame(() => menuButton.current?.focus());
+            }
+          }} className="flex items-center gap-2.5 rounded-lg">
             <LogoMark />
             <span className="font-display text-[17px] font-semibold tracking-[-0.01em]">Video Studio</span>
           </Link>
