@@ -1153,12 +1153,39 @@ def _menu(args: argparse.Namespace) -> int:
     return run(no_color=args.no_color)
 
 
+def _research_report(args: argparse.Namespace) -> int:
+    from video_studio.research.report import ResearchError, research
+
+    try:
+        report = research(args.topic, model=args.model)
+    except ResearchError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(report.model_dump_json(indent=2))
+    else:
+        print(f"{report.title}\n\n{report.summary}")
+        for section in report.sections:
+            print(f"\n{section.heading}\n{section.content}")
+            print(f"Model confidence estimate: {section.confidence:.0%}")
+            for source in section.sources:
+                print(f"  {source.title}: {source.url} ({source.relevance})")
+        print(f"\n{report.conclusion}\n\nSources and confidence estimates require review.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="video-studio", description="Video Studio CLI. Run with no command for the interactive app."
     )
     parser.add_argument("--no-color", action="store_true", help="no colors (same as NO_COLOR=1)")
     sub = parser.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("research", help="Research a topic with the Perplexity Agent API")
+    p.add_argument("topic")
+    p.add_argument("--model", help="Override the Perplexity effort-level model")
+    p.add_argument("--json", action="store_true", help="Output a JSON report")
+    p.set_defaults(func=_research_report)
 
     p = sub.add_parser("menu", help="Open the interactive full-screen app (the default with no command)")
     p.set_defaults(func=_menu)
