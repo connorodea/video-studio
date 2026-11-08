@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
 import { LogoMark } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
@@ -22,6 +22,9 @@ function isActive(pathname: string, href: string): boolean {
 
 export function AppShell({ keyHint, children }: { keyHint: string; children: ReactNode }) {
   const pathname = usePathname();
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
   // The menu belongs to the page it was opened on, so navigating closes it.
   const [openOn, setOpenOn] = useState<string | null>(null);
   const open = openOn === pathname;
@@ -29,9 +32,37 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpenOn(null);
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    if (desktop.matches) return;
+    closeButton.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setOpenOn(null);
+        requestAnimationFrame(() => menuButton.current?.focus());
+      }
+      if (event.key !== "Tab") return;
+      const items = sidebar.current?.querySelectorAll<HTMLElement>("a[href], button:not([disabled])");
+      if (!items?.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    const onResize = () => {
+      if (desktop.matches) setOpenOn(null);
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    desktop.addEventListener("change", onResize);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      desktop.removeEventListener("change", onResize);
+    };
   }, [open]);
 
   // Job pages belong to the library.
@@ -40,6 +71,7 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[16rem_minmax(0,1fr)]">
       <a
+        inert={open ? true : undefined}
         href="#main"
         className="sr-only z-50 rounded-lg bg-accent px-4 py-2 font-medium text-on-accent focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
       >
@@ -47,10 +79,11 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
       </a>
 
       {open ? (
-        <div aria-hidden className="fixed inset-0 z-30 bg-scrim lg:hidden" onClick={() => setOpen(false)} />
+        <div aria-hidden className="fixed inset-0 z-30 bg-scrim lg:hidden" onClick={() => { setOpen(false); requestAnimationFrame(() => menuButton.current?.focus()); }} />
       ) : null}
 
       <aside
+        ref={sidebar}
         id="sidebar"
         aria-label="Main"
         className={`fixed inset-y-0 left-0 z-40 w-64 border-r border-line bg-surface transition-transform duration-200 lg:relative lg:inset-auto lg:w-auto lg:translate-x-0 ${
@@ -65,7 +98,8 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
           </Link>
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            ref={closeButton}
+            onClick={() => { setOpen(false); requestAnimationFrame(() => menuButton.current?.focus()); }}
             aria-label="Close menu"
             className="inline-flex size-9 items-center justify-center rounded-lg text-muted hover:bg-sunken hover:text-ink lg:hidden"
           >
@@ -81,6 +115,12 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
                 <li key={item.href}>
                   <Link
                     href={item.href}
+                    onClick={() => {
+                      if (open && item.href === pathname) {
+                        setOpen(false);
+                        requestAnimationFrame(() => menuButton.current?.focus());
+                      }
+                    }}
                     aria-current={active ? "page" : undefined}
                     className={`group flex h-10 items-center gap-3 rounded-lg px-3 text-[15px] transition-colors ${
                       active ? "bg-sunken font-semibold text-ink" : "text-muted hover:bg-sunken hover:text-ink"
@@ -125,10 +165,11 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
         </div>
       </aside>
 
-      <div className="min-w-0">
+      <div className="min-w-0" inert={open ? true : undefined}>
       <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-line bg-canvas/85 px-4 backdrop-blur sm:px-6 lg:px-10">
         <button
           type="button"
+          ref={menuButton}
           onClick={() => setOpen(true)}
           aria-label="Open menu"
           aria-expanded={open}

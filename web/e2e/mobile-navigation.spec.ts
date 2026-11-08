@@ -1,0 +1,38 @@
+import { expect, test } from "@playwright/test";
+
+test("mobile navigation keeps focus inside and restores it on close", async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await context.addCookies([{ name: "vs_key", value: "synthetic-test-key", url: baseURL! }]);
+  await page.route("**/api/**", (route) => route.fulfill({ status: 200, json: {} }));
+  await page.goto("/", { waitUntil: "networkidle" });
+
+  const menu = page.getByRole("button", { name: "Open menu" });
+  const close = page.getByRole("button", { name: "Close menu" });
+  const sidebar = page.locator("#sidebar");
+  const background = page.locator("main").locator("..");
+  await menu.click();
+  await expect(close).toBeFocused();
+  await expect(background).toHaveAttribute("inert", "");
+
+  const first = sidebar.locator("a[href], button:not([disabled])").first();
+  const last = sidebar.locator("a[href], button:not([disabled])").last();
+  await first.focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(last).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(first).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await expect(background).not.toHaveAttribute("inert", "");
+
+  await menu.click();
+  await expect(close).toBeFocused();
+  await sidebar.getByRole("link", { name: "Create" }).click();
+  await expect(menu).toBeFocused();
+  await expect(background).not.toHaveAttribute("inert", "");
+
+  await menu.click();
+  await expect(close).toBeFocused();
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await expect(background).not.toHaveAttribute("inert", "");
+});
