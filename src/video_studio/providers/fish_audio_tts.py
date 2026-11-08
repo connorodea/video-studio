@@ -78,6 +78,10 @@ class FishAudioTTS:
     def synthesize(self, text: str, out_path: Path) -> Path:
         if not isinstance(text, str) or not text.strip():
             raise ProviderError("fish audio: refusing to synthesize empty text", retryable=False)
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ProviderError("fish audio: text is not valid Unicode", retryable=False) from exc
         if not self._api_key:
             raise ProviderError("fish audio: API key is not set", retryable=False)
         if self.voice is not None and (
@@ -88,7 +92,7 @@ class FishAudioTTS:
             or any(char.isspace() for char in self.voice)
         ):
             raise ProviderError("fish audio: invalid voice reference ID", retryable=False)
-        if self.model not in MODELS:
+        if not isinstance(self.model, str) or self.model not in MODELS:
             raise ProviderError("fish audio: unsupported model", retryable=False)
         if (
             isinstance(self.speed, bool)
@@ -109,6 +113,7 @@ class FishAudioTTS:
                 SPEAK_URL,
                 headers={"Authorization": f"Bearer {self._api_key}", "model": self.model},
                 json=body,
+                follow_redirects=False,
             ) as response:
                 if response.status_code != 200:
                     raise ProviderError(f"fish audio: HTTP {response.status_code}", retryable=False)
