@@ -98,9 +98,9 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
         <div className="flex h-full flex-col lg:sticky lg:top-0 lg:h-dvh">
         <div className="flex h-16 items-center justify-between px-5">
           <Link href="/" onClick={() => {
-            if (open && pathname === "/") {
+            if (open) {
               setOpen(false);
-              requestAnimationFrame(() => menuButton.current?.focus());
+              if (pathname === "/") requestAnimationFrame(() => menuButton.current?.focus());
             }
           }} className="flex items-center gap-2.5 rounded-lg">
             <LogoMark />
@@ -126,9 +126,9 @@ export function AppShell({ keyHint, children }: { keyHint: string; children: Rea
                   <Link
                     href={item.href}
                     onClick={() => {
-                      if (open && item.href === pathname) {
+                      if (open) {
                         setOpen(false);
-                        requestAnimationFrame(() => menuButton.current?.focus());
+                        if (item.href === pathname) requestAnimationFrame(() => menuButton.current?.focus());
                       }
                     }}
                     aria-current={active ? "page" : undefined}

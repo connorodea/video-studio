@@ -32,6 +32,12 @@ test("mobile navigation keeps focus inside and restores it on close", async ({ p
   await expect(background).not.toHaveAttribute("inert", "");
 
   await menu.click();
+  await sidebar.getByRole("link", { name: "Library" }).click();
+  await expect(page).toHaveURL(/\/library/);
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "Open menu" })).toHaveAttribute("aria-expanded", "false");
+
+  await menu.click();
   await expect(close).toBeFocused();
   await sidebar.getByRole("link", { name: "Create" }).click();
   await expect(menu).toBeFocused();
