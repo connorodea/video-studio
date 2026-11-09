@@ -6,8 +6,10 @@ from video_studio.edit_ops import (
     Segment,
     Word,
     build_edl,
+    detect_min_s,
     find_retakes,
     is_filler,
+    pace_options,
     parse_silencedetect,
     plan_zooms,
     remap_words,
@@ -54,6 +56,27 @@ def test_find_retakes_ignores_distant_repeats_and_short_runs():
     words = [w(t, i, i + 1) for i, t in enumerate("a b c d e f g h i j k l m n o a b c".split())]
     assert find_retakes(words, max_lookahead=12) == []
     assert find_retakes([w("go", 0, 1), w("go", 2, 3), w("go", 4, 5)]) == []
+
+
+def test_find_retakes_matches_near_identical_words_and_keeps_the_last_of_three():
+    # Whisper spells a repeated word differently ("recieve"/"receive", "gonna"/"gona"); the last attempt survives.
+    text = "okay we gona recieve it okay we gonna receive it okay we gonna receive it today".split()
+    words = [w(t, i * 100, i * 100 + 90) for i, t in enumerate(text)]
+    assert find_retakes(words) == [(0, 5), (5, 10)]
+
+
+def test_find_retakes_does_not_merge_different_phrases():
+    text = "we sell red shoes and we sell blue shoes too".split()
+    words = [w(t, i * 100, i * 100 + 90) for i, t in enumerate(text)]
+    assert find_retakes(words) == []
+
+
+def test_bad_takes_can_be_removed_without_removing_fillers():
+    text = "so um the thing is the thing is that it works".split()
+    words = [w(t, i * 100, i * 100 + 90) for i, t in enumerate(text)]
+    only_takes = CutOptions(remove_silences=False, remove_fillers=False, remove_retakes=True)
+    reasons = {r.reason for r in build_edl(words, [], 2000, only_takes).removals}
+    assert "retake" in reasons and "filler" not in reasons
 
 
 SPEECH = [w("Hello", 1000, 1400), w("world.", 1500, 2000), w("Next", 4000, 4300), w("part", 4400, 4800)]
@@ -173,3 +196,25 @@ def test_limit_edl_caps_the_output_length():
     assert capped.segments == (Segment(0, 3000, 0), Segment(4000, 6000, 3000))
     assert any(r.reason == "length" and (r.start_ms, r.end_ms) == (6000, 10_000) for r in capped.removals)
     assert limit_edl(edl, 60_000) == edl
+
+
+def test_silence_paces_cut_shorter_pauses_as_they_get_faster():
+    words = [w("so", 0, 400), w("here", 1000, 1400), w("we", 1700, 2000), w("go", 2150, 2500)]
+    silences = [(400, 1000), (1400, 1700), (2000, 2150)]  # 600 ms, 300 ms, 150 ms pauses
+
+    def cuts(pace):
+        opts = pace_options(pace)
+        edl = build_edl(words, silences, 2500, opts)
+        return 2500 - sum(s.src_end_ms - s.src_start_ms for s in edl.segments)
+
+    natural, fast, extra = cuts("natural"), cuts("fast"), cuts("extra_fast")
+    assert 0 < natural < fast < extra
+
+
+def test_pace_options_reject_an_unknown_pace_and_widen_detection():
+    assert pace_options("natural").min_silence_ms == 600
+    assert pace_options("fast").min_silence_ms == 200
+    assert pace_options("extra_fast").min_silence_ms == 100
+    assert detect_min_s("extra_fast") == 0.1 and detect_min_s("natural") == 0.2
+    with pytest.raises(ValueError):
+        pace_options("warp")
