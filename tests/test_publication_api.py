@@ -228,3 +228,16 @@ def test_tenant_and_channel_isolation(client, tenant, make_tenant):
     assert [p["id"] for p in mine] == [pid]
     assert {p["channel_id"] for p in client.get("/v1/publications", headers=h).json()} == {ch, second}
     assert client.get("/v1/publications", params={"state": "draft", "channel_id": second}, headers=h).json()
+
+
+def test_metadata_error_does_not_echo_the_submitted_text(client, tenant):
+    tenant_id, headers, cid = tenant
+    marker = "SEC9-MARKER"  # short enough to fall inside pydantic's truncated input_value preview
+    # Over Metadata's 5000-character limit: the error must not repeat the description back.
+    job = _job(tenant_id, cid, metadata={"title": "Ok", "description": marker + "x" * 5000})
+    r = _create(client, headers, job)
+    assert r.status_code == 422
+    assert marker not in r.text
+    assert "input_value" not in r.text
+    assert isinstance(r.json()["detail"], list), r.text
+    assert all(set(e) == {"loc", "msg", "type"} for e in r.json()["detail"])

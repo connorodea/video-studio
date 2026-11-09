@@ -37,6 +37,7 @@ from video_studio.fish_agent import (
     verify_fish_webhook,
 )
 from video_studio.observability import audit
+from video_studio.validation_errors import public_errors
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -314,7 +315,7 @@ def fish_agent_action(body: StudioActionRequest, tenant_id: TenantId, db: DbSess
             req = ResearchRequest.model_validate(raw_args)
             res = run_voice_research(req.topic, mode=req.mode, settings=get_settings())
         except ValidationError as exc:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.errors()) from exc
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, public_errors(exc.errors())) from exc
         except FishAgentError as exc:
             raise HTTPException(exc.status_code or status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
         audit("fish_agent.action", action=action_name, ok=True)
@@ -331,7 +332,7 @@ def fish_agent_action(body: StudioActionRequest, tenant_id: TenantId, db: DbSess
     try:
         params = tool.params.model_validate(raw_args)
     except ValidationError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.errors()) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, public_errors(exc.errors())) from exc
 
     ctx = agent_tools.Context(
         tenant_id=tenant_id,

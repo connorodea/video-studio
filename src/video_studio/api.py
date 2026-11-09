@@ -32,6 +32,7 @@ from video_studio.storage import (
     verify,
 )
 from video_studio.telemetry import init_telemetry
+from video_studio.validation_errors import public_errors
 
 log = logging.getLogger(__name__)
 configure_logging(get_settings().log_level)
@@ -312,16 +313,11 @@ def _owned_job(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> Job:
     return job
 
 
-# The only fields a 422 carries. `input` and `ctx` can hold the submitted value (a secret, a token, a URL with
-# credentials) and clients print error text, so they are never sent; nor is `url`. FastAPI's default handler would
-# send `input`, and this one replaces it for every route on the app, including the included routers.
-_ERROR_FIELDS = ("loc", "msg", "type")
-
-
+# FastAPI's default handler would send `input` (the submitted value); this one replaces it for every route on the
+# app, including the included routers. See validation_errors.py for the shape.
 @app.exception_handler(RequestValidationError)
 def _invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
-    detail = [{k: e[k] for k in _ERROR_FIELDS if k in e} for e in exc.errors()]
-    return JSONResponse({"detail": jsonable_encoder(detail)}, status_code=422)
+    return JSONResponse({"detail": jsonable_encoder(public_errors(exc.errors()))}, status_code=422)
 
 
 @app.exception_handler(DataError)
@@ -849,11 +845,9 @@ def transitions(_tenant_id: TenantId) -> list[dict]:
 
 
 def _voice_problem(problem: str, voice: str | None) -> HTTPException:
-    # Same shape as a body validation error, so clients handle every bad field the same way.
-    return HTTPException(
-        status.HTTP_422_UNPROCESSABLE_CONTENT,
-        [{"type": "value_error", "loc": ["body", "voice"], "msg": problem, "input": voice}],
-    )
+    # Same shape as a body validation error, so clients handle every bad field the same way. The voice itself is
+    # never repeated back: `problem` describes the rule, not the value.
+    return _unprocessable("voice", problem)
 
 
 def _check_voice(db: Session, tenant_id: uuid.UUID, voice: str | None) -> None:
@@ -977,20 +971,14 @@ def put_voicebox(body: VoiceboxSettings, tenant_id: TenantId, db: DbSession) -> 
     from video_studio.providers.voicebox import check_public, normalize_base_url
     from video_studio.tenant_secrets import SecretError, seal
 
-    def bad(msg: str) -> HTTPException:
-        return HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            [{"type": "value_error", "loc": ["body", "base_url"], "msg": msg, "input": body.base_url}],
-        )
-
     try:
         url = normalize_base_url(body.base_url)
     except ValueError as exc:
-        raise bad(str(exc)) from exc
+        raise _unprocessable("base_url", str(exc)) from exc
     try:
         check_public(url)
     except ProviderError as exc:
-        raise bad(f"{exc}; Video Studio only connects to public https addresses") from exc
+        raise _unprocessable("base_url", f"{exc}; Video Studio only connects to public https addresses") from exc
     conn = voicebox.get_connection(db, tenant_id)
     if conn is None:
         conn = VoiceboxConnection(tenant_id=tenant_id, base_url=url)
@@ -1616,7 +1604,7 @@ def create_experiment(body: ExperimentCreate, tenant_id: TenantId, db: DbSession
     try:
         variants = plan_variants(body.templates, TEMPLATES)
     except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+        raise _unprocessable("templates", str(exc)) from exc
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
     usage = current_usage(db, tenant, utcnow())
     if reason := bulk_rejection(plan_for(tenant), usage, len(variants)):
