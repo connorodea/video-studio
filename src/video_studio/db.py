@@ -268,6 +268,20 @@ class ChannelProfileVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class Preset(Base):
+    """A saved set of job settings (kind "preset") or a client's look (kind "brand_kit"); see video_studio.presets."""
+
+    __tablename__ = "presets"
+    __table_args__ = (UniqueConstraint("tenant_id", "kind", "name", name="uq_presets_tenant_kind_name"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(100))
+    config: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class WebhookSecret(Base):
     """The tenant's webhook signing secret, sealed by tenant_secrets. The worker needs the plaintext to sign."""
 
@@ -531,6 +545,20 @@ class AgentAction(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentNote(Base):
+    """Something the agent keeps for this tenant across conversations (docs/AGENT.md#memory). `source` says who wrote
+    it: the user through the API, or the model, in which case `run_id` is the run that did."""
+
+    __tablename__ = "agent_notes"
+    __table_args__ = (UniqueConstraint("tenant_id", "text", name="uq_agent_notes_tenant_text"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    text: Mapped[str] = mapped_column(String(300))
+    source: Mapped[str] = mapped_column(String(10))
+    run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agent_runs.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class AgentLedgerEntry(Base):

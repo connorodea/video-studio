@@ -30,7 +30,12 @@ class Settings(BaseSettings):
     # replicate and fal both mean "AI visuals": Replicate first when its token is set, then fal when its key is set,
     # then free stock (Pexels, else procedural).
     media_provider: Literal["procedural", "pexels", "pixabay", "replicate", "fal"] = "procedural"
-    tts_provider: Literal["espeak", "kokoro"] = "espeak"
+    tts_provider: Literal["espeak", "kokoro", "fish_audio"] = "espeak"
+    fish_api_key: str = Field(default="", repr=False)
+    fish_audio_tts_model: str = "s2.1-pro-free"
+    fish_audio_voice: str = ""
+    fish_agent_id: str = ""
+    fish_webhook_secret: str = Field(default="", repr=False)
     kokoro_command: str = "uv run -q --project services/kokoro_tts python services/kokoro_tts/synth.py"
     kokoro_model: Path = Path("var/models/kokoro-v1.0.onnx")
     kokoro_voices: Path = Path("var/models/voices-v1.0.bin")
@@ -47,6 +52,8 @@ class Settings(BaseSettings):
     # Tenant caption fonts (POST /v1/caption-fonts): largest accepted file and how many one tenant may keep.
     caption_font_max_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
     caption_fonts_per_tenant: int = Field(default=20, ge=1, le=500)
+    asset_max_bytes: int = Field(default=500 * 1024 * 1024, ge=1024)
+    assets_per_tenant: int = Field(default=200, ge=1, le=5000)
 
     openrouter_api_key: str = Field(default="", repr=False)
     openrouter_model: str = "z-ai/glm-5.3"
@@ -108,6 +115,8 @@ class Settings(BaseSettings):
     # Older turns are left out of the prompt to stay under this estimate. Below the long-prompt threshold on purpose.
     agent_max_prompt_tokens: int = Field(default=30_000, ge=1000, le=100_000)
     agent_max_tool_result_chars: int = Field(default=8000, ge=500, le=100_000)
+    # Notes go into every model call of this tenant, so this count is also a limit on what each call costs.
+    agent_memory_max_notes: int = Field(default=20, ge=1, le=100)
     # Schedules (docs/AGENT.md#schedules). A worker checks for due schedules this often, only while the agent is on.
     agent_schedule_poll_seconds: float = Field(default=30.0, ge=5, le=600)
     # An occurrence found later than this after its time is handled by the schedule's missed-run policy.
