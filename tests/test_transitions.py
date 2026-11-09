@@ -13,7 +13,7 @@ from video_studio.config import Settings, get_settings
 from video_studio.pipeline import CaptionChoice, Providers, pack_warning, plan_cuts, run_pipeline
 from video_studio.providers.base import ProviderError
 from video_studio.providers.offline import DeterministicScriptProvider, EspeakTTS, ProceduralMediaProvider
-from video_studio.render import probe, xfade_frames
+from video_studio.render import _xfade_base_cmd, probe, xfade_frames
 from video_studio.templates import (
     PACK_TRANSITIONS,
     TEMPLATES,
@@ -375,3 +375,19 @@ def test_transition_families_leave_out_all_black_assets():
     for template in TEMPLATES.values():
         if template.effects is not None:
             assert not black & set(template.effects.transitions), template.id
+
+
+def test_xfade_inputs_are_constant_frame_rate(tmp_path):
+    # ffmpeg 7.x (production: Debian trixie, 7.1.5) marks a stream's frame rate unknown (1/0) after `setpts`, and
+    # xfade then refuses it: "The inputs needs to be a constant frame rate; current rate of 1/0 is invalid".
+    # ffmpeg 8+ keeps the rate, so only the graph itself can show the bug on a newer dev machine.
+    tl = Timeline(duration_ms=3000, assets=[], items=[], cuts=[CutFx(at_ms=1000, name="fade")])
+    segments = [tmp_path / f"seg{i}.mp4" for i in range(3)]
+    cuts = [CutFx(at_ms=1000, name="fade"), None]
+    _xfade_base_cmd(tl, segments, [0, 6, 0], cuts, [12, 0], [36, 30, 30], tmp_path / "base.mp4")
+    lines = (tmp_path / "base_filters.txt").read_text().split(";\n")
+    chains = [ln for ln in lines if ln.startswith("[") and ":v]" in ln]
+    assert len(chains) == 3
+    for chain in chains:
+        steps = chain.split("]", 1)[1].rsplit("[", 1)[0].split(",")
+        assert "fps=30" in steps and steps.index("fps=30") > steps.index("setpts=N"), chain
