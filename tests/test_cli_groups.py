@@ -131,3 +131,27 @@ def test_existing_commands_still_parse():
     with pytest.raises(SystemExit) as exc:
         cli.main(["make", "--help"])
     assert exc.value.code == 0
+
+
+def test_main_and_group_commands_coexist_after_merge(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--help"])
+    assert exc.value.code == 0
+    help_out = capsys.readouterr().out
+    for cmd in ("fish-agent", "drafts", "assets", "uploads", "webhooks", "account", "doctor"):
+        assert cmd in help_out
+
+    for argv in (
+        ["fish-agent", "--help"],
+        ["drafts", "--help"],
+        ["channels", "--help"],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            cli.main(argv)
+        assert exc.value.code == 0
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["caption", "--help"])
+    assert exc.value.code == 0
+    assert "--silence-pace" in capsys.readouterr().out
