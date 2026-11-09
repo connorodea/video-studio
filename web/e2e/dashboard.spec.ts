@@ -266,8 +266,9 @@ test("mobile menu opens the sidebar as a drawer", async ({ page }) => {
   const nav = page.getByRole("complementary", { name: "Main" });
   await expect(nav).toBeHidden();
   await page.getByRole("button", { name: "Open menu" }).click();
-  await expect(nav).toBeVisible();
-  await nav.getByRole("link", { name: "Stats", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: "Main" });
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("link", { name: "Stats", exact: true }).click();
   await expect(page).toHaveURL(/\/stats/);
   await expect(nav).toBeHidden();
 });
@@ -307,4 +308,13 @@ test("create form offers caption styles with preview stills", async ({ page }) =
   const img = await page.request.get("/caption-styles/neon.png");
   expect(img.status()).toBe(200);
   expect(img.headers()["content-type"]).toContain("image/png");
+});
+
+test("an unknown or malformed job link answers 404 on first load", async ({ page }) => {
+  await login(page);
+  for (const id of ["00000000-0000-4000-8000-000000000000", "not-a-job-id"]) {
+    const res = await page.goto(`/jobs/${id}`);
+    expect(res?.status()).toBe(404);
+    await expect(page.getByText("Video not found")).toBeVisible();
+  }
 });

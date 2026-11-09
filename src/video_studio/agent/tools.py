@@ -120,6 +120,7 @@ class CaptionUpload(_Params):
     zoom: bool = True
     hook_title: bool = True
     hook_text: str | None = Field(default=None, max_length=80)
+    hook_template: str = Field(default="card", description="card, banner, bold or slide")
     language: str | None = Field(default=None, description="ISO 639-1 code; left out, it is detected")
 
 
@@ -338,7 +339,9 @@ def _cancel_schedule(c: Context, p: ScheduleRef) -> Any:
 
 
 def _list_caption_styles(c: Context, _p: Nothing) -> list[dict]:
-    return caption_api.caption_styles(c.tenant_id)
+    # The full catalog (style blobs, preview urls) outgrows agent_max_tool_result_chars; the model only picks an id.
+    keep = ("id", "name", "description", "animation")
+    return [{k: s[k] for k in keep if k in s} for s in caption_api.caption_styles(c.tenant_id)]
 
 
 def _list_caption_fonts(c: Context, _p: Nothing) -> list[caption_api.CaptionFontOut]:

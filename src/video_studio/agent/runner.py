@@ -92,13 +92,13 @@ class Turn:
 def unavailable_reason(settings: Settings) -> str | None:
     """Why the agent cannot make a model call on this server, or None. Checked before anything is stored."""
     if not settings.agent_enabled:
-        return "the agent is turned off on this server"
+        return "The agent is turned off on this server."
     if not settings.anthropic_api_key:
-        return "the agent is not configured on this server: it has no API key"
+        return "The agent is not configured on this server: it has no API key."
     if settings.agent_model != settings.agent_priced_model:
-        return "the agent is not configured on this server: its model has no prices set"
+        return "The agent is not configured on this server: its model has no prices set."
     if settings.agent_monthly_budget_usd <= 0:
-        return "the agent is not configured on this server: it has no budget"
+        return "The agent is not configured on this server: it has no budget."
     return None
 
 
@@ -573,11 +573,12 @@ def _loop(
             return ended
 
     while True:
+        # Read the clock before the checkpoint query, so its database time does not count against the first call.
+        remaining = deadline - time.monotonic()
         halted, steers = _checkpoint(run_id)
         if halted:
             return stopped("interrupted")
         messages.extend({"role": "user", "content": [{"type": "text", "text": words}]} for words in steers)
-        remaining = deadline - time.monotonic()
         if remaining <= 0:
             return stopped("time_limit")
         if calls >= settings.agent_max_calls_per_run:
