@@ -2,14 +2,23 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="VS_", env_file=".env", extra="ignore")
+    # hide_input_in_errors: a refused VS_DATABASE_URL holds a password, and startup errors go to the logs.
+    model_config = SettingsConfigDict(env_prefix="VS_", env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     database_url: str = "postgresql+psycopg://video:video@localhost:5432/video_studio"
+    # One request holds at most one connection, so api_max_inflight must stay at or below the pool's total
+    # (backpressure.py says why). 0 turns the limit off. Each process has its own pool; Postgres allows 100 by default.
+    db_pool_size: int = Field(default=20, ge=1)
+    db_max_overflow: int = Field(default=40, ge=0)
+    db_pool_timeout_s: float = Field(default=10.0, gt=0)
+    api_max_inflight: int = Field(default=50, ge=0)
     redis_url: str = "redis://localhost:6379/0"
     data_dir: Path = Path("./var/data")
     public_base_url: str = "http://localhost:8080"
@@ -21,7 +30,12 @@ class Settings(BaseSettings):
     # replicate and fal both mean "AI visuals": Replicate first when its token is set, then fal when its key is set,
     # then free stock (Pexels, else procedural).
     media_provider: Literal["procedural", "pexels", "pixabay", "replicate", "fal"] = "procedural"
-    tts_provider: Literal["espeak", "kokoro"] = "espeak"
+    tts_provider: Literal["espeak", "kokoro", "fish_audio"] = "espeak"
+    fish_api_key: str = Field(default="", repr=False)
+    fish_audio_tts_model: str = "s2.1-pro-free"
+    fish_audio_voice: str = ""
+    fish_agent_id: str = ""
+    fish_webhook_secret: str = Field(default="", repr=False)
     kokoro_command: str = "uv run -q --project services/kokoro_tts python services/kokoro_tts/synth.py"
     kokoro_model: Path = Path("var/models/kokoro-v1.0.onnx")
     kokoro_voices: Path = Path("var/models/voices-v1.0.bin")
@@ -38,6 +52,8 @@ class Settings(BaseSettings):
     # Tenant caption fonts (POST /v1/caption-fonts): largest accepted file and how many one tenant may keep.
     caption_font_max_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
     caption_fonts_per_tenant: int = Field(default=20, ge=1, le=500)
+    asset_max_bytes: int = Field(default=500 * 1024 * 1024, ge=1024)
+    assets_per_tenant: int = Field(default=200, ge=1, le=5000)
 
     openrouter_api_key: str = Field(default="", repr=False)
     openrouter_model: str = "z-ai/glm-5.3"
@@ -176,6 +192,10 @@ class Settings(BaseSettings):
     effects_dir: Path | None = None
 
     celery_eager: bool = False
+    # Off by default: when on, the worker uploads approved publications to YouTube with each channel's own bound
+    # credential and polls processing status (docs/PUBLICATIONS.md). Lease expiry runs either way.
+    publishing_enabled: bool = False
+    publish_batch: int = Field(default=3, ge=1, le=20)
     render_timeout_s: int = 900
     render_threads: int = 2
     max_retries: int = 3
@@ -184,6 +204,26 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_is_off(cls, v: object) -> object:
         return None if v in ("", None) else v
+
+    @field_validator("database_url")
+    @classmethod
+    def _database_url_parses(cls, v: str) -> str:
+        """Refuse to start on a URL SQLAlchemy cannot use; otherwise every keyed route answers 500 at run time."""
+        try:
+            make_url(v).get_dialect()
+        except ArgumentError:
+            # from None: the original message and traceback both quote the URL
+            raise ValueError(
+                "VS_DATABASE_URL is not a usable database URL; expected postgresql+psycopg://user:pass@host:5432/name"
+            ) from None
+        return v
+
+    @model_validator(mode="after")
+    def _inflight_fits_the_pool(self) -> "Settings":
+        total = self.db_pool_size + self.db_max_overflow
+        if self.api_max_inflight > total:
+            raise ValueError(f"VS_API_MAX_INFLIGHT ({self.api_max_inflight}) exceeds the database pool ({total})")
+        return self
 
 
 @lru_cache
