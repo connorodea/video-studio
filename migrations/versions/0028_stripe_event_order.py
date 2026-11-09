@@ -1,17 +1,19 @@
 """billing: apply Stripe webhook events once and in order
 
 Revision ID: 0028
-Revises: 0025
+Revises: resolve_attempts_01
 
 0026 and 0027 are used by open branches (agent events, presets, studio, agent outcomes); this
-revision skips them so the numbers do not collide. Whichever lands later re-points down_revision.
+revision skips them so the numbers do not collide. It chains after main's current head
+(resolve_attempts_01, itself off 0025), so alembic keeps exactly one head. Any later migration
+must chain after 0028 or re-point its down_revision the same way.
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "0028"
-down_revision = "0025"
+down_revision = "resolve_attempts_01"
 branch_labels = None
 depends_on = None
 
