@@ -17,20 +17,24 @@ import re
 import shutil
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from pathlib import Path
+from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
+from video_studio import broll
 from video_studio import caption_styles as cs
 from video_studio import edit_ops as eo
+from video_studio.asset_library import AssetRejected, chain_fetch, clip_container, library_fetch
 from video_studio.captions import Cue, to_srt, to_vtt
 from video_studio.config import Settings
 from video_studio.ingest import durations_agree
 from video_studio.pipeline import Cancelled, _sha256
 from video_studio.render import RenderError, _ffmpeg, _limits, _run_with_progress, _threads, verify_output
 from video_studio.timeline import Asset, Caption, Provenance, Timeline, VisualClip
+from video_studio.transcript import build_transcript
 
 log = logging.getLogger(__name__)
 STAGES = ("upload", "transcribe", "cut", "captions", "render")
@@ -43,12 +47,29 @@ TRANSCRIBE_TIMEOUT_BASE_S, TRANSCRIBE_TIMEOUT_PER_S = 60, 3.0
 MODEL_LOAD_TIMEOUT_S = 900  # the first job on an empty model cache downloads the weights
 
 
+class ManualBroll(BaseModel):
+    """One B-roll cutaway placed by hand; times are on the edited (output) timeline."""
+
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(gt=0)
+    query: str = Field(min_length=1, max_length=80, description="what to search the asset library and stock for")
+    layout: str | None = Field(default=None, description="defaults to broll_layout")
+
+    @model_validator(mode="after")
+    def _window(self) -> ManualBroll:
+        broll.manual_slots([self.model_dump()], total_ms=self.end_ms)  # one slot: checks query, layout, length
+        return self
+
+
 class CaptionOptions(BaseModel):
     """Per-job choices for an uploaded video. Every field is optional."""
 
     style: str = cs.DEFAULT_STYLE
     remove_silences: bool = True
     silence_threshold_ms: int = Field(default=400, ge=200, le=3000, description="pauses at least this long are cut")
+    silence_pace: Literal["natural", "fast", "extra_fast"] | None = Field(
+        default=None, description="pause pace preset; overrides silence_threshold_ms"
+    )
     remove_fillers: bool = True
     remove_bad_takes: bool | None = Field(
         default=None, description="cut abandoned takes and keep the last; None follows remove_fillers"
@@ -57,6 +78,20 @@ class CaptionOptions(BaseModel):
     hook_title: bool = True
     hook_text: str | None = Field(default=None, max_length=80)
     language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$", description="ISO 639-1 code; None detects")
+    broll_frequency: int = Field(
+        default=0, ge=0, le=100, description="percent of the video covered by transcript-matched stock B-roll; 0 is off"
+    )
+    broll_layout: str = Field(default="full", description="full, rounded, split-50, split-35, pip-tr or pip-br")
+    broll_manual: list[ManualBroll] = Field(
+        default_factory=list, max_length=50, description="cutaways placed by hand; they win over automatic ones"
+    )
+
+    @field_validator("broll_layout")
+    @classmethod
+    def _known_layout(cls, v: str) -> str:
+        if v not in broll.LAYOUTS:
+            raise ValueError(f"unknown B-roll layout; choose one of {', '.join(broll.LAYOUTS)}")
+        return v
 
     @field_validator("style")
     @classmethod
@@ -314,8 +349,10 @@ def build_filtergraph(
     width: int = WIDTH,
     height: int = HEIGHT,
     fps: int = FPS,
+    broll_slots: Sequence[broll.BrollSlot] = (),
 ) -> str:
-    """filter_complex for input 0 = source, input 1 = caption PNG track. Outputs [vout] and [aout]."""
+    """filter_complex for input 0 = source, input 1 = caption PNG track, inputs 2.. = one B-roll clip per slot.
+    Outputs [vout] and [aout]. B-roll sits under the captions and never touches the audio."""
     parts: list[str] = []
     labels: list[str] = []
     fade = 0.012
@@ -336,10 +373,32 @@ def build_filtergraph(
         # y biased up: on a talking head the face sits in the upper half, so punch-ins move towards it.
         chain += f",zoompan=z='{zoom_expr}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)*0.4':d=1:s={width}x{height}:fps={fps}"
     parts.append(chain + "[vz]")
+    base = "vz"
+    if broll_slots:
+        graph, base = broll.broll_filter_complex(broll_slots, width, height, "vz", first_input=2)
+        parts.append(graph)
     parts.append("[1:v]format=rgba[cap]")
-    parts.append("[vz][cap]overlay=0:0:eof_action=pass:format=auto,format=yuv420p[vout]")
+    parts.append(f"[{base}][cap]overlay=0:0:eof_action=pass:format=auto,format=yuv420p[vout]")
     parts.append("[ac]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100[aout]")
     return ";\n".join(parts)
+
+
+def broll_inputs(slots: Sequence[broll.BrollSlot]) -> tuple[list[broll.BrollSlot], list[str]]:
+    """ffmpeg input options for the B-roll clips: each one local-file-only with its demuxer forced (sniffed from its
+    magic bytes; a library clip's stored container must agree). A clip that is not MP4/MOV or Matroska/WebM is
+    dropped, like a clip that could not be found, so ffmpeg never reads it. Returns the kept slots and their
+    arguments, in input order."""
+    kept: list[broll.BrollSlot] = []
+    args: list[str] = []
+    for slot in slots:
+        try:
+            container = clip_container(Path(str(slot.path)))
+        except AssetRejected:
+            log.warning("dropping b-roll clip %s: not a video ffmpeg may read", slot.path)
+            continue
+        kept.append(slot)
+        args += ["-protocol_whitelist", "file", "-f", container, "-i", str(slot.path)]
+    return kept, args
 
 
 def render_upload(
@@ -354,16 +413,19 @@ def render_upload(
     timeout_s: int,
     source_duration_ms: int,
     progress: Callable[[float], None] = lambda _f: None,
+    broll_slots: Sequence[broll.BrollSlot] = (),
 ) -> Path:
     work_dir.mkdir(parents=True, exist_ok=True)
+    broll_slots, broll_args = broll_inputs(broll_slots)
     graph = work_dir / "upload_filters.txt"
-    graph.write_text(build_filtergraph(edl, crop, zoom_expr))
+    graph.write_text(build_filtergraph(edl, crop, zoom_expr, broll_slots=broll_slots))
     total_s = edl.duration_ms / 1000
     tmp = out_path.with_suffix(".partial.mp4")
     cmd = [
         _ffmpeg(), "-hide_banner", "-y",
         *_source_input(source, container, source_duration_ms / 1000),
         "-protocol_whitelist", "file", "-f", "concat", "-i", str(captions_concat),
+        *broll_args,
         "-/filter_complex", str(graph),
         "-map", "[vout]", "-map", "[aout]",
         *_threads(),
@@ -491,6 +553,8 @@ def run_caption_pipeline(
     on_progress: Callable[[float, str], None] = lambda _f, _d: None,
     hook_provider=None,
     max_output_ms: int | None = None,
+    broll_fetch: broll.Fetch | None = None,
+    asset_dir: Path | None = None,
 ) -> dict:
     """Caption `source` into job_dir/output.mp4. `max_output_ms` caps the finished video's length (the plan's
     max_video_seconds for API jobs): whatever is left after the cuts is trimmed from the end."""
@@ -522,7 +586,7 @@ def run_caption_pipeline(
         report("upload", 0.3, "reading the video")
         extract_audio(source, container, wav, timeout, media.duration_ms)
         report("upload", 0.7, "finding pauses")
-        silences = detect_silences(wav, media.duration_ms, timeout)
+        silences = detect_silences(wav, media.duration_ms, timeout, min_s=eo.detect_min_s(options.silence_pace))
         center = subject_center(source, container, media.duration_ms, timeout)
         _write_json(silences_path, silences)
         _write_json(media_path, {**media.to_json(), "subject_center_x": center})
@@ -546,22 +610,36 @@ def run_caption_pipeline(
     words = [eo.Word(**w) for w in raw["words"]]
     language = raw.get("language")
 
+    speakers_path = job_dir / "speakers.json"
+    if not speakers_path.exists() and wav.exists():
+        try:
+            from video_studio.diarize import label_wav
+
+            labels = label_wav(wav, words)
+            _write_json(speakers_path, {"speakers": max(labels, default=-1) + 1, "labels": labels})
+        except Exception:
+            log.warning("speaker labels failed; the video is captioned without them", exc_info=True)
+
     checkpoint("cut")
     edl_path = job_dir / "edl.json"
     if not edl_path.exists():
-        cut = eo.CutOptions(
-            remove_silences=options.remove_silences,
-            min_silence_ms=options.silence_threshold_ms,
-            remove_fillers=options.remove_fillers,
-            remove_retakes=options.remove_fillers if options.remove_bad_takes is None else options.remove_bad_takes,
-        )
+        flags = {
+            "remove_silences": options.remove_silences,
+            "remove_fillers": options.remove_fillers,
+            "remove_retakes": options.remove_fillers if options.remove_bad_takes is None else options.remove_bad_takes,
+        }
+        if options.silence_pace:
+            cut = eo.pace_options(options.silence_pace, **flags)
+        else:
+            cut = eo.CutOptions(min_silence_ms=options.silence_threshold_ms, **flags)
         edl = eo.build_edl(words, silences, media["duration_ms"], cut)
         if max_output_ms:
             edl = eo.limit_edl(edl, max_output_ms)
         edl = eo.snap_edl(edl, media["fps"])
         _write_json(edl_path, edl.to_json())
     edl = eo.Edl.from_json(json.loads(edl_path.read_text()))
-    out_words = [w for w in eo.remap_words(edl, words) if not eo.is_filler(w)]
+    kept = [(i, w) for i, w in eo.remap_words_indexed(edl, words) if not eo.is_filler(w)]
+    out_words = [w for _, w in kept]
 
     checkpoint("captions")
     plan_path = job_dir / "captions.json"
@@ -597,12 +675,38 @@ def run_caption_pipeline(
                 "zooms": [asdict(z) for z in zooms],
             },
         )
+    broll_slots: list[broll.BrollSlot] = []
+    broll_path = job_dir / "broll.json"
+    if (options.broll_frequency or options.broll_manual) and not broll_path.exists():
+        fetch = broll_fetch or chain_fetch(library_fetch(asset_dir) if asset_dir else None, broll.stock_fetch(settings))
+        if fetch is None:
+            log.warning(
+                "B-roll requested but no asset library clips or stock provider are configured; continuing without it"
+            )
+            slots, credits = [], []
+        else:
+            planned = broll.plan_broll(out_words, edl.duration_ms, options.broll_frequency, options.broll_layout)
+            planned = broll.merge_manual(
+                planned,
+                broll.manual_slots(
+                    [m.model_dump() for m in options.broll_manual], edl.duration_ms, options.broll_layout
+                ),
+            )
+            slots, credits = broll.fetch_slots(planned, fetch, work / "broll")
+        _write_json(broll_path, broll.slots_to_json(slots, credits))
+    if broll_path.exists():
+        broll_slots = broll.slots_from_json(json.loads(broll_path.read_text()))
     plan = json.loads(plan_path.read_text())
     pages = [cs.Page(tuple(eo.Word(**w) for w in p["words"]), p["start_ms"], p["end_ms"]) for p in plan["pages"]]
     zooms = [eo.Zoom(**z) for z in plan["zooms"]]
     page_cues = [Cue(p.text, p.start_ms, p.end_ms - p.start_ms) for p in pages]
     (job_dir / "captions.srt").write_text(to_srt(page_cues))
     (job_dir / "captions.vtt").write_text(to_vtt(page_cues))
+    labels = json.loads(speakers_path.read_text())["labels"] if speakers_path.exists() else None
+    _write_json(
+        job_dir / "transcript.json",
+        build_transcript(language, out_words, [labels[i] for i, _ in kept] if labels else None),
+    )
 
     checkpoint("render")
     out = job_dir / "output.mp4"
@@ -621,6 +725,7 @@ def run_caption_pipeline(
             timeout,
             media["duration_ms"],
             progress=lambda f: report("render", f, f"encoding {f:.0%}"),
+            broll_slots=broll_slots,
         )
     _write_json(job_dir / "timeline.json", tl.model_dump(mode="json"))
     summary = verify_output(out, tl)
@@ -632,10 +737,12 @@ def run_caption_pipeline(
             "language": language,
             "captions": len(pages),
             "words": len(out_words),
+            "speakers": json.loads(speakers_path.read_text())["speakers"] if speakers_path.exists() else None,
             "source_duration_ms": media["duration_ms"],
             "removed_ms": edl.removed_ms,
             "cuts": max(0, len(edl.segments) - 1),
             "zooms": sum(1 for z in zooms if z.scale > 1.0),
+            "broll": len(broll_slots),
             "hook": plan["hook"],
             "title": plan["hook"] or first_sentence(" ".join(w.text for w in out_words)) or "Uploaded video",
         }

@@ -248,11 +248,36 @@ video-studio render "How tides work" --out job1 --caption-style bounce --caption
 `--caption-emoji`/`--no-caption-emoji` need `--caption-style`. Fonts must be `.ttf` or `.otf`, at most 5 MiB by
 default, and `--license` (your statement that you may use the font) is required.
 
+Channel profiles ([CHANNELS.md](CHANNELS.md)) hold a channel's niche, voice, style, cadence and limits. Jobs
+made with `channel_id` (API) take their defaults from the profile's current version:
+
+```bash
+video-studio channels create operator-daily --name "OPERATOR DAILY" --config operator-daily.json
+video-studio pilot --channel-config docs/pilots/operator-daily/operator-daily.json \
+  --brief docs/pilots/operator-daily/ep001-invoice-renamer.json --out pilot1   # server-side; verified package, docs/PILOTS.md
+video-studio pilot-register --tenant <id> --channel operator-daily --package pilot1  # job + publication awaiting review
+video-studio channels list                                    # id, slug, version, channel, credential
+video-studio channels show <profile id>                       # current config as JSON
+video-studio channels edit <profile id> --config operator-daily.json --youtube-channel-id UC...   # new version
+```
+
+Publications ([PUBLICATIONS.md](PUBLICATIONS.md)) take a finished job to YouTube only after you approve the exact
+video and metadata version:
+
+```bash
+video-studio publications create <job id> --next-slot   # draft at the channel's next cadence slot
+video-studio publications submit <id>                    # awaiting review
+video-studio publications approve <id>                   # prints title, version, sha256; asks you to type 'approve'
+video-studio publications list --state approved
+video-studio publications cancel <id>
+```
+
 Caption your own talking-head video (no full-screen app needed):
 
 ```bash
 video-studio caption talk.mp4 --style highlight --open          # upload, live stages, download, storyboard
 video-studio caption talk.mov --hook "3 things nobody tells you" --silence-ms 600
+video-studio caption talk.mov --silence-pace extra_fast   # natural | fast | extra_fast
 video-studio caption talk.webm --local --no-zoom                 # in-process, no API (needs ffmpeg + the asr extra)
 ```
 

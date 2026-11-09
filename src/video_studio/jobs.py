@@ -4,6 +4,7 @@ import logging
 import shutil
 import time
 import uuid
+from contextvars import copy_context
 
 from sqlalchemy import and_, func, or_, select, update
 
@@ -172,6 +173,7 @@ def _max_duration_ms(tenant_id: uuid.UUID) -> int:
 
 def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dict:
     """Caption an uploaded video. The source is read from local storage, or fetched from S3 when missing."""
+    from video_studio.asset_library import library_dir
     from video_studio.caption_pipeline import CaptionOptions, run_caption_pipeline
     from video_studio.db import Upload, UploadStatus
     from video_studio.ingest import source_path
@@ -199,6 +201,7 @@ def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dic
         is_cancelled=lambda: _cancel_requested(job.id),
         on_progress=on_progress,
         max_output_ms=_max_duration_ms(job.tenant_id),
+        asset_dir=library_dir(settings.data_dir, job.tenant_id),
     )
 
 
@@ -314,6 +317,14 @@ def _record_visuals(summary: dict, job: Job, settings: Settings) -> None:
 
 
 def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
+    """Keep logging and telemetry context bound by one job from leaking into its caller or the next job."""
+    from video_studio.telemetry import job_isolation_scope
+
+    with job_isolation_scope():
+        return copy_context().run(_execute, job_id, settings, providers, final_attempt)
+
+
+def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
     job = claim(job_id)
     if job is None:
         with session_scope() as db:
@@ -328,22 +339,7 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
     log.info("job started", extra={"attempt": job.attempts})
     from video_studio.templates import Look, get_template
 
-    uploaded = job.source_upload_id is not None
-    voiceover = None
-    if not uploaded:
-        template = get_template(job.template)
-        opts = job.options or {}
-        look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
-        providers = providers or _job_providers(settings, template, job.tenant_id, opts)
-        if opts.get("script"):
-            providers = _with_custom_script(providers, job.options["script"])
-    captions = None if uploaded else _caption_choice(job, settings)
-    if captions is not None and providers is not None and providers.director is not None:
-        # The director renders its own captions; a job that picks its caption look runs the one-shot pipeline.
-        from dataclasses import replace
-
-        providers = replace(providers, director=None)
-    directory = job_dir(settings.data_dir, job.tenant_id, job.id)
+    directory = None
     last = {"t": 0.0, "p": -1.0}
 
     def on_progress(fraction: float, detail: str) -> None:
@@ -356,6 +352,22 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
 
     try:
         with _Heartbeat(job_id):
+            directory = job_dir(settings.data_dir, job.tenant_id, job.id)
+            uploaded = job.source_upload_id is not None
+            voiceover = None
+            if not uploaded:
+                template = get_template(job.template)
+                opts = job.options or {}
+                look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
+                providers = providers or _job_providers(settings, template, job.tenant_id, opts)
+                if opts.get("script"):
+                    providers = _with_custom_script(providers, job.options["script"])
+            captions = None if uploaded else _caption_choice(job, settings)
+            if captions is not None and providers is not None and providers.director is not None:
+                # The director renders its own captions; a job that picks its caption look runs the one-shot pipeline.
+                from dataclasses import replace
+
+                providers = replace(providers, director=None)
             if not uploaded:
                 voiceover = _voiceover(job, settings)
             if uploaded:
@@ -394,7 +406,8 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
         if retryable and not final_attempt:
             _set(job_id, status=JobStatus.QUEUED, error=str(exc)[:2000])
             raise RetryableJobError(str(exc)) from exc
-        _set(job_id, status=JobStatus.FAILED, error=str(exc)[:2000], finished_at=utcnow(), result=_partial(directory))
+        partial = _partial(directory) if directory is not None and directory.is_dir() else None
+        _set(job_id, status=JobStatus.FAILED, error=str(exc)[:2000], finished_at=utcnow(), result=partial)
         return JobStatus.FAILED
     except Exception as exc:
         log.exception("job %s crashed", job_id)
