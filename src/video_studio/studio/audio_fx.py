@@ -7,6 +7,7 @@ import math
 import re
 import subprocess
 import tempfile
+from array import array
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -207,10 +208,10 @@ def _context_loudness(src: Path, start_ms: int, end_ms: int, total_ms: int, tmp:
     parts: list[str] = []
     if start_ms > 0:
         a = max(0, start_ms - CONTEXT_MS) / 1000
-        parts.append(f"[0:a]atrim={a}:{start_ms / 1000},asetpts=PTS-STARTPTS[c{len(parts)}]")
+        parts.append(f"[0:a]atrim=start={a}:end={start_ms / 1000},asetpts=PTS-STARTPTS[c{len(parts)}]")
     if end_ms < total_ms:
         b = min(total_ms, end_ms + CONTEXT_MS) / 1000
-        parts.append(f"[0:a]atrim={end_ms / 1000}:{b},asetpts=PTS-STARTPTS[c{len(parts)}]")
+        parts.append(f"[0:a]atrim=start={end_ms / 1000}:end={b},asetpts=PTS-STARTPTS[c{len(parts)}]")
     if not parts:
         return None
     labels = "".join(f"[c{i}]" for i in range(len(parts)))
@@ -219,6 +220,29 @@ def _context_loudness(src: Path, start_ms: int, end_ms: int, total_ms: int, tmp:
     _ffmpeg(["-i", str(src), "-filter_complex", graph, "-map", "[o]", "-c:a", "pcm_f32le", str(out)], timeout)
     value = _loudnorm_json(out, "", timeout)["input_i"]
     return value if math.isfinite(value) and value > SILENCE_LUFS else None
+
+
+def _f32_samples(path: Path) -> array[float]:
+    samples = array("f")
+    samples.frombytes(path.read_bytes())
+    return samples
+
+
+def _crossfade_into(rep_samples: array[float], edge_samples: array[float], channels: int, *, at_head: bool) -> None:
+    """Apply an equal-power quarter-sine (`qsin`) crossfade in place on `rep_samples`."""
+    frames = min(len(rep_samples), len(edge_samples)) // channels
+    if frames <= 0:
+        return
+    rep_offset = 0 if at_head else len(rep_samples) - frames * channels
+    edge_offset = 0 if at_head else len(edge_samples) - frames * channels
+    for k in range(frames):
+        theta = 0.5 * math.pi * (k + 1) / (frames + 1)
+        w_edge = math.cos(theta) if at_head else math.sin(theta)
+        w_rep = math.sin(theta) if at_head else math.cos(theta)
+        r_base = rep_offset + k * channels
+        e_base = edge_offset + k * channels
+        for ch in range(channels):
+            rep_samples[r_base + ch] = edge_samples[e_base + ch] * w_edge + rep_samples[r_base + ch] * w_rep
 
 
 def splice_phrase(
@@ -251,7 +275,9 @@ def splice_phrase(
     if end_ms > total_ms:
         raise AudioFxError(f"end_ms {end_ms} is past the end of the audio ({total_ms} ms)")
     rate = int(stream.get("sample_rate") or 48000)
-    fmt = f"aresample={rate},aformat=sample_fmts=fltp:sample_rates={rate}:channel_layouts={_layout(stream)}"
+    layout = _layout(stream)
+    channels = 1 if layout == "mono" else 2 if layout == "stereo" else max(1, int(stream.get("channels") or 2))
+    fmt = f"aresample={rate},aformat=sample_fmts=fltp:sample_rates={rate}:channel_layouts={layout}"
     trim = "silenceremove=start_periods=1:start_threshold=-50dB:detection=peak"
 
     with tempfile.TemporaryDirectory(prefix="audiofx-") as tmpname:
@@ -281,36 +307,83 @@ def splice_phrase(
             if target is not None and math.isfinite(have) and have > SILENCE_LUFS:
                 gain_db = max(-MAX_MATCH_GAIN_DB, min(MAX_MATCH_GAIN_DB, target - have))
 
+        # Crossfade the short join windows directly into the replacement PCM, then join sequentially via `concat`.
+        # FFmpeg 7.1's `acrossfade` races under multithreaded demuxing when the replacement hits EOF before input 0.
         cf = min(crossfade_ms, rep_ms // 3)
-        pieces: list[str] = []
         head_d = min(cf, total_ms - start_ms) if start_ms > 0 else 0
         tail_d = min(cf, end_ms) if end_ms < total_ms else 0
+
+        rep_f32 = tmp / "rep.f32"
+        _ffmpeg(["-i", str(rep), "-vn", "-af", f"volume={gain_db:.3f}dB", "-f", "f32le", str(rep_f32)], timeout)
+        rep_samples = _f32_samples(rep_f32)
+        if head_d > 0:
+            head_edge = tmp / "head_edge.f32"
+            _ffmpeg(
+                [
+                    "-i",
+                    str(src),
+                    "-vn",
+                    "-af",
+                    f"{fmt},atrim=start={start_ms / 1000}:end={(start_ms + head_d) / 1000},asetpts=PTS-STARTPTS",
+                    "-f",
+                    "f32le",
+                    str(head_edge),
+                ],
+                timeout,
+            )
+            _crossfade_into(rep_samples, _f32_samples(head_edge), channels, at_head=True)
+        if tail_d > 0:
+            tail_edge = tmp / "tail_edge.f32"
+            _ffmpeg(
+                [
+                    "-i",
+                    str(src),
+                    "-vn",
+                    "-af",
+                    f"{fmt},atrim=start={(end_ms - tail_d) / 1000}:end={end_ms / 1000},asetpts=PTS-STARTPTS",
+                    "-f",
+                    "f32le",
+                    str(tail_edge),
+                ],
+                timeout,
+            )
+            _crossfade_into(rep_samples, _f32_samples(tail_edge), channels, at_head=False)
+        mid = tmp / "mid.wav"
+        rep_f32.write_bytes(rep_samples.tobytes())
+        _ffmpeg(
+            [
+                "-f",
+                "f32le",
+                "-ar",
+                str(rate),
+                "-ch_layout",
+                layout,
+                "-i",
+                str(rep_f32),
+                "-c:a",
+                "pcm_f32le",
+                str(mid),
+            ],
+            timeout,
+        )
+
         graph: list[str] = []
+        pieces: list[str] = []
         if start_ms > 0:
-            graph.append(f"[0:a]atrim=0:{(start_ms + head_d) / 1000},asetpts=PTS-STARTPTS,{fmt}[head]")
-            pieces.append("head")
-        graph.append(f"[1:a]volume={gain_db:.3f}dB,asetpts=PTS-STARTPTS[rep]")
-        pieces.append("rep")
+            graph.append(f"[0:a]{fmt},atrim=start=0:end={start_ms / 1000},asetpts=PTS-STARTPTS[head]")
+            pieces.append("[head]")
+        graph.append(f"[1:a]{fmt},asetpts=PTS-STARTPTS[rep]")
+        pieces.append("[rep]")
         if end_ms < total_ms:
-            graph.append(f"[0:a]atrim={(end_ms - tail_d) / 1000},asetpts=PTS-STARTPTS,{fmt}[tail]")
-            pieces.append("tail")
-        joins = {"rep": head_d, "tail": tail_d}
-        current = pieces[0]
-        for i, name in enumerate(pieces[1:], start=1):
-            label = f"j{i}"
-            d = joins[name]
-            if d > 0:
-                graph.append(f"[{current}][{name}]acrossfade=d={d / 1000}:c1=qsin:c2=qsin[{label}]")
-            else:
-                graph.append(f"[{current}][{name}]concat=n=2:v=0:a=1[{label}]")
-            current = label
+            graph.append(f"[0:a]{fmt},atrim=start={end_ms / 1000},asetpts=PTS-STARTPTS[tail]")
+            pieces.append("[tail]")
         if len(pieces) == 1:
-            graph.append(f"[{current}]anull[out]")
+            graph[-1] = f"[1:a]{fmt},asetpts=PTS-STARTPTS[out]"
         else:
-            graph[-1] = graph[-1].rsplit("[", 1)[0] + "[out]"
+            graph.append(f"{''.join(pieces)}concat=n={len(pieces)}:v=0:a=1[out]")
         dst.parent.mkdir(parents=True, exist_ok=True)
         _ffmpeg(
-            ["-i", str(src), "-i", str(rep), "-filter_complex", ";".join(graph), "-map", "[out]", *codec, str(dst)],
+            ["-i", str(src), "-i", str(mid), "-filter_complex", ";".join(graph), "-map", "[out]", *codec, str(dst)],
             timeout,
         )
 

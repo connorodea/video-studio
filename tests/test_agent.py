@@ -72,6 +72,8 @@ class Script:
 def agent_on(monkeypatch, database):
     monkeypatch.setenv("VS_AGENT_ENABLED", "true")
     monkeypatch.setenv("VS_ANTHROPIC_API_KEY", KEY)
+    # create_job renders inline; a loaded host takes over the 120 s default. Tests of the limit set their own.
+    monkeypatch.setenv("VS_AGENT_MAX_RUN_SECONDS", "600")
     get_settings.cache_clear()
     with session_scope() as db:
         db.execute(delete(AgentLedgerEntry))  # the budget is deployment-wide, so each test starts from an empty month
@@ -130,6 +132,21 @@ def _results(request) -> list[dict]:
 
 
 # Off by default
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"agent_enabled": False},
+        {"agent_enabled": True, "anthropic_api_key": ""},
+        {"agent_enabled": True, "anthropic_api_key": "k", "agent_model": "other-model"},
+        {"agent_enabled": True, "anthropic_api_key": "k", "agent_monthly_budget_usd": 0},
+    ],
+)
+def test_unavailable_reason_is_a_full_sentence(overrides):
+    # The dashboard puts more words right after this text, so it must end a sentence by itself.
+    reason = runner.unavailable_reason(get_settings().model_copy(update=overrides))
+    assert reason and reason[0].isupper() and reason.endswith(".")
 
 
 def test_off_by_default_makes_no_call_and_stores_nothing(client, make_tenant, monkeypatch):
@@ -507,6 +524,7 @@ def test_tool_call_limit_still_answers_every_tool_use(client, make_tenant, model
 
 def test_paid_action_limit_refuses_more_videos(client, make_tenant, model, agent_on):
     agent_on.setenv("VS_AGENT_MAX_PAID_ACTIONS_PER_RUN", "1")
+    agent_on.setenv("VS_AGENT_MAX_RUN_SECONDS", "600")  # create_job renders inline; a loaded host takes over 120 s
     get_settings.cache_clear()
     tenant_id, h = make_tenant()
     calls = [

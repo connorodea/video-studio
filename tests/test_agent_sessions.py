@@ -93,13 +93,14 @@ def _user_texts(request: dict) -> list[str]:
     ]
 
 
-def _follow(client, h, conversation, seconds=30) -> list[dict]:
+def _follow(client, h, conversation, seconds=600) -> list[dict]:
+    # create_job renders inline; poll below the 4/s read rate limit so long renders never 429.
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         events = _events(client, h, conversation)
         if events and events[-1]["kind"] in ("run_finished", "waiting"):
             return events
-        time.sleep(0.05)
+        time.sleep(0.3)
     raise AssertionError(f"the run did not end: {events}")
 
 
@@ -335,7 +336,14 @@ def test_a_person_stopping_a_schedule_run_does_not_count_as_a_failure(client, ma
 
     def stop():
         with session_scope() as db:
-            run = db.execute(select(AgentRun).where(AgentRun.status == "running")).scalars().one()
+            # Scoped to this tenant: the suite shares one database, so other tests can leave running rows.
+            run = (
+                db.execute(
+                    select(AgentRun).where(AgentRun.tenant_id == uuid.UUID(tenant), AgentRun.status == "running")
+                )
+                .scalars()
+                .one()
+            )
             conversation, run_id = run.conversation_id, run.id
         runner.request_interrupt(get_settings(), uuid.UUID(tenant), conversation, run_id)
 

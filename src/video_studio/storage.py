@@ -8,6 +8,7 @@ import base64
 import hashlib
 import hmac
 import json
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -15,6 +16,9 @@ from pathlib import Path
 DOWNLOADABLE = {
     "output.mp4": "video/mp4",
     "captions.srt": "application/x-subrip",
+    # Written by uploaded-video jobs: WebVTT cues, and the words with a speaker number plus speaker turns.
+    "captions.vtt": "text/vtt; charset=utf-8",
+    "transcript.json": "application/json",
     "timeline.json": "application/json",
     # Written only for researched (medical) videos: fact sheet, verifier report, description with sources.
     "research.json": "application/json",
@@ -28,7 +32,6 @@ DOWNLOADABLE = {
     "transcript.txt": "text/plain; charset=utf-8",
     "transcript.srt": "application/x-subrip",
     "transcript.vtt": "text/vtt; charset=utf-8",
-    "transcript.json": "application/json",
     "edit.otio": "application/json",
     "edit.fcpxml": "application/xml",
     "edit.edl": "text/plain; charset=utf-8",
@@ -44,6 +47,14 @@ def available_downloads(directory: Path, only_existing: bool = False) -> list[st
     """Downloadable names for one job: the required files plus whichever optional ones it produced. A studio job
     (`only_existing`) has no required files: it lists what it made."""
     return [n for n in DOWNLOADABLE if (n not in OPTIONAL_DOWNLOADS and not only_existing) or (directory / n).is_file()]
+
+
+def check_writable(data_dir: Path) -> None:
+    """Raise OSError when the data directory cannot take a new file. The probe file is gone when this returns."""
+    data_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=data_dir) as probe:
+        probe.write(b"\0")
+        probe.flush()
 
 
 class SigningError(ValueError):

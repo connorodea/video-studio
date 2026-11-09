@@ -13,6 +13,25 @@ from typing import Literal
 from video_studio.client import Client, ClientConfig, ClientError
 
 
+def _safe_download_target(folder: Path, file_name: str) -> Path:
+    if file_name in {"", ".", ".."} or "/" in file_name or "\\" in file_name or Path(file_name).name != file_name:
+        raise ValueError(f"unsafe download file name: {file_name!r}")
+    root = folder.expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    dest = root / file_name
+    if dest.is_symlink() or not dest.resolve().is_relative_to(root):
+        raise ValueError(f"refusing to write outside destination folder: {file_name!r}")
+    return dest
+
+
+def _safe_save_path(save_to: str) -> Path:
+    target = Path(save_to).expanduser()
+    if target.is_symlink() or target.is_dir():
+        raise ValueError(f"refusing to overwrite symlink or directory: {save_to}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target
+
+
 def build_server(client_factory: Callable[[], Client] | None = None):
     from mcp.server.fastmcp import FastMCP
 
@@ -30,12 +49,15 @@ def build_server(client_factory: Callable[[], Client] | None = None):
         transition: str | None = None,
         effects: bool | None = None,
         webhook_url: str | None = None,
+        preset_id: str | None = None,
+        brand_kit_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict:
         """Queue one 9:16 narrated video about `topic`. Returns the job; poll job_status with its id.
 
         Counts against the account's quota. `script` narrates that text instead of writing one. See list_templates and
-        list_voices for valid names. `webhook_url` needs a signing secret (POST /v1/webhooks/secret). Reuse an
+        list_voices for valid names. `preset_id` / `brand_kit_id` (see list_presets) fill in the options you leave out.
+        `webhook_url` needs a signing secret (POST /v1/webhooks/secret). Reuse an
         `idempotency_key` to retry without making a second video."""
         return make_client().create_job(
             topic,
@@ -48,6 +70,8 @@ def build_server(client_factory: Callable[[], Client] | None = None):
             transition=transition,
             effects=effects,
             webhook_url=webhook_url,
+            preset_id=preset_id,
+            brand_kit_id=brand_kit_id,
         )
 
     @server.tool()
@@ -61,6 +85,24 @@ def build_server(client_factory: Callable[[], Client] | None = None):
         return make_client().files(job_id)
 
     @server.tool()
+    def list_presets(kind: str | None = None) -> list:
+        """Saved presets (production settings) and brand kits (a client's caption look). `kind` is "preset" or
+        "brand_kit". Pass an id to create_job as preset_id or brand_kit_id."""
+        return make_client().presets(kind)
+
+    @server.tool()
+    def create_preset(kind: str, name: str, config: dict) -> dict:
+        """Save a preset (config keys: template, voice, speed, visuals, transition, effects, caption_style,
+        caption_font, caption_emoji) or a brand_kit (caption_style, caption_font, caption_emoji, colors
+        {primary, accent}, logo_url). Names are unique per kind."""
+        return make_client().create_preset(kind, name, config)
+
+    @server.tool()
+    def delete_preset(preset_id: str) -> dict:
+        """Delete a preset or brand kit. Jobs already made from it keep their values."""
+        return make_client().delete_preset(preset_id)
+
+    @server.tool()
     def list_templates() -> list:
         """The video templates this server offers."""
         return make_client().templates()
@@ -69,6 +111,40 @@ def build_server(client_factory: Callable[[], Client] | None = None):
     def list_voices() -> list:
         """The narrator voices this account can use."""
         return make_client().voices()
+
+    @server.tool()
+    def suggest_clips(
+        srt: str | None = None,
+        segments: list[dict] | None = None,
+        min_seconds: int = 20,
+        max_seconds: int = 60,
+        count: int = 5,
+    ) -> dict:
+        """Best short-clip windows of a long video's transcript (Magic Clips).
+
+        Send the transcript as `srt` text or as `segments` ([{start_ms, end_ms, text}]), not both. Lengths are 15-300
+        seconds. Each clip has start_ms, end_ms, a `title` and a `virality` score (0-100: total, shareability,
+        hook_strength, story_quality, emotional_impact). Costs nothing; no video is made."""
+        return make_client().suggest_clips(
+            srt=srt, segments=segments, min_seconds=min_seconds, max_seconds=max_seconds, count=count
+        )
+
+    @server.tool()
+    def list_assets() -> list:
+        """The B-roll clips in this account's library (name, size, tags, license, author). Captioned videos match a
+        clip's tags to the narration and use it before any stock footage."""
+        return make_client().assets()
+
+    @server.tool()
+    def upload_asset(path: str, tags: str = "", license: str = "", author: str = "") -> dict:
+        """Add a local video file (.mp4, .mov, .webm, .mkv) to the B-roll library. `tags` is comma-separated; the words
+        in the file name count as tags too. `license` and `author` appear in the video's credits."""
+        return make_client().upload_asset(Path(path), tags, license, author)
+
+    @server.tool()
+    def delete_asset(name: str) -> dict:
+        """Remove a clip from the B-roll library by the name list_assets shows."""
+        return make_client().delete_asset(name)
 
     # ---------- the studio: media, transcripts, word edits, output ----------
 
@@ -223,7 +299,7 @@ def build_server(client_factory: Callable[[], Client] | None = None):
         """The current cut as a timeline for a desktop editor. Returns the text, or saves it to `save_to`."""
         text = make_client().studio_text(project(project_id) + "/timeline", {"format": format})
         if save_to:
-            Path(save_to).expanduser().write_text(text, encoding="utf-8")
+            _safe_save_path(save_to).write_text(text, encoding="utf-8")
             return f"saved {len(text)} characters to {save_to}"
         return text
 
@@ -260,12 +336,13 @@ def build_server(client_factory: Callable[[], Client] | None = None):
     @server.tool()
     def download_job_files(job_id: str, dest_dir: str, names: list[str] | None = None) -> dict:
         """Save a finished job's files (the video, transcripts, edit files, clips) into a folder on this computer."""
-        client, folder = make_client(), Path(dest_dir).expanduser()
+        client, folder = make_client(), Path(dest_dir)
         links = client.files(job_id)
         saved = {}
         for file_name, url in links.items():
             if names is None or file_name in names:
-                saved[file_name] = str(client.download(url, folder / file_name))
+                dest = _safe_download_target(folder, file_name)
+                saved[file_name] = str(client.download(url, dest))
         return {"saved": saved}
 
     @server.tool()
