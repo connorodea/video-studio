@@ -188,6 +188,12 @@ def test_client_endpoints_payload_and_params():
             return httpx.Response(200, json={"configured": True, "created_at": "2026-11-01T10:00:00"})
         if path == "/v1/jobs/job1/webhook":
             return httpx.Response(200, json={"status": "delivered", "attempts": 1})
+        if path == "/v1/channels/ch1/versions/2":
+            return httpx.Response(200, json={"version": 2, "config": {"niche": "tides"}})
+        if path == "/v1/channels/ch1/credential" and request.method == "PUT":
+            return httpx.Response(200, json={"id": "ch1", "credential": {"connected": True}})
+        if path == "/v1/channels/ch1/credential" and request.method == "DELETE":
+            return httpx.Response(204)
         raise AssertionError(path)
 
     c = Client(ClientConfig("http://api", "sek"), http=_mock(handler))
@@ -249,6 +255,13 @@ def test_client_endpoints_payload_and_params():
     assert seen[-1][:2] == ("GET", "/v1/webhooks/secret")
     assert c.job_webhook("job1")["status"] == "delivered"
     assert seen[-1][:2] == ("GET", "/v1/jobs/job1/webhook")
+    assert c.channel_version("ch1", 2) == {"version": 2, "config": {"niche": "tides"}}
+    assert seen[-1][:2] == ("GET", "/v1/channels/ch1/versions/2")
+    cred = {"client_id": "c", "client_secret": "s", "refresh_token": "r"}
+    assert c.put_channel_credential("ch1", cred)["credential"] == {"connected": True}
+    assert seen[-1][:2] == ("PUT", "/v1/channels/ch1/credential") and seen[-1][3] == cred
+    assert c.delete_channel_credential("ch1") is None  # 204 has no body
+    assert seen[-1][:2] == ("DELETE", "/v1/channels/ch1/credential")
 
 
 def test_client_default_http_uses_base_url_and_auth():
