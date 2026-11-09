@@ -162,6 +162,16 @@ class Client:
     def delete_caption_font(self, font_id: str) -> dict:
         return self._check(self.http.delete(f"/v1/caption-fonts/{font_id}"))
 
+    def assets(self) -> list:
+        return self._check(self._get("/v1/assets"))
+
+    def upload_asset(self, path: Path, tags: str = "", license: str = "", author: str = "") -> dict:
+        params = {"filename": path.name, "tags": tags, "license": license, "author": author}
+        return self._check(self.http.post("/v1/assets", params=params, content=path.read_bytes(), timeout=600))
+
+    def delete_asset(self, name: str) -> dict:
+        return self._check(self.http.delete(f"/v1/assets/{name}"))
+
     def channels(self) -> list:
         return self._check(self._get("/v1/channels"))
 
@@ -267,6 +277,22 @@ class Client:
 
     def transitions(self) -> list:
         return self._check(self._get("/v1/transitions"))
+
+    def suggest_clips(
+        self,
+        *,
+        srt: str | None = None,
+        segments: list[dict] | None = None,
+        min_seconds: int = 20,
+        max_seconds: int = 60,
+        count: int = 5,
+    ) -> dict:
+        body = {"min_seconds": min_seconds, "max_seconds": max_seconds, "count": count}
+        if srt is not None:
+            body["srt"] = srt
+        if segments is not None:
+            body["segments"] = segments
+        return self._check(self.http.post("/v1/clips/suggest", json=body))
 
     def create_batch(
         self,

@@ -126,9 +126,15 @@ def test_pipeline_renders_a_tightened_captioned_vertical_short(tmp_path):
     assert duration_ms < 4000 - 600  # the 1.1 s pause (and lead/tail) were cut
     assert summary["removed_ms"] > 600 and summary["cuts"] >= 1 and summary["kind"] == "upload"
     assert summary["hook"] == "Hello hook" and summary["language"] == "en"
+    speakers = json.loads((job / "speakers.json").read_text())
+    assert summary["speakers"] == speakers["speakers"] >= 1 and len(speakers["labels"]) == len(SPEECH_WORDS)
     srt = (job / "captions.srt").read_text()
     assert "Hello" in srt and "fast!" in srt
     assert (job / "captions.vtt").read_text().startswith("WEBVTT\n\n00:00:")
+    transcript = json.loads((job / "transcript.json").read_text())
+    assert transcript["language"] == "en" and len(transcript["words"]) == summary["words"]
+    assert transcript["speakers"] >= 1 and {w["speaker"] for w in transcript["words"]} <= set(speakers["labels"])
+    assert " ".join(t["text"] for t in transcript["turns"]) == " ".join(w["text"] for w in transcript["words"])
     edl = json.loads((job / "edl.json").read_text())
     assert any(r["reason"] == "silence" for r in edl["removals"])
     timeline = json.loads((job / "timeline.json").read_text())
@@ -270,22 +276,28 @@ def test_transcribe_timeout_scales_with_duration():
 @needs_ffmpeg
 @pytest.mark.render
 def test_transcription_that_overruns_its_timeout_fails_the_job(tmp_path, monkeypatch):
+    import threading
     import time
 
     monkeypatch.setattr(cp, "TRANSCRIBE_TIMEOUT_BASE_S", 0)
     monkeypatch.setattr(cp, "TRANSCRIBE_TIMEOUT_PER_S", 0.1)
     source = make_video(tmp_path / "talk.mp4", 4.0, "320x240")
+    release = threading.Event()
 
     def slow(_wav, _lang, _keep):
-        time.sleep(3)
+        release.wait(30)
         return list(SPEECH_WORDS), "en"
 
     started = time.monotonic()
-    with pytest.raises(RenderError, match="speech recognition took longer than"):
-        cp.run_caption_pipeline(
-            source, "mov", "g" * 64, tmp_path / "job", get_settings(), cp.CaptionOptions(), transcriber=slow
-        )
-    assert time.monotonic() - started < 3
+    try:
+        with pytest.raises(RenderError, match="speech recognition took longer than"):
+            cp.run_caption_pipeline(
+                source, "mov", "g" * 64, tmp_path / "job", get_settings(), cp.CaptionOptions(), transcriber=slow
+            )
+        # The transcriber would block for 30 s; a wide bound keeps a loaded host from failing this.
+        assert time.monotonic() - started < 20
+    finally:
+        release.set()
 
 
 class _FakeWhisper:
@@ -399,6 +411,19 @@ def test_jobs_that_arrive_during_a_load_share_one_load():
     assert len(calls) == 1
 
 
+def test_bad_takes_option_is_independent_of_fillers():
+    assert cp.CaptionOptions().remove_bad_takes is None
+    opts = cp.CaptionOptions(remove_fillers=False, remove_bad_takes=True)
+    assert opts.remove_bad_takes is True and opts.remove_fillers is False
+
+
+def test_silence_pace_option_is_validated_and_overrides_the_threshold():
+    assert cp.CaptionOptions().silence_pace is None
+    assert cp.CaptionOptions(silence_pace="fast").silence_pace == "fast"
+    with pytest.raises(ValidationError):
+        cp.CaptionOptions(silence_pace="warp")
+
+
 def test_broll_options_default_off_and_reject_unknown_layouts():
     assert cp.CaptionOptions().broll_frequency == 0
     assert cp.CaptionOptions(broll_frequency=40, broll_layout="pip-tr").broll_layout == "pip-tr"
@@ -484,6 +509,83 @@ def test_pipeline_inserts_broll_and_records_credits(tmp_path):
     assert len(asked) == summary["broll"]
 
 
+def test_manual_broll_option_validates_and_needs_no_frequency():
+    opts = cp.CaptionOptions(broll_manual=[{"start_ms": 1000, "end_ms": 3000, "query": "sea", "layout": "pip-tr"}])
+    assert opts.broll_frequency == 0 and opts.broll_manual[0].layout == "pip-tr"
+    with pytest.raises(ValueError):
+        cp.CaptionOptions(broll_manual=[{"start_ms": 3000, "end_ms": 1000, "query": "sea"}])
+    with pytest.raises(ValueError):
+        cp.CaptionOptions(broll_manual=[{"start_ms": 1000, "end_ms": 3000, "query": "sea", "layout": "spiral"}])
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_pipeline_places_manual_broll_at_the_given_times(tmp_path):
+    from video_studio.providers.base import MediaResult
+    from video_studio.timeline import Provenance
+
+    source = make_video(tmp_path / "talk.mp4", 4.0, "640x360")
+    clip = make_video(tmp_path / "stock.mp4", 3.0, "320x240")
+    asked: list[str] = []
+
+    def fetch(query, index, out_dir):
+        asked.append(query)
+        return MediaResult(clip, "video", Provenance(source="pexels", license="Pexels License", author="Ann"))
+
+    opts = cp.CaptionOptions(
+        style="pop",
+        remove_silences=False,
+        remove_fillers=False,
+        zoom=False,
+        hook_title=False,
+        broll_manual=[{"start_ms": 1000, "end_ms": 2500, "query": "harbor", "layout": "split-35"}],
+    )
+    job = tmp_path / "job"
+    summary = cp.run_caption_pipeline(
+        source,
+        "mov",
+        "e" * 64,
+        job,
+        get_settings(),
+        opts,
+        transcriber=fake_transcriber(_broll_words()),
+        broll_fetch=fetch,
+    )
+    assert asked == ["harbor"] and summary["broll"] == 1
+    slot = json.loads((job / "broll.json").read_text())["slots"][0]
+    assert (slot["start_ms"], slot["end_ms"], slot["layout"]) == (1000, 2500, "split-35")
+    assert probe(job / "output.mp4")["streams"]
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_pipeline_uses_the_tenant_asset_library_before_stock(tmp_path):
+    source = make_video(tmp_path / "talk.mp4", 4.0, "640x360")
+    library = tmp_path / "assets"
+    library.mkdir()
+    words = _broll_words()
+    for w in words:
+        make_video(library / f"{w.text.strip('.,').lower()}.mp4", 3.0, "320x240")
+    opts = cp.CaptionOptions(
+        style="pop", remove_silences=False, remove_fillers=False, zoom=False, hook_title=False, broll_frequency=60
+    )
+    job = tmp_path / "job"
+    summary = cp.run_caption_pipeline(
+        source,
+        "mov",
+        "e" * 64,
+        job,
+        get_settings(),
+        opts,
+        transcriber=fake_transcriber(words),
+        asset_dir=library,
+    )
+    saved = json.loads((job / "broll.json").read_text())
+    assert summary["broll"] >= 1
+    assert {c["source"] for c in saved["credits"]} == {"tenant-library"}
+    assert all(s["path"].startswith(str(library)) for s in saved["slots"])
+
+
 @needs_ffmpeg
 @pytest.mark.render
 def test_broll_failures_never_fail_the_job(tmp_path):
@@ -513,3 +615,82 @@ def test_broll_without_a_stock_key_is_skipped(tmp_path, monkeypatch):
         source, "mov", "f" * 64, tmp_path / "job", get_settings(), opts, transcriber=fake_transcriber()
     )
     assert summary["broll"] == 0
+
+
+# --- SEC-2: every B-roll input is read as a local file with a forced demuxer -----------------------------------------
+
+
+@needs_ffmpeg
+def test_broll_inputs_whitelist_file_and_force_the_demuxer(tmp_path):
+    mp4 = make_video(tmp_path / "a.mp4", 1.0, "160x120")
+    webm = make_video(tmp_path / "b.webm", 1.0, "160x120", "webm")
+    slots = [
+        cp.broll.BrollSlot(0, 1000, "sea", "full", str(mp4)),
+        cp.broll.BrollSlot(1000, 2000, "forest", "full", str(webm)),
+    ]
+    kept, args = cp.broll_inputs(slots)
+    assert kept == slots
+    assert args == [
+        "-protocol_whitelist", "file", "-f", "mov", "-i", str(mp4),
+        "-protocol_whitelist", "file", "-f", "matroska", "-i", str(webm),
+    ]  # fmt: skip
+
+
+def test_broll_inputs_use_the_library_sidecar_container(tmp_path):
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"\x1a\x45\xdf\xa3" + b"\x00" * 32)
+    (tmp_path / "c.json").write_text(json.dumps({"container": "matroska"}))
+    _, args = cp.broll_inputs([cp.broll.BrollSlot(0, 1000, "q", "full", str(clip))])
+    assert args == ["-protocol_whitelist", "file", "-f", "matroska", "-i", str(clip)]
+
+
+def test_broll_inputs_drop_a_clip_that_is_not_video(tmp_path):
+    good = tmp_path / "good.mp4"
+    good.write_bytes(b"\x00\x00\x00\x18ftypisom" + b"\x00" * 32)
+    evil = tmp_path / "evil.mp4"
+    evil.write_bytes(b"#EXTM3U\n#EXTINF:1,\nfile:///etc/passwd\n")
+    slots = [
+        cp.broll.BrollSlot(0, 1000, "q", "full", str(evil)),
+        cp.broll.BrollSlot(1000, 2000, "q", "full", str(good)),
+        cp.broll.BrollSlot(2000, 3000, "q", "full", str(tmp_path / "gone.mp4")),
+    ]
+    kept, args = cp.broll_inputs(slots)
+    assert kept == [slots[1]]
+    assert args == ["-protocol_whitelist", "file", "-f", "mov", "-i", str(good)]
+    assert str(evil) not in args
+
+
+def test_render_upload_passes_broll_through_the_guarded_inputs(tmp_path, monkeypatch):
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"\x00\x00\x00\x18ftypisom" + b"\x00" * 32)
+    evil = tmp_path / "evil.mp4"
+    evil.write_bytes(b"ffconcat version 1.0\nfile '/etc/passwd'\n")
+    seen = {}
+
+    def fake_run(cmd, timeout_s, total_s, progress):
+        seen["cmd"] = cmd
+        (tmp_path / "out.partial.mp4").write_bytes(b"x")
+
+    monkeypatch.setattr(cp, "_run_with_progress", fake_run)
+    edl = eo.Edl(3000, (eo.Segment(0, 3000, 0),), ())
+    slots = [
+        cp.broll.BrollSlot(500, 1500, "sea", "full", str(evil)),
+        cp.broll.BrollSlot(1500, 2500, "sea", "full", str(clip)),
+    ]
+    cp.render_upload(
+        tmp_path / "src.mp4", "mov", edl, (202, 360, 220, 0), None, tmp_path / "cap.txt",
+        tmp_path / "work", tmp_path / "out.mp4", 60, 3000, broll_slots=slots,
+    )  # fmt: skip
+    cmd = seen["cmd"]
+    assert str(evil) not in cmd
+    i = cmd.index(str(clip))
+    assert cmd[i - 5 : i] == ["-protocol_whitelist", "file", "-f", "mov", "-i"]
+    graph = (tmp_path / "work" / "upload_filters.txt").read_text()
+    assert "[2:v]" in graph and "[3:v]" not in graph  # the graph was built for the one clip that was kept
+
+
+def test_broll_inputs_drop_a_clip_whose_bytes_changed_after_the_check(tmp_path):
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"\x00\x00\x00\x18ftypisom" + b"\x00" * 32)
+    (tmp_path / "c.json").write_text(json.dumps({"container": "matroska"}))
+    assert cp.broll_inputs([cp.broll.BrollSlot(0, 1000, "q", "full", str(clip))]) == ([], [])

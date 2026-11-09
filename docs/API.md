@@ -262,6 +262,7 @@ curl -s -X POST "$BASE/v1/jobs" -H "Authorization: Bearer $KEY" -H "Content-Type
 | `style` | string | `"pop"` | A caption style id from `GET /v1/caption-styles` |
 | `remove_silences` | boolean | `true` | Cut pauses, dead air before the first word and after the last |
 | `silence_threshold_ms` | integer | `400` | 200–3000: pauses at least this long are cut (120 ms of breathing room stays on each side) |
+| `silence_pace` | string | none | `natural` (pauses ≥ 0.6 s), `fast` (≥ 0.2 s) or `extra_fast` (≥ 0.1 s); overrides `silence_threshold_ms` |
 | `remove_fillers` | boolean | `true` | Cut "um"/"uh"-type fillers and abandoned takes (a phrase restarted within 12 words) |
 | `zoom` | boolean | `true` | Alternate framing on every jump cut and punch in on emphasis words (numbers, superlatives, "!") |
 | `hook_title` | boolean | `true` | Show a title card for the first 2 s |
@@ -484,6 +485,23 @@ Responses: `200` — `{"tenant_id", "name", "plan", "limits": {"monthly_render_s
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/account"
 ```
 
+### `POST /v1/clips/suggest`
+
+Pick the best clip windows from a long video's transcript. Each clip carries a `title`, a `score`, the
+`reasons` it was picked and a `virality` breakdown: `total`, `shareability`, `hook_strength`,
+`story_quality` and `emotional_impact`, each 0-100 and computed from the transcript text alone.
+The call is synchronous and spends no provider money.
+
+Body: exactly one of `srt` (SubRip text) or `segments` (`start_ms`, `end_ms`, `text`); `min_seconds` and
+`max_seconds` (15-300, default 20 and 60); `count` (1-20, default 5).
+
+Responses: `200` — `{"clips": [...]}`; `422` — both or neither source, `min_seconds` above `max_seconds`, or out of range.
+
+```bash
+curl -s -X POST "$BASE/v1/clips/suggest" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"srt": "1\n00:00:00,000 --> 00:00:30,000\nHello there", "count": 3}'
+```
+
 ### `GET /v1/templates`
 
 List the templates usable by job and batch creation. Each entry's identifier is what
@@ -704,6 +722,19 @@ Body: `{"tools": [string]}`, the whole list: anything left out is taken back. Al
 tools in this conversation. 200 with the conversation. 422 for a name that is not a tool taking a grant. Works while the
 agent is off. See [AGENT.md](AGENT.md#grants).
 
+### `PUT /v1/agent/conversations/{conversation_id}/tool-modes`
+
+Body: `{"modes": {tool: "auto" | "ask" | "check_first"}}`, the whole setting: a tool left out goes back to `auto`, and
+earlier `check_first` yeses are cleared. 200 with the conversation (`tool_modes`, `approved_tools`). 422 for an unknown tool
+or mode. 404 for another tenant's conversation. Works while the agent is off. See [AGENT.md](AGENT.md#permission-modes).
+
+### `POST /v1/agent/conversations/{conversation_id}/runs/{run_id}/answer`
+
+Body: `{"approve": boolean}`. Answers a run whose `status` is `waiting`, and whose `asks` list `[{id, name, input}]` the
+tool calls. Waits for the run to go on, and returns the same `{run, reply}` as sending a message; the run can wait again.
+409 if the run is not waiting or another request answered it. 404 for another tenant's run. 503 while the agent is off.
+While a run waits, `POST .../messages` answers 409.
+
 ### `GET /v1/agent/costs`
 
 This tenant's money for one calendar month (UTC). Works while the agent is off. Query `month` (`YYYY-MM`, default this
@@ -730,6 +761,22 @@ tenant's conversation.
   when `charged_usd` is only the reservation), the four token counts and `note`.
 - `tool_call`: `tool`, `outcome`, `status_code`, `arguments`, `result` (the text the model got, at most 2000 characters;
   untrusted data), and for a paid tool that started a job, `job_id`, `job_status` and `provider_usd`.
+
+### `GET /v1/agent/memory`
+
+This tenant's notes, oldest first: `[{id, text, source, run_id, created_at}]`. `source` is `user` or `agent`; `run_id` is
+the run that wrote an agent's note. Works while the agent is off. See [AGENT.md](AGENT.md#memory).
+
+### `POST /v1/agent/memory`
+
+Body: `{"text": string}`, 1-300 characters; whitespace folds to one line. 201 with the note, or the note already kept with
+the same text. 422 if it is blank, holds control characters or looks like a key or token (the text is not echoed). 409 at
+the limit, `VS_AGENT_MEMORY_MAX_NOTES`. Works while the agent is off.
+
+### `DELETE /v1/agent/memory/{note_id}`
+
+200 with the deleted note. 404 if there is no such note on this tenant. The next run no longer sends it to the model. Works
+while the agent is off.
 
 ### `GET /v1/agent/tools`
 
@@ -927,6 +974,30 @@ One font. `404` when it does not exist or belongs to another tenant.
 Delete the font file and record. Finished videos keep their look (each job holds its own copy); a queued job
 that has not started rendering falls back to the default font. `404` when it does not exist or belongs to
 another tenant.
+
+## B-roll library
+
+Clips a tenant uploads are matched to the narration (by tags) and used before any stock footage when a captioned
+upload asks for B-roll. A clip is used in place; its `license` and `author` go into the video's credits. Every
+route is per tenant: another tenant's clips never appear and cannot be deleted.
+
+### `POST /v1/assets`
+
+Query: `filename`, `tags`, `license`, `author`. Raw video bytes as the body. `filename` must end in `.mp4`, `.mov`, `.webm` or `.mkv`; it is lower-cased and
+reduced to `a-z0-9-`, and its words are tags too. `tags` is comma-separated. Limits: `VS_ASSET_MAX_BYTES`
+(default 500 MiB, else `413`) and `VS_ASSETS_PER_TENANT` (default 200). Responses: `201` `AssetOut`
+(`name`, `size_bytes`, `tags`, `license`, `author`); `409` when the name exists or the limit is reached;
+`422` for a bad name, wrong ending or empty body.
+
+### `GET /v1/assets`
+
+This tenant's clips, sorted by name.
+
+### `DELETE /v1/assets/{name}`
+
+Deletes the clip and its tags. `404` when it does not exist or belongs to another tenant.
+
+The MCP server exposes `list_assets`, `upload_asset` and `delete_asset`.
 
 ## Channel profiles
 
@@ -1416,6 +1487,41 @@ Responses: `200` — the requested artifact (the schema declares no specific sha
 ```bash
 curl -fL -o video.mp4 "$VIDEO_URL"
 ```
+
+### `POST /v1/research`
+
+Research a video topic or medical/peptide subject (PubMed, ClinicalTrials.gov, OpenFDA, DailyMed, plus script
+synthesis) and return a concise spoken summary, key points, suggested angles, script preview and cited sources.
+Body: `{"topic": str (3-500), "mode": "auto" | "general" | "medical"}`. Authenticated with `Authorization: Bearer`.
+
+### `GET /v1/fish-agent/status`
+
+Return the Fish Audio WhatsApp & LiveKit Voice Agent configuration (`configured`, `agent_id`, `voice_id`, `tts_model`,
+webhook URLs) and the catalog of Studio voice actions (`research_topic` plus all `agent_tools.TOOLS` entries). See
+`docs/FISH_WHATSAPP_AGENT.md`.
+
+### `POST /v1/fish-agent/session`
+
+Mint a short-lived Fish Audio LiveKit WebRTC `SessionToken` for the authenticated tenant without exposing
+`VS_FISH_API_KEY` to the browser. Body: `{"client_timezone": str | null, "agent_id": str | null}`. Answers `503` when
+`VS_FISH_API_KEY` or the provisioned agent is missing.
+
+### `POST /v1/fish-agent/action`
+
+Unified Studio voice tool gateway (`{"action": str, "arguments": object | string | null, "confirm": bool}`). Dispatches
+`research_topic` or any registered Studio agent tool for the authenticated tenant; actions with `needs_grant` require
+`confirm: true` (`409` otherwise).
+
+### `POST /v1/fish-agent/webhooks/inbound`
+
+Fish Audio `call.inbound` conversation-init webhook for WhatsApp and telephony calls (verified via
+`X-Fish-Webhook-Signature` HMAC-SHA256 when `VS_FISH_WEBHOOK_SECRET` is configured; no bearer token). Returns
+`dynamic_variables` (`caller_number`, `called_number`, `channel`, `studio_name`).
+
+### `POST /v1/fish-agent/webhooks/events`
+
+Fish Audio post-call (`call.ended`, `call.analyzed`) webhook receiver with `X-Fish-Webhook-Signature` verification and
+`event_id` deduplication. Returns `{"received": true, "duplicate": bool, "event_type": str, "session_id": str}`.
 
 ## End-to-end walkthrough
 

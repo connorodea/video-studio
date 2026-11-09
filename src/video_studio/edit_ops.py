@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
+from difflib import SequenceMatcher
 
 # Disfluencies Whisper writes out when prompted to keep them. Ambiguous words ("like", "so", "well") are not here:
 # cutting them by word alone would remove meaning as often as it removes filler.
@@ -44,6 +45,22 @@ class CutOptions:
     remove_fillers: bool = True
     remove_retakes: bool = True
     min_segment_ms: int = 200  # kept ranges shorter than this (with no speech in them) are dropped
+
+
+# Pause paces: (shortest pause cut in ms, breathing room kept at each cut in ms, silencedetect minimum in s).
+# The pad shrinks with the pace so a short pause still has something left to cut.
+PACES = {"natural": (600, 120, 0.2), "fast": (200, 80, 0.2), "extra_fast": (100, 30, 0.1)}
+
+
+def pace_options(pace: str, **overrides) -> CutOptions:
+    if pace not in PACES:
+        raise ValueError(f"unknown silence pace; choose one of {', '.join(PACES)}")
+    min_ms, pad_ms, _ = PACES[pace]
+    return CutOptions(min_silence_ms=min_ms, keep_pad_ms=pad_ms, **overrides)
+
+
+def detect_min_s(pace: str | None) -> float:
+    return PACES[pace][2] if pace else 0.2
 
 
 @dataclass(frozen=True)
@@ -117,12 +134,18 @@ def is_filler(word: Word) -> bool:
     return _norm(word.text) in FILLERS
 
 
+def _same_word(a: str, b: str) -> bool:
+    """Equal, or spelled so alike (ASR drift: "gona"/"gonna") that it is the same spoken word. Short words must match
+    exactly: "we"/"he" are different words."""
+    return a == b or (min(len(a), len(b)) >= 4 and SequenceMatcher(None, a, b).ratio() >= 0.8)
+
+
 def find_retakes(words: Sequence[Word], min_run: int = 3, max_lookahead: int = 12) -> list[tuple[int, int]]:
     """Index ranges [i, j) of abandoned takes: the speaker starts a phrase, stops, and says it again.
 
-    A retake is detected when the `min_run` normalised words starting at i reappear starting at j, with
-    i < j <= i + max_lookahead. Words i..j-1 (the first, abandoned attempt) are removed; the second attempt
-    stays. Scans left to right and never overlaps two retakes.
+    A retake is detected when the `min_run` normalised words starting at i reappear starting at j (word for
+    word, allowing ASR spelling drift), with i < j <= i + max_lookahead. Words i..j-1 (the first, abandoned
+    attempt) are removed; the second attempt stays. Scans left to right and never overlaps two retakes.
     """
     norm = [_norm(w.text) for w in words]
     found: list[tuple[int, int]] = []
@@ -134,7 +157,7 @@ def find_retakes(words: Sequence[Word], min_run: int = 3, max_lookahead: int = 1
                 (
                     j
                     for j in range(i + 1, min(i + max_lookahead, len(words) - min_run) + 1)
-                    if norm[j : j + min_run] == run
+                    if all(_same_word(x, y) for x, y in zip(norm[j : j + min_run], run, strict=True))
                 ),
                 None,
             )
@@ -296,20 +319,25 @@ def to_output_ms(edl: Edl, src_ms: int) -> int | None:
     return None
 
 
-def remap_words(edl: Edl, words: Sequence[Word]) -> list[Word]:
-    """Words that survive the cut, re-timed to the output. A word is kept when its midpoint is kept."""
-    out: list[Word] = []
-    for w in words:
+def remap_words_indexed(edl: Edl, words: Sequence[Word]) -> list[tuple[int, Word]]:
+    """`remap_words` that also returns each surviving word's index in `words`, to carry per-word labels along."""
+    out: list[tuple[int, Word]] = []
+    for i, w in enumerate(words):
         mid = (w.start_ms + w.end_ms) // 2
         seg = next((s for s in edl.segments if s.src_start_ms <= mid < s.src_end_ms), None)
         if seg is None:
             continue
         start = seg.out_start_ms + max(w.start_ms, seg.src_start_ms) - seg.src_start_ms
         end = seg.out_start_ms + min(w.end_ms, seg.src_end_ms) - seg.src_start_ms
-        if out and start < out[-1].end_ms:
-            start = out[-1].end_ms
-        out.append(Word(w.text, start, max(start + 1, end)))
+        if out and start < out[-1][1].end_ms:
+            start = out[-1][1].end_ms
+        out.append((i, Word(w.text, start, max(start + 1, end))))
     return out
+
+
+def remap_words(edl: Edl, words: Sequence[Word]) -> list[Word]:
+    """Words that survive the cut, re-timed to the output. A word is kept when its midpoint is kept."""
+    return [w for _, w in remap_words_indexed(edl, words)]
 
 
 # ---------- auto-zoom ----------

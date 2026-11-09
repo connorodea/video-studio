@@ -6,9 +6,26 @@ export type Conversation = {
   id: string;
   title: string | null;
   granted_tools: string[];
+  tool_modes: Record<string, string>;
+  approved_tools: string[];
   created_at: string;
   updated_at: string;
 };
+
+export type ToolMode = "auto" | "ask" | "check_first";
+
+export const TOOL_MODES: { value: ToolMode; label: string }[] = [
+  { value: "auto", label: "No asking" },
+  { value: "check_first", label: "Check first" },
+  { value: "ask", label: "Always ask" },
+];
+
+/** The whole setting with one tool changed. The API replaces the whole setting and stores no "auto". */
+export function withToolMode(modes: Record<string, string>, name: string, mode: ToolMode): Record<string, string> {
+  const next = { ...modes };
+  delete next[name];
+  return mode === "auto" ? next : { ...next, [name]: mode };
+}
 
 export type ContentBlock =
   | { type: "text"; text: string }
@@ -19,9 +36,12 @@ export type AgentMessage = { seq: number; role: "user" | "assistant"; content: C
 
 export type ConversationDetail = Conversation & { messages: AgentMessage[] };
 
+export type AgentAsk = { id: string; name: string; input: unknown };
+
 export type AgentRun = {
   id: string;
   status: string;
+  asks?: AgentAsk[] | null;
   stop_reason: string | null;
   error: string | null;
   model: string;
@@ -104,7 +124,7 @@ export type ScheduleForm = {
 };
 
 /** The server refuses these on a schedule: a schedule that could make or restart schedules could multiply its spending. */
-export const NOT_FOR_SCHEDULES = new Set(["create_schedule", "resume_schedule", "cancel_schedule"]);
+export const NOT_FOR_SCHEDULES = new Set(["create_schedule", "resume_schedule", "cancel_schedule", "forget_note"]);
 
 function positive(text: string): number | null {
   const value = Number(text);
@@ -162,6 +182,19 @@ export function formatInZone(at: string, zone: string): string {
   } catch {
     return date.toLocaleString("en-US", { ...options, timeZone: "UTC" });
   }
+}
+
+export type AgentNote = {
+  id: string;
+  text: string;
+  source: "user" | "agent";
+  run_id: string | null;
+  created_at: string;
+};
+
+/** Who wrote a note, because the agent's own notes can be wrong. */
+export function noteAuthor(note: Pick<AgentNote, "source">): string {
+  return note.source === "agent" ? "Added by the agent" : "Added by you";
 }
 
 export type ClaudeCosts = {
@@ -273,7 +306,7 @@ export function titleFrom(text: string): string {
 
 /** What to tell the user when a run ended without a normal answer; null when it finished normally. */
 export function runProblem(run: Pick<AgentRun, "status" | "stop_reason">, reply: string | null): string | null {
-  if (run.status === "succeeded" || run.status === "running") return null;
+  if (run.status === "succeeded" || run.status === "running" || run.status === "waiting") return null;
   return reply ?? `This message stopped early: ${run.stop_reason ?? run.status}.`;
 }
 
@@ -293,19 +326,23 @@ const ALLOWED: Record<string, RegExp[]> = {
     /^status$/,
     /^tools$/,
     /^costs$/,
+    /^memory$/,
     /^conversations$/,
     new RegExp(`^schedules/${UUID}/occurrences$`, "i"),
     new RegExp(`^conversations/${UUID}$`, "i"),
     new RegExp(`^conversations/${UUID}/(runs|actions)$`, "i"),
   ],
   POST: [
+    /^memory$/,
     /^conversations$/,
     new RegExp(`^conversations/${UUID}/messages$`, "i"),
+    new RegExp(`^conversations/${UUID}/runs/${UUID}/answer$`, "i"),
     new RegExp(`^alerts/${UUID}/read$`, "i"),
     /^schedules$/,
     new RegExp(`^schedules/${UUID}/(pause|resume|cancel)$`, "i"),
   ],
-  PUT: [new RegExp(`^conversations/${UUID}/grants$`, "i")],
+  PUT: [new RegExp(`^conversations/${UUID}/(grants|tool-modes)$`, "i")],
+  DELETE: [new RegExp(`^memory/${UUID}$`, "i")],
 };
 
 /** The dashboard forwards only these paths, so a crafted path cannot reach any other API route with the user's key. */
