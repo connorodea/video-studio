@@ -10,12 +10,13 @@ reads the route table below: it fails if a route is missing or a tool does not e
 |---|---|---|
 | Script | write, store, change and delete a draft; narrate given text | |
 | Scenes | choose template and transition when it starts a video | reorder scenes, replace or remake one scene after render (VS-08-004) |
-| Captions | change words, timing and the look of all captions; style, font and icons at start; caption and cut an upload, including the pause length | change one caption's look alone; translate (VS-07-006) |
+| Captions | change words, timing and the look of all captions; style, font and icons at start; caption and cut an upload, including pause pace, bad-take removal, zoom style, hook template, aspect and B-roll | change one caption's look alone |
 | Effects | turn the template's effects on or off at start | change effects on a finished video: make a new one |
 | Voice | choose voice and speed, or narrate with an audio upload, at start | change the voice of a finished video: make a new one (the edit reuses the narration) |
-| Visuals | choose AI or stock at start; read the cost of each | swap visuals on a finished video (VS-08-004); use a tenant media library (VS-08-006) |
-| Exports | vertical, square, landscape | 4:5, 60 fps, GIF, VTT (VS-08-009) |
-| Trim | cut pauses and filler words of an upload at start | trim or split any finished video (VS-08-002, VS-08-005) |
+| Visuals | choose AI or stock at start; read the cost of each; automatic or placed B-roll on uploads | swap visuals on a finished video (VS-08-004) |
+| Saved defaults | pass a channel profile, preset or brand kit id to `create_job` | list or edit presets, channels or publications from chat |
+| Exports | vertical, square, landscape; 9:16, 4:5, 1:1, 16:9 or original at upload caption start | 4:5 on generated jobs, 60 fps, GIF, VTT (VS-08-009) |
+| Trim | cut pauses, filler words and bad takes of an upload at start | trim or split any finished video (VS-08-002, VS-08-005) |
 | Upload-made videos | caption and cut once | edit or export them afterward: the API answers 409 |
 
 To restyle only, `edit_job` still needs one caption named, because `POST /v1/jobs/{id}/edits` requires one. The tool tells
@@ -33,6 +34,7 @@ the model to send that caption's present words.
 | `POST /v1/jobs/{job_id}/cancel` | `cancel_job` | |
 | `POST /v1/jobs/{job_id}/edits` | `edit_job` | |
 | `POST /v1/jobs/{job_id}/exports` | `export_job` | |
+| `POST /v1/jobs/{job_id}/translations` | none | not yet: translation child jobs have no agent tool yet |
 | `POST /v1/jobs/{job_id}/purge` | `purge_job` | |
 | `GET /v1/jobs/{job_id}/files` | `list_job_files` | |
 | `GET /v1/jobs/{job_id}/webhook` | none | webhook set-up stays with the user |
@@ -78,3 +80,34 @@ the model to send that caption's present words.
 | `POST /v1/billing/checkout` | none | money: the user's act |
 | `POST /v1/billing/portal` | none | money: the user's act |
 | `POST /v1/billing/webhook` | none | called by Stripe |
+| `POST /v1/clips/suggest` | none | not yet: clip scoring has no agent tool yet |
+| `POST /v1/research` | none | not yet: standalone web research is not exposed to the chat model |
+| `POST /v1/assets` | none | only the user sends a file |
+| `GET /v1/assets` | none | not yet: asset library browsing stays on the dashboard |
+| `DELETE /v1/assets/{name}` | none | not yet: asset library deletion stays on the dashboard |
+| `POST /v1/presets` | none | not yet: presets and brand kits are managed on the dashboard; `create_job` accepts their ids |
+| `GET /v1/presets` | none | not yet: presets and brand kits are managed on the dashboard |
+| `GET /v1/presets/{preset_id}` | none | not yet: presets and brand kits are managed on the dashboard |
+| `PATCH /v1/presets/{preset_id}` | none | not yet: presets and brand kits are managed on the dashboard |
+| `DELETE /v1/presets/{preset_id}` | none | not yet: presets and brand kits are managed on the dashboard |
+| `POST /v1/channels` | none | channel set-up stays with the user; `create_job` accepts `channel_id` |
+| `GET /v1/channels` | none | not yet: channel management stays on the dashboard |
+| `GET /v1/channels/{profile_id}` | none | not yet: channel management stays on the dashboard |
+| `PATCH /v1/channels/{profile_id}` | none | channel set-up stays with the user |
+| `GET /v1/channels/{profile_id}/versions/{version}` | none | not yet: channel history stays on the dashboard |
+| `PUT /v1/channels/{profile_id}/credential` | none | a credential must not pass through the model |
+| `DELETE /v1/channels/{profile_id}/credential` | none | credential set-up stays with the user |
+| `POST /v1/publications` | none | publishing to outside platforms stays with the user |
+| `GET /v1/publications` | none | not yet: publication queue stays on the dashboard |
+| `GET /v1/publications/{pub_id}` | none | not yet: publication queue stays on the dashboard |
+| `PATCH /v1/publications/{pub_id}` | none | publishing metadata stays with the user |
+| `POST /v1/publications/{pub_id}/approve` | none | only a human approves a publication |
+| `POST /v1/publications/{pub_id}/submit` | none | publishing to outside platforms stays with the user |
+| `POST /v1/publications/{pub_id}/cancel` | none | publication control stays with the user |
+| `POST /v1/publications/{pub_id}/reconcile` | none | operator reconciliation stays with the user |
+| `POST /v1/publications/{pub_id}/resolve` | none | operator resolution stays with the user |
+| `GET /v1/fish-agent/status` | none | voice phone-agent status is for the browser widget |
+| `POST /v1/fish-agent/session` | none | live voice sessions are started by the user |
+| `POST /v1/fish-agent/action` | none | called by the Fish voice session bridge |
+| `POST /v1/fish-agent/webhooks/inbound` | none | called by Fish Audio |
+| `POST /v1/fish-agent/webhooks/events` | none | called by Fish Audio |

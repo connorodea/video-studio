@@ -81,7 +81,11 @@ def _in_background(work: Callable[[], Any]) -> None:
             _release_background_slot()
 
     context = contextvars.copy_context()
-    threading.Thread(target=context.run, args=(body,), name="agent-run", daemon=True).start()
+    try:
+        threading.Thread(target=context.run, args=(body,), name="agent-run", daemon=True).start()
+    except BaseException:
+        _release_background_slot()
+        raise
 
 
 class ConversationCreate(BaseModel):
