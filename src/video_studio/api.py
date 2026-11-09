@@ -13,9 +13,11 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import DataError, IntegrityError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
 
 from video_studio import __version__, openapi_doc
+from video_studio.backpressure import RETRY_AFTER_S, InflightLimitMiddleware
 from video_studio.caption_pipeline import CaptionOptions
 from video_studio.config import get_settings
 from video_studio.db import TERMINAL, ApiKey, Batch, Job, JobStatus, Tenant, get_session, hash_key, utcnow
@@ -37,6 +39,8 @@ configure_logging(get_settings().log_level)
 app = FastAPI(title="Video Studio API", version=__version__)
 openapi_doc.install(app)
 init_telemetry("api", get_settings())
+# Added first, so it runs inside the request context and refused requests still count in the metrics.
+app.add_middleware(InflightLimitMiddleware, limit=get_settings().api_max_inflight, exempt=("/health", "/v1/media/"))
 app.add_middleware(RequestContextMiddleware)
 
 DbSession = Annotated[Session, Depends(get_session)]
@@ -75,11 +79,9 @@ def current_tenant(request: Request, db: DbSession, authorization: Annotated[str
     bind(tenant_id=str(key.tenant_id))
     limiter = _limiter()
     if limiter:
-        from video_studio.ratelimit import LIMITS
+        from video_studio.ratelimit import LIMITS, tier_for
 
-        kind = "read" if request.method in ("GET", "HEAD") else "write"
-        if request.method == "PATCH" and request.url.path.startswith("/v1/uploads/"):
-            kind = "upload"
+        kind = tier_for(request.method, request.url.path)
         verdict = limiter.hit(f"{key.id}:{kind}", LIMITS[kind])
         if not verdict.allowed:
             audit("rate_limited", kind=kind)
@@ -324,9 +326,17 @@ def _db_unavailable(_request: Request, exc: OperationalError) -> JSONResponse:
     return JSONResponse({"detail": "database unavailable"}, status_code=503, headers={"Retry-After": "5"})
 
 
+@app.exception_handler(PoolTimeoutError)
+def _db_pool_exhausted(_request: Request, _exc: PoolTimeoutError) -> JSONResponse:
+    log.error("database connection pool exhausted")
+    return JSONResponse(
+        {"detail": "server busy, retry shortly"}, status_code=503, headers={"Retry-After": str(RETRY_AFTER_S)}
+    )
+
+
 @app.get("/health")
-def health() -> dict:
-    """Liveness: the process is up. Use /ready for dependency checks."""
+async def health() -> dict:
+    """Liveness: the process is up. Use /ready for dependency checks. Async, so it needs no worker thread."""
     return {"status": "ok", "version": __version__}
 
 
@@ -1739,19 +1749,29 @@ def media(token: str) -> FileResponse:
 
 # Upload routes live in their own module; imported last because it uses TenantId and DbSession from here.
 from video_studio.agent_api import router as _agent_router  # noqa: E402
+from video_studio.agent_cost_api import router as _agent_cost_router  # noqa: E402
+from video_studio.agent_memory_api import router as _agent_memory_router  # noqa: E402
 from video_studio.agent_schedule_api import router as _agent_schedule_router  # noqa: E402
+from video_studio.asset_api import router as _asset_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.channel_api import router as _channel_router  # noqa: E402
 from video_studio.clips_api import router as _clips_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
+from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
+from video_studio.publication_api import router as _publication_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402
 
 app.include_router(_upload_router)
+app.include_router(_agent_memory_router)
 app.include_router(_caption_router)
 app.include_router(_clips_router)
+app.include_router(_asset_router)
 app.include_router(_channel_router)
+app.include_router(_publication_router)
 app.include_router(_draft_router)
 app.include_router(_webhook_router)
 app.include_router(_agent_router)
 app.include_router(_agent_schedule_router)
+app.include_router(_agent_cost_router)
+app.include_router(_fish_agent_router)

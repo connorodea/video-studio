@@ -4,6 +4,7 @@ import logging
 import shutil
 import time
 import uuid
+from contextvars import copy_context
 
 from sqlalchemy import and_, func, or_, select, update
 
@@ -172,6 +173,7 @@ def _max_duration_ms(tenant_id: uuid.UUID) -> int:
 
 def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dict:
     """Caption an uploaded video. The source is read from local storage, or fetched from S3 when missing."""
+    from video_studio.asset_library import library_dir
     from video_studio.caption_pipeline import CaptionOptions, run_caption_pipeline
     from video_studio.db import Upload, UploadStatus
     from video_studio.ingest import source_path
@@ -199,6 +201,7 @@ def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dic
         is_cancelled=lambda: _cancel_requested(job.id),
         on_progress=on_progress,
         max_output_ms=_max_duration_ms(job.tenant_id),
+        asset_dir=library_dir(settings.data_dir, job.tenant_id),
     )
 
 
@@ -314,6 +317,14 @@ def _record_visuals(summary: dict, job: Job, settings: Settings) -> None:
 
 
 def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
+    """Keep logging and telemetry context bound by one job from leaking into its caller or the next job."""
+    from video_studio.telemetry import job_isolation_scope
+
+    with job_isolation_scope():
+        return copy_context().run(_execute, job_id, settings, providers, final_attempt)
+
+
+def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
     job = claim(job_id)
     if job is None:
         with session_scope() as db:

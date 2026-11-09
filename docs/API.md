@@ -160,6 +160,10 @@ error. The error does not quote the URL.
 When the database is unavailable, every endpoint that needs it returns `503 {"detail":"database unavailable"}`
 with `Retry-After: 5`.
 
+When the server already has `VS_API_MAX_INFLIGHT` requests in flight (default 50), or no database connection frees up
+within `VS_DB_POOL_TIMEOUT_S`, an endpoint returns `503 {"detail":"server busy, retry shortly"}` with `Retry-After: 1`.
+`/health` and `/v1/media/{token}` are not limited.
+
 ### `GET /metrics`
 
 Prometheus text-format exposition. Job counts come from the database, so they include
@@ -717,6 +721,62 @@ Body: `{"tools": [string]}`, the whole list: anything left out is taken back. Al
 tools in this conversation. 200 with the conversation. 422 for a name that is not a tool taking a grant. Works while the
 agent is off. See [AGENT.md](AGENT.md#grants).
 
+### `PUT /v1/agent/conversations/{conversation_id}/tool-modes`
+
+Body: `{"modes": {tool: "auto" | "ask" | "check_first"}}`, the whole setting: a tool left out goes back to `auto`, and
+earlier `check_first` yeses are cleared. 200 with the conversation (`tool_modes`, `approved_tools`). 422 for an unknown tool
+or mode. 404 for another tenant's conversation. Works while the agent is off. See [AGENT.md](AGENT.md#permission-modes).
+
+### `POST /v1/agent/conversations/{conversation_id}/runs/{run_id}/answer`
+
+Body: `{"approve": boolean}`. Answers a run whose `status` is `waiting`, and whose `asks` list `[{id, name, input}]` the
+tool calls. Waits for the run to go on, and returns the same `{run, reply}` as sending a message; the run can wait again.
+409 if the run is not waiting or another request answered it. 404 for another tenant's run. 503 while the agent is off.
+While a run waits, `POST .../messages` answers 409.
+
+### `GET /v1/agent/costs`
+
+This tenant's money for one calendar month (UTC). Works while the agent is off. Query `month` (`YYYY-MM`, default this
+month); 422 for anything else.
+
+`{month, model, price_version, tenant_cap_usd, claude, provider}`.
+
+- `claude`: `{reconciled_usd, estimated_usd, charged_usd, reserved_for_reconciled_usd, model_calls, reconciled_calls,
+  estimated_calls, uncertain_calls, refused_calls, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens}`.
+  `charged_usd` is `reconciled_usd` plus `estimated_usd`.
+- `provider`: `{recorded_usd, jobs, jobs_with_a_record, agent_recorded_usd, agent_jobs, not_recorded}`. Only what jobs wrote
+  down; `not_recorded` lists what is not counted. Not added to the Claude money. See
+  [AGENT.md](AGENT.md#costs-and-traces).
+
+### `GET /v1/agent/conversations/{conversation_id}/trace`
+
+What each run did, newest run first. Works while the agent is off. Query `limit` (1-50 runs, default 20). 404 for another
+tenant's conversation.
+
+`[{run, events}]`, with `run` as in the runs list and `events` in the order they happened, each with `kind`, `at` and
+`finished_at`:
+
+- `model_call`: `state`, `model`, `price_version`, `provider_message_id`, `reserved_usd`, `charged_usd`, `estimated` (true
+  when `charged_usd` is only the reservation), the four token counts and `note`.
+- `tool_call`: `tool`, `outcome`, `status_code`, `arguments`, `result` (the text the model got, at most 2000 characters;
+  untrusted data), and for a paid tool that started a job, `job_id`, `job_status` and `provider_usd`.
+
+### `GET /v1/agent/memory`
+
+This tenant's notes, oldest first: `[{id, text, source, run_id, created_at}]`. `source` is `user` or `agent`; `run_id` is
+the run that wrote an agent's note. Works while the agent is off. See [AGENT.md](AGENT.md#memory).
+
+### `POST /v1/agent/memory`
+
+Body: `{"text": string}`, 1-300 characters; whitespace folds to one line. 201 with the note, or the note already kept with
+the same text. 422 if it is blank, holds control characters or looks like a key or token (the text is not echoed). 409 at
+the limit, `VS_AGENT_MEMORY_MAX_NOTES`. Works while the agent is off.
+
+### `DELETE /v1/agent/memory/{note_id}`
+
+200 with the deleted note. 404 if there is no such note on this tenant. The next run no longer sends it to the model. Works
+while the agent is off.
+
 ### `GET /v1/agent/tools`
 
 What the agent can do: `[{name, description, paid, needs_grant}]`.
@@ -914,6 +974,30 @@ Delete the font file and record. Finished videos keep their look (each job holds
 that has not started rendering falls back to the default font. `404` when it does not exist or belongs to
 another tenant.
 
+## B-roll library
+
+Clips a tenant uploads are matched to the narration (by tags) and used before any stock footage when a captioned
+upload asks for B-roll. A clip is used in place; its `license` and `author` go into the video's credits. Every
+route is per tenant: another tenant's clips never appear and cannot be deleted.
+
+### `POST /v1/assets`
+
+Query: `filename`, `tags`, `license`, `author`. Raw video bytes as the body. `filename` must end in `.mp4`, `.mov`, `.webm` or `.mkv`; it is lower-cased and
+reduced to `a-z0-9-`, and its words are tags too. `tags` is comma-separated. Limits: `VS_ASSET_MAX_BYTES`
+(default 500 MiB, else `413`) and `VS_ASSETS_PER_TENANT` (default 200). Responses: `201` `AssetOut`
+(`name`, `size_bytes`, `tags`, `license`, `author`); `409` when the name exists or the limit is reached;
+`422` for a bad name, wrong ending or empty body.
+
+### `GET /v1/assets`
+
+This tenant's clips, sorted by name.
+
+### `DELETE /v1/assets/{name}`
+
+Deletes the clip and its tags. `404` when it does not exist or belongs to another tenant.
+
+The MCP server exposes `list_assets`, `upload_asset` and `delete_asset`.
+
 ## Channel profiles
 
 A channel profile describes one YouTube channel a tenant runs: audience, niche, language, tone, series,
@@ -966,6 +1050,65 @@ YouTube refused the lookup; `503` the server cannot seal secrets (`VS_SIGNING_SE
 ### `DELETE /v1/channels/{profile_id}/credential`
 
 Forget the credential. Responses: `204`; `404`.
+
+## Publications
+
+A publication is the reviewed intent to put one finished job's `output.mp4` on one channel profile. Nothing here
+uploads: the worker (`VS_PUBLISHING_ENABLED=true`) claims `approved` rows. CLI: `video-studio publications`. States and recovery rules:
+[docs/PUBLICATIONS.md](PUBLICATIONS.md). All routes are tenant-scoped; another tenant's id is `404`.
+`PublicationOut` has `id`, `channel_id`, `job_id`, `state`, `metadata` (title, description, tags, privacy, kind,
+disclosures, `destination_channel_id`, `channel_version`), `metadata_version`, `artifact_sha256`,
+`approved_metadata_version`, `approved_at`, `publish_at` (UTC), `publish_at_local` (channel time zone),
+`display_timezone`, `external_video_id`, `has_upload_session` (the session URI itself is never returned),
+`attempts`, `next_attempt_at`, `last_error`, `last_error_kind`, `created_at`, `updated_at`.
+
+### `POST /v1/publications`
+
+Body: `{"job_id": uuid, "channel_id": uuid?, "title"?, "description"?, "tags"?, "privacy": "private"|"unlisted"|"public" (default private), "publish_at": RFC 3339?, "next_slot": bool?}`.
+`channel_id` defaults to the job's channel. Title, description and tags default to the job's `metadata.json`, else
+the topic; the channel's `description_notice` and synthetic-media setting are applied. `next_slot` schedules at the
+channel's next cadence slot. Responses: `201` draft; `404` job or channel not found; `409` job not succeeded or
+purged, `output.mp4` not on this server, job made for a different channel, or a live publication of this video
+on this channel already exists (`detail.existing_id`); `422` no channel, `publish_at` in the past or not private,
+`publish_at` with `next_slot`, or no cadence.
+
+### `GET /v1/publications`
+
+Newest first. Query: `channel_id`, `state`, `limit` (1–500, default 100).
+
+### `GET /v1/publications/{pub_id}`
+
+One `PublicationOut`; `404` if it is not yours.
+
+### `PATCH /v1/publications/{pub_id}`
+
+Body: any of `title`, `description`, `tags`, `privacy`, `publish_at` (`null` clears it). A change bumps
+`metadata_version` and drops the approval (state back to `awaiting_review`); an identical value changes nothing.
+`409` once the video is uploading or on YouTube.
+
+### `POST /v1/publications/{pub_id}/submit`
+
+Draft → awaiting_review.
+
+### `POST /v1/publications/{pub_id}/approve`
+
+Body `{"metadata_version": int, "artifact_sha256": str}`: both must
+match what is current, else `409`.
+
+### `POST /v1/publications/{pub_id}/cancel`
+
+Returns `{"publication": PublicationOut, "note": str}`; it is `409`
+once YouTube holds the video (change or delete it in YouTube Studio).
+
+### `POST /v1/publications/{pub_id}/reconcile`
+
+Only for `reconciliation_required`. Asks YouTube about the saved upload session and never uploads
+(`502` if YouTube does not answer).
+
+### `POST /v1/publications/{pub_id}/resolve`
+
+Only for `reconciliation_required`, after you checked the channel. Body: `{"video_id": str}` (found on the channel → `processing`) or
+`{"confirmed_absent": true}` (→ `approved`, will upload again).
 
 ### `POST /v1/uploads`
 
@@ -1344,6 +1487,41 @@ Responses: `200` — the requested artifact (the schema declares no specific sha
 curl -fL -o video.mp4 "$VIDEO_URL"
 ```
 
+### `POST /v1/research`
+
+Research a video topic or medical/peptide subject (PubMed, ClinicalTrials.gov, OpenFDA, DailyMed, plus script
+synthesis) and return a concise spoken summary, key points, suggested angles, script preview and cited sources.
+Body: `{"topic": str (3-500), "mode": "auto" | "general" | "medical"}`. Authenticated with `Authorization: Bearer`.
+
+### `GET /v1/fish-agent/status`
+
+Return the Fish Audio WhatsApp & LiveKit Voice Agent configuration (`configured`, `agent_id`, `voice_id`, `tts_model`,
+webhook URLs) and the catalog of Studio voice actions (`research_topic` plus all `agent_tools.TOOLS` entries). See
+`docs/FISH_WHATSAPP_AGENT.md`.
+
+### `POST /v1/fish-agent/session`
+
+Mint a short-lived Fish Audio LiveKit WebRTC `SessionToken` for the authenticated tenant without exposing
+`VS_FISH_API_KEY` to the browser. Body: `{"client_timezone": str | null, "agent_id": str | null}`. Answers `503` when
+`VS_FISH_API_KEY` or the provisioned agent is missing.
+
+### `POST /v1/fish-agent/action`
+
+Unified Studio voice tool gateway (`{"action": str, "arguments": object | string | null, "confirm": bool}`). Dispatches
+`research_topic` or any registered Studio agent tool for the authenticated tenant; actions with `needs_grant` require
+`confirm: true` (`409` otherwise).
+
+### `POST /v1/fish-agent/webhooks/inbound`
+
+Fish Audio `call.inbound` conversation-init webhook for WhatsApp and telephony calls (verified via
+`X-Fish-Webhook-Signature` HMAC-SHA256 when `VS_FISH_WEBHOOK_SECRET` is configured; no bearer token). Returns
+`dynamic_variables` (`caller_number`, `called_number`, `channel`, `studio_name`).
+
+### `POST /v1/fish-agent/webhooks/events`
+
+Fish Audio post-call (`call.ended`, `call.analyzed`) webhook receiver with `X-Fish-Webhook-Signature` verification and
+`event_id` deduplication. Returns `{"received": true, "duplicate": bool, "event_type": str, "session_id": str}`.
+
 ## End-to-end walkthrough
 
 Create a job, poll it to completion, fetch the signed links, download. Needs `curl`
@@ -1389,3 +1567,9 @@ For many videos at once, use `POST /v1/batches`, which queues past the limit.
 
 To iterate on the captions afterwards, `POST /v1/jobs/$JOB_ID/edits` and repeat steps
 2–4 with the new job's id.
+
+## Python SDK example
+
+`examples/caption_video.py` shows the whole flow with `video_studio.client.Client`: upload, start a caption job,
+`client.wait(job_id)` (polls until `succeeded`, raises `ClientError` on `failed`/`cancelled`/timeout), then download
+every file from `client.files(job_id)`. Run: `VS_API_URL=... VS_API_KEY=... python examples/caption_video.py talk.mp4 out/`.
