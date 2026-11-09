@@ -762,7 +762,7 @@ def draw_hook(img: Image.Image, hook: Hook, spec: CaptionStyleSpec, t_ms: float,
     if not 0 <= t_ms < hook.duration_ms:
         return
     fade = min(1.0, (hook.duration_ms - t_ms) / 300)
-    size = round(60 * width / 1080)
+    size = round(60 * min(width, height) / 1080)
     font = _font(size)
     d = ImageDraw.Draw(img)
     line_h = size * 1.25
@@ -781,9 +781,11 @@ def draw_hook(img: Image.Image, hook: Hook, spec: CaptionStyleSpec, t_ms: float,
         for i, line in enumerate(lines):
             cd.text((box_w / 2, pad * 0.7 + line_h * (i + 0.5)), line, font=font, fill=(16, 16, 22, 255), anchor="mm")
         w, h = max(1, round(box_w * scale)), max(1, round(box_h * scale))
+        cy = max(cy, h / 2 + height * 0.02)
         _paste_hook(img, card.resize((w, h), Image.Resampling.BILINEAR), width / 2, cy, fade)
         return
     box_h = math.ceil(line_h * len(lines) + size * 0.8)
+    cy = max(cy, box_h / 2 + height * 0.02)
     if hook.template == "banner":
         # Full-width accent band that drops in from above the frame.
         drop = 1 - _curve((0.0, 0.8, 1.05, 1.0), t_ms)
@@ -812,6 +814,7 @@ def draw_hook(img: Image.Image, hook: Hook, spec: CaptionStyleSpec, t_ms: float,
             )
         scale = _curve((0.5, 1.12, 1.0), t_ms)
         w, h = max(1, round(width * scale)), max(1, round(bold_h * scale))
+        cy = max(cy, h / 2 + height * 0.02)
         _paste_hook(img, card.resize((w, h), Image.Resampling.BILINEAR), width / 2, cy, fade)
     else:  # slide: dark pill sliding in from the left edge with an accent stripe
         text_w = max(d.textlength(line, font=font) for line in lines)

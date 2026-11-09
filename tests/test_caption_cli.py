@@ -51,6 +51,7 @@ def test_caption_options_from_flags():
         no_zoom=True,
         no_hook=False,
         hook="Big news",
+        hook_template="card",
         language="es",
     )
     assert cli._caption_options(args) == {
@@ -61,6 +62,7 @@ def test_caption_options_from_flags():
         "zoom": False,
         "hook_title": True,
         "hook_text": "Big news",
+        "hook_template": "card",
         "language": "es",
     }
 
