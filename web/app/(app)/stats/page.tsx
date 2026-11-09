@@ -92,6 +92,7 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
   const header = (
     <PageHeader
       title="Stats"
+      description={`How your videos performed over the last ${days} days.`}
       actions={<WindowPicker days={days} />}
     />
   );
@@ -136,7 +137,7 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
   const ready = data.by_status?.succeeded ?? 0;
 
   const kpis: { label: string; value: string; note?: string }[] = [
-    { label: "Jobs submitted", value: data.jobs_total.toLocaleString(), note: data.edits ? `${data.edits} from edits or exports` : undefined },
+    { label: "Videos made", value: data.jobs_total.toLocaleString(), note: data.edits ? `${data.edits} from edits or exports` : undefined },
     { label: "Minutes rendered", value: (data.rendered_seconds / 60).toFixed(1), note: "Total length of finished videos" },
     { label: "Median turnaround", value: formatDuration(data.median_turnaround_s), note: "From queue to ready" },
     { label: "Slowest 5%", value: formatDuration(data.p95_turnaround_s), note: "p95 turnaround" },
@@ -259,7 +260,7 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
                   <tr className="text-xs text-muted">
                     <th scope="col" className="pb-2 font-medium">Template</th>
                     <th scope="col" className="pb-2 text-right font-medium">Wins</th>
-                    <th scope="col" className="pb-2 text-right font-medium">Losses</th>
+                    <th scope="col" className="pb-2 text-right font-medium">Lost</th>
                     <th scope="col" className="pb-2 text-right font-medium">View rate</th>
                   </tr>
                 </thead>
