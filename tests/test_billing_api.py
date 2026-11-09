@@ -1,72 +1,14 @@
-import hashlib
-import hmac
-import json
 import time
 import uuid
 
-import httpx
 import pytest
 
-from video_studio.billing import StripeClient
+from tests._billing import hook as _hook
+from tests._billing import signed as _signed
+from tests._billing import sub_event as _sub_event
 from video_studio.db import Tenant, session_scope
 
 pytestmark = pytest.mark.db
-SECRET = "whsec_test_secret"
-
-
-@pytest.fixture
-def billing_env(monkeypatch):
-    from video_studio.config import get_settings
-
-    monkeypatch.setenv("VS_STRIPE_SECRET_KEY", "sk_test_dummy")
-    monkeypatch.setenv("VS_STRIPE_WEBHOOK_SECRET", SECRET)
-    get_settings.cache_clear()
-    calls = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls.append((request.method, request.url.path, request.url.query.decode(), request.content.decode()))
-        if request.url.path == "/v1/customers":
-            return httpx.Response(200, json={"id": f"cus_{uuid.uuid4().hex[:12]}"})
-        if request.url.path == "/v1/prices":
-            return httpx.Response(200, json={"data": [{"id": "price_pro"}]})
-        if request.url.path == "/v1/checkout/sessions":
-            return httpx.Response(200, json={"url": "https://checkout.stripe.test/s1"})
-        if request.url.path == "/v1/billing_portal/sessions":
-            return httpx.Response(200, json={"url": "https://portal.stripe.test/p1"})
-        return httpx.Response(404, json={"error": {"message": "unexpected"}})
-
-    monkeypatch.setattr(
-        "video_studio.api._stripe",
-        lambda: StripeClient("sk_test_dummy", httpx.Client(transport=httpx.MockTransport(handler))),
-    )
-    yield calls
-    get_settings.cache_clear()
-
-
-def _hook(client, payload: bytes, sig: str):
-    return client.post("/v1/billing/webhook", content=payload, headers={"Stripe-Signature": sig})
-
-
-def _signed(event: dict, secret: str = SECRET, ts: int | None = None) -> tuple[bytes, str]:
-    payload = json.dumps(event).encode()
-    t = ts or int(time.time())
-    sig = hmac.new(secret.encode(), f"{t}.".encode() + payload, hashlib.sha256).hexdigest()
-    return payload, f"t={t},v1={sig}"
-
-
-def _sub_event(kind: str, tenant_id: str, status: str = "active", lookup: str = "vs_pro_monthly") -> dict:
-    return {
-        "id": f"evt_{uuid.uuid4().hex[:8]}",
-        "type": kind,
-        "data": {
-            "object": {
-                "object": "subscription",
-                "status": status,
-                "metadata": {"tenant_id": tenant_id},
-                "items": {"data": [{"price": {"lookup_key": lookup}}]},
-            }
-        },
-    }
 
 
 def test_checkout_creates_customer_once_and_returns_url(client, make_tenant, billing_env):

@@ -1500,6 +1500,12 @@ def _apply_stripe_event(event: dict) -> dict:
             if tenant.stripe_subscription_id is not None and sub_id != tenant.stripe_subscription_id:
                 return skipped
         elif sub_id:
+            # A paid event from a different subscription than the one that set the plan is a stale or
+            # foreign subscription (e.g. an old one still active while its replacement took over). Only a
+            # brand-new subscription, or a tenant with no subscription recorded, may take over.
+            new_subscription = event.get("type") == "customer.subscription.created"
+            if tenant.stripe_subscription_id not in (None, sub_id) and not new_subscription:
+                return skipped
             tenant.stripe_subscription_id = sub_id
         tenant.plan = plan
         if created is not None:
