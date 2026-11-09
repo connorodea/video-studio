@@ -46,6 +46,22 @@ class CutOptions:
     min_segment_ms: int = 200  # kept ranges shorter than this (with no speech in them) are dropped
 
 
+# Pause paces: (shortest pause cut in ms, breathing room kept at each cut in ms, silencedetect minimum in s).
+# The pad shrinks with the pace so a short pause still has something left to cut.
+PACES = {"natural": (600, 120, 0.2), "fast": (200, 80, 0.2), "extra_fast": (100, 30, 0.1)}
+
+
+def pace_options(pace: str, **overrides) -> CutOptions:
+    if pace not in PACES:
+        raise ValueError(f"unknown silence pace; choose one of {', '.join(PACES)}")
+    min_ms, pad_ms, _ = PACES[pace]
+    return CutOptions(min_silence_ms=min_ms, keep_pad_ms=pad_ms, **overrides)
+
+
+def detect_min_s(pace: str | None) -> float:
+    return PACES[pace][2] if pace else 0.2
+
+
 @dataclass(frozen=True)
 class Removal:
     start_ms: int
@@ -296,20 +312,25 @@ def to_output_ms(edl: Edl, src_ms: int) -> int | None:
     return None
 
 
-def remap_words(edl: Edl, words: Sequence[Word]) -> list[Word]:
-    """Words that survive the cut, re-timed to the output. A word is kept when its midpoint is kept."""
-    out: list[Word] = []
-    for w in words:
+def remap_words_indexed(edl: Edl, words: Sequence[Word]) -> list[tuple[int, Word]]:
+    """`remap_words` that also returns each surviving word's index in `words`, to carry per-word labels along."""
+    out: list[tuple[int, Word]] = []
+    for i, w in enumerate(words):
         mid = (w.start_ms + w.end_ms) // 2
         seg = next((s for s in edl.segments if s.src_start_ms <= mid < s.src_end_ms), None)
         if seg is None:
             continue
         start = seg.out_start_ms + max(w.start_ms, seg.src_start_ms) - seg.src_start_ms
         end = seg.out_start_ms + min(w.end_ms, seg.src_end_ms) - seg.src_start_ms
-        if out and start < out[-1].end_ms:
-            start = out[-1].end_ms
-        out.append(Word(w.text, start, max(start + 1, end)))
+        if out and start < out[-1][1].end_ms:
+            start = out[-1][1].end_ms
+        out.append((i, Word(w.text, start, max(start + 1, end))))
     return out
+
+
+def remap_words(edl: Edl, words: Sequence[Word]) -> list[Word]:
+    """Words that survive the cut, re-timed to the output. A word is kept when its midpoint is kept."""
+    return [w for _, w in remap_words_indexed(edl, words)]
 
 
 # ---------- auto-zoom ----------

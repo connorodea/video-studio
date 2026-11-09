@@ -131,6 +131,10 @@ def test_pipeline_renders_a_tightened_captioned_vertical_short(tmp_path):
     srt = (job / "captions.srt").read_text()
     assert "Hello" in srt and "fast!" in srt
     assert (job / "captions.vtt").read_text().startswith("WEBVTT\n\n00:00:")
+    transcript = json.loads((job / "transcript.json").read_text())
+    assert transcript["language"] == "en" and len(transcript["words"]) == summary["words"]
+    assert transcript["speakers"] >= 1 and {w["speaker"] for w in transcript["words"]} <= set(speakers["labels"])
+    assert " ".join(t["text"] for t in transcript["turns"]) == " ".join(w["text"] for w in transcript["words"])
     edl = json.loads((job / "edl.json").read_text())
     assert any(r["reason"] == "silence" for r in edl["removals"])
     timeline = json.loads((job / "timeline.json").read_text())
@@ -272,22 +276,28 @@ def test_transcribe_timeout_scales_with_duration():
 @needs_ffmpeg
 @pytest.mark.render
 def test_transcription_that_overruns_its_timeout_fails_the_job(tmp_path, monkeypatch):
+    import threading
     import time
 
     monkeypatch.setattr(cp, "TRANSCRIBE_TIMEOUT_BASE_S", 0)
     monkeypatch.setattr(cp, "TRANSCRIBE_TIMEOUT_PER_S", 0.1)
     source = make_video(tmp_path / "talk.mp4", 4.0, "320x240")
+    release = threading.Event()
 
     def slow(_wav, _lang, _keep):
-        time.sleep(3)
+        release.wait(30)
         return list(SPEECH_WORDS), "en"
 
     started = time.monotonic()
-    with pytest.raises(RenderError, match="speech recognition took longer than"):
-        cp.run_caption_pipeline(
-            source, "mov", "g" * 64, tmp_path / "job", get_settings(), cp.CaptionOptions(), transcriber=slow
-        )
-    assert time.monotonic() - started < 3
+    try:
+        with pytest.raises(RenderError, match="speech recognition took longer than"):
+            cp.run_caption_pipeline(
+                source, "mov", "g" * 64, tmp_path / "job", get_settings(), cp.CaptionOptions(), transcriber=slow
+            )
+        # The transcriber would block for 30 s; a wide bound keeps a loaded host from failing this.
+        assert time.monotonic() - started < 20
+    finally:
+        release.set()
 
 
 class _FakeWhisper:
@@ -399,6 +409,13 @@ def test_jobs_that_arrive_during_a_load_share_one_load():
     for t in threads:
         t.join()
     assert len(calls) == 1
+
+
+def test_silence_pace_option_is_validated_and_overrides_the_threshold():
+    assert cp.CaptionOptions().silence_pace is None
+    assert cp.CaptionOptions(silence_pace="fast").silence_pace == "fast"
+    with pytest.raises(ValidationError):
+        cp.CaptionOptions(silence_pace="warp")
 
 
 def test_broll_options_default_off_and_reject_unknown_layouts():
