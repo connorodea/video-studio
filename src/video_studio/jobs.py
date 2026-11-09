@@ -4,6 +4,7 @@ import logging
 import shutil
 import time
 import uuid
+from contextvars import copy_context
 
 from sqlalchemy import and_, func, or_, select, update
 
@@ -316,6 +317,14 @@ def _record_visuals(summary: dict, job: Job, settings: Settings) -> None:
 
 
 def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
+    """Keep logging and telemetry context bound by one job from leaking into its caller or the next job."""
+    from video_studio.telemetry import job_isolation_scope
+
+    with job_isolation_scope():
+        return copy_context().run(_execute, job_id, settings, providers, final_attempt)
+
+
+def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
     job = claim(job_id)
     if job is None:
         with session_scope() as db:
