@@ -157,8 +157,7 @@ class AgentQuery:
 
     @strawberry.field
     def agent_conversation(self, info: Info, id: uuid.UUID) -> AgentConversation:
-        owner = info.context.db.get(agent_api.AgentConversation, id).tenant_id
-        return AgentConversation.of(rest(agent_api.get_conversation, id, owner, info.context.db))
+        return AgentConversation.of(rest(agent_api.get_conversation, id, info.context.tenant_id, info.context.db))
 
     @strawberry.field
     def agent_runs(self, info: Info, conversation_id: uuid.UUID, limit: int = 50) -> list[AgentRun]:

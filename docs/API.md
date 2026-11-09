@@ -1476,25 +1476,52 @@ GraphQL over the same handlers as the REST routes: one request can read and chan
 resources. It uses the same `Authorization` API key, the same tenant isolation and the same
 rate limits (a POST is charged to the `write` bucket). Body: `{"query": "...", "variables": {...}}`.
 
-Available now: `job(id)`, `jobs(limit, before)` (limit 1 to 100, newest first) and the
-mutation `cancelJob(id)`. Field names are camelCase (`createdAt`).
-
-Errors come back in `errors[]` with HTTP `200`. A REST error keeps its message and adds
-`extensions.code` (`NOT_FOUND`, `CONFLICT`, `FORBIDDEN`, `INVALID`, ...) and
-`extensions.status` (the REST status code). Other server errors are masked. An operation
-deeper than 8 levels or with more than 20 aliases is refused.
+The full schema covers jobs, agent runs, assets, channels and usage. See the [GraphQL](#graphql)
+section below and the SDL in `docs/graphql/schema.graphql`. Field names are camelCase (`createdAt`).
 
 Responses: `200` — GraphQL result; `401` — missing or invalid key; `429` — rate limit.
-
-```bash
-curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"query": "{ jobs(limit: 5) { id topic status createdAt } }"}' "$BASE/v1/graphql"
-```
 
 ### `GET /v1/graphql`
 
 The same endpoint for read-only queries passed as `?query=...` (charged to the `read`
 bucket). Mutations are refused over GET. Needs the `Authorization` header.
+
+## GraphQL
+
+Endpoint: `POST $BASE/v1/graphql` (and `GET` for read-only queries, above). Authenticate with the
+same `Authorization: Bearer <API key>` header as the REST routes. A GraphQL request sees exactly
+what its key's tenant sees over REST: the same handlers, tenant isolation and rate limits.
+Another tenant's resource is reported as `NOT_FOUND`.
+
+Limits, enforced on every operation:
+
+- Depth: at most 8 levels of selection nesting.
+- Aliases: at most 20 aliases per operation.
+
+Errors come back in `errors[]` with HTTP `200`. A REST error keeps its message and adds:
+
+- `extensions.code`, one of: `INVALID` (400/422), `UNAUTHENTICATED` (401), `PAYMENT_REQUIRED` (402),
+  `FORBIDDEN` (403), `NOT_FOUND` (404), `CONFLICT` (409), `TOO_LARGE` (413), `RATE_LIMITED` (429),
+  `SERVER_ERROR` (5xx), or `ERROR` (any other 4xx).
+- `extensions.status`, the REST status code.
+
+Argument checks such as `limit` out of range keep their message and have no `code`. Any other
+server error is masked to a generic message.
+
+Query, listing the 3 newest jobs' ids and statuses:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"query": "{ jobs(limit: 3) { id status createdAt } }"}' "$BASE/v1/graphql"
+```
+
+Mutation, cancelling a job:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"query": "mutation($id: UUID!) { cancelJob(id: $id) { id status } }", "variables": {"id": "'"$JOB_ID"'"}}' \
+  "$BASE/v1/graphql"
+```
 
 ## End-to-end walkthrough
 

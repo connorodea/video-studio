@@ -34,8 +34,8 @@ def build_schema() -> strawberry.Schema:
         query=merge_types("Query", queries),
         mutation=merge_types("Mutation", mutations) if mutations else None,
         extensions=[
-            QueryDepthLimiter(max_depth=8),
-            MaxAliasesLimiter(max_alias_count=20),
-            MaskErrors(should_mask_error=lambda e: not _public(e)),
+            lambda: QueryDepthLimiter(max_depth=8),
+            lambda: MaxAliasesLimiter(max_alias_count=20),
+            lambda: MaskErrors(should_mask_error=lambda e: not _public(e)),
         ],
     )
