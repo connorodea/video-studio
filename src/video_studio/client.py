@@ -186,6 +186,10 @@ class Client:
         params = {"confirm_self": "true"} if confirm_self else None
         return self._check(self.http.post(f"/v1/keys/{key_id}/revoke", params=params))
 
+    def rotate_key(self, key_id: str) -> dict:
+        """Replace `key_id` with a new API key in one step; `api_key` in the answer is shown only this once."""
+        return self._check(self.http.post(f"/v1/keys/{key_id}/rotate"))
+
     def channels(self) -> list:
         return self._check(self._get("/v1/channels"))
 

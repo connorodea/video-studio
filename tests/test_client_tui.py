@@ -193,6 +193,8 @@ def test_client_endpoints_payload_and_params():
             return httpx.Response(201, json={"id": "k2", "api_key": "vs_new"})
         if path == "/v1/keys/k1/revoke":
             return httpx.Response(200, json={"id": "k1", "active": False})
+        if path == "/v1/keys/k1/rotate":
+            return httpx.Response(201, json={"id": "k3", "api_key": "vs_rotated", "active": True})
         raise AssertionError(path)
 
     c = Client(ClientConfig("http://api", "sek"), http=_mock(handler))
@@ -233,6 +235,8 @@ def test_client_endpoints_payload_and_params():
     assert seen[-1][:3] == ("POST", "/v1/keys/k1/revoke", {})
     c.revoke_key("k1", confirm_self=True)
     assert seen[-1][:3] == ("POST", "/v1/keys/k1/revoke", {"confirm_self": "true"})
+    assert c.rotate_key("k1") == {"id": "k3", "api_key": "vs_rotated", "active": True}
+    assert seen[-1][:3] == ("POST", "/v1/keys/k1/rotate", {})
 
 
 def test_client_default_http_uses_base_url_and_auth():

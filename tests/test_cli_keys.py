@@ -4,11 +4,12 @@
 
 import json
 
+import httpx
 import pytest
 
 from tests.test_cli_more import FakeClient, _out, console, use_client  # noqa: F401  (pytest fixtures)
 from video_studio import cli
-from video_studio.client import ClientError
+from video_studio.client import ClientConfig, ClientError
 
 OLD = {
     "id": "aaaaaaaa-0000-0000-0000-000000000001",
@@ -128,3 +129,40 @@ def test_keys_rotate_refuses_when_vs_api_key_overrides_the_config(use_client, co
     assert c.calls == [] and not config_path.exists()
     out = _out(console)
     assert "VS_API_KEY" in out and "keys create" in out and "keys revoke" in out
+
+
+def test_keys_rotate_falls_back_to_server_rotate_at_active_key_cap(use_client, console, config_path, monkeypatch):
+    old = use_client(
+        FakeClient(
+            keys=[OLD],
+            create_key=ClientError("HTTP 409: 20 active keys already", status=409),
+            rotate_key=NEW,
+        )
+    )
+    fresh = FakeClient(keys=[{**OLD, "active": False, "current": False}, {**NEW, "current": True}])
+    monkeypatch.setattr(cli, "_client_for", lambda url, key: fresh)
+    assert cli.main(["keys", "rotate", "--yes"]) == 0
+    assert [c[:2] for c in old.calls] == [("keys", ()), ("create_key", ()), ("rotate_key", (OLD["id"],))]
+    assert [c[:2] for c in fresh.calls] == [("keys", ())]
+    assert json.loads(config_path.read_text()) == {"url": "http://api", "api_key": "vs_brand_new_secret"}
+    out = _out(console)
+    assert OLD["id"] in out and NEW["id"] in out and "vs_brand_new_secret" not in out
+
+
+def test_keys_rotate_handles_transport_error_when_revoking_old_key(use_client, console, config_path, monkeypatch):
+    use_client(FakeClient(keys=[OLD], create_key=NEW))
+    fresh = FakeClient(keys=[{**NEW, "current": True}], revoke_key=httpx.ConnectError("network down"))
+    monkeypatch.setattr(cli, "_client_for", lambda url, key: fresh)
+    assert cli.main(["keys", "rotate", "--yes"]) == 1
+    assert json.loads(config_path.read_text())["api_key"] == "vs_brand_new_secret"
+    assert "still active" in _out(console)
+
+
+def test_keys_rotate_revokes_new_key_when_saving_config_fails(use_client, console, config_path, monkeypatch):
+    old = use_client(FakeClient(keys=[OLD], create_key=NEW, revoke_key={**NEW, "active": False}))
+    fresh = FakeClient(keys=[{**NEW, "current": True}])
+    monkeypatch.setattr(cli, "_client_for", lambda url, key: fresh)
+    monkeypatch.setattr(ClientConfig, "save", lambda self: (_ for _ in ()).throw(OSError("read-only filesystem")))
+    assert cli.main(["keys", "rotate", "--yes"]) == 1
+    assert [c[:2] for c in old.calls] == [("keys", ()), ("create_key", ()), ("revoke_key", (NEW["id"],))]
+    assert not config_path.exists()

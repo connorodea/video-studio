@@ -649,10 +649,20 @@ curl -s -X POST -H "Authorization: Bearer $KEY" "$BASE/v1/keys"
 Revokes one key at once and answers `200` with the key (`active: false`, `revoked_at` set). Revoking a key that is
 already revoked changes nothing and answers the same. `404` for another tenant's key or an unknown id. `409` when
 `key_id` is the key this request uses, unless `?confirm_self=true` (so a client cannot lock itself out by mistake), and
-`409` when it is the tenant's last active key (create another first).
+`409` when it is the tenant's last active key (create another first, or rotate it with `POST /v1/keys/{key_id}/rotate`).
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $NEW_KEY" "$BASE/v1/keys/$OLD_KEY_ID/revoke"
+```
+
+### `POST /v1/keys/{key_id}/rotate`
+
+Replaces `key_id` atomically: revokes `key_id` at once and answers `201` with a newly created key (`api_key` is the raw
+key, shown only in this response). Works even on the tenant's only active key or when the tenant is at the 20-active-key
+cap. `404` for another tenant's key or an unknown id. `409` when `key_id` is already revoked.
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $KEY" "$BASE/v1/keys/$OLD_KEY_ID/rotate"
 ```
 
 ## Webhooks
