@@ -2,11 +2,18 @@ import { expect, test } from "@playwright/test";
 import {
   chatItems,
   errorText,
+  formatInZone,
   formatUsd,
   isAllowedAgentPath,
+  noteAuthor,
   runProblem,
+  scheduleBody,
+  scheduleTiming,
+  shiftMonth,
   titleFrom,
+  withToolMode,
   type AgentMessage,
+  type ScheduleForm,
 } from "../lib/agent";
 
 const ID = "6f1c2b3a-1111-4222-8333-444455556666";
@@ -47,6 +54,25 @@ test("the dashboard can mark an alert read but cannot forward anything else unde
   expect(isAllowedAgentPath("GET", ["alerts"])).toBe(false);
 });
 
+test("the memory section can read, add and delete notes and nothing else", () => {
+  expect(isAllowedAgentPath("GET", ["memory"])).toBe(true);
+  expect(isAllowedAgentPath("POST", ["memory"])).toBe(true);
+  expect(isAllowedAgentPath("DELETE", ["memory", ID])).toBe(true);
+  expect(isAllowedAgentPath("DELETE", ["memory"])).toBe(false);
+  expect(isAllowedAgentPath("DELETE", ["memory", ".."])).toBe(false);
+  expect(isAllowedAgentPath("DELETE", ["conversations", ID])).toBe(false);
+  expect(noteAuthor({ source: "agent" })).toBe("Added by the agent");
+  expect(noteAuthor({ source: "user" })).toBe("Added by you");
+});
+
+test("the cost screen can read costs, and months step across a year", () => {
+  expect(isAllowedAgentPath("GET", ["costs"])).toBe(true);
+  expect(isAllowedAgentPath("POST", ["costs"])).toBe(false);
+  expect(shiftMonth("2026-01", -1)).toBe("2025-12");
+  expect(shiftMonth("2026-12", 1)).toBe("2027-01");
+  expect(shiftMonth("2026-10", 1)).toBe("2026-11");
+});
+
 test("small costs stay readable", () => {
   expect(formatUsd(0)).toBe("$0.00");
   expect(formatUsd(0.00001)).toBe("<$0.0001");
@@ -85,4 +111,95 @@ test("the dashboard forwards only the agent's own paths", () => {
   expect(isAllowedAgentPath("GET", ["conversations", "..", "..", "account"])).toBe(false);
   expect(isAllowedAgentPath("GET", ["conversations", `${ID}%2F..`])).toBe(false);
   expect(isAllowedAgentPath("POST", ["conversations", "x", "messages"])).toBe(false);
+});
+
+test("the dashboard reaches only the schedule routes it uses", () => {
+  expect(isAllowedAgentPath("POST", ["schedules"])).toBe(true);
+  expect(isAllowedAgentPath("GET", ["schedules", ID, "occurrences"])).toBe(true);
+  for (const action of ["pause", "resume", "cancel"]) expect(isAllowedAgentPath("POST", ["schedules", ID, action])).toBe(true);
+  expect(isAllowedAgentPath("POST", ["schedules", ID, "delete"])).toBe(false);
+  expect(isAllowedAgentPath("GET", ["schedules", ID, "pause"])).toBe(false);
+  expect(isAllowedAgentPath("POST", ["schedules", "..", "pause"])).toBe(false);
+});
+
+const FORM: ScheduleForm = {
+  name: " Tides ",
+  prompt: " Make one ",
+  mode: "cron",
+  cron: " 0 9 * * 1 ",
+  timeZone: " America/Denver ",
+  missedPolicy: "run_once",
+  delayMinutes: "5",
+  maxRuns: "3",
+  maxUsdPerRun: "",
+  grantedTools: ["cancel_job"],
+};
+
+test("a cron schedule sends only what its mode allows, because the server refuses the rest", () => {
+  expect(scheduleBody(FORM)).toEqual({
+    body: {
+      name: "Tides",
+      prompt: "Make one",
+      granted_tools: ["cancel_job"],
+      mode: "cron",
+      cron: "0 9 * * 1",
+      time_zone: "America/Denver",
+      missed_policy: "run_once",
+    },
+  });
+});
+
+test("a continuous schedule sends seconds and runs, and no cron", () => {
+  expect(scheduleBody({ ...FORM, mode: "continuous", delayMinutes: "1.5", maxUsdPerRun: "0.25" })).toEqual({
+    body: {
+      name: "Tides",
+      prompt: "Make one",
+      granted_tools: ["cancel_job"],
+      max_usd_per_run: 0.25,
+      mode: "continuous",
+      delay_seconds: 90,
+      max_runs: 3,
+    },
+  });
+});
+
+test("an incomplete schedule says what to fix and sends nothing", () => {
+  const problem = (change: Partial<ScheduleForm>) => {
+    const built = scheduleBody({ ...FORM, ...change });
+    return "problem" in built ? built.problem : null;
+  };
+  expect(problem({ name: "  " })).toContain("name");
+  expect(problem({ prompt: "" })).toContain("should do");
+  expect(problem({ cron: "" })).toContain("cron");
+  expect(problem({ timeZone: "" })).toContain("time zone");
+  expect(problem({ maxUsdPerRun: "-1" })).toContain("above zero");
+  expect(problem({ maxUsdPerRun: "abc" })).toContain("above zero");
+  expect(problem({ mode: "continuous", delayMinutes: "0" })).toContain("minutes");
+  expect(problem({ mode: "continuous", maxRuns: "1.5" })).toContain("whole number");
+  expect(problem({ mode: "continuous", maxRuns: "" })).toContain("whole number");
+});
+
+test("timing reads in words and a time reads in the schedule's zone", () => {
+  expect(scheduleTiming({ mode: "cron", cron: "0 9 * * 1", time_zone: "UTC", delay_seconds: null, max_runs: null, runs_done: 0 })).toBe(
+    "0 9 * * 1 (UTC)",
+  );
+  expect(scheduleTiming({ mode: "continuous", cron: "", time_zone: "UTC", delay_seconds: 300, max_runs: 4, runs_done: 1 })).toBe(
+    "Again and again, 5 min apart: 1 of 4 runs done",
+  );
+  expect(formatInZone("2026-11-02T16:00:00Z", "America/Denver")).toContain("9:00");
+  expect(formatInZone("2026-11-02T16:00:00Z", "Not/AZone")).toContain("UTC");
+});
+
+test("the dashboard can answer a waiting run and save modes, and nothing near them", () => {
+  expect(isAllowedAgentPath("POST", ["conversations", ID, "runs", ID, "answer"])).toBe(true);
+  expect(isAllowedAgentPath("POST", ["conversations", ID, "runs", "..", "answer"])).toBe(false);
+  expect(isAllowedAgentPath("GET", ["conversations", ID, "runs", ID, "answer"])).toBe(false);
+  expect(isAllowedAgentPath("PUT", ["conversations", ID, "tool-modes"])).toBe(true);
+  expect(isAllowedAgentPath("POST", ["conversations", ID, "tool-modes"])).toBe(false);
+});
+
+test("a waiting run is not a problem, and auto is not stored", () => {
+  expect(runProblem({ status: "waiting", stop_reason: null }, "I need your answer.")).toBeNull();
+  expect(withToolMode({ create_job: "ask" }, "list_jobs", "check_first")).toEqual({ create_job: "ask", list_jobs: "check_first" });
+  expect(withToolMode({ create_job: "ask" }, "create_job", "auto")).toEqual({});
 });
