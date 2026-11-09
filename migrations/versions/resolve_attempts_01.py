@@ -1,17 +1,14 @@
 """Add tenant-scoped Resolve mutation attempt records.
 
 Revision ID: resolve_attempts_01
-Revises: 0020
-
-The parent is provisional until this branch is integrated with the current
-main migration chain. Do not apply to production before reconciling it.
+Revises: 0025
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "resolve_attempts_01"
-down_revision = "0020"
+down_revision = "0025"
 branch_labels = None
 depends_on = None
 
