@@ -451,7 +451,7 @@ def test_exhausted_budget_stops_before_any_call(client, make_tenant, model, agen
 
 
 def test_budget_running_out_mid_run_stops_the_next_call(client, make_tenant, model, agent_on):
-    agent_on.setenv("VS_AGENT_MAX_USD_PER_RUN", "0.002")
+    agent_on.setenv("VS_AGENT_MAX_USD_PER_RUN", "0.004")  # the tool list is about 8k tokens, so a call reserves more
     get_settings.cache_clear()
     _, h = make_tenant()
     script = model(
