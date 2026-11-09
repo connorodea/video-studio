@@ -1,9 +1,8 @@
 import json
 import logging
-import math
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi import Path as PathParam
@@ -298,20 +297,16 @@ def _owned_job(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> Job:
     return job
 
 
-def _finite(value: Any) -> Any:
-    """A validation error echoes the input, and NaN or Infinity cannot be written as JSON."""
-    if isinstance(value, float) and not math.isfinite(value):
-        return str(value)
-    if isinstance(value, dict):
-        return {k: _finite(v) for k, v in value.items()}
-    if isinstance(value, list | tuple):
-        return [_finite(v) for v in value]
-    return value
+# The only fields a 422 carries. `input` and `ctx` can hold the submitted value (a secret, a token, a URL with
+# credentials) and clients print error text, so they are never sent; nor is `url`. FastAPI's default handler would
+# send `input`, and this one replaces it for every route on the app, including the included routers.
+_ERROR_FIELDS = ("loc", "msg", "type")
 
 
 @app.exception_handler(RequestValidationError)
 def _invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
-    return JSONResponse({"detail": _finite(jsonable_encoder(exc.errors()))}, status_code=422)
+    detail = [{k: e[k] for k in _ERROR_FIELDS if k in e} for e in exc.errors()]
+    return JSONResponse({"detail": jsonable_encoder(detail)}, status_code=422)
 
 
 @app.exception_handler(DataError)
