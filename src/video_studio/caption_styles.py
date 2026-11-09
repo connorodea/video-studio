@@ -531,7 +531,7 @@ def _layout(
 
     The block is centred on the style's y_ratio, then moved (never resized) to stay inside the safe zone."""
     style = spec.caption_style
-    size = round(style.font_size * width / 1080)
+    size = round(style.font_size * min(width, height) / 1080)
     max_w = width * style.max_width_ratio
     probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     while True:
