@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
+from difflib import SequenceMatcher
 
 # Disfluencies Whisper writes out when prompted to keep them. Ambiguous words ("like", "so", "well") are not here:
 # cutting them by word alone would remove meaning as often as it removes filler.
@@ -44,6 +45,22 @@ class CutOptions:
     remove_fillers: bool = True
     remove_retakes: bool = True
     min_segment_ms: int = 200  # kept ranges shorter than this (with no speech in them) are dropped
+
+
+# Pause paces: (shortest pause cut in ms, breathing room kept at each cut in ms, silencedetect minimum in s).
+# The pad shrinks with the pace so a short pause still has something left to cut.
+PACES = {"natural": (600, 120, 0.2), "fast": (200, 80, 0.2), "extra_fast": (100, 30, 0.1)}
+
+
+def pace_options(pace: str, **overrides) -> CutOptions:
+    if pace not in PACES:
+        raise ValueError(f"unknown silence pace; choose one of {', '.join(PACES)}")
+    min_ms, pad_ms, _ = PACES[pace]
+    return CutOptions(min_silence_ms=min_ms, keep_pad_ms=pad_ms, **overrides)
+
+
+def detect_min_s(pace: str | None) -> float:
+    return PACES[pace][2] if pace else 0.2
 
 
 @dataclass(frozen=True)
@@ -117,12 +134,18 @@ def is_filler(word: Word) -> bool:
     return _norm(word.text) in FILLERS
 
 
+def _same_word(a: str, b: str) -> bool:
+    """Equal, or spelled so alike (ASR drift: "gona"/"gonna") that it is the same spoken word. Short words must match
+    exactly: "we"/"he" are different words."""
+    return a == b or (min(len(a), len(b)) >= 4 and SequenceMatcher(None, a, b).ratio() >= 0.8)
+
+
 def find_retakes(words: Sequence[Word], min_run: int = 3, max_lookahead: int = 12) -> list[tuple[int, int]]:
     """Index ranges [i, j) of abandoned takes: the speaker starts a phrase, stops, and says it again.
 
-    A retake is detected when the `min_run` normalised words starting at i reappear starting at j, with
-    i < j <= i + max_lookahead. Words i..j-1 (the first, abandoned attempt) are removed; the second attempt
-    stays. Scans left to right and never overlaps two retakes.
+    A retake is detected when the `min_run` normalised words starting at i reappear starting at j (word for
+    word, allowing ASR spelling drift), with i < j <= i + max_lookahead. Words i..j-1 (the first, abandoned
+    attempt) are removed; the second attempt stays. Scans left to right and never overlaps two retakes.
     """
     norm = [_norm(w.text) for w in words]
     found: list[tuple[int, int]] = []
@@ -134,7 +157,7 @@ def find_retakes(words: Sequence[Word], min_run: int = 3, max_lookahead: int = 1
                 (
                     j
                     for j in range(i + 1, min(i + max_lookahead, len(words) - min_run) + 1)
-                    if norm[j : j + min_run] == run
+                    if all(_same_word(x, y) for x, y in zip(norm[j : j + min_run], run, strict=True))
                 ),
                 None,
             )
@@ -337,6 +360,18 @@ class Zoom:
     scale: float
     ease_ms: int = 0
     from_scale: float = 1.0
+    style: str = "smooth"
+
+
+# Punch-in styles: how long the ramp takes (None = the whole punch) and the ffmpeg curve over progress `{p}` in 0..1.
+ZOOM_STYLES: dict[str, tuple[int | None, str]] = {
+    "smooth": (140, "({p}*{p}*(3-2*{p}))"),
+    "linear": (140, "{p}"),
+    "expo": (220, "((1-pow(2,-10*{p}))/(1-pow(2,-10)))"),
+    "crash": (40, "{p}"),
+    "pulse": (None, "sin(PI*{p})"),  # rises and falls back inside the punch
+    "drift": (None, "{p}"),  # creeps in slowly over the whole punch
+}
 
 
 def _emphasis(word: Word) -> float:
@@ -363,14 +398,20 @@ def plan_zooms(
     punch_scale: float = 1.16,
     punch_ms: int = 1300,
     min_spacing_ms: int = 3500,
-    ease_ms: int = 140,
+    ease_ms: int | None = None,
+    style: str = "smooth",
 ) -> list[Zoom]:
     """Deterministic zoom track for the output timeline.
 
     Every jump cut alternates the framing between 1.0 and `jump_scale`, which hides the cut the way an editor would.
     On top of that, the strongest emphasis words (numbers, superlatives, exclamations) get a short eased punch-in to
     `punch_scale`, at most one per `min_spacing_ms`. `words` are output-timed (see remap_words).
+    `style` picks the punch curve from ZOOM_STYLES; `ease_ms` overrides its ramp length.
     """
+    if style not in ZOOM_STYLES:
+        raise ValueError(f"unknown zoom style {style!r}; choose one of {', '.join(ZOOM_STYLES)}")
+    style_ease = ZOOM_STYLES[style][0]
+    ramp = ease_ms if ease_ms is not None else (punch_ms if style_ease is None else style_ease)
     base: list[Zoom] = []
     for i, s in enumerate(edl.segments):
         base.append(Zoom(s.out_start_ms, s.out_start_ms + s.duration_ms, 1.0 if i % 2 == 0 else jump_scale))
@@ -386,7 +427,7 @@ def plan_zooms(
         if any(abs(start - p.start_ms) < min_spacing_ms for p in punches):
             continue
         level = next((z.scale for z in base if z.start_ms <= start < z.end_ms), 1.0)
-        punches.append(Zoom(start, min(total, start + punch_ms), punch_scale, ease_ms, level))
+        punches.append(Zoom(start, min(total, start + punch_ms), punch_scale, ramp, level, style))
     punches.sort(key=lambda z: z.start_ms)
     # Punches override the base track where they overlap it.
     out: list[Zoom] = []
@@ -415,6 +456,7 @@ def zoom_expression(zooms: Sequence[Zoom]) -> str:
         amount = f"{z.scale - 1:.4f}"
         if z.ease_ms > 0:
             ramp = f"min(1,(it-{a:.3f})/{z.ease_ms / 1000:.3f})"
-            amount = f"({z.from_scale - 1:.4f}+{z.scale - z.from_scale:.4f}*{ramp})"
+            curve = ZOOM_STYLES.get(z.style, ZOOM_STYLES["smooth"])[1].format(p=ramp)
+            amount = f"({z.from_scale - 1:.4f}+{z.scale - z.from_scale:.4f}*{curve})"
         terms.append(f"between(it,{a:.3f},{b - 0.0005:.4f})*{amount}")
     return "1" if not terms else "1+" + "+".join(terms)

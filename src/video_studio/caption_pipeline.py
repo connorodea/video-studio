@@ -20,13 +20,14 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from video_studio import broll
 from video_studio import caption_styles as cs
 from video_studio import edit_ops as eo
-from video_studio.asset_library import chain_fetch, library_fetch
+from video_studio.asset_library import AssetRejected, chain_fetch, clip_container, library_fetch
 from video_studio.captions import Cue, to_srt, to_vtt
 from video_studio.config import Settings
 from video_studio.ingest import durations_agree
@@ -66,8 +67,15 @@ class CaptionOptions(BaseModel):
     style: str = cs.DEFAULT_STYLE
     remove_silences: bool = True
     silence_threshold_ms: int = Field(default=400, ge=200, le=3000, description="pauses at least this long are cut")
+    silence_pace: Literal["natural", "fast", "extra_fast"] | None = Field(
+        default=None, description="pause pace preset; overrides silence_threshold_ms"
+    )
     remove_fillers: bool = True
+    remove_bad_takes: bool | None = Field(
+        default=None, description="cut abandoned takes and keep the last; None follows remove_fillers"
+    )
     zoom: bool = True
+    zoom_style: Literal["smooth", "linear", "expo", "crash", "pulse", "drift"] = "smooth"
     hook_title: bool = True
     hook_text: str | None = Field(default=None, max_length=80)
     language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$", description="ISO 639-1 code; None detects")
@@ -376,6 +384,24 @@ def build_filtergraph(
     return ";\n".join(parts)
 
 
+def broll_inputs(slots: Sequence[broll.BrollSlot]) -> tuple[list[broll.BrollSlot], list[str]]:
+    """ffmpeg input options for the B-roll clips: each one local-file-only with its demuxer forced (sniffed from its
+    magic bytes; a library clip's stored container must agree). A clip that is not MP4/MOV or Matroska/WebM is
+    dropped, like a clip that could not be found, so ffmpeg never reads it. Returns the kept slots and their
+    arguments, in input order."""
+    kept: list[broll.BrollSlot] = []
+    args: list[str] = []
+    for slot in slots:
+        try:
+            container = clip_container(Path(str(slot.path)))
+        except AssetRejected:
+            log.warning("dropping b-roll clip %s: not a video ffmpeg may read", slot.path)
+            continue
+        kept.append(slot)
+        args += ["-protocol_whitelist", "file", "-f", container, "-i", str(slot.path)]
+    return kept, args
+
+
 def render_upload(
     source: Path,
     container: str,
@@ -391,6 +417,7 @@ def render_upload(
     broll_slots: Sequence[broll.BrollSlot] = (),
 ) -> Path:
     work_dir.mkdir(parents=True, exist_ok=True)
+    broll_slots, broll_args = broll_inputs(broll_slots)
     graph = work_dir / "upload_filters.txt"
     graph.write_text(build_filtergraph(edl, crop, zoom_expr, broll_slots=broll_slots))
     total_s = edl.duration_ms / 1000
@@ -399,7 +426,7 @@ def render_upload(
         _ffmpeg(), "-hide_banner", "-y",
         *_source_input(source, container, source_duration_ms / 1000),
         "-protocol_whitelist", "file", "-f", "concat", "-i", str(captions_concat),
-        *[arg for slot in broll_slots for arg in ("-i", str(slot.path))],
+        *broll_args,
         "-/filter_complex", str(graph),
         "-map", "[vout]", "-map", "[aout]",
         *_threads(),
@@ -560,7 +587,7 @@ def run_caption_pipeline(
         report("upload", 0.3, "reading the video")
         extract_audio(source, container, wav, timeout, media.duration_ms)
         report("upload", 0.7, "finding pauses")
-        silences = detect_silences(wav, media.duration_ms, timeout)
+        silences = detect_silences(wav, media.duration_ms, timeout, min_s=eo.detect_min_s(options.silence_pace))
         center = subject_center(source, container, media.duration_ms, timeout)
         _write_json(silences_path, silences)
         _write_json(media_path, {**media.to_json(), "subject_center_x": center})
@@ -597,12 +624,15 @@ def run_caption_pipeline(
     checkpoint("cut")
     edl_path = job_dir / "edl.json"
     if not edl_path.exists():
-        cut = eo.CutOptions(
-            remove_silences=options.remove_silences,
-            min_silence_ms=options.silence_threshold_ms,
-            remove_fillers=options.remove_fillers,
-            remove_retakes=options.remove_fillers,
-        )
+        flags = {
+            "remove_silences": options.remove_silences,
+            "remove_fillers": options.remove_fillers,
+            "remove_retakes": options.remove_fillers if options.remove_bad_takes is None else options.remove_bad_takes,
+        }
+        if options.silence_pace:
+            cut = eo.pace_options(options.silence_pace, **flags)
+        else:
+            cut = eo.CutOptions(min_silence_ms=options.silence_threshold_ms, **flags)
         edl = eo.build_edl(words, silences, media["duration_ms"], cut)
         if max_output_ms:
             edl = eo.limit_edl(edl, max_output_ms)
@@ -624,7 +654,7 @@ def run_caption_pipeline(
         hook = None
         if options.hook_title and (options.hook_text or transcript):
             hook = cs.Hook(options.hook_text or hook_text(transcript, settings, hook_provider))
-        zooms = eo.plan_zooms(edl, out_words) if options.zoom else []
+        zooms = eo.plan_zooms(edl, out_words, style=options.zoom_style) if options.zoom else []
         cs.rasterize(
             pages,
             spec,
