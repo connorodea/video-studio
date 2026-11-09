@@ -94,13 +94,13 @@ def _user_texts(request: dict) -> list[str]:
 
 
 def _follow(client, h, conversation, seconds=600) -> list[dict]:
-    # create_job renders inline; a loaded host takes minutes. The loop returns as soon as the run ends.
+    # create_job renders inline; poll below the 4/s read rate limit so long renders never 429.
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         events = _events(client, h, conversation)
         if events and events[-1]["kind"] in ("run_finished", "waiting"):
             return events
-        time.sleep(0.05)
+        time.sleep(0.3)
     raise AssertionError(f"the run did not end: {events}")
 
 
