@@ -130,6 +130,11 @@
       "phase": "P11",
       "name": "Conversational agent: chat, schedules, continuous runs, Claude budget",
       "exit_gate": "docs/agent/AGENT-CONTROL-DESIGN.md acceptance evidence, with the live part on a real Anthropic key"
+    },
+    {
+      "phase": "P10",
+      "name": "YouTube channel operations (24h loop 2026-10-29)",
+      "exit_gate": "Repaired uploader, channel profiles, publication records and one verified OPERATOR DAILY production package, each with evidence"
     }
   ],
   "tasks": [
@@ -2203,7 +2208,7 @@
     {
       "id": "VS-13-007",
       "title": "Schedules on the agent dashboard screen",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P1",
       "dependencies": [
         "VS-13-004"
@@ -2211,9 +2216,60 @@
       "points": 3,
       "effort": "S",
       "todoist_id": "6hvG2PWgVmpCRp9C",
-      "evidence": "",
+      "evidence": "agent-runs/loop-12h/evidence/iter23: browser.txt on-state Chrome 1 passed through real API and real worker with scripted model; browser-off.txt off-state 1 passed; schedules.png; web/unit/agent.test.ts 14 passed",
       "acceptance": [
         "List, create, pause, resume and cancel schedules and read occurrences on the Agent screen, checked with Playwright or equivalent"
+      ],
+      "feature_map": [],
+      "phase": "P11",
+      "owner": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
+    },
+    {
+      "id": "VS-13-008",
+      "title": "Agent per-tool permission modes: auto, always ask, check first",
+      "status": "In Review",
+      "priority": "P1",
+      "dependencies": [
+        "VS-13-002"
+      ],
+      "points": 3,
+      "effort": "M",
+      "todoist_id": "6hvH24p35q358WMj",
+      "evidence": "tests/test_agent_permissions.py real Postgres, real SDK on a scripted transport; web/e2e/agent_permissions.spec.ts in Chrome through the real API with a scripted model, agent-runs/loop-12h/evidence/iter24/. No live Anthropic call: no key, agent off in production.",
+      "acceptance": [
+        "An ask pauses the run with no budget or memory held and survives a restart",
+        "A yes runs exactly what was shown; a no runs nothing and the model is told",
+        "The model cannot change a mode or answer",
+        "A schedule never waits"
+      ],
+      "feature_map": [],
+      "phase": "P11",
+      "owner": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
+    },
+    {
+      "id": "VS-13-009",
+      "title": "Agent memory: per-tenant notes across conversations",
+      "status": "In Review",
+      "priority": "P1",
+      "dependencies": [
+        "VS-13-002"
+      ],
+      "points": 3,
+      "effort": "M",
+      "todoist_id": "6hvH7wcC5QV4C9wC",
+      "evidence": "tests/test_agent_memory.py real Postgres, real SDK on a scripted transport; web/e2e/agent_memory.spec.ts in Chrome through the real API with a scripted model, agent-runs/loop-12h/evidence/iter25/. No live Anthropic call: no key, agent off in production.",
+      "acceptance": [
+        "A note written in one conversation reaches the model in the next, as untrusted data",
+        "The user can read, add and delete notes, also while the agent is off",
+        "A note gives no permission",
+        "A run nobody watches cannot change notes",
+        "Another tenant cannot read, delete or receive a note"
       ],
       "feature_map": [],
       "phase": "P11",
@@ -2247,7 +2303,7 @@
     {
       "id": "VS-13-006",
       "title": "Agent cost view, docs and acceptance evidence",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P1",
       "dependencies": [
         "VS-13-005"
@@ -2255,7 +2311,7 @@
       "points": 5,
       "effort": "M",
       "todoist_id": "6hv59xHFFH4W4VcC",
-      "evidence": "",
+      "evidence": "API, dashboard, CLI reconcile, traces, tests/test_agent_costs.py; Chrome e2e with scripted model, agent-runs/loop-12h/evidence/iter22/. Live Anthropic call and invoice compare BLOCKED: no key in production. Script model call not recorded per job.",
       "acceptance": [
         "Estimate vs reconciled, Claude vs provider, reconciliation of uncertain charges",
         "Live evidence on a real key, or BLOCKED in QUESTIONS.md"
@@ -2266,6 +2322,205 @@
       "linear_id": "",
       "needs_decision": false,
       "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
+    },
+    {
+      "id": "VS-12-001",
+      "phase": "P10",
+      "title": "Repair YouTube uploader: Google (status, body) chunk contract, error classes, persisted video id",
+      "status": "In Review",
+      "priority": "P0",
+      "owner": "",
+      "dependencies": [],
+      "points": 3,
+      "effort": "M",
+      "linear_id": "",
+      "todoist_id": "6hrjpM4RFVPW49JC",
+      "needs_decision": false,
+      "feature_map": [],
+      "evidence": "Branch fix/youtube-upload-contract. tests/test_youtube_contract.py runs the real googleapiclient HttpRequest/MediaFileUpload over a fake httplib2 transport (11 tests); old youtube.py fails them (/Volumes/ToshibaODEA/agent-runs/yt-24h/evidence/iter-1/old-code-vs-real-contract.txt). YouTube + CLI tests 106 passed. Live private upload BLOCKED: no OAuth client file / token (TASK-0002).",
+      "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
+      "acceptance": [
+        "next_chunk() read as (status, body); multi-chunk progress and final id",
+        "Contract tests run the real googleapiclient HttpRequest/MediaFileUpload over a fake transport",
+        "Covers chunks, completion, retryable, permanent, expired credentials, quota",
+        "Programming errors propagate; network errors retried in the same session",
+        "In-process resume vs process-restart limits documented",
+        "Authorized private upload, or live verification recorded as blocked"
+      ]
+    },
+    {
+      "id": "VS-12-002",
+      "phase": "P10",
+      "title": "Channel profiles: tenant-owned, versioned, snapshotted into jobs",
+      "status": "In Review",
+      "priority": "P1",
+      "owner": "",
+      "dependencies": [
+        "VS-12-001"
+      ],
+      "points": 3,
+      "effort": "M",
+      "linear_id": "",
+      "todoist_id": "6hrjpM8QHF6hQgjj",
+      "needs_decision": false,
+      "feature_map": [],
+      "evidence": "PR #97 (feat/channel-profiles, 24774ad): migration 0015, /v1/channels API, channel_id on POST /v1/jobs, sealed credential bound via channels.list mine=true, CLI channels list|show|create|edit. tests/test_channels.py 15 passed; related 202 + post-merge 53 passed (DB, no skips); alembic up/check/down/up clean. Live binding not run (TASK-0002). Evidence: /Volumes/ToshibaODEA/agent-runs/yt-24h/evidence/iter-2/",
+      "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
+      "acceptance": [
+        "Migration + API + CLI for profiles with niche, voice, style, format, cadence, limits, credential ref",
+        "Job stores a profile-version snapshot; editing a profile leaves existing jobs unchanged",
+        "Credential bound to and validated against the external channel id",
+        "Two profiles in one tenant give distinct job configs and destinations; tenant isolation tests"
+      ]
+    },
+    {
+      "id": "VS-12-003",
+      "phase": "P10",
+      "title": "Durable publication records, approval and scheduling with reconciliation",
+      "status": "In Progress",
+      "priority": "P1",
+      "owner": "",
+      "dependencies": [
+        "VS-12-001",
+        "VS-12-002"
+      ],
+      "points": 3,
+      "effort": "M",
+      "linear_id": "",
+      "todoist_id": "6hrjpMH94CjqQQ8C",
+      "needs_decision": false,
+      "feature_map": [],
+      "evidence": "Slice 1 (iteration 3): publications table (migration 0016), state machine, intent dedupe, approval bound to metadata version + SHA-256, SKIP LOCKED claim + lease, sealed session URI, reconcile via resumable-session probe, DST scheduling. tests/test_publications.py 29 passed (DB, 0 skipped); related 169 passed. Evidence: agent-runs/yt-24h/evidence/iter-3/. Slice 2 (iteration 4): /v1/publications API (create from a succeeded job output.mp4 with channel guard, list/get, patch, submit, approve, cancel, reconcile, resolve; tenant + channel isolation). tests/test_publication_api.py 10 passed; related 142 passed, 0 skipped (evidence/iter-4/). Slice 3 (iteration 5, 285e44f): Celery task video_studio.publish_due (per-call claim token; duplicate deliveries cannot double-upload), worker.publication_pass (expire_leases always; VS_PUBLISHING_ENABLED default off gates uploads + poll_youtube), youtube.video_status/credentials_from. tests/test_publications.py 41 + tests/test_youtube_status.py 13; related 205 passed, 0 skipped (evidence/iter-5/). Slice 4 (iteration 8, bf50352): CLI video-studio publications list|show|create|edit|submit|approve|cancel|reconcile|resolve (approve sends the version + sha it displayed); API.md one heading per route (test_docs was red since slice 2). Related 247 passed, 0 skipped; real smoke through the app on the demo DB: edit -> v2, approve v2, cancel (evidence/iter-8/smoke-cli.txt). Not yet: captions/thumbnails upload, processing timeout. Live upload BLOCKED (TASK-0002).",
+      "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
+      "acceptance": [
+        "States draft..published plus failed, canceled, reconciliation_required",
+        "Approval tied to artifact checksum + metadata version",
+        "Unique publication intent; row-locked claim so two workers cannot both upload",
+        "UTC storage with channel timezone and DST-safe schedules; publishAt",
+        "Ambiguous upload outcome goes to reconciliation, never a blind re-upload"
+      ]
+    },
+    {
+      "id": "VS-12-004",
+      "phase": "P10",
+      "title": "OPERATOR DAILY pilot: one original short from brief to publication package",
+      "status": "In Progress",
+      "priority": "P1",
+      "owner": "",
+      "dependencies": [
+        "VS-12-002",
+        "VS-12-003"
+      ],
+      "points": 3,
+      "effort": "M",
+      "linear_id": "",
+      "todoist_id": "6hrjpMJqHg7cqH5j",
+      "needs_decision": false,
+      "feature_map": [],
+      "evidence": "Slice 1 (iteration 6): src/video_studio/pilot.py + `video-studio pilot` (docs/PILOTS.md); OPERATOR DAILY channel config + brief ep001 in docs/pilots/operator-daily/. Rendered locally with Kokoro am_michael + procedural visuals, $0: 1080x1920, 33.81 s, mean -27.0 dB, 22 caption cues in order, 100% script words in captions, full decode clean, 3 sampled frames inspected, Whisper base.en transcript matches the script word for word. package.json records channel config, brief, artifact sha256, provenance, costs (0, no paid calls), degraded parts (procedural visuals, fallback metadata), review required. tests/test_pilot.py 14 passed; related 143 passed, 0 skipped (evidence/iter-6/). Slice 2 (iteration 7, 4727523): `video-studio pilot-register` / pilot.register_package turns a verified package into a succeeded job (keyed by video sha256, channel version snapshot) + publication in awaiting_review; refuses failed verification, changed artifacts, unsaved channel config, other tenant. tests/test_pilot_register.py 8 passed; related 149 passed, 0 skipped. Real ep001 package registered twice into a migrated DB: same job/publication ids, copied output.mp4 sha 6d3a3f2b... identical (evidence/iter-7/). Not yet: stock/demo visuals instead of procedural. Private upload BLOCKED (TASK-0002).",
+      "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
+      "acceptance": [
+        "Brief -> supported script -> assets -> narration -> captions -> render -> QA -> publication record",
+        "Playable 1080x1920 MP4 verified (duration, audio, caption timing, checksum); frames and audio inspected",
+        "Provenance and actual costs recorded; degraded output flagged",
+        "Private upload when credentials exist, else blocker recorded"
+      ]
+    },
+    {
+      "id": "VS-12-005",
+      "phase": "P10",
+      "title": "General research sources and originality checks",
+      "status": "Backlog",
+      "priority": "P2",
+      "owner": "",
+      "dependencies": [
+        "VS-12-002"
+      ],
+      "points": 3,
+      "effort": "M",
+      "linear_id": "",
+      "todoist_id": "6hrjpMVwhwq7pgCC",
+      "needs_decision": false,
+      "feature_map": [],
+      "evidence": "",
+      "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
+      "acceptance": [
+        "Approved URL/feed source interface with SSRF, size, redirect and timeout limits",
+        "Claim-to-source links with excerpts, checksums, retrieval time",
+        "Unsupported claim flagged/rejected; repetition vs channel history detected"
+      ]
+    },
+    {
+      "id": "VS-12-006",
+      "phase": "P10",
+      "title": "Repeatable Playwright demo capture with synthetic data",
+      "status": "Backlog",
+      "priority": "P2",
+      "owner": "",
+      "dependencies": [
+        "VS-12-004"
+      ],
+      "points": 3,
+      "effort": "M",
+      "linear_id": "",
+      "todoist_id": "6hrjpMggmQpjq27j",
+      "needs_decision": false,
+      "feature_map": [],
+      "evidence": "",
+      "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
+      "acceptance": [
+        "Scripted steps + assertions; fails visibly",
+        "Footage asset with provenance enters the timeline; narration synced",
+        "Vertical version keeps key controls in frame"
+      ]
+    },
+    {
+      "id": "VS-12-007",
+      "phase": "P10",
+      "title": "YouTube Analytics ingestion tied to production jobs",
+      "status": "Backlog",
+      "priority": "P2",
+      "owner": "",
+      "dependencies": [
+        "VS-12-003"
+      ],
+      "points": 3,
+      "effort": "M",
+      "linear_id": "",
+      "todoist_id": "6hrjpMmjC8c7g27j",
+      "needs_decision": false,
+      "feature_map": [],
+      "evidence": "",
+      "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
+      "acceptance": [
+        "Per-video views, watch time, avg view duration, subscribers gained; retention where available",
+        "Idempotent re-ingestion; period, retrieval time and metric definitions stored",
+        "Shorts vs long-form kept separate; no fake CTR"
+      ]
+    },
+    {
+      "id": "VS-12-008",
+      "phase": "P10",
+      "title": "Long-form landscape pilot (3-5 min) with chapters and a vertical derivative",
+      "status": "Backlog",
+      "priority": "P3",
+      "owner": "",
+      "dependencies": [
+        "VS-12-004"
+      ],
+      "points": 3,
+      "effort": "M",
+      "linear_id": "",
+      "todoist_id": "6hrjpMvQcMCRwqgC",
+      "needs_decision": false,
+      "feature_map": [],
+      "evidence": "",
+      "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
+      "acceptance": [
+        "Aspect ratio and duration parameterized end to end; portrait unchanged",
+        "Chapters rendered and resumable independently; description chapters",
+        "One verified landscape episode and one coherent vertical derivative"
+      ]
     }
   ],
   "integration": {

@@ -72,6 +72,8 @@ class Script:
 def agent_on(monkeypatch, database):
     monkeypatch.setenv("VS_AGENT_ENABLED", "true")
     monkeypatch.setenv("VS_ANTHROPIC_API_KEY", KEY)
+    # create_job renders inline; a loaded host takes over the 120 s default. Tests of the limit set their own.
+    monkeypatch.setenv("VS_AGENT_MAX_RUN_SECONDS", "600")
     get_settings.cache_clear()
     with session_scope() as db:
         db.execute(delete(AgentLedgerEntry))  # the budget is deployment-wide, so each test starts from an empty month
@@ -522,6 +524,7 @@ def test_tool_call_limit_still_answers_every_tool_use(client, make_tenant, model
 
 def test_paid_action_limit_refuses_more_videos(client, make_tenant, model, agent_on):
     agent_on.setenv("VS_AGENT_MAX_PAID_ACTIONS_PER_RUN", "1")
+    agent_on.setenv("VS_AGENT_MAX_RUN_SECONDS", "600")  # create_job renders inline; a loaded host takes over 120 s
     get_settings.cache_clear()
     tenant_id, h = make_tenant()
     calls = [
@@ -668,7 +671,7 @@ def _probe(path) -> tuple[dict, float]:
 
 
 def test_every_destructive_tool_needs_a_grant_and_no_paid_one_does():
-    risky = ("delete", "purge", "cancel", "publish", "remove", "post", "create_schedule", "resume_schedule")
+    risky = ("delete", "purge", "cancel", "publish", "remove", "post", "create_schedule", "resume_schedule", "forget")
     for tool in tools.TOOLS:
         assert tool.needs_grant == any(word in tool.name for word in risky), tool.name
         assert not (tool.needs_grant and tool.paid), tool.name
@@ -678,6 +681,7 @@ def test_every_destructive_tool_needs_a_grant_and_no_paid_one_does():
         "create_schedule",
         "delete_caption_font",
         "delete_upload",
+        "forget_note",
         "purge_job",
         "resume_schedule",
     ]

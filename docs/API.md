@@ -131,7 +131,7 @@ Every job endpoint returns `JobOut`, and `BatchOut.jobs` nests it.
 | `started_at` | string (date-time) or null | When processing began |
 | `finished_at` | string (date-time) or null | When the job reached a terminal status |
 | `source_upload_id` | string (uuid) or null | The upload a captioning job was made from |
-| `options` | object or null | That job's `CaptionOptions` for a captioning job; for a topic job, only the options the caller set: `script`, `voice`, `speed`, `visuals`, and `transition`/`effects` when not the default (null when none) |
+| `options` | object or null | That job's `CaptionOptions` for a captioning job; for a topic job, only the options the caller set: `script`, `voice`, `speed`, `visuals`, and `transition`/`effects` when not the default (null when none), plus the values a channel profile filled in and `channel` (see `channel_id`) |
 
 ## Endpoints
 
@@ -159,6 +159,10 @@ error. The error does not quote the URL.
 
 When the database is unavailable, every endpoint that needs it returns `503 {"detail":"database unavailable"}`
 with `Retry-After: 5`.
+
+When the server already has `VS_API_MAX_INFLIGHT` requests in flight (default 50), or no database connection frees up
+within `VS_DB_POOL_TIMEOUT_S`, an endpoint returns `503 {"detail":"server busy, retry shortly"}` with `Retry-After: 1`.
+`/health` and `/v1/media/{token}` are not limited.
 
 ### `GET /metrics`
 
@@ -199,6 +203,7 @@ Request body (`application/json`, required) — `JobCreate`:
 | `caption_font` | string (uuid) | no | A font `id` from `GET /v1/caption-fonts` (this tenant's). Another tenant's or a deleted font is `404`. Without `caption_style` it changes only the template captions' font |
 | `caption_emoji` | boolean | no | Icons above key words (money, fast, idea …) on or off; needs `caption_style` (`422` without). Default: the style's own setting |
 | `speed` | number | no | 0.7–1.3, narration speed; 1.0 is the voice's natural pace (about 172 wpm). Default: the template's pace. Works with every engine (espeak: 172 × speed wpm; Voicebox: the audio's tempo is changed by this factor); not with `source_upload_id`. The director pipeline keeps its own 140–160 wpm pace gate and ignores it. Echoed in `JobOut.options.speed` |
+| `channel_id` | string (uuid) | no | A channel profile `id` from `POST /v1/channels` (this tenant's; another tenant's is `404`); not with `source_upload_id` (`422`). The profile's current `voice`, `speed`, `caption_style` and `template` fill in whatever this request leaves out (a voiceover job takes no voice or speed). The job records `options.channel` = `{id, slug, version, youtube_channel_id}`; later profile edits do not change it. An `Idempotency-Key` replay is compared with the profile version the first request used; a different `channel_id` is `409`. See [Channel profiles](#channel-profiles) |
 | `visuals` | string | no | `"ai"` (paid AI images, plus an AI clip for the first scenes) or `"stock"` (free Pexels/Pixabay footage, else procedural; **no paid media call is made**). Default: `"ai"` on a server whose `VS_MEDIA_PROVIDER` is `replicate` or `fal`, else `"stock"` (see `GET /v1/visuals`). Any other value is `422`; not with `source_upload_id` (`422`). `"ai"` on a server without a Replicate or fal key falls back to stock and the job's `result.warnings` says so. With the director pipeline, `"stock"` gives it no image generators. Echoed in `JobOut.options.visuals` |
 
 Caption options are echoed in `JobOut.options` (`caption_style`, `caption_font`, `caption_emoji`) and recorded in
@@ -700,6 +705,62 @@ Body: `{"tools": [string]}`, the whole list: anything left out is taken back. Al
 tools in this conversation. 200 with the conversation. 422 for a name that is not a tool taking a grant. Works while the
 agent is off. See [AGENT.md](AGENT.md#grants).
 
+### `PUT /v1/agent/conversations/{conversation_id}/tool-modes`
+
+Body: `{"modes": {tool: "auto" | "ask" | "check_first"}}`, the whole setting: a tool left out goes back to `auto`, and
+earlier `check_first` yeses are cleared. 200 with the conversation (`tool_modes`, `approved_tools`). 422 for an unknown tool
+or mode. 404 for another tenant's conversation. Works while the agent is off. See [AGENT.md](AGENT.md#permission-modes).
+
+### `POST /v1/agent/conversations/{conversation_id}/runs/{run_id}/answer`
+
+Body: `{"approve": boolean}`. Answers a run whose `status` is `waiting`, and whose `asks` list `[{id, name, input}]` the
+tool calls. Waits for the run to go on, and returns the same `{run, reply}` as sending a message; the run can wait again.
+409 if the run is not waiting or another request answered it. 404 for another tenant's run. 503 while the agent is off.
+While a run waits, `POST .../messages` answers 409.
+
+### `GET /v1/agent/costs`
+
+This tenant's money for one calendar month (UTC). Works while the agent is off. Query `month` (`YYYY-MM`, default this
+month); 422 for anything else.
+
+`{month, model, price_version, tenant_cap_usd, claude, provider}`.
+
+- `claude`: `{reconciled_usd, estimated_usd, charged_usd, reserved_for_reconciled_usd, model_calls, reconciled_calls,
+  estimated_calls, uncertain_calls, refused_calls, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens}`.
+  `charged_usd` is `reconciled_usd` plus `estimated_usd`.
+- `provider`: `{recorded_usd, jobs, jobs_with_a_record, agent_recorded_usd, agent_jobs, not_recorded}`. Only what jobs wrote
+  down; `not_recorded` lists what is not counted. Not added to the Claude money. See
+  [AGENT.md](AGENT.md#costs-and-traces).
+
+### `GET /v1/agent/conversations/{conversation_id}/trace`
+
+What each run did, newest run first. Works while the agent is off. Query `limit` (1-50 runs, default 20). 404 for another
+tenant's conversation.
+
+`[{run, events}]`, with `run` as in the runs list and `events` in the order they happened, each with `kind`, `at` and
+`finished_at`:
+
+- `model_call`: `state`, `model`, `price_version`, `provider_message_id`, `reserved_usd`, `charged_usd`, `estimated` (true
+  when `charged_usd` is only the reservation), the four token counts and `note`.
+- `tool_call`: `tool`, `outcome`, `status_code`, `arguments`, `result` (the text the model got, at most 2000 characters;
+  untrusted data), and for a paid tool that started a job, `job_id`, `job_status` and `provider_usd`.
+
+### `GET /v1/agent/memory`
+
+This tenant's notes, oldest first: `[{id, text, source, run_id, created_at}]`. `source` is `user` or `agent`; `run_id` is
+the run that wrote an agent's note. Works while the agent is off. See [AGENT.md](AGENT.md#memory).
+
+### `POST /v1/agent/memory`
+
+Body: `{"text": string}`, 1-300 characters; whitespace folds to one line. 201 with the note, or the note already kept with
+the same text. 422 if it is blank, holds control characters or looks like a key or token (the text is not echoed). 409 at
+the limit, `VS_AGENT_MEMORY_MAX_NOTES`. Works while the agent is off.
+
+### `DELETE /v1/agent/memory/{note_id}`
+
+200 with the deleted note. 404 if there is no such note on this tenant. The next run no longer sends it to the model. Works
+while the agent is off.
+
 ### `GET /v1/agent/tools`
 
 What the agent can do: `[{name, description, paid, needs_grant}]`.
@@ -896,6 +957,142 @@ One font. `404` when it does not exist or belongs to another tenant.
 Delete the font file and record. Finished videos keep their look (each job holds its own copy); a queued job
 that has not started rendering falls back to the default font. `404` when it does not exist or belongs to
 another tenant.
+
+## B-roll library
+
+Clips a tenant uploads are matched to the narration (by tags) and used before any stock footage when a captioned
+upload asks for B-roll. A clip is used in place; its `license` and `author` go into the video's credits. Every
+route is per tenant: another tenant's clips never appear and cannot be deleted.
+
+### `POST /v1/assets`
+
+Query: `filename`, `tags`, `license`, `author`. Raw video bytes as the body. `filename` must end in `.mp4`, `.mov`, `.webm` or `.mkv`; it is lower-cased and
+reduced to `a-z0-9-`, and its words are tags too. `tags` is comma-separated. Limits: `VS_ASSET_MAX_BYTES`
+(default 500 MiB, else `413`) and `VS_ASSETS_PER_TENANT` (default 200). Responses: `201` `AssetOut`
+(`name`, `size_bytes`, `tags`, `license`, `author`); `409` when the name exists or the limit is reached;
+`422` for a bad name, wrong ending or empty body.
+
+### `GET /v1/assets`
+
+This tenant's clips, sorted by name.
+
+### `DELETE /v1/assets/{name}`
+
+Deletes the clip and its tags. `404` when it does not exist or belongs to another tenant.
+
+The MCP server exposes `list_assets`, `upload_asset` and `delete_asset`.
+
+## Channel profiles
+
+A channel profile describes one YouTube channel a tenant runs: audience, niche, language, tone, series,
+production defaults, research sources, restrictions, calls to action, disclosures, timezone, cadence and spend
+limits (full field list in [CHANNELS.md](CHANNELS.md)). Profiles are versioned: an edit that changes `config`
+writes a new `version`, and every job made for a profile keeps the version it was made from.
+
+`ChannelOut`: `id`, `slug`, `name`, `version`, `youtube_channel_id` (`UC` + 22 characters, or null),
+`credential` (`{"connected": bool, "bound_at"?}`; the credential itself is never returned), `config`,
+`created_at`, `updated_at`. Every route is `404` for another tenant's profile.
+
+### `POST /v1/channels`
+
+Body: `slug` (`[a-z0-9-]`, 2–48, unique per tenant, else `409`), `name`, optional `youtube_channel_id`, optional
+`config` (`ChannelConfig`; unknown keys are `422`). Responses: `201` `ChannelOut` (version 1); `409`; `422`.
+
+```bash
+curl -s -X POST "$BASE/v1/channels" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"slug":"operator-daily","name":"OPERATOR DAILY","config":{"voice":"am_adam","timezone":"America/Denver"}}'
+```
+
+### `GET /v1/channels`
+
+This tenant's profiles, sorted by `slug`. Responses: `200` list of `ChannelOut`.
+
+### `GET /v1/channels/{profile_id}`
+
+Responses: `200` `ChannelOut` with the current `config`; `404`.
+
+### `GET /v1/channels/{profile_id}/versions/{version}`
+
+An older config, exactly as the jobs made from it saw it. Responses: `200` `{version, config, created_at}`; `404`.
+
+### `PATCH /v1/channels/{profile_id}`
+
+Body (all optional): `name`; `config` (the whole `ChannelConfig`, replacing the current one; a changed config is
+version N+1, an identical one keeps N); `youtube_channel_id` (`null` clears it). Changing `youtube_channel_id`
+disconnects the credential, because it was verified for the old channel. Responses: `200` `ChannelOut`; `404`;
+`422`.
+
+### `PUT /v1/channels/{profile_id}/credential`
+
+Connect a YouTube OAuth credential (the authorized-user JSON that `video-studio youtube login` writes:
+`client_id`, `client_secret`, `refresh_token`; `token_uri` may only be Google's). The server asks YouTube which
+channel the credential acts for (`channels.list mine=true`, needs the `youtube.readonly` scope) and stores it,
+sealed with the tenant's key, only when that is the profile's `youtube_channel_id`. Responses: `200`
+`ChannelOut`; `422` no `youtube_channel_id` yet, missing fields, or a credential for another channel; `502`
+YouTube refused the lookup; `503` the server cannot seal secrets (`VS_SIGNING_SECRET` unset).
+
+### `DELETE /v1/channels/{profile_id}/credential`
+
+Forget the credential. Responses: `204`; `404`.
+
+## Publications
+
+A publication is the reviewed intent to put one finished job's `output.mp4` on one channel profile. Nothing here
+uploads: the worker (`VS_PUBLISHING_ENABLED=true`) claims `approved` rows. CLI: `video-studio publications`. States and recovery rules:
+[docs/PUBLICATIONS.md](PUBLICATIONS.md). All routes are tenant-scoped; another tenant's id is `404`.
+`PublicationOut` has `id`, `channel_id`, `job_id`, `state`, `metadata` (title, description, tags, privacy, kind,
+disclosures, `destination_channel_id`, `channel_version`), `metadata_version`, `artifact_sha256`,
+`approved_metadata_version`, `approved_at`, `publish_at` (UTC), `publish_at_local` (channel time zone),
+`display_timezone`, `external_video_id`, `has_upload_session` (the session URI itself is never returned),
+`attempts`, `next_attempt_at`, `last_error`, `last_error_kind`, `created_at`, `updated_at`.
+
+### `POST /v1/publications`
+
+Body: `{"job_id": uuid, "channel_id": uuid?, "title"?, "description"?, "tags"?, "privacy": "private"|"unlisted"|"public" (default private), "publish_at": RFC 3339?, "next_slot": bool?}`.
+`channel_id` defaults to the job's channel. Title, description and tags default to the job's `metadata.json`, else
+the topic; the channel's `description_notice` and synthetic-media setting are applied. `next_slot` schedules at the
+channel's next cadence slot. Responses: `201` draft; `404` job or channel not found; `409` job not succeeded or
+purged, `output.mp4` not on this server, job made for a different channel, or a live publication of this video
+on this channel already exists (`detail.existing_id`); `422` no channel, `publish_at` in the past or not private,
+`publish_at` with `next_slot`, or no cadence.
+
+### `GET /v1/publications`
+
+Newest first. Query: `channel_id`, `state`, `limit` (1–500, default 100).
+
+### `GET /v1/publications/{pub_id}`
+
+One `PublicationOut`; `404` if it is not yours.
+
+### `PATCH /v1/publications/{pub_id}`
+
+Body: any of `title`, `description`, `tags`, `privacy`, `publish_at` (`null` clears it). A change bumps
+`metadata_version` and drops the approval (state back to `awaiting_review`); an identical value changes nothing.
+`409` once the video is uploading or on YouTube.
+
+### `POST /v1/publications/{pub_id}/submit`
+
+Draft → awaiting_review.
+
+### `POST /v1/publications/{pub_id}/approve`
+
+Body `{"metadata_version": int, "artifact_sha256": str}`: both must
+match what is current, else `409`.
+
+### `POST /v1/publications/{pub_id}/cancel`
+
+Returns `{"publication": PublicationOut, "note": str}`; it is `409`
+once YouTube holds the video (change or delete it in YouTube Studio).
+
+### `POST /v1/publications/{pub_id}/reconcile`
+
+Only for `reconciliation_required`. Asks YouTube about the saved upload session and never uploads
+(`502` if YouTube does not answer).
+
+### `POST /v1/publications/{pub_id}/resolve`
+
+Only for `reconciliation_required`, after you checked the channel. Body: `{"video_id": str}` (found on the channel → `processing`) or
+`{"confirmed_absent": true}` (→ `approved`, will upload again).
 
 ### `POST /v1/uploads`
 
@@ -1274,6 +1471,41 @@ Responses: `200` — the requested artifact (the schema declares no specific sha
 curl -fL -o video.mp4 "$VIDEO_URL"
 ```
 
+### `POST /v1/research`
+
+Research a video topic or medical/peptide subject (PubMed, ClinicalTrials.gov, OpenFDA, DailyMed, plus script
+synthesis) and return a concise spoken summary, key points, suggested angles, script preview and cited sources.
+Body: `{"topic": str (3-500), "mode": "auto" | "general" | "medical"}`. Authenticated with `Authorization: Bearer`.
+
+### `GET /v1/fish-agent/status`
+
+Return the Fish Audio WhatsApp & LiveKit Voice Agent configuration (`configured`, `agent_id`, `voice_id`, `tts_model`,
+webhook URLs) and the catalog of Studio voice actions (`research_topic` plus all `agent_tools.TOOLS` entries). See
+`docs/FISH_WHATSAPP_AGENT.md`.
+
+### `POST /v1/fish-agent/session`
+
+Mint a short-lived Fish Audio LiveKit WebRTC `SessionToken` for the authenticated tenant without exposing
+`VS_FISH_API_KEY` to the browser. Body: `{"client_timezone": str | null, "agent_id": str | null}`. Answers `503` when
+`VS_FISH_API_KEY` or the provisioned agent is missing.
+
+### `POST /v1/fish-agent/action`
+
+Unified Studio voice tool gateway (`{"action": str, "arguments": object | string | null, "confirm": bool}`). Dispatches
+`research_topic` or any registered Studio agent tool for the authenticated tenant; actions with `needs_grant` require
+`confirm: true` (`409` otherwise).
+
+### `POST /v1/fish-agent/webhooks/inbound`
+
+Fish Audio `call.inbound` conversation-init webhook for WhatsApp and telephony calls (verified via
+`X-Fish-Webhook-Signature` HMAC-SHA256 when `VS_FISH_WEBHOOK_SECRET` is configured; no bearer token). Returns
+`dynamic_variables` (`caller_number`, `called_number`, `channel`, `studio_name`).
+
+### `POST /v1/fish-agent/webhooks/events`
+
+Fish Audio post-call (`call.ended`, `call.analyzed`) webhook receiver with `X-Fish-Webhook-Signature` verification and
+`event_id` deduplication. Returns `{"received": true, "duplicate": bool, "event_type": str, "session_id": str}`.
+
 ## End-to-end walkthrough
 
 Create a job, poll it to completion, fetch the signed links, download. Needs `curl`
@@ -1319,3 +1551,9 @@ For many videos at once, use `POST /v1/batches`, which queues past the limit.
 
 To iterate on the captions afterwards, `POST /v1/jobs/$JOB_ID/edits` and repeat steps
 2–4 with the new job's id.
+
+## Python SDK example
+
+`examples/caption_video.py` shows the whole flow with `video_studio.client.Client`: upload, start a caption job,
+`client.wait(job_id)` (polls until `succeeded`, raises `ClientError` on `failed`/`cancelled`/timeout), then download
+every file from `client.files(job_id)`. Run: `VS_API_URL=... VS_API_KEY=... python examples/caption_video.py talk.mp4 out/`.

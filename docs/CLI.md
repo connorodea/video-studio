@@ -248,6 +248,30 @@ video-studio render "How tides work" --out job1 --caption-style bounce --caption
 `--caption-emoji`/`--no-caption-emoji` need `--caption-style`. Fonts must be `.ttf` or `.otf`, at most 5 MiB by
 default, and `--license` (your statement that you may use the font) is required.
 
+Channel profiles ([CHANNELS.md](CHANNELS.md)) hold a channel's niche, voice, style, cadence and limits. Jobs
+made with `channel_id` (API) take their defaults from the profile's current version:
+
+```bash
+video-studio channels create operator-daily --name "OPERATOR DAILY" --config operator-daily.json
+video-studio pilot --channel-config docs/pilots/operator-daily/operator-daily.json \
+  --brief docs/pilots/operator-daily/ep001-invoice-renamer.json --out pilot1   # server-side; verified package, docs/PILOTS.md
+video-studio pilot-register --tenant <id> --channel operator-daily --package pilot1  # job + publication awaiting review
+video-studio channels list                                    # id, slug, version, channel, credential
+video-studio channels show <profile id>                       # current config as JSON
+video-studio channels edit <profile id> --config operator-daily.json --youtube-channel-id UC...   # new version
+```
+
+Publications ([PUBLICATIONS.md](PUBLICATIONS.md)) take a finished job to YouTube only after you approve the exact
+video and metadata version:
+
+```bash
+video-studio publications create <job id> --next-slot   # draft at the channel's next cadence slot
+video-studio publications submit <id>                    # awaiting review
+video-studio publications approve <id>                   # prints title, version, sha256; asks you to type 'approve'
+video-studio publications list --state approved
+video-studio publications cancel <id>
+```
+
 Caption your own talking-head video (no full-screen app needed):
 
 ```bash
@@ -274,6 +298,25 @@ description with the hashtags on a last line, and the hashtags (without `#`) as 
 and `--tag` each replace their part. A job finished before `metadata.json` existed uses its title and topic, as
 before. The video's `cover.jpg` is not uploaded as a thumbnail: YouTube does not take custom thumbnails for Shorts
 through the API; download it from the job's files to use it elsewhere.
+
+Each successful upload appends one line to `~/.config/video-studio/publications.jsonl` (mode 600): job id, YouTube
+video id, kind, privacy, URL and UTC upload time. Use it to find the video again; it is a local log, not the
+publication record the server will keep.
+
+How an upload fails (`youtube.PublishError`; `kind`, `retryable`, `outcome_unknown`):
+
+| Situation | Behaviour |
+|---|---|
+| Dropped connection, timeout, HTTP 429/500/502/503/504, 403 `rateLimitExceeded` | Up to 5 retries with backoff, in the same resumable session: the client asks YouTube how many bytes it holds and continues, so no second video is created |
+| 403 `quotaExceeded` / `dailyLimitExceeded` / `uploadLimitExceeded` | Stops at once; `kind=quota`, retryable after the quota resets |
+| 401, or the token cannot be refreshed | Stops; `kind=auth`; run `video-studio youtube login` |
+| Any other 4xx | Stops; `kind=rejected`; not retryable |
+| A bug (`TypeError`, `KeyError`, ...) | Not caught and not retried |
+| Retries used up after the session opened, or YouTube answered without an id | `outcome_unknown=True`: YouTube may already have the video. Check the channel before you run `publish` again |
+
+The resumable session lives only in the uploading process. If that process is killed, the next `publish` starts
+a new session and a new video. Persisting the session URI (`upload(on_session=...)` reports it; store it as a
+secret) and reconciling it after a restart is the job of the server-side publication records.
 
 ## Testing
 

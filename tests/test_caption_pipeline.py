@@ -126,8 +126,15 @@ def test_pipeline_renders_a_tightened_captioned_vertical_short(tmp_path):
     assert duration_ms < 4000 - 600  # the 1.1 s pause (and lead/tail) were cut
     assert summary["removed_ms"] > 600 and summary["cuts"] >= 1 and summary["kind"] == "upload"
     assert summary["hook"] == "Hello hook" and summary["language"] == "en"
+    speakers = json.loads((job / "speakers.json").read_text())
+    assert summary["speakers"] == speakers["speakers"] >= 1 and len(speakers["labels"]) == len(SPEECH_WORDS)
     srt = (job / "captions.srt").read_text()
     assert "Hello" in srt and "fast!" in srt
+    assert (job / "captions.vtt").read_text().startswith("WEBVTT\n\n00:00:")
+    transcript = json.loads((job / "transcript.json").read_text())
+    assert transcript["language"] == "en" and len(transcript["words"]) == summary["words"]
+    assert transcript["speakers"] >= 1 and {w["speaker"] for w in transcript["words"]} <= set(speakers["labels"])
+    assert " ".join(t["text"] for t in transcript["turns"]) == " ".join(w["text"] for w in transcript["words"])
     edl = json.loads((job / "edl.json").read_text())
     assert any(r["reason"] == "silence" for r in edl["removals"])
     timeline = json.loads((job / "timeline.json").read_text())
@@ -269,22 +276,28 @@ def test_transcribe_timeout_scales_with_duration():
 @needs_ffmpeg
 @pytest.mark.render
 def test_transcription_that_overruns_its_timeout_fails_the_job(tmp_path, monkeypatch):
+    import threading
     import time
 
     monkeypatch.setattr(cp, "TRANSCRIBE_TIMEOUT_BASE_S", 0)
     monkeypatch.setattr(cp, "TRANSCRIBE_TIMEOUT_PER_S", 0.1)
     source = make_video(tmp_path / "talk.mp4", 4.0, "320x240")
+    release = threading.Event()
 
     def slow(_wav, _lang, _keep):
-        time.sleep(3)
+        release.wait(30)
         return list(SPEECH_WORDS), "en"
 
     started = time.monotonic()
-    with pytest.raises(RenderError, match="speech recognition took longer than"):
-        cp.run_caption_pipeline(
-            source, "mov", "g" * 64, tmp_path / "job", get_settings(), cp.CaptionOptions(), transcriber=slow
-        )
-    assert time.monotonic() - started < 3
+    try:
+        with pytest.raises(RenderError, match="speech recognition took longer than"):
+            cp.run_caption_pipeline(
+                source, "mov", "g" * 64, tmp_path / "job", get_settings(), cp.CaptionOptions(), transcriber=slow
+            )
+        # The transcriber would block for 30 s; a wide bound keeps a loaded host from failing this.
+        assert time.monotonic() - started < 20
+    finally:
+        release.set()
 
 
 class _FakeWhisper:
@@ -403,3 +416,196 @@ def test_silence_pace_option_is_validated_and_overrides_the_threshold():
     assert cp.CaptionOptions(silence_pace="fast").silence_pace == "fast"
     with pytest.raises(ValidationError):
         cp.CaptionOptions(silence_pace="warp")
+
+
+def test_broll_options_default_off_and_reject_unknown_layouts():
+    assert cp.CaptionOptions().broll_frequency == 0
+    assert cp.CaptionOptions(broll_frequency=40, broll_layout="pip-tr").broll_layout == "pip-tr"
+    with pytest.raises(ValidationError):
+        cp.CaptionOptions(broll_layout="spiral")
+    with pytest.raises(ValidationError):
+        cp.CaptionOptions(broll_frequency=101)
+
+
+def test_filtergraph_overlays_broll_under_the_captions():
+    edl = eo.Edl(5000, (eo.Segment(0, 3000, 0),), ())
+    slots = [cp.broll.BrollSlot(1500, 2500, "mountain", "rounded", "a.mp4")]
+    graph = cp.build_filtergraph(edl, (202, 360, 220, 0), None, broll_slots=slots)
+    assert "[2:v]" in graph and "enable='between(t,1.500,2.500)'" in graph
+    assert graph.index("[2:v]") < graph.index("[1:v]format=rgba[cap]")
+    assert "[v0][cap]overlay" in graph  # captions go on top of the b-roll
+    assert "[vz][cap]overlay" not in graph
+    assert "[2:v]" not in cp.build_filtergraph(edl, (202, 360, 220, 0), None)
+
+
+def _broll_words():
+    texts = [
+        "Today",
+        "we",
+        "talk",
+        "about",
+        "mountain",
+        "climbing",
+        "adventures",
+        "and",
+        "ocean",
+        "swimming",
+        "journeys",
+    ]
+    return [eo.Word(t, 300 + i * 300, 300 + i * 300 + 250) for i, t in enumerate(texts)]
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_pipeline_inserts_broll_and_records_credits(tmp_path):
+    from video_studio.providers.base import MediaResult
+    from video_studio.timeline import Provenance
+
+    source = make_video(tmp_path / "talk.mp4", 4.0, "640x360")
+    clip = make_video(tmp_path / "stock.mp4", 3.0, "320x240")
+    asked: list[str] = []
+
+    def fetch(query, index, out_dir):
+        asked.append(query)
+        return MediaResult(clip, "video", Provenance(source="pexels", license="Pexels License", author="Ann"))
+
+    opts = cp.CaptionOptions(
+        style="pop", remove_silences=False, remove_fillers=False, zoom=False, hook_title=False, broll_frequency=60
+    )
+    job = tmp_path / "job"
+    summary = cp.run_caption_pipeline(
+        source,
+        "mov",
+        "d" * 64,
+        job,
+        get_settings(),
+        opts,
+        transcriber=fake_transcriber(_broll_words()),
+        broll_fetch=fetch,
+    )
+    assert asked and summary["broll"] == len(asked)
+    saved = json.loads((job / "broll.json").read_text())
+    assert saved["credits"][0]["license"] == "Pexels License" and saved["slots"][0]["path"] == str(clip)
+    info = probe(job / "output.mp4")
+    assert any(s["codec_type"] == "audio" for s in info["streams"])
+
+    # Resuming does not search or download again.
+    cp.run_caption_pipeline(
+        source,
+        "mov",
+        "d" * 64,
+        job,
+        get_settings(),
+        opts,
+        transcriber=fake_transcriber(_broll_words()),
+        broll_fetch=fetch,
+    )
+    assert len(asked) == summary["broll"]
+
+
+def test_manual_broll_option_validates_and_needs_no_frequency():
+    opts = cp.CaptionOptions(broll_manual=[{"start_ms": 1000, "end_ms": 3000, "query": "sea", "layout": "pip-tr"}])
+    assert opts.broll_frequency == 0 and opts.broll_manual[0].layout == "pip-tr"
+    with pytest.raises(ValueError):
+        cp.CaptionOptions(broll_manual=[{"start_ms": 3000, "end_ms": 1000, "query": "sea"}])
+    with pytest.raises(ValueError):
+        cp.CaptionOptions(broll_manual=[{"start_ms": 1000, "end_ms": 3000, "query": "sea", "layout": "spiral"}])
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_pipeline_places_manual_broll_at_the_given_times(tmp_path):
+    from video_studio.providers.base import MediaResult
+    from video_studio.timeline import Provenance
+
+    source = make_video(tmp_path / "talk.mp4", 4.0, "640x360")
+    clip = make_video(tmp_path / "stock.mp4", 3.0, "320x240")
+    asked: list[str] = []
+
+    def fetch(query, index, out_dir):
+        asked.append(query)
+        return MediaResult(clip, "video", Provenance(source="pexels", license="Pexels License", author="Ann"))
+
+    opts = cp.CaptionOptions(
+        style="pop",
+        remove_silences=False,
+        remove_fillers=False,
+        zoom=False,
+        hook_title=False,
+        broll_manual=[{"start_ms": 1000, "end_ms": 2500, "query": "harbor", "layout": "split-35"}],
+    )
+    job = tmp_path / "job"
+    summary = cp.run_caption_pipeline(
+        source,
+        "mov",
+        "e" * 64,
+        job,
+        get_settings(),
+        opts,
+        transcriber=fake_transcriber(_broll_words()),
+        broll_fetch=fetch,
+    )
+    assert asked == ["harbor"] and summary["broll"] == 1
+    slot = json.loads((job / "broll.json").read_text())["slots"][0]
+    assert (slot["start_ms"], slot["end_ms"], slot["layout"]) == (1000, 2500, "split-35")
+    assert probe(job / "output.mp4")["streams"]
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_pipeline_uses_the_tenant_asset_library_before_stock(tmp_path):
+    source = make_video(tmp_path / "talk.mp4", 4.0, "640x360")
+    library = tmp_path / "assets"
+    library.mkdir()
+    words = _broll_words()
+    for w in words:
+        make_video(library / f"{w.text.strip('.,').lower()}.mp4", 3.0, "320x240")
+    opts = cp.CaptionOptions(
+        style="pop", remove_silences=False, remove_fillers=False, zoom=False, hook_title=False, broll_frequency=60
+    )
+    job = tmp_path / "job"
+    summary = cp.run_caption_pipeline(
+        source,
+        "mov",
+        "e" * 64,
+        job,
+        get_settings(),
+        opts,
+        transcriber=fake_transcriber(words),
+        asset_dir=library,
+    )
+    saved = json.loads((job / "broll.json").read_text())
+    assert summary["broll"] >= 1
+    assert {c["source"] for c in saved["credits"]} == {"tenant-library"}
+    assert all(s["path"].startswith(str(library)) for s in saved["slots"])
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_broll_failures_never_fail_the_job(tmp_path):
+    source = make_video(tmp_path / "talk.mp4", 4.0, "640x360")
+
+    def broken(query, index, out_dir):
+        raise RuntimeError("stock search is down")
+
+    opts = cp.CaptionOptions(
+        style="pop", remove_silences=False, remove_fillers=False, zoom=False, hook_title=False, broll_frequency=60
+    )
+    summary = cp.run_caption_pipeline(
+        source, "mov", "e" * 64, tmp_path / "job", get_settings(), opts,
+        transcriber=fake_transcriber(_broll_words()), broll_fetch=broken,
+    )  # fmt: skip
+    assert summary["broll"] == 0 and (tmp_path / "job" / "output.mp4").exists()
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_broll_without_a_stock_key_is_skipped(tmp_path, monkeypatch):
+    monkeypatch.setenv("VS_PEXELS_API_KEY", "")
+    get_settings.cache_clear()
+    source = make_video(tmp_path / "talk.mp4", 3.0, "320x240")
+    opts = cp.CaptionOptions(style="pop", hook_title=False, broll_frequency=50)
+    summary = cp.run_caption_pipeline(
+        source, "mov", "f" * 64, tmp_path / "job", get_settings(), opts, transcriber=fake_transcriber()
+    )
+    assert summary["broll"] == 0
