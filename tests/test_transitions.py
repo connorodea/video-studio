@@ -390,4 +390,5 @@ def test_xfade_inputs_are_constant_frame_rate(tmp_path):
     assert len(chains) == 3
     for chain in chains:
         steps = chain.split("]", 1)[1].rsplit("[", 1)[0].split(",")
-        assert "fps=30" in steps and steps.index("fps=30") > steps.index("setpts=N"), chain
+        fps = [i for i, s in enumerate(steps) if s.startswith(("fps=30", "fps=fps=30"))]
+        assert fps and fps[0] > steps.index("setpts=N"), chain
