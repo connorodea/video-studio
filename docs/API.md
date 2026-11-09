@@ -486,6 +486,23 @@ Responses: `200` — `{"tenant_id", "name", "plan", "limits": {"monthly_render_s
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/account"
 ```
 
+### `POST /v1/clips/suggest`
+
+Pick the best clip windows from a long video's transcript. Each clip carries a `title`, a `score`, the
+`reasons` it was picked and a `virality` breakdown: `total`, `shareability`, `hook_strength`,
+`story_quality` and `emotional_impact`, each 0-100 and computed from the transcript text alone.
+The call is synchronous and spends no provider money.
+
+Body: exactly one of `srt` (SubRip text) or `segments` (`start_ms`, `end_ms`, `text`); `min_seconds` and
+`max_seconds` (15-300, default 20 and 60); `count` (1-20, default 5).
+
+Responses: `200` — `{"clips": [...]}`; `422` — both or neither source, `min_seconds` above `max_seconds`, or out of range.
+
+```bash
+curl -s -X POST "$BASE/v1/clips/suggest" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"srt": "1\n00:00:00,000 --> 00:00:30,000\nHello there", "count": 3}'
+```
+
 ### `GET /v1/templates`
 
 List the templates usable by job and batch creation. Each entry's identifier is what
@@ -1510,6 +1527,41 @@ Responses: `200` — the requested artifact (the schema declares no specific sha
 ```bash
 curl -fL -o video.mp4 "$VIDEO_URL"
 ```
+
+### `POST /v1/research`
+
+Research a video topic or medical/peptide subject (PubMed, ClinicalTrials.gov, OpenFDA, DailyMed, plus script
+synthesis) and return a concise spoken summary, key points, suggested angles, script preview and cited sources.
+Body: `{"topic": str (3-500), "mode": "auto" | "general" | "medical"}`. Authenticated with `Authorization: Bearer`.
+
+### `GET /v1/fish-agent/status`
+
+Return the Fish Audio WhatsApp & LiveKit Voice Agent configuration (`configured`, `agent_id`, `voice_id`, `tts_model`,
+webhook URLs) and the catalog of Studio voice actions (`research_topic` plus all `agent_tools.TOOLS` entries). See
+`docs/FISH_WHATSAPP_AGENT.md`.
+
+### `POST /v1/fish-agent/session`
+
+Mint a short-lived Fish Audio LiveKit WebRTC `SessionToken` for the authenticated tenant without exposing
+`VS_FISH_API_KEY` to the browser. Body: `{"client_timezone": str | null, "agent_id": str | null}`. Answers `503` when
+`VS_FISH_API_KEY` or the provisioned agent is missing.
+
+### `POST /v1/fish-agent/action`
+
+Unified Studio voice tool gateway (`{"action": str, "arguments": object | string | null, "confirm": bool}`). Dispatches
+`research_topic` or any registered Studio agent tool for the authenticated tenant; actions with `needs_grant` require
+`confirm: true` (`409` otherwise).
+
+### `POST /v1/fish-agent/webhooks/inbound`
+
+Fish Audio `call.inbound` conversation-init webhook for WhatsApp and telephony calls (verified via
+`X-Fish-Webhook-Signature` HMAC-SHA256 when `VS_FISH_WEBHOOK_SECRET` is configured; no bearer token). Returns
+`dynamic_variables` (`caller_number`, `called_number`, `channel`, `studio_name`).
+
+### `POST /v1/fish-agent/webhooks/events`
+
+Fish Audio post-call (`call.ended`, `call.analyzed`) webhook receiver with `X-Fish-Webhook-Signature` verification and
+`event_id` deduplication. Returns `{"received": true, "duplicate": bool, "event_type": str, "session_id": str}`.
 
 ## End-to-end walkthrough
 
