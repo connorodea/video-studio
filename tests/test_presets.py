@@ -178,6 +178,6 @@ def test_idempotent_retry_after_preset_patch_and_delete(client, make_tenant, no_
 
 def test_pack_transition_preset_with_effects_disabled_on_job_is_rejected(client, make_tenant, no_enqueue):
     _, h = make_tenant()
-    p = _make(client, h, transition="flash")
+    p = _make(client, h, transition="film-burn")
     r = client.post("/v1/jobs", json={"topic": "abc def", "preset_id": p["id"], "effects": False}, headers=h)
     assert r.status_code == 422
