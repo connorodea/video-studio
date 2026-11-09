@@ -126,9 +126,15 @@ def test_pipeline_renders_a_tightened_captioned_vertical_short(tmp_path):
     assert duration_ms < 4000 - 600  # the 1.1 s pause (and lead/tail) were cut
     assert summary["removed_ms"] > 600 and summary["cuts"] >= 1 and summary["kind"] == "upload"
     assert summary["hook"] == "Hello hook" and summary["language"] == "en"
+    speakers = json.loads((job / "speakers.json").read_text())
+    assert summary["speakers"] == speakers["speakers"] >= 1 and len(speakers["labels"]) == len(SPEECH_WORDS)
     srt = (job / "captions.srt").read_text()
     assert "Hello" in srt and "fast!" in srt
     assert (job / "captions.vtt").read_text().startswith("WEBVTT\n\n00:00:")
+    transcript = json.loads((job / "transcript.json").read_text())
+    assert transcript["language"] == "en" and len(transcript["words"]) == summary["words"]
+    assert transcript["speakers"] >= 1 and {w["speaker"] for w in transcript["words"]} <= set(speakers["labels"])
+    assert " ".join(t["text"] for t in transcript["turns"]) == " ".join(w["text"] for w in transcript["words"])
     edl = json.loads((job / "edl.json").read_text())
     assert any(r["reason"] == "silence" for r in edl["removals"])
     timeline = json.loads((job / "timeline.json").read_text())
@@ -270,22 +276,28 @@ def test_transcribe_timeout_scales_with_duration():
 @needs_ffmpeg
 @pytest.mark.render
 def test_transcription_that_overruns_its_timeout_fails_the_job(tmp_path, monkeypatch):
+    import threading
     import time
 
     monkeypatch.setattr(cp, "TRANSCRIBE_TIMEOUT_BASE_S", 0)
     monkeypatch.setattr(cp, "TRANSCRIBE_TIMEOUT_PER_S", 0.1)
     source = make_video(tmp_path / "talk.mp4", 4.0, "320x240")
+    release = threading.Event()
 
     def slow(_wav, _lang, _keep):
-        time.sleep(3)
+        release.wait(30)
         return list(SPEECH_WORDS), "en"
 
     started = time.monotonic()
-    with pytest.raises(RenderError, match="speech recognition took longer than"):
-        cp.run_caption_pipeline(
-            source, "mov", "g" * 64, tmp_path / "job", get_settings(), cp.CaptionOptions(), transcriber=slow
-        )
-    assert time.monotonic() - started < 3
+    try:
+        with pytest.raises(RenderError, match="speech recognition took longer than"):
+            cp.run_caption_pipeline(
+                source, "mov", "g" * 64, tmp_path / "job", get_settings(), cp.CaptionOptions(), transcriber=slow
+            )
+        # The transcriber would block for 30 s; a wide bound keeps a loaded host from failing this.
+        assert time.monotonic() - started < 20
+    finally:
+        release.set()
 
 
 class _FakeWhisper:

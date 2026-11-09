@@ -204,6 +204,8 @@ Request body (`application/json`, required) — `JobCreate`:
 | `caption_emoji` | boolean | no | Icons above key words (money, fast, idea …) on or off; needs `caption_style` (`422` without). Default: the style's own setting |
 | `speed` | number | no | 0.7–1.3, narration speed; 1.0 is the voice's natural pace (about 172 wpm). Default: the template's pace. Works with every engine (espeak: 172 × speed wpm; Voicebox: the audio's tempo is changed by this factor); not with `source_upload_id`. The director pipeline keeps its own 140–160 wpm pace gate and ignores it. Echoed in `JobOut.options.speed` |
 | `channel_id` | string (uuid) | no | A channel profile `id` from `POST /v1/channels` (this tenant's; another tenant's is `404`); not with `source_upload_id` (`422`). The profile's current `voice`, `speed`, `caption_style` and `template` fill in whatever this request leaves out (a voiceover job takes no voice or speed). The job records `options.channel` = `{id, slug, version, youtube_channel_id}`; later profile edits do not change it. An `Idempotency-Key` replay is compared with the profile version the first request used; a different `channel_id` is `409`. See [Channel profiles](#channel-profiles) |
+| `preset_id` | string (uuid) | no | A preset `id` from `POST /v1/presets` (`kind` `preset`; another tenant's or a brand kit's is `404`); not with `source_upload_id` (`422`). Its saved `template`, `voice`, `speed`, `visuals`, `transition`, `effects`, `caption_style`, `caption_font` and `caption_emoji` fill in whatever this request leaves out. The job copies the values and records `options.preset` = `{id, name, kind}`; later edits or deletion do not change it. An `Idempotency-Key` replay with a different `preset_id` is `409`. See [Presets and brand kits](#presets-and-brand-kits) |
+| `brand_kit_id` | string (uuid) | no | A brand kit `id` (`kind` `brand_kit`). Fills `caption_style`, `caption_font` and `caption_emoji` after the preset and before the channel; recorded as `options.brand_kit`. Same rules as `preset_id` |
 | `visuals` | string | no | `"ai"` (paid AI images, plus an AI clip for the first scenes) or `"stock"` (free Pexels/Pixabay footage, else procedural; **no paid media call is made**). Default: `"ai"` on a server whose `VS_MEDIA_PROVIDER` is `replicate` or `fal`, else `"stock"` (see `GET /v1/visuals`). Any other value is `422`; not with `source_upload_id` (`422`). `"ai"` on a server without a Replicate or fal key falls back to stock and the job's `result.warnings` says so. With the director pipeline, `"stock"` gives it no image generators. Echoed in `JobOut.options.visuals` |
 
 Caption options are echoed in `JobOut.options` (`caption_style`, `caption_font`, `caption_emoji`) and recorded in
@@ -482,6 +484,23 @@ Responses: `200` — `{"tenant_id", "name", "plan", "limits": {"monthly_render_s
 
 ```bash
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/account"
+```
+
+### `POST /v1/clips/suggest`
+
+Pick the best clip windows from a long video's transcript. Each clip carries a `title`, a `score`, the
+`reasons` it was picked and a `virality` breakdown: `total`, `shareability`, `hook_strength`,
+`story_quality` and `emotional_impact`, each 0-100 and computed from the transcript text alone.
+The call is synchronous and spends no provider money.
+
+Body: exactly one of `srt` (SubRip text) or `segments` (`start_ms`, `end_ms`, `text`); `min_seconds` and
+`max_seconds` (15-300, default 20 and 60); `count` (1-20, default 5).
+
+Responses: `200` — `{"clips": [...]}`; `422` — both or neither source, `min_seconds` above `max_seconds`, or out of range.
+
+```bash
+curl -s -X POST "$BASE/v1/clips/suggest" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"srt": "1\n00:00:00,000 --> 00:00:30,000\nHello there", "count": 3}'
 ```
 
 ### `GET /v1/templates`
@@ -976,6 +995,30 @@ Delete the font file and record. Finished videos keep their look (each job holds
 that has not started rendering falls back to the default font. `404` when it does not exist or belongs to
 another tenant.
 
+## B-roll library
+
+Clips a tenant uploads are matched to the narration (by tags) and used before any stock footage when a captioned
+upload asks for B-roll. A clip is used in place; its `license` and `author` go into the video's credits. Every
+route is per tenant: another tenant's clips never appear and cannot be deleted.
+
+### `POST /v1/assets`
+
+Query: `filename`, `tags`, `license`, `author`. Raw video bytes as the body. `filename` must end in `.mp4`, `.mov`, `.webm` or `.mkv`; it is lower-cased and
+reduced to `a-z0-9-`, and its words are tags too. `tags` is comma-separated. Limits: `VS_ASSET_MAX_BYTES`
+(default 500 MiB, else `413`) and `VS_ASSETS_PER_TENANT` (default 200). Responses: `201` `AssetOut`
+(`name`, `size_bytes`, `tags`, `license`, `author`); `409` when the name exists or the limit is reached;
+`422` for a bad name, wrong ending or empty body.
+
+### `GET /v1/assets`
+
+This tenant's clips, sorted by name.
+
+### `DELETE /v1/assets/{name}`
+
+Deletes the clip and its tags. `404` when it does not exist or belongs to another tenant.
+
+The MCP server exposes `list_assets`, `upload_asset` and `delete_asset`.
+
 ## Channel profiles
 
 A channel profile describes one YouTube channel a tenant runs: audience, niche, language, tone, series,
@@ -1028,6 +1071,45 @@ YouTube refused the lookup; `503` the server cannot seal secrets (`VS_SIGNING_SE
 ### `DELETE /v1/channels/{profile_id}/credential`
 
 Forget the credential. Responses: `204`; `404`.
+
+## Presets and brand kits
+
+A **preset** saves production settings (template, voice, speed, visuals, transition, effects, caption look). A
+**brand kit** saves a client's look (caption style, font, emoji, `colors` `{primary, accent}` as hex, `logo_url`
+as `https://...`). Pass an id as `preset_id` or `brand_kit_id` in `POST /v1/jobs`. Precedence, highest first: the
+request, the preset, the brand kit, the channel profile. Colours and the logo address are stored and returned;
+the caption renderer does not read them yet.
+
+`PresetOut`: `id`, `kind` (`preset` or `brand_kit`), `name`, `config`, `created_at`, `updated_at`. Names are
+unique per tenant and kind. Every route is `404` for another tenant's row.
+
+### `POST /v1/presets`
+
+Body: `kind`, `name` (1–100), `config` (checked against the kind; unknown keys, bad colours and unknown caption
+styles are `422`). Responses: `201` `PresetOut`; `409` name taken; `422`.
+
+```bash
+curl -s -X POST "$BASE/v1/presets" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"kind":"preset","name":"Daily","config":{"voice":"am_adam","caption_style":"pop"}}'
+```
+
+### `GET /v1/presets`
+
+This tenant's rows, newest first. Query: `kind` (`preset` or `brand_kit`) filters. Responses: `200` list of
+`PresetOut`.
+
+### `GET /v1/presets/{preset_id}`
+
+Responses: `200` `PresetOut`; `404`.
+
+### `PATCH /v1/presets/{preset_id}`
+
+Body (all optional): `name`; `config`, the whole config, which replaces the stored one. Responses: `200`
+`PresetOut`; `404`; `409`; `422`.
+
+### `DELETE /v1/presets/{preset_id}`
+
+Jobs made from it keep the values they copied. Responses: `200` the deleted `PresetOut`; `404`.
 
 ## Publications
 
@@ -1464,6 +1546,41 @@ Responses: `200` — the requested artifact (the schema declares no specific sha
 ```bash
 curl -fL -o video.mp4 "$VIDEO_URL"
 ```
+
+### `POST /v1/research`
+
+Research a video topic or medical/peptide subject (PubMed, ClinicalTrials.gov, OpenFDA, DailyMed, plus script
+synthesis) and return a concise spoken summary, key points, suggested angles, script preview and cited sources.
+Body: `{"topic": str (3-500), "mode": "auto" | "general" | "medical"}`. Authenticated with `Authorization: Bearer`.
+
+### `GET /v1/fish-agent/status`
+
+Return the Fish Audio WhatsApp & LiveKit Voice Agent configuration (`configured`, `agent_id`, `voice_id`, `tts_model`,
+webhook URLs) and the catalog of Studio voice actions (`research_topic` plus all `agent_tools.TOOLS` entries). See
+`docs/FISH_WHATSAPP_AGENT.md`.
+
+### `POST /v1/fish-agent/session`
+
+Mint a short-lived Fish Audio LiveKit WebRTC `SessionToken` for the authenticated tenant without exposing
+`VS_FISH_API_KEY` to the browser. Body: `{"client_timezone": str | null, "agent_id": str | null}`. Answers `503` when
+`VS_FISH_API_KEY` or the provisioned agent is missing.
+
+### `POST /v1/fish-agent/action`
+
+Unified Studio voice tool gateway (`{"action": str, "arguments": object | string | null, "confirm": bool}`). Dispatches
+`research_topic` or any registered Studio agent tool for the authenticated tenant; actions with `needs_grant` require
+`confirm: true` (`409` otherwise).
+
+### `POST /v1/fish-agent/webhooks/inbound`
+
+Fish Audio `call.inbound` conversation-init webhook for WhatsApp and telephony calls (verified via
+`X-Fish-Webhook-Signature` HMAC-SHA256 when `VS_FISH_WEBHOOK_SECRET` is configured; no bearer token). Returns
+`dynamic_variables` (`caller_number`, `called_number`, `channel`, `studio_name`).
+
+### `POST /v1/fish-agent/webhooks/events`
+
+Fish Audio post-call (`call.ended`, `call.analyzed`) webhook receiver with `X-Fish-Webhook-Signature` verification and
+`event_id` deduplication. Returns `{"received": true, "duplicate": bool, "event_type": str, "session_id": str}`.
 
 ## End-to-end walkthrough
 

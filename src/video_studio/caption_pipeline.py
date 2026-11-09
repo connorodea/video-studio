@@ -33,6 +33,7 @@ from video_studio.ingest import durations_agree
 from video_studio.pipeline import Cancelled, _sha256
 from video_studio.render import RenderError, _ffmpeg, _limits, _run_with_progress, _threads, verify_output
 from video_studio.timeline import Asset, Caption, Provenance, Timeline, VisualClip
+from video_studio.transcript import build_transcript
 
 log = logging.getLogger(__name__)
 STAGES = ("upload", "transcribe", "cut", "captions", "render")
@@ -583,6 +584,16 @@ def run_caption_pipeline(
     words = [eo.Word(**w) for w in raw["words"]]
     language = raw.get("language")
 
+    speakers_path = job_dir / "speakers.json"
+    if not speakers_path.exists() and wav.exists():
+        try:
+            from video_studio.diarize import label_wav
+
+            labels = label_wav(wav, words)
+            _write_json(speakers_path, {"speakers": max(labels, default=-1) + 1, "labels": labels})
+        except Exception:
+            log.warning("speaker labels failed; the video is captioned without them", exc_info=True)
+
     checkpoint("cut")
     edl_path = job_dir / "edl.json"
     if not edl_path.exists():
@@ -598,7 +609,8 @@ def run_caption_pipeline(
         edl = eo.snap_edl(edl, media["fps"])
         _write_json(edl_path, edl.to_json())
     edl = eo.Edl.from_json(json.loads(edl_path.read_text()))
-    out_words = [w for w in eo.remap_words(edl, words) if not eo.is_filler(w)]
+    kept = [(i, w) for i, w in eo.remap_words_indexed(edl, words) if not eo.is_filler(w)]
+    out_words = [w for _, w in kept]
 
     checkpoint("captions")
     plan_path = job_dir / "captions.json"
@@ -661,6 +673,11 @@ def run_caption_pipeline(
     page_cues = [Cue(p.text, p.start_ms, p.end_ms - p.start_ms) for p in pages]
     (job_dir / "captions.srt").write_text(to_srt(page_cues))
     (job_dir / "captions.vtt").write_text(to_vtt(page_cues))
+    labels = json.loads(speakers_path.read_text())["labels"] if speakers_path.exists() else None
+    _write_json(
+        job_dir / "transcript.json",
+        build_transcript(language, out_words, [labels[i] for i, _ in kept] if labels else None),
+    )
 
     checkpoint("render")
     out = job_dir / "output.mp4"
@@ -691,6 +708,7 @@ def run_caption_pipeline(
             "language": language,
             "captions": len(pages),
             "words": len(out_words),
+            "speakers": json.loads(speakers_path.read_text())["speakers"] if speakers_path.exists() else None,
             "source_duration_ms": media["duration_ms"],
             "removed_ms": edl.removed_ms,
             "cuts": max(0, len(edl.segments) - 1),
