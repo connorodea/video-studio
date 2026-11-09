@@ -178,6 +178,7 @@ class Settings(BaseSettings):
 
     stripe_secret_key: str = Field(default="", repr=False)
     stripe_webhook_secret: str = Field(default="", repr=False)
+    # Dev defaults. Unset while VS_PUBLIC_BASE_URL is set = derived from it (_derive_billing_urls).
     billing_success_url: str = "http://localhost:3100/?billing=success"
     billing_cancel_url: str = "http://localhost:3100/?billing=cancelled"
 
@@ -221,6 +222,19 @@ class Settings(BaseSettings):
         total = self.db_pool_size + self.db_max_overflow
         if self.api_max_inflight > total:
             raise ValueError(f"VS_API_MAX_INFLIGHT ({self.api_max_inflight}) exceeds the database pool ({total})")
+        return self
+
+    @model_validator(mode="after")
+    def _derive_billing_urls(self) -> "Settings":
+        # Only when the operator set a public base URL and left a billing URL unset: an explicit value always wins,
+        # and with no public base URL the localhost dev default stays.
+        if "public_base_url" not in self.model_fields_set:
+            return self
+        base = self.public_base_url.rstrip("/")
+        if "billing_success_url" not in self.model_fields_set:
+            self.billing_success_url = f"{base}/?billing=success"
+        if "billing_cancel_url" not in self.model_fields_set:
+            self.billing_cancel_url = f"{base}/?billing=cancelled"
         return self
 
 
