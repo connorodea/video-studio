@@ -36,6 +36,10 @@ def test_preset_config_rejects_unknown_keys_and_bad_values():
         presets.PresetConfig.model_validate({"speed": 5})
     with pytest.raises(ValidationError):
         presets.PresetConfig.model_validate({"caption_style": "no-such-style"})
+    with pytest.raises(ValidationError):
+        presets.PresetConfig.model_validate({"transition": "no-such-transition"})
+    with pytest.raises(ValidationError):
+        presets.PresetConfig.model_validate({"transition": "flash", "effects": False})
 
 
 def test_brand_kit_colors_must_be_hex():
@@ -148,3 +152,32 @@ def test_idempotent_replay_with_same_preset_returns_same_job(client, make_tenant
     other = _make(client, h, name="Other", voice="bf_emma")
     c = client.post("/v1/jobs", json={"topic": "abc def", "preset_id": other["id"]}, headers=hdr)
     assert c.status_code == 409
+
+
+def test_idempotent_retry_after_preset_patch_and_delete(client, make_tenant, no_enqueue):
+    _, h = make_tenant()
+    p = _make(client, h, voice="am_adam", speed=0.9)
+    hdr = {**h, "Idempotency-Key": "k-edit"}
+    first = client.post("/v1/jobs", json={"topic": "abc def", "preset_id": p["id"]}, headers=hdr)
+    assert first.status_code == 202
+    assert "_preset_defaults" not in first.json()["options"]
+
+    patched = client.patch(f"/v1/presets/{p['id']}", json={"config": {"voice": "bf_emma", "speed": 1.2}}, headers=h)
+    assert patched.status_code == 200
+    after_patch = client.post("/v1/jobs", json={"topic": "abc def", "preset_id": p["id"]}, headers=hdr)
+    assert after_patch.status_code == 202 and after_patch.json()["id"] == first.json()["id"]
+    assert after_patch.json()["options"]["voice"] == "am_adam"
+
+    assert client.delete(f"/v1/presets/{p['id']}", headers=h).status_code == 200
+    after_delete = client.post("/v1/jobs", json={"topic": "abc def", "preset_id": p["id"]}, headers=hdr)
+    assert after_delete.status_code == 202 and after_delete.json()["id"] == first.json()["id"]
+
+    conflict = client.post("/v1/jobs", json={"topic": "abc def", "preset_id": p["id"], "voice": "bf_emma"}, headers=hdr)
+    assert conflict.status_code == 409
+
+
+def test_pack_transition_preset_with_effects_disabled_on_job_is_rejected(client, make_tenant, no_enqueue):
+    _, h = make_tenant()
+    p = _make(client, h, transition="flash")
+    r = client.post("/v1/jobs", json={"topic": "abc def", "preset_id": p["id"], "effects": False}, headers=h)
+    assert r.status_code == 422

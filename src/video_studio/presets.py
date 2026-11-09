@@ -13,7 +13,7 @@ import re
 import uuid
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -39,6 +39,14 @@ def _known_style(v: str | None) -> str | None:
     return v
 
 
+def _known_transition(v: str | None) -> str | None:
+    from video_studio.templates import TRANSITIONS
+
+    if v is not None and v not in TRANSITIONS:
+        raise ValueError(f"unknown transition; choose one of {', '.join(TRANSITIONS)}")
+    return v
+
+
 class PresetConfig(BaseModel):
     """Job settings a preset can hold. Each is optional; an unset key leaves the job's own default."""
 
@@ -54,6 +62,15 @@ class PresetConfig(BaseModel):
     caption_emoji: bool | None = None
 
     _style = field_validator("caption_style")(_known_style)
+    _transition = field_validator("transition")(_known_transition)
+
+    @model_validator(mode="after")
+    def _pack_transition_needs_effects(self) -> "PresetConfig":
+        from video_studio.templates import PACK_TRANSITIONS
+
+        if self.transition in PACK_TRANSITIONS and self.effects is False:
+            raise ValueError(f"transition {self.transition!r} comes from the effects pack; it needs effects on")
+        return self
 
 
 class Colors(BaseModel):

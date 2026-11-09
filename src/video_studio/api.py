@@ -293,6 +293,14 @@ class JobOut(BaseModel):
     finished_at: datetime | None
     purged_at: datetime | None = None
 
+    @field_validator("options", mode="after")
+    @classmethod
+    def _strip_internal_options(cls, v: dict | None) -> dict | None:
+        if v is None:
+            return None
+        public = {k: item for k, item in v.items() if not k.startswith("_")}
+        return public or None
+
 
 def _out(job: Job) -> JobOut:
     return JobOut.model_validate(job, from_attributes=True)
@@ -449,7 +457,8 @@ def create_job(
                 used = ((existing.options or {}).get(key) or {}).get("id")
                 if used != (str(getattr(body, field)) if getattr(body, field) else None):
                     raise HTTPException(status.HTTP_409_CONFLICT, f"idempotency key reused with a different {key}")
-            saved_presets = _apply_presets(db, tenant_id, body)
+            # Replay the preset/brand-kit defaults from the first request so later edits or deletes never 409/404.
+            _fill_preset_defaults(body, (existing.options or {}).get("_preset_defaults") or {})
             if body.channel_id is not None:
                 # Compare against the profile version the first request used, not one edited since.
                 _apply_channel(db, tenant_id, body, version=(existing.options or {}).get("channel", {}).get("version"))
@@ -544,12 +553,39 @@ def create_job(
     return _out(job)
 
 
+def _fill_preset_defaults(body: JobCreate, defaults_by_kind: dict[str, dict]) -> None:
+    """Apply preset, then brand-kit defaults onto unset JobCreate fields in place and check cross-field rules."""
+    from video_studio.templates import PACK_TRANSITIONS
+
+    for kind in ("preset", "brand_kit"):
+        defaults = dict(defaults_by_kind.get(kind) or {})
+        if not defaults:
+            continue
+        if body.voiceover_upload_id is not None:
+            defaults.pop("voice", None), defaults.pop("speed", None)
+        if isinstance(defaults.get("caption_font"), str):
+            defaults["caption_font"] = uuid.UUID(defaults["caption_font"])
+        for key, value in defaults.items():
+            if key in ("template", "transition", "effects"):
+                if key not in body.model_fields_set:
+                    setattr(body, key, value)
+            elif getattr(body, key) is None:
+                setattr(body, key, value)
+    if body.transition in PACK_TRANSITIONS and not body.effects:
+        raise _unprocessable(
+            "transition", f"transition {body.transition!r} comes from the effects pack; it needs effects on"
+        )
+    if body.caption_emoji is not None and body.caption_style is None and body.channel_id is None:
+        raise _unprocessable("caption_emoji", "caption_emoji needs a caption_style (none set here or on the preset)")
+
+
 def _apply_presets(db: Session, tenant_id: uuid.UUID, body: JobCreate) -> dict:
     """Fill the request's unset options from its preset, then its brand kit, in place; return the {preset, brand_kit}
     snapshots the job stores. A wrong id or the wrong kind of row is 404 (as is another tenant's)."""
     from video_studio import presets
 
     snapshots: dict = {}
+    defaults_by_kind: dict[str, dict] = {}
     for field, kind in (("preset_id", "preset"), ("brand_kit_id", "brand_kit")):
         wanted = getattr(body, field)
         if wanted is None:
@@ -557,18 +593,11 @@ def _apply_presets(db: Session, tenant_id: uuid.UUID, body: JobCreate) -> dict:
         row = presets.owned(db, tenant_id, wanted, kind)
         if row is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"{kind.replace('_', ' ')} not found")
-        defaults = presets.job_defaults(row)
-        if body.voiceover_upload_id is not None:
-            defaults.pop("voice", None), defaults.pop("speed", None)
-        for key, value in defaults.items():
-            if key in ("template", "transition", "effects"):
-                if key not in body.model_fields_set:
-                    setattr(body, key, value)
-            elif getattr(body, key) is None:
-                setattr(body, key, value)
+        defaults_by_kind[kind] = presets.job_defaults(row)
         snapshots[kind] = presets.snapshot(row)
-    if body.caption_emoji is not None and body.caption_style is None and body.channel_id is None:
-        raise _unprocessable("caption_emoji", "caption_emoji needs a caption_style (none set here or on the preset)")
+    _fill_preset_defaults(body, defaults_by_kind)
+    if defaults_by_kind:
+        snapshots["_preset_defaults"] = defaults_by_kind
     return snapshots
 
 
