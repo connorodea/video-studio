@@ -356,7 +356,13 @@ export function AgentSchedules({
         {rows.length === 0 ? (
           <div className={`${card} flex min-h-64 flex-col items-center justify-center gap-4 p-6 text-center`}>
             <h2 className="font-display text-xl font-semibold text-ink">No schedules yet.</h2>
-            <a href="#schedule-name" className={button.primary}>Create schedule</a>
+            <a
+              href="#schedule-name"
+              className={button.primary}
+              onClick={() => document.getElementById("schedule-name")?.focus()}
+            >
+              Create schedule
+            </a>
           </div>
         ) : (
           <ul className="space-y-4">
