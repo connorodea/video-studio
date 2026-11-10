@@ -491,6 +491,37 @@ class Client:
                 self.http.post("/v1/studio/media", files={"file": (path.name, f)}, data=data, timeout=600)
             )
 
+    # ---------- the agent: the same session API the dashboard uses (docs/AGENT.md) ----------
+
+    def agent_status(self) -> dict:
+        """`available` is false while the agent is off on the server; `reason` says why."""
+        return self._check(self._get("/v1/agent/status"))
+
+    def agent_start(self, title: str | None = None) -> dict:
+        body = {"title": title} if title else {}
+        return self._check(self.http.post("/v1/agent/conversations", json=body))
+
+    def agent_send(self, conversation_id: str, text: str) -> dict:
+        """Starts a run and returns at once (202). Follow it with agent_events."""
+        return self._check(
+            self.http.post(
+                f"/v1/agent/conversations/{conversation_id}/messages", params={"wait": "false"}, json={"text": text}
+            )
+        )
+
+    def agent_events(self, conversation_id: str, after: int = 0) -> list:
+        """Every event after seq `after`, oldest first. Poll with the last seq you saw."""
+        return self._check(self._get(f"/v1/agent/conversations/{conversation_id}/events", params={"after": after}))
+
+    def agent_answer(self, conversation_id: str, run_id: str, approve: bool) -> dict:
+        return self._check(
+            self.http.post(f"/v1/agent/conversations/{conversation_id}/runs/{run_id}/answer", json={"approve": approve})
+        )
+
+    def agent_outcomes(self, conversation_id: str) -> list:
+        """Each video the agent made in this conversation, with its job id."""
+        return self._check(self._get(f"/v1/agent/conversations/{conversation_id}/outcomes"))
+
     def wait_for_job(self, job_id: str, timeout_s: float = 120.0) -> dict:
         """Hold on the job until it ends or `timeout_s` passes; the server holds each request up to 25 s."""
         deadline = time.monotonic() + timeout_s

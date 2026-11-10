@@ -20,6 +20,25 @@ Screenshots of every screen, recorded by `scripts/cli_tour.py` against a local s
 running, succeeded, with storyboard, the caption editor, the purge confirmation, after purge, and help). Open them
 in a browser; some SVG rasterizers (e.g. `rsvg-convert`) collapse leading spaces and misplace chart columns.
 
+## Talk to the agent
+
+Type the request in quotes, or use `ask`. Both start an agent conversation on your account (the same one the dashboard's
+**Agent** screen uses; see [AGENT.md](AGENT.md)):
+
+```bash
+video-studio "make a 60 second video about ocean tides"
+video-studio ask "write a script about coffee, then make it into a video"
+video-studio ask make a video about tides        # unquoted words also work
+```
+
+- Replies and run progress print as they happen (`running make_video...`, then `make_video: done`).
+- When a video is made, its job id prints with the commands to watch and download it (`video-studio watch <id>`,
+  `video-studio show <id>`).
+- A follow-up line continues the same conversation. An empty line, or Ctrl-D, ends it.
+- If the agent is off on the server, the CLI prints one sentence that says how to turn it on. No traceback.
+- A single bare word is never sent to the agent. `video-studio mkae` gets the usual command error with
+  `Did you mean 'make'?`. For a one-word request, use `video-studio ask tides`.
+
 ## Layout
 
 | Part | What it shows |
