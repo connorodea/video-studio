@@ -46,8 +46,10 @@ from video_studio.storage import (
     verify,
 )
 from video_studio.telemetry import init_telemetry
+from video_studio.validation_errors import public_errors
 
 log = logging.getLogger(__name__)
+BILLING_REFUSED = "the billing provider could not complete this request; retry later"
 configure_logging(get_settings().log_level)
 app = FastAPI(title="Video Studio API", version=__version__)
 openapi_doc.install(app)
@@ -90,6 +92,7 @@ def current_tenant(request: Request, db: DbSession, authorization: Annotated[str
     if key is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid API key", headers={"WWW-Authenticate": "Bearer"})
     bind(tenant_id=str(key.tenant_id))
+    request.state.api_key_id = key.id  # GET /v1/keys marks it "current"; revoking it needs confirm_self
     limiter = _limiter()
     if limiter:
         from video_studio.ratelimit import LIMITS, tier_for
@@ -107,6 +110,137 @@ def current_tenant(request: Request, db: DbSession, authorization: Annotated[str
 
 
 TenantId = Annotated[uuid.UUID, Depends(current_tenant)]
+
+
+# ---------- API keys (PR-02): list, create and revoke this tenant's keys; rotation is create then revoke ----------
+
+# A leaked key can mint more keys, so cap how many can be live at once; revoking frees a slot.
+MAX_ACTIVE_KEYS = 20
+
+
+class ApiKeyOut(BaseModel):
+    """Never carries the raw key or its hash: the id is how a key is named."""
+
+    id: uuid.UUID
+    created_at: datetime
+    revoked_at: datetime | None
+    active: bool
+    current: bool = Field(description="true for the key that authenticated this request")
+
+
+class ApiKeyCreated(ApiKeyOut):
+    api_key: str = Field(description="the raw key; shown only in this response")
+
+
+def _key_out(key: ApiKey, request: Request) -> ApiKeyOut:
+    return ApiKeyOut(
+        id=key.id,
+        created_at=key.created_at,
+        revoked_at=key.revoked_at,
+        active=key.revoked_at is None,
+        current=key.id == getattr(request.state, "api_key_id", None),
+    )
+
+
+def _active_keys(db: Session, tenant_id: uuid.UUID) -> int:
+    return len(db.execute(select(ApiKey.id).where(ApiKey.tenant_id == tenant_id, ApiKey.revoked_at.is_(None))).all())
+
+
+def _lock_tenant(db: Session, tenant_id: uuid.UUID, request: Request | None = None) -> None:
+    """Serialize key changes per tenant, refresh ORM state, and verify the caller's key was not just revoked."""
+    db.execute(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update())
+    db.expire_all()
+    caller_id = getattr(request.state, "api_key_id", None) if request is not None else None
+    if caller_id is not None:
+        still_active = db.execute(
+            select(ApiKey.id).where(ApiKey.id == caller_id, ApiKey.tenant_id == tenant_id, ApiKey.revoked_at.is_(None))
+        ).scalar_one_or_none()
+        if still_active is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid API key", headers={"WWW-Authenticate": "Bearer"})
+
+
+@app.get("/v1/keys", response_model=list[ApiKeyOut])
+def list_keys(tenant_id: TenantId, request: Request, db: DbSession) -> list[ApiKeyOut]:
+    keys = db.execute(
+        select(ApiKey).where(ApiKey.tenant_id == tenant_id).order_by(ApiKey.created_at, ApiKey.id)
+    ).scalars()
+    return [_key_out(k, request) for k in keys]
+
+
+@app.post("/v1/keys", status_code=status.HTTP_201_CREATED, response_model=ApiKeyCreated)
+def create_key(tenant_id: TenantId, request: Request, db: DbSession) -> ApiKeyCreated:
+    from video_studio.db import create_api_key
+
+    _lock_tenant(db, tenant_id, request)
+    if _active_keys(db, tenant_id) >= MAX_ACTIVE_KEYS:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"{MAX_ACTIVE_KEYS} active keys already; revoke one before creating another"
+        )
+    key, raw = create_api_key(db, tenant_id)
+    db.commit()
+    audit("api_key.created", credential_id=str(key.id))
+    return ApiKeyCreated(**_key_out(key, request).model_dump(), api_key=raw)
+
+
+@app.post("/v1/keys/{key_id}/revoke", response_model=ApiKeyOut)
+def revoke_key(
+    tenant_id: TenantId,
+    key_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    confirm_self: Annotated[bool, Query(description="required to revoke the key this request uses")] = False,
+) -> ApiKeyOut:
+    _lock_tenant(db, tenant_id, request)
+    key = db.execute(
+        select(ApiKey)
+        .where(ApiKey.id == key_id, ApiKey.tenant_id == tenant_id)
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if key is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "API key not found")
+    if key.revoked_at is not None:
+        return _key_out(key, request)
+    is_self = key.id == getattr(request.state, "api_key_id", None)
+    if is_self and not confirm_self:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "this is the key this request uses; pass ?confirm_self=true to revoke it",
+        )
+    if _active_keys(db, tenant_id) <= 1:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "cannot revoke the tenant's last active key; create another key first"
+        )
+    key.revoked_at = utcnow()
+    db.commit()
+    audit("api_key.revoked", credential_id=str(key.id), self_revoke=is_self)
+    return _key_out(key, request)
+
+
+@app.post("/v1/keys/{key_id}/rotate", status_code=status.HTTP_201_CREATED, response_model=ApiKeyCreated)
+def rotate_key(tenant_id: TenantId, key_id: uuid.UUID, request: Request, db: DbSession) -> ApiKeyCreated:
+    from video_studio.db import create_api_key
+
+    _lock_tenant(db, tenant_id, request)
+    key = db.execute(
+        select(ApiKey)
+        .where(ApiKey.id == key_id, ApiKey.tenant_id == tenant_id)
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if key is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "API key not found")
+    if key.revoked_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "API key is already revoked")
+    if _active_keys(db, tenant_id) > MAX_ACTIVE_KEYS:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"more than {MAX_ACTIVE_KEYS} active keys already; revoke extras before rotating"
+        )
+    is_self = key.id == getattr(request.state, "api_key_id", None)
+    key.revoked_at = utcnow()
+    new_key, raw = create_api_key(db, tenant_id)
+    db.commit()
+    audit("api_key.created", credential_id=str(new_key.id), rotated_from=str(key.id))
+    audit("api_key.revoked", credential_id=str(key.id), self_revoke=is_self, replaced_by=str(new_key.id))
+    return ApiKeyCreated(**_key_out(new_key, request).model_dump(), api_key=raw)
 
 
 # Resolved at creation time to the tenant's recommended template (GET /v1/recommendations).
@@ -201,7 +335,7 @@ class JobCreate(BaseModel):
         from video_studio.templates import PACK_TRANSITIONS
 
         if self.transition in PACK_TRANSITIONS and not self.effects:
-            raise ValueError(f"transition {self.transition!r} comes from the effects pack; it needs effects on")
+            raise ValueError("this transition comes from the effects pack; it needs effects on")
         if self.source_upload_id is not None and self.visuals is not None:
             raise ValueError("visuals apply only to a job made from a topic")
         if self.source_upload_id is not None and self.caption_options():
@@ -338,9 +472,11 @@ def _finite(value: Any) -> Any:
     return value
 
 
+# FastAPI's default handler would send `input` (the submitted value); this one replaces it for every route on the
+# app, including the included routers. See validation_errors.py for the shape.
 @app.exception_handler(RequestValidationError)
 def _invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
-    return JSONResponse({"detail": _finite(jsonable_encoder(exc.errors()))}, status_code=422)
+    return JSONResponse({"detail": _finite(jsonable_encoder(public_errors(exc.errors())))}, status_code=422)
 
 
 @app.exception_handler(DataError)
@@ -586,9 +722,7 @@ def _fill_preset_defaults(body: JobCreate, defaults_by_kind: dict[str, dict]) ->
             elif getattr(body, key) is None:
                 setattr(body, key, value)
     if body.transition in PACK_TRANSITIONS and not body.effects:
-        raise _unprocessable(
-            "transition", f"transition {body.transition!r} comes from the effects pack; it needs effects on"
-        )
+        raise _unprocessable("transition", "this transition comes from the effects pack; it needs effects on")
     if body.caption_emoji is not None and body.caption_style is None and body.channel_id is None:
         raise _unprocessable("caption_emoji", "caption_emoji needs a caption_style (none set here or on the preset)")
 
@@ -868,11 +1002,9 @@ def transitions(_tenant_id: TenantId) -> list[dict]:
 
 
 def _voice_problem(problem: str, voice: str | None) -> HTTPException:
-    # Same shape as a body validation error, so clients handle every bad field the same way.
-    return HTTPException(
-        status.HTTP_422_UNPROCESSABLE_CONTENT,
-        [{"type": "value_error", "loc": ["body", "voice"], "msg": problem, "input": voice}],
-    )
+    # Same shape as a body validation error, so clients handle every bad field the same way. The voice itself is
+    # never repeated back: `problem` describes the rule, not the value.
+    return _unprocessable("voice", problem)
 
 
 def _check_voice(db: Session, tenant_id: uuid.UUID, voice: str | None) -> None:
@@ -937,8 +1069,9 @@ def voice_preview(
         except LookupError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "voice not found") from exc
         except ProviderError as exc:
-            log.info("voicebox preview %s failed: %s", voice_id, exc)
-            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+            log.info("voicebox preview %s failed: %s", voice_id, exc)  # the detail (host, upstream body) stays here
+            detail = "the Voicebox could not make this preview; retry later"
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail) from exc
         return FileResponse(
             path, media_type="audio/wav", filename=f"{pid}.wav", headers={"Cache-Control": "private, max-age=3600"}
         )
@@ -996,20 +1129,16 @@ def put_voicebox(body: VoiceboxSettings, tenant_id: TenantId, db: DbSession) -> 
     from video_studio.providers.voicebox import check_public, normalize_base_url
     from video_studio.tenant_secrets import SecretError, seal
 
-    def bad(msg: str) -> HTTPException:
-        return HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            [{"type": "value_error", "loc": ["body", "base_url"], "msg": msg, "input": body.base_url}],
-        )
-
     try:
         url = normalize_base_url(body.base_url)
     except ValueError as exc:
-        raise bad(str(exc)) from exc
+        raise _unprocessable("base_url", str(exc)) from exc
     try:
         check_public(url)
     except ProviderError as exc:
-        raise bad(f"{exc}; Video Studio only connects to public https addresses") from exc
+        # The host and the address it resolved to stay in the server log; the caller gets the rule only.
+        what = "base_url host cannot be resolved" if exc.retryable else "base_url resolves to a non-public address"
+        raise _unprocessable("base_url", f"{what}; Video Studio only connects to public https addresses") from exc
     conn = voicebox.get_connection(db, tenant_id)
     if conn is None:
         conn = VoiceboxConnection(tenant_id=tenant_id, base_url=url)
@@ -1453,7 +1582,7 @@ def translate_job(job_id: uuid.UUID, body: TranslationCreate, tenant_id: TenantI
         raise HTTPException(status.HTTP_409_CONFLICT, "only succeeded jobs can be translated")
     result = parent.result or {}
     if body.language == (result.get("caption_language") or result.get("language")):
-        raise _unprocessable("language", f"the captions are already in {body.language}")
+        raise _unprocessable("language", "the captions are already in that language")
     src = job_dir(get_settings().data_dir, tenant_id, parent.id)
     if (src / "research.json").exists():
         # The fact-check covers the English words. A new translation has not been checked, so it must not carry
@@ -1551,7 +1680,8 @@ def billing_checkout(body: CheckoutRequest, tenant_id: TenantId, db: DbSession) 
             f"checkout-{tenant_id}-{body.plan}-{uuid.uuid4().hex[:8]}",
         )
     except BillingError as exc:
-        raise HTTPException(exc.status, str(exc)) from exc
+        log.warning("billing checkout refused (HTTP %s): %s", exc.status, exc)  # Stripe's text can repeat the name sent
+        raise HTTPException(exc.status, BILLING_REFUSED) from exc
     audit("billing.checkout_started", plan=body.plan)
     return {"url": url}
 
@@ -1567,7 +1697,8 @@ def billing_portal(tenant_id: TenantId, db: DbSession) -> dict:
     try:
         return {"url": stripe.create_portal_session(tenant.stripe_customer_id, get_settings().billing_success_url)}
     except BillingError as exc:
-        raise HTTPException(exc.status, str(exc)) from exc
+        log.warning("billing portal refused (HTTP %s): %s", exc.status, exc)
+        raise HTTPException(exc.status, BILLING_REFUSED) from exc
 
 
 def _apply_stripe_event(event: dict) -> dict:
@@ -1776,7 +1907,7 @@ def create_experiment(body: ExperimentCreate, tenant_id: TenantId, db: DbSession
     try:
         variants = plan_variants(body.templates, TEMPLATES)
     except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+        raise _unprocessable("templates", str(exc)) from exc
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
     usage = current_usage(db, tenant, utcnow())
     if reason := bulk_rejection(plan_for(tenant), usage, len(variants)):
@@ -1807,7 +1938,7 @@ def record_observation(experiment_id: uuid.UUID, body: ObservationIn, tenant_id:
     exp = _owned_experiment(db, tenant_id, experiment_id)
     known = set(db.scalars(select(ExperimentVariant.key).where(ExperimentVariant.experiment_id == exp.id)))
     if body.variant not in known:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"unknown variant {body.variant}")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown variant for this experiment")
     if body.views > body.impressions:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "views cannot exceed impressions")
     db.add(ExperimentObservation(experiment_id=exp.id, **body.model_dump()))
