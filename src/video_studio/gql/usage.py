@@ -6,7 +6,7 @@ from datetime import date, datetime
 import strawberry
 
 from video_studio import agent_cost_api, agent_memory_api, api
-from video_studio.gql.context import Info, rest
+from video_studio.gql.context import Info, body, from_rest, rest
 
 
 @strawberry.type
@@ -38,33 +38,64 @@ class Account:
     @classmethod
     def of(cls, out: dict) -> "Account":
         usage = out["usage"]
-        return cls(
+        return from_rest(
+            cls,
+            out,
             tenant_id=uuid.UUID(out["tenant_id"]),
-            name=out["name"],
-            plan=out["plan"],
-            limits=AccountLimits(**out["limits"]),
-            usage=AccountUsage(
+            limits=from_rest(AccountLimits, out["limits"]),
+            usage=from_rest(
+                AccountUsage,
+                usage,
                 period_start=date.fromisoformat(usage["period_start"]),
                 period_end=date.fromisoformat(usage["period_end"]),
-                render_seconds_used=usage["render_seconds_used"],
-                jobs_running=usage["jobs_running"],
             ),
         )
 
 
-@strawberry.experimental.pydantic.type(model=agent_cost_api.ClaudeCosts, all_fields=True)
+@strawberry.type
 class ClaudeCosts:
-    pass
+    reconciled_usd: float
+    estimated_usd: float
+    charged_usd: float
+    reserved_for_reconciled_usd: float
+    model_calls: int
+    reconciled_calls: int
+    estimated_calls: int
+    uncertain_calls: int
+    refused_calls: int
+    input_tokens: int
+    output_tokens: int
+    cache_write_tokens: int
+    cache_read_tokens: int
 
 
-@strawberry.experimental.pydantic.type(model=agent_cost_api.ProviderCosts, all_fields=True)
+@strawberry.type
 class ProviderCosts:
-    pass
+    recorded_usd: float
+    jobs: int
+    jobs_with_a_record: int
+    agent_recorded_usd: float
+    agent_jobs: int
+    not_recorded: list[str]
 
 
-@strawberry.experimental.pydantic.type(model=agent_cost_api.CostsOut, all_fields=True)
+@strawberry.type
 class AgentCosts:
-    pass
+    month: str
+    model: str
+    price_version: str
+    tenant_cap_usd: float | None
+    claude: ClaudeCosts
+    provider: ProviderCosts
+
+    @classmethod
+    def of(cls, out: agent_cost_api.CostsOut) -> "AgentCosts":
+        return from_rest(
+            cls,
+            out,
+            claude=from_rest(ClaudeCosts, out.claude),
+            provider=from_rest(ProviderCosts, out.provider),
+        )
 
 
 @strawberry.type
@@ -77,7 +108,7 @@ class AgentNote:
 
     @classmethod
     def of(cls, out: agent_memory_api.NoteOut) -> "AgentNote":
-        return cls(**out.model_dump())
+        return from_rest(cls, out)
 
 
 @strawberry.type
@@ -89,7 +120,7 @@ class UsageQuery:
     @strawberry.field
     def agent_costs(self, info: Info, month: str | None = None) -> AgentCosts:
         out = rest(agent_cost_api.agent_costs, info.context.tenant_id, info.context.db, month=month)
-        return AgentCosts.from_pydantic(out)
+        return AgentCosts.of(out)
 
     @strawberry.field
     def agent_notes(self, info: Info) -> list[AgentNote]:
@@ -101,8 +132,8 @@ class UsageQuery:
 class UsageMutation:
     @strawberry.mutation
     def add_agent_note(self, info: Info, text: str) -> AgentNote:
-        body = agent_memory_api.NoteCreate(text=text)
-        return AgentNote.of(rest(agent_memory_api.create_note, body, info.context.tenant_id, info.context.db))
+        req = body(agent_memory_api.NoteCreate, text=text)
+        return AgentNote.of(rest(agent_memory_api.create_note, req, info.context.tenant_id, info.context.db))
 
     @strawberry.mutation
     def delete_agent_note(self, info: Info, id: uuid.UUID) -> AgentNote:

@@ -7,7 +7,10 @@ from tests.test_agent import agent_on, model, text, tool_use  # noqa: F401
 
 pytestmark = pytest.mark.db
 
-RUN_FIELDS = "id conversationId status stopReason model toolCalls modelCalls inputTokens outputTokens claudeUsd"
+RUN_FIELDS = (
+    "id conversationId status stopReason model interruptedAt steersWaiting"
+    " toolCalls modelCalls inputTokens outputTokens claudeUsd"
+)
 DAILY = {"name": "Daily", "prompt": "Make a video about tides", "cron": "0 9 * * *", "time_zone": "America/Denver"}
 
 
@@ -101,7 +104,7 @@ def test_run_matches_rest(client, make_tenant, model):  # noqa: F811
     _data(_send(client, h, conversation), "sendAgentMessage")
     q = (
         "query($c: UUID!) { agentRuns(conversationId: $c) "
-        "{ id status model toolCalls modelCalls inputTokens claudeUsd startedAt } }"
+        "{ id status model interruptedAt steersWaiting toolCalls modelCalls inputTokens claudeUsd startedAt } }"
     )
     got = _data(gql(client, h, q, {"c": conversation}), "agentRuns")[0]
     rest = client.get(f"/v1/agent/conversations/{conversation}/runs", headers=h).json()[0]
@@ -109,6 +112,8 @@ def test_run_matches_rest(client, make_tenant, model):  # noqa: F811
         "id": rest["id"],
         "status": rest["status"],
         "model": rest["model"],
+        "interruptedAt": rest["interrupted_at"],
+        "steersWaiting": rest["steers_waiting"],
         "toolCalls": rest["tool_calls"],
         "modelCalls": rest["model_calls"],
         "inputTokens": rest["input_tokens"],
@@ -178,3 +183,32 @@ def test_bad_limit_is_a_clear_error(client, make_tenant):
     _, h = make_tenant()
     err = gql(client, h, "{ agentConversations(limit: 1000) { id } }").json()["errors"][0]
     assert "between 1 and 100" in err["message"]
+
+
+def test_invalid_conversation_and_message_bodies_return_invalid_code(client, make_tenant, agent_on):  # noqa: F811
+    _, h = make_tenant()
+    too_long = "vs_SecretTitleToken123456789 " * 10
+    bad_conv = gql(
+        client, h, "mutation($t: String) { createAgentConversation(title: $t) { id } }", {"t": too_long}
+    ).json()["errors"][0]
+    assert bad_conv.get("extensions") == {"code": "INVALID", "status": 422}
+    assert "vs_SecretTitleToken" not in bad_conv["message"]
+
+    conv = _start(client, h)["id"]
+    bad_msg = gql(
+        client, h, 'mutation($c: UUID!) { sendAgentMessage(conversationId: $c, text: "") { reply } }', {"c": conv}
+    ).json()["errors"][0]
+    assert bad_msg.get("extensions") == {"code": "INVALID", "status": 422}
+
+
+def test_tenant_month_usd_is_isolated_between_tenants(client, make_tenant, model):  # noqa: F811
+    _, ha = make_tenant("a")
+    _, hb = make_tenant("b")
+    conv = _start(client, ha)["id"]
+    model(text("Counted for tenant A only."))
+    _data(_send(client, ha, conv), "sendAgentMessage")
+
+    status_a = _data(gql(client, ha, "{ agentStatus { tenantMonthUsd } }"), "agentStatus")
+    status_b = _data(gql(client, hb, "{ agentStatus { tenantMonthUsd } }"), "agentStatus")
+    assert status_a["tenantMonthUsd"] > 0
+    assert status_b["tenantMonthUsd"] == 0

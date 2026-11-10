@@ -7,7 +7,7 @@ import pytest
 
 import video_studio.api  # noqa: F401  (loads the app before its routers)
 from video_studio.config import get_settings
-from video_studio.db import Job, JobStatus, session_scope
+from video_studio.db import ChannelProfile, Job, JobStatus, session_scope
 from video_studio.storage import job_dir
 
 pytestmark = pytest.mark.db
@@ -93,6 +93,58 @@ def test_channel_matches_rest(client, make_tenant):
     _same(got, client.get(f"/v1/channels/{ch['id']}", headers=h).json())
 
 
+def test_connected_channel_matches_rest(client, make_tenant):
+    _, h = make_tenant()
+    ch = _channel(client, h)
+    bound_at = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
+    with session_scope() as db:
+        profile = db.get(ChannelProfile, uuid.UUID(ch["id"]))
+        profile.credential_sealed = "sealed-test-token"
+        profile.credential_channel_id = CH_A
+        profile.credential_bound_at = bound_at
+    rest = client.get(f"/v1/channels/{ch['id']}", headers=h).json()
+    assert rest["credential"]["connected"] is True and "bound_at" in rest["credential"]
+
+    r = gql(client, h, f"query($id: UUID!) {{ channel(id: $id) {{ {CHANNEL_FIELDS} }} }}", {"id": ch["id"]})
+    assert r.status_code == 200, r.text
+    _same(_data(r, "channel"), rest)
+
+    listed = _data(gql(client, h, f"{{ channels {{ {CHANNEL_FIELDS} }} }}"), "channels")
+    _same(listed[0], rest)
+
+
+def test_data_error_returns_invalid_and_keeps_session_usable(client, make_tenant):
+    from graphql import GraphQLError
+
+    from video_studio import channel_api
+    from video_studio.gql.context import rest
+
+    tid, h = make_tenant()
+    q = (
+        'mutation { ok: createChannel(slug: "clean-slug", name: "Clean") { id slug }'
+        ' bad: createChannel(slug: "nul-slug", name: "x\\u0000y") { id } }'
+    )
+    r = gql(client, h, q)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    err = body["errors"][0]
+    assert err["extensions"] == {"code": "INVALID", "status": 422}
+    assert "cannot be stored" in err["message"]
+    assert [c["slug"] for c in _data(gql(client, h, "{ channels { slug } }"), "channels")] == ["clean-slug"]
+
+    # Direct check on a shared Session: after rest() catches DataError, subsequent queries on db still work.
+    with session_scope() as db:
+        with pytest.raises(GraphQLError) as exc_info:
+            rest(
+                channel_api.create_channel,
+                channel_api.ChannelCreate(slug="nul-two", name="a\x00b"),
+                uuid.UUID(tid),
+                db,
+            )
+        assert exc_info.value.extensions == {"code": "INVALID", "status": 422}
+        assert [c.slug for c in rest(channel_api.list_channels, uuid.UUID(tid), db)] == ["clean-slug"]
+
+
 def test_channels_lists_this_tenant(client, make_tenant):
     _, h = make_tenant()
     a = _channel(client, h, "alpha")
@@ -147,6 +199,8 @@ def test_other_tenant_cannot_read_or_change_channel(client, make_tenant):
     _, hb = make_tenant("b")
     ch = _channel(client, ha)
     assert _code(gql(client, hb, "query($id: UUID!) { channel(id: $id) { id } }", {"id": ch["id"]})) == "NOT_FOUND"
+    ver = "query($id: UUID!) { channelVersion(id: $id, version: 1) { version } }"
+    assert _code(gql(client, hb, ver, {"id": ch["id"]})) == "NOT_FOUND"
     assert ch["id"] not in [c["id"] for c in _data(gql(client, hb, "{ channels { id } }"), "channels")]
     q = 'mutation($id: UUID!) { updateChannel(id: $id, name: "stolen") { id } }'
     assert _code(gql(client, hb, q, {"id": ch["id"]})) == "NOT_FOUND"
@@ -219,3 +273,23 @@ def test_other_tenant_cannot_read_or_change_publication(client, make_tenant):
     submit = gql(client, hb, "mutation($id: UUID!) { submitPublication(id: $id) { id } }", {"id": pub["id"]})
     assert _code(submit) == "NOT_FOUND"
     assert client.get(f"/v1/publications/{pub['id']}", headers=ha).json()["state"] == "draft"
+
+    assert client.post(f"/v1/publications/{pub['id']}/submit", headers=ha).status_code == 200
+    approve = gql(
+        client,
+        hb,
+        "mutation($id: UUID!, $sha: String!) {"
+        " approvePublication(id: $id, metadataVersion: 1, artifactSha256: $sha) { id } }",
+        {"id": pub["id"], "sha": pub["artifact_sha256"]},
+    )
+    assert _code(approve) == "NOT_FOUND"
+    when = (datetime.now(UTC) + timedelta(days=3)).replace(microsecond=0).isoformat()
+    sched = gql(
+        client,
+        hb,
+        "mutation($id: UUID!, $at: DateTime) { schedulePublication(id: $id, publishAt: $at) { id } }",
+        {"id": pub["id"], "at": when},
+    )
+    assert _code(sched) == "NOT_FOUND"
+    after = client.get(f"/v1/publications/{pub['id']}", headers=ha).json()
+    assert after["state"] == "awaiting_review" and after["publish_at"] is None

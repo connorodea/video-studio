@@ -2,6 +2,8 @@
 
 import pytest
 
+from tests.test_agent import agent_on, model, text  # noqa: F401
+
 pytestmark = pytest.mark.db
 
 ACCOUNT = """{ account { tenantId name plan
@@ -85,6 +87,40 @@ def test_note_that_looks_like_a_key_is_invalid(client, make_tenant):
     _, h = make_tenant()
     err = _add(client, h, "my key is sk-abcdefghijklmnopqrstuvwxyz").json()["errors"][0]
     assert err["extensions"]["code"] == "INVALID"
+
+
+def test_long_note_with_secret_is_invalid_and_never_echoed(client, make_tenant, caplog):
+    _, h = make_tenant()
+    long_secret = "vs_SecretHeadToken1234567890" + (" filler" * 50) + " vs_SecretTailToken0987654321"
+    assert len(long_secret) > 300
+    caplog.clear()
+    r = _add(client, h, long_secret)
+    assert r.status_code == 200, r.text
+    err = r.json()["errors"][0]
+    assert err.get("extensions") == {"code": "INVALID", "status": 422}
+    assert "vs_SecretHeadToken" not in err["message"] and "vs_SecretTailToken" not in err["message"]
+    assert "vs_SecretHeadToken" not in caplog.text and "vs_SecretTailToken" not in caplog.text
+
+
+def test_agent_costs_are_isolated_between_tenants(client, make_tenant, model):  # noqa: F811
+    _, ha = make_tenant("a")
+    _, hb = make_tenant("b")
+    conv = _data(gql(client, ha, 'mutation { createAgentConversation(title: "c") { id } }'))["createAgentConversation"][
+        "id"
+    ]
+    model(text("Billed to tenant A."))
+    _data(
+        gql(
+            client,
+            ha,
+            'mutation($c: UUID!) { sendAgentMessage(conversationId: $c, text: "Hi") { reply } }',
+            {"c": conv},
+        )
+    )
+    costs_a = _data(gql(client, ha, COSTS))["agentCosts"]
+    costs_b = _data(gql(client, hb, COSTS))["agentCosts"]
+    assert costs_a["claude"]["modelCalls"] == 1 and costs_a["claude"]["chargedUsd"] > 0
+    assert costs_b["claude"]["modelCalls"] == 0 and costs_b["claude"]["chargedUsd"] == 0
 
 
 def test_delete_note(client, make_tenant):

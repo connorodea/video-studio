@@ -7,6 +7,8 @@ from graphql import GraphQLError
 from strawberry.extensions import MaskErrors, MaxAliasesLimiter, QueryDepthLimiter
 from strawberry.tools import merge_types
 
+from video_studio.gql.context import ArgumentError
+
 SLICES = ("jobs", "agent_runs", "assets", "channels", "usage")
 
 
@@ -21,16 +23,23 @@ def _modules():
 
 
 def _public(error: GraphQLError) -> bool:
-    """Validation errors and errors we raised on purpose keep their message; the rest are masked."""
+    """GraphQL validation errors, translated REST/body errors, and our own argument checks keep their message."""
     original = error.original_error
-    return original is None or "code" in (error.extensions or {}) or isinstance(original, ValueError)
+    return original is None or "code" in (error.extensions or {}) or isinstance(original, ArgumentError)
+
+
+class _Schema(strawberry.Schema):
+    def process_errors(self, errors: list[GraphQLError], execution_context=None) -> None:
+        unexpected = [e for e in errors if not _public(e)]
+        if unexpected:
+            super().process_errors(unexpected, execution_context)
 
 
 def build_schema() -> strawberry.Schema:
     mods = list(_modules())
     queries = tuple(m.QUERY for m in mods if getattr(m, "QUERY", None))
     mutations = tuple(m.MUTATION for m in mods if getattr(m, "MUTATION", None))
-    return strawberry.Schema(
+    return _Schema(
         query=merge_types("Query", queries),
         mutation=merge_types("Mutation", mutations) if mutations else None,
         extensions=[

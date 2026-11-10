@@ -8,12 +8,12 @@ from fastapi import Response
 from strawberry.scalars import JSON
 
 from video_studio import agent_api, agent_schedule_api
-from video_studio.gql.context import Info, from_rest, rest
+from video_studio.gql.context import ArgumentError, Info, body, from_rest, rest
 
 
 def _limit(limit: int, top: int = 100) -> int:
     if not 1 <= limit <= top:
-        raise ValueError(f"limit must be between 1 and {top}")
+        raise ArgumentError(f"limit must be between 1 and {top}")
     return limit
 
 
@@ -54,11 +54,9 @@ class AgentConversation:
 
     @classmethod
     def of(cls, out: agent_api.ConversationOut) -> "AgentConversation":
-        data = out.model_dump(exclude={"messages"})
-        messages = getattr(out, "messages", None)
-        if messages is not None:
-            data["messages"] = [AgentMessage(**m.model_dump()) for m in messages]
-        return cls(**data)
+        raw = getattr(out, "messages", None)
+        messages = None if raw is None else [from_rest(AgentMessage, m) for m in raw]
+        return from_rest(cls, out, messages=messages)
 
 
 @strawberry.type
@@ -78,6 +76,7 @@ class AgentRun:
     model: str
     asks: list[AgentAsk] | None
     interrupted_at: datetime | None
+    steers_waiting: int
     tool_calls: int
     model_calls: int
     input_tokens: int
@@ -91,7 +90,7 @@ class AgentRun:
 
     @classmethod
     def of(cls, out: agent_api.RunOut) -> "AgentRun":
-        asks = None if out.asks is None else [AgentAsk(**a.model_dump()) for a in out.asks]
+        asks = None if out.asks is None else [from_rest(AgentAsk, a) for a in out.asks]
         return from_rest(cls, out, asks=asks)
 
 
@@ -102,7 +101,7 @@ class AgentTurn:
 
     @classmethod
     def of(cls, out: agent_api.TurnOut) -> "AgentTurn":
-        return cls(run=AgentRun.of(out.run), reply=out.reply)
+        return from_rest(cls, out, run=AgentRun.of(out.run))
 
 
 @strawberry.type
@@ -145,11 +144,11 @@ class AgentQuery:
     @strawberry.field
     def agent_status(self, info: Info) -> AgentStatus:
         out = rest(agent_api.agent_status, info.context.tenant_id, info.context.db)
-        return AgentStatus(**out.model_dump())
+        return from_rest(AgentStatus, out)
 
     @strawberry.field
     def agent_tools(self, info: Info) -> list[AgentTool]:
-        return [AgentTool(**t.model_dump()) for t in rest(agent_api.list_tools, info.context.tenant_id)]
+        return [from_rest(AgentTool, t) for t in rest(agent_api.list_tools, info.context.tenant_id)]
 
     @strawberry.field
     def agent_conversations(self, info: Info, limit: int = 50) -> list[AgentConversation]:
@@ -177,34 +176,34 @@ class AgentQuery:
             run_id=run_id,
             limit=_limit(limit, 200),
         )
-        return [AgentAction(**o.model_dump()) for o in outs]
+        return [from_rest(AgentAction, o) for o in outs]
 
     @strawberry.field
     def agent_schedules(self, info: Info, limit: int = 50) -> list[AgentSchedule]:
         outs = rest(agent_schedule_api.list_schedules, info.context.tenant_id, info.context.db, limit=_limit(limit))
-        return [AgentSchedule(**o.model_dump()) for o in outs]
+        return [from_rest(AgentSchedule, o) for o in outs]
 
     @strawberry.field
     def agent_schedule(self, info: Info, id: uuid.UUID) -> AgentSchedule:
         out = rest(agent_schedule_api.get_schedule, id, info.context.tenant_id, info.context.db)
-        return AgentSchedule(**out.model_dump())
+        return from_rest(AgentSchedule, out)
 
 
 @strawberry.type
 class AgentMutation:
     @strawberry.mutation
     def create_agent_conversation(self, info: Info, title: str | None = None) -> AgentConversation:
-        body = agent_api.ConversationCreate(title=title)
-        return AgentConversation.of(rest(agent_api.create_conversation, body, info.context.tenant_id, info.context.db))
+        req = body(agent_api.ConversationCreate, title=title)
+        return AgentConversation.of(rest(agent_api.create_conversation, req, info.context.tenant_id, info.context.db))
 
     @strawberry.mutation
     def send_agent_message(self, info: Info, conversation_id: uuid.UUID, text: str) -> AgentTurn:
-        body = agent_api.MessageCreate(text=text)
+        req = body(agent_api.MessageCreate, text=text)
         return AgentTurn.of(
             rest(
                 agent_api.send_message,
                 conversation_id,
-                body,
+                req,
                 info.context.tenant_id,
                 info.context.db,
                 Response(),  # REST sets 202 only for wait=false; the GraphQL mutation always waits
@@ -213,13 +212,13 @@ class AgentMutation:
 
     @strawberry.mutation
     def answer_agent_run(self, info: Info, conversation_id: uuid.UUID, run_id: uuid.UUID, approve: bool) -> AgentTurn:
-        body = agent_api.AnswerCreate(approve=approve)
+        req = body(agent_api.AnswerCreate, approve=approve)
         return AgentTurn.of(
             rest(
                 agent_api.answer_run,
                 conversation_id,
                 run_id,
-                body,
+                req,
                 info.context.tenant_id,
                 info.context.db,
                 Response(),  # as send_agent_message: the GraphQL mutation always waits

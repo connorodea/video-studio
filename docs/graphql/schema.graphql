@@ -83,6 +83,7 @@ type AgentRun {
   model: String!
   asks: [AgentAsk!]
   interruptedAt: DateTime
+  steersWaiting: Int!
   toolCalls: Int!
   modelCalls: Int!
   inputTokens: Int!

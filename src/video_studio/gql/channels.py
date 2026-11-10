@@ -2,24 +2,13 @@
 
 import uuid
 from datetime import datetime
-from typing import Any
 
 import strawberry
-from graphql import GraphQLError
-from pydantic import BaseModel, ValidationError
 from strawberry.scalars import JSON
 
 from video_studio import channel_api, publication_api
 from video_studio.db import PublicationState
-from video_studio.gql.context import Info, rest
-
-
-def _body[M: BaseModel](model: type[M], **fields: Any) -> M:
-    """Build a REST request body; fields left UNSET stay out of it, as if a JSON key were absent."""
-    try:
-        return model(**{k: v for k, v in fields.items() if v is not strawberry.UNSET})
-    except ValidationError as exc:
-        raise GraphQLError(str(exc), extensions={"code": "INVALID", "status": 422}) from exc
+from video_studio.gql.context import ArgumentError, Info, body, from_rest, rest
 
 
 @strawberry.type
@@ -36,7 +25,7 @@ class Channel:
 
     @classmethod
     def of(cls, out: channel_api.ChannelOut) -> "Channel":
-        return cls(**out.model_dump())
+        return from_rest(cls, out)
 
 
 @strawberry.type
@@ -71,9 +60,7 @@ class Publication:
 
     @classmethod
     def of(cls, out: publication_api.PublicationOut) -> "Publication":
-        data = out.model_dump()
-        data["state"] = out.state.value
-        return cls(**data)
+        return from_rest(cls, out, state=out.state.value)
 
 
 @strawberry.type
@@ -89,18 +76,19 @@ class ChannelQuery:
     @strawberry.field
     def channel_version(self, info: Info, id: uuid.UUID, version: int) -> ChannelVersion:
         row = rest(channel_api.get_channel_version, id, version, info.context.tenant_id, info.context.db)
-        return ChannelVersion(**row)
+        return from_rest(ChannelVersion, row)
 
     @strawberry.field
     def publications(
         self, info: Info, channel_id: uuid.UUID | None = None, state: str | None = None, limit: int = 100
     ) -> list[Publication]:
         if not 1 <= limit <= 500:
-            raise ValueError("limit must be between 1 and 500")
+            raise ArgumentError("limit must be between 1 and 500")
         try:
             wanted = PublicationState(state) if state is not None else None
-        except ValueError as exc:
-            raise ValueError(f"unknown publication state {state!r}") from exc
+        except ValueError:
+            choices = ", ".join(s.value for s in PublicationState)
+            raise ArgumentError(f"unknown publication state; choose one of {choices}") from None
         outs = rest(
             publication_api.list_publications,
             info.context.tenant_id,
@@ -127,10 +115,10 @@ class ChannelMutation:
         youtube_channel_id: str | None = strawberry.UNSET,
         config: JSON | None = strawberry.UNSET,
     ) -> Channel:
-        body = _body(
+        req = body(
             channel_api.ChannelCreate, slug=slug, name=name, youtube_channel_id=youtube_channel_id, config=config
         )
-        return Channel.of(rest(channel_api.create_channel, body, info.context.tenant_id, info.context.db))
+        return Channel.of(rest(channel_api.create_channel, req, info.context.tenant_id, info.context.db))
 
     @strawberry.mutation
     def update_channel(
@@ -141,8 +129,8 @@ class ChannelMutation:
         youtube_channel_id: str | None = strawberry.UNSET,
         config: JSON | None = strawberry.UNSET,
     ) -> Channel:
-        body = _body(channel_api.ChannelPatch, name=name, youtube_channel_id=youtube_channel_id, config=config)
-        return Channel.of(rest(channel_api.patch_channel, id, body, info.context.tenant_id, info.context.db))
+        req = body(channel_api.ChannelPatch, name=name, youtube_channel_id=youtube_channel_id, config=config)
+        return Channel.of(rest(channel_api.patch_channel, id, req, info.context.tenant_id, info.context.db))
 
     @strawberry.mutation
     def submit_publication(self, info: Info, id: uuid.UUID) -> Publication:
@@ -153,15 +141,15 @@ class ChannelMutation:
     def approve_publication(
         self, info: Info, id: uuid.UUID, metadata_version: int, artifact_sha256: str
     ) -> Publication:
-        body = _body(publication_api.Approval, metadata_version=metadata_version, artifact_sha256=artifact_sha256)
-        out = rest(publication_api.approve_publication, id, body, info.context.tenant_id, info.context.db)
+        req = body(publication_api.Approval, metadata_version=metadata_version, artifact_sha256=artifact_sha256)
+        out = rest(publication_api.approve_publication, id, req, info.context.tenant_id, info.context.db)
         return Publication.of(out)
 
     @strawberry.mutation
     def schedule_publication(self, info: Info, id: uuid.UUID, publish_at: datetime | None) -> Publication:
         """Set publish_at, or clear it with null (REST PATCH with only publish_at)."""
-        body = _body(publication_api.PublicationPatch, publish_at=publish_at)
-        out = rest(publication_api.patch_publication, id, body, info.context.tenant_id, info.context.db)
+        req = body(publication_api.PublicationPatch, publish_at=publish_at)
+        out = rest(publication_api.patch_publication, id, req, info.context.tenant_id, info.context.db)
         return Publication.of(out)
 
 

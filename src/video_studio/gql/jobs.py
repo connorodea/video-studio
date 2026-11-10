@@ -6,7 +6,7 @@ from datetime import datetime
 import strawberry
 
 from video_studio import api
-from video_studio.gql.context import Info, from_rest, rest
+from video_studio.gql.context import ArgumentError, Info, from_rest, rest
 
 
 @strawberry.type
@@ -42,7 +42,7 @@ class JobQuery:
     @strawberry.field
     def jobs(self, info: Info, limit: int = 20, before: datetime | None = None) -> list[Job]:
         if not 1 <= limit <= 100:
-            raise ValueError("limit must be between 1 and 100")
+            raise ArgumentError("limit must be between 1 and 100")
         outs = rest(api.list_jobs, info.context.tenant_id, info.context.db, limit=limit, before=before)
         return [Job.of(o) for o in outs]
 

@@ -1,10 +1,16 @@
 """GraphQL jobs slice and the endpoint's shared behaviour (auth, errors, limits)."""
 
+import uuid
+
 import pytest
+from sqlalchemy import select
+
+from video_studio.db import ApiKey, session_scope, utcnow
+from video_studio.ratelimit import LIMITS, Limit, MemoryRateLimiter
 
 pytestmark = pytest.mark.db
 
-JOB_FIELDS = "id topic template status stage progress attempts createdAt"
+JOB_FIELDS = "id topic template kind status stage progress attempts createdAt"
 
 
 @pytest.fixture
@@ -36,10 +42,10 @@ def test_job_matches_rest(client, make_tenant):
     got = r.json()["data"]["job"]
     rest = client.get(f"/v1/jobs/{job['id']}", headers=h).json()
     assert got["id"] == rest["id"] and got["topic"] == rest["topic"] and got["status"] == rest["status"]
-    assert got["attempts"] == rest["attempts"]
+    assert got["kind"] == rest["kind"] and got["attempts"] == rest["attempts"]
 
 
-def test_other_tenant_cannot_read_job(client, make_tenant):
+def test_other_tenant_cannot_read_or_cancel_job(client, make_tenant, no_enqueue):
     _, ha = make_tenant("a")
     _, hb = make_tenant("b")
     job = _job(client, ha)
@@ -48,6 +54,9 @@ def test_other_tenant_cannot_read_job(client, make_tenant):
     assert err["extensions"]["code"] == "NOT_FOUND"
     listed = gql(client, hb, "{ jobs { id } }").json()["data"]["jobs"]
     assert job["id"] not in [j["id"] for j in listed]
+    cancel = gql(client, hb, "mutation($id: UUID!) { cancelJob(id: $id) { id } }", {"id": job["id"]})
+    assert cancel.json()["errors"][0]["extensions"]["code"] == "NOT_FOUND"
+    assert client.get(f"/v1/jobs/{job['id']}", headers=ha).json()["status"] == "queued"
 
 
 def test_jobs_pagination(client, make_tenant):
@@ -88,3 +97,62 @@ def test_alias_limit(client, make_tenant):
     _, h = make_tenant()
     q = "{ " + " ".join(f"a{i}: jobs {{ id }}" for i in range(25)) + " }"
     assert "aliases" in gql(client, h, q).json()["errors"][0]["message"]
+
+
+def test_get_query_and_mutation_refused_over_get(client, make_tenant, no_enqueue):
+    _, h = make_tenant()
+    job = _job(client, h)
+    read = client.get("/v1/graphql", params={"query": "{ jobs { id kind } }"}, headers=h)
+    assert read.status_code == 200, read.text
+    assert read.json()["data"]["jobs"] == [{"id": job["id"], "kind": "video"}]
+
+    mut = client.get(
+        "/v1/graphql",
+        params={"query": f'mutation {{ cancelJob(id: "{job["id"]}") {{ id status }} }}'},
+        headers=h,
+    )
+    assert mut.status_code == 400 and "mutation" in mut.text.lower()
+    assert client.get(f"/v1/jobs/{job['id']}", headers=h).json()["status"] == "queued"
+
+
+def test_revoked_key_is_401(client, make_tenant):
+    tid, h = make_tenant()
+    with session_scope() as db:
+        key = db.execute(select(ApiKey).where(ApiKey.tenant_id == uuid.UUID(tid))).scalar_one()
+        key.revoked_at = utcnow()
+    assert gql(client, h, "{ jobs { id } }").status_code == 401
+    assert client.get("/v1/graphql", params={"query": "{ jobs { id } }"}, headers=h).status_code == 401
+
+
+def test_read_and_write_rate_limit_buckets(client, make_tenant, monkeypatch):
+    _, h = make_tenant()
+    limiter = MemoryRateLimiter(clock=lambda: 0.0)
+    monkeypatch.setattr("video_studio.api._LIMITER", limiter)
+    monkeypatch.setitem(LIMITS, "write", Limit(2, 0.0))
+    monkeypatch.setitem(LIMITS, "read", Limit(2, 0.0))
+
+    assert gql(client, h, "{ jobs { id } }").status_code == 200
+    assert gql(client, h, "{ jobs { id } }").status_code == 200
+    write_limited = gql(client, h, "{ jobs { id } }")
+    assert write_limited.status_code == 429 and write_limited.headers.get("Retry-After")
+
+    # Exhausting POST's write bucket leaves GET's read bucket available until read is also exhausted.
+    assert client.get("/v1/graphql", params={"query": "{ jobs { id } }"}, headers=h).status_code == 200
+    assert client.get("/v1/graphql", params={"query": "{ jobs { id } }"}, headers=h).status_code == 200
+    read_limited = client.get("/v1/graphql", params={"query": "{ jobs { id } }"}, headers=h)
+    assert read_limited.status_code == 429 and read_limited.headers.get("Retry-After")
+
+
+def test_internal_value_error_is_masked(client, make_tenant, monkeypatch):
+    _, h = make_tenant()
+
+    def boom(*_args, **_kwargs):
+        raise ValueError("secret internal parse detail")
+
+    monkeypatch.setattr("video_studio.api.list_jobs", boom)
+    r = gql(client, h, "{ jobs { id } }")
+    assert r.status_code == 200
+    err = r.json()["errors"][0]
+    assert "secret internal" not in err["message"]
+    assert err["message"] == "Unexpected error."
+    assert "code" not in (err.get("extensions") or {})

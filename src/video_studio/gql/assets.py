@@ -6,7 +6,7 @@ Upload stays REST-only: it streams raw video bytes as the request body.
 import strawberry
 
 from video_studio import asset_api
-from video_studio.gql.context import Info, rest
+from video_studio.gql.context import Info, from_rest, rest
 
 
 @strawberry.type
@@ -19,7 +19,7 @@ class Asset:
 
     @classmethod
     def of(cls, out: asset_api.AssetOut) -> "Asset":
-        return cls(**out.model_dump())
+        return from_rest(cls, out)
 
 
 @strawberry.type
