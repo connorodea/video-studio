@@ -19,14 +19,63 @@ MAX_VIDEO_BYTES = 200 * 1024 * 1024
 LONG_SIDE_CAP = 1440
 SIZE_STEP = 16
 
+DEFAULT_VIDEO_MODEL = "fal-ai/ltx-video"
+HIGH_QUALITY_VIDEO_MODEL = "google/gemini-omni-flash"
+HIGH_QUALITY_VIDEO_EDIT_MODEL = "google/gemini-omni-flash/edit"
+VIDEO_QUALITY_TIERS = ("default", "high")
+VIDEO_QUALITY_MODELS: dict[str, str] = {
+    "default": DEFAULT_VIDEO_MODEL,
+    "high": HIGH_QUALITY_VIDEO_MODEL,
+}
+WIRED_VIDEO_MODELS: frozenset[str] = frozenset(VIDEO_QUALITY_MODELS.values())
+
+HIGH_VIDEO_ASPECT_RATIOS = ("9:16", "16:9")
+HIGH_VIDEO_MIN_DURATION_S = 3
+HIGH_VIDEO_MAX_DURATION_S = 10
+DEFAULT_HIGH_VIDEO_DURATION_S = 5
+DEFAULT_HIGH_VIDEO_PRICE_PER_SECOND_USD = 0.03
+
 IMAGE_PROMPT = "{query}, vertical 9:16 photograph, natural light, high detail, no text, no watermark"
 VIDEO_PROMPT = "{query}, vertical 9:16 video, smooth camera motion, natural light, high detail, no text, no watermark"
+HIGH_VIDEO_PROMPT = (
+    "{query}, {aspect_ratio} video with natural synchronized sound, smooth camera motion, "
+    "natural light, high detail, no text, no watermark"
+)
 VIDEO_NEGATIVE_PROMPT = "text, watermark, low quality, distorted"
 
 IMAGE_LICENSE = "AI-generated; FLUX.1 [schnell] Apache-2.0"
 VIDEO_LICENSE = "AI-generated; LTX-Video (OpenRAIL-M)"
+HIGH_VIDEO_LICENSE = "AI-generated; Google Gemini Omni Flash (with generated audio, via fal.ai)"
 
 IMAGE_EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png"}
+
+
+def _video_aspect_ratio(width: int, height: int) -> str:
+    """Require 9:16 or 16:9 dimensions for Gemini Omni Flash clips."""
+    if width <= 0 or height <= 0:
+        raise ProviderError("Gemini Omni Flash clip width and height must be positive", retryable=False)
+    if width * 16 == height * 9:
+        return "9:16"
+    if width * 9 == height * 16:
+        return "16:9"
+    raise ProviderError(
+        f"Gemini Omni Flash supports only 9:16 or 16:9 aspect ratios (got {width}x{height})",
+        retryable=False,
+    )
+
+
+def _validate_high_duration(duration_s: int) -> int:
+    if (
+        isinstance(duration_s, bool)
+        or not isinstance(duration_s, int)
+        or not (HIGH_VIDEO_MIN_DURATION_S <= duration_s <= HIGH_VIDEO_MAX_DURATION_S)
+    ):
+        raise ProviderError(
+            f"Gemini Omni Flash clip duration must be between {HIGH_VIDEO_MIN_DURATION_S} and "
+            f"{HIGH_VIDEO_MAX_DURATION_S} seconds (got {duration_s!r})",
+            retryable=False,
+        )
+    return duration_s
 
 
 def _fit_size(width: int, height: int) -> tuple[int, int]:
@@ -239,19 +288,74 @@ class FalVideoProvider:
         budget: CostBudget,
         fallback: Any,
         video_scenes: int = 1,
-        model: str = "fal-ai/ltx-video",
+        model: str = DEFAULT_VIDEO_MODEL,
         price_per_video: float = 0.02,
+        quality: str = "default",
+        high_model: str = HIGH_QUALITY_VIDEO_MODEL,
+        duration_s: int = DEFAULT_HIGH_VIDEO_DURATION_S,
+        price_per_second: float = DEFAULT_HIGH_VIDEO_PRICE_PER_SECOND_USD,
     ) -> None:
+        if quality not in VIDEO_QUALITY_TIERS:
+            raise ValueError(f"unknown video quality {quality!r}; choose one of {', '.join(VIDEO_QUALITY_TIERS)}")
+        if quality == "high":
+            _validate_high_duration(duration_s)
         self._client = client
         self._budget = budget
         self._fallback = fallback
         self._video_scenes = video_scenes
         self._model = model
         self._price_per_video = price_per_video
+        self._quality = quality
+        self._high_model = high_model
+        self._duration_s = duration_s
+        self._price_per_second = price_per_second
+        self._last_video_url: str | None = None
 
-    def fetch(self, query: str, index: int, out_dir: Path, width: int, height: int) -> MediaResult:
+    @property
+    def quality(self) -> str:
+        return self._quality
+
+    @property
+    def active_model(self) -> str:
+        return self._high_model if self._quality == "high" else self._model
+
+    @property
+    def has_generated_audio(self) -> bool:
+        return self._quality == "high"
+
+    @property
+    def last_video_url(self) -> str | None:
+        return self._last_video_url
+
+    def estimate_cost(self, duration_s: int | None = None) -> float:
+        if self._quality == "high":
+            dur = _validate_high_duration(self._duration_s if duration_s is None else duration_s)
+            return self._price_per_second * dur
+        return self._price_per_video
+
+    def fetch(
+        self,
+        query: str,
+        index: int,
+        out_dir: Path,
+        width: int,
+        height: int,
+        *,
+        duration_s: int | None = None,
+        follow_up_prompt: str | None = None,
+    ) -> MediaResult:
         if index >= self._video_scenes:
             return self._fallback.fetch(query, index, out_dir, width, height)
+        if self._quality == "high":
+            return self._fetch_high(
+                query,
+                index,
+                out_dir,
+                width,
+                height,
+                duration_s=duration_s,
+                follow_up_prompt=follow_up_prompt,
+            )
         self._budget.charge(self._price_per_video, f"fal video {query!r}")
         payload = {
             "prompt": VIDEO_PROMPT.format(query=query),
@@ -270,6 +374,106 @@ class FalVideoProvider:
             provenance=Provenance(
                 source=f"fal:{self._model}",
                 license=VIDEO_LICENSE,
+                url=None,
+                author=None,
+            ),
+        )
+
+    def _fetch_high(
+        self,
+        query: str,
+        index: int,
+        out_dir: Path,
+        width: int,
+        height: int,
+        *,
+        duration_s: int | None = None,
+        follow_up_prompt: str | None = None,
+    ) -> MediaResult:
+        dur = _validate_high_duration(self._duration_s if duration_s is None else duration_s)
+        ratio = _video_aspect_ratio(width, height)
+        clip_cost = self._price_per_second * dur
+        if follow_up_prompt is not None:
+            if not follow_up_prompt.strip():
+                raise ProviderError("follow-up refinement prompt must not be empty", retryable=False)
+            total_cost = clip_cost * 2
+            if not self._budget.can_afford(total_cost):
+                self._budget.charge(total_cost, f"fal high video + refine {query!r}")
+        self._budget.charge(clip_cost, f"fal high video {query!r}")
+        payload = {
+            "prompt": HIGH_VIDEO_PROMPT.format(query=query, aspect_ratio=ratio),
+            "aspect_ratio": ratio,
+            "duration": dur,
+        }
+        result = self._client.run(self._high_model, payload)
+        video = result.get("video") if isinstance(result, dict) else None
+        url = video.get("url") if isinstance(video, dict) else None
+        if not isinstance(url, str):
+            raise ProviderError("fal video response missing video url", retryable=False)
+        self._last_video_url = url
+        if follow_up_prompt is not None:
+            return self.refine(
+                follow_up_prompt,
+                out_dir,
+                index=index,
+                video_url=url,
+                duration_s=dur,
+                filename=f"fal_video_{index:02d}.mp4",
+            )
+        dest = out_dir / f"fal_video_{index:02d}.mp4"
+        self._client.download(url, dest, MAX_VIDEO_BYTES)
+        return MediaResult(
+            path=dest,
+            kind="video",
+            provenance=Provenance(
+                source=f"fal:{self._high_model}",
+                license=HIGH_VIDEO_LICENSE,
+                url=None,
+                author=None,
+            ),
+        )
+
+    def refine(
+        self,
+        prompt: str,
+        out_dir: Path,
+        index: int = 0,
+        *,
+        video_url: str | None = None,
+        duration_s: int | None = None,
+        filename: str | None = None,
+    ) -> MediaResult:
+        """Refine a Gemini Omni Flash clip with a follow-up prompt via google/gemini-omni-flash/edit."""
+        if self._quality != "high":
+            raise ProviderError(
+                "follow-up prompt refinement requires high quality (google/gemini-omni-flash)",
+                retryable=False,
+            )
+        cleaned = prompt.strip() if isinstance(prompt, str) else ""
+        if not cleaned:
+            raise ProviderError("follow-up refinement prompt must not be empty", retryable=False)
+        target_url = video_url or self._last_video_url
+        if not isinstance(target_url, str) or not target_url:
+            raise ProviderError("cannot refine clip without a prior video_url", retryable=False)
+        netguard.require_public_https(target_url)
+        dur = _validate_high_duration(self._duration_s if duration_s is None else duration_s)
+        cost = self._price_per_second * dur
+        self._budget.charge(cost, f"fal refine video {cleaned!r}")
+        edit_model = f"{self._high_model}/edit"
+        result = self._client.run(edit_model, {"prompt": cleaned, "video_url": target_url})
+        video = result.get("video") if isinstance(result, dict) else None
+        url = video.get("url") if isinstance(video, dict) else None
+        if not isinstance(url, str):
+            raise ProviderError("fal refine response missing video url", retryable=False)
+        self._last_video_url = url
+        dest = out_dir / (filename or f"fal_video_refined_{index:02d}.mp4")
+        self._client.download(url, dest, MAX_VIDEO_BYTES)
+        return MediaResult(
+            path=dest,
+            kind="video",
+            provenance=Provenance(
+                source=f"fal:{edit_model}",
+                license=HIGH_VIDEO_LICENSE,
                 url=None,
                 author=None,
             ),

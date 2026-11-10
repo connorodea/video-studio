@@ -73,6 +73,7 @@ file shipped). Feature map: `docs/integrations/MONEYPRINTERTURBO.md`.
 | Replicate: FLUX.1 [schnell] images (`black-forest-labs/flux-schnell`, default) | Apache-2.0 weights; outputs owned by the requester under Replicate's terms | AI images (`VS_MEDIA_PROVIDER=replicate`). Provenance `replicate:<model>`. Audited 2026-10-26; no new Python dependency (plain httpx). |
 | Replicate: Wan 2.2 image-to-video (`wan-video/wan-2.2-i2v-fast`, default) | Apache-2.0 weights; outputs owned by the requester under Replicate's terms | First-scene clips animated from a FLUX still. Changing `VS_REPLICATE_*_MODEL` needs a new row here: check the model's license page first. |
 | fal.ai: FLUX.1 [schnell] images, LTX-Video clips | Apache-2.0 / OpenRAIL-M | Optional backup to Replicate. |
+| fal.ai: Google Gemini Omni Flash (`google/gemini-omni-flash`, high-quality clip tier) | Google Gemini API / fal.ai commercial terms | Optional high-quality video clip tier (`VS_FAL_VIDEO_QUALITY=high`) with generated sound, 9:16 or 16:9, up to 10 s, and follow-up prompt refinement (`google/gemini-omni-flash/edit`). Provenance `fal:google/gemini-omni-flash`. |
 | FilmFusion 2024 effects library | Owner attestation (`attested-by-owner-2026-10-24`) | Connor attests commercial licenses; recorded in `docs/licenses/FILMFUSION_2024_ASSETS.md`, per-asset provenance in `src/video_studio/assets/effects-manifest.json`. Purchase records are not in the repo. |
 
 ## Beat detection candidate: librosa (UPS-680, checked 2026-11-10, BLOCKED)

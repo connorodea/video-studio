@@ -197,11 +197,15 @@ class Settings(BaseSettings):
     replicate_video_scenes: int = Field(default=1, ge=0, le=20)
     replicate_max_usd_per_job: float = Field(default=0.25, gt=0, le=10)
     replicate_timeout_s: float = Field(default=300.0, ge=30, le=1800)
-    # fal.ai AI visuals (optional backup to Replicate): FLUX schnell images, plus LTX-Video clips for the first
-    # `fal_video_scenes` scenes.
+    # fal.ai AI visuals (optional backup to Replicate): FLUX schnell images, plus LTX-Video clips (default tier) or
+    # Google Gemini Omni Flash clips (high quality tier) for the first `fal_video_scenes` scenes.
     fal_api_key: str = Field(default="", repr=False)
     fal_image_model: str = "fal-ai/flux/schnell"
     fal_video_model: str = "fal-ai/ltx-video"
+    fal_video_quality: Literal["default", "high"] = "default"
+    fal_high_video_model: str = "google/gemini-omni-flash"
+    fal_high_video_duration_s: int = Field(default=5, ge=3, le=10)
+    fal_high_video_price_per_second_usd: float = Field(default=0.03, ge=0, le=5)
     fal_video_scenes: int = Field(default=1, ge=0, le=20)
     fal_max_usd_per_job: float = Field(default=0.25, gt=0, le=10)
 

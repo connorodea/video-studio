@@ -31,46 +31,88 @@ class Model(BaseModel, frozen=True):
     strengths: str
 
 
-MODELS: tuple[Model, ...] = (
-    Model(
-        id="wan-video/wan-2.2-i2v-fast",
-        name="Wan 2.2 Fast",
-        vendor="Wan, via Replicate",
-        kind="ai-video",
-        wired=True,
-        strengths="Brings a still picture to life as a short clip (the default). About 5 cents a clip at 480p.",
+def wired_video_models() -> frozenset[str]:
+    """AI-video model IDs that have a working provider call path in `video_studio.providers` today."""
+    from video_studio.providers import fal, replicate
+
+    return fal.WIRED_VIDEO_MODELS | replicate.WIRED_VIDEO_MODELS
+
+
+def is_wired_video_model(model_id: str) -> bool:
+    """True only when an AI-video provider can call `model_id`."""
+    return model_id in wired_video_models()
+
+
+# (id, name, vendor, kind, strengths, engine_wired). For ai-video models, `wired` comes only from `wired_video_models`.
+MODEL_SPECS: tuple[tuple[str, str, str, Literal["ai-video", "engine"], str, bool], ...] = (
+    (
+        "wan-video/wan-2.2-i2v-fast",
+        "Wan 2.2 Fast",
+        "Wan, via Replicate",
+        "ai-video",
+        "Brings a still picture to life as a short clip (the default). About 5 cents a clip at 480p.",
+        False,
     ),
-    Model(
-        id="fal-ai/ltx-video",
-        name="LTX-Video",
-        vendor="Lightricks, via fal.ai",
-        kind="ai-video",
-        wired=True,
-        strengths="Makes a short clip from a written description alone.",
+    (
+        "fal-ai/ltx-video",
+        "LTX-Video",
+        "Lightricks, via fal.ai",
+        "ai-video",
+        "Makes a short clip from a written description alone.",
+        False,
     ),
-    Model(
-        id="filmfusion",
-        name="FilmFusion",
-        vendor="Video Studio",
-        kind="engine",
-        wired=True,
-        strengths=(
+    (
+        "google/gemini-omni-flash",
+        "Gemini Omni Flash",
+        "Google, via fal.ai",
+        "ai-video",
+        (
+            "High-quality clips up to 10 seconds with generated sound, in 9:16 or 16:9, "
+            "that you can refine with a follow-up prompt."
+        ),
+        False,
+    ),
+    (
+        "filmfusion",
+        "FilmFusion",
+        "Video Studio",
+        "engine",
+        (
             "Film look for any style: color grade, film grain, film-burn cuts, sound effects and a music bed. "
             "Needs the effects pack on the server."
         ),
+        True,
     ),
-    Model(
-        id="animationunlimited",
-        name="AnimationUnlimited",
-        vendor="Private generator (not bundled)",
-        kind="engine",
-        wired=False,
-        strengths=(
+    (
+        "animationunlimited",
+        "AnimationUnlimited",
+        "Private generator (not bundled)",
+        "engine",
+        (
             "Animated long videos made from one topic. Not set up on this server: it needs a private "
             "generator and its keys."
         ),
+        False,
     ),
 )
+
+
+def derive_models(specs, wired_video: frozenset[str] | set[str]) -> tuple[Model, ...]:
+    """Build catalog models, marking each `ai-video` model wired only when it is in `wired_video`."""
+    return tuple(
+        Model(
+            id=model_id,
+            name=name,
+            vendor=vendor,
+            kind=kind,
+            wired=(model_id in wired_video) if kind == "ai-video" else engine_wired,
+            strengths=strengths,
+        )
+        for model_id, name, vendor, kind, strengths, engine_wired in specs
+    )
+
+
+MODELS: tuple[Model, ...] = derive_models(MODEL_SPECS, wired_video_models())
 MODEL_IDS = frozenset(m.id for m in MODELS)
 
 
@@ -218,14 +260,18 @@ def make_like(type_id: str, topic: str | None = None) -> dict:
 
 __all__ = [
     "MODELS",
+    "MODEL_SPECS",
     "TYPES",
     "Model",
     "Reference",
     "VideoType",
+    "derive_models",
     "derive_types",
+    "is_wired_video_model",
     "list_models",
     "list_types",
     "load_references",
     "make_like",
     "type_detail",
+    "wired_video_models",
 ]

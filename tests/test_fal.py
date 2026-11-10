@@ -9,6 +9,8 @@ import pytest
 
 from video_studio.providers.base import MediaResult, ProviderError
 from video_studio.providers.fal import (
+    HIGH_QUALITY_VIDEO_EDIT_MODEL,
+    HIGH_QUALITY_VIDEO_MODEL,
     CostBudget,
     FalClient,
     FalImageProvider,
@@ -20,10 +22,13 @@ from video_studio.timeline import Provenance
 
 SUBMIT_IMAGE_URL = "https://queue.fal.run/fal-ai/flux/schnell"
 SUBMIT_VIDEO_URL = "https://queue.fal.run/fal-ai/ltx-video"
+SUBMIT_HIGH_VIDEO_URL = f"https://queue.fal.run/{HIGH_QUALITY_VIDEO_MODEL}"
+SUBMIT_HIGH_EDIT_URL = f"https://queue.fal.run/{HIGH_QUALITY_VIDEO_EDIT_MODEL}"
 STATUS_URL = "https://queue.fal.run/requests/r1/status"
 RESULT_URL = "https://queue.fal.run/requests/r1"
 IMAGE_URL = "https://media.fal.run/img.png"
 VIDEO_URL = "https://media.fal.run/clip.mp4"
+REFINED_VIDEO_URL = "https://media.fal.run/clip-refined.mp4"
 
 SUBMIT_RESPONSE = {"request_id": "r1", "status_url": STATUS_URL, "response_url": RESULT_URL}
 
@@ -323,3 +328,209 @@ def test_build_providers_wires_fal_with_free_fallback(monkeypatch):
     assert images_only.name == "fal_image+procedural"
     with pytest.raises(PE):
         build_providers(Settings(media_provider="fal", fal_api_key="", replicate_api_token=""))
+
+
+def high_video_routes(states=("IN_QUEUE",), include_edit: bool = False):
+    polls = iter([*states, "COMPLETED", *((*states, "COMPLETED") if include_edit else ())])
+    results = iter([{"video": {"url": VIDEO_URL}}, *([{"video": {"url": REFINED_VIDEO_URL}}] if include_edit else [])])
+    routes = {
+        SUBMIT_HIGH_VIDEO_URL: lambda request: SUBMIT_RESPONSE,
+        STATUS_URL: lambda request: {"status": next(polls)},
+        RESULT_URL: lambda request: next(results),
+        VIDEO_URL: lambda request: httpx.Response(200, content=b"\x00\x00mp4audio-clip"),
+    }
+    if include_edit:
+        routes[SUBMIT_HIGH_EDIT_URL] = lambda request: SUBMIT_RESPONSE
+        routes[REFINED_VIDEO_URL] = lambda request: httpx.Response(200, content=b"\x00\x00mp4refined-clip")
+    return routes
+
+
+def test_high_quality_tier_uses_gemini_omni_flash_9_16_and_16_9(tmp_path):
+    clock = FakeClock()
+    log: list[httpx.Request] = []
+    handler = RecordingHandler(high_video_routes(), log)
+    client, http = make_client(handler, clock)
+    with client:
+        budget = CostBudget(max_usd=1.0)
+        provider = FalVideoProvider(
+            client,
+            budget,
+            fallback=FakeProvider("unused"),
+            quality="high",
+            duration_s=8,
+            price_per_second=0.03,
+        )
+        assert provider.quality == "high"
+        assert provider.active_model == "google/gemini-omni-flash"
+        assert provider.has_generated_audio is True
+        result = provider.fetch("waves crashing on cliffs", 0, tmp_path, 1080, 1920)
+    http.close()
+
+    assert result.kind == "video"
+    assert result.path == tmp_path / "fal_video_00.mp4"
+    assert result.path.read_bytes() == b"\x00\x00mp4audio-clip"
+    assert result.provenance.source == "fal:google/gemini-omni-flash"
+    assert "Gemini Omni Flash" in result.provenance.license
+    assert "audio" in result.provenance.license.lower()
+    assert budget.spent_usd == pytest.approx(0.24)
+
+    submit = log[0]
+    assert str(submit.url) == SUBMIT_HIGH_VIDEO_URL
+    body = json.loads(submit.content)
+    assert body["aspect_ratio"] == "9:16"
+    assert body["duration"] == 8
+    assert "waves crashing on cliffs" in body["prompt"]
+    assert "sound" in body["prompt"].lower()
+
+    # 16:9 horizontal clip
+    log_16_9: list[httpx.Request] = []
+    handler_16_9 = RecordingHandler(high_video_routes(), log_16_9)
+    client_16_9, http_16_9 = make_client(handler_16_9, clock)
+    with client_16_9:
+        provider_16_9 = FalVideoProvider(
+            client_16_9,
+            CostBudget(max_usd=1.0),
+            fallback=FakeProvider("unused"),
+            quality="high",
+            duration_s=5,
+        )
+        res_16_9 = provider_16_9.fetch("sunrise over ocean", 0, tmp_path / "wide", 1920, 1080)
+    http_16_9.close()
+    assert res_16_9.kind == "video"
+    body_16_9 = json.loads(log_16_9[0].content)
+    assert body_16_9["aspect_ratio"] == "16:9"
+    assert body_16_9["duration"] == 5
+
+
+def test_high_quality_duration_and_aspect_ratio_validation(tmp_path):
+    clock = FakeClock()
+    log: list[httpx.Request] = []
+    handler = RecordingHandler(high_video_routes(), log)
+    client, http = make_client(handler, clock)
+    with client:
+        with pytest.raises(ValueError, match="quality"):
+            FalVideoProvider(client, CostBudget(1.0), fallback=FakeProvider("unused"), quality="ultra")
+        with pytest.raises(ProviderError, match="duration"):
+            FalVideoProvider(client, CostBudget(1.0), fallback=FakeProvider("unused"), quality="high", duration_s=11)
+        with pytest.raises(ProviderError, match="duration"):
+            FalVideoProvider(client, CostBudget(1.0), fallback=FakeProvider("unused"), quality="high", duration_s=2)
+        provider = FalVideoProvider(client, CostBudget(1.0), fallback=FakeProvider("unused"), quality="high")
+        with pytest.raises(ProviderError, match="9:16 or 16:9"):
+            provider.fetch("square clip", 0, tmp_path, 1080, 1080)
+        with pytest.raises(ProviderError, match="duration"):
+            provider.fetch("too long", 0, tmp_path, 1080, 1920, duration_s=12)
+    http.close()
+    assert log == []
+
+
+def test_high_quality_refine_by_follow_up_prompt(tmp_path):
+    clock = FakeClock()
+    log: list[httpx.Request] = []
+    handler = RecordingHandler(high_video_routes(include_edit=True), log)
+    client, http = make_client(handler, clock)
+    with client:
+        budget = CostBudget(max_usd=1.0)
+        provider = FalVideoProvider(
+            client,
+            budget,
+            fallback=FakeProvider("unused"),
+            quality="high",
+            duration_s=5,
+            price_per_second=0.03,
+        )
+        initial = provider.fetch("lanterns floating on a river", 0, tmp_path, 1080, 1920)
+        assert initial.path.read_bytes() == b"\x00\x00mp4audio-clip"
+        assert provider.last_video_url == VIDEO_URL
+
+        refined = provider.refine("add warm golden twilight reflections", tmp_path, index=0)
+    http.close()
+
+    assert refined.kind == "video"
+    assert refined.path == tmp_path / "fal_video_refined_00.mp4"
+    assert refined.path.read_bytes() == b"\x00\x00mp4refined-clip"
+    assert refined.provenance.source == "fal:google/gemini-omni-flash/edit"
+    assert budget.spent_usd == pytest.approx(0.30)
+
+    edit_req = next(r for r in log if str(r.url) == SUBMIT_HIGH_EDIT_URL)
+    edit_body = json.loads(edit_req.content)
+    assert edit_body == {
+        "prompt": "add warm golden twilight reflections",
+        "video_url": VIDEO_URL,
+    }
+
+
+def test_high_quality_cost_cap_refuses_before_any_http_call(tmp_path):
+    clock = FakeClock()
+    log: list[httpx.Request] = []
+    handler = RecordingHandler(high_video_routes(include_edit=True), log)
+    client, http = make_client(handler, clock)
+    with client:
+        # 10s * $0.03/s = $0.30, which exceeds the $0.25 per-job cost limit.
+        budget = CostBudget(max_usd=0.25)
+        provider = FalVideoProvider(
+            client,
+            budget,
+            fallback=FakeProvider("unused"),
+            quality="high",
+            duration_s=10,
+            price_per_second=0.03,
+        )
+        with pytest.raises(ProviderError, match="cost budget exceeded") as excinfo:
+            provider.fetch("expensive 10s clip", 0, tmp_path, 1080, 1920)
+        assert excinfo.value.retryable is False
+        assert log == []
+        assert budget.spent_usd == 0.0
+
+        # 5s * $0.03/s = $0.15 fits once, but fetch with follow_up_prompt costs $0.30 total and is refused up front.
+        provider_5s = FalVideoProvider(
+            client,
+            budget,
+            fallback=FakeProvider("unused"),
+            quality="high",
+            duration_s=5,
+            price_per_second=0.03,
+        )
+        with pytest.raises(ProviderError, match="cost budget exceeded"):
+            provider_5s.fetch(
+                "clip plus refine",
+                0,
+                tmp_path,
+                1080,
+                1920,
+                follow_up_prompt="make it rain",
+            )
+        assert log == []
+        assert budget.spent_usd == 0.0
+
+        # Initial 5s clip succeeds ($0.15 of $0.25), then refine ($0.15) is refused before sending edit request.
+        provider_5s.fetch("initial clip", 0, tmp_path, 1080, 1920)
+        assert budget.spent_usd == pytest.approx(0.15)
+        calls_after_first = len(log)
+        with pytest.raises(ProviderError, match="cost budget exceeded"):
+            provider_5s.refine("make it snow", tmp_path, index=0)
+        assert len(log) == calls_after_first
+        assert budget.spent_usd == pytest.approx(0.15)
+    http.close()
+
+
+def test_build_providers_wires_high_quality_tier():
+    from video_studio.config import Settings
+    from video_studio.pipeline import build_providers
+
+    default_media = build_providers(
+        Settings(media_provider="fal", fal_api_key="k", replicate_api_token="", pexels_api_key="")
+    ).media
+    assert default_media._primary.quality == "default"
+    assert default_media._primary.active_model == "fal-ai/ltx-video"
+
+    high_media = build_providers(
+        Settings(
+            media_provider="fal",
+            fal_api_key="k",
+            replicate_api_token="",
+            pexels_api_key="",
+            fal_video_quality="high",
+        )
+    ).media
+    assert high_media._primary.quality == "high"
+    assert high_media._primary.active_model == "google/gemini-omni-flash"
