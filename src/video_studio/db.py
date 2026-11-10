@@ -70,6 +70,9 @@ class Tenant(Base):
     # The subscription that set `plan`, and the Stripe `created` time of that event: older or
     # foreign subscription events must not overwrite a newer state.
     stripe_subscription_id: Mapped[str | None] = mapped_column(String(255))
+    # When that subscription was created (Stripe's object `created`): a different subscription may take over
+    # the tenant only if it was created later.
+    stripe_subscription_created: Mapped[int | None] = mapped_column(BigInteger)
     plan_event_created: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

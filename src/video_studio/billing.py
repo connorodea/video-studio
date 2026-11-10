@@ -199,15 +199,34 @@ def verify_webhook(
         raise BillingError("invalid payload", status=400) from exc
 
 
+def _as_map(value: Any) -> Mapping[str, Any]:
+    """A signed-but-odd payload can carry JSON null (or a list) where an object belongs; treat it as empty."""
+    return value if isinstance(value, Mapping) else {}
+
+
+def _as_int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def event_object(event: Mapping[str, Any]) -> Mapping[str, Any]:
+    return _as_map(_as_map(event.get("data")).get("object"))
+
+
 def subscription_ref(event: Mapping[str, Any]) -> tuple[str | None, int | None]:
     """Return (subscription id, event `created` unix time) for ordering subscription events."""
-    subscription = event.get("data", {}).get("object", {})
-    sub_id = subscription.get("id") if isinstance(subscription, Mapping) else None
-    created = event.get("created")
-    return (
-        sub_id if isinstance(sub_id, str) and sub_id else None,
-        created if isinstance(created, int) and not isinstance(created, bool) else None,
-    )
+    sub_id = event_object(event).get("id")
+    return (sub_id if isinstance(sub_id, str) and sub_id else None, _as_int(event.get("created")))
+
+
+def subscription_created(event: Mapping[str, Any]) -> int | None:
+    """When the subscription itself was created (Stripe's object `created`). Decides which subscription is newer."""
+    return _as_int(event_object(event).get("created"))
+
+
+def subscription_customer(event: Mapping[str, Any]) -> str | None:
+    """The Stripe customer id on the subscription. Unexpanded only: an expanded object is not trusted."""
+    customer = event_object(event).get("customer")
+    return customer if isinstance(customer, str) and customer else None
 
 
 def plan_change_from_event(event: Mapping[str, Any]) -> tuple[str | str | None, ...] | None:
@@ -216,10 +235,10 @@ def plan_change_from_event(event: Mapping[str, Any]) -> tuple[str | str | None, 
     `past_due` subscriptions keep their current plan (no change returned).
     """
     event_type = event.get("type")
-    subscription = event.get("data", {}).get("object", {})
-    if not isinstance(subscription, Mapping):
+    subscription = event_object(event)
+    if not subscription:
         return None
-    tenant_id = subscription.get("metadata", {}).get("tenant_id")
+    tenant_id = _as_map(subscription.get("metadata")).get("tenant_id")
     if event_type == "customer.subscription.deleted":
         return (tenant_id, "free")
     if event_type not in ("customer.subscription.created", "customer.subscription.updated"):
@@ -231,10 +250,10 @@ def plan_change_from_event(event: Mapping[str, Any]) -> tuple[str | str | None, 
         return None
     if status not in ("active", "trialing"):
         return None
-    items = subscription.get("items", {}).get("data", [])
-    if not items:
+    items = _as_map(subscription.get("items")).get("data")
+    if not isinstance(items, list) or not items:
         return None
-    lookup_key = items[0].get("price", {}).get("lookup_key")
+    lookup_key = _as_map(_as_map(items[0]).get("price")).get("lookup_key")
     plan = PLAN_LOOKUP_KEYS.get(str(lookup_key))
     if plan is None:
         return None

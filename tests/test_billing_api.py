@@ -3,6 +3,7 @@ import uuid
 
 import pytest
 
+from tests._billing import bind_customer
 from tests._billing import hook as _hook
 from tests._billing import signed as _signed
 from tests._billing import sub_event as _sub_event
@@ -35,18 +36,21 @@ def test_portal_requires_customer(client, make_tenant, billing_env):
 
 def test_webhook_switches_plan_and_rejects_bad_signatures(client, make_tenant, billing_env):
     tid, h = make_tenant("hook", plan="free")
-    payload, sig = _signed(_sub_event("customer.subscription.created", tid))
+    bind_customer(tid)
+    payload, sig = _signed(_sub_event("customer.subscription.created", tid, sub_id="sub_api"))
     r = client.post("/v1/billing/webhook", content=payload, headers={"Stripe-Signature": sig})
     assert r.status_code == 200 and r.json()["plan"] == "pro"
     with session_scope() as db:
         assert db.get(Tenant, uuid.UUID(tid)).plan == "pro"
-    bad_payload, bad_sig = _signed(_sub_event("customer.subscription.deleted", tid), secret="wrong")
+    bad_payload, bad_sig = _signed(_sub_event("customer.subscription.deleted", tid, sub_id="sub_api"), secret="wrong")
     assert _hook(client, bad_payload, bad_sig).status_code == 400
-    old_payload, old_sig = _signed(_sub_event("customer.subscription.deleted", tid), ts=int(time.time()) - 3600)
+    old_payload, old_sig = _signed(
+        _sub_event("customer.subscription.deleted", tid, sub_id="sub_api"), ts=int(time.time()) - 3600
+    )
     assert _hook(client, old_payload, old_sig).status_code == 400
     with session_scope() as db:
         assert db.get(Tenant, uuid.UUID(tid)).plan == "pro"
-    payload, sig = _signed(_sub_event("customer.subscription.deleted", tid))
+    payload, sig = _signed(_sub_event("customer.subscription.deleted", tid, sub_id="sub_api"))
     assert _hook(client, payload, sig).json()["plan"] == "free"
     unknown, usig = _signed(_sub_event("customer.subscription.created", str(uuid.uuid4())))
     assert _hook(client, unknown, usig).json()["applied"] is False

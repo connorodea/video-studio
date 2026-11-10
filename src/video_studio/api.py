@@ -1571,20 +1571,34 @@ def billing_portal(tenant_id: TenantId, db: DbSession) -> dict:
 
 
 def _apply_stripe_event(event: dict) -> dict:
-    """Apply one verified Stripe event once, and never let an older or foreign one win.
+    """Apply one verified Stripe event once, and never let an older, foreign, or cancelled subscription win.
+
+    Ordering rules, per tenant (the row is locked for the whole decision):
+    - the event must come from the tenant's own Stripe customer (`metadata.tenant_id` alone is not proof);
+    - the subscription that set the plan (`stripe_subscription_id`) is the only one whose events may move it,
+      except that a paid subscription created later than it (by Stripe's subscription `created`) takes over;
+    - a cancelled subscription is terminal: once it has set the tenant to free, its late events are ignored;
+    - for the same subscription, an event older than the last applied one is ignored.
 
     Runs in a worker thread: it is sync DB work. The event id insert and the plan change share one
     transaction, so a crash leaves neither and Stripe's retry applies it cleanly.
     """
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    from video_studio.billing import plan_change_from_event, subscription_ref
+    from video_studio.billing import (
+        plan_change_from_event,
+        subscription_created,
+        subscription_customer,
+        subscription_ref,
+    )
     from video_studio.db import StripeEvent, session_scope
 
     skipped = {"received": True, "applied": False}
     event_id = event.get("id")
     change = plan_change_from_event(event)
     sub_id, created = subscription_ref(event)
+    sub_created = subscription_created(event)
+    customer = subscription_customer(event)
     with session_scope() as db:
         if isinstance(event_id, str) and event_id:
             first = db.execute(
@@ -1595,7 +1609,7 @@ def _apply_stripe_event(event: dict) -> dict:
             ).scalar_one_or_none()
             if first is None:
                 return skipped
-        if not (change and change[0] and change[1]):
+        if not (change and change[0] and change[1]) or sub_id is None or sub_created is None:
             return skipped
         try:
             tenant_uuid = uuid.UUID(str(change[0]))
@@ -1604,21 +1618,24 @@ def _apply_stripe_event(event: dict) -> dict:
         tenant = db.execute(select(Tenant).where(Tenant.id == tenant_uuid).with_for_update()).scalar_one_or_none()
         if tenant is None:
             return skipped
-        if created is not None and tenant.plan_event_created is not None and created < tenant.plan_event_created:
+        if customer is None or tenant.stripe_customer_id != customer:
             return skipped
         plan = change[1]
-        if plan == "free":
-            # A cancelled subscription only downgrades the tenant if it is the one that set the plan.
-            if tenant.stripe_subscription_id is not None and sub_id != tenant.stripe_subscription_id:
+        current = tenant.stripe_subscription_id
+        if current is not None and current != sub_id:
+            # Another subscription set the plan. Only a provably newer paid subscription may take over; the
+            # cancellation of one that did not set the plan changes nothing.
+            newer = tenant.stripe_subscription_created is not None and sub_created > tenant.stripe_subscription_created
+            if plan == "free" or not newer:
                 return skipped
-        elif sub_id:
-            # A paid event from a different subscription than the one that set the plan is a stale or
-            # foreign subscription (e.g. an old one still active while its replacement took over). Only a
-            # brand-new subscription, or a tenant with no subscription recorded, may take over.
-            new_subscription = event.get("type") == "customer.subscription.created"
-            if tenant.stripe_subscription_id not in (None, sub_id) and not new_subscription:
+        elif current == sub_id:
+            if plan != "free" and tenant.plan == "free":
+                # Stripe never reactivates a cancelled subscription, so this can only be a late event.
                 return skipped
-            tenant.stripe_subscription_id = sub_id
+            if created is not None and tenant.plan_event_created is not None and created < tenant.plan_event_created:
+                return skipped
+        tenant.stripe_subscription_id = sub_id
+        tenant.stripe_subscription_created = sub_created
         tenant.plan = plan
         if created is not None:
             tenant.plan_event_created = created
