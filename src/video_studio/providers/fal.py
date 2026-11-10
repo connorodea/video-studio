@@ -1,5 +1,6 @@
 """fal.ai queue-API media providers: cheap AI images and short vertical video clips."""
 
+import math
 import time
 from pathlib import Path
 from types import TracebackType
@@ -33,7 +34,9 @@ HIGH_VIDEO_ASPECT_RATIOS = ("9:16", "16:9")
 HIGH_VIDEO_MIN_DURATION_S = 3
 HIGH_VIDEO_MAX_DURATION_S = 10
 DEFAULT_HIGH_VIDEO_DURATION_S = 5
-# Published 720p rate on https://fal.ai/models/google/gemini-omni-flash ($21.875 / 1M tokens, ~$0.125/s at 720p).
+# Pre-call cost estimate assuming fal's published 720p rate on https://fal.ai/models/google/gemini-omni-flash
+# ($21.875 / 1M tokens, ~$0.125/s at 720p). fal's queue schema (prompt, aspect_ratio, duration) exposes no output
+# resolution field and returns no billing figure in the response, so higher-resolution output would exceed this rate.
 DEFAULT_HIGH_VIDEO_PRICE_PER_SECOND_USD = 0.125
 
 IMAGE_PROMPT = "{query}, vertical 9:16 photograph, natural light, high detail, no text, no watermark"
@@ -63,6 +66,12 @@ def _video_aspect_ratio(width: int, height: int) -> str:
         f"Gemini Omni Flash supports only 9:16 or 16:9 aspect ratios (got {width}x{height})",
         retryable=False,
     )
+
+
+def _validate_positive_price(value: float, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be a finite number > 0 so the cost cap cannot be disabled (got {value!r})")
+    return float(value)
 
 
 def _validate_high_duration(duration_s: int) -> int:
@@ -250,7 +259,7 @@ class FalImageProvider:
         self._client = client
         self._budget = budget
         self._model = model
-        self._price_per_megapixel = price_per_megapixel
+        self._price_per_megapixel = _validate_positive_price(price_per_megapixel, "price_per_megapixel")
 
     def fetch(self, query: str, index: int, out_dir: Path, width: int, height: int) -> MediaResult:
         request_width, request_height = _fit_size(width, height)
@@ -301,6 +310,8 @@ class FalVideoProvider:
     ) -> None:
         if quality not in VIDEO_QUALITY_TIERS:
             raise ValueError(f"unknown video quality {quality!r}; choose one of {', '.join(VIDEO_QUALITY_TIERS)}")
+        checked_video_price = _validate_positive_price(price_per_video, "price_per_video")
+        checked_second_price = _validate_positive_price(price_per_second, "price_per_second")
         if quality == "high":
             _validate_high_duration(duration_s)
         self._client = client
@@ -308,11 +319,11 @@ class FalVideoProvider:
         self._fallback = fallback
         self._video_scenes = video_scenes
         self._model = model
-        self._price_per_video = price_per_video
+        self._price_per_video = checked_video_price
         self._quality = quality
         self._high_model = high_model
         self._duration_s = duration_s
-        self._price_per_second = price_per_second
+        self._price_per_second = checked_second_price
         self._video_urls_by_index: dict[int, str] = {}
 
     @property
@@ -331,9 +342,10 @@ class FalVideoProvider:
         return self._video_urls_by_index.get(index)
 
     def estimate_cost(self, duration_s: int | None = None) -> float:
+        """Estimated USD cost for one clip (assumes fal's 720p rate for high quality; no resolution/billing field)."""
         if self._quality == "high":
             dur = _validate_high_duration(self._duration_s if duration_s is None else duration_s)
-            return self._price_per_second * dur
+            return round(self._price_per_second * dur, 9)
         return self._price_per_video
 
     def fetch(
@@ -446,7 +458,12 @@ class FalVideoProvider:
         duration_s: int | None = None,
         filename: str | None = None,
     ) -> MediaResult:
-        """Refine a Gemini Omni Flash clip with a follow-up prompt via google/gemini-omni-flash/edit."""
+        """Refine a Gemini Omni Flash clip with a follow-up prompt via google/gemini-omni-flash/edit.
+
+        Internal Python helper only (not wired to any CLI/API/pipeline entry point). Per fal's edit OpenAPI,
+        editing uploaded videos is not available in the EEA, Switzerland, and the United Kingdom. fal's edit schema
+        exposes no duration parameter or billing read-back, so pre-call cost is estimated from `duration_s`.
+        """
         if self._quality != "high":
             raise ProviderError(
                 "follow-up prompt refinement requires high quality (google/gemini-omni-flash)",

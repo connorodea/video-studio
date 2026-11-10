@@ -202,17 +202,19 @@ class Settings(BaseSettings):
     replicate_max_usd_per_job: float = Field(default=0.25, gt=0, le=10)
     replicate_timeout_s: float = Field(default=300.0, ge=30, le=1800)
     # fal.ai AI visuals (optional backup to Replicate): FLUX schnell images, plus LTX-Video clips (default tier) or
-    # Google Gemini Omni Flash clips (high quality tier, ~$0.125/s at 720p on fal.ai — raise fal_max_usd_per_job above
-    # the $0.25 default when enabling high quality) for the first `fal_video_scenes` scenes.
+    # Google Gemini Omni Flash clips (high quality tier) for the first `fal_video_scenes` scenes. The Omni Flash cap
+    # is a pre-call estimate assuming fal's published 720p rate (~$0.125/s on fal.ai; fal's queue schema exposes no
+    # resolution field and returns no billing figure, so higher-resolution output would exceed this estimate). The
+    # $0.75 default cap fits one default 5 s Omni Flash clip ($0.625) plus remaining scene images.
     fal_api_key: str = Field(default="", repr=False)
     fal_image_model: str = "fal-ai/flux/schnell"
     fal_video_model: str = "fal-ai/ltx-video"
     fal_video_quality: Literal["default", "high"] = "default"
     fal_high_video_model: str = "google/gemini-omni-flash"
     fal_high_video_duration_s: int = Field(default=5, ge=3, le=10)
-    fal_high_video_price_per_second_usd: float = Field(default=0.125, ge=0, le=5)
+    fal_high_video_price_per_second_usd: float = Field(default=0.125, gt=0, le=5)
     fal_video_scenes: int = Field(default=1, ge=0, le=20)
-    fal_max_usd_per_job: float = Field(default=0.25, gt=0, le=10)
+    fal_max_usd_per_job: float = Field(default=0.75, gt=0, le=10)
 
     # Sentry error tracking; off unless a DSN is set. See video_studio.telemetry for what is scrubbed.
     sentry_dsn: str = Field(default="", repr=False)
@@ -323,6 +325,19 @@ class Settings(BaseSettings):
         total = self.db_pool_size + self.db_max_overflow
         if self.api_max_inflight > total:
             raise ValueError(f"VS_API_MAX_INFLIGHT ({self.api_max_inflight}) exceeds the database pool ({total})")
+        return self
+
+    @model_validator(mode="after")
+    def _high_video_fits_fal_cap(self) -> "Settings":
+        """Refuse fal_video_quality='high' when one clip exceeds fal_max_usd_per_job (unless video clips are off)."""
+        if self.fal_video_quality == "high" and self.fal_video_scenes > 0:
+            one_clip_usd = round(self.fal_high_video_duration_s * self.fal_high_video_price_per_second_usd, 9)
+            if self.fal_max_usd_per_job < one_clip_usd:
+                raise ValueError(
+                    f"VS_FAL_MAX_USD_PER_JOB ({self.fal_max_usd_per_job:.3f}) is below one "
+                    f"{self.fal_high_video_duration_s}s high-quality clip ({one_clip_usd:.3f} USD); "
+                    f"raise VS_FAL_MAX_USD_PER_JOB to at least {one_clip_usd:.3f}"
+                )
         return self
 
     @model_validator(mode="after")

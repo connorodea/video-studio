@@ -348,7 +348,8 @@ def high_video_routes(states=("IN_QUEUE",), include_edit: bool = False):
 
 
 def test_high_quality_default_price_matches_published_fal_720p_rate(tmp_path):
-    """Pin the default price to fal.ai's published 720p rate ($0.125/s on https://fal.ai/models/google/gemini-omni-flash)."""
+    """Pin the default 720p price estimate ($0.125/s on https://fal.ai/models/google/gemini-omni-flash) and ensure
+    the $0.75 default cap fits the default 5 s clip while refusing longer/uncapped spend."""
     from pathlib import Path as _Path
 
     from video_studio.config import Settings
@@ -356,13 +357,18 @@ def test_high_quality_default_price_matches_published_fal_720p_rate(tmp_path):
     repo_root = _Path(__file__).resolve().parents[1]
     assert DEFAULT_HIGH_VIDEO_PRICE_PER_SECOND_USD == 0.125
     assert Settings.model_fields["fal_high_video_price_per_second_usd"].default == 0.125
-    assert "# VS_FAL_HIGH_VIDEO_PRICE_PER_SECOND_USD=0.125" in (repo_root / ".env.example").read_text()
+    env_example = (repo_root / ".env.example").read_text()
+    assert "# VS_FAL_HIGH_VIDEO_PRICE_PER_SECOND_USD=0.125" in env_example
+    assert "VS_FAL_MAX_USD_PER_JOB=0.75" in env_example
 
     license_doc = (repo_root / "docs" / "P0_LICENSE_AUDIT.md").read_text()
     omni_line = next(line for line in license_doc.splitlines() if "google/gemini-omni-flash" in line)
     assert "https://ai.google.dev/gemini-api/terms" in omni_line
     assert "https://fal.ai/terms" in omni_line
     assert "https://fal.ai/models/google/gemini-omni-flash" in omni_line
+    assert "estimate" in omni_line.lower() and "720p" in omni_line
+    assert "and follow-up prompt refinement" not in omni_line
+    assert "EEA" in omni_line and "Switzerland" in omni_line and "United Kingdom" in omni_line
 
     clock = FakeClock()
     log: list[httpx.Request] = []
@@ -370,22 +376,173 @@ def test_high_quality_default_price_matches_published_fal_720p_rate(tmp_path):
     client, http = make_client(handler, clock)
     with client:
         default_cap = Settings.model_fields["fal_max_usd_per_job"].default
-        assert default_cap == 0.25
+        assert default_cap == 0.75
+        budget = CostBudget(max_usd=default_cap)
         provider = FalVideoProvider(
             client,
-            CostBudget(max_usd=default_cap),
+            budget,
             fallback=FakeProvider("unused"),
             quality="high",
         )
         assert provider.estimate_cost(8) == pytest.approx(1.0)
         assert provider.estimate_cost() == pytest.approx(DEFAULT_HIGH_VIDEO_DURATION_S * 0.125)
-        # Even a 3 s clip ($0.375) or the default 5 s clip ($0.625) exceeds the $0.25 default cap before any HTTP call.
+        # An 8 s ($1.00) or 10 s ($1.25) clip exceeds the $0.75 default cap before any HTTP call is sent.
         with pytest.raises(ProviderError, match="cost budget exceeded"):
-            provider.fetch("blocked by default 25c cap", 0, tmp_path, 1080, 1920)
+            provider.fetch("8s clip exceeds 75c cap", 0, tmp_path, 1080, 1920, duration_s=8)
         with pytest.raises(ProviderError, match="cost budget exceeded"):
-            provider.fetch("3s clip also exceeds 25c cap", 0, tmp_path, 1080, 1920, duration_s=3)
+            provider.fetch("10s clip exceeds 75c cap", 0, tmp_path, 1080, 1920, duration_s=10)
+        assert log == []
+        assert budget.spent_usd == 0.0
+        # The default 5 s clip ($0.625) fits inside the $0.75 default cap and succeeds.
+        clip = provider.fetch("default 5s clip fits 75c cap", 0, tmp_path, 1080, 1920)
+        assert clip.kind == "video"
+        assert budget.spent_usd == pytest.approx(0.625)
+    http.close()
+
+
+def test_high_quality_cost_cap_cannot_be_switched_off():
+    from pydantic import ValidationError
+
+    from video_studio.config import Settings
+
+    for bad_price in (0, 0.0, -0.001, -1.0):
+        with pytest.raises(ValidationError):
+            Settings(fal_high_video_price_per_second_usd=bad_price)
+        with pytest.raises(ValidationError):
+            Settings(fal_video_quality="high", fal_high_video_price_per_second_usd=bad_price)
+    for bad_cap in (0, 0.0, -0.25):
+        with pytest.raises(ValidationError):
+            Settings(fal_max_usd_per_job=bad_cap)
+
+    clock = FakeClock()
+    log: list[httpx.Request] = []
+    client, http = make_client(RecordingHandler({}, log), clock)
+    with client:
+        for bad_rate in (0, 0.0, -0.1, float("nan"), float("inf"), False):
+            with pytest.raises(ValueError, match="price_per_second"):
+                FalVideoProvider(
+                    client,
+                    CostBudget(max_usd=1.0),
+                    fallback=FakeProvider("unused"),
+                    quality="high",
+                    price_per_second=bad_rate,  # type: ignore[arg-type]
+                )
+            with pytest.raises(ValueError, match="price_per_video"):
+                FalVideoProvider(
+                    client,
+                    CostBudget(max_usd=1.0),
+                    fallback=FakeProvider("unused"),
+                    price_per_video=bad_rate,  # type: ignore[arg-type]
+                )
+            with pytest.raises(ValueError, match="price_per_megapixel"):
+                FalImageProvider(
+                    client,
+                    CostBudget(max_usd=1.0),
+                    price_per_megapixel=bad_rate,  # type: ignore[arg-type]
+                )
     http.close()
     assert log == []
+
+
+def test_high_quality_tier_reachable_through_pipeline_at_default_cap_and_rejects_unreachable_cap(tmp_path, caplog):
+    from pydantic import ValidationError
+
+    from video_studio.config import Settings
+    from video_studio.pipeline import build_providers
+
+    # Unreachable caps when fal_video_quality="high" and fal_video_scenes > 0 fail at config validation time.
+    with pytest.raises(ValidationError, match="VS_FAL_MAX_USD_PER_JOB"):
+        Settings(fal_video_quality="high", fal_max_usd_per_job=0.25)
+    with pytest.raises(ValidationError, match="VS_FAL_MAX_USD_PER_JOB"):
+        Settings(fal_video_quality="high", fal_high_video_duration_s=8)
+    # When video scenes are disabled (0), image-only caps below one clip remain valid.
+    images_only = Settings(fal_video_quality="high", fal_video_scenes=0, fal_max_usd_per_job=0.10)
+    assert images_only.fal_video_scenes == 0
+
+    # At the default cap ($0.75), build_providers produces a working Omni Flash clip on scene 0 + FLUX image on scene 1
+    # without any budget fallback warning.
+    settings = Settings(
+        media_provider="fal",
+        fal_api_key="k",
+        replicate_api_token="",
+        pexels_api_key="",
+        fal_video_quality="high",
+    )
+    built = build_providers(settings)
+    media, budgets = built.media, built.media_budgets
+    assert len(budgets) == 1
+
+    polls = iter(["COMPLETED", "COMPLETED"])
+    results = iter(
+        [
+            {"video": {"url": VIDEO_URL}},
+            {"images": [{"url": IMAGE_URL, "content_type": "image/png"}]},
+        ]
+    )
+    routes = {
+        SUBMIT_HIGH_VIDEO_URL: lambda request: SUBMIT_RESPONSE,
+        SUBMIT_IMAGE_URL: lambda request: SUBMIT_RESPONSE,
+        STATUS_URL: lambda request: {"status": next(polls)},
+        RESULT_URL: lambda request: next(results),
+        VIDEO_URL: lambda request: httpx.Response(200, content=b"\x00\x00mp4audio-clip"),
+        IMAGE_URL: lambda request: httpx.Response(200, content=b"\x89PNG-fake"),
+    }
+    log: list[httpx.Request] = []
+    mock_http = httpx.Client(transport=httpx.MockTransport(RecordingHandler(routes, log)))
+    fal_client = media._primary._client
+    fal_client.close()
+    fal_client._client = mock_http
+    fal_client._owns_client = True
+    try:
+        with caplog.at_level(logging.WARNING, logger="video_studio.providers.budget"):
+            scene0 = media.fetch("waves crashing on cliffs", 0, tmp_path, 1080, 1920)
+            scene1 = media.fetch("coastal trail", 1, tmp_path, 1080, 1920)
+    finally:
+        fal_client.close()
+
+    assert scene0.kind == "video"
+    assert scene0.provenance.source == "fal:google/gemini-omni-flash"
+    assert scene1.kind == "image"
+    assert scene1.provenance.source == "fal:fal-ai/flux/schnell"
+    assert caplog.records == []
+    assert budgets[0].spent_usd == pytest.approx(0.625 + 0.003 * 816 * 1440 / 1e6)
+    assert budgets[0].spent_usd <= settings.fal_max_usd_per_job
+
+
+def test_high_quality_refine_http_failure_keeps_conservative_budget_charge(tmp_path):
+    clock = FakeClock()
+    polls = iter(["COMPLETED"])
+    routes = {
+        SUBMIT_HIGH_VIDEO_URL: lambda request: SUBMIT_RESPONSE,
+        STATUS_URL: lambda request: {"status": next(polls)},
+        RESULT_URL: lambda request: {"video": {"url": VIDEO_URL}},
+        VIDEO_URL: lambda request: httpx.Response(200, content=b"\x00\x00mp4audio-clip"),
+        SUBMIT_HIGH_EDIT_URL: lambda request: httpx.Response(
+            403,
+            json={"detail": "editing uploaded videos is not available in the EEA, Switzerland, and the United Kingdom"},
+        ),
+    }
+    log: list[httpx.Request] = []
+    client, http = make_client(RecordingHandler(routes, log), clock)
+    with client:
+        budget = CostBudget(max_usd=1.50)
+        provider = FalVideoProvider(
+            client,
+            budget,
+            fallback=FakeProvider("unused"),
+            quality="high",
+            duration_s=5,
+        )
+        initial = provider.fetch("harbor at dusk", 0, tmp_path, 1080, 1920)
+        assert initial.path.exists()
+        assert budget.spent_usd == pytest.approx(0.625)
+        with pytest.raises(ProviderError, match="EEA") as excinfo:
+            provider.refine("warm lantern glow", tmp_path, index=0)
+        assert excinfo.value.retryable is False
+        assert not (tmp_path / "fal_video_refined_00.mp4").exists()
+        assert provider.video_url_for(0) == VIDEO_URL
+        assert budget.spent_usd == pytest.approx(1.25)
+    http.close()
 
 
 def test_high_quality_tier_uses_gemini_omni_flash_9_16_and_16_9(tmp_path):
