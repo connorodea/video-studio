@@ -39,8 +39,18 @@ PRODUCTION_SECRETS = (
     "VS_HEARTBEAT_TOKEN",
 )
 
+
 # Secret fields on Settings (marked repr=False so values never leak in logs), plus compose's Redis password.
-EXAMPLE_SECRETS = frozenset(f"VS_{name.upper()}" for name, field in Settings.model_fields.items() if not field.repr) | {
+def env_name(name: str) -> str:
+    """The variable Settings reads for a field: its explicit VS_ alias if it has one, else VS_<NAME>."""
+    alias = Settings.model_fields[name].validation_alias
+    for choice in getattr(alias, "choices", [alias] if isinstance(alias, str) else []):
+        if isinstance(choice, str) and choice.startswith("VS_"):
+            return choice
+    return f"VS_{name.upper()}"
+
+
+EXAMPLE_SECRETS = frozenset(env_name(name) for name, field in Settings.model_fields.items() if not field.repr) | {
     "VS_REDIS_PASSWORD"
 }
 
@@ -59,13 +69,13 @@ def _documented_names(text: str) -> set[str]:
 
 def test_every_settings_field_is_listed_in_env_example():
     documented = _documented_names(EXAMPLE.read_text())
-    missing = sorted(f"VS_{name.upper()}" for name in Settings.model_fields if f"VS_{name.upper()}" not in documented)
+    missing = sorted(env_name(name) for name in Settings.model_fields if env_name(name) not in documented)
     assert missing == [], f"Settings fields missing from .env.example: {missing}"
 
 
 def test_env_example_lists_no_variable_that_settings_does_not_read():
     # Catches a typo or a removed field: a template line that does nothing.
-    known = {f"VS_{name.upper()}" for name in Settings.model_fields}
+    known = {env_name(name) for name in Settings.model_fields}
     extra = sorted(name for name in _documented_names(EXAMPLE.read_text()) if name not in known)
     # VS_ variables read outside Settings (compose, scripts, the web UI) are allowed; they are listed here on purpose.
     allowed_outside_settings = {"VS_EFFECTS_HOST_DIR", "VS_ALERT_EMAIL_FROM", "VS_REDIS_PASSWORD"}

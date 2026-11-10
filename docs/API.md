@@ -98,13 +98,14 @@ Every non-2xx response is a JSON object with a single top-level `detail` field.
   limit, concurrency limit or quota): `{"detail": "<message>"}`. Read `detail` to tell
   the `429` cases apart (see [Concurrency limit](#concurrency-limit) and
   [Quotas](#quotas)).
-- **List form**, for `422` validation failures. Each item carries `loc` (array
-  locating the offending input), `msg` and `type` (strings), optionally `input`
-  and `ctx`:
+- **List form**, for `422` validation failures. Each item carries exactly `loc`
+  (array locating the offending input), `msg` and `type` (strings). The value you
+  sent is never repeated back (no `input` or `ctx`), so a secret that fails
+  validation does not appear in the response:
 
 ```json
 {"detail": [{"loc": ["body", "topic"], "msg": "String should have at least 3 characters",
-             "type": "string_too_short", "input": "x"}]}
+             "type": "string_too_short"}]}
 ```
 
 Any authenticated endpoint may also return `401` or `429`; the sections below list the
@@ -146,8 +147,10 @@ curl -s "$BASE/health"
 
 ### `GET /ready`
 
-Readiness probe (no auth): `200 {"status":"ok","database":"ok","redis":"ok","storage":"ok"}` when both dependencies
-answer and `VS_DATA_DIR` takes a new file, `503 {"status":"degraded", ...}` naming which one is down. `/health` is
+Readiness probe (no auth): `200 {"status":"ok","database":"ok","redis":"ok","storage":"ok","config":"ok"}` when both
+dependencies answer, `VS_DATA_DIR` takes a new file and the production config is valid. `503
+{"status":"degraded", ...}` names which one is down; `"config":"bad"` comes with `"config_problems"` listing the
+settings to fix (`VS_ENV=production` only, see `docs/OPERATIONS.md`). `/health` is
 liveness only.
 
 When the data directory is not writable, routes that create jobs (`POST /v1/jobs`, `/v1/batches`, `/v1/experiments`,
@@ -1252,7 +1255,7 @@ Connect a YouTube OAuth credential (the authorized-user JSON that `video-studio 
 channel the credential acts for (`channels.list mine=true`, needs the `youtube.readonly` scope) and stores it,
 sealed with the tenant's key, only when that is the profile's `youtube_channel_id`. Responses: `200`
 `ChannelOut`; `422` no `youtube_channel_id` yet, missing fields, or a credential for another channel; `502`
-YouTube refused the lookup; `503` the server cannot seal secrets (`VS_SIGNING_SECRET` unset).
+YouTube refused the lookup (a fixed message; the reason goes to the server log only); `503` the server cannot seal secrets (`VS_SIGNING_SECRET` unset).
 
 ### `DELETE /v1/channels/{profile_id}/credential`
 
