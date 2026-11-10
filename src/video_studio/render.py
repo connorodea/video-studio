@@ -19,6 +19,10 @@ from video_studio.timeline import Caption, CaptionStyle, Card, CutFx, Timeline, 
 
 FONT_PATH = Path(__file__).resolve().parent / "assets" / "fonts" / "DejaVuSans-Bold.ttf"
 MAX_ZOOM = 1.15
+# zoompan truncates its pan offset to whole INPUT pixels every frame. At 2x the crop centre wobbles about 0.5 px
+# and can step backwards ~0.9 px while a still zooms; at 4x it wobbles about 0.27 px and steps back ~0.4 px.
+# Working at 4x the output size (about 17 s per 5 s clip at 1080x1920) is the measured smooth setting (UPS-681).
+KB_SUPERSAMPLE = 4
 log = logging.getLogger(__name__)
 
 
@@ -205,8 +209,9 @@ def _segment_cmd(
             "zoom_out": f"{MAX_ZOOM}-{MAX_ZOOM - 1}*on/{n}",
             "none": "1",
         }[clip.motion]
+        ss = KB_SUPERSAMPLE
         vf = (
-            f"scale={w * 2}:{h * 2}:force_original_aspect_ratio=increase,crop={w * 2}:{h * 2},"
+            f"scale={w * ss}:{h * ss}:force_original_aspect_ratio=increase:flags=lanczos,crop={w * ss}:{h * ss},"
             f"zoompan=z='{zoom}':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps={fps},"
             f"setsar=1,{BT709}"
         )

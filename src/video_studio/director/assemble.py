@@ -30,7 +30,7 @@ from video_studio.director.models import (
 from video_studio.effects import EffectsSpec, load_library, plan_effects
 from video_studio.providers.base import ProviderError
 from video_studio.render import RenderError, render, verify_output
-from video_studio.timeline import Asset, AudioClip, Caption, Card, Provenance, Timeline, VisualClip
+from video_studio.timeline import Asset, AudioClip, Caption, Card, Provenance, Timeline, VisualClip, vary_motions
 
 log = logging.getLogger(__name__)
 
@@ -174,12 +174,13 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[st
             [t.start_ms for t in timing.shots[1:]],
             timing.duration_ms,
         )
+    still_ids = {a.id for a in tl_assets if a.kind == "image"}
     tl = Timeline(
         width=1080,
         height=1920,
         duration_ms=timing.duration_ms,
         assets=tl_assets,
-        items=items,
+        items=vary_motions(items, still_ids),
         caption_style=style,
         effects=effects,
     )

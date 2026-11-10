@@ -92,7 +92,9 @@ def test_template_drives_timeline(tmp_path):
     tl = Timeline.model_validate_json((tmp_path / "timeline.json").read_text())
     assert tl.caption_style == tpl.caption_style
     assert max(len(c.text.split()) for c in tl.captions()) <= 3  # 2 per cue, short cues merge
-    assert [v.motion for v in tl.visuals()][:3] == ["zoom_in", "zoom_in", "zoom_out"]
+    # The template cycles zoom_in, zoom_in, zoom_out; no still repeats its move, so the second zoom_in turns
+    # into a zoom_out (UPS-681).
+    assert [v.motion for v in tl.visuals()][:3] == ["zoom_in", "zoom_out", "zoom_in"]
 
 
 def test_whisper_caption_timing_uses_aligned_words(tmp_path, monkeypatch):

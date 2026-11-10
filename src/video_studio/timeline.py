@@ -288,3 +288,26 @@ class Timeline(BaseModel):
 
     def asset(self, asset_id: str) -> Asset:
         return next(a for a in self.assets if a.id == asset_id)
+
+
+# A zoom that repeats on the next still reads as a stutter, so stills alternate in and out.
+_OPPOSITE_MOVE = {"zoom_in": "zoom_out", "zoom_out": "zoom_in"}
+
+
+def vary_motions(items: list, still_ids: set[str]) -> list:
+    """Never the same camera move twice in a row (UPS-681).
+
+    Visuals are walked in time order. A still whose move equals the previous visual's move gets the opposite
+    zoom. Holds ("none"), video clips and every other item are left as they are. The input list is not changed.
+    """
+    out = list(items)
+    order = sorted((i for i, it in enumerate(out) if isinstance(it, VisualClip)), key=lambda i: out[i].start_ms)
+    previous: str | None = None
+    for i in order:
+        clip = out[i]
+        motion = clip.motion
+        if clip.asset_id in still_ids and motion != "none" and motion == previous:
+            motion = _OPPOSITE_MOVE[motion]
+            out[i] = clip.model_copy(update={"motion": motion})
+        previous = motion
+    return out

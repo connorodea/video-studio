@@ -32,6 +32,7 @@ from video_studio.timeline import (
     Effects,
     Timeline,
     VisualClip,
+    vary_motions,
 )
 
 log = logging.getLogger(__name__)
@@ -546,12 +547,13 @@ def plan_timeline(
     for c in cues:
         words = [CaptionWord(text=t, start_ms=a, end_ms=b) for t, a, b in c.words] if c.words else None
         items.append(Caption(text=c.text, start_ms=c.start_ms, duration_ms=c.duration_ms, words=words))
+    still_ids = {a.id for a in assets if a.kind == "image"}
     return Timeline(
         width=width,
         height=height,
         duration_ms=duration,
         assets=assets,
-        items=items,
+        items=vary_motions(items, still_ids),
         caption_style=template.caption_style,
         effects=effects,
         cuts=cuts or [],
