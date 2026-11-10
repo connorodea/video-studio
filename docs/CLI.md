@@ -20,6 +20,26 @@ Screenshots of every screen, recorded by `scripts/cli_tour.py` against a local s
 running, succeeded, with storyboard, the caption editor, the purge confirmation, after purge, and help). Open them
 in a browser; some SVG rasterizers (e.g. `rsvg-convert`) collapse leading spaces and misplace chart columns.
 
+## Talk to the agent
+
+Type the request in quotes, or use `ask`. Both start an agent conversation on your account (the same one the dashboard's
+**Agent** screen uses; see [AGENT.md](AGENT.md)):
+
+```bash
+video-studio "make a 60 second video about ocean tides"
+video-studio ask "write a script about coffee, then make it into a video"
+video-studio ask make a video about tides        # unquoted words also work
+```
+
+- Replies and progress print in plain words as they happen (`running make a video...`, then `make a video: done`).
+- When a video finishes (`succeeded` with `output.mp4`), its id and signed download link print with the commands to
+  watch and download it (`video-studio watch <id>`, `video-studio show <id>`); if the download link cannot be fetched
+  right now, while still queued or running, or if it failed, one plain sentence says so with the next step.
+- A follow-up line continues the same conversation. An empty line, or Ctrl-D, ends it.
+- If the agent is off on the server, the CLI prints one plain sentence with the next step. No traceback.
+- A single bare word is never sent to the agent. `video-studio mkae` gets the usual command error with
+  `Did you mean 'make'?`. For a one-word request, use `video-studio ask tides`.
+
 ## Layout
 
 | Part | What it shows |
@@ -172,6 +192,15 @@ Switch to production: press `8`, click **Production**, paste your production key
 
 Check a broken setup: press `9`; every FAIL row says what is wrong.
 
+Replace a leaked or old API key (docs/API.md, "API keys"): `rotate` makes a new key, saves it to the CLI config, then
+revokes the old one. `revoke` asks you to type `revoke` unless you pass `--yes`.
+
+```bash
+video-studio keys list
+video-studio keys rotate
+video-studio keys revoke 3f2c0a5e-0000-0000-0000-000000000000
+```
+
 Choose the scene transition, or turn the film effects off (`video-studio transitions` lists the names):
 
 ```bash
@@ -259,6 +288,9 @@ video-studio pilot-register --tenant <id> --channel operator-daily --package pil
 video-studio channels list                                    # id, slug, version, channel, credential
 video-studio channels show <profile id>                       # current config as JSON
 video-studio channels edit <profile id> --config operator-daily.json --youtube-channel-id UC...   # new version
+video-studio channels version <profile id> 2                  # an older config version, as jobs made from it saw it
+video-studio channels credential set <profile id> --from-youtube-login   # or --file token.json (never a flag value)
+video-studio channels credential remove <profile id>         # asks you to type 'delete'; --yes skips the question
 ```
 
 Publications ([PUBLICATIONS.md](PUBLICATIONS.md)) take a finished job to YouTube only after you approve the exact
@@ -317,6 +349,16 @@ How an upload fails (`youtube.PublishError`; `kind`, `retryable`, `outcome_unkno
 The resumable session lives only in the uploading process. If that process is killed, the next `publish` starts
 a new session and a new video. Persisting the session URI (`upload(on_session=...)` reports it; store it as a
 secret) and reconciling it after a restart is the job of the server-side publication records.
+
+Make a bar chart video from your own numbers (UPS-682, slice 1). Put the numbers in a CSV file with a header row and
+one label,number row per bar. The chart agent words the labels with Haiku 5.5 through OpenRouter
+(`VS_OPENROUTER_API_KEY`); the numbers in the video are always the numbers in your file. It makes a 9:16 MP4 of
+3 seconds. Only bar charts and whole, zero or positive numbers are supported for now, and the video needs the chart
+browser (run `pnpm install` in `web/` once).
+
+```bash
+video-studio chart "bar chart of monthly sales" --data sales.csv --out chart.mp4
+```
 
 ## Testing
 

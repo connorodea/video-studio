@@ -72,6 +72,10 @@ the model to send that caption's present words.
 | `GET /v1/recommendations` | `get_recommendation` | |
 | `GET /v1/analytics` | `get_analytics` | |
 | `GET /v1/account` | `get_account` | |
+| `GET /v1/keys` | none | API keys are the tenant's credentials; key management stays with the user |
+| `POST /v1/keys` | none | a secret must not reach the model |
+| `POST /v1/keys/{key_id}/revoke` | none | API keys are the tenant's credentials; key management stays with the user |
+| `POST /v1/keys/{key_id}/rotate` | none | a secret must not reach the model |
 | `GET /v1/integrations/voicebox` | none | holds a private address; the user's set-up |
 | `PUT /v1/integrations/voicebox` | none | makes the server call an address; the user's set-up |
 | `DELETE /v1/integrations/voicebox` | none | the user's set-up |
@@ -98,6 +102,14 @@ the model to send that caption's present words.
 | `GET /v1/channels/{profile_id}/versions/{version}` | none | not yet: channel history stays on the dashboard |
 | `PUT /v1/channels/{profile_id}/credential` | none | a credential must not pass through the model |
 | `DELETE /v1/channels/{profile_id}/credential` | none | credential set-up stays with the user |
+| `POST /v1/commissioning/runs` | none | not yet: commissioning starts from the dashboard or CLI until its approval gate has agent controls |
+| `GET /v1/commissioning/commissions` | none | not yet: commission review stays with the user |
+| `GET /v1/commissioning/commissions/{commission_id}` | none | not yet: commission review stays with the user |
+| `POST /v1/commissioning/commissions/{commission_id}/decisions` | none | approving a concept is a human decision and must not run from the model |
+| `POST /v1/commissioning/commissions/{commission_id}/revisions/{revision}/submit` | none | sends a reviewed revision for a human decision, so it stays with the user |
+| `GET /v1/commissioning/commissions/{commission_id}/brief` | none | not yet: briefs are read on the dashboard |
+| `POST /v1/commissioning/commissions/{commission_id}/dispatch` | none | starts paid production from an approved brief, so it stays with the user |
+| `GET /v1/commissioning/receipts/{receipt_id}` | none | not yet: receipts are read on the dashboard |
 | `POST /v1/publications` | none | publishing to outside platforms stays with the user |
 | `GET /v1/publications` | none | not yet: publication queue stays on the dashboard |
 | `GET /v1/publications/{pub_id}` | none | not yet: publication queue stays on the dashboard |
@@ -134,3 +146,9 @@ the model to send that caption's present words.
 | `POST /v1/studio/animations` | `make_animated_video` | |
 | `GET /v1/studio/usage` | `get_studio_usage` | |
 | `GET /v1/studio/capabilities` | `get_studio_capabilities` | |
+| `GET /v1/graphql` | none | GraphQL wraps the same handlers; the agent calls the named tools directly |
+| `POST /v1/graphql` | none | GraphQL wraps the same handlers and `/v1/agent/*`; the agent calls the named tools directly |
+| `GET /v1/catalog/models` | none | not yet: the style gallery is browsed by people; the agent picks models itself |
+| `GET /v1/catalog/types` | none | not yet: the style gallery is browsed by people; the agent picks video types itself |
+| `GET /v1/catalog/types/{id}` | none | not yet: the style gallery is browsed by people; the agent picks video types itself |
+| `POST /v1/catalog/types/{id}/make-like` | none | not yet: make-like writes a prompt for a person to send to the agent |

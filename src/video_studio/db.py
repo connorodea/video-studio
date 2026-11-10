@@ -67,7 +67,32 @@ class Tenant(Base):
     name: Mapped[str] = mapped_column(String(200))
     plan: Mapped[str] = mapped_column(String(32), default="free", server_default="free")
     stripe_customer_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    # The subscription that set `plan`, and the Stripe `created` time of that event: older or
+    # foreign subscription events must not overwrite a newer state.
+    stripe_subscription_id: Mapped[str | None] = mapped_column(String(255))
+    # When that subscription was created (Stripe's object `created`): a different subscription may take over
+    # only if created later (or in the same second once the tenant is already on `free`).
+    stripe_subscription_created: Mapped[int | None] = mapped_column(BigInteger)
+    plan_event_created: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StripeEvent(Base):
+    """Stripe webhook event ids already handled; Stripe retries and replays deliver duplicates."""
+
+    __tablename__ = "stripe_events"
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StripeSubscription(Base):
+    """Per-tenant Stripe subscription ordering and terminal-cancellation state."""
+
+    __tablename__ = "stripe_subscriptions"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    last_event_created: Mapped[int] = mapped_column(BigInteger)
+    terminal: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class ApiKey(Base):
@@ -77,6 +102,19 @@ class ApiKey(Base):
     key_hash: Mapped[str] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LlmCall(Base):
+    """One paid LLM call made for a tenant by POST /v1/scripts or POST /v1/research (UPS-694).
+
+    Written before the call and never removed, so a call that fails still counts against the plan's monthly budget."""
+
+    __tablename__ = "llm_calls"
+    __table_args__ = (Index("ix_llm_calls_tenant_created", "tenant_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(16))  # "script" or "research"
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Batch(Base):
@@ -318,6 +356,18 @@ class VoiceboxConnection(Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
     base_url: Mapped[str] = mapped_column(String(2048))
     token_sealed: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PlatformConnection(Base):
+    """A tenant's sealed credential for one publishing platform other than YouTube (UPS-683). tenant_secrets uses the
+    tenant id as associated data, so a row copied to another tenant does not open."""
+
+    __tablename__ = "platform_connections"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    platform: Mapped[str] = mapped_column(String(32), primary_key=True)
+    token_sealed: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -703,6 +753,167 @@ class StudioUsage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+# ---------- commissioning (UPS-691, video_studio/commissioning/): pre-production concept approval ----------
+
+
+class CommissioningEvidenceSnapshot(Base):
+    """One immutable batch of evidence a run was built from. Synthetic fixtures carry freshness 'synthetic'."""
+
+    __tablename__ = "commissioning_evidence_snapshots"
+    __table_args__ = (Index("ix_comm_snapshots_tenant_channel", "tenant_id", "channel_profile_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    channel_profile_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("channel_profiles.id", ondelete="CASCADE"))
+    source_kind: Mapped[str] = mapped_column(String(32))
+    fixture_id: Mapped[str | None] = mapped_column(String(64))
+    window_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    window_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    freshness_status: Mapped[str] = mapped_column(String(16))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CommissioningEvidenceItem(Base):
+    __tablename__ = "commissioning_evidence_items"
+    __table_args__ = (UniqueConstraint("snapshot_id", "external_key", name="uq_comm_evidence_snapshot_key"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("commissioning_evidence_snapshots.id", ondelete="CASCADE")
+    )
+    external_key: Mapped[str] = mapped_column(String(64))
+    topic_key: Mapped[str] = mapped_column(String(64))
+    classification: Mapped[str] = mapped_column(String(24))
+    kind: Mapped[str] = mapped_column(String(32))
+    source: Mapped[str] = mapped_column(String(500))
+    summary: Mapped[str] = mapped_column(Text)
+    metric: Mapped[dict] = mapped_column(JSON)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CommissioningRun(Base):
+    __tablename__ = "commissioning_runs"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    channel_profile_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("channel_profiles.id", ondelete="RESTRICT"))
+    profile_version: Mapped[int] = mapped_column(Integer)
+    profile_content_hash: Mapped[str] = mapped_column(String(64))
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("commissioning_evidence_snapshots.id", ondelete="RESTRICT")
+    )
+    requested_count: Mapped[int] = mapped_column(Integer, default=5, server_default="5")
+    produced_count: Mapped[int] = mapped_column(Integer)
+    shortfall: Mapped[dict | None] = mapped_column(JSON)
+    planner_mode: Mapped[str] = mapped_column(String(24), default="deterministic")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Commission(Base):
+    """One candidate video the commissioning run proposes. Its status mirrors the current revision."""
+
+    __tablename__ = "commissions"
+    __table_args__ = (
+        UniqueConstraint("run_id", "topic_key", name="uq_commissions_run_topic"),
+        Index("ix_commissions_tenant_status", "tenant_id", "status", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("commissioning_runs.id", ondelete="CASCADE"))
+    channel_profile_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("channel_profiles.id", ondelete="RESTRICT"))
+    profile_version: Mapped[int] = mapped_column(Integer)
+    topic_key: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(24))
+    current_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CommissionRevision(Base):
+    """Immutable once written, except its status. A revision is hashed over its whole payload."""
+
+    __tablename__ = "commission_revisions"
+    __table_args__ = (UniqueConstraint("commission_id", "revision", name="uq_commission_revisions_num"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    commission_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("commissions.id", ondelete="CASCADE"))
+    revision: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(24))
+    payload: Mapped[dict] = mapped_column(JSON)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CommissionDecision(Base):
+    """A reviewer's decision on one revision. At most one per revision: a repeat must match it exactly."""
+
+    __tablename__ = "commission_decisions"
+    __table_args__ = (
+        # A deferred revision can take a later decision, so one row per decision kind, not one per revision.
+        UniqueConstraint("commission_id", "revision", "decision", name="uq_commission_decisions_rev"),
+        Index("ix_commission_decisions_lookup", "tenant_id", "commission_id", "revision"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    commission_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("commissions.id", ondelete="CASCADE"))
+    revision: Mapped[int] = mapped_column(Integer)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    decision: Mapped[str] = mapped_column(String(16))
+    actor: Mapped[str] = mapped_column(String(120))
+    notes: Mapped[str] = mapped_column(Text, default="", server_default="")
+    changes: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CommissionBrief(Base):
+    """The production brief an approval materializes. publication_authorized is always false."""
+
+    __tablename__ = "commission_briefs"
+    __table_args__ = (UniqueConstraint("commission_id", "revision", name="uq_commission_briefs_rev"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    commission_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("commissions.id", ondelete="CASCADE"))
+    revision: Mapped[int] = mapped_column(Integer)
+    revision_hash: Mapped[str] = mapped_column(String(64))
+    decision_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("commission_decisions.id", ondelete="RESTRICT"))
+    payload: Mapped[dict] = mapped_column(JSON)
+    brief_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CommissionReceipt(Base):
+    __tablename__ = "commission_receipts"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    commission_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("commissions.id", ondelete="CASCADE"))
+    brief_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("commission_briefs.id", ondelete="RESTRICT"))
+    brief_hash: Mapped[str] = mapped_column(String(64))
+    producer: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(24))
+    payload: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CommissionHandoffAttempt(Base):
+    """One Idempotency-Key use for a dispatch. Replays read the attempt; a key is never reused for another request."""
+
+    __tablename__ = "commission_handoff_attempts"
+    __table_args__ = (UniqueConstraint("tenant_id", "idempotency_key", name="uq_comm_handoff_tenant_idem"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    commission_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("commissions.id", ondelete="CASCADE"))
+    brief_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("commission_briefs.id", ondelete="RESTRICT"))
+    brief_hash: Mapped[str] = mapped_column(String(64))
+    producer: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16))
+    receipt_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("commission_receipts.id", ondelete="SET NULL", name="fk_commission_handoff_attempts_receipt_id")
+    )
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()
@@ -760,7 +971,14 @@ def create_tenant(db: Session, name: str, plan: str = "free") -> tuple[Tenant, s
     tenant = Tenant(name=name, plan=plan)
     db.add(tenant)
     db.flush()
-    raw = API_KEY_PREFIX + secrets.token_urlsafe(32)
-    db.add(ApiKey(tenant_id=tenant.id, key_hash=hash_key(raw)))
-    db.flush()
+    _, raw = create_api_key(db, tenant.id)
     return tenant, raw
+
+
+def create_api_key(db: Session, tenant_id: uuid.UUID) -> tuple[ApiKey, str]:
+    """Add one API key to a tenant. The raw key is returned once; only its SHA-256 is stored."""
+    raw = API_KEY_PREFIX + secrets.token_urlsafe(32)
+    key = ApiKey(tenant_id=tenant_id, key_hash=hash_key(raw))
+    db.add(key)
+    db.flush()
+    return key, raw

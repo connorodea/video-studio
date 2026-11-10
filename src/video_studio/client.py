@@ -6,6 +6,7 @@ import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 
@@ -14,12 +15,19 @@ CONFIG_PATH = Path(os.environ.get("VS_CLI_CONFIG", Path.home() / ".config" / "vi
 
 class ClientError(RuntimeError):
     """An API or transport failure. `status` is the HTTP status (None for network errors); `retry_after` is the
-    server's Retry-After hint in seconds, when it sent one."""
+    server's Retry-After hint in seconds, when it sent one; `code` is the structured error code when present."""
 
-    def __init__(self, message: str, status: int | None = None, retry_after: float | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        status: int | None = None,
+        retry_after: float | None = None,
+        code: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
+        self.code = code
 
 
 @dataclass
@@ -41,8 +49,11 @@ class ClientConfig:
     def save(self) -> Path:
         CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
         tmp = CONFIG_PATH.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"url": self.url, "api_key": self.api_key}))
-        tmp.chmod(stat.S_IRUSR | stat.S_IWUSR)
+        # Created 0600 (the umask can only narrow it), so the key is never readable by others, even briefly.
+        fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
+        with os.fdopen(fd, "w") as fh:
+            os.fchmod(fh.fileno(), stat.S_IRUSR | stat.S_IWUSR)  # an older .tmp left behind keeps its own mode
+            fh.write(json.dumps({"url": self.url, "api_key": self.api_key}))
         tmp.replace(CONFIG_PATH)
         return CONFIG_PATH
 
@@ -67,8 +78,15 @@ class Client:
 
     def _check(self, r: httpx.Response) -> dict | list:
         if r.is_error:
+            code = None
             try:
-                detail = r.json().get("detail")
+                body = r.json()
+                detail = body.get("detail") if isinstance(body, dict) else body
+                if isinstance(detail, dict):
+                    code = detail.get("code")
+                    detail = detail.get("message") or detail.get("detail") or detail
+                elif isinstance(body, dict):
+                    code = body.get("code")
             except ValueError:
                 detail = r.text[:200]
             retry = r.headers.get("Retry-After")
@@ -76,6 +94,7 @@ class Client:
                 f"HTTP {r.status_code}: {detail}",
                 status=r.status_code,
                 retry_after=float(retry) if retry and retry.replace(".", "", 1).isdigit() else None,
+                code=code if isinstance(code, str) else None,
             )
         return r.json()
 
@@ -167,8 +186,60 @@ class Client:
         dest.write_bytes(r.content)
         return dest
 
+    def create_draft(self, topic: str, script: str | None = None, style: str | None = None) -> dict:
+        body = {"topic": topic, "script": script, "style": style}
+        return self._check(self.http.post("/v1/drafts", json={k: v for k, v in body.items() if v is not None}))
+
+    def drafts(self, limit: int = 50) -> list:
+        return self._check(self._get("/v1/drafts", params={"limit": limit}))
+
+    def draft(self, draft_id: str) -> dict:
+        return self._check(self._get(f"/v1/drafts/{draft_id}"))
+
+    def update_draft(self, draft_id: str, title: str | None = None, script: str | None = None) -> dict:
+        body = {"title": title, "script": script}
+        return self._check(
+            self.http.patch(f"/v1/drafts/{draft_id}", json={k: v for k, v in body.items() if v is not None})
+        )
+
+    def delete_draft(self, draft_id: str) -> None:
+        r = self.http.delete(f"/v1/drafts/{draft_id}")
+        if r.is_error:
+            self._check(r)
+
+    def render_draft(
+        self,
+        draft_id: str,
+        template: str | None = None,
+        transition: str | None = None,
+        effects: bool | None = None,
+        voice: str | None = None,
+        speed: float | None = None,
+        visuals: str | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+    ) -> dict:
+        """Only options that are set are sent, so the server's defaults apply otherwise."""
+        options = {
+            "template": template,
+            "transition": transition,
+            "effects": effects,
+            "voice": voice,
+            "speed": speed,
+            "visuals": visuals,
+            "caption_style": caption_style,
+            "caption_font": caption_font,
+            "caption_emoji": caption_emoji,
+        }
+        body = {k: v for k, v in options.items() if v is not None}
+        return self._check(self.http.post(f"/v1/drafts/{draft_id}/render", json=body))
+
     def caption_fonts(self) -> list:
         return self._check(self._get("/v1/caption-fonts"))
+
+    def get_font(self, font_id: str) -> dict:
+        return self._check(self._get(f"/v1/caption-fonts/{font_id}"))
 
     def upload_caption_font(self, path: Path, license_attestation: str, name: str = "") -> dict:
         params = {"filename": path.name, "license_attestation": license_attestation, "name": name}
@@ -188,6 +259,30 @@ class Client:
     def delete_asset(self, name: str) -> dict:
         return self._check(self.http.delete(f"/v1/assets/{name}"))
 
+    def keys(self) -> list:
+        return self._check(self._get("/v1/keys"))
+
+    def create_key(self) -> dict:
+        """A new API key for this tenant; `api_key` in the answer is the raw key, shown only this once."""
+        return self._check(self.http.post("/v1/keys"))
+
+    def revoke_key(self, key_id: str, confirm_self: bool = False) -> dict:
+        params = {"confirm_self": "true"} if confirm_self else None
+        return self._check(self.http.post(f"/v1/keys/{key_id}/revoke", params=params))
+
+    def rotate_key(self, key_id: str) -> dict:
+        """Replace `key_id` with a new API key in one step; `api_key` in the answer is shown only this once."""
+        return self._check(self.http.post(f"/v1/keys/{key_id}/rotate"))
+
+    def create_webhook_secret(self) -> dict:
+        return self._check(self.http.post("/v1/webhooks/secret"))
+
+    def webhook_secret(self) -> dict:
+        return self._check(self._get("/v1/webhooks/secret"))
+
+    def job_webhook(self, job_id: str) -> dict:
+        return self._check(self._get(f"/v1/jobs/{job_id}/webhook"))
+
     def channels(self) -> list:
         return self._check(self._get("/v1/channels"))
 
@@ -199,6 +294,48 @@ class Client:
 
     def update_channel(self, profile_id: str, body: dict) -> dict:
         return self._check(self.http.patch(f"/v1/channels/{profile_id}", json=body))
+
+    def channel_version(self, profile_id: str, version: int) -> dict:
+        return self._check(self._get(f"/v1/channels/{profile_id}/versions/{version}"))
+
+    def put_channel_credential(self, profile_id: str, credential: dict) -> dict:
+        return self._check(self.http.put(f"/v1/channels/{profile_id}/credential", json=credential))
+
+    def delete_channel_credential(self, profile_id: str) -> None:
+        r = self.http.delete(f"/v1/channels/{profile_id}/credential")
+        if r.is_error:
+            self._check(r)
+
+    def commission_run(self, body: dict) -> dict:
+        return self._check(self.http.post("/v1/commissioning/runs", json=body))
+
+    def commissions(self, run_id: str | None = None, status: str | None = None) -> list:
+        params = {k: v for k, v in (("run_id", run_id), ("status", status)) if v}
+        return self._check(self._get("/v1/commissioning/commissions", params=params))
+
+    def commission(self, commission_id: str) -> dict:
+        return self._check(self._get(f"/v1/commissioning/commissions/{commission_id}"))
+
+    def commission_decide(self, commission_id: str, body: dict) -> dict:
+        return self._check(self.http.post(f"/v1/commissioning/commissions/{commission_id}/decisions", json=body))
+
+    def commission_submit(self, commission_id: str, revision: int) -> dict:
+        return self._check(self.http.post(f"/v1/commissioning/commissions/{commission_id}/revisions/{revision}/submit"))
+
+    def commission_brief(self, commission_id: str) -> dict:
+        return self._check(self._get(f"/v1/commissioning/commissions/{commission_id}/brief"))
+
+    def commission_dispatch(self, commission_id: str, body: dict, idempotency_key: str) -> dict:
+        return self._check(
+            self.http.post(
+                f"/v1/commissioning/commissions/{commission_id}/dispatch",
+                json=body,
+                headers={"Idempotency-Key": idempotency_key},
+            )
+        )
+
+    def commission_receipt(self, receipt_id: str) -> dict:
+        return self._check(self._get(f"/v1/commissioning/receipts/{receipt_id}"))
 
     def publications(self, channel_id: str | None = None, state: str | None = None, limit: int = 100) -> list:
         params: dict = {"limit": limit}
@@ -261,6 +398,12 @@ class Client:
                 on_progress(offset, total)
         return self._check(self.http.post(f"/v1/uploads/{up['id']}/complete", timeout=300))
 
+    def uploads(self, limit: int = 20) -> list:
+        return self._check(self._get("/v1/uploads", params={"limit": limit}))
+
+    def delete_upload(self, upload_id: str) -> dict:
+        return self._check(self.http.delete(f"/v1/uploads/{upload_id}"))
+
     def create_caption_job(self, upload_id: str, options: dict | None = None) -> dict:
         body: dict = {"source_upload_id": upload_id}
         if options:
@@ -293,6 +436,20 @@ class Client:
 
     def transitions(self) -> list:
         return self._check(self._get("/v1/transitions"))
+
+    def catalog_models(self) -> list:
+        return self._check(self._get("/v1/catalog/models"))
+
+    def catalog_types(self) -> list:
+        return self._check(self._get("/v1/catalog/types"))
+
+    def catalog_type(self, type_id: str) -> dict:
+        return self._check(self._get(f"/v1/catalog/types/{quote(type_id, safe='')}"))
+
+    def make_like(self, type_id: str, topic: str | None = None) -> dict:
+        """A ready-to-send prompt for a new video of this type (POST /v1/catalog/types/{id}/make-like)."""
+        body = {"topic": topic} if topic else {}
+        return self._check(self.http.post(f"/v1/catalog/types/{quote(type_id, safe='')}/make-like", json=body))
 
     def suggest_clips(
         self,
@@ -394,6 +551,46 @@ class Client:
             return self._check(
                 self.http.post("/v1/studio/media", files={"file": (path.name, f)}, data=data, timeout=600)
             )
+
+    # ---------- the agent: the same session API the dashboard uses (docs/AGENT.md) ----------
+
+    def agent_status(self) -> dict:
+        """`available` is false while the agent is off on the server; `reason` says why."""
+        return self._check(self._get("/v1/agent/status"))
+
+    def agent_start(self, title: str | None = None) -> dict:
+        body = {"title": title} if title else {}
+        return self._check(self.http.post("/v1/agent/conversations", json=body))
+
+    def agent_send(self, conversation_id: str, text: str) -> dict:
+        """Starts a run and returns at once (202). Follow it with agent_events."""
+        return self._check(
+            self.http.post(
+                f"/v1/agent/conversations/{conversation_id}/messages", params={"wait": "false"}, json={"text": text}
+            )
+        )
+
+    def agent_events(self, conversation_id: str, after: int = 0) -> list:
+        """Every event after seq `after`, oldest first. Poll with the last seq you saw."""
+        return self._check(self._get(f"/v1/agent/conversations/{conversation_id}/events", params={"after": after}))
+
+    def agent_answer(self, conversation_id: str, run_id: str, approve: bool) -> dict:
+        """Answers a waiting run and returns at once (202). Follow the rest of the run with agent_events."""
+        return self._check(
+            self.http.post(
+                f"/v1/agent/conversations/{conversation_id}/runs/{run_id}/answer",
+                params={"wait": "false"},
+                json={"approve": approve},
+            )
+        )
+
+    def agent_trace(self, conversation_id: str) -> list:
+        """Each run in this conversation with its model and tool calls (including any job_id a tool started)."""
+        return self._check(self._get(f"/v1/agent/conversations/{conversation_id}/trace"))
+
+    def agent_outcomes(self, conversation_id: str) -> list:
+        """Each video check (set_outcome) in this conversation, with its job id and revisions."""
+        return self._check(self._get(f"/v1/agent/conversations/{conversation_id}/outcomes"))
 
     def wait_for_job(self, job_id: str, timeout_s: float = 120.0) -> dict:
         """Hold on the job until it ends or `timeout_s` passes; the server holds each request up to 25 s."""

@@ -1,5 +1,7 @@
 import argparse
+import difflib
 import getpass
+import importlib
 import json
 import re
 import subprocess
@@ -11,6 +13,33 @@ from pathlib import Path
 from video_studio import __version__
 
 TERMINAL = {"succeeded", "failed", "cancelled"}
+
+# Command groups that live in their own module, video_studio/cli_<name>.py. Each module has register(sub), which adds
+# its parsers to the top-level sub-command action and sets func=<handler> on each; main() dispatches them like the
+# built-in commands. A group can add to a built-in command (e.g. `fonts show`) through subcommands().
+# - One module per line, with a trailing comma, so parallel branches each add one line and merge cleanly.
+# - A group that extends a built-in command must also update that command's help text in main().
+# - Every module is imported on every run: one that fails to import breaks the whole CLI, so keep heavy or optional
+#   imports inside the handlers.
+# fmt: off
+GROUP_MODULES: tuple[str, ...] = (
+    "assets",
+    "fonts",
+    "drafts",
+    "uploads",
+    "webhooks",
+    "account",
+    "channels",
+    "agent",
+    "commissioning",
+    "styles",
+)
+# fmt: on
+
+MAIN_EPILOG = """talk to the agent (docs/CLI.md, "Talk to the agent"):
+  video-studio "make a 60 second video about ocean tides"
+  video-studio ask "write a script about coffee, then make it into a video"
+"""
 
 
 # ---------- server-side admin commands (run where the database is reachable) ----------
@@ -68,6 +97,32 @@ def _pilot(args: argparse.Namespace) -> int:
         raise SystemExit(f"pilot: {exc}") from exc
     print(json.dumps({k: manifest[k] for k in ("verification", "degraded", "review", "costs")}, indent=2))
     return 0 if manifest["verification"]["ok"] else 1
+
+
+def _chart(args: argparse.Namespace) -> int:
+    from video_studio import config
+    from video_studio.graphics import chart_agent
+
+    settings = config.get_settings()
+    if not settings.openrouter_api_key:
+        print("error: Charts need a model key; set VS_OPENROUTER_API_KEY, then try again.", file=sys.stderr)
+        return 1
+    try:
+        data = Path(args.data).read_bytes().decode("utf-8-sig")
+    except OSError:
+        print(f"error: Could not read {args.data}; check the file name and try again.", file=sys.stderr)
+        return 1
+    except UnicodeDecodeError:
+        print("error: The data file must be plain text; save it as CSV (UTF-8) and try again.", file=sys.stderr)
+        return 1
+    chat = chart_agent.OpenRouterChat(settings.openrouter_api_key)
+    try:
+        result = chart_agent.make_chart_video(args.request, data, args.out, chat=chat, model=settings.openrouter_model)
+    except chart_agent.ChartError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"Saved {result.path} ({result.width}x{result.height}, {result.frames / result.fps:g} seconds).")
+    return 0
 
 
 def _pilot_register(args: argparse.Namespace) -> int:
@@ -144,6 +199,67 @@ def _create_tenant(args: argparse.Namespace) -> int:
     with session_scope() as db:
         tenant, key = create_tenant(db, args.name, args.plan)
         print(json.dumps({"tenant_id": str(tenant.id), "api_key": key}))
+    return 0
+
+
+def _create_key(args: argparse.Namespace) -> int:
+    """Operator path for a tenant that lost every key: issue a new one and print it once. No MAX_ACTIVE_KEYS guard so
+    emergency recovery works even when the tenant is at or over the active-key cap."""
+    from video_studio.db import Tenant, create_api_key, session_scope
+    from video_studio.observability import audit
+
+    try:
+        tenant_id = uuid.UUID(args.tenant_id)
+    except ValueError:
+        print("give a tenant id (a UUID)", file=sys.stderr)
+        return 2
+    with session_scope() as db:
+        if db.get(Tenant, tenant_id) is None:
+            print(f"no tenant {tenant_id}", file=sys.stderr)
+            return 1
+        key, raw = create_api_key(db, tenant_id)
+        key_id = str(key.id)
+    audit("api_key.created", credential_id=key_id, tenant=str(tenant_id), via="operator")
+    print(json.dumps({"tenant_id": str(tenant_id), "id": key_id, "api_key": raw}))
+    return 0
+
+
+def _revoke_key(args: argparse.Namespace) -> int:
+    """Operator path for a leaked or lost key. No last-key guard: the operator can issue a new one with create-key."""
+    from sqlalchemy import func, select
+
+    from video_studio.db import ApiKey, session_scope, utcnow
+    from video_studio.observability import audit
+
+    try:
+        key_id = uuid.UUID(args.key_id)
+    except ValueError:
+        print("give an API key id (a UUID, from `video-studio keys list`)", file=sys.stderr)
+        return 2
+    with session_scope() as db:
+        key = db.execute(select(ApiKey).where(ApiKey.id == key_id).with_for_update()).scalar_one_or_none()
+        if key is None:
+            print(f"no API key {key_id}", file=sys.stderr)
+            return 1
+        newly_revoked = key.revoked_at is None
+        if newly_revoked:
+            key.revoked_at = utcnow()
+        db.flush()
+        left = db.execute(
+            select(func.count(ApiKey.id)).where(ApiKey.tenant_id == key.tenant_id, ApiKey.revoked_at.is_(None))
+        ).scalar_one()
+        payload = {
+            "id": str(key.id),
+            "tenant_id": str(key.tenant_id),
+            "revoked_at": key.revoked_at.isoformat(),
+            "active_keys_left": left,
+        }
+    if newly_revoked:
+        audit("api_key.revoked", credential_id=payload["id"], tenant=payload["tenant_id"], via="operator")
+    print(json.dumps(payload))
+    if left == 0:
+        hint = f"tenant has no active key now; issue one with `video-studio create-key {payload['tenant_id']}`"
+        print(hint, file=sys.stderr)
     return 0
 
 
@@ -385,21 +501,68 @@ def _report(client, job: dict, out_root: Path, console, open_after: bool) -> dic
     return files
 
 
+def limit_1_100(value: str) -> int:
+    """argparse type for every --limit: the API accepts 1..100."""
+    try:
+        n = int(value)
+    except ValueError:
+        n = 0
+    if not 1 <= n <= 100:
+        raise argparse.ArgumentTypeError("must be a whole number between 1 and 100")
+    return n
+
+
+def confirm_delete(console, question: str, yes: bool) -> bool:
+    """True on --yes or a typed 'delete'; otherwise says so and returns False. `question` is the whole question."""
+    if yes:
+        return True
+    answer = input(f"{question} Type 'delete' to confirm: ")
+    if answer.strip().lower() != "delete":
+        console.print("not deleted")
+        return False
+    return True
+
+
+def read_script_file(path: str) -> str:
+    """A UTF-8 script file, with malformed markup refused here with the message the API would give (422)."""
+    try:
+        script = Path(path).expanduser().read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SystemExit(f"cannot read script file: {exc}") from exc
+    # lazy on purpose: script_text pulls in pydantic and the timeline models, which every other command avoids
+    from video_studio.script_text import parse_script
+
+    try:
+        parse_script(script)
+    except ValueError as exc:
+        raise SystemExit(f"script file: {exc}") from exc
+    return script
+
+
+def upload_with_progress(c, src: Path, console) -> dict:
+    """Resumable upload of `src` with a progress bar; returns the server's upload record."""
+    from rich.progress import BarColumn, DownloadColumn, Progress, TransferSpeedColumn
+
+    with Progress("uploading", BarColumn(), DownloadColumn(), TransferSpeedColumn(), console=console) as bar:
+        task = bar.add_task("upload", total=src.stat().st_size)
+        return c.upload(src, lambda sent, _total: bar.update(task, completed=sent))
+
+
+def finish_job(c, job_id: str, console, out: Path, open_after: bool = False) -> int:
+    """Watch a job, then print the visuals note and download and preview the files. 1 if it did not succeed."""
+    job = _watch(c, job_id, console)
+    if job["status"] != "succeeded":
+        console.print(f"[red]job {job['status']}:[/] {job.get('error') or ''}")
+        return 1
+    _print_visuals(job, console)
+    _report(c, job, out, console, open_after)
+    return 0
+
+
 def _make(args: argparse.Namespace) -> int:
     console = _console()
     c = _client()
-    script = None
-    if getattr(args, "script_file", None):
-        try:
-            script = Path(args.script_file).expanduser().read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise SystemExit(f"cannot read script file: {exc}") from exc
-        from video_studio.script_text import parse_script
-
-        try:  # malformed markup is refused here with the same message the API would give (422)
-            parse_script(script)
-        except ValueError as exc:
-            raise SystemExit(f"script file: {exc}") from exc
+    script = read_script_file(args.script_file) if getattr(args, "script_file", None) else None
     extra: dict = {"script": script} if script is not None else {}
     if getattr(args, "transition", None):
         extra["transition"] = args.transition
@@ -413,13 +576,7 @@ def _make(args: argparse.Namespace) -> int:
         args.topic, args.idempotency_key, args.template, **extra, **_voice_kwargs(args), **_caption_kwargs(args)
     )
     console.print(f"created job [magenta]{job['id']}[/] with template [bold]{job['template']}[/]")
-    job = _watch(c, job["id"], console)
-    if job["status"] != "succeeded":
-        console.print(f"[red]job {job['status']}:[/] {job.get('error') or ''}")
-        return 1
-    _print_visuals(job, console)
-    _report(c, job, Path(args.out), console, args.open)
-    return 0
+    return finish_job(c, job["id"], console, Path(args.out), args.open)
 
 
 def _print_visuals(job: dict, console) -> None:
@@ -471,12 +628,8 @@ def _caption(args: argparse.Namespace) -> int:
     options = _caption_options(args)
     if args.local:
         return _caption_local(src, options, Path(args.out), console, args.open)
-    from rich.progress import BarColumn, DownloadColumn, Progress, TransferSpeedColumn
-
     c = _client()
-    with Progress("uploading", BarColumn(), DownloadColumn(), TransferSpeedColumn(), console=console) as bar:
-        task = bar.add_task("upload", total=src.stat().st_size)
-        up = c.upload(src, lambda sent, _total: bar.update(task, completed=sent))
+    up = upload_with_progress(c, src, console)
     size = f"{up['width']}x{up['height']}, {up['duration_ms'] / 1000:.1f} s"
     console.print(f"upload [magenta]{up['id']}[/] ready: {size}")
     job = c.create_caption_job(up["id"], options)
@@ -592,12 +745,48 @@ def _batch(args: argparse.Namespace) -> int:
     return 0 if ok == len(batch["jobs"]) else 1
 
 
+def _scene_cuts_or_error(video: str | None) -> list[int] | None:
+    """Scene boundaries for --video / --snap-scenes; prints one plain line and returns None on failure."""
+    if not video:
+        return None
+    from video_studio.scenes import SceneError, detect_scenes, scene_cuts_ms
+
+    try:
+        return scene_cuts_ms(detect_scenes(video))
+    except SceneError as exc:
+        print(str(exc), file=sys.stderr)
+        return None
+
+
+def _scenes(args: argparse.Namespace) -> int:
+    """Print each scene of a video as a plain line: 'Scene 1: 0:00 to 0:07'."""
+    from video_studio.scenes import SceneError, detect_scenes, format_scene_lines
+
+    try:
+        scenes = detect_scenes(args.video)
+    except SceneError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    for line in format_scene_lines(scenes):
+        print(line)
+    return 0
+
+
 def _clips(args: argparse.Namespace) -> int:
     from rich.table import Table
 
     from video_studio.clips import find_clips, parse_srt
 
-    clips = find_clips(parse_srt(Path(args.srt).read_text(encoding="utf-8-sig")), args.min, args.max, args.count)
+    cuts = _scene_cuts_or_error(args.video)
+    if args.video and cuts is None:
+        return 1
+    clips = find_clips(
+        parse_srt(Path(args.srt).read_text(encoding="utf-8-sig")),
+        args.min,
+        args.max,
+        args.count,
+        scene_cuts_ms=cuts,
+    )
     t = Table(title=f"Top {len(clips)} clips")
     for col in ("start", "end", "len", "score", "text", "why"):
         t.add_column(col, overflow="fold")
@@ -640,7 +829,11 @@ def _repurpose(args: argparse.Namespace) -> int:
         words = WhisperAligner(model_size=args.whisper_model).words(wav)
     segments = segments_from_words([(w.text, w.start_ms, w.end_ms) for w in words])
     console.print(f"{len(words)} words, {len(segments)} segments")
-    clips = find_clips(segments, args.min, args.max, args.count)
+    cuts = _scene_cuts_or_error(str(src)) if args.snap_scenes else None
+    if args.snap_scenes and cuts is None:
+        return 1
+    snap_kwargs = {"scene_cuts_ms": cuts} if cuts is not None else {}
+    clips = find_clips(segments, args.min, args.max, args.count, **snap_kwargs)
     cues = [Cue(s.text, s.start_ms, s.end_ms - s.start_ms) for s in segments]
     t = Table(title=f"{len(clips)} clips")
     for col in ("#", "range", "score", "file"):
@@ -653,13 +846,14 @@ def _repurpose(args: argparse.Namespace) -> int:
 
 
 YT_DIR = Path.home() / ".config" / "video-studio"
+YT_TOKEN = "youtube_token.json"  # noqa: S105  (a file name: the token file `youtube login` saves in YT_DIR)
 
 
 def _youtube_login(args: argparse.Namespace) -> int:
     from video_studio.youtube import login
 
-    login(Path(args.client_secrets).expanduser(), YT_DIR / "youtube_token.json", open_browser=not args.no_browser)
-    _console().print(f"[green]YouTube connected[/] — token saved to {YT_DIR / 'youtube_token.json'} (mode 600)")
+    login(Path(args.client_secrets).expanduser(), YT_DIR / YT_TOKEN, open_browser=not args.no_browser)
+    _console().print(f"[green]YouTube connected[/] — token saved to {YT_DIR / YT_TOKEN} (mode 600)")
     return 0
 
 
@@ -675,16 +869,20 @@ def _job_metadata(c, files: dict, tmp: Path) -> dict:
 
 def publish_fields(job: dict, meta: dict, args: argparse.Namespace) -> tuple[str, str, list[str]]:
     """Title, description and tags for an upload: the flags win, then metadata.json, then the job itself.
-    The hashtags become tags and also end the description (YouTube shows them above the title)."""
+    The chapter lines (from the transcript) follow the description; the hashtags end it, since YouTube shows them
+    above the title. Tags are the transcript's ranked words, falling back to hashtags only on older bundles."""
+    from video_studio.metadata import DESCRIPTION_MAX, publish_description, publish_tags
+
     hashtags = [h for h in meta.get("hashtags") or [] if isinstance(h, str)]
     title = args.title or meta.get("title") or (job.get("result") or {}).get("title") or job.get("topic") or ""
+    suffix = "\n\n" + " ".join(hashtags) if hashtags else ""
     if args.description:
         description = args.description
-    elif meta.get("description"):
-        description = meta["description"] + ("\n\n" + " ".join(hashtags) if hashtags else "")
+    elif rendered := publish_description(meta, limit=DESCRIPTION_MAX - len(suffix)):
+        description = rendered + suffix
     else:
         description = job.get("topic") or ""
-    tags = args.tag or [h.lstrip("#") for h in hashtags]
+    tags = args.tag or publish_tags(meta)
     return title, description, tags
 
 
@@ -702,7 +900,7 @@ def _publish(args: argparse.Namespace) -> int:
     if job["status"] != "succeeded":
         console.print(f"[red]job is {job['status']}; only succeeded jobs can be published[/]")
         return 1
-    creds = load_credentials(YT_DIR / "youtube_token.json")
+    creds = load_credentials(YT_DIR / YT_TOKEN)
     with tempfile.TemporaryDirectory() as tmp:
         files = c.files(job["id"])
         video = c.download(files["output.mp4"], Path(tmp) / "output.mp4")
@@ -1146,16 +1344,132 @@ def _cancel(args: argparse.Namespace) -> int:
 
 def _purge(args: argparse.Namespace) -> int:
     console = _console()
-    if not args.yes:
-        answer = input(
-            f"Have you downloaded and saved job {args.job_id[:8]}? Its video will be deleted from the "
-            "server and cannot be recovered. Type 'delete' to confirm: "
-        )
-        if answer.strip().lower() != "delete":
-            console.print("not deleted")
-            return 1
+    question = (
+        f"Have you downloaded and saved job {args.job_id[:8]}? Its video will be deleted from the "
+        "server and cannot be recovered."
+    )
+    if not confirm_delete(console, question, args.yes):
+        return 1
     job = _client().purge(args.job_id)
     console.print(f"job {job['id'][:8]}: files deleted from the server at {job['purged_at']}")
+    return 0
+
+
+# ---------- API keys (PR-02). Kept as one block so it can move to cli_keys.py behind the GROUP_MODULES seam. ----------
+
+
+def _client_for(url: str, key: str):
+    from video_studio.client import Client, ClientConfig
+
+    return Client(ClientConfig(url, key))
+
+
+def _confirm(prompt: str, word: str) -> bool:
+    return input(f"{prompt} Type '{word}' to confirm: ").strip().lower() == word
+
+
+def _keys_list(args: argparse.Namespace) -> int:
+    from rich.table import Table
+
+    table = Table("id", "created", "status")
+    for k in _client().keys():
+        state = "revoked " + k["revoked_at"][:19] if k["revoked_at"] else "active"
+        table.add_row(k["id"], k["created_at"][:19], state + (" (in use)" if k["current"] else ""))
+    _console().print(table)
+    return 0
+
+
+def _keys_create(args: argparse.Namespace) -> int:
+    made = _client().create_key()
+    console = _console()
+    console.print(f"[green]created key[/] {made['id']} — the key is shown once, store it now:")
+    console.print(made["api_key"], markup=False, highlight=False, soft_wrap=True)
+    return 0
+
+
+def _keys_revoke(args: argparse.Namespace) -> int:
+    console = _console()
+    if not args.yes and not _confirm(f"Revoke API key {args.key_id}? Calls made with it will fail at once.", "revoke"):
+        console.print("not revoked")
+        return 1
+    key = _client().revoke_key(args.key_id, confirm_self=args.confirm_self)
+    console.print(f"key {key['id']} revoked at {key['revoked_at']}")
+    return 0
+
+
+def _keys_rotate(args: argparse.Namespace) -> int:
+    """Create a key, save it to the CLI config, then revoke the old key using the new one (which proves it works)."""
+    import os
+
+    import httpx
+
+    from video_studio.client import CONFIG_PATH, ClientConfig, ClientError
+
+    console = _console()
+    if os.environ.get("VS_API_KEY"):
+        # The env var overrides the config, so a rotated key saved there would leave this CLI on a revoked key.
+        console.print(
+            "[red]VS_API_KEY is set and overrides the CLI config; not rotated.[/] Unset VS_API_KEY and run "
+            "`video-studio keys rotate`, or run `video-studio keys create`, set VS_API_KEY to the new key, then "
+            "`video-studio keys revoke <old key id>`."
+        )
+        return 1
+    old_client = _client()
+    old = next((k for k in old_client.keys() if k["current"]), None)
+    if old is None:
+        console.print("[red]cannot find the key in use[/]")
+        return 1
+    if not args.yes and not _confirm(
+        f"Create a new key, save it to {CONFIG_PATH}, then revoke key {old['id']}?", "rotate"
+    ):
+        console.print("not rotated")
+        return 1
+    try:
+        made = old_client.create_key()
+    except ClientError as exc:
+        if exc.status != 409:
+            raise
+        made = old_client.rotate_key(old["id"])
+        try:
+            path = ClientConfig(old_client.cfg.url, made["api_key"]).save()
+        except OSError as save_exc:
+            console.print(
+                f"[red]old key {old['id']} was revoked, and saving new key {made['id']} to {CONFIG_PATH} failed:[/] "
+                f"{save_exc}"
+            )
+            print(
+                f"error: could not save {CONFIG_PATH} ({save_exc}); old key {old['id']} is already revoked. "
+                f"Store new key {made['id']} now (shown once):\n{made['api_key']}",
+                file=sys.stderr,
+            )
+            return 1
+        console.print(f"[green]new key[/] {made['id']} saved to {path} (mode 600)")
+        console.print(f"old key {old['id']} revoked")
+        try:
+            _client_for(old_client.cfg.url, made["api_key"]).keys()
+        except (ClientError, httpx.HTTPError) as verify_exc:
+            console.print(f"[red]could not verify new key {made['id']}:[/] {verify_exc}")
+            return 1
+        return 0
+    new_client = _client_for(old_client.cfg.url, made["api_key"])
+    try:
+        new_client.keys()  # the new key works before anything is saved or revoked
+        path = ClientConfig(old_client.cfg.url, made["api_key"]).save()
+    except (ClientError, httpx.HTTPError, OSError) as exc:
+        try:
+            old_client.revoke_key(made["id"])
+        except (ClientError, httpx.HTTPError):
+            pass
+        console.print(f"[red]could not finish rotating key:[/] {exc}")
+        return 1
+    console.print(f"[green]new key[/] {made['id']} saved to {path} (mode 600)")
+    try:
+        new_client.revoke_key(old["id"])
+    except (ClientError, httpx.HTTPError) as exc:
+        console.print(f"[red]could not revoke the old key {old['id']}; it is still active:[/] {exc}")
+        console.print(f"run `video-studio keys revoke {old['id']}` to finish")
+        return 1
+    console.print(f"old key {old['id']} revoked")
     return 0
 
 
@@ -1225,6 +1539,94 @@ def _demo(args: argparse.Namespace) -> int:
     return 0 if passed else 1
 
 
+def subcommands(
+    sub: argparse._SubParsersAction, name: str, metavar: str = "COMMAND", **kw
+) -> argparse._SubParsersAction:
+    """The sub-command action of top-level command `name`, so a group module can add to a built-in command.
+    If `name` is not a command yet, it is created with `kw` (e.g. help=...) and an empty, required sub-command action
+    whose dest is `<name>_cmd` (hyphens become underscores)."""
+    parser = sub.choices.get(name)
+    if parser is None:
+        parser = sub.add_parser(name, **kw)
+        return parser.add_subparsers(dest=f"{name.replace('-', '_')}_cmd", required=True, metavar=metavar)
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action
+    raise ValueError(f"command {name!r} has no sub-commands to add to")
+
+
+def _register_groups(sub: argparse._SubParsersAction) -> None:
+    for name in GROUP_MODULES:
+        importlib.import_module(f"video_studio.cli_{name}").register(sub)
+
+
+_COMMAND_ALIASES: dict[str, str] = {
+    "download": "show",
+    "get": "show",
+    "list": "jobs",
+    "ls": "jobs",
+    "delete": "purge",
+    "rm": "purge",
+    "remove": "purge",
+    "status": "watch",
+}
+
+
+def _has_extra_words(parser: argparse.ArgumentParser, argv: list[str]) -> bool:
+    """True when argv fails to parse only because of extra plain words (`show me my videos`). Missing required
+    arguments (`fonts upload FILE` without --license) and unknown flags are not extra words. The parser's own error
+    text is swallowed, so nothing is printed; `--help` and `--version` exit 0 and are not errors."""
+    import contextlib
+    import io
+
+    sink = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+            parser.parse_args(argv)
+    except SystemExit as exc:
+        if exc.code in (0, None):
+            return False
+    else:
+        return False
+    marker = "unrecognized arguments:"
+    text = sink.getvalue()
+    if marker not in text:
+        return False
+    extras = text.split(marker, 1)[1].strip().splitlines()[0].split()
+    return bool(extras) and not any(token.startswith("-") for token in extras)
+
+
+def _route_free_text(
+    argv: list[str], commands: set[str], parser: argparse.ArgumentParser | None = None
+) -> tuple[list[str], str | None]:
+    """Free text is a request to the agent. A sentence starts with the agent when its first word is not a command and
+    more than one word follows (or it is quoted), and when its first word is a command or alias that does not parse
+    with the words after it (`show me my videos`, `download the last video`): the whole sentence runs as `ask`. A
+    single bare word or a command typo (`mkae`, `download`, `lsit`) is never a prompt: it stays a command error, with a
+    did-you-mean hint when close to a command name. Returns (argv, hint)."""
+    first = next((i for i, token in enumerate(argv) if not token.startswith("-")), None)
+    if first is None:
+        return argv, None
+    word = argv[first]
+    words_after = sum(1 for token in argv[first + 1 :] if not token.startswith("-"))
+    if word in commands:
+        if parser is None or words_after < 2 or not _has_extra_words(parser, argv):
+            return argv, None
+        return [*argv[:first], "ask", *argv[first:]], None
+    if " " not in word:
+        if word in _COMMAND_ALIASES:
+            if words_after >= 2:
+                return [*argv[:first], "ask", *argv[first:]], None
+            return argv, f"invalid choice: '{word}'. Did you mean '{_COMMAND_ALIASES[word]}'?"
+        near = difflib.get_close_matches(word, sorted(commands | set(_COMMAND_ALIASES)), n=1, cutoff=0.6)
+        if near:
+            target = _COMMAND_ALIASES.get(near[0], near[0])
+            return argv, f"invalid choice: '{word}'. Did you mean '{target}'?"
+        if not any(not token.startswith("-") for token in argv[first + 1 :]):
+            return argv, None
+    return [*argv[:first], "ask", *argv[first:]], None
+
+
 def _menu(args: argparse.Namespace) -> int:
     from video_studio.menu.app import run
 
@@ -1233,7 +1635,10 @@ def _menu(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="video-studio", description="Video Studio CLI. Run with no command for the interactive app."
+        prog="video-studio",
+        description="Video Studio CLI. Run with no command for the interactive app.",
+        epilog=MAIN_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--no-color", action="store_true", help="no colors (same as NO_COLOR=1)")
@@ -1319,7 +1724,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max", type=int, default=60)
     p.add_argument("--count", type=int, default=5)
     p.add_argument("--json", action="store_true")
+    p.add_argument("--video", help="the video itself: clip edges snap to its scene cuts")
     p.set_defaults(func=_clips)
+
+    p = sub.add_parser("scenes", help="List the scenes (shots) of a video file")
+    p.add_argument("video")
+    p.set_defaults(func=_scenes)
 
     p = sub.add_parser("youtube", help="YouTube account commands")
     ysub = p.add_subparsers(dest="ycmd", required=True)
@@ -1344,6 +1754,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--min", type=int, default=20)
     p.add_argument("--max", type=int, default=60)
     p.add_argument("--whisper-model", default="base.en")
+    p.add_argument("--snap-scenes", action="store_true", help="start and end each clip on a scene cut when one is near")
     p.set_defaults(func=_repurpose)
 
     p = sub.add_parser("export", help="Re-render a finished video as vertical, square or landscape")
@@ -1395,7 +1806,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default="videos")
     p.set_defaults(func=_caption_styles)
 
-    p = sub.add_parser("fonts", help="Your caption fonts: list, upload (TTF/OTF) or delete")
+    p = sub.add_parser("fonts", help="Your caption fonts: list, upload (TTF/OTF), show or delete")
     fsub = p.add_subparsers(dest="fcmd", required=True)
     f = fsub.add_parser("list")
     f.set_defaults(func=_fonts)
@@ -1408,7 +1819,9 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("font_id")
     f.set_defaults(func=_fonts)
 
-    p = sub.add_parser("channels", help="Your channel profiles (docs/CHANNELS.md): list, show, create, edit")
+    p = sub.add_parser(
+        "channels", help="Your channel profiles (docs/CHANNELS.md): list, show, create, edit, version, credential"
+    )
     csub = p.add_subparsers(dest="ccmd", required=True)
     f = csub.add_parser("list")
     f.set_defaults(func=_channels)
@@ -1434,7 +1847,7 @@ def main(argv: list[str] | None = None) -> int:
     f = psub.add_parser("list")
     f.add_argument("--channel", help="channel profile id")
     f.add_argument("--state", choices=PUBLICATION_STATES)
-    f.add_argument("--limit", type=int, default=100)
+    f.add_argument("--limit", type=limit_1_100, default=100)
     f.set_defaults(func=_publications)
     for name in ("create", "edit"):
         f = psub.add_parser(name)
@@ -1484,7 +1897,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=_show)
 
     p = sub.add_parser("jobs", help="List recent jobs")
-    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--limit", type=limit_1_100, default=20)
     p.set_defaults(func=_jobs)
 
     p = sub.add_parser("purge", help="Delete a downloaded job's video from the server")
@@ -1495,6 +1908,22 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("cancel", help="Cancel a job")
     p.add_argument("job_id")
     p.set_defaults(func=_cancel)
+
+    # API keys (PR-02): one block, ready to move behind the GROUP_MODULES seam.
+    p = sub.add_parser("keys", help="List, create, revoke or rotate this tenant's API keys")
+    ks = p.add_subparsers(dest="keys_cmd", required=True)
+    k = ks.add_parser("list", help="Every key: id, created, active or revoked, and which one is in use")
+    k.set_defaults(func=_keys_list)
+    k = ks.add_parser("create", help="Create a key and print it once (not saved)")
+    k.set_defaults(func=_keys_create)
+    k = ks.add_parser("revoke", help="Revoke a key by id; calls made with it fail at once")
+    k.add_argument("key_id")
+    k.add_argument("--yes", action="store_true", help="do not ask")
+    k.add_argument("--confirm-self", action="store_true", help="allow revoking the key this CLI uses")
+    k.set_defaults(func=_keys_revoke)
+    k = ks.add_parser("rotate", help="Create a new key, save it to the CLI config, then revoke the old one")
+    k.add_argument("--yes", action="store_true", help="do not ask")
+    k.set_defaults(func=_keys_rotate)
 
     p = sub.add_parser("demo", help="Run a full end-to-end product check with PASS/FAIL results")
     p.add_argument("--topic", default="How bees make honey")
@@ -1531,10 +1960,27 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--publish-at", help="ISO time with offset; the video stays private until then")
     p.set_defaults(func=_pilot_register)
 
+    p = sub.add_parser(
+        "chart",
+        help="Make a bar chart video from a CSV file (a header row, then label,number rows)",
+    )
+    p.add_argument("request", help='What to show, in plain words, e.g. "bar chart of monthly sales"')
+    p.add_argument("--data", required=True, type=Path, help="CSV file with a label column and a number column")
+    p.add_argument("--out", type=Path, default=Path("chart.mp4"), help="Where to save the video (default chart.mp4)")
+    p.set_defaults(func=_chart)
+
     p = sub.add_parser("create-tenant", help="[server] Create a tenant and print its API key once")
     p.add_argument("name")
     p.add_argument("--plan", default="free", choices=["free", "pro", "business"])
     p.set_defaults(func=_create_tenant)
+
+    p = sub.add_parser("create-key", help="[server] Issue a new API key for a tenant and print it once")
+    p.add_argument("tenant_id")
+    p.set_defaults(func=_create_key)
+
+    p = sub.add_parser("revoke-key", help="[server] Revoke an API key by id (a leaked or lost key)")
+    p.add_argument("key_id")
+    p.set_defaults(func=_revoke_key)
 
     p = sub.add_parser(
         "agent-costs", help="[server] The agent's Claude spend for the whole server, and what to reconcile"
@@ -1578,6 +2024,11 @@ def main(argv: list[str] | None = None) -> int:
     fa_bind.add_argument("--fish-api-key", help="Fish Audio API key (default: VS_FISH_API_KEY)")
     fa_bind.set_defaults(func=_fish_agent)
 
+    _register_groups(sub)
+
+    argv, hint = _route_free_text(list(sys.argv[1:] if argv is None else argv), set(sub.choices), parser)
+    if hint:
+        parser.error(hint)
     args = parser.parse_args(argv)
     if args.no_color:
         import os

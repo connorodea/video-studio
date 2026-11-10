@@ -1,17 +1,32 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
+
+DEFAULT_PUBLIC_BASE_URL = "http://localhost:8080"
+# The Next.js web UI on 3100 is where Stripe returns the user in development.
+DEV_BILLING_SUCCESS_URL = "http://localhost:3100/?billing=success"
+DEV_BILLING_CANCEL_URL = "http://localhost:3100/?billing=cancelled"
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+MIN_SIGNING_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
     # hide_input_in_errors: a refused VS_DATABASE_URL holds a password, and startup errors go to the logs.
     model_config = SettingsConfigDict(env_prefix="VS_", env_file=".env", extra="ignore", hide_input_in_errors=True)
 
+    # The deployment mode. Production refuses to start with unsafe settings (production_problems, UPS-694). The alias
+    # keeps the env name VS_ENV: a prefixed field would read VS_VS_ENV.
+    vs_env: Literal["development", "staging", "production"] = Field(
+        default="development", validation_alias=AliasChoices("VS_ENV", "vs_env")
+    )
     database_url: str = "postgresql+psycopg://video:video@localhost:5432/video_studio"
     # One request holds at most one connection, so api_max_inflight must stay at or below the pool's total
     # (backpressure.py says why). 0 turns the limit off. Each process has its own pool; Postgres allows 100 by default.
@@ -21,7 +36,9 @@ class Settings(BaseSettings):
     api_max_inflight: int = Field(default=50, ge=0)
     redis_url: str = "redis://localhost:6379/0"
     data_dir: Path = Path("./var/data")
-    public_base_url: str = "http://localhost:8080"
+    # The origin the API is reachable at (media links, llms.txt, Stripe return URLs). Stored without a trailing
+    # slash; a blank value means unset.
+    public_base_url: str = DEFAULT_PUBLIC_BASE_URL
 
     signing_secret: str = Field(default="", repr=False)
     signed_url_ttl_s: int = 900
@@ -56,7 +73,8 @@ class Settings(BaseSettings):
     assets_per_tenant: int = Field(default=200, ge=1, le=5000)
 
     openrouter_api_key: str = Field(default="", repr=False)
-    openrouter_model: str = "z-ai/glm-5.3"
+    # Every worker text role runs on Haiku 5.5 (UPS-686). The orchestrator role below is the one exception.
+    openrouter_model: str = "anthropic/claude-haiku-5.5"
     # Research guardrails (docs/research/README.md): auto = on for medical topics when scripts come from OpenRouter.
     research: Literal["auto", "on", "off"] = "auto"
     research_model: str = ""  # entity + synthesis agents; empty = openrouter_model
@@ -71,10 +89,15 @@ class Settings(BaseSettings):
     # $0.04 or less for the one-shot pipeline, so it is opt-in: only VS_PIPELINE=director turns it on. "auto" is
     # kept as a valid value (an older .env may set it) and means legacy.
     pipeline: Literal["auto", "director", "legacy"] = "legacy"
-    director_writer_model: str = "anthropic/claude-sonnet-5"
-    director_judge_model: str = "anthropic/claude-sonnet-5"
+    director_writer_model: str = "anthropic/claude-haiku-5.5"
+    director_judge_model: str = "anthropic/claude-haiku-5.5"
+    # Keeps the vision model: nothing in the repo shows that Haiku 5.5 accepts images through OpenRouter.
     director_vision_model: str = "google/gemini-3.8-flash"
+    # No stage calls this since UPS-686 moved the brief to orchestrator_model; kept as a setting.
     director_cheap_model: str = "anthropic/claude-haiku-5.5"
+    # The one top-level coordinator: the director's producer (brief) call, which sets the plan every later stage
+    # follows. Workers stay on Haiku 5.5. Any stronger OpenRouter model can replace it (VS_ORCHESTRATOR_MODEL).
+    orchestrator_model: str = "z-ai/glm-5.3"
     # AI images when Replicate and fal.ai are unavailable (OpenRouter, ~$0.035 each); empty = stock only in that case.
     director_image_model: str = "google/gemini-3.1-flash-lite-image"
     director_max_ai_shots: int = Field(default=8, ge=0, le=20)
@@ -84,12 +107,18 @@ class Settings(BaseSettings):
     director_music: Literal["auto", "off"] = "auto"  # auto: a ducked music bed when the template has none
     director_align: Literal["auto", "off"] = "auto"  # auto: Whisper word timing when the asr extra is installed
     # Conversational agent (docs/AGENT.md). Off unless VS_AGENT_ENABLED=true and a key is set; both are the operator's
-    # step. Prices are per million tokens for `agent_priced_model` (platform.claude.com/docs/en/about-claude/pricing,
-    # checked 2026-10-31). Changing agent_model alone turns the agent off: its prices must be set and named too.
+    # step. Prices are per million tokens for the route's priced model
+    # (platform.claude.com/docs/en/about-claude/pricing, checked 2026-10-31). Changing the route's model alone turns
+    # the agent off: its prices must be set and named too.
     agent_enabled: bool = False
     anthropic_api_key: str = Field(default="", repr=False)
+    # Provider: "openrouter" (Haiku 5.5 through OpenRouter's Anthropic-compatible endpoint) when only
+    # VS_OPENROUTER_API_KEY is set, else "anthropic". VS_AGENT_PROVIDER overrides. Each route has its own model id.
+    agent_provider: Literal["anthropic", "openrouter"] = "anthropic"
     agent_model: str = "claude-haiku-5-5"
     agent_priced_model: str = "claude-haiku-5-5"
+    agent_openrouter_model: str = "anthropic/claude-haiku-5.5"
+    agent_openrouter_priced_model: str = "anthropic/claude-haiku-5.5"
     agent_price_version: str = "anthropic-2026-10-31"
     agent_input_usd_per_mtok: float = Field(default=0.10, gt=0)
     agent_output_usd_per_mtok: float = Field(default=0.50, gt=0)
@@ -104,6 +133,11 @@ class Settings(BaseSettings):
     # One cap for the whole deployment, per calendar month (UTC); the tenant cap is optional and can only lower it.
     agent_monthly_budget_usd: float = Field(default=50.0, ge=0)
     agent_tenant_monthly_budget_usd: float | None = Field(default=None, ge=0)
+    # Paid LLM calls per tenant per billing period for POST /v1/scripts and POST /v1/research (UPS-694). Every
+    # attempted call counts, failed ones included; 0 turns that plan's calls off.
+    llm_calls_free_monthly: int = Field(default=20, ge=0)
+    llm_calls_pro_monthly: int = Field(default=300, ge=0)
+    llm_calls_business_monthly: int = Field(default=3000, ge=0)
     agent_max_usd_per_run: float = Field(default=0.25, gt=0)
     agent_max_calls_per_run: int = Field(default=8, ge=1, le=50)
     agent_max_tool_calls_per_run: int = Field(default=20, ge=0, le=200)
@@ -173,7 +207,8 @@ class Settings(BaseSettings):
 
     # Sentry error tracking; off unless a DSN is set. See video_studio.telemetry for what is scrubbed.
     sentry_dsn: str = Field(default="", repr=False)
-    sentry_environment: str = "production"
+    # Blank or unset: follows vs_env (see _derive_sentry_environment).
+    sentry_environment: str = ""
     sentry_traces_sample_rate: float = Field(default=0.05, ge=0, le=1)
 
     storage_backend: Literal["local", "s3"] = "local"
@@ -185,8 +220,9 @@ class Settings(BaseSettings):
 
     stripe_secret_key: str = Field(default="", repr=False)
     stripe_webhook_secret: str = Field(default="", repr=False)
-    billing_success_url: str = "http://localhost:3100/?billing=success"
-    billing_cancel_url: str = "http://localhost:3100/?billing=cancelled"
+    # Unset, or blank, they follow VS_PUBLIC_BASE_URL (see _derive_billing_urls); an explicit value always wins.
+    billing_success_url: str = DEV_BILLING_SUCCESS_URL
+    billing_cancel_url: str = DEV_BILLING_CANCEL_URL
 
     log_level: str = "INFO"
     rate_limit_backend: Literal["redis", "memory", "off"] = "redis"
@@ -217,6 +253,12 @@ class Settings(BaseSettings):
     def _empty_is_off(cls, v: object) -> object:
         return None if v in ("", None) else v
 
+    @field_validator("public_base_url", mode="after")
+    @classmethod
+    def _normalize_public_base_url(cls, v: str) -> str:
+        """Strip whitespace and trailing slashes, so no link built from it gets a double slash; blank means unset."""
+        return v.strip().rstrip("/") or DEFAULT_PUBLIC_BASE_URL
+
     @field_validator("database_url")
     @classmethod
     def _database_url_parses(cls, v: str) -> str:
@@ -231,11 +273,80 @@ class Settings(BaseSettings):
         return v
 
     @model_validator(mode="after")
+    def _agent_provider_follows_the_key(self) -> "Settings":
+        """Only an OpenRouter key is set: the agent uses OpenRouter. An explicit VS_AGENT_PROVIDER always wins."""
+        if "agent_provider" not in self.model_fields_set and self.openrouter_api_key and not self.anthropic_api_key:
+            self.agent_provider = "openrouter"
+        return self
+
+    @property
+    def agent_model_id(self) -> str:
+        """The model the agent asks for on its route."""
+        return self.agent_openrouter_model if self.agent_provider == "openrouter" else self.agent_model
+
+    @property
+    def agent_priced_id(self) -> str:
+        """The model whose prices are set; a reply from any other model stops the run."""
+        return self.agent_openrouter_priced_model if self.agent_provider == "openrouter" else self.agent_priced_model
+
+    @property
+    def agent_api_key(self) -> str:
+        return self.openrouter_api_key if self.agent_provider == "openrouter" else self.anthropic_api_key
+
+    @model_validator(mode="after")
+    def _refuse_unsafe_production(self) -> "Settings":
+        """Refuse to start in production with any unsafe setting. Every problem is named in one error."""
+        problems = production_problems(self)
+        if problems:
+            detail = "; ".join(f"{name} {reason}" for name, reason in problems)
+            raise ValueError(f"VS_ENV=production refuses to start: {detail}")
+        return self
+
+    @model_validator(mode="after")
+    def _derive_sentry_environment(self) -> "Settings":
+        """An unset or blank VS_SENTRY_ENVIRONMENT follows VS_ENV, so staging and production errors stay apart."""
+        if not self.sentry_environment.strip():
+            self.sentry_environment = self.vs_env
+        return self
+
+    @model_validator(mode="after")
     def _inflight_fits_the_pool(self) -> "Settings":
         total = self.db_pool_size + self.db_max_overflow
         if self.api_max_inflight > total:
             raise ValueError(f"VS_API_MAX_INFLIGHT ({self.api_max_inflight}) exceeds the database pool ({total})")
         return self
+
+    @model_validator(mode="after")
+    def _derive_billing_urls(self) -> "Settings":
+        # A billing URL the operator set (non-blank) wins. An unset or blank one follows the public origin. A loopback
+        # origin is the local API, which has no web UI, so Stripe keeps returning to the dev web UI on 3100.
+        origin = self.public_base_url
+        if urlsplit(origin).hostname in LOOPBACK_HOSTS:
+            success, cancel = DEV_BILLING_SUCCESS_URL, DEV_BILLING_CANCEL_URL
+        else:
+            success, cancel = f"{origin}/?billing=success", f"{origin}/?billing=cancelled"
+        for name, derived in (("billing_success_url", success), ("billing_cancel_url", cancel)):
+            if name not in self.model_fields_set or not getattr(self, name).strip():
+                setattr(self, name, derived)
+        return self
+
+
+def production_problems(settings: Settings) -> list[tuple[str, str]]:
+    """The settings that make a production deployment unsafe, as (setting name, what it needs). Empty when the
+    environment is not production or every check passes. Holds no values, so it is safe to log and to return."""
+    if settings.vs_env != "production":
+        return []
+    problems: list[tuple[str, str]] = []
+    if len(settings.signing_secret.strip()) < MIN_SIGNING_SECRET_LENGTH:
+        problems.append(("VS_SIGNING_SECRET", f"must be at least {MIN_SIGNING_SECRET_LENGTH} characters"))
+    parts = urlsplit(settings.public_base_url)
+    if parts.scheme != "https" or not parts.hostname or parts.hostname in LOOPBACK_HOSTS:
+        problems.append(("VS_PUBLIC_BASE_URL", "must be an https URL that is not localhost or a loopback address"))
+    if not settings.metrics_token.strip():
+        problems.append(("VS_METRICS_TOKEN", "must be set, or /metrics cannot be scraped securely"))
+    if settings.stripe_secret_key.strip() and not settings.stripe_webhook_secret.strip():
+        problems.append(("VS_STRIPE_WEBHOOK_SECRET", "must be set when VS_STRIPE_SECRET_KEY is set"))
+    return problems
 
 
 @lru_cache
