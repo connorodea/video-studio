@@ -98,13 +98,14 @@ Every non-2xx response is a JSON object with a single top-level `detail` field.
   limit, concurrency limit or quota): `{"detail": "<message>"}`. Read `detail` to tell
   the `429` cases apart (see [Concurrency limit](#concurrency-limit) and
   [Quotas](#quotas)).
-- **List form**, for `422` validation failures. Each item carries `loc` (array
-  locating the offending input), `msg` and `type` (strings), optionally `input`
-  and `ctx`:
+- **List form**, for `422` validation failures. Each item carries exactly `loc`
+  (array locating the offending input), `msg` and `type` (strings). The value you
+  sent is never repeated back (no `input` or `ctx`), so a secret that fails
+  validation does not appear in the response:
 
 ```json
 {"detail": [{"loc": ["body", "topic"], "msg": "String should have at least 3 characters",
-             "type": "string_too_short", "input": "x"}]}
+             "type": "string_too_short"}]}
 ```
 
 Any authenticated endpoint may also return `401` or `429`; the sections below list the
@@ -146,8 +147,10 @@ curl -s "$BASE/health"
 
 ### `GET /ready`
 
-Readiness probe (no auth): `200 {"status":"ok","database":"ok","redis":"ok","storage":"ok"}` when both dependencies
-answer and `VS_DATA_DIR` takes a new file, `503 {"status":"degraded", ...}` naming which one is down. `/health` is
+Readiness probe (no auth): `200 {"status":"ok","database":"ok","redis":"ok","storage":"ok","config":"ok"}` when both
+dependencies answer, `VS_DATA_DIR` takes a new file and the production config is valid. `503
+{"status":"degraded", ...}` names which one is down; `"config":"bad"` comes with `"config_problems"` listing the
+settings to fix (`VS_ENV=production` only, see `docs/OPERATIONS.md`). `/health` is
 liveness only.
 
 When the data directory is not writable, routes that create jobs (`POST /v1/jobs`, `/v1/batches`, `/v1/experiments`,
@@ -348,7 +351,9 @@ curl -s -X POST "$BASE/v1/jobs" -H "Authorization: Bearer $KEY" -H "Content-Type
 The narration a topic job would speak, without starting a job. Nothing is stored. The dashboard's **Voicebox on
 this computer** mode uses it: the browser sends `text` to the user's own Voicebox, uploads the speech
 (`POST /v1/uploads`, an audio file), then starts the job with `voiceover_upload_id` (see docs/VOICEBOX.md).
-Rate-limited as a write.
+Writing a topic calls the paid script model, so it counts against the plan's monthly script and research budget
+(see "Monthly LLM budget" below). Your own `script` makes no model call and is not counted. Rate-limited in the
+`llm` tier, stricter than writes.
 
 Request body (`application/json`, required):
 
@@ -368,8 +373,9 @@ Response `200`:
 
 Errors: `401` without a valid key; `422` for a bad `topic`/`script`, or a medical topic or script (a voiceover
 is not fact-checked, so it is refused here as the job would be; operators can turn this off with
-`VS_RESEARCH=off`); `429` over the write rate limit; `503` when the script writer fails (the reason is logged,
-not returned).
+`VS_RESEARCH=off`); `429` over the rate limit or the plan's monthly script and research budget (`Retry-After` is set
+to the seconds until the next billing period); `503` when the script writer fails (the reason is logged, not
+returned). A failed call still counts against the budget.
 
 ```bash
 curl -s -X POST "$BASE/v1/scripts" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
@@ -1318,7 +1324,7 @@ Connect a YouTube OAuth credential (the authorized-user JSON that `video-studio 
 channel the credential acts for (`channels.list mine=true`, needs the `youtube.readonly` scope) and stores it,
 sealed with the tenant's key, only when that is the profile's `youtube_channel_id`. Responses: `200`
 `ChannelOut`; `422` no `youtube_channel_id` yet, missing fields, or a credential for another channel; `502`
-YouTube refused the lookup; `503` the server cannot seal secrets (`VS_SIGNING_SECRET` unset).
+YouTube refused the lookup (a fixed message; the reason goes to the server log only); `503` the server cannot seal secrets (`VS_SIGNING_SECRET` unset).
 
 ### `DELETE /v1/channels/{profile_id}/credential`
 
@@ -1799,11 +1805,77 @@ Responses: `200` — the requested artifact (the schema declares no specific sha
 curl -fL -o video.mp4 "$VIDEO_URL"
 ```
 
+### `POST /v1/graphql`
+
+GraphQL over the same handlers as the REST routes: one request can read and change several
+resources. It uses the same `Authorization` API key, the same tenant isolation and the same
+rate limits (a POST is charged to the `write` bucket). Body: `{"query": "...", "variables": {...}}`.
+
+The full schema covers jobs, agent runs, assets, channels and usage. See the [GraphQL](#graphql)
+section below and the SDL in `docs/graphql/schema.graphql`. Field names are camelCase (`createdAt`).
+
+Responses: `200` — GraphQL result; `401` — missing or invalid key; `429` — rate limit.
+
+### `GET /v1/graphql`
+
+The same endpoint for read-only queries passed as `?query=...` (charged to the `read`
+bucket). Mutations are refused over GET. Needs the `Authorization` header.
+
+## GraphQL
+
+Endpoint: `POST $BASE/v1/graphql` (and `GET` for read-only queries, above). Authenticate with the
+same `Authorization: Bearer <API key>` header as the REST routes. A GraphQL request sees exactly
+what its key's tenant sees over REST: the same handlers, tenant isolation and rate limits.
+Another tenant's resource is reported as `NOT_FOUND`.
+
+Limits, enforced on every operation:
+
+- Depth: at most 8 levels of selection nesting.
+- Aliases: at most 20 aliases per operation.
+
+Errors come back in `errors[]` with HTTP `200`. A REST error keeps its message and adds:
+
+- `extensions.code`, one of: `INVALID` (400/422), `UNAUTHENTICATED` (401), `PAYMENT_REQUIRED` (402),
+  `FORBIDDEN` (403), `NOT_FOUND` (404), `CONFLICT` (409), `TOO_LARGE` (413), `RATE_LIMITED` (429),
+  `SERVER_ERROR` (5xx), or `ERROR` (any other 4xx).
+- `extensions.status`, the REST status code.
+
+Argument checks such as `limit` out of range keep their message and have no `code`. Any other
+server error is masked to a generic message.
+
+Query, listing the 3 newest jobs' ids and statuses:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"query": "{ jobs(limit: 3) { id status createdAt } }"}' "$BASE/v1/graphql"
+```
+
+Mutation, cancelling a job:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"query": "mutation($id: UUID!) { cancelJob(id: $id) { id status } }", "variables": {"id": "'"$JOB_ID"'"}}' \
+  "$BASE/v1/graphql"
+```
+
 ### `POST /v1/research`
 
 Research a video topic or medical/peptide subject (PubMed, ClinicalTrials.gov, OpenFDA, DailyMed, plus script
 synthesis) and return a concise spoken summary, key points, suggested angles, script preview and cited sources.
 Body: `{"topic": str (3-500), "mode": "auto" | "general" | "medical"}`. Authenticated with `Authorization: Bearer`.
+
+Every call counts against the plan's monthly script and research budget, failed calls included. Errors: `401`
+without a valid key; `422` for a bad body; `429` over the rate limit (`llm` tier) or when the monthly budget is used up
+(`Retry-After` set, the research is not run).
+
+### Monthly LLM budget (`POST /v1/scripts`, `POST /v1/research`)
+
+Each plan has a monthly number of paid LLM calls for these two routes. Counts are per tenant, per billing period
+(the period starts on the day the tenant was created, as the render quota does). The budget is set in config:
+`VS_LLM_CALLS_FREE_MONTHLY` (default 20), `VS_LLM_CALLS_PRO_MONTHLY` (300) and `VS_LLM_CALLS_BUSINESS_MONTHLY` (3000).
+When it is used up the route answers `429` with `{"detail": "this plan's monthly budget of N script and research calls
+is used up"}` and `Retry-After`, and the provider is not called. A call that fails (for example a `503`) still counts.
+Both routes share a `llm` rate tier: a burst of 10, then one call every 10 s per API key.
 
 ### `GET /v1/fish-agent/status`
 

@@ -20,6 +20,7 @@ dependencies = [
     "textual>=8.2.8",
     "cryptography>=44",
     "anthropic>=2.3,<3",
+    "strawberry-graphql[fastapi]>=0.250",
     "python-multipart>=0.0.20",
 ]
 
@@ -81,6 +82,7 @@ addopts = "-m 'not live'"
 markers = [
     "db: needs PostgreSQL (DATABASE_URL)",
     "render: runs real ffmpeg + espeak-ng renders",
+    "resolve: drives a local DaVinci Resolve Studio; also needs VS_RESOLVE_LIVE=1",
     "live: calls real external APIs (PubMed, ClinicalTrials.gov, openFDA, OpenRouter, Replicate); opt-in",
 ]
 
