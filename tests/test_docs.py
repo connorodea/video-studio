@@ -1,7 +1,10 @@
 import re
 from pathlib import Path
 
+import pytest
+
 from video_studio.api import app
+from video_studio.config import Settings
 
 DOC = Path(__file__).resolve().parents[1] / "docs" / "API.md"
 
@@ -83,3 +86,28 @@ def test_readme_env_vars_and_cli_commands_exist_in_the_repo():
     missing_groups = sorted(g for g in GROUP_MODULES if g not in subcommands)
     assert missing_groups == [], f"README CLI section omits command groups: {missing_groups}"
     assert "VS_PUBLIC_BASE_URL" in env_vars, "README must document VS_PUBLIC_BASE_URL"
+
+
+PIPELINE_DOC = Path(__file__).resolve().parents[1] / "docs" / "pipeline" / "PIPELINE.md"
+
+
+@pytest.mark.parametrize(
+    ("env", "field"),
+    [
+        ("VS_DIRECTOR_WRITER_MODEL", "director_writer_model"),
+        ("VS_DIRECTOR_JUDGE_MODEL", "director_judge_model"),
+        ("VS_DIRECTOR_VISION_MODEL", "director_vision_model"),
+        ("VS_DIRECTOR_CHEAP_MODEL", "director_cheap_model"),
+        ("VS_ORCHESTRATOR_MODEL", "orchestrator_model"),
+    ],
+)
+def test_pipeline_doc_states_each_director_model_default(env, field):
+    default = Settings.model_fields[field].default
+    row = next(line for line in PIPELINE_DOC.read_text().splitlines() if f"`{env}`" in line)
+    assert f"`{default}`" in row, f"{env} row in PIPELINE.md does not state the default {default}"
+
+
+def test_pipeline_doc_no_setting_defaults_to_sonnet():
+    rows = [line for line in PIPELINE_DOC.read_text().splitlines() if line.startswith("| `VS_")]
+    assert rows, "PIPELINE.md has no settings table"
+    assert [line for line in rows if "sonnet" in line.lower()] == []

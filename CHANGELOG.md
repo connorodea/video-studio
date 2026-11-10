@@ -11,6 +11,9 @@ regenerated from `origin/main` by `python scripts/update_changelog.py`, which th
 
 ### Added
 
+- config: refuse to start in production with unsafe settings (UPS-694) (#207)
+- api: list, create, revoke and rotate API keys (UPS-665) (#199)
+- llm: Haiku 5.5 for every agent, GLM 5.3 orchestrator, via OpenRouter (UPS-686) (#197)
 - config: aividio.com as the product domain in examples and derived billing URLs (UPS-677) (#195)
 - publish: TikTok publisher behind a common Publisher interface (UPS-683) (#196)
 - cli: drafts, uploads, assets, webhooks, account, doctor, channels and shared helpers (UPS-667) (#193)
@@ -73,11 +76,14 @@ regenerated from `origin/main` by `python scripts/update_changelog.py`, which th
 
 ### Changed
 
+- gate: install git in the Modal gate image (UPS-688) (#200)
 - gate: run migrations and tests on Modal under load (D6) (#171)
 - Fix FFmpeg transitions and improve settings navigation (#185)
 
 ### Fixed
 
+- deploy: nginx body limit matches the API upload limits (UPS-694) (#206)
+- billing: apply Stripe events once and in order (UPS-663) (#202)
 - jobs: cap re-queues for a job that keeps killing its worker (UPS-664) (#192)
 - web: trap focus, mark background inert, and allow scrolling in mobile nav (#179) (UPS-673)
 - jobs: fail cleanly when job setup raises before pipeline execution (#174) (UPS-673)
@@ -108,6 +114,7 @@ regenerated from `origin/main` by `python scripts/update_changelog.py`, which th
 
 ### Security
 
+- security: never echo submitted values in 422 and 502 errors (UPS-662) (#201)
 - render: studio jobs use render.cpu_limits after the SEC-10 rename (UPS-673) (#194)
 - security: guard stock and AI media before ffmpeg renders it (SEC-10) (#191)
 - security: validate tenant-supplied media before ffmpeg reads it (SEC-1, SEC-2) (#172)
@@ -115,6 +122,7 @@ regenerated from `origin/main` by `python scripts/update_changelog.py`, which th
 
 ### Docs
 
+- config: .env.example lists every setting, enforced by a test (UPS-694) (#209)
 - api: document the concurrency-limit 429 and fix the walkthrough download key (#92)
 
 ## [0.5.1] - 2026-10-27
