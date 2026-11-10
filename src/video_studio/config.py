@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     openrouter_api_key: str = Field(default="", repr=False)
     # Every worker text role runs on Haiku 5.5 (UPS-686). The orchestrator role below is the one exception.
     openrouter_model: str = "anthropic/claude-haiku-5.5"
+    # Scout --deep runs the Monid tool under the operator's own login. Empty = `monid` on PATH.
+    monid_bin: str = ""
     # Research guardrails (docs/research/README.md): auto = on for medical topics when scripts come from OpenRouter.
     research: Literal["auto", "on", "off"] = "auto"
     research_model: str = ""  # entity + synthesis agents; empty = openrouter_model

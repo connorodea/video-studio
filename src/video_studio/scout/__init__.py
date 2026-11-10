@@ -1,7 +1,7 @@
-"""Faceless niche scout (UPS-692, slice 1). See niches.py and docs/scout/README.md."""
+"""Faceless niche scout (UPS-692): one entry point, `video-studio scout`. See niches.py and docs/scout/README.md."""
 
+from video_studio.scout.evidence import Evidence
 from video_studio.scout.niches import (
-    Evidence,
     ScoutError,
     ScoutNiche,
     ScoutReport,

@@ -785,6 +785,8 @@ def _scout(args: argparse.Namespace) -> int:
             api_key=settings.openrouter_api_key,
             model=settings.openrouter_model,
             evidence=evidence,
+            research=args.research or args.deep,
+            deep=args.deep,
         )
     except ScoutError as exc:
         print(str(exc), file=sys.stderr)
@@ -1757,6 +1759,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("topic")
     p.add_argument("--evidence", metavar="FILE", help="JSON list of sources {id, title, url, text} to back the ideas")
     p.add_argument("--limit", type=int, default=5, help="how many ideas to print (default 5)")
+    p.add_argument("--research", action="store_true", help="also gather YouTube search suggestions as evidence (free)")
+    p.add_argument(
+        "--deep",
+        action="store_true",
+        help="also gather competitor videos, search interest and viewer comments through Monid (billed per call)",
+    )
     p.set_defaults(func=_scout)
 
     p = sub.add_parser("youtube", help="YouTube account commands")
