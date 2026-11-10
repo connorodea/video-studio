@@ -31,7 +31,7 @@ A studio render always writes `output.mp4` with ffmpeg first. With `VS_RESOLVE=t
 
 The job result records which finisher ran: `finisher` is `"resolve"` or `"ffmpeg"`, and `finisher_reason` says why ffmpeg ran. Resolve is off by default (`VS_RESOLVE` unset or false), so a deployment without Resolve needs no setup.
 
-Known limit: the FCPXML references the project's source media where it was uploaded. `finish_with_resolve` only imports media inside the job directory, so until the media is staged there, Resolve refuses and the job falls back to ffmpeg. This is the tested fallback path; the Resolve path is covered by a fake, not by a live render.
+Each job copies its uploaded media into the job folder (a hard link when possible), and the FCPXML points at that copy with an absolute path. `finish_with_resolve` only imports media inside the job directory, so real jobs reach Resolve. The finish step is covered by a fake Resolve driver in the tests, not by a live render. The render size is passed to Resolve, so the MP4 matches the ffmpeg video.
 
 ## Upstream MCP evaluation
 

@@ -8,7 +8,7 @@ import pytest
 
 from video_studio import finisher
 from video_studio.config import Settings
-from video_studio.resolve_finish import ResolveUnavailableError
+from video_studio.resolve_finish import Preset, ResolveUnavailableError
 
 
 def _settings(enabled: bool) -> Settings:
@@ -68,7 +68,9 @@ def test_resolve_failure_of_any_kind_falls_back_to_ffmpeg(job, monkeypatch):
     monkeypatch.setattr(finisher, "finish_with_resolve", broken)
     result = finisher.finish_render(_settings(True), job_dir, timeline, out)
     assert result["finisher"] == "ffmpeg"
-    assert "ValueError" in result["finisher_reason"]
+    assert "could not finish the video" in result["finisher_reason"]
+    assert "the ffmpeg video is kept" in result["finisher_reason"]
+    assert "ValueError" not in result["finisher_reason"]  # no Python class names in what the user reads
     assert out.read_bytes() == b"ffmpeg video"
 
 
@@ -103,9 +105,25 @@ def test_resolve_output_that_fails_the_check_never_replaces_the_ffmpeg_video(job
     monkeypatch.setattr(finisher, "finish_with_resolve", fake_resolve)
     result = finisher.finish_render(_settings(True), job_dir, timeline, out, check=check)
     assert result["finisher"] == "ffmpeg"
-    assert "did not pass the check" in result["finisher_reason"]
+    assert "did not match the cut" in result["finisher_reason"]
+    assert "RuntimeError" not in result["finisher_reason"]
     assert out.read_bytes() == b"ffmpeg video"
     assert not list(job_dir.glob("*.resolve.mp4"))
+
+
+def test_resolve_renders_at_the_size_of_the_ffmpeg_video(job, monkeypatch):
+    job_dir, timeline, out = job
+    seen = {}
+
+    def fake_resolve(job_dir, timeline_file, out_path, **kwargs):
+        seen.update(kwargs)
+        out_path.write_bytes(b"resolve video")
+        return object()
+
+    monkeypatch.setattr(finisher, "finish_with_resolve", fake_resolve)
+    wide = Preset(width=640, height=360, format="mp4", codec="H264")
+    finisher.finish_render(_settings(True), job_dir, timeline, out, preset=wide)
+    assert seen["preset"] == wide
 
 
 def test_check_facts_are_reported_when_resolve_wins(job, monkeypatch):
