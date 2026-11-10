@@ -30,9 +30,20 @@ const CHROMIUM_ARGS = [
 ];
 
 const MAX_CONSOLE_ERRORS = 32;
+let activeBrowser = null;
+let closing = false;
 
 const fail = (message, code) => {
+  closing = true;
   process.stderr.write(`capture: ${message}\n`);
+  const b = activeBrowser;
+  activeBrowser = null;
+  if (b && typeof b.close === "function") {
+    Promise.race([b.close().catch(() => {}), new Promise((r) => setTimeout(r, 200))]).finally(() => {
+      process.exit(code);
+    });
+    return;
+  }
   process.exit(code);
 };
 
@@ -74,11 +85,11 @@ if (!first) {
 
 if (first === "--probe") {
   const probeWatchdog = setTimeout(() => fail("probe timed out", 3), 15_000);
-  let closing = false;
   let browser = null;
   try {
     const chromium = await loadChromium(second);
     browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS, timeout: 15_000 });
+    activeBrowser = browser;
     browser.on("disconnected", () => {
       if (!closing) {
         fail("Chromium disconnected during probe", 4);
@@ -103,6 +114,7 @@ if (first === "--probe") {
   } catch (error) {
     closing = true;
     clearTimeout(probeWatchdog);
+    activeBrowser = null;
     if (browser) {
       await browser.close().catch(() => {});
     }
@@ -110,6 +122,7 @@ if (first === "--probe") {
   }
   closing = true;
   clearTimeout(probeWatchdog);
+  activeBrowser = null;
   await browser.close().catch(() => {});
   process.stdout.write("ok\n");
   process.exit(0);
@@ -117,10 +130,11 @@ if (first === "--probe") {
 
 const cfg = JSON.parse(fs.readFileSync(first, "utf8"));
 const chromium = await loadChromium(cfg.playwright);
-const watchdog = setTimeout(() => fail(`wall-clock limit ${cfg.timeoutMs} ms exceeded`, 3), cfg.timeoutMs);
-let closing = false;
+const watchdog = setTimeout(() => fail(`wall-clock limit ${cfg.timeoutMs} ms exceeded`, 3), cfg.timeoutMs + 1000);
 let runError = null;
-const browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS, timeout: cfg.timeoutMs });
+const launchArgs = cfg.workDir ? [...CHROMIUM_ARGS, `--vs-work-dir=${cfg.workDir}`] : CHROMIUM_ARGS;
+const browser = await chromium.launch({ headless: true, args: launchArgs, timeout: cfg.timeoutMs });
+activeBrowser = browser;
 browser.on("disconnected", () => {
   if (!closing) {
     fail("Chromium browser disconnected unexpectedly", 4);
@@ -215,6 +229,7 @@ try {
 } finally {
   closing = true;
   clearTimeout(watchdog);
+  activeBrowser = null;
   await browser.close().catch(() => {});
 }
 if (runError !== null) {

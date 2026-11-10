@@ -209,9 +209,15 @@
 
   lockdownWindow(window);
 
+  const origSetTimeout =
+    typeof window.__vsOrigSetTimeout === "function"
+      ? window.__vsOrigSetTimeout
+      : (window.__vsOrigSetTimeout = window.setTimeout.bind(window));
+
   Object.defineProperty(performance, "now", { value: () => virtualMs, configurable: true, writable: true });
 
-  const RealDate = Date;
+  const RealDate = window.__vsRealDate || Date;
+  window.__vsRealDate = RealDate;
   class VirtualDate extends RealDate {
     constructor(...args) {
       if (args.length === 0) {
@@ -276,7 +282,8 @@
   };
 
   if (typeof Element !== "undefined" && Element.prototype && typeof Element.prototype.animate === "function") {
-    const origAnimate = Element.prototype.animate;
+    const origAnimate =
+      Element.prototype.__vsOrigAnimate || (Element.prototype.__vsOrigAnimate = Element.prototype.animate);
     Element.prototype.animate = function (...args) {
       const anim = origAnimate.apply(this, args);
       registerAnimation(anim);
@@ -286,11 +293,12 @@
 
   const syncAnimations = () => {
     if (typeof document === "undefined" || typeof document.getAnimations !== "function") {
-      return;
+      return [];
     }
     if (document.documentElement) {
       void document.documentElement.offsetHeight;
     }
+    const active = [];
     for (const anim of document.getAnimations({ subtree: true })) {
       try {
         if (!animBirthMs.has(anim)) {
@@ -310,6 +318,7 @@
           void getComputedStyle(target).transform;
           void getComputedStyle(target).opacity;
         }
+        active.push(anim);
       } catch {}
     }
     if (typeof document.querySelectorAll === "function") {
@@ -322,15 +331,54 @@
         } catch {}
       }
     }
+    if (document.documentElement) {
+      void document.documentElement.offsetHeight;
+    }
+    return active;
   };
 
-  window.addEventListener("animationstart", syncAnimations, true);
-  window.addEventListener("transitionstart", syncAnimations, true);
-  window.addEventListener("DOMContentLoaded", syncAnimations, true);
-  window.addEventListener("load", syncAnimations, true);
+  const syncAnimationsAsync = async () => {
+    const active = syncAnimations();
+    const readyPromises = [];
+    for (const anim of active) {
+      if (anim && anim.ready && typeof anim.ready.then === "function") {
+        readyPromises.push(anim.ready.catch(() => {}));
+      }
+    }
+    if (readyPromises.length > 0) {
+      await Promise.race([
+        Promise.all(readyPromises),
+        new Promise((resolve) => origSetTimeout(resolve, 50)),
+      ]);
+      syncAnimations();
+    }
+  };
+
+  const attachLifecycleListeners = () => {
+    window.addEventListener("animationstart", syncAnimations, true);
+    window.addEventListener("transitionstart", syncAnimations, true);
+    window.addEventListener("DOMContentLoaded", syncAnimations, true);
+    window.addEventListener("load", syncAnimations, true);
+    if (typeof document !== "undefined" && document) {
+      document.addEventListener("readystatechange", syncAnimations, true);
+    }
+  };
+
+  attachLifecycleListeners();
+
+  if (typeof Document !== "undefined" && Document.prototype && typeof Document.prototype.open === "function") {
+    const origOpen = Document.prototype.__vsOrigOpen || (Document.prototype.__vsOrigOpen = Document.prototype.open);
+    Document.prototype.open = function (...args) {
+      const result = origOpen.apply(this, args);
+      try {
+        attachLifecycleListeners();
+      } catch {}
+      return result;
+    };
+  }
 
   // Called by capture.mjs once per frame with t in seconds.
-  window.__vsSeekFrame = (tSeconds) => {
+  window.__vsSeekFrame = async (tSeconds) => {
     virtualMs = tSeconds * 1000;
     const queued = rafQueue;
     rafQueue = [];
@@ -338,9 +386,9 @@
       cb(virtualMs);
     }
     if (typeof window.__vsSeek === "function") {
-      window.__vsSeek(tSeconds);
+      await window.__vsSeek(tSeconds);
     }
-    syncAnimations();
+    await syncAnimationsAsync();
   };
 
   window.__vsParams = __VS_PARAMS__;

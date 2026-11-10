@@ -827,14 +827,61 @@ def test_css_keyframes_animation_is_real_and_deterministic(tmp_path, chromium):
     spec = SceneSpec(html=html, width=320, height=180, fps=5, duration_s=2.0)
     first = tmp_path / "css_a.mp4"
     second = tmp_path / "css_b.mp4"
+    third = tmp_path / "css_c.mp4"
     render_scene(spec, first)
     render_scene(spec, second)
+    render_scene(spec, third)
     hashes_a = _framemd5(first)
     hashes_b = _framemd5(second)
+    hashes_c = _framemd5(third)
     assert len(hashes_a) == 10
     assert hashes_a[0] != hashes_a[-1], "CSS @keyframes did not advance across frames"
     assert len(set(hashes_a)) >= 8, "CSS @keyframes produced too few distinct frames"
-    assert hashes_a == hashes_b, "CSS @keyframes / Web Animations rendered non-deterministically across runs"
+    assert hashes_a == hashes_b == hashes_c, (
+        "CSS @keyframes / Web Animations rendered non-deterministically across runs"
+    )
+
+    # At frame 0 (virtual t = 0.0s), #box sits at x=0..47 and #fast sits at x=0..35 (no compositor tick leaked).
+    first_rgb = subprocess.run(
+        [
+            FFMPEG,
+            "-v",
+            "error",
+            "-i",
+            str(first),
+            "-vf",
+            "select='eq(n,0)'",
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ],
+        capture_output=True,
+        check=True,
+    ).stdout
+    box_left_idx = (50 * 320 + 1) * 3
+    box_outside_idx = (50 * 320 + 48) * 3
+    fast_left_idx = (95 * 320 + 2) * 3
+    fast_outside_idx = (95 * 320 + 40) * 3
+    box_left_rgb = tuple(first_rgb[box_left_idx : box_left_idx + 3])
+    box_out_rgb = tuple(first_rgb[box_outside_idx : box_outside_idx + 3])
+    fast_left_rgb = tuple(first_rgb[fast_left_idx : fast_left_idx + 3])
+    fast_out_rgb = tuple(first_rgb[fast_outside_idx : fast_outside_idx + 3])
+    assert first_rgb[box_left_idx + 2] > 180 and first_rgb[box_left_idx + 1] > 150, (
+        f"#box missing at x=1 on frame 0 (compositor tick leaked): RGB={box_left_rgb}"
+    )
+    assert first_rgb[box_outside_idx + 2] < 60 and first_rgb[box_outside_idx + 1] < 40, (
+        f"#box leaked past x=47 on frame 0: RGB={box_out_rgb}"
+    )
+    assert first_rgb[fast_left_idx] > 200 and first_rgb[fast_left_idx + 1] > 170, (
+        f"#fast missing at x=2 on frame 0 (compositor tick leaked): RGB={fast_left_rgb}"
+    )
+    assert first_rgb[fast_outside_idx] < 40 and first_rgb[fast_outside_idx + 1] < 40, (
+        f"#fast leaked to x=40 on frame 0: RGB={fast_out_rgb}"
+    )
 
     # At frame 9 (virtual t = 1.8s of 2.0s), #box sits at translateX(216px) -> pixel (235, 50) is #4cc9f0.
     last_rgb = subprocess.run(
@@ -924,6 +971,25 @@ def test_concurrent_renders_to_same_path_do_not_collide(tmp_path, chromium):
     assert leftovers == [], f"leftover staging files: {leftovers}"
 
 
+def _live_chromium_processes() -> list[tuple[int, str, str]]:
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return []
+    survivors: list[tuple[int, str, str]] = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmdline = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+            stat_parts = (entry / "stat").read_text(encoding="utf-8", errors="replace").split()
+            state = stat_parts[2] if len(stat_parts) > 2 else "?"
+        except OSError:
+            continue
+        if "chrome-headless-shell" in cmdline and state != "Z":
+            survivors.append((int(entry.name), state, cmdline[:120]))
+    return survivors
+
+
 @pytest.mark.render
 @needs_ffmpeg
 def test_timeout_kills_infinite_loop_and_memory_bomb_without_unraisable_errors(tmp_path, chromium):
@@ -951,6 +1017,8 @@ def test_timeout_kills_infinite_loop_and_memory_bomb_without_unraisable_errors(t
             )
         gc.collect()
         assert not out_bomb.exists()
+        survivors = _live_chromium_processes()
+        assert survivors == [], f"orphaned Chromium processes after bomb timeout: {survivors}"
     finally:
         sys.unraisablehook = old_hook
 
@@ -965,6 +1033,77 @@ def test_timeout_kills_infinite_loop_and_memory_bomb_without_unraisable_errors(t
             timeout_s=1.5,
         )
     assert not out_loop.exists()
+    survivors = _live_chromium_processes()
+    assert survivors == [], f"orphaned Chromium processes after loop timeout: {survivors}"
+
+
+def test_inject_sandbox_csp_handles_gt_in_attributes_and_bom():
+    html_attr = (
+        '<!doctype html><html data-x=">" data-y=\'>\'><head data-z=">"><script>1</script></head><body></body></html>'
+    )
+    injected = render_mod._inject_sandbox_csp(html_attr)
+    expected_prefix = (
+        '<!doctype html><html data-x=">" data-y=\'>\'><head data-z=">"><meta http-equiv="Content-Security-Policy"'
+    )
+    assert injected.startswith(expected_prefix)
+    assert injected.endswith("<script>1</script></head><body></body></html>")
+
+    bom_html = '\ufeff<!doctype html><html data-x=">"><body>ok</body></html>'
+    bom_injected = render_mod._inject_sandbox_csp(bom_html)
+    assert bom_injected.startswith('<!doctype html><html data-x=">"><head><meta http-equiv="Content-Security-Policy"')
+    assert bom_injected.endswith("</head><body>ok</body></html>")
+
+    unquoted_quote = '<html x"y><head><title>t</title></head><body><span title=">"></span></body></html>'
+    uq_injected = render_mod._inject_sandbox_csp(unquoted_quote)
+    assert uq_injected.startswith('<html x"y><head><meta http-equiv="Content-Security-Policy"')
+
+
+def test_init_script_does_not_corrupt_placeholder_strings_in_params():
+    spec = SceneSpec(
+        template="counter",
+        params={
+            "label": "__VS_TRANSPARENT__",
+            "nested": ["__VS_PARAMS__", "__VS_TRANSPARENT__"],
+            "script_close": "</script><script>throw new Error('XSS')</script>",
+        },
+        width=64,
+        height=64,
+        fps=10,
+        duration_s=0.2,
+        transparent=False,
+    )
+    script = render_mod._init_script(spec)
+    assert '"label": "__VS_TRANSPARENT__"' in script
+    assert '"nested": ["__VS_PARAMS__", "__VS_TRANSPARENT__"]' in script
+    assert "window.__vsTransparent = false;" in script
+    doc = render_mod._document(spec)
+    assert "</script><script>throw new Error('XSS')" not in doc
+
+
+@pytest.mark.render
+@needs_ffmpeg
+def test_sandbox_csp_enforced_with_gt_in_html_and_head_attributes(tmp_path, chromium):
+    html = (
+        "\ufeff<!doctype html><html data-x=\">\"><head data-y='>'>"
+        "<style>html,body{margin:0;width:100%;height:100%;background:#000}iframe,object{border:0}</style></head><body>"
+        "<iframe src=\"data:text/html,<body style='background:%23ff0000'></body>\"></iframe>"
+        "<object data=\"data:text/html,<body style='background:%23ff00ff'></body>\"></object>"
+        "<script>"
+        "if (document.compatMode !== 'CSS1Compat' "
+        "|| document.querySelectorAll('meta[http-equiv=\"Content-Security-Policy\"]').length === 0 "
+        "|| document.body.innerText.includes('\"')) {"
+        "  document.body.style.background = '#00ff00';"
+        "}"
+        "</script></body></html>"
+    )
+    out = tmp_path / "csp_attr.mp4"
+    render_scene(SceneSpec(html=html, width=64, height=64, fps=10, duration_s=0.2), out)
+    rgb = subprocess.run(
+        [FFMPEG, "-v", "error", "-i", str(out), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    assert max(rgb) < 25, f"CSP bypass, Quirks Mode, or attribute corruption detected: RGB={tuple(rgb[:3])}"
 
 
 @pytest.mark.render

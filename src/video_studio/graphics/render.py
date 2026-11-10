@@ -20,10 +20,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,18 +43,15 @@ MAX_TIMEOUT_S = 3600.0
 MAX_FRAME_BYTES = 64 * 1024 * 1024
 MAX_STDERR_BYTES = 32 * 1024
 _VENDOR_SCRIPT = re.compile(r'<script src="vendor/([A-Za-z0-9._-]+\.js)"></script>')
+_INIT_PLACEHOLDERS = re.compile(r"__VS_PARAMS__|__VS_TRANSPARENT__")
 _SANDBOX_CSP = (
     '<meta http-equiv="Content-Security-Policy" content="'
     "connect-src 'none'; worker-src 'none'; child-src 'none'; "
     "frame-src 'none'; object-src 'none'; form-action 'none'\">"
 )
-_DOC_PREAMBLE = re.compile(
-    r"^(?:\s|<!--[\s\S]*?-->)*"
-    r"(?:<!doctype[^>]*>(?:\s|<!--[\s\S]*?-->)*)?"
-    r"(?:<html\b[^>]*>(?:\s|<!--[\s\S]*?-->)*)?"
-    r"(?P<head><head\b[^>]*>)?",
-    re.IGNORECASE,
-)
+_DOCTYPE_OPEN = re.compile(r"<!doctype(?=[ \t\r\n\f/>])", re.IGNORECASE)
+_HTML_OPEN = re.compile(r"<html(?=[ \t\r\n\f/>])", re.IGNORECASE)
+_HEAD_OPEN = re.compile(r"<head(?=[ \t\r\n\f/>])", re.IGNORECASE)
 
 
 class GraphicsRenderError(RuntimeError):
@@ -96,7 +95,7 @@ def _child_env(home_dir: Path | None = None) -> dict[str, str]:
     env = {
         "PATH": os.environ.get("PATH", ""),
         "HOME": safe_home,
-        "TMPDIR": tempfile.gettempdir(),
+        "TMPDIR": safe_home,
         "LANG": "en_US.UTF-8",
     }
     browsers = _browsers_path()
@@ -105,28 +104,101 @@ def _child_env(home_dir: Path | None = None) -> dict[str, str]:
     return env
 
 
+def _kill_proc_group(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+        proc.kill()
+
+
+def _kill_work_processes(work: Path, parent_pids: tuple[int, ...] = ()) -> None:
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return
+    needle = os.fsencode(str(work))
+    parent_set = set(parent_pids)
+    for _ in range(2):
+        matched_pids: list[int] = []
+        matched_pgids: set[int] = set()
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            try:
+                stat_parts = (entry / "stat").read_text(encoding="utf-8", errors="replace").split()
+                ppid = int(stat_parts[3]) if len(stat_parts) > 3 else -1
+                pgid = int(stat_parts[4]) if len(stat_parts) > 4 else -1
+                cmdline = (entry / "cmdline").read_bytes()
+                environ = (entry / "environ").read_bytes()
+            except OSError:
+                continue
+            if ppid in parent_set or needle in cmdline or needle in environ:
+                matched_pids.append(pid)
+                if pgid > 1:
+                    matched_pgids.add(pgid)
+        for pgid in matched_pgids:
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(pgid, signal.SIGKILL)
+        for pid in matched_pids:
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.kill(pid, signal.SIGKILL)
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        alive = False
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                stat_parts = (entry / "stat").read_text(encoding="utf-8", errors="replace").split()
+                state = stat_parts[2] if len(stat_parts) > 2 else "Z"
+                if state == "Z":
+                    continue
+                cmdline = (entry / "cmdline").read_bytes()
+                environ = (entry / "environ").read_bytes()
+            except OSError:
+                continue
+            if needle in cmdline or needle in environ:
+                alive = True
+                break
+        if not alive:
+            break
+        time.sleep(0.01)
+
+
 @functools.lru_cache(maxsize=8)
 def _probe_browser(node: str, entry_str: str, entry_mtime_ns: int, browsers_path: str) -> tuple[bool, str]:
     del entry_mtime_ns  # part of the cache key so updated modules re-probe
     probe_home = Path(tempfile.mkdtemp(prefix="vs-gfx-probe-"))
+    proc: subprocess.Popen[str] | None = None
     try:
         env = _child_env(probe_home)
         if browsers_path:
             env["PLAYWRIGHT_BROWSERS_PATH"] = browsers_path
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [node, str(CAPTURE_JS), "--probe", entry_str],
-            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=20,
             env=env,
-            check=False,
+            start_new_session=True,
         )
+        _, stderr = proc.communicate(timeout=20)
     except subprocess.TimeoutExpired:
+        if proc is not None:
+            _kill_proc_group(proc)
+            _kill_work_processes(probe_home, (proc.pid,))
+            proc.wait()
         return False, "Chromium probe timed out"
     finally:
+        if proc is not None:
+            _kill_proc_group(proc)
+            _kill_work_processes(probe_home, (proc.pid,))
         shutil.rmtree(probe_home, ignore_errors=True)
     if proc.returncode != 0:
-        lines = proc.stderr.strip().splitlines()
+        lines = stderr.strip().splitlines()
         return False, (lines[-1] if lines else "Chromium probe failed")[:300]
     return True, ""
 
@@ -191,13 +263,91 @@ def _inline_vendor(html: str) -> str:
     return _VENDOR_SCRIPT.sub(replace, html)
 
 
-def _inject_sandbox_csp(html: str) -> str:
-    match = _DOC_PREAMBLE.match(html)
-    assert match is not None
-    pos = match.end()
-    if match.group("head"):
-        return f"{html[:pos]}{_SANDBOX_CSP}{html[pos:]}"
-    return f"{html[:pos]}<head>{_SANDBOX_CSP}</head>{html[pos:]}"
+def _skip_ws_and_comments(html: str, pos: int) -> int:
+    n = len(html)
+    while pos < n:
+        if html[pos] in " \t\r\n\f\v\ufeff":
+            pos += 1
+        elif html.startswith("<!--", pos):
+            end = html.find("-->", pos + 4)
+            if end == -1:
+                break
+            pos = end + 3
+        else:
+            break
+    return pos
+
+
+def _scan_doctype_end(html: str, pos: int) -> int:
+    n = len(html)
+    quote: str | None = None
+    while pos < n:
+        ch = html[pos]
+        if quote is not None:
+            if ch == quote:
+                quote = None
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch == ">":
+            return pos + 1
+        pos += 1
+    return -1
+
+
+def _scan_html_tag_end(html: str, pos: int) -> int:
+    # HTML5 start-tag attribute scanner: quotes only delimit an attribute value immediately after '='.
+    n = len(html)
+    while pos < n:
+        ch = html[pos]
+        if ch == ">":
+            return pos + 1
+        if ch == "=":
+            pos += 1
+            while pos < n and html[pos] in " \t\r\n\f":
+                pos += 1
+            if pos >= n:
+                return -1
+            if html[pos] in ('"', "'"):
+                quote = html[pos]
+                close = html.find(quote, pos + 1)
+                if close == -1:
+                    return -1
+                pos = close + 1
+            else:
+                while pos < n and html[pos] not in " \t\r\n\f>":
+                    pos += 1
+            continue
+        pos += 1
+    return -1
+
+
+def _find_preamble_insertion(html: str) -> tuple[int, bool]:
+    pos = _skip_ws_and_comments(html, 0)
+    doctype_match = _DOCTYPE_OPEN.match(html, pos)
+    if doctype_match is not None:
+        end = _scan_doctype_end(html, doctype_match.end())
+        if end != -1:
+            pos = _skip_ws_and_comments(html, end)
+    html_match = _HTML_OPEN.match(html, pos)
+    if html_match is not None:
+        end = _scan_html_tag_end(html, html_match.end())
+        if end != -1:
+            pos = _skip_ws_and_comments(html, end)
+    head_match = _HEAD_OPEN.match(html, pos)
+    if head_match is not None:
+        end = _scan_html_tag_end(html, head_match.end())
+        if end != -1:
+            return end, True
+    return pos, False
+
+
+def _inject_sandbox_csp(html: str, *, head_extra: str = "") -> str:
+    html = html.lstrip("\ufeff")
+    pos, has_head = _find_preamble_insertion(html)
+    payload = f"{_SANDBOX_CSP}{head_extra}"
+    if has_head:
+        return f"{html[:pos]}{payload}{html[pos:]}"
+    return f"{html[:pos]}<head>{payload}</head>{html[pos:]}"
 
 
 def _document(spec: SceneSpec) -> str:
@@ -206,17 +356,16 @@ def _document(spec: SceneSpec) -> str:
     else:
         assert spec.template in TEMPLATE_NAMES
         raw = _inline_vendor((TEMPLATE_DIR / f"{spec.template}.html").read_text(encoding="utf-8"))
-    return _inject_sandbox_csp(raw)
+    init_body = _init_script(spec).replace("</script", "<\\/script")
+    return _inject_sandbox_csp(raw, head_extra=f"<script>\n{init_body}\n</script>")
 
 
 def _init_script(spec: SceneSpec) -> str:
-    params = json.dumps(spec.params, sort_keys=True)
-    transparent = "true" if spec.transparent else "false"
-    return (
-        RUNTIME_JS.read_text(encoding="utf-8")
-        .replace("__VS_PARAMS__", params)
-        .replace("__VS_TRANSPARENT__", transparent)
-    )
+    replacements = {
+        "__VS_PARAMS__": json.dumps(spec.params, sort_keys=True).replace("</script", "<\\/script"),
+        "__VS_TRANSPARENT__": "true" if spec.transparent else "false",
+    }
+    return _INIT_PLACEHOLDERS.sub(lambda m: replacements[m.group(0)], RUNTIME_JS.read_text(encoding="utf-8"))
 
 
 def _read_exact(stream, size: int) -> bytes:
@@ -291,6 +440,7 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
                     "transparent": spec.transparent,
                     "timeoutMs": int(timeout_s * 1000),
                     "playwright": str(_playwright_entry()),
+                    "workDir": str(work),
                 }
             ),
             encoding="utf-8",
@@ -300,6 +450,7 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
+            start_new_session=True,
         )
         capture = subprocess.Popen(
             [node, str(CAPTURE_JS), str(config)],
@@ -307,6 +458,7 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=_child_env(child_home),
+            start_new_session=True,
         )
         capture_err: list[bytes] = []
         encoder_err: list[bytes] = []
@@ -317,9 +469,9 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
 
         def expire() -> None:
             timed_out.set()
+            _kill_work_processes(work, (capture.pid, encoder.pid))
             for proc in (capture, encoder):
-                if proc.poll() is None:
-                    proc.kill()
+                _kill_proc_group(proc)
 
         watchdog = threading.Timer(timeout_s, expire)
         watchdog.start()
@@ -341,9 +493,9 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
             stream_exc = exc
         finally:
             watchdog.cancel()
+            _kill_work_processes(work, (capture.pid, encoder.pid))
             for proc in (capture, encoder):
-                if proc.poll() is None:
-                    proc.kill()
+                _kill_proc_group(proc)
             if encoder.stdin is not None:
                 with contextlib.suppress(BrokenPipeError, OSError, ValueError):
                     encoder.stdin.close()
@@ -352,6 +504,7 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
                     capture.stdout.close()
             capture.wait()
             encoder.wait()
+            _kill_work_processes(work, (capture.pid, encoder.pid))
             capture_drain.join(timeout=2.0)
             encoder_drain.join(timeout=2.0)
 
