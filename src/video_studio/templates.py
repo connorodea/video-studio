@@ -39,6 +39,10 @@ class Template(BaseModel, frozen=True):
         pattern=r"^[a-z][fm]_[a-z0-9]+$",
         description="Kokoro voice that fits the template's tone; None or not installed means the server voice",
     )
+    headings: tuple[str, ...] = Field(
+        default=(),
+        description="On-screen section headings for each part when the template structures the video",
+    )
 
     def motion_for(self, scene_index: int) -> Motion:
         """Motion for the n-th visual clip; the pattern cycles over scenes."""
@@ -303,8 +307,44 @@ TEMPLATES: dict[str, Template] = {
             ),
             transition="fadeblack",
         ),
+        Template(
+            id="explainer",
+            voice="bf_emma",
+            name="Explainer",
+            description=(
+                "Structured six-part lesson: hook, three clear steps, recap and call to action, "
+                "with an on-screen heading card for each part."
+            ),
+            headings=("Hook", "Step 1", "Step 2", "Step 3", "Recap", "Call to action"),
+            caption_style=CaptionStyle(
+                font_size=62,
+                text_color="#FFFFFF",
+                stroke_color="#0F172A",
+                stroke_width=5,
+                box_color="#0F172ACC",
+                y_ratio=0.78,
+            ),
+            motion_pattern=["zoom_in", "none", "zoom_out", "none"],
+            words_per_caption=4,
+            tts_words_per_minute=155,
+            tail_ms=800,
+            effects=EffectsSpec(
+                transitions=_FILM_FLASHES,
+                transition_opacity=0.55,
+                transition_sfx=_CLICK,
+                sfx_gain_db=-14.0,
+                overlays=[OverlayLayer(choices=["overlay-16mm-film-grain"], opacity=0.18)],
+                luts=_CINEMATIC_LUTS,
+                lut_strength=0.45,
+                music=_MUSIC,
+                music_gain_db=-23.0,
+            ),
+            transition="smoothleft",
+        ),
     )
 }
+
+EXPLAINER_HEADINGS: tuple[str, ...] = TEMPLATES["explainer"].headings
 
 DEFAULT_TEMPLATE = "bold"
 
@@ -387,6 +427,7 @@ def catalog() -> list[dict]:
 
 
 __all__ = [
+    "EXPLAINER_HEADINGS",
     "Look",
     "PACK_TRANSITIONS",
     "TRANSITIONS",

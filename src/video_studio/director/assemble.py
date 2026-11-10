@@ -141,26 +141,38 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[st
             )
         )
     items += [Caption(text=c.text, start_ms=c.start_ms, duration_ms=c.duration_ms) for c in timing.captions]
-    plan = ctx.artifacts["angle"]
-    hook_claims = [c for line in script.lines if line.beat == script.lines[0].beat for c in line.claims]
-    hook_text = _overlay(ctx, "on-screen hook", plan.hook.on_screen.strip(), hook_claims, dropped)  # type: ignore[attr-defined]
-    if hook_text:
-        items.append(
-            Card(
-                role="text",
-                heading=hook_text[:80],
-                start_ms=0,
-                duration_ms=min(HOOK_TEXT_MS, timing.shots[0].duration_ms),
+    if ctx.template.headings:
+        beat_starts: list[int] = []
+        seen_beats: set[str] = set()
+        for t in timing.shots:
+            beat = by_shot[t.shot].beat
+            if beat not in seen_beats:
+                seen_beats.add(beat)
+                beat_starts.append(t.start_ms)
+        for i, (heading, start_ms) in enumerate(zip(ctx.template.headings, beat_starts, strict=False)):
+            end_ms = beat_starts[i + 1] if i + 1 < len(beat_starts) else timing.duration_ms
+            items.append(Card(role="text", heading=heading[:80], start_ms=start_ms, duration_ms=end_ms - start_ms))
+    else:
+        plan = ctx.artifacts["angle"]
+        hook_claims = [c for line in script.lines if line.beat == script.lines[0].beat for c in line.claims]
+        hook_text = _overlay(ctx, "on-screen hook", plan.hook.on_screen.strip(), hook_claims, dropped)  # type: ignore[attr-defined]
+        if hook_text:
+            items.append(
+                Card(
+                    role="text",
+                    heading=hook_text[:80],
+                    start_ms=0,
+                    duration_ms=min(HOOK_TEXT_MS, timing.shots[0].duration_ms),
+                )
             )
-        )
-    shown = {timing.shots[0].shot}
-    for t in timing.shots[1:]:
-        shot = by_shot[t.shot]
-        text = shot.on_screen.strip() if t.shot not in shown else ""
-        text = _overlay(ctx, f"{shot.id} on-screen text", text, script.lines[shot.line].claims, dropped)
-        if text:  # a shot that appears again (a split hold) does not repeat its overlay
-            items.append(Card(role="text", heading=text[:80], start_ms=t.start_ms, duration_ms=t.duration_ms))
-        shown.add(t.shot)
+        shown = {timing.shots[0].shot}
+        for t in timing.shots[1:]:
+            shot = by_shot[t.shot]
+            text = shot.on_screen.strip() if t.shot not in shown else ""
+            text = _overlay(ctx, f"{shot.id} on-screen text", text, script.lines[shot.line].claims, dropped)
+            if text:  # a shot that appears again (a split hold) does not repeat its overlay
+                items.append(Card(role="text", heading=text[:80], start_ms=t.start_ms, duration_ms=t.duration_ms))
+            shown.add(t.shot)
     style = ctx.template.caption_style
     if caption_box and not style.box_color:
         style = style.model_copy(update={"box_color": "#000000A0"})

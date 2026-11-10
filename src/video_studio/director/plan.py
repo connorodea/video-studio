@@ -163,6 +163,8 @@ def gate_angle(ctx: Ctx, plan: AnglePlan) -> GateResult:
 
 # --- outline ---------------------------------------------------------------------------------------------------
 
+EXPLAINER_ROLES: tuple[str, ...] = ("hook", "point", "point", "point", "payoff", "close")
+
 
 def run_outline(ctx: Ctx, feedback: str) -> Outline:
     brief: Brief = ctx.artifacts["brief"]  # type: ignore[assignment]
@@ -172,6 +174,9 @@ def run_outline(ctx: Ctx, feedback: str) -> Outline:
         f"Angle: {plan.angle.angle}\nChosen hook: {plan.hook.text} (on screen: {plan.hook.on_screen})"
         f"{fact_block(ctx)}"
     )
+    if ctx.template.headings:
+        parts = ", ".join(f"{r} ({h})" for r, h in zip(EXPLAINER_ROLES, ctx.template.headings, strict=False))
+        user += f"\nStructure: exactly {len(ctx.template.headings)} beats in order: {parts}."
     if feedback:
         user += revision(ctx, "outline", feedback, "outline")
     outline = ctx.director.ask("outline", "writer", prompts.OUTLINE, user, Outline, temperature=0.5)
@@ -190,6 +195,14 @@ def outline_problems(ctx: Ctx, outline: Outline) -> list[str]:
     ids = [b.id for b in outline.beats]
     if ids != [f"b{i}" for i in range(1, len(ids) + 1)]:
         problems.append(f"beat ids must be b1..b{len(ids)} in order, got {ids}")
+    if ctx.template.headings:
+        roles = [b.role for b in outline.beats]
+        expected = list(EXPLAINER_ROLES[: len(ctx.template.headings)])
+        if roles != expected:
+            problems.append(
+                f"explainer outline must have {len(expected)} beats with roles {expected} "
+                f"for {list(ctx.template.headings)}, got {roles}"
+            )
     first, last = outline.beats[0], outline.beats[-1]
     if first.role != "hook" or first.duration_s > 3.5:
         problems.append(f"the first beat must be the hook and at most 3.5 s (got {first.role}, {first.duration_s} s)")

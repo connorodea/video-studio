@@ -19,7 +19,7 @@ from video_studio.templates import (
 )
 from video_studio.timeline import CaptionStyle
 
-EXPECTED_IDS = ("bold", "minimal", "karaoke", "calm", "vintage-film", "vhs", "cinematic")
+EXPECTED_IDS = ("bold", "minimal", "karaoke", "calm", "vintage-film", "vhs", "cinematic", "explainer")
 ALLOWED_MOTIONS = frozenset({"zoom_in", "zoom_out", "none"})
 SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")  # lowercase words joined by single hyphens
 
@@ -136,6 +136,39 @@ def test_calm_is_soft_offwhite_translucent_with_alternating_zoom():
     assert {"zoom_in", "zoom_out"} <= set(pattern)
     # alternating: no two consecutive scenes share the same motion
     assert all(a != b for a, b in zip(pattern, pattern[1:], strict=False))
+
+
+def test_explainer_has_six_structured_headings_and_plans_text_cards():
+    from video_studio.pipeline import plan_timeline
+    from video_studio.providers.offline import DeterministicScriptProvider
+    from video_studio.templates import EXPLAINER_HEADINGS
+
+    template = TEMPLATES["explainer"]
+    assert EXPLAINER_HEADINGS == ("Hook", "Step 1", "Step 2", "Step 3", "Recap", "Call to action")
+    assert template.headings == EXPLAINER_HEADINGS
+    assert template.voice == "bf_emma"
+    assert TEMPLATES["bold"].headings == ()
+
+    script = DeterministicScriptProvider().generate("how bees make honey")
+    assert len(script.sentences) == len(EXPLAINER_HEADINGS) == 6
+    media = [
+        {
+            "path": f"media/scene_{i:02d}.png",
+            "kind": "image",
+            "sha256": "0" * 64,
+            "provenance": {"source": "test", "license": "generated"},
+        }
+        for i in range(len(script.sentences))
+    ]
+    spans = [(i * 2500, 2300) for i in range(len(script.sentences))]
+    tl = plan_timeline(script, media, "audio/narration.wav", "0" * 64, spans, template=template)
+    cards = [c for c in tl.cards() if c.role == "text"]
+    visuals = tl.visuals()
+    assert [c.heading for c in cards] == list(EXPLAINER_HEADINGS)
+    assert [(c.start_ms, c.duration_ms) for c in cards] == [(v.start_ms, v.duration_ms) for v in visuals]
+
+    plain_tl = plan_timeline(script, media, "audio/narration.wav", "0" * 64, spans, template=TEMPLATES["bold"])
+    assert [c for c in plain_tl.cards() if c.role == "text"] == []
 
 
 def _bold_kwargs():

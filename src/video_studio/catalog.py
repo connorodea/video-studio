@@ -88,7 +88,12 @@ class VideoType(BaseModel, frozen=True):
 # (id, plain name, plain description, template ids). Derived from TEMPLATES, never invented.
 TYPE_SPECS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("shorts", "Short clip", "Phone-first clips: a few big words at a time, quick cuts.", ("karaoke", "bold")),
-    ("explainer", "Explainer", "Calm narration with clear captions, for how-tos and lessons.", ("calm", "minimal")),
+    (
+        "explainer",
+        "Explainer",
+        "Short structured lesson with on-screen headings: hook, three steps, recap and call to action.",
+        ("explainer",),
+    ),
     ("faceless", "Voice-over with clips", "No face on camera: a narrator reads over clips.", ("bold", "calm")),
     ("documentary", "Documentary", "Quiet, film-look storytelling with warm grain.", ("vintage-film", "minimal")),
     ("product", "Product or ad", "A trailer-style promo with a bold look and a music bed.", ("cinematic", "bold")),

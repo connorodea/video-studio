@@ -745,3 +745,82 @@ def test_timing_with_no_usable_visual_fails_with_a_clear_reason(tmp_path):
     with pytest.raises(ProviderError, match="No usable visual was found for any shot") as exc:
         timing.run_timing(c, "")
     assert not exc.value.retryable
+
+
+def test_explainer_template_enforces_six_part_outline_and_places_beat_headings(tmp_path):
+    from video_studio.director.models import AssetSet, TimedShot, Voice, VoiceLine
+    from video_studio.templates import EXPLAINER_HEADINGS
+
+    c = ctx(tmp_path, brief=BRIEF)
+    c.template = get_template("explainer")
+    # A 3-beat outline fails the explainer structure gate.
+    problems = " | ".join(plan.outline_problems(c, OUTLINE))
+    assert "explainer" in problems
+
+    roles = ["hook", "point", "point", "point", "payoff", "close"]
+    durations = [3.0, 4.0, 4.0, 3.5, 3.0, 2.5]
+    six_beat = Outline.model_validate(
+        {
+            "beats": [
+                {
+                    "id": f"b{i + 1}",
+                    "role": role,
+                    "purpose": heading.lower(),
+                    "start_s": sum(durations[:i]),
+                    "duration_s": dur,
+                }
+                for i, (role, heading, dur) in enumerate(zip(roles, EXPLAINER_HEADINGS, durations, strict=True))
+            ]
+        }
+    )
+    assert plan.outline_problems(c, six_beat) == []
+
+    lines = DirectorScript(
+        title="How bees make honey",
+        lines=[Line(beat=f"b{i + 1}", text=f"Line {i + 1} for {h}.", say="") for i, h in enumerate(EXPLAINER_HEADINGS)],
+    )
+    style = StyleBible(look="clean", palette="warm", lighting="soft", lens="35mm")
+    sl = ShotList(
+        style=style,
+        shots=[
+            Shot(id=f"s{i + 1}", beat=f"b{i + 1}", line=i, intent="bee", source="stock_photo", query=f"bee {i}")
+            for i in range(len(EXPLAINER_HEADINGS))
+        ],
+    )
+    cand = Candidate(id="c", source="pexels_photo", kind="image", thumb="t.jpg", license="Pexels License")
+    choices = [ShotChoice(shot=s.id, attempts=1, candidate=cand, file="m.jpg", sha256="0" * 64) for s in sl.shots]
+    voice = Voice(
+        voice="bf_emma",
+        speed=1.0,
+        wpm=155,
+        loudness_lufs=-16,
+        file="audio/narration.wav",
+        sha256="0" * 64,
+        lines=[
+            VoiceLine(beat=f"b{i + 1}", file="x.wav", start_ms=i * 3000, duration_ms=2800, words=5)
+            for i in range(len(EXPLAINER_HEADINGS))
+        ],
+    )
+    tim = Timing(
+        method="estimate",
+        shots=[
+            TimedShot(shot=f"s{i + 1}", start_ms=i * 3000, duration_ms=3000) for i in range(len(EXPLAINER_HEADINGS))
+        ],
+        captions=[],
+        duration_ms=len(EXPLAINER_HEADINGS) * 3000,
+    )
+    c.artifacts.update(
+        outline=six_beat,
+        voice=voice,
+        timing=tim,
+        shots=sl,
+        vision=AssetSet(choices=choices),
+        verify=Verification(method="factcheck", script=lines),
+        angle=_plan(["Bees make honey.", "Honey in steps.", "Inside the hive."]),
+    )
+    tl = assemble.build_timeline(c, 0.0, False)
+    cards = [card for card in tl.cards() if card.role == "text"]
+    assert [card.heading for card in cards] == list(EXPLAINER_HEADINGS)
+    assert [(card.start_ms, card.duration_ms) for card in cards] == [
+        (i * 3000, 3000) for i in range(len(EXPLAINER_HEADINGS))
+    ]

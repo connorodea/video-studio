@@ -28,6 +28,7 @@ from video_studio.timeline import (
     CaptionFont,
     CaptionPreset,
     CaptionWord,
+    Card,
     CutFx,
     Effects,
     Timeline,
@@ -538,6 +539,8 @@ def plan_timeline(
                 motion=template.motion_pattern[i % len(template.motion_pattern)],
             )
         )
+        if i < len(template.headings):
+            items.append(Card(role="text", heading=template.headings[i], start_ms=v_start, duration_ms=v_end - v_start))
     if cues is None:
         cues = []
         for sentence, (start, dur) in zip(script.sentences, spans, strict=True):

@@ -84,6 +84,16 @@ def test_type_templates_list_names_not_only_ids():
     assert {"id": "karaoke", "name": "Karaoke"} in shorts["templates"]
 
 
+def test_explainer_type_uses_only_the_real_explainer_template():
+    detail = catalog.type_detail("explainer", ())
+    assert detail["default_template"] == "explainer"
+    assert detail["templates"] == [{"id": "explainer", "name": TEMPLATES["explainer"].name}]
+    out = catalog.make_like("explainer", topic="how bees make honey")
+    assert out["type"] == "explainer" and out["template"] == "explainer"
+    assert TEMPLATES["explainer"].name in out["prompt"]
+    assert not JARGON.search(out["prompt"])
+
+
 def test_unknown_type_is_a_key_error_with_a_plain_message():
     with pytest.raises(KeyError, match="No style called 'nope'"):
         catalog.type_detail("nope", ())
