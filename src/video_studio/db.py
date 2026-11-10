@@ -203,6 +203,8 @@ class Job(Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
     topic: Mapped[str] = mapped_column(String(500))
     template: Mapped[str] = mapped_column(String(32), default="bold", server_default="bold")
+    # "video" is a topic or caption job; the other kinds are studio jobs (video_studio.studio.jobs), named there.
+    kind: Mapped[str] = mapped_column(String(24), default="video", server_default="video")
     batch_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("batches.id", ondelete="SET NULL"), index=True)
     source_job_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("jobs.id", ondelete="SET NULL", name="fk_jobs_source_job_id")
@@ -438,9 +440,30 @@ class AgentRun(Base):
     # While status is waiting: the model turn that wants an answer. It joins the history only once it is answered, so
     # stored history never has a tool_use without its result.
     pending: Mapped[dict | None] = mapped_column(JSON)
+    # Set when the user asks this run to stop; it stops at its next step.
+    interrupted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What the user said to this run while it works, until it reads the words before its next model call.
+    steers: Mapped[list | None] = mapped_column(JSON)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     resumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentEvent(Base):
+    """What happened in a conversation, in order, for anyone following it (docs/AGENT.md#sessions). seq is given under
+    the conversation's row lock, so it is commit order. It holds no tool input or result: those stay in agent_actions
+    and agent_messages, which have their own rules."""
+
+    __tablename__ = "agent_events"
+    __table_args__ = (UniqueConstraint("conversation_id", "seq", name="uq_agent_events_seq"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_conversations.id", ondelete="CASCADE"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"))
+    seq: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(32))
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class AgentSchedule(Base):
@@ -503,6 +526,37 @@ class AgentOccurrence(Base):
     run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agent_runs.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentOutcome(Base):
+    """A finished video checked against a brief, and sent back for revision up to max_revisions times
+    (video_studio.agent.outcomes). `job_id` is the video being checked now; `passes` has every check so far.
+
+    watching: its job has not finished. revising: a revision is due. revision_running: a run is making the next video.
+    passed, failed, cancelled, unverifiable: closed; `reason` says why."""
+
+    __tablename__ = "agent_outcomes"
+    __table_args__ = (
+        Index("ix_agent_outcomes_open", "status", "lease_until"),
+        Index("ix_agent_outcomes_conversation", "conversation_id", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_conversations.id", ondelete="CASCADE"))
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"))
+    job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
+    revision_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agent_runs.id", ondelete="SET NULL"))
+    brief: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20), default="watching")
+    reason: Mapped[str | None] = mapped_column(String(200))
+    revisions: Mapped[int] = mapped_column(Integer, default=0)
+    max_revisions: Mapped[int] = mapped_column(Integer)
+    passes: Mapped[list] = mapped_column(JSON, default=list)
+    sends: Mapped[int] = mapped_column(Integer, default=0)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -586,6 +640,67 @@ class AgentLedgerEntry(Base):
     note: Mapped[str | None] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class StudioProject(Base):
+    """One editable piece of media: a ready upload (or a finished animated video) with its transcript and edit list.
+
+    `edl` is the current cut (video_studio.edit_ops.Edl as JSON, source ranges in play order); null means the whole
+    source, untouched. Every change is a StudioEdit row, so `undo` can put the previous cut back. `spec` keeps the
+    production spec of an animated video, for reference."""
+
+    __tablename__ = "studio_projects"
+    __table_args__ = (Index("ix_studio_projects_tenant", "tenant_id", "folder", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(200))
+    folder: Mapped[str] = mapped_column(String(200), default="/", server_default="/")
+    kind: Mapped[str] = mapped_column(String(16), default="media", server_default="media")
+    upload_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("uploads.id", ondelete="SET NULL"))
+    source_job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    transcript: Mapped[dict | None] = mapped_column(JSON)
+    edl: Mapped[dict | None] = mapped_column(JSON)
+    spec: Mapped[dict | None] = mapped_column(JSON)
+    tts_voice: Mapped[str | None] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class StudioEdit(Base):
+    """One change to a project's cut. `actor` is who made it: api, agent or auto (filler and silence removal)."""
+
+    __tablename__ = "studio_edits"
+    __table_args__ = (UniqueConstraint("project_id", "seq", name="uq_studio_edits_project_seq"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("studio_projects.id", ondelete="CASCADE"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    seq: Mapped[int] = mapped_column(Integer)
+    label: Mapped[str] = mapped_column(String(200))
+    actor: Mapped[str] = mapped_column(String(16), default="api", server_default="api")
+    ops: Mapped[list] = mapped_column(JSON)
+    edl_before: Mapped[dict | None] = mapped_column(JSON)
+    edl_after: Mapped[dict] = mapped_column(JSON)
+    diff: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class StudioUsage(Base):
+    """What a tenant used, one row per charge, for future billing: minutes of media processed, images generated,
+    renders made. `quantity` is in `unit`. Rows are never edited."""
+
+    __tablename__ = "studio_usage"
+    __table_args__ = (Index("ix_studio_usage_tenant", "tenant_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(24))
+    quantity: Mapped[float] = mapped_column(Float)
+    unit: Mapped[str] = mapped_column(String(16))
+    job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
+    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("studio_projects.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 @lru_cache
