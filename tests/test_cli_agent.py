@@ -12,8 +12,10 @@ from video_studio import cli
 from video_studio.client import Client, ClientConfig, ClientError
 
 CONV = "11111111-0000-0000-0000-000000000001"
+OLD_RUN = "22222222-0000-0000-0000-000000000001"
 RUN = "22222222-0000-0000-0000-000000000002"
 RUN2 = "22222222-0000-0000-0000-000000000003"
+OLD_JOB = "33333333-0000-0000-0000-000000000001"
 JOB = "33333333-0000-0000-0000-000000000003"
 ON = {"available": True, "reason": None, "model": "anthropic/claude-haiku-5.5", "tenant_month_usd": 0.0}
 OFF = {"available": False, "reason": "the agent is off", "model": "anthropic/claude-haiku-5.5", "tenant_month_usd": 0.0}
@@ -200,12 +202,126 @@ def test_a_video_made_by_the_agent_is_reported_with_link_at_end(use_client, cons
 
 
 def test_a_finished_video_prints_its_job_id(use_client, console, read_lines):  # noqa: F811
-    use_client(FakeAgent(outcomes=[{"job_id": JOB, "status": "pending", "reason": None}]))
+    use_client(FakeAgent(trace=TRACE_WITH_VIDEO))
     read_lines()
     cli.main(["ask", "make a video"])
     out = _out(console)
     assert JOB in out and f"video-studio show {JOB}" in out
     assert out.strip().endswith(f"http://api/v1/media/{JOB}.mp4")
+
+
+def test_queued_video_says_still_being_made_not_ready(use_client, console, read_lines):  # noqa: F811
+    trace = [
+        {
+            "run": {"id": RUN, "status": "succeeded"},
+            "events": [
+                {
+                    "kind": "tool_call",
+                    "tool": "create_job",
+                    "outcome": "ok",
+                    "job_id": JOB,
+                    "job_status": "queued",
+                }
+            ],
+        }
+    ]
+    agent = FakeAgent(trace=trace)
+    agent.files = lambda job_id: {}
+    use_client(agent)
+    read_lines()
+    assert cli.main(["ask", "make a video"]) == 0
+    out = _out(console)
+    assert "Your video is still being made. Check back in a few minutes." in out
+    assert "Your video is ready" not in out
+    assert f"/v1/media/{JOB}" not in out
+    assert "job" not in out.splitlines()[-1].lower()
+
+
+def test_succeeded_video_without_output_mp4_is_not_reported_ready(use_client, console, read_lines):  # noqa: F811
+    agent = FakeAgent(trace=TRACE_WITH_VIDEO)
+    agent.files = lambda job_id: {}
+    use_client(agent)
+    read_lines()
+    assert cli.main(["ask", "make a video"]) == 0
+    out = _out(console)
+    assert "Your video is ready" not in out
+    assert f"/v1/media/{JOB}" not in out
+
+
+def test_failed_video_prints_one_plain_sentence_with_next_step(use_client, console, read_lines):  # noqa: F811
+    trace = [
+        {
+            "run": {"id": RUN, "status": "succeeded"},
+            "events": [
+                {
+                    "kind": "tool_call",
+                    "tool": "create_job",
+                    "outcome": "ok",
+                    "job_id": JOB,
+                    "job_status": "failed",
+                }
+            ],
+        }
+    ]
+    use_client(FakeAgent(trace=trace))
+    read_lines()
+    assert cli.main(["ask", "make a video"]) == 0
+    out = _out(console)
+    last = out.strip().splitlines()[-1]
+    assert "Your video is ready" not in out
+    assert f"/v1/media/{JOB}" not in out
+    assert "failed" in last.lower() and JOB in last and "video-studio make" in last
+    for jargon in ("job", "render", "tenant", "api key"):
+        assert jargon not in last.lower()
+
+
+def test_video_link_fallback_prints_plain_next_step_never_unsigned_media_url(use_client, console, read_lines):  # noqa: F811
+    from video_studio.cli_agent import _video_link
+
+    agent = FakeAgent(trace=TRACE_WITH_VIDEO)
+    agent.files = lambda job_id: (_ for _ in ()).throw(ClientError("HTTP 503: downloads are not configured", 503))
+    assert _video_link(agent, JOB) == f"Run: video-studio download {JOB}"
+    use_client(agent)
+    read_lines()
+    assert cli.main(["ask", "make a video"]) == 0
+    out = _out(console)
+    assert f"Run: video-studio download {JOB}" in out
+    assert f"/v1/media/{JOB}" not in out
+
+
+def test_older_video_from_earlier_turn_is_not_announced(use_client, console, read_lines):  # noqa: F811
+    trace = [
+        {
+            "run": {"id": RUN, "status": "succeeded"},
+            "events": [
+                {
+                    "kind": "tool_call",
+                    "tool": "get_job",
+                    "outcome": "ok",
+                    "job_id": OLD_JOB,
+                    "job_status": "succeeded",
+                }
+            ],
+        },
+        {
+            "run": {"id": OLD_RUN, "status": "succeeded"},
+            "events": [
+                {
+                    "kind": "tool_call",
+                    "tool": "create_job",
+                    "outcome": "ok",
+                    "job_id": OLD_JOB,
+                    "job_status": "succeeded",
+                }
+            ],
+        },
+    ]
+    use_client(FakeAgent(trace=trace))
+    read_lines()
+    assert cli.main(["ask", "make a video"]) == 0
+    out = _out(console)
+    assert OLD_JOB not in out
+    assert "Your video is ready" not in out
 
 
 def test_agent_off_prints_one_sentence_and_starts_nothing(use_client, console, read_lines, capsys):  # noqa: F811
@@ -230,9 +346,7 @@ def test_agent_refusing_the_session_with_503_is_the_same_message(use_client, con
 
 
 def test_agent_send_503_and_busy_503_are_handled_plainly(use_client, console, read_lines):  # noqa: F811
-    use_client(
-        FakeAgent(send_error=ClientError("HTTP 503: the agent is busy with other requests; try again in a minute", 503))
-    )
+    use_client(FakeAgent(send_error=ClientError("HTTP 503: service unavailable", status=503)))
     read_lines()
     assert cli.main(["make a video"]) == 1
     out = _out(console)

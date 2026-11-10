@@ -32,8 +32,9 @@ video-studio ask make a video about tides        # unquoted words also work
 ```
 
 - Replies and progress print as they happen (`running create_job...`, then `create_job: done`).
-- When a video is made, its id and link print with the commands to watch and download it (`video-studio watch <id>`,
-  `video-studio show <id>`).
+- When a video finishes (`succeeded` with `output.mp4`), its id and signed download link print with the commands to
+  watch and download it (`video-studio watch <id>`, `video-studio show <id>`); while still queued or running, or if it
+  failed, one plain sentence says so with the next step.
 - A follow-up line continues the same conversation. An empty line, or Ctrl-D, ends it.
 - If the agent is off on the server, the CLI prints one plain sentence with the next step. No traceback.
 - A single bare word is never sent to the agent. `video-studio mkae` gets the usual command error with

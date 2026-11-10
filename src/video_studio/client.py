@@ -14,12 +14,19 @@ CONFIG_PATH = Path(os.environ.get("VS_CLI_CONFIG", Path.home() / ".config" / "vi
 
 class ClientError(RuntimeError):
     """An API or transport failure. `status` is the HTTP status (None for network errors); `retry_after` is the
-    server's Retry-After hint in seconds, when it sent one."""
+    server's Retry-After hint in seconds, when it sent one; `code` is the structured error code when present."""
 
-    def __init__(self, message: str, status: int | None = None, retry_after: float | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        status: int | None = None,
+        retry_after: float | None = None,
+        code: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
+        self.code = code
 
 
 @dataclass
@@ -70,8 +77,15 @@ class Client:
 
     def _check(self, r: httpx.Response) -> dict | list:
         if r.is_error:
+            code = None
             try:
-                detail = r.json().get("detail")
+                body = r.json()
+                detail = body.get("detail") if isinstance(body, dict) else body
+                if isinstance(detail, dict):
+                    code = detail.get("code")
+                    detail = detail.get("message") or detail.get("detail") or detail
+                elif isinstance(body, dict):
+                    code = body.get("code")
             except ValueError:
                 detail = r.text[:200]
             retry = r.headers.get("Retry-After")
@@ -79,6 +93,7 @@ class Client:
                 f"HTTP {r.status_code}: {detail}",
                 status=r.status_code,
                 retry_after=float(retry) if retry and retry.replace(".", "", 1).isdigit() else None,
+                code=code if isinstance(code, str) else None,
             )
         return r.json()
 

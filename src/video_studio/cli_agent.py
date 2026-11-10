@@ -22,6 +22,17 @@ _STOP_MESSAGES = {
     "too_long": "That message is too long. Try a shorter message.",
 }
 
+_NON_VIDEO_TOOLS = {
+    "get_job",
+    "list_jobs",
+    "get_captions",
+    "list_job_files",
+    "cancel_job",
+    "purge_job",
+    "set_outcome",
+    "transcribe_project",
+}
+
 
 def register(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("ask", help="Talk to the agent: it writes scripts and makes videos for you")
@@ -51,28 +62,40 @@ def _title(text: str) -> str:
     return f"{line[:59]}…" if len(line) > 60 else line
 
 
+def _is_busy_503(exc, session_started: bool) -> bool:
+    code = getattr(exc, "code", None)
+    if code in ("off", "agent_off", "disabled", "unavailable"):
+        return False
+    if code in ("busy", "agent_busy", "overloaded") or getattr(exc, "retry_after", None) is not None:
+        return True
+    return session_started
+
+
 def converse(c, console, first: str) -> int:
     """One conversation: send `first`, follow the reply, then each follow-up line until an empty one."""
     from video_studio.client import ClientError
 
+    started = False
     try:
         if not c.agent_status().get("available"):
             _say(console, AGENT_OFF)
             return 1
         conversation_id = c.agent_start(title=_title(first))["id"]
+        started = True
         seen_videos: set[str] = set()
         after, message = 0, first
         while message:
             turn = c.agent_send(conversation_id, message)
-            after = _follow(c, console, conversation_id, turn["run"]["id"], after)
-            _report_videos(c, console, conversation_id, seen_videos)
+            run_id = str(turn["run"]["id"])
+            after = _follow(c, console, conversation_id, run_id, after)
+            _report_videos(c, console, conversation_id, seen_videos, run_id=run_id)
             message = _read_line("you> ")
     except ClientError as exc:
         if exc.status == 401 or "not logged in" in str(exc).lower():
             _say(console, SIGN_IN)
             return 1
         if exc.status == 503:
-            _say(console, AGENT_BUSY if "busy" in str(exc).lower() else AGENT_OFF)
+            _say(console, AGENT_BUSY if _is_busy_503(exc, started) else AGENT_OFF)
             return 1
         raise
     return 0
@@ -123,41 +146,85 @@ def _show(c, console, conversation_id: str, run_id: str, event: dict) -> bool:
     return False
 
 
-def _conversation_videos(c, conversation_id: str) -> list[str]:
-    videos: list[str] = []
-    if hasattr(c, "agent_trace"):
-        for item in reversed(c.agent_trace(conversation_id)):
-            events = item.get("events") if isinstance(item, dict) and "events" in item else [item]
-            for event in events or ():
-                if isinstance(event, dict) and event.get("job_id"):
-                    videos.append(str(event["job_id"]))
-    if hasattr(c, "agent_outcomes"):
-        for outcome in c.agent_outcomes(conversation_id):
-            if isinstance(outcome, dict) and outcome.get("job_id"):
-                videos.append(str(outcome["job_id"]))
-            for p in (outcome.get("passes") or ()) if isinstance(outcome, dict) else ():
-                if isinstance(p, dict) and p.get("job_id"):
-                    videos.append(str(p["job_id"]))
-    return videos
+def _conversation_videos(c, conversation_id: str, run_id: str | None = None) -> list[tuple[str, str | None]]:
+    """Videos made in `run_id` (this turn), as (video_id, job_status) pairs in creation order."""
+    if not hasattr(c, "agent_trace"):
+        return []
+    trace = list(c.agent_trace(conversation_id))
+    if run_id is None and trace and isinstance(trace[0], dict) and "run" in trace[0]:
+        trace = trace[:1]
+    statuses: dict[str, str | None] = {}
+    for item in reversed(trace):
+        if not isinstance(item, dict):
+            continue
+        if "run" in item:
+            item_run = str((item.get("run") or {}).get("id") or "")
+            if run_id is not None and item_run != str(run_id):
+                continue
+            events = item.get("events") or ()
+        else:
+            if run_id is not None and item.get("run_id") is not None and str(item.get("run_id")) != str(run_id):
+                continue
+            events = (item,)
+        for event in events:
+            if not isinstance(event, dict) or not event.get("job_id"):
+                continue
+            if event.get("outcome") not in (None, "ok") or event.get("tool") in _NON_VIDEO_TOOLS:
+                continue
+            video_id = str(event["job_id"])
+            status = str(event["job_status"]) if event.get("job_status") else statuses.get(video_id)
+            statuses[video_id] = status
+    return list(statuses.items())
 
 
-def _video_link(c, video_id: str) -> str:
-    if hasattr(c, "files"):
+def _video_link(c, video_id: str, files: dict | None = None) -> str:
+    if files is None and hasattr(c, "files"):
         try:
             files = c.files(video_id)
-            if isinstance(files, dict) and files.get("output.mp4"):
-                return str(files["output.mp4"])
-        except Exception:  # noqa: S110  (a video still being made has no signed files yet; fall back to the media URL)
-            pass
-    base = (getattr(getattr(c, "cfg", None), "url", None) or "http://localhost:8080").rstrip("/")
-    return f"{base}/v1/media/{video_id}"
+        except Exception:  # noqa: S110  (when signed links are unavailable, fall back to the plain CLI command)
+            files = None
+    url = files.get("output.mp4") if isinstance(files, dict) else None
+    if isinstance(url, str) and url and not url.rstrip("/").endswith(f"/v1/media/{video_id}"):
+        return url
+    return f"Run: video-studio download {video_id}"
 
 
-def _report_videos(c, console, conversation_id: str, seen: set[str]) -> None:
-    for video_id in _conversation_videos(c, conversation_id):
-        if video_id not in seen:
+def _report_videos(c, console, conversation_id: str, seen: set[str], run_id: str | None = None) -> None:
+    from video_studio.client import ClientError
+
+    for video_id, status in _conversation_videos(c, conversation_id, run_id=run_id):
+        if video_id in seen:
+            continue
+        if status in ("queued", "running"):
             seen.add(video_id)
-            link = _video_link(c, video_id)
+            _say(
+                console,
+                "Your video is still being made. Check back in a few minutes. "
+                f"(watch with `video-studio watch {video_id}`)",
+            )
+        elif status in ("failed", "cancelled"):
+            seen.add(video_id)
+            _say(
+                console,
+                f"Making your video failed ({video_id}); "
+                'send another message or try again with `video-studio make "<topic>"`.',
+            )
+        elif status == "succeeded":
+            if hasattr(c, "files"):
+                try:
+                    files = c.files(video_id)
+                except ClientError as exc:
+                    if exc.status in (404, 409, 410):
+                        continue
+                    files = {"output.mp4": ""}
+                except Exception:
+                    files = {"output.mp4": ""}
+                if not isinstance(files, dict) or "output.mp4" not in files:
+                    continue
+            else:
+                files = {"output.mp4": ""}
+            seen.add(video_id)
+            link = _video_link(c, video_id, files)
             _say(
                 console,
                 f"Your video is ready ({video_id}): watch with `video-studio watch {video_id}`, "
