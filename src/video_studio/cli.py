@@ -513,8 +513,10 @@ def _caption_options(args: argparse.Namespace) -> dict:
         "silence_pace": args.silence_pace,
         "remove_fillers": not args.keep_fillers,
         "zoom": not args.no_zoom,
+        "zoom_style": args.zoom_style,
         "hook_title": not args.no_hook,
         "hook_text": args.hook,
+        "hook_template": args.hook_template,
         "language": args.language,
     }
 
@@ -1441,7 +1443,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--style", default="pop", help="caption style id (see GET /v1/caption-styles)")
     p.add_argument("--hook", help="hook title text for the first 2 s (default: written from the transcript)")
     p.add_argument("--no-hook", action="store_true", help="no hook title")
+    p.add_argument(
+        "--hook-template", default="card", choices=("card", "banner", "bold", "slide"), help="hook title look"
+    )
     p.add_argument("--no-zoom", action="store_true", help="no punch-in zooms")
+    p.add_argument(
+        "--zoom-style",
+        default="smooth",
+        choices=["smooth", "linear", "expo", "crash", "pulse", "drift"],
+        help="punch-in curve",
+    )
     p.add_argument("--keep-silences", action="store_true", help="do not cut pauses")
     p.add_argument("--silence-ms", type=int, default=400, help="cut pauses at least this long (200-3000)")
     p.add_argument(

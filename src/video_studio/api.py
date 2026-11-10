@@ -1,6 +1,8 @@
 import json
 import logging
 import math
+import threading
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -20,7 +22,18 @@ from video_studio import __version__, openapi_doc
 from video_studio.backpressure import RETRY_AFTER_S, InflightLimitMiddleware
 from video_studio.caption_pipeline import CaptionOptions
 from video_studio.config import get_settings
-from video_studio.db import TERMINAL, ApiKey, Batch, Job, JobStatus, Tenant, get_session, hash_key, utcnow
+from video_studio.db import (
+    TERMINAL,
+    ApiKey,
+    Batch,
+    Job,
+    JobStatus,
+    Tenant,
+    get_session,
+    hash_key,
+    session_scope,
+    utcnow,
+)
 from video_studio.edits import EditRequest
 from video_studio.observability import RequestContextMiddleware, audit, bind, configure_logging, render_prometheus
 from video_studio.storage import (
@@ -270,6 +283,10 @@ class JobCreate(BaseModel):
     # Make the video for this channel profile (POST /v1/channels): its voice, speed, caption style and template
     # fill in whatever this request leaves out, and the job records the profile version (docs/CHANNELS.md).
     channel_id: uuid.UUID | None = None
+    # Saved settings (POST /v1/presets) that fill whatever this request leaves out; precedence: request, preset,
+    # brand kit, channel. The job copies the values and records which ones it used.
+    preset_id: uuid.UUID | None = None
+    brand_kit_id: uuid.UUID | None = None
     # Called once when the job finishes (docs/API.md "Webhooks"); needs POST /v1/webhooks/secret first.
     webhook_url: str | None = Field(default=None, max_length=2048)
 
@@ -321,10 +338,13 @@ class JobCreate(BaseModel):
             raise ValueError("visuals apply only to a job made from a topic")
         if self.source_upload_id is not None and self.caption_options():
             raise ValueError("caption_style, caption_font and caption_emoji apply to generated videos; use captions")
-        if self.caption_emoji is not None and self.caption_style is None and self.channel_id is None:
+        saved = self.channel_id or self.preset_id or self.brand_kit_id
+        if self.caption_emoji is not None and self.caption_style is None and saved is None:
             raise ValueError("caption_emoji needs a caption_style")
         if self.source_upload_id is not None and self.channel_id is not None:
             raise ValueError("channel_id applies only to a job made from a topic")
+        if self.source_upload_id is not None and (self.preset_id is not None or self.brand_kit_id is not None):
+            raise ValueError("preset_id and brand_kit_id apply only to a job made from a topic")
         if self.voiceover_upload_id is not None:
             if self.source_upload_id is not None:
                 raise ValueError("voiceover_upload_id applies only to a job made from a topic")
@@ -403,6 +423,7 @@ class JobOut(BaseModel):
     id: uuid.UUID
     topic: str
     template: str
+    kind: str = "video"
     source_job_id: uuid.UUID | None = None
     source_upload_id: uuid.UUID | None = None
     options: dict | None = None
@@ -417,6 +438,14 @@ class JobOut(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     purged_at: datetime | None = None
+
+    @field_validator("options", mode="after")
+    @classmethod
+    def _strip_internal_options(cls, v: dict | None) -> dict | None:
+        if v is None:
+            return None
+        public = {k: item for k, item in v.items() if not k.startswith("_")}
+        return public or None
 
 
 def _out(job: Job) -> JobOut:
@@ -570,6 +599,12 @@ def create_job(
                 return _out(existing)
             if existing.channel_profile_id != body.channel_id:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different channel")
+            for field, key in (("preset_id", "preset"), ("brand_kit_id", "brand_kit")):
+                used = ((existing.options or {}).get(key) or {}).get("id")
+                if used != (str(getattr(body, field)) if getattr(body, field) else None):
+                    raise HTTPException(status.HTTP_409_CONFLICT, f"idempotency key reused with a different {key}")
+            # Replay the preset/brand-kit defaults from the first request so later edits or deletes never 409/404.
+            _fill_preset_defaults(body, (existing.options or {}).get("_preset_defaults") or {})
             if body.channel_id is not None:
                 # Compare against the profile version the first request used, not one edited since.
                 _apply_channel(db, tenant_id, body, version=(existing.options or {}).get("channel", {}).get("version"))
@@ -595,6 +630,7 @@ def create_job(
             if body.template != AUTO_TEMPLATE and existing.template != body.template:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different template")
             return _out(existing)
+    saved_presets = _apply_presets(db, tenant_id, body)
     channel = _apply_channel(db, tenant_id, body) if body.channel_id is not None else None
     _check_voice(db, tenant_id, body.voice)
     if body.webhook_url is not None:
@@ -631,6 +667,7 @@ def create_job(
         options = {**body.narration_options(), **body.look_options(), **body.caption_options()}
         if channel is not None:
             options["channel"] = channel
+        options.update(saved_presets)
         job = Job(
             tenant_id=tenant_id,
             topic=body.topic,
@@ -660,6 +697,54 @@ def create_job(
     db.refresh(job)
     audit("job.created", job_id=str(job.id))
     return _out(job)
+
+
+def _fill_preset_defaults(body: JobCreate, defaults_by_kind: dict[str, dict]) -> None:
+    """Apply preset, then brand-kit defaults onto unset JobCreate fields in place and check cross-field rules."""
+    from video_studio.templates import PACK_TRANSITIONS
+
+    for kind in ("preset", "brand_kit"):
+        defaults = dict(defaults_by_kind.get(kind) or {})
+        if not defaults:
+            continue
+        if body.voiceover_upload_id is not None:
+            defaults.pop("voice", None), defaults.pop("speed", None)
+        if isinstance(defaults.get("caption_font"), str):
+            defaults["caption_font"] = uuid.UUID(defaults["caption_font"])
+        for key, value in defaults.items():
+            if key in ("template", "transition", "effects"):
+                if key not in body.model_fields_set:
+                    setattr(body, key, value)
+            elif getattr(body, key) is None:
+                setattr(body, key, value)
+    if body.transition in PACK_TRANSITIONS and not body.effects:
+        raise _unprocessable(
+            "transition", f"transition {body.transition!r} comes from the effects pack; it needs effects on"
+        )
+    if body.caption_emoji is not None and body.caption_style is None and body.channel_id is None:
+        raise _unprocessable("caption_emoji", "caption_emoji needs a caption_style (none set here or on the preset)")
+
+
+def _apply_presets(db: Session, tenant_id: uuid.UUID, body: JobCreate) -> dict:
+    """Fill the request's unset options from its preset, then its brand kit, in place; return the {preset, brand_kit}
+    snapshots the job stores. A wrong id or the wrong kind of row is 404 (as is another tenant's)."""
+    from video_studio import presets
+
+    snapshots: dict = {}
+    defaults_by_kind: dict[str, dict] = {}
+    for field, kind in (("preset_id", "preset"), ("brand_kit_id", "brand_kit")):
+        wanted = getattr(body, field)
+        if wanted is None:
+            continue
+        row = presets.owned(db, tenant_id, wanted, kind)
+        if row is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"{kind.replace('_', ' ')} not found")
+        defaults_by_kind[kind] = presets.job_defaults(row)
+        snapshots[kind] = presets.snapshot(row)
+    _fill_preset_defaults(body, defaults_by_kind)
+    if defaults_by_kind:
+        snapshots["_preset_defaults"] = defaults_by_kind
+    return snapshots
 
 
 def _apply_channel(db: Session, tenant_id: uuid.UUID, body: JobCreate, version: int | None = None) -> dict:
@@ -1122,9 +1207,36 @@ def list_jobs(
     return [_out(j) for j in jobs]
 
 
+# Callers that wait on a job hold a worker thread each, so only this many may wait at once; a caller past the limit
+# gets the job's state at once and asks again.
+MAX_WAIT_S = 30
+_WAITERS = threading.BoundedSemaphore(4)
+
+
 @app.get("/v1/jobs/{job_id}", response_model=JobOut)
-def get_job(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> JobOut:
-    return _out(_owned_job(db, tenant_id, job_id))
+def get_job(
+    job_id: uuid.UUID,
+    tenant_id: TenantId,
+    db: DbSession,
+    wait_s: Annotated[
+        int, Query(ge=0, le=MAX_WAIT_S, description="hold the request until the job ends, up to this long")
+    ] = 0,
+) -> JobOut:
+    job = _owned_job(db, tenant_id, job_id)
+    if wait_s and job.status not in TERMINAL and _WAITERS.acquire(blocking=False):
+        db.close()  # release the pooled connection completely before sleeping
+        try:
+            deadline = time.monotonic() + wait_s
+            while time.monotonic() < deadline:
+                time.sleep(0.5)
+                with session_scope() as poll:
+                    if poll.scalar(select(Job.status).where(Job.id == job_id)) in TERMINAL:
+                        break
+        finally:
+            _WAITERS.release()
+        with session_scope() as fresh:
+            return _out(_owned_job(fresh, tenant_id, job_id))
+    return _out(job)
 
 
 @app.post("/v1/jobs/{job_id}/cancel", response_model=JobOut)
@@ -1797,6 +1909,18 @@ def purge_job(job_id: uuid.UUID, body: PurgeRequest, tenant_id: TenantId, db: Db
     job = _owned_job(db, tenant_id, job_id)
     if job.status not in TERMINAL:
         raise HTTPException(status.HTTP_409_CONFLICT, "job is still running; cancel it or wait until it finishes")
+    from video_studio.db import StudioProject
+
+    if db.scalar(
+        select(StudioProject.id).where(
+            StudioProject.source_job_id == job_id,
+            StudioProject.tenant_id == tenant_id,
+            StudioProject.deleted_at.is_(None),
+        )
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "a studio project is made from this video; delete the project first"
+        )
     if job.purged_at is None:
         s = get_settings()
         purge_job_files(s, tenant_id, job_id)
@@ -1844,7 +1968,7 @@ def job_files(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> Download
     if job.status != JobStatus.SUCCEEDED:
         raise HTTPException(status.HTTP_409_CONFLICT, "job has not succeeded")
     s = get_settings()
-    names = available_downloads(job_dir(s.data_dir, tenant_id, job_id))
+    names = available_downloads(job_dir(s.data_dir, tenant_id, job_id), only_existing=job.kind != "video")
     if s.storage_backend == "s3":
         from video_studio.objectstore import from_settings, object_key
 
@@ -1890,7 +2014,9 @@ from video_studio.channel_api import router as _channel_router  # noqa: E402
 from video_studio.clips_api import router as _clips_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
+from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
+from video_studio.studio_api import router as _studio_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402
 
@@ -1900,6 +2026,7 @@ app.include_router(_caption_router)
 app.include_router(_clips_router)
 app.include_router(_asset_router)
 app.include_router(_channel_router)
+app.include_router(_preset_router)
 app.include_router(_publication_router)
 app.include_router(_draft_router)
 app.include_router(_webhook_router)
@@ -1907,3 +2034,4 @@ app.include_router(_agent_router)
 app.include_router(_agent_schedule_router)
 app.include_router(_agent_cost_router)
 app.include_router(_fish_agent_router)
+app.include_router(_studio_router)

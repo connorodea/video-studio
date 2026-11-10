@@ -204,6 +204,8 @@ Request body (`application/json`, required) — `JobCreate`:
 | `caption_emoji` | boolean | no | Icons above key words (money, fast, idea …) on or off; needs `caption_style` (`422` without). Default: the style's own setting |
 | `speed` | number | no | 0.7–1.3, narration speed; 1.0 is the voice's natural pace (about 172 wpm). Default: the template's pace. Works with every engine (espeak: 172 × speed wpm; Voicebox: the audio's tempo is changed by this factor); not with `source_upload_id`. The director pipeline keeps its own 140–160 wpm pace gate and ignores it. Echoed in `JobOut.options.speed` |
 | `channel_id` | string (uuid) | no | A channel profile `id` from `POST /v1/channels` (this tenant's; another tenant's is `404`); not with `source_upload_id` (`422`). The profile's current `voice`, `speed`, `caption_style` and `template` fill in whatever this request leaves out (a voiceover job takes no voice or speed). The job records `options.channel` = `{id, slug, version, youtube_channel_id}`; later profile edits do not change it. An `Idempotency-Key` replay is compared with the profile version the first request used; a different `channel_id` is `409`. See [Channel profiles](#channel-profiles) |
+| `preset_id` | string (uuid) | no | A preset `id` from `POST /v1/presets` (`kind` `preset`; another tenant's or a brand kit's is `404`); not with `source_upload_id` (`422`). Its saved `template`, `voice`, `speed`, `visuals`, `transition`, `effects`, `caption_style`, `caption_font` and `caption_emoji` fill in whatever this request leaves out. The job copies the values and records `options.preset` = `{id, name, kind}`; later edits or deletion do not change it. An `Idempotency-Key` replay with a different `preset_id` is `409`. See [Presets and brand kits](#presets-and-brand-kits) |
+| `brand_kit_id` | string (uuid) | no | A brand kit `id` (`kind` `brand_kit`). Fills `caption_style`, `caption_font` and `caption_emoji` after the preset and before the channel; recorded as `options.brand_kit`. Same rules as `preset_id` |
 | `visuals` | string | no | `"ai"` (paid AI images, plus an AI clip for the first scenes) or `"stock"` (free Pexels/Pixabay footage, else procedural; **no paid media call is made**). Default: `"ai"` on a server whose `VS_MEDIA_PROVIDER` is `replicate` or `fal`, else `"stock"` (see `GET /v1/visuals`). Any other value is `422`; not with `source_upload_id` (`422`). `"ai"` on a server without a Replicate or fal key falls back to stock and the job's `result.warnings` says so. With the director pipeline, `"stock"` gives it no image generators. Echoed in `JobOut.options.visuals` |
 
 Caption options are echoed in `JobOut.options` (`caption_style`, `caption_font`, `caption_emoji`) and recorded in
@@ -754,6 +756,17 @@ Body: `{"text": string}` (1-8000 characters). Waits for the answer and returns `
 A model failure or a used-up budget is still a 200: read `run.status` and `run.stop_reason`. 409 if this conversation is
 still answering another message.
 
+### `GET /v1/agent/conversations/{conversation_id}/outcomes`
+
+This conversation's videos checked against a brief, newest first, each with its `status`, `reason`, `revisions`,
+`max_revisions`, `brief`, and `passes`: one `{job_id, score, passed, checks, at}` for each video checked. See
+[Outcomes](AGENT.md#outcomes). Query: `limit` (1 to 100, default 50). 404 for another account's conversation.
+
+### `POST /v1/agent/conversations/{conversation_id}/outcomes/{outcome_id}/cancel`
+
+Starts no more checks or revisions, and answers the outcome. Doing it again changes nothing. A run already going keeps
+going: use `.../interrupt` for that. Works while the agent is off. 404 for another account's outcome.
+
 ### `GET /v1/agent/conversations/{conversation_id}/runs`
 
 What each message did, newest first; query `limit` (1-100, default 50). A run is `{id, conversation_id, status,
@@ -786,6 +799,25 @@ Body: `{"approve": boolean}`. Answers a run whose `status` is `waiting`, and who
 tool calls. Waits for the run to go on, and returns the same `{run, reply}` as sending a message; the run can wait again.
 409 if the run is not waiting or another request answered it. 404 for another tenant's run. 503 while the agent is off.
 While a run waits, `POST .../messages` answers 409.
+
+### `GET /v1/agent/conversations/{conversation_id}/events`
+
+Query `after` (default 0), `limit` (default 200, up to 500). `[{seq, run_id, kind, data, created_at}]`, oldest first; `seq`
+counts up with no gaps within a conversation. `kind`: `run_started`, `model_call_started`, `model_call_finished`,
+`tool_started`, `tool_finished`, `assistant_text`, `waiting`, `answered`, `steer_received`, `steer_read`,
+`interrupt_requested`, `run_finished` (`data`: `{status, stop_reason, reply}`). Works while the agent is off. 404 for another
+tenant's conversation. `POST .../messages` and `POST .../answer` take `?wait=false`: 202 with `{run, reply: null}`, or 503
+with `Retry-After` when too many run this way.
+
+### `POST /v1/agent/conversations/{conversation_id}/runs/{run_id}/interrupt`
+
+No body. Returns the run. Asking twice is the same as once. Works while the agent is off. 409 if the run has ended, 404 for
+another tenant's run. The run ends with `status` `stopped`, `stop_reason` `interrupted`.
+
+### `POST /v1/agent/conversations/{conversation_id}/runs/{run_id}/steer`
+
+Body: `{"text": string}`, up to 8000 characters. Returns the run. 409 if it is waiting, has ended or is stopping; 429 with 5
+unread; 404 for another tenant's run; 503 while the agent is off.
 
 ### `GET /v1/agent/costs`
 
@@ -875,6 +907,127 @@ Schedules the server stopped, newest first: `id`, `schedule_id`, `schedule_name`
 Newest first: `[{id, scheduled_for, status, detail, conversation_id, run_id, started_at, finished_at}]`. `limit`: 1 to 200,
 default 50.
 
+## Studio: edit media by editing its words
+
+The agent video-editing API. Full guide, job model and examples: [AGENT_API.md](AGENT_API.md). A *project* is a video or
+audio file with a transcript and a cut. Everything that takes time is a job: queue it, then `GET /v1/jobs/{id}?wait_s=25`
+until `status` is `succeeded`, `failed` or `cancelled`, then `GET /v1/jobs/{id}/files` for signed download links. Calls
+that queue a job are rate-limited per API key (ten at once, then one every five seconds) and take an `Idempotency-Key`
+header. All answers are tenant-scoped: another tenant's project is 404.
+
+### `POST /v1/studio/media`
+
+`multipart/form-data` with `file` (mp4, mov, mkv, webm, wav, mp3 or m4a; at most 512 MB, and the plan's upload limits
+apply), and optional `name` and `folder`. Checks the file like an upload and answers `201` with the project. Larger files:
+`POST /v1/uploads` in chunks, then `POST /v1/studio/projects`.
+
+### `POST /v1/studio/media/import`
+
+Body `{url, filename?, name?, folder?}`. Queues a job (`202`) that fetches a public https link, checks the file like an
+upload and makes the project; the job's result has `project_id`. Links that resolve to private addresses are refused
+with `422`; redirects are followed up to three times and each one is checked again.
+
+### `POST /v1/studio/projects`
+
+Body `{upload_id | job_id, name?, folder?}`: a project from a ready upload, or from a finished video job (a generated
+video can then be edited like any other). `201` with the project.
+
+### `GET /v1/studio/projects`
+
+Newest first. Query: `folder`, `recursive`, `q` (words in the name or the transcript), `limit` (1 to 100), `before`.
+
+### `GET /v1/studio/folders`
+
+`[{folder, projects}]`. A folder is a path like `/interviews/2026`; it exists while a project is in it.
+
+### `GET /v1/studio/projects/{project_id}`
+
+`{id, name, folder, kind, status, duration_ms, edited_duration_ms, words, active_edits, upload_id, source_job_id,
+tts_voice, created_at, updated_at}`. `status` is `needs_transcript` or `ready`; `kind` is `media` or `animated`.
+
+### `PATCH /v1/studio/projects/{project_id}`
+
+Body `{name?, folder?}`.
+
+### `DELETE /v1/studio/projects/{project_id}`
+
+Removes the project, its transcript and its edit history. The upload or job video stays.
+
+### `POST /v1/studio/projects/{project_id}/transcribe`
+
+Body `{model?, language?}`. Queues a job (`202`) that listens with word timings (free local speech recognition).
+`model`: `tiny`, `base`, `small`, `medium` (with `.en` for English only). Run it again to redo the transcript: word numbers
+change, so the cut is cleared.
+
+### `GET /v1/studio/projects/{project_id}/transcript`
+
+Query `format` = `json` (default: numbered words with times, and subtitle cues), `txt`, `srt` or `vtt`; `edited=true` for
+the words of the current cut, retimed to its output. `409` before the first transcription.
+
+### `POST /v1/studio/projects/{project_id}/edits`
+
+Body `{ops: [...], label?}`. Operations name words by their number in the source transcript, so none shifts another:
+`delete_words` / `keep_words` / `move_words` (`from_word`, `to_word`, `before_word`), `delete_range` / `keep_range`
+(`start_ms`, `end_ms`), `remove_fillers` (`words?`), `remove_silences` (`min_silence_ms`, `keep_ms`), `reset`. Cuts land
+in the middle of the silence on each side of a word. Answers `{edit, project}`; `edit.diff` lists the words removed,
+restored or moved, with text and times, and the new length. Nothing is rendered. A bad operation is `422` naming the
+operation and the reason, and changes nothing.
+
+### `GET /v1/studio/projects/{project_id}/edits`
+
+The history, oldest first: `[{id, seq, label, actor, ops, diff, undone, created_at}]`. `actor` is `api` or `agent`.
+
+### `POST /v1/studio/projects/{project_id}/edits/undo`
+
+Takes back the latest edit still in force and puts back the cut it replaced. `409` when there is none.
+
+### `POST /v1/studio/projects/{project_id}/instructions`
+
+Body `{instruction, render?}`. Runs one turn of the editing agent (`/v1/agent/...`, same budget, permissions and history)
+on the project. `{conversation_id, run_id, status, reply, edits, diff, jobs}`: the edits it made and their combined diff.
+`503` while the agent is off.
+
+### `POST /v1/studio/projects/{project_id}/render`
+
+Body `{aspect: source|9:16, caption_style?, normalize}`. Queues a job that renders the current cut. Files: `output.mp4`
+(or `output.m4a` for audio), `captions.srt`, `transcript.{txt,srt,vtt,json}`, `edit.otio`, `edit.fcpxml`, `edit.edl`,
+`cut.json`. The result has `duration_ms`, `width`, `height`, `cuts`, `removed_ms`.
+
+### `POST /v1/studio/projects/{project_id}/clips`
+
+Body `{count: 1-10, min_seconds, max_seconds, caption_style}`. Queues a job that picks the strongest 9:16 highlights of
+the current cut and renders each with captions: `clip-1.mp4` ... and `clips.json` (times, scores, reasons).
+
+### `POST /v1/studio/projects/{project_id}/cleanup`
+
+Body `{denoise, eq, target_lufs}`. Queues a job: denoise, equalise, level to the target. The result's `project_id` is a
+new project with the same words and cut; `loudness_before` and `loudness_after` are measured.
+
+### `POST /v1/studio/projects/{project_id}/revoice`
+
+Body `{from_word, to_word, text, voice?, speed?}`. Queues a job that says the phrase again in a text-to-speech voice and
+splices it in. The voice is `voice`, else the project's own (a video made by this server). New project; the result has
+`delta_ms`. A picture that has to last longer or shorter is held on its last frame or cut short: lips will not match.
+
+### `GET /v1/studio/projects/{project_id}/timeline`
+
+Query `format` = `otio`, `fcpxml` or `edl`. The current cut as a timeline for a desktop editor, with captions as markers.
+
+### `POST /v1/studio/animations`
+
+Body `{topic, format, aspect, name?, folder?}`. Queues a job that makes a whole animated video; the result's `project_id`
+is a new project, already transcribed. `503` unless the operator set `VS_STUDIO_ANIMATION`.
+
+### `GET /v1/studio/usage`
+
+Query `days` (1 to 366). `{totals: {kind: {unit, quantity}}, daily}`; kinds `media_minutes`, `renders`, `images`,
+`animated_minutes`, `tts_chars`. Kept for billing.
+
+### `GET /v1/studio/capabilities`
+
+What the server offers: speech models, edit operations, caption styles, timeline and transcript formats, clip limit, and
+whether animation is ready.
+
 ## For agents: llms.txt and MCP
 
 ### `GET /llms.txt`
@@ -884,7 +1037,8 @@ domain serves the same text at `/llms.txt`.
 
 **MCP server.** `video-studio-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio. It
 runs on your machine and calls this API with your API key, so quotas and tenant isolation are the same as for any API
-call. Tools: `create_job`, `job_status`, `job_files`, `list_templates`, `list_voices`.
+call. Tools: `create_job`, `job_status`, `job_files`, `list_templates`, `list_voices`, and the studio tools listed in
+[AGENT_API.md](AGENT_API.md#mcp-server).
 
 ```bash
 uv tool install 'video-studio[mcp] @ <path to this repository>'
@@ -1103,6 +1257,45 @@ YouTube refused the lookup; `503` the server cannot seal secrets (`VS_SIGNING_SE
 ### `DELETE /v1/channels/{profile_id}/credential`
 
 Forget the credential. Responses: `204`; `404`.
+
+## Presets and brand kits
+
+A **preset** saves production settings (template, voice, speed, visuals, transition, effects, caption look). A
+**brand kit** saves a client's look (caption style, font, emoji, `colors` `{primary, accent}` as hex, `logo_url`
+as `https://...`). Pass an id as `preset_id` or `brand_kit_id` in `POST /v1/jobs`. Precedence, highest first: the
+request, the preset, the brand kit, the channel profile. Colours and the logo address are stored and returned;
+the caption renderer does not read them yet.
+
+`PresetOut`: `id`, `kind` (`preset` or `brand_kit`), `name`, `config`, `created_at`, `updated_at`. Names are
+unique per tenant and kind. Every route is `404` for another tenant's row.
+
+### `POST /v1/presets`
+
+Body: `kind`, `name` (1–100), `config` (checked against the kind; unknown keys, bad colours and unknown caption
+styles are `422`). Responses: `201` `PresetOut`; `409` name taken; `422`.
+
+```bash
+curl -s -X POST "$BASE/v1/presets" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"kind":"preset","name":"Daily","config":{"voice":"am_adam","caption_style":"pop"}}'
+```
+
+### `GET /v1/presets`
+
+This tenant's rows, newest first. Query: `kind` (`preset` or `brand_kit`) filters. Responses: `200` list of
+`PresetOut`.
+
+### `GET /v1/presets/{preset_id}`
+
+Responses: `200` `PresetOut`; `404`.
+
+### `PATCH /v1/presets/{preset_id}`
+
+Body (all optional): `name`; `config`, the whole config, which replaces the stored one. Responses: `200`
+`PresetOut`; `404`; `409`; `422`.
+
+### `DELETE /v1/presets/{preset_id}`
+
+Jobs made from it keep the values they copied. Responses: `200` the deleted `PresetOut`; `404`.
 
 ## Publications
 
@@ -1337,7 +1530,7 @@ Request body (`application/json`, required) — `EditRequest`:
 | Field | Type | Required | Constraints / default |
 |---|---|---|---|
 | `captions` | array of `CaptionEdit` | yes | 1–500 items, applied atomically |
-| `caption_style` | `CaptionStyle` or null | no | Whole-track caption-style replacement |
+| `caption_style` | `CaptionStyle` or null | no | Whole-track caption-style replacement. Colours are `#RRGGBB` or `#RRGGBBAA`; anything else is `422` |
 
 `CaptionEdit` — `index` selects the caption and each optional field overrides one aspect
 of it; at least one optional field must be set. `text` is whitespace-collapsed before use.
