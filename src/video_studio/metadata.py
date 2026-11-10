@@ -12,10 +12,13 @@ the title drawn in the template's caption font inside the Shorts safe zone.
 
 import json
 import logging
+import math
 import os
 import re
 import subprocess
 import time
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,6 +46,15 @@ _STOP = frozenset(
 )
 _HASHTAG = re.compile(r"^#\w{2,30}$")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+# YouTube's rules: a video shows chapters only when it has at least three, the first at 00:00, each at least 10 s.
+CHAPTER_MIN_MS = 10_000
+CHAPTER_MIN_VIDEO_MS = 30_000
+CHAPTER_MAX = 8
+CHAPTER_TITLE_WORDS = 3
+# The tag budget: YouTube allows 500 characters for all tags together; each tag is charged one comma.
+TAGS_CHAR_LIMIT = 500
+TAGS_MAX = 30
+_TRANSCRIPT_STOP = _STOP | frozenset("don isn doesn aren wasn didn won couldn wouldn shouldn".split())
 _LLM_TIMEOUT_S = 30.0
 _SYSTEM_PROMPT = (
     "You write upload metadata for a vertical short-form video from its narration script. Return strict JSON with "
@@ -62,6 +74,10 @@ class Source:
     search_terms: list[str]
     medical: bool
     research_description: str | None = None
+    # The spoken words with their timing on the output timeline: (start_ms, end_ms, text). Chapters and tags are
+    # computed from these; a video with no captions gets neither.
+    segments: tuple[tuple[int, int, str], ...] = ()
+    duration_ms: int = 0
 
 
 class Rejected(Exception):
@@ -113,6 +129,148 @@ def hashtags_from(terms: list[str], title: str, sentences: list[str], medical: b
     return out
 
 
+def _keywords(text: str, medical: bool = False) -> list[str]:
+    """Words of a transcript in order, lower-cased, without stop words, numbers or (for medical content) words the
+    research rules forbid. Nothing here is a fixed topic list: every word comes from the text."""
+    from video_studio.research.rules import sentence_violations
+
+    out = []
+    for word in re.findall(r"[^\W\d_]+", text.lower()):
+        if len(word) < 3 or word in _TRANSCRIPT_STOP:
+            continue
+        if medical and sentence_violations(word):
+            continue
+        out.append(word)
+    return out
+
+
+def _unit_words(units: Sequence[str], medical: bool) -> list[list[str]]:
+    return [_keywords(u, medical) for u in units]
+
+
+def _idf(unit_words: list[list[str]]) -> dict[str, float]:
+    """log(units / units containing the word): 0 for a word every unit repeats (filler), higher for a word that
+    only some units say. With fewer than three units every word counts equally."""
+    n = len(unit_words)
+    df: Counter[str] = Counter()
+    for words in unit_words:
+        df.update(set(words))
+    if n < 3:
+        return {w: 1.0 for w in df}
+    return {w: math.log(n / k) for w, k in df.items()}
+
+
+def _ranked_words(unit_words: list[list[str]], title_words: list[str]) -> list[str]:
+    """Words of the transcript, most distinctive first: frequency x idf, title words counting double, ties in the
+    order first said. Words every unit repeats score zero and are left out unless nothing else is left."""
+    idf = _idf(unit_words)
+    tf: Counter[str] = Counter()
+    first: dict[str, int] = {}
+    stream = [*((w, 2) for w in title_words), *((w, 1) for words in unit_words for w in words)]
+    for position, (word, weight) in enumerate(stream):
+        tf[word] += weight
+        first.setdefault(word, position)
+    score = {w: tf[w] * idf.get(w, 1.0) for w in tf}
+    ranked = sorted((w for w in tf if score[w] > 0), key=lambda w: (-score[w], first[w]))
+    return ranked or sorted(tf, key=lambda w: (-tf[w], first[w]))
+
+
+def transcript_tags(
+    text: str | Sequence[str], title: str = "", medical: bool = False, limit: int = TAGS_CHAR_LIMIT
+) -> list[str]:
+    """Search tags ranked from the transcript: `text` is a string (split into sentences) or its units (sentences or
+    cues). The title's words count double. Deduplicated, lower-case, and kept within `limit` characters in total
+    (each tag costs its length plus one comma, so the comma-joined list is always inside YouTube's 500-character
+    limit)."""
+    units = _sentences(text) if isinstance(text, str) else [u for u in text if u.strip()]
+    ranked = _ranked_words(_unit_words(units, medical), _keywords(title, medical))
+    out: list[str] = []
+    used = 0
+    for word in ranked:
+        cost = len(word) + 1
+        if used + cost > limit or len(out) >= TAGS_MAX:
+            continue
+        out.append(word)
+        used += cost
+    return out
+
+
+def _chapter_title(words: list[str], idf: dict[str, float]) -> str:
+    """The chapter's most distinctive words, in the order they were first said."""
+    tf = Counter(words)
+    first: dict[str, int] = {}
+    for position, w in enumerate(words):
+        first.setdefault(w, position)
+    candidates = [w for w in tf if idf.get(w, 1.0) > 0] or list(tf)
+    chosen = sorted(candidates, key=lambda w: (-tf[w] * idf.get(w, 1.0), first[w]))[:CHAPTER_TITLE_WORDS]
+    return " ".join(w.capitalize() for w in sorted(chosen, key=lambda w: first[w]))
+
+
+def chapters_from(segments: Sequence[tuple[int, int, str]], duration_ms: int, medical: bool = False) -> list[dict]:
+    """Chapters for a video, from its timed transcript: [{"start_ms", "title"}], the first at 0.
+
+    Cut points are the cue starts nearest to evenly spaced targets, so a chapter never splits a cue. Every chapter
+    lasts at least CHAPTER_MIN_MS; the list is empty (no chapters) when the video is shorter than
+    CHAPTER_MIN_VIDEO_MS or fewer than three valid chapters fit."""
+    if duration_ms < CHAPTER_MIN_VIDEO_MS:
+        return []
+    cues = sorted((s, e, t) for s, e, t in segments if t.strip() and 0 <= s < duration_ms)
+    if not cues:
+        return []
+    count = max(3, min(CHAPTER_MAX, duration_ms // CHAPTER_MIN_VIDEO_MS))
+    starts = [0]
+    latest = duration_ms - CHAPTER_MIN_MS
+    for k in range(1, count):
+        target = duration_ms * k / count
+        low = starts[-1] + CHAPTER_MIN_MS
+        candidates = [s for s, _, _ in cues if low <= s <= latest]
+        if candidates:
+            starts.append(min(candidates, key=lambda c: (abs(c - target), c)))
+    if len(starts) < 3:
+        return []
+    spoken = [
+        " ".join(t for s, _, t in cues if start <= s < (starts[i + 1] if i + 1 < len(starts) else duration_ms))
+        for i, start in enumerate(starts)
+    ]
+    # Distinctiveness is measured across the chapters, so a word every chapter repeats cannot title one of them.
+    words = _unit_words(spoken, medical)
+    idf = _idf(words)
+    chapters = [
+        {"start_ms": start, "title": _chapter_title(words[i], idf)} for i, start in enumerate(starts) if words[i]
+    ]
+    # A chapter with no usable words is left out; the list only counts when it still starts at 00:00 and has three.
+    return chapters if len(chapters) >= 3 and chapters[0]["start_ms"] == 0 else []
+
+
+def _stamp(ms: int) -> str:
+    seconds = ms // 1000
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"
+
+
+def publish_description(meta: dict) -> str:
+    """The description to upload: the written text, then the chapter lines (00:00 first) when there are chapters."""
+    text = str(meta.get("description") or "").strip()
+    chapters = [
+        c
+        for c in meta.get("chapters") or []
+        if isinstance(c, dict) and isinstance(c.get("start_ms"), int) and str(c.get("title") or "").strip()
+    ]
+    if len(chapters) < 3 or chapters[0]["start_ms"] != 0:
+        return text
+    block = "\n".join(f"{_stamp(c['start_ms'])} {str(c['title']).strip()}" for c in chapters)
+    return f"{text}\n\n{block}" if text else block
+
+
+def publish_tags(meta: dict) -> list[str]:
+    """The tags to upload: the transcript's tags, else the hashtags without their '#'."""
+    tags = [str(t).strip().lstrip("#") for t in meta.get("tags") or [] if str(t).strip().lstrip("#")]
+    if tags:
+        return tags
+    return [str(h).lstrip("#") for h in meta.get("hashtags") or [] if isinstance(h, str) and h.lstrip("#")]
+
+
 def fallback_metadata(src: Source) -> dict:
     """Deterministic metadata that only quotes the script."""
     title = _clip(src.title or (src.sentences[0] if src.sentences else "") or "Untitled video", TITLE_MAX)
@@ -126,10 +284,14 @@ def fallback_metadata(src: Source) -> dict:
     if src.research_description:
         # The research disclaimer, regulatory status and sources, as already written for the fact-checked video.
         description = f"{description}\n\n{src.research_description.strip()}"
+    # Tags are ranked over the transcript's own units: its cues when the video has captions, else its sentences.
+    units = [t for _, _, t in src.segments] or list(src.sentences)
     return {
         "title": title,
         "description": description[:DESCRIPTION_MAX],
         "hashtags": hashtags_from(src.search_terms, src.title, src.sentences, src.medical),
+        "tags": transcript_tags(units, src.title, src.medical),
+        "chapters": chapters_from(src.segments, src.duration_ms, src.medical),
     }
 
 
@@ -251,7 +413,15 @@ def build_metadata(src: Source, settings: Settings, client: httpx.Client | None 
         log.warning(
             "metadata: LLM call cost $%.4f, over the $%.2f cap", usage["cost_usd"], settings.metadata_max_usd_per_job
         )
-    return {**meta, "source": "llm", "medical": False, "usage": usage}
+    # The LLM writes the title and description; tags and chapters always come from the transcript, never the model.
+    return {
+        **meta,
+        "tags": base["tags"],
+        "chapters": base["chapters"],
+        "source": "llm",
+        "medical": False,
+        "usage": usage,
+    }
 
 
 def _sentences(text: str) -> list[str]:
@@ -282,7 +452,9 @@ def source_for(job_dir: Path, tl: Timeline) -> Source:
         # Drop its first line: description() repeats the title there.
         research_description = description_txt.read_text().split("\n", 1)[-1].strip() or None
     medical = researched or bool(unresearched_medical([title, *sentences, *terms]))
-    return Source(title, sentences, list(terms), medical, research_description)
+    # The timed words of the finished video: chapters and tags are computed from these.
+    segments = tuple((c.start_ms, c.start_ms + c.duration_ms, c.text) for c in tl.captions())
+    return Source(title, sentences, list(terms), medical, research_description, segments, tl.duration_ms)
 
 
 def _frame_time_ms(tl: Timeline) -> int:
