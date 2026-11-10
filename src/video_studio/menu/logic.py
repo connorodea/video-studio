@@ -268,8 +268,8 @@ def clock_skew(date_header: str | None, now: datetime) -> float | None:
 def service_checks(settings) -> list[Check]:
     """Which voice, footage and script writer a video on this server will use (docs/SETUP.md).
 
-    Voice and footage FAIL when they would be the robot voice or the plain backgrounds, or when the natural voice
-    is not installed. A script writer never fails: without a key the built-in script is used."""
+    Voice and footage FAIL when they would be the robot voice or the plain backgrounds, when no voice key is set, or
+    when the natural voice is not installed. A script writer never fails: without a key the built-in script is used."""
     from video_studio.config import voice_model_installed
 
     checks: list[Check] = []
@@ -280,7 +280,18 @@ def service_checks(settings) -> list[Check]:
     tts = settings.tts_provider
     if tts == "fish_audio":
         ok = bool(settings.fish_api_key)
-        detail = f"Fish Audio narration{note('tts_provider')}" if ok else "Fish Audio needs its key: see docs/SETUP.md"
+        backup = " (Deepgram as backup)" if settings.deepgram_api_key else ""
+        detail = (
+            f"Fish Audio narration{note('tts_provider')}{backup}"
+            if ok
+            else "Fish Audio needs its key: see docs/SETUP.md"
+        )
+    elif tts == "deepgram":
+        ok = bool(settings.deepgram_api_key)
+        detail = f"Deepgram narration{note('tts_provider')}" if ok else "Deepgram needs its key: see docs/SETUP.md"
+    elif tts == "auto":  # no voice key chosen: a video is refused until one is added (DEC-0003)
+        ok = False
+        detail = "no voice key: add a Fish Audio or Deepgram key, see docs/SETUP.md"
     elif tts == "kokoro":
         ok = voice_model_installed(settings)
         detail = (
@@ -305,7 +316,10 @@ def service_checks(settings) -> list[Check]:
             "replicate": "Replicate AI images and clips",
             "fal": "fal.ai AI images and clips",
         }
-        checks.append(Check("footage used", True, labels[media] + note("media_provider")))
+        # The AI tiers fall back to free stock when a stock key is set (DEC-0003).
+        stock_backup = " (free stock as backup)" if settings.pixabay_api_key or settings.pexels_api_key else ""
+        label = labels[media] + (stock_backup if media in ("replicate", "fal") else "")
+        checks.append(Check("footage used", True, label + note("media_provider")))
 
     script = settings.script_provider
     if script == "openrouter":

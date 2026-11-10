@@ -90,16 +90,12 @@ def _tools(monkeypatch, present=True):
 
 
 @pytest.fixture
-def real_services(monkeypatch, tmp_path):
-    """A server with its natural voice installed and stock footage keyed: the voice and footage rows pass."""
-    model, voices = tmp_path / "kokoro.onnx", tmp_path / "voices.bin"
-    model.write_bytes(b"m")
-    voices.write_bytes(b"v")
+def real_services(monkeypatch):
+    """A server with a Fish Audio voice key and stock footage keyed (DEC-0003): the voice and footage rows pass."""
     monkeypatch.setenv("VS_TTS_PROVIDER", "auto")
     monkeypatch.setenv("VS_MEDIA_PROVIDER", "auto")
+    monkeypatch.setenv("VS_FISH_API_KEY", "fk")
     monkeypatch.setenv("VS_PEXELS_API_KEY", "p")
-    monkeypatch.setenv("VS_KOKORO_MODEL", str(model))
-    monkeypatch.setenv("VS_KOKORO_VOICES", str(voices))
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

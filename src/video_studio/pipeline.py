@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from video_studio.audio import GAP_MS, concat_wavs, wav_duration_ms
 from video_studio.captions import Cue, cues_for_sentence, merge_short, to_srt
-from video_studio.config import NO_FOOTAGE, Settings, service_gap, voice_model_installed
+from video_studio.config import NO_FOOTAGE, NO_VOICE, Settings, service_gap
 from video_studio.effects import load_library, plan_effects
 from video_studio.providers.base import MediaProvider, ProviderError, Script, ScriptProvider, TTSProvider
 from video_studio.render import RenderError, render, verify_output
@@ -169,6 +169,10 @@ def _tts_factory(settings: Settings):
             return _kokoro(settings, voice, speed)
         if settings.tts_provider == "fish_audio":
             return _fish_audio(settings, voice or settings.fish_audio_voice or None, speed)
+        if settings.tts_provider == "deepgram":
+            return _deepgram(settings, speed)
+        if settings.tts_provider == "auto":  # no voice key: refused, never the robot voice (DEC-0003)
+            raise ProviderError(NO_VOICE, retryable=False)
         return EspeakTTS(words_per_minute=round(ESPEAK_BASE_WPM * speed))
 
     return make
@@ -185,7 +189,19 @@ def _fish_audio(settings: Settings, voice: str | None, speed: float) -> TTSProvi
         raise ProviderError("VS_FISH_API_KEY is not set", retryable=False)
     if settings.fish_audio_tts_model not in MODELS:
         raise ProviderError("fish audio: unsupported model", retryable=False)
-    return FishAudioTTS(settings.fish_api_key, voice=voice, model=settings.fish_audio_tts_model, speed=speed)
+    # Deepgram is the backup voice when its key is set. Without the key, a Fish failure ends the job plainly.
+    backup = _deepgram(settings, speed) if settings.deepgram_api_key else None
+    return FishAudioTTS(
+        settings.fish_api_key, voice=voice, model=settings.fish_audio_tts_model, speed=speed, backup=backup
+    )
+
+
+def _deepgram(settings: Settings, speed: float) -> TTSProvider:
+    from video_studio.providers.deepgram_tts import DeepgramTTS
+
+    if not settings.deepgram_api_key:
+        raise ProviderError("VS_DEEPGRAM_API_KEY is not set", retryable=False)
+    return DeepgramTTS(settings.deepgram_api_key, model=settings.deepgram_tts_model, speed=speed)
 
 
 def _kokoro(settings: Settings, voice: str, speed: float) -> TTSProvider:
@@ -206,6 +222,8 @@ def _kokoro(settings: Settings, voice: str, speed: float) -> TTSProvider:
 
 def tts_provenance(tts: TTSProvider) -> dict:
     """What narrated a job: engine, voice and speed, recorded in narration.json and the timeline's narration asset."""
+    # A Fish job that fell back to Deepgram records Deepgram: the voice that actually narrated.
+    tts = getattr(tts, "active", tts)
     info: dict = {"engine": tts.name}
     voice = getattr(tts, "voice", None)
     if isinstance(voice, str):
@@ -335,6 +353,8 @@ def build_narrator(
     uses this: it needs no footage, so it is not held to the footage check in build_providers."""
     from video_studio.providers.offline import EspeakTTS
 
+    if settings.tts_provider == "auto":  # no Fish or Deepgram key: refused, never the robot voice (DEC-0003)
+        raise ProviderError(NO_VOICE, retryable=False)
     wpm = (template or get_template(DEFAULT_TEMPLATE)).tts_words_per_minute
     if settings.tts_provider == "kokoro":
         # Kokoro's natural pace is about 165 wpm; templates express pace in wpm. A job's speed replaces it.
@@ -344,11 +364,13 @@ def build_narrator(
         natural_speed = speed if speed is not None else round(wpm / 165, 3)
         tts: TTSProvider = _kokoro(settings, voice or template_voice(settings, template), natural_speed)
         return _with_voice_backup(settings, tts, natural_speed)
-    if settings.tts_provider == "fish_audio":
+    if settings.tts_provider == "fish_audio":  # Fish's own backup is Deepgram (_fish_audio)
         natural_speed = speed if speed is not None else round(wpm / 165, 3)
-        return _with_voice_backup(
-            settings, _fish_audio(settings, voice or settings.fish_audio_voice or None, natural_speed), natural_speed
-        )
+        return _fish_audio(settings, voice or settings.fish_audio_voice or None, natural_speed)
+    if settings.tts_provider == "deepgram":
+        if voice is not None:  # Deepgram voices are Aura model names, not the caller's voice ids
+            log.warning("voice %s ignored: the server narrates with deepgram", voice)
+        return _deepgram(settings, speed if speed is not None else round(wpm / 165, 3))
     if voice is not None:  # the API refuses this; a server switched to espeak after the job was queued gets here
         log.warning("voice %s ignored: the server narrates with %s", voice, settings.tts_provider)
     return EspeakTTS(words_per_minute=round(ESPEAK_BASE_WPM * speed) if speed is not None else wpm)
@@ -414,13 +436,12 @@ def stock_media(settings: Settings) -> MediaProvider:
 
 
 def _with_voice_backup(settings: Settings, primary: TTSProvider, speed: float) -> TTSProvider:
-    """A failed narration retries, then falls back to the other real voice when this server has one. Never espeak."""
+    """An explicit Kokoro narration falls back to Fish Audio when this server has a Fish key. Fish's own backup is
+    Deepgram, built into _fish_audio, so Fish is never backed up by Kokoro and espeak is never a fallback."""
     from video_studio.providers.budget import FallbackTTSProvider
 
     if settings.tts_provider == "kokoro" and settings.fish_api_key:
         return FallbackTTSProvider(primary, _fish_audio(settings, settings.fish_audio_voice or None, speed))
-    if settings.tts_provider == "fish_audio" and voice_model_installed(settings):
-        return FallbackTTSProvider(primary, _kokoro(settings, settings.kokoro_voice, speed))
     return primary
 
 
@@ -487,13 +508,12 @@ def _ai_media(settings: Settings, budgets: list | None = None) -> MediaProvider:
             else None
         )
         tiers.append((f_image, f_video))
-    # Still images: each AI tier, then Pexels when its key is set. A failure in the last one is the job's failure:
-    # the plain backgrounds are never the fallback.
+    # Still images: each AI tier, then free stock when a stock key is set. A failure in the last one is the job's
+    # failure: the plain backgrounds are never the fallback.
     image_tiers: list[MediaProvider] = [image for image, _video in tiers]
-    if settings.pexels_api_key:
-        from video_studio.providers.pexels import PexelsMediaProvider
-
-        image_tiers.append(PexelsMediaProvider(settings.pexels_api_key))
+    # Free stock is the fallback behind the AI tiers (DEC-0003): Pixabay, then Pexels.
+    if settings.pixabay_api_key or settings.pexels_api_key:
+        image_tiers.append(stock_media(settings))
     images: MediaProvider = image_tiers[-1]
     for image in reversed(image_tiers[:-1]):
         images = FallbackMediaProvider(image, images)
@@ -966,7 +986,7 @@ def run_pipeline(
         spans = concat_wavs(parts, narration, pauses_ms=pauses[: len(parts)], lead_ms=script.lead_ms)
         narrator = tts_provenance(providers.tts)
         _write_json(
-            narr_meta, {"spans": spans, "sha256": _sha256(narration), "provider": providers.tts.name, **narrator}
+            narr_meta, {"spans": spans, "sha256": _sha256(narration), "provider": narrator["engine"], **narrator}
         )
     narr = json.loads(narr_meta.read_text())
 

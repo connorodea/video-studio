@@ -69,14 +69,16 @@ def test_script_writer_follows_the_key(bare, keys, expected):
     ("keys", "expected"),
     [
         ({}, "procedural"),
-        ({"pexels_api_key": "p"}, "pexels"),
-        ({"pixabay_api_key": "x"}, "pixabay"),
-        ({"pixabay_api_key": "x", "pexels_api_key": "p"}, "pixabay"),
-        # A stock key wins over an AI key: footage is the b-roll, AI is only used when no stock key is set.
-        ({"pexels_api_key": "p", "replicate_api_token": "r"}, "pexels"),
+        # DEC-0003: AI images first (Replicate, then fal); free stock (Pixabay, then Pexels) is the fallback.
         ({"replicate_api_token": "r"}, "replicate"),
         ({"fal_api_key": "f"}, "fal"),
         ({"replicate_api_token": "r", "fal_api_key": "f"}, "replicate"),
+        ({"pexels_api_key": "p", "replicate_api_token": "r"}, "replicate"),
+        ({"pixabay_api_key": "x", "fal_api_key": "f"}, "fal"),
+        ({"pixabay_api_key": "x", "replicate_api_token": "r"}, "replicate"),
+        ({"pexels_api_key": "p"}, "pexels"),
+        ({"pixabay_api_key": "x"}, "pixabay"),
+        ({"pixabay_api_key": "x", "pexels_api_key": "p"}, "pixabay"),
     ],
 )
 def test_footage_follows_the_key(bare, keys, expected):
@@ -85,18 +87,42 @@ def test_footage_follows_the_key(bare, keys, expected):
 
 @pytest.mark.parametrize(
     "keys",
-    [{}, {"fish_api_key": "fk"}, {"pexels_api_key": "p"}, {"fish_api_key": "fk", "replicate_api_token": "r"}],
+    [
+        {},
+        {"fish_api_key": "fk"},
+        {"deepgram_api_key": "dg"},
+        {"pexels_api_key": "p"},
+        {"fish_api_key": "fk", "replicate_api_token": "r"},
+        {"pexels_api_key": "p", "replicate_api_token": "r"},
+    ],
 )
-def test_narration_never_auto_selects_espeak(bare, keys):
-    assert bare(**keys).tts_provider != "espeak"
+def test_narration_never_auto_selects_espeak_or_kokoro(bare, keys):
+    assert bare(**keys).tts_provider not in ("espeak", "kokoro")
 
 
 def test_narration_prefers_fish_audio_when_its_key_is_set(bare):
     assert bare(fish_api_key="fk").tts_provider == "fish_audio"
 
 
-def test_narration_is_kokoro_without_a_voice_key(bare):
-    assert bare().tts_provider == "kokoro"
+def test_narration_is_deepgram_when_only_its_key_is_set(bare):
+    assert bare(deepgram_api_key="dg").tts_provider == "deepgram"
+
+
+def test_narration_prefers_fish_audio_over_deepgram_when_both_keys_are_set(bare):
+    assert bare(fish_api_key="fk", deepgram_api_key="dg").tts_provider == "fish_audio"
+
+
+@pytest.mark.parametrize("keys", [{}, {"pexels_api_key": "p"}, {"pexels_api_key": "p", "replicate_api_token": "r"}])
+def test_no_voice_key_means_no_automatic_voice(bare, keys):
+    settings = bare(**keys)
+    assert settings.tts_provider == "auto"
+    assert settings.is_automatic("tts_provider")
+
+
+def test_kokoro_is_never_automatic_even_with_its_files_installed(bare, voice_files):
+    settings = bare(pexels_api_key="p", **voice_files)
+    assert settings.tts_provider == "auto"
+    assert service_gap(settings) == NO_VOICE
 
 
 @pytest.mark.parametrize(
@@ -131,22 +157,25 @@ def test_literal_auto_is_the_same_as_leaving_it_unset(bare):
 
 def test_no_keys_and_no_voice_files_is_refused_in_one_plain_sentence(bare):
     assert service_gap(bare()) == NO_VOICE_OR_FOOTAGE
-    assert NO_VOICE_OR_FOOTAGE == "Add a voice and footage key to make real videos: see docs/SETUP.md"
+    assert NO_VOICE_OR_FOOTAGE == (
+        "Add a Fish Audio or Deepgram voice key and a footage key to make real videos: see docs/SETUP.md"
+    )
+    assert NO_VOICE == "Add a Fish Audio or Deepgram voice key, or install the voice files: see docs/SETUP.md"
 
 
-def test_footage_key_with_voice_files_is_not_refused(bare, voice_files):
-    assert service_gap(bare(pexels_api_key="p", **voice_files)) is None
+def test_footage_key_with_voice_key_is_not_refused(bare):
+    assert service_gap(bare(pexels_api_key="p", fish_api_key="fk")) is None
 
 
 def test_voice_key_with_footage_key_is_not_refused_without_voice_files(bare):
     assert service_gap(bare(fish_api_key="fk", pexels_api_key="p")) is None
 
 
-def test_missing_footage_key_alone_is_named(bare, voice_files):
-    assert service_gap(bare(**voice_files)) == NO_FOOTAGE
+def test_missing_footage_key_alone_is_named(bare):
+    assert service_gap(bare(fish_api_key="fk")) == NO_FOOTAGE
 
 
-def test_missing_voice_files_alone_is_named(bare):
+def test_missing_voice_key_alone_is_named(bare):
     assert service_gap(bare(pexels_api_key="p")) == NO_VOICE
 
 
@@ -184,10 +213,10 @@ def test_build_providers_runs_offline_when_the_offline_settings_are_explicit(bar
     assert providers.media.name == "procedural"
 
 
-def test_stock_visuals_without_a_footage_key_are_refused_not_robot(bare, voice_files):
+def test_stock_visuals_without_a_footage_key_are_refused_not_robot(bare):
     from video_studio.pipeline import build_providers
 
-    settings = bare(media_provider="replicate", replicate_api_token="r", **voice_files)
+    settings = bare(media_provider="replicate", replicate_api_token="r", fish_api_key="fk")
     with pytest.raises(ProviderError) as err:
         build_providers(settings, visuals="stock")
     assert "footage" in str(err.value).lower()
@@ -246,12 +275,27 @@ def test_media_does_not_retry_a_permanent_failure(tmp_path):
     assert primary.calls == 1 and secondary.calls == 1
 
 
-def test_ai_footage_chain_never_ends_in_the_plain_backgrounds(bare, voice_files):
+def test_ai_footage_chain_never_ends_in_the_plain_backgrounds(bare):
     from video_studio.pipeline import build_providers
 
-    settings = bare(media_provider="replicate", replicate_api_token="r", replicate_video_scenes=0, **voice_files)
+    settings = bare(media_provider="replicate", replicate_api_token="r", replicate_video_scenes=0, fish_api_key="fk")
     media = build_providers(settings).media
     assert "procedural" not in media.name
+
+
+def test_ai_footage_falls_back_to_stock_before_the_plain_backgrounds(bare):
+    from video_studio.pipeline import build_providers
+
+    settings = bare(
+        media_provider="replicate",
+        replicate_api_token="r",
+        replicate_video_scenes=0,
+        pixabay_api_key="x",
+        pexels_api_key="p",
+        fish_api_key="fk",
+    )
+    media = build_providers(settings).media
+    assert "replicate" in media.name and "pixabay" in media.name and "procedural" not in media.name
 
 
 class _Narrator:
@@ -299,14 +343,37 @@ def test_narration_with_no_working_voice_raises_the_last_error(tmp_path):
         FallbackTTSProvider(fish, kokoro).synthesize("hello", tmp_path / "a.wav")
 
 
-def test_narration_never_falls_back_to_espeak(bare, voice_files, monkeypatch):
+def test_fish_narration_backs_up_to_deepgram_never_kokoro(bare, voice_files):
+    from video_studio.pipeline import build_providers
+
+    settings = bare(fish_api_key="fk", deepgram_api_key="dg", pexels_api_key="p", **voice_files)
+    tts = build_providers(settings).tts
+    assert tts.name == "fish_audio"
+    assert tts.backup is not None and tts.backup.name == "deepgram"
+
+
+def test_fish_narration_without_a_deepgram_key_has_no_backup_and_no_kokoro(bare, voice_files):
     from video_studio.pipeline import build_providers
 
     settings = bare(fish_api_key="fk", pexels_api_key="p", **voice_files)
-    providers = build_providers(settings)
-    assert providers.tts.name == "fish_audio"
-    assert type(providers.tts).__name__ == "FallbackTTSProvider"
-    assert providers.tts._backup.name == "kokoro"
+    tts = build_providers(settings).tts
+    assert tts.name == "fish_audio" and tts.backup is None
+
+
+def test_explicit_kokoro_keeps_fish_as_its_backup(bare, voice_files):
+    from video_studio.pipeline import build_providers
+
+    settings = bare(tts_provider="kokoro", fish_api_key="fk", pexels_api_key="p", **voice_files)
+    tts = build_providers(settings).tts
+    assert type(tts).__name__ == "FallbackTTSProvider"
+    assert tts._backup.name == "fish_audio"
+
+
+def test_deepgram_alone_narrates_and_has_no_kokoro_backup(bare):
+    from video_studio.pipeline import build_providers
+
+    tts = build_providers(bare(deepgram_api_key="dg", pexels_api_key="p")).tts
+    assert tts.name == "deepgram"
 
 
 def test_director_gets_no_plain_backgrounds_as_a_fallback(bare):
@@ -344,8 +411,20 @@ def test_doctor_passes_real_voice_and_footage_and_names_them(bare, voice_files):
     checks = _checks(bare(fish_api_key="fk", pexels_api_key="p"))
     assert checks["voice used"].ok and "fish" in checks["voice used"].detail.lower()
     assert checks["footage used"].ok and "pexels" in checks["footage used"].detail.lower()
-    kokoro = _checks(bare(**voice_files, pexels_api_key="p"))
+    kokoro = _checks(bare(tts_provider="kokoro", **voice_files, pexels_api_key="p"))
     assert kokoro["voice used"].ok and "kokoro" in kokoro["voice used"].detail.lower()
+
+
+def test_doctor_names_deepgram_as_the_voice_when_it_is_the_only_voice_key(bare):
+    voice = _checks(bare(deepgram_api_key="dg", pexels_api_key="p"))["voice used"]
+    assert voice.ok and "deepgram" in voice.detail.lower() and "chosen from your keys" in voice.detail
+
+
+def test_doctor_fails_the_automatic_voice_with_the_plain_sentence(bare, voice_files):
+    voice = _checks(bare(pexels_api_key="p", **voice_files))["voice used"]
+    assert voice.ok is False
+    assert "Fish Audio" in voice.detail and "Deepgram" in voice.detail
+    assert "espeak" not in voice.detail.lower() and "kokoro" not in voice.detail.lower()
 
 
 def test_doctor_names_the_script_writer(bare):
@@ -353,17 +432,13 @@ def test_doctor_names_the_script_writer(bare):
 
 
 def _doctor_env(monkeypatch, tmp_path, *, real: bool):
-    """A clean environment for `video-studio doctor`. `real` adds the Kokoro voice files and a footage key."""
+    """A clean environment for `video-studio doctor`. `real` adds a voice key and a footage key."""
     from video_studio.menu import logic
 
     for name in [k for k in os.environ if k.startswith("VS_")]:
         monkeypatch.delenv(name, raising=False)
     if real:
-        model, voices = tmp_path / "kokoro.onnx", tmp_path / "voices.bin"
-        model.write_bytes(b"m")
-        voices.write_bytes(b"v")
-        monkeypatch.setenv("VS_KOKORO_MODEL", str(model))
-        monkeypatch.setenv("VS_KOKORO_VOICES", str(voices))
+        monkeypatch.setenv("VS_FISH_API_KEY", "fk")
         monkeypatch.setenv("VS_PEXELS_API_KEY", "p")
     get_settings.cache_clear()
     monkeypatch.setattr(logic.shutil, "which", lambda t: f"/bin/{t}")
@@ -404,8 +479,31 @@ def test_env_example_leaves_the_provider_settings_on_auto():
 def test_setup_doc_names_each_key_and_the_refusal_sentence():
     setup = (ROOT / "docs" / "SETUP.md").read_text()
     assert NO_VOICE_OR_FOOTAGE in setup
-    for key in ("VS_OPENROUTER_API_KEY", "VS_PEXELS_API_KEY", "VS_PIXABAY_API_KEY", "VS_FISH_API_KEY"):
+    for key in (
+        "VS_OPENROUTER_API_KEY",
+        "VS_PEXELS_API_KEY",
+        "VS_PIXABAY_API_KEY",
+        "VS_FISH_API_KEY",
+        "VS_DEEPGRAM_API_KEY",
+    ):
         assert key in setup
+
+
+# DEC-0003 (Connor, 2026-11-10): voice Fish Audio then Deepgram; footage AI images first, stock as fallback.
+DEC_0003_PHRASES = ("Fish Audio, then Deepgram", "AI images first", "Replicate, then fal", "Pixabay, then Pexels")
+
+
+@pytest.mark.parametrize("doc", ["README.md", "docs/SETUP.md", ".env.example"])
+def test_docs_state_the_dec_0003_order(doc):
+    text = (ROOT / doc).read_text()
+    for phrase in DEC_0003_PHRASES:
+        assert phrase in text, f"{doc} does not state the DEC-0003 order: missing {phrase!r}"
+
+
+def test_narration_doc_states_the_voice_order():
+    text = (ROOT / "docs" / "NARRATION.md").read_text()
+    assert "Fish Audio, then Deepgram" in text
+    assert "never espeak or kokoro" in text.lower()
 
 
 def test_readme_describes_the_automatic_choice():

@@ -18,9 +18,9 @@ LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 MIN_SIGNING_SECRET_LENGTH = 32
 
 # What a server with no real voice or no real footage says before it refuses a video (docs/SETUP.md).
-NO_VOICE_OR_FOOTAGE = "Add a voice and footage key to make real videos: see docs/SETUP.md"
+NO_VOICE_OR_FOOTAGE = "Add a Fish Audio or Deepgram voice key and a footage key to make real videos: see docs/SETUP.md"
 NO_FOOTAGE = "Add a footage key to make real videos: see docs/SETUP.md"
-NO_VOICE = "Add a voice key, or install the voice files, to make real videos: see docs/SETUP.md"
+NO_VOICE = "Add a Fish Audio or Deepgram voice key, or install the voice files: see docs/SETUP.md"
 
 
 class Settings(BaseSettings):
@@ -49,16 +49,19 @@ class Settings(BaseSettings):
     signed_url_ttl_s: int = 900
 
     # "auto" (the default) takes the best real service the server's keys allow; an explicit value always wins. See
-    # _choose_services_from_keys and docs/SETUP.md. espeak (robot voice) and procedural (plain backgrounds) are
-    # never chosen automatically: a job that would use them is refused unless they are set explicitly.
+    # _choose_services_from_keys and docs/SETUP.md (DEC-0003). Narration is Fish Audio, then Deepgram, and stays
+    # "auto" (refused) without either key. Footage is AI images first, then free stock. espeak, kokoro and procedural
+    # are never chosen automatically: a job that would use them is refused unless they are set explicitly.
     script_provider: Literal["auto", "deterministic", "openrouter", "openai_compatible"] = "auto"
     # replicate and fal both mean "AI visuals": Replicate first when its token is set, then fal when its key is set.
-    # Stock footage (pixabay, then pexels) is preferred for b-roll whenever its key is set.
+    # Free stock (pixabay, then pexels) is the fallback: used when no AI key is set, and behind the AI tiers.
     media_provider: Literal["auto", "procedural", "pexels", "pixabay", "replicate", "fal"] = "auto"
-    tts_provider: Literal["auto", "espeak", "kokoro", "fish_audio"] = "auto"
+    tts_provider: Literal["auto", "espeak", "kokoro", "fish_audio", "deepgram"] = "auto"
     fish_api_key: str = Field(default="", repr=False)
     fish_audio_tts_model: str = "s2.1-pro-free"
     fish_audio_voice: str = ""
+    deepgram_api_key: str = Field(default="", repr=False)
+    deepgram_tts_model: str = "aura-2-thalia-en"
     fish_agent_id: str = ""
     fish_webhook_secret: str = Field(default="", repr=False)
     kokoro_command: str = "uv run -q --project services/kokoro_tts python services/kokoro_tts/synth.py"
@@ -372,20 +375,27 @@ def _pick_script(s: Settings) -> str:
 
 
 def _pick_media(s: Settings) -> str:
-    # Stock footage first: it is the b-roll. An AI key is used only when no stock key is set.
-    if s.pixabay_api_key:
-        return "pixabay"
-    if s.pexels_api_key:
-        return "pexels"
+    # DEC-0003: AI images first (Replicate, then fal), then free stock (Pixabay, then Pexels). Plain backgrounds only
+    # when no key is set at all, and service_gap refuses that job.
     if s.replicate_api_token:
         return "replicate"
     if s.fal_api_key:
         return "fal"
+    if s.pixabay_api_key:
+        return "pixabay"
+    if s.pexels_api_key:
+        return "pexels"
     return "procedural"
 
 
 def _pick_tts(s: Settings) -> str:
-    return "fish_audio" if s.fish_api_key else "kokoro"
+    # DEC-0003: Fish Audio, then Deepgram. With neither key the choice stays "auto" and service_gap refuses the job.
+    # espeak and kokoro are never chosen here.
+    if s.fish_api_key:
+        return "fish_audio"
+    if s.deepgram_api_key:
+        return "deepgram"
+    return "auto"
 
 
 def voice_model_installed(settings: Settings) -> bool:
@@ -399,7 +409,10 @@ def service_gap(settings: Settings) -> str | None:
     A job on a server with no real footage (automatic procedural) or no real voice (kokoro without its files) is
     refused. Explicit offline settings are the operator's deliberate choice and are not a gap."""
     no_footage = settings.media_provider == "procedural" and settings.is_automatic("media_provider")
-    no_voice = settings.tts_provider == "kokoro" and not voice_model_installed(settings)
+    # "auto" here means no voice key was set (see _pick_tts): kokoro is never a silent default, even when installed.
+    no_voice = settings.tts_provider == "auto" or (
+        settings.tts_provider == "kokoro" and not voice_model_installed(settings)
+    )
     if no_footage and no_voice:
         return NO_VOICE_OR_FOOTAGE
     if no_footage:

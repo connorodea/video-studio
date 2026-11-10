@@ -48,17 +48,18 @@ Never commit it.
   TikTok `platform_connections` credentials; downloads fail without it).
 - **Public origin and billing URLs:** `VS_PUBLIC_BASE_URL` defaults to `http://localhost:8080` (`https://aividio.com`
   in production); when `VS_BILLING_SUCCESS_URL` and `VS_BILLING_CANCEL_URL` are unset or blank they derive from it.
-- **Real services by default:** the three provider settings (`VS_SCRIPT_PROVIDER`, `VS_MEDIA_PROVIDER`,
-  `VS_TTS_PROVIDER`) default to `auto`, which picks the best service the server's keys allow. Footage is free stock
-  (Pixabay, then Pexels) when a stock key is set, else AI (Replicate, then fal). Narration is Fish Audio when its key
-  is set, else Kokoro, a natural voice. Script writing is OpenRouter when its key is set. An explicit setting always
-  wins. No setting is needed before the first video: [docs/SETUP.md](docs/SETUP.md) lists the keys.
-- **Never the robot:** the espeak robot voice and the plain backgrounds are used only when set explicitly. A video
-  that would use them, or a server with no voice files, is refused with one sentence that says what to add.
-  `video-studio doctor` shows the voice, footage and script in use, and fails on the robot voice or blank backgrounds.
-- **Optional keys:** `VS_OPENROUTER_API_KEY`; `VS_PEXELS_API_KEY` or `VS_PIXABAY_API_KEY`; `VS_REPLICATE_API_TOKEN`
-  (`VS_FAL_API_KEY` for fal.ai); `VS_FISH_API_KEY`; `VS_LLM_BASE_URL`, `VS_LLM_API_KEY`, `VS_LLM_MODEL` for any
-  OpenAI-compatible writer. Every key and its cost cap is commented in [`.env.example`](.env.example).
+- **Real services by default (DEC-0003):** the three provider settings (`VS_SCRIPT_PROVIDER`, `VS_MEDIA_PROVIDER`,
+  `VS_TTS_PROVIDER`) default to `auto`, which picks the best service the server's keys allow. Voice is Fish Audio, then Deepgram.
+  Footage is AI images first (Replicate, then fal), with free stock (Pixabay, then Pexels) as the fallback.
+  Script writing is OpenRouter when its key is set. An explicit setting always wins. No setting is needed before the
+  first video: [docs/SETUP.md](docs/SETUP.md) lists the keys.
+- **Never the robot:** the espeak robot voice, Kokoro and the plain backgrounds are used only when set explicitly. With
+  no voice key a video is refused with one sentence that names the Fish Audio or Deepgram key to add. `video-studio
+  doctor` shows the voice, footage and script in use, and fails on the robot voice or blank backgrounds.
+- **Optional keys:** `VS_OPENROUTER_API_KEY`; `VS_FISH_API_KEY` and `VS_DEEPGRAM_API_KEY` (voice); `VS_REPLICATE_API_TOKEN`
+  (`VS_FAL_API_KEY` for fal.ai); `VS_PIXABAY_API_KEY` and `VS_PEXELS_API_KEY` (stock); `VS_LLM_BASE_URL`,
+  `VS_LLM_API_KEY`, `VS_LLM_MODEL` for any OpenAI-compatible writer. Every key and its cost cap is commented in
+  [`.env.example`](.env.example).
 
 Model routing:
 
@@ -143,13 +144,14 @@ uv run video-studio styles                                # video types and AI m
 uv run video-studio watch <id> | show <id> | cancel <id>
 uv run video-studio caption talk.mp4 --style pop --open   # captions for your own video (styles: video-studio caption-styles)
 uv run video-studio uploads list                          # source/voiceover files: list | add | delete
+uv run video-studio record                                  # record yourself with Cap and send it to FilmFusion (import: record import <file>)
 uv run video-studio assets list                           # B-roll clip library: list | upload | delete
 uv run video-studio fonts list                            # tenant caption fonts: list | upload | show | delete
 uv run video-studio webhooks secret show                  # webhook signing secret (create | show) and status <job_id>
 uv run video-studio channels list                         # channel profiles: list | show | create | edit | version | credential
 uv run video-studio publications list                     # YouTube publications: list | show | create | edit | submit | approve | cancel
 uv run video-studio demo                                  # end-to-end product check, PASS/FAIL table
-uv run video-studio render "Why sleep matters" --out var/demo   # one job locally, no API (needs ffmpeg, espeak-ng)
+VS_TTS_PROVIDER=espeak VS_MEDIA_PROVIDER=procedural uv run video-studio render "Why sleep matters" --out var/demo   # offline, no keys (needs ffmpeg, espeak-ng)
 ```
 
 `VS_API_URL` and `VS_API_KEY` in the environment replace `login`. `VS_CLI_RECORD=run.svg` also saves the terminal
@@ -255,6 +257,7 @@ Steps in [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 - [docs/EFFECTS.md](docs/EFFECTS.md): the FilmFusion effects pack.
 - [docs/CHANNELS.md](docs/CHANNELS.md), [docs/PUBLICATIONS.md](docs/PUBLICATIONS.md): channel profiles and publishing.
 - [docs/VOICEBOX.md](docs/VOICEBOX.md): bring-your-own Voicebox voices.
+- [docs/NARRATION.md](docs/NARRATION.md): text-to-speech engines, the Fish Audio to Deepgram backup, and their settings.
 - [docs/design/site-to-video.md](docs/design/site-to-video.md): design spec for Site-to-Video, a continuous video idea pipeline from a website (UPS-693).
 - [docs/RESOLVE.md](docs/RESOLVE.md): the DaVinci Resolve integration.
 - [docs/OPERATIONS.md](docs/OPERATIONS.md): monitoring, alerts, backup and restore, load testing.

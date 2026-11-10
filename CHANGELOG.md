@@ -11,6 +11,9 @@ regenerated from `origin/main` by `python scripts/update_changelog.py`, which th
 
 ### Added
 
+- scout: faceless niche scout, slice 1 (UPS-692) (#223)
+- record: record yourself with Cap and send it to FilmFusion (no Cap code copied) (#222)
+- scenes: detect scene cuts in uploaded footage with ffmpeg (UPS-680) (#220)
 - beats: snap cuts to the music beat with numpy and ffmpeg (UPS-680) (#219)
 - graphics: chart agent writes validated scenes for the renderer (UPS-682) (#218)
 - cli: route unquoted sentences to the agent (UPS-695) (#217)
@@ -93,6 +96,7 @@ regenerated from `origin/main` by `python scripts/update_changelog.py`, which th
 
 ### Fixed
 
+- graphics: chart agent refuses comma-only CSV, checks each number, rejects duplicate labels (UPS-682) (#221)
 - worker: kill a silent ffmpeg at the deadline and keep scheduler loops alive (UPS-694) (#212)
 - deploy: nginx body limit matches the API upload limits (UPS-694) (#206)
 - billing: apply Stripe events once and in order (UPS-663) (#202)
