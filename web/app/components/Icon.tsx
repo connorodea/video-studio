@@ -33,6 +33,7 @@ const PATHS = {
   edit: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4",
   external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5",
   stop: "M6 6h12v12H6z",
+  mic: "M12 2a3 3 0 00-3 3v7a3 3 0 006 0V5a3 3 0 00-3-3zM19 10v2a7 7 0 01-14 0v-2M12 19v3M8 22h8",
 } as const;
 
 export type IconName = keyof typeof PATHS;

@@ -1,6 +1,7 @@
 import { api } from "./api";
 import { parseCaptionFonts, type CaptionFont } from "./captionFonts";
 import { parseCaptionStyles, type CaptionStyleOption } from "./captionStyles";
+import { parseCatalogTypes, type CatalogVideoType } from "./catalog";
 import { parseTemplates, type Template } from "./templates";
 import { parseVisuals, type VisualsCatalog } from "./visuals";
 import { parseVoices, type Voice } from "./voices";
@@ -95,6 +96,16 @@ export async function getTemplates(): Promise<Template[]> {
     const res = await api("/v1/templates");
     if (!res.ok) return [];
     return parseTemplates(await res.json());
+  } catch {
+    return [];
+  }
+}
+
+export async function getCatalogTypes(realTemplateIds?: Iterable<string>): Promise<CatalogVideoType[]> {
+  try {
+    const res = await api("/v1/catalog/types");
+    if (!res.ok) return [];
+    return parseCatalogTypes(await res.json(), realTemplateIds);
   } catch {
     return [];
   }

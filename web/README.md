@@ -45,8 +45,8 @@ npm run typecheck
 
 ## Pages
 
-- `/` — jobs table (status badge, progress bar, topic, created) polling every
-  2 s, plus a create-job form (topic 3-500 chars, API errors surfaced).
+- `/` — one-sentence home page (`HomeHero`): a centred prompt box with a microphone button and a `Make my video` button that starts the agent with that sentence (or the create flow when the agent is off), plus a gallery row of video styles from `/v1/catalog/types` (`GET /api/catalog/types`).
+- `/studio` — multi-option studio form (topic, voice, caption style, visuals, and footage upload) plus recent videos.
 - `/jobs/[id]` — live progress/stage/detail while running, cancel button while
   queued/running, and on success a `<video controls>` player for the signed
   `output.mp4` plus download links for `captions.srt` and `timeline.json`
