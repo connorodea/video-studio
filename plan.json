@@ -2279,6 +2279,45 @@
       "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route; agent stays off by default"
     },
     {
+      "priority": "P1",
+      "effort": "M",
+      "points": 3,
+      "id": "VS-13-010",
+      "title": "Agent sessions API: event stream, wait=false, interrupt, steer",
+      "status": "In Review",
+      "dependencies": [
+        "VS-13-008"
+      ],
+      "todoist_id": "6hvHG8mWw7whPRvj",
+      "evidence": "tests/test_agent_sessions.py 18 passed: real Postgres, real SDK on a scripted transport. agent-runs/loop-12h/evidence/iter26/. No live Anthropic call: no key, agent off in production.",
+      "acceptance": [
+        "Events follow a run in commit order with no gaps and hold no tool input or result",
+        "wait=false answers 202 and is bounded",
+        "Interrupt stops the next tool or model call and leaves history valid",
+        "Steer reaches the next model call and changes no limit",
+        "A dead run closes for a follower and the conversation goes on"
+      ]
+    },
+    {
+      "priority": "P1",
+      "effort": "M",
+      "points": 3,
+      "id": "VS-13-011",
+      "title": "Agent dashboard: follow a run, Stop button, steer from the composer",
+      "status": "In Review",
+      "dependencies": [
+        "VS-13-010"
+      ],
+      "todoist_id": "6hvHG8prH7Q4Jx5C",
+      "evidence": [
+        "Follow, Stop, steer on the agent screen. /Volumes/ToshibaODEA/agent-runs/loop-12h/evidence/iter27/browser.txt: agent_follow 2 passed in Chrome with the real API and a scripted model; agent, agent_permissions, agent_memory passed on fresh tenants; no live Anthropic call."
+      ],
+      "acceptance": [
+        "The screen follows a running run through events, also after a reload",
+        "Stop and steer work in Chrome through the real API with a scripted model"
+      ]
+    },
+    {
       "id": "VS-13-005",
       "title": "Agent continuous mode",
       "status": "Done",
@@ -2520,6 +2559,68 @@
         "Aspect ratio and duration parameterized end to end; portrait unchanged",
         "Chapters rendered and resumable independently; description chapters",
         "One verified landscape episode and one coherent vertical derivative"
+      ]
+    },
+    {
+      "priority": "P1",
+      "effort": "M",
+      "points": 5,
+      "id": "VS-13-012",
+      "title": "Agent outcomes: check a finished video against its brief, bounded revisions",
+      "status": "In Review",
+      "dependencies": [
+        "VS-13-010"
+      ],
+      "todoist_id": "6hvHh6Hxx6q3QmXC",
+      "evidence": [
+        "/Volumes/ToshibaODEA/agent-runs/loop-12h/evidence/iter28/real.txt: real pipeline MP4 failed duration, a scripted-model revision made a longer one, it passed with score 1.0, h264 1080x1920 aac; flow.txt: flow tests. No live Anthropic call; dashboard screen not built."
+      ],
+      "acceptance": [
+        "Checks are real ffprobe, ffmpeg and caption measurements",
+        "Revisions stop at the limit and every model call is charged to the budget",
+        "Off by default: the worker pass makes no query"
+      ]
+    },
+    {
+      "priority": "P1",
+      "effort": "S",
+      "points": 3,
+      "id": "VS-13-013",
+      "title": "Agent dashboard: video checks (outcomes) screen",
+      "status": "In Review",
+      "dependencies": [
+        "VS-13-012"
+      ],
+      "todoist_id": "6hvHrh3X37CcFPrC",
+      "evidence": [
+        "/Volumes/ToshibaODEA/agent-runs/loop-12h/evidence/iter29: browser-pass.txt, browser-fail.txt, browser-stop.txt each 1 passed in Chrome on real API, real worker and real renders with a scripted model; ffprobe.txt h264 1080x1920 aac with captions.srt; outcomes.png. No live Anthropic call."
+      ],
+      "acceptance": [
+        "Each check shows status, brief, revisions and every video's results, updating with no reload",
+        "Stop checking closes an open check",
+        "The server's revision message is not shown as the user's words"
+      ]
+    },
+    {
+      "priority": "P1",
+      "effort": "S",
+      "points": 3,
+      "id": "VS-13-014",
+      "title": "Agent edit surface: every API create and edit option, or a stated reason",
+      "status": "In Review",
+      "dependencies": [
+        "VS-13-013"
+      ],
+      "todoist_id": "6hvJ29M6VmRjJ5Qj",
+      "evidence": [
+        "/Volumes/ToshibaODEA/agent-runs/loop-12h/evidence/iter30: scoped-tests.txt; restyled.png; ffprobe.txt. docs/agent/EDIT-SURFACE.md is read by tests/test_agent_surface.py. No live Anthropic call."
+      ],
+      "acceptance": [
+        "Every /v1 route outside /v1/agent has a tool or a stated reason, enforced by a test",
+        "Every request option of the create and edit routes reaches its tool, enforced by a test",
+        "edit_job can change the look of all captions, proved on a real MP4",
+        "The trace shows a refused, denied, declined and approved tool call, with results and cost",
+        "What the API cannot do is listed, not claimed"
       ]
     }
   ],

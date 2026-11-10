@@ -1,5 +1,6 @@
 """Per-request GraphQL context and the bridge from REST handlers to GraphQL errors."""
 
+import dataclasses
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -7,6 +8,7 @@ from typing import Any
 import strawberry
 from fastapi import HTTPException
 from graphql import GraphQLError
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from strawberry.fastapi import BaseContext
 
@@ -31,6 +33,16 @@ class GqlContext(BaseContext):
 
 
 Info = strawberry.Info[GqlContext, None]
+
+
+def from_rest[T](cls: type[T], out: BaseModel, **overrides: Any) -> T:
+    """Build a GraphQL type from a REST model, reading by name only the fields the GraphQL type declares.
+
+    A REST field the GraphQL type does not declare is ignored, so a field added to the REST model cannot
+    crash a resolver. A declared field the REST model lacks raises AttributeError: that is a real bug.
+    """
+    data = {f.name: getattr(out, f.name) for f in dataclasses.fields(cls) if f.name not in overrides}
+    return cls(**data, **overrides)
 
 
 def rest[T](fn: Callable[..., T], *args: Any, **kw: Any) -> T:

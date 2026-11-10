@@ -82,6 +82,7 @@ type AgentRun {
   error: String
   model: String!
   asks: [AgentAsk!]
+  interruptedAt: DateTime
   toolCalls: Int!
   modelCalls: Int!
   inputTokens: Int!
@@ -192,6 +193,7 @@ type Job {
   id: UUID!
   topic: String!
   template: String!
+  kind: String!
   sourceJobId: UUID
   sourceUploadId: UUID
   status: String!

@@ -4,10 +4,11 @@ import uuid
 from datetime import datetime
 
 import strawberry
+from fastapi import Response
 from strawberry.scalars import JSON
 
 from video_studio import agent_api, agent_schedule_api
-from video_studio.gql.context import Info, rest
+from video_studio.gql.context import Info, from_rest, rest
 
 
 def _limit(limit: int, top: int = 100) -> int:
@@ -76,6 +77,7 @@ class AgentRun:
     error: str | None
     model: str
     asks: list[AgentAsk] | None
+    interrupted_at: datetime | None
     tool_calls: int
     model_calls: int
     input_tokens: int
@@ -89,9 +91,8 @@ class AgentRun:
 
     @classmethod
     def of(cls, out: agent_api.RunOut) -> "AgentRun":
-        data = out.model_dump(exclude={"asks"})
         asks = None if out.asks is None else [AgentAsk(**a.model_dump()) for a in out.asks]
-        return cls(**data, asks=asks)
+        return from_rest(cls, out, asks=asks)
 
 
 @strawberry.type
@@ -200,14 +201,29 @@ class AgentMutation:
     def send_agent_message(self, info: Info, conversation_id: uuid.UUID, text: str) -> AgentTurn:
         body = agent_api.MessageCreate(text=text)
         return AgentTurn.of(
-            rest(agent_api.send_message, conversation_id, body, info.context.tenant_id, info.context.db)
+            rest(
+                agent_api.send_message,
+                conversation_id,
+                body,
+                info.context.tenant_id,
+                info.context.db,
+                Response(),  # REST sets 202 only for wait=false; the GraphQL mutation always waits
+            )
         )
 
     @strawberry.mutation
     def answer_agent_run(self, info: Info, conversation_id: uuid.UUID, run_id: uuid.UUID, approve: bool) -> AgentTurn:
         body = agent_api.AnswerCreate(approve=approve)
         return AgentTurn.of(
-            rest(agent_api.answer_run, conversation_id, run_id, body, info.context.tenant_id, info.context.db)
+            rest(
+                agent_api.answer_run,
+                conversation_id,
+                run_id,
+                body,
+                info.context.tenant_id,
+                info.context.db,
+                Response(),  # as send_agent_message: the GraphQL mutation always waits
+            )
         )
 
 

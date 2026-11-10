@@ -6,7 +6,7 @@ from datetime import datetime
 import strawberry
 
 from video_studio import api
-from video_studio.gql.context import Info, rest
+from video_studio.gql.context import Info, from_rest, rest
 
 
 @strawberry.type
@@ -14,6 +14,7 @@ class Job:
     id: uuid.UUID
     topic: str
     template: str
+    kind: str
     source_job_id: uuid.UUID | None
     source_upload_id: uuid.UUID | None
     status: str
@@ -29,9 +30,7 @@ class Job:
 
     @classmethod
     def of(cls, out: api.JobOut) -> "Job":
-        data = out.model_dump(exclude={"options", "result"})
-        data["status"] = out.status.value
-        return cls(**data)
+        return from_rest(cls, out, status=out.status.value)
 
 
 @strawberry.type
