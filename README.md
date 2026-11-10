@@ -60,10 +60,10 @@ Model routing:
 
 | Role | Model | Where it runs |
 |---|---|---|
-| Script (default) | `z-ai/glm-5.3` (`VS_OPENROUTER_MODEL`) | OpenRouter |
-| Director writer and judge | `anthropic/claude-sonnet-5` | OpenRouter |
-| Director cheap roles | `anthropic/claude-haiku-5.5` (`VS_DIRECTOR_CHEAP_MODEL`) | OpenRouter |
-| Conversational agent | `claude-haiku-5-5` (`agent_model` in `src/video_studio/config.py`) | Anthropic API directly (`VS_ANTHROPIC_API_KEY`) |
+| Script (default) | `anthropic/claude-haiku-5.5` (`VS_OPENROUTER_MODEL`) | OpenRouter |
+| Director writer and judge | `anthropic/claude-haiku-5.5` (`VS_DIRECTOR_WRITER_MODEL`, `VS_DIRECTOR_JUDGE_MODEL`) | OpenRouter |
+| Orchestrator (brief, planning) | `z-ai/glm-5.3` (`VS_ORCHESTRATOR_MODEL`) | OpenRouter |
+| Conversational agent | Claude Haiku 5.5 (`agent_model` in `src/video_studio/config.py`) | Anthropic API with `VS_ANTHROPIC_API_KEY`; OpenRouter when only `VS_OPENROUTER_API_KEY` is set |
 
 Outside Docker, `.env.example` ships `VS_REDIS_URL` with a `<VS_REDIS_PASSWORD>` placeholder: replace it with your
 password. `VS_DATABASE_URL` in `.env.example` points at the Compose Postgres on `localhost:55432`.
