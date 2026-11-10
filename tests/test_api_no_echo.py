@@ -206,3 +206,189 @@ def test_voicebox_private_address_is_not_echoed(client, make_tenant, monkeypatch
     assert r.status_code == 422
     assert "10.99.88.77" not in r.text and "sec9-priv" not in r.text
     assert "non-public" in r.json()["detail"][0]["msg"]
+
+
+def test_medical_refusals_do_not_echo_substance_or_dose(client, make_tenant, monkeypatch):
+    from video_studio.config import get_settings
+
+    settings = get_settings()
+    _, h = make_tenant()
+    monkeypatch.setattr(settings, "research", "off")
+    draft = client.post(
+        "/v1/drafts",
+        json={"topic": "How tides work", "script": "SEC9MARKER7f3amab pulls the sea toward the moon."},
+        headers=h,
+    ).json()
+    clean = client.post(
+        "/v1/drafts",
+        json={"topic": "How tides work", "script": "The moon pulls the sea toward it every day."},
+        headers=h,
+    ).json()
+
+    monkeypatch.setattr(settings, "research", "auto")
+    probes = [
+        ("post", "/v1/scripts", {"topic": "SEC9MARKER7f3amab overview"}),
+        ("post", "/v1/scripts", {"topic": "Take 987654321mg daily"}),
+        ("post", "/v1/scripts", {"topic": "Tendon care", "script": "SEC9MARKER7f3aglutide is discussed online."}),
+        ("post", "/v1/drafts", {"topic": "SEC9MARKER7f3arelin overview"}),
+        ("post", "/v1/drafts", {"topic": "How tides work", "script": "[SEC9MARKER7f3amab] The moon pulls the ocean."}),
+        ("patch", f"/v1/drafts/{clean['id']}", {"title": "SEC9MARKER7f3amab"}),
+        ("post", f"/v1/drafts/{draft['id']}/render", {}),
+        ("post", "/v1/fish-agent/action", {"action": "create_draft", "arguments": {"topic": "SEC9MARKER7f3amab"}}),
+    ]
+    for method, url, payload in probes:
+        r = getattr(client, method)(url, json=payload, headers=h)
+        assert r.status_code == 422, f"{method} {url}: {r.status_code} {r.text}"
+        assert "SEC9MARKER7f3a" not in r.text and "987654321" not in r.text, f"{method} {url}: {r.text}"
+
+
+def test_extra_forbidden_keys_are_not_echoed_in_loc(client, make_tenant):
+    _, h = make_tenant()
+    r = client.post("/v1/presets", json={"kind": "preset", "name": "Daily", MARKER: "x"}, headers=h)
+    assert r.status_code == 422 and MARKER not in r.text
+    assert r.json()["detail"][0]["loc"] == ["body"]
+
+    r = client.post("/v1/presets", json={"kind": "preset", "name": "Daily", "config": {MARKER: 1}}, headers=h)
+    assert r.status_code == 422 and MARKER not in r.text
+    assert r.json()["detail"][0]["loc"] == ["body", "config"]
+    assert all(set(e) == {"loc", "msg", "type"} for e in r.json()["detail"])
+
+    r = client.post(
+        "/v1/presets",
+        json={"kind": "brand_kit", "name": "Kit", "config": {"colors": {MARKER: "#ffffff"}}},
+        headers=h,
+    )
+    assert r.status_code == 422 and MARKER not in r.text
+    assert r.json()["detail"][0]["loc"] == ["body", "config", "colors"]
+
+    r = client.post(
+        "/v1/fish-agent/action",
+        json={"action": "create_draft", "arguments": {"topic": "How tides work", MARKER: 1}},
+        headers=h,
+    )
+    assert r.status_code == 422 and MARKER not in r.text
+    assert all(e["loc"] and set(e) == {"loc", "msg", "type"} for e in r.json()["detail"])
+
+
+def test_agent_tool_modes_unknown_key_is_not_echoed_in_loc(client, make_tenant):
+    import uuid
+
+    from video_studio.db import AgentConversation, session_scope
+
+    tenant_id, h = make_tenant()
+    with session_scope() as db:
+        conv = AgentConversation(tenant_id=uuid.UUID(tenant_id), title="sec9")
+        db.add(conv)
+        db.flush()
+        cid = str(conv.id)
+    for bad_mode in ("never", "ask"):
+        r = client.put(f"/v1/agent/conversations/{cid}/tool-modes", json={"modes": {MARKER: bad_mode}}, headers=h)
+        assert r.status_code == 422 and MARKER not in r.text, r.text
+
+
+def test_pack_transition_without_effects_does_not_echo_transition(client, make_tenant, monkeypatch):
+    from pydantic import ValidationError
+
+    from video_studio.templates import Look
+    from video_studio.validation_errors import public_errors
+
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    monkeypatch.setattr("video_studio.voices.check_choice", lambda settings, voice: None)
+    _, h = make_tenant()
+
+    r = client.post("/v1/jobs", json={"topic": "Why cats purr", "transition": "film-burn", "effects": False}, headers=h)
+    assert r.status_code == 422 and "film-burn" not in r.text
+
+    r = client.post(
+        "/v1/presets",
+        json={"kind": "preset", "name": "Pack", "config": {"transition": "film-burn", "effects": False}},
+        headers=h,
+    )
+    assert r.status_code == 422 and "film-burn" not in r.text
+    assert r.json()["detail"][0]["loc"] == ["body", "config"]
+
+    preset = client.post(
+        "/v1/presets",
+        json={"kind": "preset", "name": "Burn", "config": {"transition": "film-burn"}},
+        headers=h,
+    ).json()
+    r = client.post(
+        "/v1/jobs",
+        json={"topic": "Why cats purr", "preset_id": preset["id"], "effects": False},
+        headers=h,
+    )
+    assert r.status_code == 422 and "film-burn" not in r.text
+
+    with pytest.raises(ValidationError) as exc:
+        Look(transition="film-burn", effects=False)
+    assert "film-burn" not in str(public_errors(exc.value.errors()))
+
+
+def test_translation_same_language_and_experiment_unknown_variant_do_not_echo(
+    client, make_tenant, data_dir, monkeypatch
+):
+    import uuid
+
+    from video_studio.db import Job, JobStatus, session_scope
+    from video_studio.storage import job_dir
+
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    tenant_id, h = make_tenant("sec9-biz", plan="business")
+    with session_scope() as db:
+        job = Job(
+            tenant_id=uuid.UUID(tenant_id),
+            topic="How tides work",
+            template="bold",
+            status=JobStatus.SUCCEEDED,
+            result={"caption_language": "es"},
+        )
+        db.add(job)
+        db.flush()
+        jid = str(job.id)
+    jdir = job_dir(data_dir, uuid.UUID(tenant_id), uuid.UUID(jid))
+    jdir.mkdir(parents=True, exist_ok=True)
+    (jdir / "output.mp4").write_bytes(b"mp4")
+
+    r = client.post(f"/v1/jobs/{jid}/translations", json={"language": "es"}, headers=h)
+    assert r.status_code == 422
+    assert "already in es" not in r.text
+    assert "already in that language" in r.text
+
+    exp = client.post("/v1/experiments", json={"topic": "Why cats purr", "templates": ["bold", "calm"]}, headers=h)
+    assert exp.status_code == 202
+    obs = {"variant": "D", "impressions": 10, "views": 5, "watch_seconds": 1.0, "likes": 0}
+    r = client.post(f"/v1/experiments/{exp.json()['id']}/observations", json=obs, headers=h)
+    assert r.status_code == 422
+    assert r.json()["detail"] == "unknown variant for this experiment"
+
+
+def test_uuid_and_union_tag_validation_errors_do_not_echo_input(client, make_tenant):
+    _, h = make_tenant()
+    r = client.get(f"/v1/jobs/{MARKER}", headers=h)
+    assert r.status_code == 422
+    assert MARKER not in r.text and "`S`" not in r.text
+    assert r.json()["detail"][0]["msg"] == "Input should be a valid UUID"
+
+    r = client.post(
+        "/v1/studio/projects/00000000-0000-0000-0000-000000000000/edits",
+        json={"ops": [{"op": MARKER}]},
+        headers=h,
+    )
+    assert r.status_code == 422
+    assert MARKER not in r.text
+
+
+def test_studio_import_and_voicebox_bad_urls_are_422_without_echo(client, make_tenant):
+    _, h = make_tenant()
+    for bad_url in (
+        f"https://example.com:{MARKER}/a.mp4",
+        f"https://[{MARKER}]/a.mp4",
+        f"https://user:{MARKER}@example.com/a.mp4",
+    ):
+        r = client.post("/v1/studio/media/import", json={"url": bad_url}, headers=h)
+        assert r.status_code == 422, f"{bad_url}: {r.status_code} {r.text}"
+        assert MARKER not in r.text, f"{bad_url}: {r.text}"
+
+    r = client.put("/v1/integrations/voicebox", json={"base_url": f"https://[{MARKER}]"}, headers=h)
+    assert r.status_code == 422
+    assert MARKER not in r.text

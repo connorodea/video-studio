@@ -74,3 +74,20 @@ def test_refusal_names_neither_the_host_nor_the_address(monkeypatch, caplog):
         netguard.public_addresses("sec9-priv-host.example.com", 443)
     assert "10.99.88.77" not in str(err.value) and "sec9-priv" not in str(err.value)
     assert err.value.retryable is False
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://cdn.example:SEC9badport/v.mp4",
+        "https://cdn.example:99999/v.mp4",
+        "https://[SEC9badipv6]/v.mp4",
+        "https://user:SEC9secret@cdn.example/v.mp4",
+        "sec9scheme://cdn.example/v.mp4",
+    ],
+)
+def test_malformed_url_port_ipv6_and_credentials_are_refused_without_echo(url):
+    with pytest.raises(ProviderError) as err:
+        netguard.require_public_https(url)
+    assert err.value.retryable is False
+    assert "SEC9" not in str(err.value) and "sec9" not in str(err.value)

@@ -88,7 +88,10 @@ def _is_direct_loopback(request: Request) -> bool:
         if request.headers.get(hdr):
             return False
     host_header = request.headers.get("host", "")
-    hostname = (urlsplit(f"//{host_header}").hostname or "").lower()
+    try:
+        hostname = (urlsplit(f"//{host_header}").hostname or "").lower()
+    except ValueError:
+        return False
     if hostname not in _LOOPBACK_HOSTS:
         return False
     client_host = (request.client.host if request.client else "").lower()
@@ -107,7 +110,10 @@ def _require_same_origin(request: Request) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin preview request refused")
     origin = (request.headers.get("origin") or "").strip()
     if origin:
-        origin_host = (urlsplit(origin).hostname or "").lower()
+        try:
+            origin_host = (urlsplit(origin).hostname or "").lower()
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin preview request refused") from exc
         if origin_host not in _LOOPBACK_HOSTS:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin preview request refused")
 

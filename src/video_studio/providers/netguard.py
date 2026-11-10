@@ -53,9 +53,13 @@ def public_addresses(host: str, port: int) -> list[str]:
 
 
 def require_public_https(url: str) -> None:
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError as exc:
+        raise ProviderError("invalid URL", retryable=False) from exc
     if parts.scheme != "https" or not parts.hostname:
-        raise ProviderError(
-            f"refusing non-https download URL from provider: {parts.scheme or '?'}://...", retryable=False
-        )
-    public_addresses(parts.hostname, parts.port or 443)
+        raise ProviderError("refusing non-https download URL", retryable=False)
+    if parts.username or parts.password:
+        raise ProviderError("refusing URL with embedded credentials", retryable=False)
+    public_addresses(parts.hostname, port or 443)

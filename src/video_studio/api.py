@@ -203,7 +203,7 @@ class JobCreate(BaseModel):
         from video_studio.templates import PACK_TRANSITIONS
 
         if self.transition in PACK_TRANSITIONS and not self.effects:
-            raise ValueError(f"transition {self.transition!r} comes from the effects pack; it needs effects on")
+            raise ValueError("this transition comes from the effects pack; it needs effects on")
         if self.source_upload_id is not None and self.visuals is not None:
             raise ValueError("visuals apply only to a job made from a topic")
         if self.source_upload_id is not None and self.caption_options():
@@ -590,9 +590,7 @@ def _fill_preset_defaults(body: JobCreate, defaults_by_kind: dict[str, dict]) ->
             elif getattr(body, key) is None:
                 setattr(body, key, value)
     if body.transition in PACK_TRANSITIONS and not body.effects:
-        raise _unprocessable(
-            "transition", f"transition {body.transition!r} comes from the effects pack; it needs effects on"
-        )
+        raise _unprocessable("transition", "this transition comes from the effects pack; it needs effects on")
     if body.caption_emoji is not None and body.caption_style is None and body.channel_id is None:
         raise _unprocessable("caption_emoji", "caption_emoji needs a caption_style (none set here or on the preset)")
 
@@ -1452,7 +1450,7 @@ def translate_job(job_id: uuid.UUID, body: TranslationCreate, tenant_id: TenantI
         raise HTTPException(status.HTTP_409_CONFLICT, "only succeeded jobs can be translated")
     result = parent.result or {}
     if body.language == (result.get("caption_language") or result.get("language")):
-        raise _unprocessable("language", f"the captions are already in {body.language}")
+        raise _unprocessable("language", "the captions are already in that language")
     src = job_dir(get_settings().data_dir, tenant_id, parent.id)
     if (src / "research.json").exists():
         # The fact-check covers the English words. A new translation has not been checked, so it must not carry
@@ -1694,7 +1692,7 @@ def record_observation(experiment_id: uuid.UUID, body: ObservationIn, tenant_id:
     exp = _owned_experiment(db, tenant_id, experiment_id)
     known = set(db.scalars(select(ExperimentVariant.key).where(ExperimentVariant.experiment_id == exp.id)))
     if body.variant not in known:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"unknown variant {body.variant}")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown variant for this experiment")
     if body.views > body.impressions:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "views cannot exceed impressions")
     db.add(ExperimentObservation(experiment_id=exp.id, **body.model_dump()))
