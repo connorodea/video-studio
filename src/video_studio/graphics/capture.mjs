@@ -1,6 +1,6 @@
 // Headless frame capture for video_studio.graphics. Driven by render.py; not a standalone tool.
 //
-//   node capture.mjs --probe <playwright index.mjs>   exit 0 when Chromium launches
+//   node capture.mjs --probe <playwright index.mjs>   exit 0 when Chromium launches and renders a probe page
 //   node capture.mjs <config.json>                    writes config.frames x (uint32 BE length + PNG) to stdout
 //
 // Everything diagnostic goes to stderr, so stdout carries only frame bytes.
@@ -12,6 +12,7 @@ const CHROMIUM_ARGS = [
   "--use-angle=swiftshader",
   "--enable-unsafe-swiftshader",
   "--ignore-gpu-blocklist",
+  "--disable-dev-shm-usage",
   "--font-render-hinting=none",
   "--disable-lcd-text",
   "--hide-scrollbars",
@@ -19,8 +20,16 @@ const CHROMIUM_ARGS = [
   "--disable-background-timer-throttling",
   "--disable-renderer-backgrounding",
   "--disable-backgrounding-occluded-windows",
-  "--disable-features=Translate,MediaRouter,OptimizationHints",
+  "--disable-features=Translate,MediaRouter,OptimizationHints,WebRtcHideLocalIpsWithMdns",
+  // Network & WebRTC egress blackhole: even 127.0.0.1/::1 is forced into an unresolvable proxy.
+  "--host-resolver-rules=MAP * ~NOTFOUND",
+  "--proxy-server=socks5://sandbox.invalid:1",
+  "--proxy-bypass-list=<-loopback>",
+  "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+  "--enforce-webrtc-ip-handling-policy",
 ];
+
+const MAX_CONSOLE_ERRORS = 32;
 
 const fail = (message, code) => {
   process.stderr.write(`capture: ${message}\n`);
@@ -44,15 +53,64 @@ function writeFrame(png) {
   });
 }
 
+function withTimeout(promise, ms, label) {
+  let timer = null;
+  return Promise.race([
+    promise.finally(() => {
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+    }),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms} ms`)), ms);
+    }),
+  ]);
+}
+
 const [, , first, second] = process.argv;
 if (!first) {
   fail("usage: capture.mjs <config.json> | --probe <playwright entry>", 2);
 }
 
 if (first === "--probe") {
-  const chromium = await loadChromium(second);
-  const browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS });
-  await browser.close();
+  const probeWatchdog = setTimeout(() => fail("probe timed out", 3), 15_000);
+  let closing = false;
+  let browser = null;
+  try {
+    const chromium = await loadChromium(second);
+    browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS, timeout: 15_000 });
+    browser.on("disconnected", () => {
+      if (!closing) {
+        fail("Chromium disconnected during probe", 4);
+      }
+    });
+    const context = await browser.newContext({
+      viewport: { width: 16, height: 16 },
+      deviceScaleFactor: 1,
+      serviceWorkers: "block",
+      acceptDownloads: false,
+    });
+    context.setDefaultTimeout(10_000);
+    context.setDefaultNavigationTimeout(10_000);
+    const page = await withTimeout(context.newPage(), 10_000, "probe newPage");
+    page.on("crash", () => {
+      if (!closing) {
+        fail("Chromium page crashed during probe", 4);
+      }
+    });
+    await page.setContent("<!doctype html><p>ok</p>", { waitUntil: "load", timeout: 10_000 });
+    await page.screenshot({ type: "png", scale: "css" });
+  } catch (error) {
+    closing = true;
+    clearTimeout(probeWatchdog);
+    if (browser) {
+      await browser.close().catch(() => {});
+    }
+    fail(error?.message || String(error), 1);
+  }
+  closing = true;
+  clearTimeout(probeWatchdog);
+  await browser.close().catch(() => {});
   process.stdout.write("ok\n");
   process.exit(0);
 }
@@ -60,7 +118,15 @@ if (first === "--probe") {
 const cfg = JSON.parse(fs.readFileSync(first, "utf8"));
 const chromium = await loadChromium(cfg.playwright);
 const watchdog = setTimeout(() => fail(`wall-clock limit ${cfg.timeoutMs} ms exceeded`, 3), cfg.timeoutMs);
-const browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS });
+let closing = false;
+let runError = null;
+const browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS, timeout: cfg.timeoutMs });
+browser.on("disconnected", () => {
+  if (!closing) {
+    fail("Chromium browser disconnected unexpectedly", 4);
+  }
+});
+
 try {
   const context = await browser.newContext({
     viewport: { width: cfg.width, height: cfg.height },
@@ -70,28 +136,62 @@ try {
     serviceWorkers: "block",
     acceptDownloads: false,
   });
+  context.setDefaultTimeout(cfg.timeoutMs);
+  context.setDefaultNavigationTimeout(cfg.timeoutMs);
+  context.on("page", (p) => {
+    p.on("crash", () => {
+      if (!closing) {
+        fail("Chromium page crashed", 4);
+      }
+    });
+  });
+
   await context.addInitScript({ content: cfg.initScript });
-  // Sandbox: the scene is inlined, so nothing may load. data: and blob: are the only schemes allowed.
+  // Sandbox: the scene is inlined, so only data: URLs may load; blob:, file:, http(s): and ws(s): are aborted.
   await context.route("**/*", (route) => {
     const url = route.request().url();
-    if (url.startsWith("data:") || url.startsWith("blob:")) {
+    if (url.startsWith("data:")) {
       return route.continue();
     }
     return route.abort("blockedbyclient");
   });
+  if (typeof context.routeWebSocket === "function") {
+    await context.routeWebSocket("**/*", (ws) => {
+      ws.close({ code: 1008, reason: "Blocked by graphics sandbox" });
+    });
+  }
 
-  const page = await context.newPage();
+  const startupMs = Math.min(cfg.timeoutMs, 30_000);
+  const page = await withTimeout(context.newPage(), startupMs, "Chromium newPage");
+  page.on("crash", () => {
+    if (!closing) {
+      fail("Chromium page crashed", 4);
+    }
+  });
   page.on("dialog", (dialog) => {
     dialog.dismiss().catch(() => {});
   });
-  page.on("pageerror", (error) => process.stderr.write(`page error: ${error.message}\n`));
+
+  let firstPageError = null;
+  let consoleErrors = 0;
+  page.on("pageerror", (error) => {
+    const msg = (error?.message || String(error)).slice(0, 500);
+    if (firstPageError === null) {
+      firstPageError = msg;
+    }
+    process.stderr.write(`page error: ${msg}\n`);
+  });
   page.on("console", (message) => {
-    if (message.type() === "error") {
-      process.stderr.write(`console.error: ${message.text()}\n`);
+    if (message.type() === "error" && consoleErrors < MAX_CONSOLE_ERRORS) {
+      consoleErrors += 1;
+      process.stderr.write(`console.error: ${message.text().slice(0, 500)}\n`);
     }
   });
 
   await page.setContent(cfg.html, { waitUntil: "load", timeout: cfg.timeoutMs });
+  if (firstPageError !== null) {
+    throw new Error(`uncaught page error: ${firstPageError}`);
+  }
   if (cfg.transparent) {
     await page.addStyleTag({ content: "html,body{background:transparent !important}" });
   }
@@ -99,6 +199,9 @@ try {
 
   for (let i = 0; i < cfg.frames; i += 1) {
     await page.evaluate((t) => window.__vsSeekFrame(t), i / cfg.fps);
+    if (firstPageError !== null) {
+      throw new Error(`uncaught page error: ${firstPageError}`);
+    }
     const png = await page.screenshot({
       type: "png",
       omitBackground: cfg.transparent,
@@ -107,8 +210,14 @@ try {
     });
     await writeFrame(png);
   }
+} catch (error) {
+  runError = error;
 } finally {
+  closing = true;
   clearTimeout(watchdog);
-  await browser.close();
+  await browser.close().catch(() => {});
+}
+if (runError !== null) {
+  fail(runError?.message || String(runError), 1);
 }
 process.exit(0);

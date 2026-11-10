@@ -18,10 +18,11 @@
       const W = window.innerWidth;
       const H = window.innerHeight;
 
-      const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
+      const transparent = Boolean(window.__vsTransparent);
+      const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: transparent });
       renderer.setPixelRatio(1);
       renderer.setSize(W, H);
-      renderer.setClearColor(0x0b1020, 1);
+      renderer.setClearColor(0x0b1020, transparent ? 0 : 1);
       document.body.appendChild(renderer.domElement);
 
       const scene = new THREE.Scene();

@@ -94,3 +94,10 @@ SOFTWARE.
   three.js authors.
 - Vendored at `src/video_studio/graphics/vendor/three.min.js` with its licence in `vendor/three.LICENSE`. Inlined into
   the `three_title` scene template by `video_studio.graphics.render`. Licence checked before vendoring (MIT).
+
+## Playwright & Chromium Headless Shell (subprocess driver, no code included)
+
+- Source: https://github.com/microsoft/playwright at `@playwright/test@1.64.1`, Apache License 2.0, Copyright Microsoft
+  Corporation; Chromium Headless Shell, BSD-3-Clause License, Copyright The Chromium Authors.
+- Installed in `/opt/playwright` inside the container image and driven as an isolated Node subprocess by
+  `video_studio.graphics.render` (`capture.mjs`); no Playwright or Chromium code is copied or imported into Python.
