@@ -206,6 +206,9 @@ only with words it can find in the captions.
 | `get_batch`, `get_experiment` | read a batch or template experiment the user started | no |
 | `list_uploads`, `get_upload` | read this account's uploaded files | no |
 | `caption_upload` | caption and cut a ready video upload, as `POST /v1/jobs` with `source_upload_id` | yes |
+| `find_scenes` | find scene cuts and scene start/end times in an upload, studio project or finished video | no |
+| `sync_to_beat` | find beat times in an upload, studio project or finished video and snap cut times to the nearest beat | no |
+| `make_chart` | make a 9:16 animated bar-chart video from a plain request and two-column CSV data | yes |
 | `get_captions` | a finished video's captions | no |
 | `edit_job`, `export_job` | a new video with changed caption words, timing or look, or in another shape | yes |
 | `list_job_files` | a finished job's file names, without links | no |

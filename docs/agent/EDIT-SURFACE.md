@@ -9,7 +9,9 @@ reads the route table below: it fails if a route is missing or a tool does not e
 | Subject | The agent can | The API cannot yet |
 |---|---|---|
 | Script | write, store, change and delete a draft; narrate given text | |
-| Scenes | choose template and transition when it starts a video | reorder scenes, replace or remake one scene after render (VS-08-004) |
+| Scenes | choose template and transition when it starts a video; find scene cuts and scene start/end times in an upload, studio project or finished video (`find_scenes`) | reorder scenes, replace or remake one scene after render (VS-08-004) |
+| Beats | find musical beat times in an upload, studio project or finished video and snap cut times to the nearest beat (`sync_to_beat`) | re-render an existing video with beat-snapped cuts alone |
+| Charts | make a 9:16 animated bar-chart video from a plain request and two-column CSV data (`make_chart`) | chart types other than bar charts |
 | Captions | change words, timing and the look of all captions; style, font and icons at start; caption and cut an upload, including pause pace, bad-take removal, zoom style, hook template, aspect and B-roll | change one caption's look alone |
 | Effects | turn the template's effects on or off at start | change effects on a finished video: make a new one |
 | Voice | choose voice and speed, or narrate with an audio upload, at start | change the voice of a finished video: make a new one (the edit reuses the narration) |
@@ -29,9 +31,9 @@ the model to send that caption's present words.
 
 | Route | Tool | Why none |
 |---|---|---|
-| `POST /v1/jobs` | `create_job`, `caption_upload` | |
+| `POST /v1/jobs` | `create_job`, `caption_upload`, `make_chart` | |
 | `GET /v1/jobs` | `list_jobs` | |
-| `GET /v1/jobs/{job_id}` | `get_job` | |
+| `GET /v1/jobs/{job_id}` | `get_job`, `find_scenes`, `sync_to_beat` | |
 | `POST /v1/jobs/{job_id}/cancel` | `cancel_job` | |
 | `POST /v1/jobs/{job_id}/edits` | `edit_job` | |
 | `POST /v1/jobs/{job_id}/exports` | `export_job` | |

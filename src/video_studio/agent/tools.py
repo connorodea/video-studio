@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import func, select
 
 from video_studio import api, caption_api, draft_api, studio_api, upload_api
@@ -225,6 +225,64 @@ class Remember(_Params):
 
 class NoteRef(_Params):
     note_id: uuid.UUID
+
+
+class FindScenes(_Params):
+    upload_id: uuid.UUID | None = Field(default=None, description="Ready video upload to find scenes in")
+    project_id: uuid.UUID | None = Field(default=None, description="Studio project whose video to find scenes in")
+    job_id: uuid.UUID | None = Field(default=None, description="Finished video job to find scenes in")
+    threshold: float = Field(
+        default=0.3,
+        gt=0.0,
+        lt=1.0,
+        description="How big a visual change counts as a scene cut (between 0 and 1; smaller finds more cuts)",
+    )
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "FindScenes":
+        if sum(x is not None for x in (self.upload_id, self.project_id, self.job_id)) != 1:
+            raise ValueError("pass one of upload_id, project_id or job_id")
+        return self
+
+
+class SyncToBeat(_Params):
+    upload_id: uuid.UUID | None = Field(default=None, description="Ready audio or video upload whose beat to detect")
+    project_id: uuid.UUID | None = Field(default=None, description="Studio project whose audio beat to detect")
+    job_id: uuid.UUID | None = Field(default=None, description="Finished video job whose beat to detect")
+    cuts_ms: list[int] | None = Field(
+        default=None, max_length=200, description="Cut times in milliseconds to snap to the nearest beat"
+    )
+    cuts_s: list[float] | None = Field(
+        default=None, max_length=200, description="Cut times in seconds to snap to the nearest beat"
+    )
+    max_shift_s: float = Field(
+        default=0.25, ge=0.0, le=2.0, description="Furthest a cut may move to reach a beat, in seconds"
+    )
+
+    @model_validator(mode="after")
+    def _valid_beat_request(self) -> "SyncToBeat":
+        if sum(x is not None for x in (self.upload_id, self.project_id, self.job_id)) != 1:
+            raise ValueError("pass one of upload_id, project_id or job_id")
+        if self.cuts_ms is not None and self.cuts_s is not None:
+            raise ValueError("pass cuts_ms or cuts_s, not both")
+        if any(t < 0 for t in (self.cuts_ms or [])):
+            raise ValueError("cut times must not be negative")
+        if any(t < 0.0 for t in (self.cuts_s or [])):
+            raise ValueError("cut times must not be negative")
+        return self
+
+
+class MakeChart(_Params):
+    request: str = Field(
+        min_length=3,
+        max_length=500,
+        description="What the bar chart should show, such as 'bar chart of monthly sales'",
+    )
+    csv: str = Field(
+        min_length=1,
+        max_length=20000,
+        description="Two-column CSV with a header row and one 'label,whole_number' row per bar (up to 30 rows)",
+    )
 
 
 class SetOutcome(Brief):
@@ -551,6 +609,182 @@ def _forget_note(c: Context, p: NoteRef) -> Any:
     from video_studio import agent_memory_api as memory_api
 
     return memory_api.delete_note(p.note_id, c.tenant_id, c.db)
+
+
+def _owned_media_path(
+    c: Context,
+    *,
+    upload_id: uuid.UUID | None,
+    project_id: uuid.UUID | None,
+    job_id: uuid.UUID | None,
+    allow_audio: bool,
+) -> Any:
+    from video_studio.db import JobStatus, UploadStatus
+    from video_studio.ingest import is_audio
+    from video_studio.render import RenderError
+    from video_studio.storage import job_dir
+    from video_studio.studio import sources
+    from video_studio.upload_api import source_path
+
+    settings = get_settings()
+    if upload_id is not None:
+        upload = upload_api._owned(c.db, c.tenant_id, upload_id)
+        if upload.status == UploadStatus.DELETED:
+            raise HTTPException(409, "this upload has been deleted; upload the file again")
+        if upload.status != UploadStatus.READY:
+            raise HTTPException(409, f"upload is {upload.status.value}, not ready")
+        if not allow_audio and is_audio(upload.filename):
+            raise HTTPException(422, "this upload is audio; choose a video upload to find scenes")
+        path = source_path(settings.data_dir, c.tenant_id, upload.id)
+        if not path.is_file():
+            raise HTTPException(409, "the uploaded file is no longer on disk; upload it again")
+        return path
+    if project_id is not None:
+        project = studio_api.owned_project(c.db, c.tenant_id, project_id)
+        try:
+            src_info = sources.locate(settings, project)
+        except RenderError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if not allow_audio and not src_info.has_video:
+            raise HTTPException(422, "this project is audio only; choose a video project to find scenes")
+        return src_info.path
+    job = api._owned_job(c.db, c.tenant_id, job_id)
+    api._require_files(job)
+    if job.status != JobStatus.SUCCEEDED:
+        raise HTTPException(409, "this video is not finished yet")
+    path = job_dir(settings.data_dir, c.tenant_id, job.id) / "output.mp4"
+    if not path.is_file():
+        raise HTTPException(409, "the finished video file is missing")
+    return path
+
+
+def _find_scenes(c: Context, p: FindScenes) -> dict:
+    from video_studio import scenes
+
+    path = _owned_media_path(c, upload_id=p.upload_id, project_id=p.project_id, job_id=p.job_id, allow_audio=False)
+    try:
+        found = scenes.detect_scenes(path, threshold=p.threshold)
+    except scenes.SceneError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {
+        "scenes": [
+            {
+                "index": i,
+                "start_s": round(start_s, 3),
+                "end_s": round(end_s, 3),
+                "start_ms": round(start_s * 1000),
+                "end_ms": round(end_s * 1000),
+            }
+            for i, (start_s, end_s) in enumerate(found, start=1)
+        ],
+        "cuts_ms": scenes.scene_cuts_ms(found),
+        "lines": scenes.format_scene_lines(found),
+    }
+
+
+def _sync_to_beat(c: Context, p: SyncToBeat) -> dict:
+    from video_studio import beats
+    from video_studio.timeline import Timeline
+
+    path = _owned_media_path(c, upload_id=p.upload_id, project_id=p.project_id, job_id=p.job_id, allow_audio=True)
+    try:
+        found_beats = beats.beat_times(path)
+    except beats.BeatError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if p.cuts_s is not None:
+        raw_cuts_s = [float(t) for t in p.cuts_s]
+    elif p.cuts_ms is not None:
+        raw_cuts_s = [t / 1000.0 for t in p.cuts_ms]
+    elif p.job_id is not None and (path.parent / "timeline.json").is_file():
+        tl = Timeline.model_validate_json((path.parent / "timeline.json").read_text())
+        raw_cuts_s = [v.start_ms / 1000.0 for v in tl.visuals()[1:]]
+    else:
+        raw_cuts_s = []
+    try:
+        snapped_s = beats.snap_cuts(raw_cuts_s, found_beats, max_shift=p.max_shift_s)
+    except beats.BeatError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {
+        "beats_s": [round(b, 3) for b in found_beats],
+        "beats_ms": [round(b * 1000) for b in found_beats],
+        "cuts_s": [round(t, 3) for t in snapped_s],
+        "cuts_ms": [round(t * 1000) for t in snapped_s],
+        "moved": sum(
+            1
+            for before, after in zip(raw_cuts_s, snapped_s, strict=True)
+            if round(before * 1000) != round(after * 1000)
+        ),
+    }
+
+
+def _make_chart(c: Context, p: MakeChart) -> Any:
+    import shutil
+
+    from video_studio.db import Job, JobStatus
+    from video_studio.graphics import chart_agent
+    from video_studio.research.llm import OpenRouterChat
+    from video_studio.storage import job_dir
+    from video_studio.templates import DEFAULT_TEMPLATE
+
+    existing = c.db.execute(
+        select(Job).where(Job.tenant_id == c.tenant_id, Job.idempotency_key == c.idempotency_key)
+    ).scalar_one_or_none()
+    if existing is not None:
+        return api._out(existing)
+    try:
+        chart_agent.parse_chart_csv(p.csv)
+    except chart_agent.ChartError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    settings = get_settings()
+    if not settings.openrouter_api_key and chart_agent.OpenRouterChat is OpenRouterChat:
+        raise HTTPException(503, "Charts are not set up on this server right now; try again later.")
+    api._admit_or_429(c.db, c.tenant_id)
+    now = utcnow()
+    job = Job(
+        tenant_id=c.tenant_id,
+        topic=api.JobCreate._clean(p.request),
+        template=DEFAULT_TEMPLATE,
+        status=JobStatus.RUNNING,
+        stage="render",
+        progress=0.1,
+        detail="render: chart",
+        started_at=now,
+        options={"kind": "chart"},
+        idempotency_key=c.idempotency_key,
+    )
+    c.db.add(job)
+    c.db.flush()
+    dst = job_dir(settings.data_dir, c.tenant_id, job.id)
+    try:
+        rendered = chart_agent.make_chart_video(
+            p.request,
+            p.csv,
+            dst / "output.mp4",
+            chat=chart_agent.OpenRouterChat(settings.openrouter_api_key),
+            model=settings.openrouter_model,
+        )
+    except chart_agent.ChartError as exc:
+        c.db.rollback()
+        shutil.rmtree(dst, ignore_errors=True)
+        raise HTTPException(422, str(exc)) from exc
+    summary = {
+        "width": rendered.width,
+        "height": rendered.height,
+        "fps": rendered.fps,
+        "frames": rendered.frames,
+        "duration_s": round(rendered.frames / rendered.fps, 3) if rendered.fps else 0.0,
+    }
+    (dst / "verify.json").write_text(json.dumps(summary, indent=2, sort_keys=True))
+    job.status = JobStatus.SUCCEEDED
+    job.stage = "done"
+    job.progress = 1.0
+    job.detail = "verified"
+    job.result = summary
+    job.finished_at = utcnow()
+    c.db.commit()
+    c.db.refresh(job)
+    audit("job.chart_created", job_id=str(job.id))
+    return api._out(job)
 
 
 def _list_projects(c: Context, p: ListProjects) -> list[dict]:
@@ -896,6 +1130,31 @@ _TOOLS = (
         ProjectRef,
         _delete_project,
         needs_grant=True,
+    ),
+    Tool(
+        "find_scenes",
+        (
+            "Find the scene cuts and scene start/end times in one of your videos "
+            "(an upload, studio project or finished job)."
+        ),
+        FindScenes,
+        _find_scenes,
+    ),
+    Tool(
+        "sync_to_beat",
+        "Find the musical beat times in one of your audio or video files and snap cut times to the nearest beat.",
+        SyncToBeat,
+        _sync_to_beat,
+    ),
+    Tool(
+        "make_chart",
+        (
+            "Make a 9:16 animated bar-chart video from a plain request and two-column CSV data. "
+            "Every number is checked against the CSV."
+        ),
+        MakeChart,
+        _make_chart,
+        paid=True,
     ),
 )
 TOOLS = tuple(sorted(_TOOLS, key=lambda t: t.name))
