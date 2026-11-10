@@ -5,6 +5,7 @@ of the finished audio with the script (when Whisper is installed) and has a visi
 failed final QA re-runs assembly once with the fixes it can make (narration gain, caption box).
 """
 
+import hashlib
 import json
 import logging
 import re
@@ -27,7 +28,7 @@ from video_studio.director.models import (
     Timing,
     Voice,
 )
-from video_studio.effects import EffectsSpec, load_library, plan_effects
+from video_studio.effects import EffectsSpec, beat_snapped_timeline, load_library, plan_effects, usable_effects
 from video_studio.providers.base import ProviderError
 from video_studio.render import RenderError, render, verify_output
 from video_studio.timeline import Asset, AudioClip, Caption, Card, Provenance, Timeline, VisualClip
@@ -68,7 +69,21 @@ def _still_motion(motion: str, kind: str, index: int) -> str:
 def effects_spec(ctx: Ctx) -> EffectsSpec | None:
     """The template's effects, plus a ducked music bed when the template has none (VS_DIRECTOR_MUSIC=auto)."""
     spec = ctx.template.effects
-    if ctx.settings.director_music == "auto" and (spec is None or not spec.music):
+    if ctx.settings.director_music == "off":
+        if spec is None or not spec.music:
+            return spec
+        stripped = spec.model_copy(update={"music": []})
+        if not (
+            stripped.transitions
+            or stripped.overlays
+            or stripped.luts
+            or stripped.fonts
+            or stripped.intro_sfx
+            or stripped.transition_sfx
+        ):
+            return None
+        return stripped
+    if spec is None or not spec.music:
         spec = (spec or EffectsSpec()).model_copy(update={"music": MUSIC, "music_gain_db": MUSIC_GAIN_DB, "duck": True})
     return spec
 
@@ -115,11 +130,44 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[st
             ),
         )
     ]
+    from video_studio.director.charts import maybe_insert_chart_shot
+
+    if "_chart_shot" not in ctx.artifacts:
+        ctx.artifacts["_chart_shot"] = maybe_insert_chart_shot(  # type: ignore[assignment]
+            [line.text for line in script.lines],
+            ctx.job_dir,
+            ctx.settings,
+            chat=ctx.director.chat,
+            model=ctx.director.config.models["writer"],
+            budget=ctx.director.budget,
+        )
+    chart: dict | None = ctx.artifacts.get("_chart_shot")  # type: ignore[assignment]
+    chart_shot_idx: int | None = None
+    if chart is not None and (ctx.job_dir / chart["rel_path"]).is_file() and timing.shots:
+        sidx = int(chart["sentence_index"])
+        chart_shot_idx = min(
+            range(len(timing.shots)),
+            key=lambda idx: abs(by_shot[timing.shots[idx].shot].line - sidx),
+        )
+
     for i, t in enumerate(timing.shots):
+        aid = f"visual_{i:02d}"
+        if i == chart_shot_idx and chart is not None:
+            chart_path = ctx.job_dir / chart["rel_path"]
+            tl_assets.append(
+                Asset(
+                    id=aid,
+                    kind="video",
+                    path=chart["rel_path"],
+                    sha256=hashlib.sha256(chart_path.read_bytes()).hexdigest(),
+                    provenance=Provenance(source="chart_agent", license="generated"),
+                )
+            )
+            items.append(VisualClip(asset_id=aid, start_ms=t.start_ms, duration_ms=t.duration_ms, motion="none"))
+            continue
         c = chosen[t.shot]
         cand = c.candidate
         assert cand is not None and c.file and c.sha256
-        aid = f"visual_{i:02d}"
         tl_assets.append(
             Asset(
                 id=aid,
@@ -173,6 +221,7 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[st
             ctx.seed,
             [t.start_ms for t in timing.shots[1:]],
             timing.duration_ms,
+            beat_sync=ctx.settings.beat_sync,
         )
     tl = Timeline(
         width=1080,
@@ -183,6 +232,8 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[st
         caption_style=style,
         effects=effects,
     )
+    if effects is not None and ctx.settings.effects_dir is not None:
+        tl = beat_snapped_timeline(tl, usable_effects(tl.effects, ctx.settings.effects_dir), ctx.settings.effects_dir)
     if ctx.sheet is not None:
         from video_studio.research.cards import add_research_cards, cited_sources, description
 

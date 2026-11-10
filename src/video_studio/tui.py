@@ -1,6 +1,7 @@
 """Terminal visuals for the CLI: live pipeline progress, frame thumbnails, timeline strip, waveform."""
 
 import array
+import json
 import shutil
 import subprocess
 import time
@@ -94,17 +95,75 @@ def batch_table(batch: dict, started: float) -> Table:
     return t
 
 
+def _fmt_chapter_ms(start_ms: int) -> str:
+    seconds = max(0, int(start_ms) // 1000)
+    if seconds >= 3600:
+        hours, rem = divmod(seconds, 3600)
+        return f"{hours}:{rem // 60:02d}:{rem % 60:02d}"
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def _finisher_label(raw: object) -> str | None:
+    if isinstance(raw, dict):
+        raw = raw.get("finisher")
+    if not isinstance(raw, str):
+        return None
+    key = raw.strip().lower()
+    if key in ("", "off", "none"):
+        return None
+    if key in ("resolve", "davinci", "davinci resolve"):
+        return "DaVinci Resolve"
+    if key == "ffmpeg":
+        return "FFmpeg"
+    return raw.strip()
+
+
+def _read_metadata(files: dict[str, Path]) -> dict:
+    meta_file = files.get("metadata.json")
+    if meta_file is None:
+        return {}
+    try:
+        path = Path(meta_file)
+        if not path.is_file():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def summary_table(result: dict, files: dict[str, Path]) -> Table:
+    meta = _read_metadata(files)
     t = Table(title="Output", show_header=False, box=None, padding=(0, 2))
     t.add_column(style="bold")
-    t.add_column()
+    t.add_column(overflow="fold")
     t.add_row("Title", result.get("title", ""))
     t.add_row("Resolution", f"{result['width']}×{result['height']}")
     t.add_row("Duration", f"{result['duration_ms'] / 1000:.1f} s")
     t.add_row("Codecs", f"{result['video_codec']} / {result['audio_codec']}")
     t.add_row("Scenes / captions", f"{result.get('scenes')} / {result.get('captions')}")
+    if finisher := _finisher_label(result.get("finisher") or meta.get("finisher")):
+        t.add_row("Finished with", finisher)
     t.add_row("Size", f"{result['size_bytes'] / 1e6:.1f} MB")
     t.add_row("SHA-256", result.get("sha256", "")[:16] + "…")
+    raw_tags = meta.get("tags")
+    if isinstance(raw_tags, list) and raw_tags:
+        tags_text = ", ".join(str(x) for x in raw_tags if x is not None and str(x).strip())
+        if tags_text:
+            t.add_row("Tags", tags_text)
+    raw_chapters = meta.get("chapters")
+    if isinstance(raw_chapters, list) and raw_chapters:
+        formatted = [
+            f"{_fmt_chapter_ms(int(ch['start_ms']))} {ch['title'].strip()}"
+            for ch in raw_chapters
+            if isinstance(ch, dict)
+            and isinstance(ch.get("start_ms"), int | float)
+            and not isinstance(ch.get("start_ms"), bool)
+            and isinstance(ch.get("title"), str)
+            and ch["title"].strip()
+        ]
+        if formatted:
+            t.add_row("Chapters", " · ".join(formatted))
     for name, path in files.items():
         t.add_row(name, str(path))
     return t

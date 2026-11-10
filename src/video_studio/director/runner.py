@@ -366,11 +366,14 @@ def run_director(
         _write(job_dir / "director" / "summary.json", partial)
         return partial
 
+    from video_studio.finisher import finish_render
     from video_studio.render import verify_output
     from video_studio.timeline import Timeline
 
-    tl = Timeline.model_validate_json((job_dir / "timeline.json").read_text())
+    tl_path = job_dir / "timeline.json"
+    tl = Timeline.model_validate_json(tl_path.read_text())
     out = job_dir / "output.mp4"
+    finisher = finish_render(settings, job_dir, tl_path, out)
     summary = verify_output(out, tl)
     final_script = shots.final_script(ctx)
     summary.update(
@@ -380,6 +383,7 @@ def run_director(
             "scenes": len(tl.visuals()),
             "title": final_script.title,
             "director": stage_summary(state, director),
+            "finisher": finisher,
         }
     )
     if ctx.sheet is not None:

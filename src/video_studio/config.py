@@ -85,10 +85,10 @@ class Settings(BaseSettings):
     research_cache_dir: Path | None = None  # empty = <data_dir>/research-cache
     research_cache_ttl_s: int = Field(default=7 * 86400, ge=0)
     research_contact_email: str = ""  # optional; NCBI asks E-utilities callers for a contact address
-    # Director pipeline (docs/pipeline/PIPELINE.md): staged, gated production at about $0.63-0.85 a video against
-    # $0.04 or less for the one-shot pipeline, so it is opt-in: only VS_PIPELINE=director turns it on. "auto" is
-    # kept as a valid value (an older .env may set it) and means legacy.
-    pipeline: Literal["auto", "director", "legacy"] = "legacy"
+    # Director pipeline (docs/pipeline/PIPELINE.md): staged, gated production is on by default (DEC-0004) when
+    # OpenRouter is configured; set VS_PIPELINE=legacy for the one-shot pipeline (<= $0.04/video). "auto" is kept as
+    # a valid value (an older .env may set it) and means legacy.
+    pipeline: Literal["auto", "director", "legacy"] = "director"
     director_writer_model: str = "anthropic/claude-haiku-5.5"
     director_judge_model: str = "anthropic/claude-haiku-5.5"
     # Keeps the vision model: nothing in the repo shows that Haiku 5.5 accepts images through OpenRouter.
@@ -247,6 +247,11 @@ class Settings(BaseSettings):
     render_timeout_s: int = 900
     render_threads: int = 2
     max_retries: int = 3
+    # Built-in defaults for every video (DEC-0001, DEC-0004); each has an explicit off switch.
+    beat_sync: bool = True
+    seo_metadata: bool = True
+    chart_insert: Literal["auto", "off"] = "auto"
+    finisher: Literal["auto", "resolve", "ffmpeg", "off"] = "auto"
 
     @field_validator("effects_dir", "agent_tenant_monthly_budget_usd", mode="before")
     @classmethod

@@ -10,6 +10,18 @@ to that origin and the Stripe return URLs (`VS_BILLING_SUCCESS_URL`, `VS_BILLING
 
 Architecture map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
+## What every video gets
+
+Every video you make comes ready to watch, download, and share out of the box—no extra flags or setup needed before your first video:
+
+- **Step-by-step story direction and quality checks** — plans the hook, script, visuals, voice, and pacing stage by stage so scenes match what is being said (`VS_PIPELINE=director` by default; set `VS_PIPELINE=legacy` for single-pass mode).
+- **Background music ducked under the voice** — adds a subtle music track that lowers automatically whenever someone is speaking (`VS_DIRECTOR_MUSIC=auto`; set `VS_DIRECTOR_MUSIC=off` for voice only).
+- **Beat-matched scene cuts** — lines up visual cuts with the beat of the music so transitions feel natural (`VS_BEAT_SYNC=true`; set `VS_BEAT_SYNC=false` to keep unshifted cuts).
+- **Synced on-screen captions** — puts readable captions on the video and saves `captions.srt` alongside `output.mp4` for easy sharing.
+- **Automatic comparison charts** — turns side-by-side numbers in the script into a clean animated bar chart, and quietly skips if a browser engine is not installed (`VS_CHART_INSERT=auto`; set `VS_CHART_INSERT=off` to skip charts).
+- **Final picture and sound polish** — finishes the video with DaVinci Resolve when available on your Mac or FFmpeg otherwise (`VS_FINISHER=auto`; set `VS_FINISHER=off` to skip).
+- **Ready-to-share tags, chapters, and cover** — writes search tags, chapter timestamps (for videos 30 seconds and longer), a description, and a cover image from the spoken words, and shows them with `video-studio show` (`VS_SEO_METADATA=true`; set `VS_SEO_METADATA=false` to skip).
+
 ## Run it
 
 Every component below assumes you are in the repository root with a `.env` file (see Configuration).
@@ -184,12 +196,12 @@ The agent is then available in the dashboard at `/agent` and through the agent r
 
 ### Director pipeline
 
-The staged, gated pipeline (research, writing, judging, visuals) is opt-in. The one-shot pipeline is the default.
+The staged, gated pipeline (research, writing, judging, visuals) is on by default (`VS_PIPELINE=director`) whenever `VS_OPENROUTER_API_KEY` is set, and falls back to offline mode when no model is configured. Set `VS_PIPELINE=legacy` for the single-pass pipeline.
 
 ```bash
-VS_PIPELINE=director
+VS_PIPELINE=director                  # default; set VS_PIPELINE=legacy for single-pass mode
 VS_OPENROUTER_API_KEY=sk-or-...
-VS_DIRECTOR_MAX_USD_PER_JOB=1.00      # per-job cap; about $0.63-0.85 a video at the default models
+VS_DIRECTOR_MAX_USD_PER_JOB=1.00      # spending cap per video; about $0.33-0.51 on Haiku 5.5
 ```
 
 Stages, models and gates: [docs/pipeline/PIPELINE.md](docs/pipeline/PIPELINE.md). Medical topics also get the research

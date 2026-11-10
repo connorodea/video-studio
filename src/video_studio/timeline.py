@@ -196,11 +196,13 @@ class Effects(BaseModel):
     music: MusicFx | None = None
     lut: LutFx | None = None
     caption_font: str | None = None
-    # Opt-in (UPS-680): move scene cuts onto the beats of the music bed. Off by default; needs a music bed.
-    beat_sync: bool = False
+    # Move scene cuts onto the beats of the music bed (on by default when music is present; UPS-680, DEC-0004).
+    beat_sync: bool = True
 
     @model_validator(mode="after")
     def _check_refs(self) -> "Effects":
+        if "beat_sync" not in self.model_fields_set and self.music is None:
+            self.beat_sync = False
         kinds = {a.id: a.kind for a in self.assets}
         if len(kinds) != len(self.assets):
             raise ValueError("duplicate effect asset id")

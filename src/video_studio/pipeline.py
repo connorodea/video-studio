@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from video_studio.audio import GAP_MS, concat_wavs, wav_duration_ms
 from video_studio.captions import Cue, cues_for_sentence, merge_short, to_srt
 from video_studio.config import Settings
-from video_studio.effects import load_library, plan_effects
+from video_studio.effects import EffectsSpec, beat_snapped_timeline, load_library, plan_effects, usable_effects
 from video_studio.providers.base import MediaProvider, ProviderError, Script, ScriptProvider, TTSProvider
 from video_studio.render import RenderError, render, verify_output
 from video_studio.templates import DEFAULT_TEMPLATE, Look, Template, get_template, resolve_look
@@ -42,6 +42,8 @@ if TYPE_CHECKING:
     from video_studio.voiceover import Transcribe, Voiceover
 
 TAIL_MS = 600
+DEFAULT_MUSIC = ["music-dark-meditations"]
+DEFAULT_MUSIC_GAIN_DB = -22.0
 # narration.json keys copied into the timeline's narration asset provenance.
 NARRATOR_KEYS = ("engine", "voice", "speed", "source", "license", "upload_id")
 # Media providers that mean "AI visuals"; both use Replicate first when its token is set (see Settings).
@@ -157,7 +159,7 @@ def resolve_visuals(settings: Settings, requested: str | None) -> VisualsChoice:
 
 
 def uses_director(settings: Settings) -> bool:
-    """Opt-in: the director costs about 20x the one-shot pipeline per video."""
+    """Default on (DEC-0004); VS_PIPELINE=legacy selects the one-shot pipeline."""
     return settings.pipeline == "director"
 
 
@@ -338,7 +340,10 @@ def build_providers(
     from video_studio.research import from_settings
 
     research = from_settings(settings)
-    director = build_director(settings, research, voice, used) if uses_director(settings) else None
+    use_director = uses_director(settings) and (
+        bool(settings.openrouter_api_key) or settings.script_provider == "openrouter"
+    )
+    director = build_director(settings, research, voice, used) if use_director else None
     return Providers(
         script=script, media=media, tts=tts, research=research, director=director, media_budgets=tuple(media_budgets)
     )
@@ -602,17 +607,31 @@ def plan_job_effects(
 
     Scene cuts sit where each scene after the first starts speaking (see plan_timeline)."""
     template = template or get_template(DEFAULT_TEMPLATE)
+    if look is not None and not look.effects:
+        return None
     spec, _ = resolve_look(template, look)
+    if settings.director_music == "off":
+        if spec is not None and spec.music:
+            spec = spec.model_copy(update={"music": []})
+            if not (
+                spec.transitions or spec.overlays or spec.luts or spec.fonts or spec.intro_sfx or spec.transition_sfx
+            ):
+                spec = None
+    elif spec is None or not spec.music:
+        spec = (spec or EffectsSpec()).model_copy(
+            update={"music": DEFAULT_MUSIC, "music_gain_db": DEFAULT_MUSIC_GAIN_DB, "duck": True}
+        )
     if spec is None:
         return None
     if settings.effects_dir is None:
-        log.warning("effects: VS_EFFECTS_DIR is not set; rendering %s with plain transitions", template.id)
+        if template.effects is not None or (look is not None and look.transition != "auto"):
+            log.warning("effects: VS_EFFECTS_DIR is not set; rendering %s with plain transitions", template.id)
         return None
     library = load_library(settings.effects_dir)
     script = script or Script(title="", sentences=[""] * len(spans))
     duration = narration_end_ms(script, spans) + template.tail_ms
     cuts = [spans[i][0] for i in scene_starts(script)[1:]]
-    return plan_effects(spec, library, seed, cuts, duration)
+    return plan_effects(spec, library, seed, cuts, duration, beat_sync=settings.beat_sync)
 
 
 def plan_cuts(template: Template | None, look: Look | None, effects: Effects | None, cuts_ms: list[int]) -> list[CutFx]:
@@ -949,10 +968,37 @@ def run_pipeline(
     warnings: list[str] = []
     tl_path = job_dir / "timeline.json"
     if not tl_path.exists():
+        from video_studio.director.charts import maybe_insert_chart_shot
+
         spans = [tuple(s) for s in narr["spans"]]
         cues = None
         if settings.caption_timing == "whisper" or narr.get("engine") == "voiceover":
             cues = _aligned_cues(job_dir, narration, script, spans, settings, template)
+        chart_chat = None
+        if settings.openrouter_api_key and settings.chart_insert != "off":
+            from video_studio.research.llm import OpenRouterChat
+
+            chart_chat = OpenRouterChat(settings.openrouter_api_key)
+        chart = maybe_insert_chart_shot(
+            script.sentences,
+            job_dir,
+            settings,
+            chat=chart_chat,
+            model=settings.openrouter_model,
+        )
+        chart_scene_idx: int | None = None
+        if chart is not None and (job_dir / chart["rel_path"]).is_file() and media:
+            scene_of = script.scene_of()
+            sidx = min(max(int(chart["sentence_index"]), 0), len(scene_of) - 1)
+            chart_scene_idx = min(scene_of[sidx], len(media) - 1)
+            media = list(media)
+            media[chart_scene_idx] = {
+                "path": chart["rel_path"],
+                "kind": "video",
+                "sha256": _sha256(job_dir / chart["rel_path"]),
+                "provenance": {"source": "chart_agent", "license": "generated"},
+            }
+            _write_json(media_path, media)
         effects = plan_job_effects(template, settings, seed or job_dir.name, spans, script, look)
         if warning := pack_warning(template, look, effects):
             warnings.append(warning)
@@ -968,10 +1014,24 @@ def run_pipeline(
             cuts=plan_cuts(template, look, effects, [spans[i][0] for i in scene_starts(script)[1:]]),
             narrator={k: narr[k] for k in NARRATOR_KEYS if k in narr},
         )
+        if chart_scene_idx is not None:
+            chart_aid = f"visual_{chart_scene_idx:02d}"
+            tl = tl.model_copy(
+                update={
+                    "items": [
+                        item.model_copy(update={"motion": "none"})
+                        if item.type == "visual" and item.asset_id == chart_aid
+                        else item
+                        for item in tl.items
+                    ]
+                }
+            )
         if sheet is not None:
             tl = _with_research_cards(tl, job_dir, sheet, script.title, raw.get("claims", [])[: len(script.sentences)])
         if captions is not None:
             tl = with_caption_choice(tl, job_dir, captions)
+        if tl.effects is not None and settings.effects_dir is not None:
+            tl = beat_snapped_timeline(tl, usable_effects(tl.effects, settings.effects_dir), settings.effects_dir)
         _write_json(tl_path, tl.model_dump(mode="json"))
     tl = Timeline.model_validate_json(tl_path.read_text())
 
@@ -1005,12 +1065,21 @@ def run_pipeline(
             tl = Timeline.model_validate({**tl.model_dump(mode="json"), "effects": None, "cuts": cuts})
             _write_json(tl_path, tl.model_dump(mode="json"))
             render_timeline(tl)
+    from video_studio.finisher import finish_render
+
     cues = [Cue(c.text, c.start_ms, c.duration_ms) for c in tl.captions()]
     cues += [Cue(c.srt_text(), c.start_ms, c.duration_ms) for c in tl.cards() if c.role == "sources"]
     srt.write_text(to_srt(cues))
+    finisher = finish_render(settings, job_dir, tl_path, out)
     summary = verify_output(out, tl)
     summary.update(
-        {"sha256": _sha256(out), "captions": len(tl.captions()), "scenes": len(tl.visuals()), "title": script.title}
+        {
+            "sha256": _sha256(out),
+            "captions": len(tl.captions()),
+            "scenes": len(tl.visuals()),
+            "title": script.title,
+            "finisher": finisher,
+        }
     )
     if sheet is not None:
         summary["research"] = _research_summary(job_dir, sheet)

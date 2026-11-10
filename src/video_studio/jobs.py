@@ -375,6 +375,23 @@ def _record_visuals(summary: dict, job: Job, settings: Settings) -> None:
         log.warning("job %s: %s", job.id, choice.warning)
 
 
+def _persist_finisher_metadata(directory, finisher: object) -> None:
+    """Atomically record finisher provenance in metadata.json when present."""
+    import json
+    import os
+
+    meta_path = directory / "metadata.json"
+    if not finisher or not meta_path.is_file():
+        return
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    if not isinstance(meta, dict) or meta.get("finisher") == finisher:
+        return
+    updated = {**meta, "finisher": finisher}
+    tmp = meta_path.with_suffix(meta_path.suffix + ".tmp")
+    tmp.write_text(json.dumps(updated, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, meta_path)
+
+
 def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
     """Keep logging and telemetry context bound by one job from leaking into its caller or the next job."""
     from video_studio.telemetry import job_isolation_scope
@@ -453,13 +470,18 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 _record_visuals(summary, job, settings)
             if (job.options or {}).get("caption_language"):
                 summary["caption_language"] = job.options["caption_language"]
-            if not studio:
+            if not studio and getattr(settings, "seo_metadata", True):
                 from video_studio.metadata import write_bundle
 
                 try:
                     summary["metadata"] = write_bundle(directory, settings)
                 except Exception:  # the video is done; a missing title/cover must not fail the job
                     log.warning("job %s metadata bundle failed", job_id, exc_info=True)
+            if not studio and summary.get("finisher") and (directory / "metadata.json").is_file():
+                try:
+                    _persist_finisher_metadata(directory, summary["finisher"])
+                except Exception:
+                    log.warning("job %s metadata finisher update failed", job_id, exc_info=True)
     except Cancelled:
         _set(job_id, status=JobStatus.CANCELLED, finished_at=utcnow())
         return JobStatus.CANCELLED

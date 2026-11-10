@@ -206,16 +206,26 @@ def test_run_pipeline_dispatches_to_the_director_but_not_for_edits(tmp_path, fas
 
 def test_director_is_opt_in(tmp_path, monkeypatch):
     from video_studio.config import Settings
-    from video_studio.pipeline import uses_director
+    from video_studio.pipeline import build_providers, uses_director
 
     monkeypatch.delenv("VS_PIPELINE", raising=False)
-    assert Settings(data_dir=tmp_path, _env_file=None).pipeline == "legacy"
-    assert not uses_director(Settings(data_dir=tmp_path, _env_file=None))
-    # Production (OpenRouter scripts) keeps the one-shot pipeline unless VS_PIPELINE=director is set.
-    assert not uses_director(Settings(data_dir=tmp_path, script_provider="openrouter", _env_file=None))
-    assert not uses_director(Settings(data_dir=tmp_path, script_provider="openrouter", pipeline="auto"))
-    assert not uses_director(Settings(data_dir=tmp_path, script_provider="openrouter", pipeline="legacy"))
-    assert uses_director(Settings(data_dir=tmp_path, pipeline="director"))
+    monkeypatch.delenv("VS_OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("VS_SCRIPT_PROVIDER", "deterministic")
+    assert Settings(data_dir=tmp_path, _env_file=None).pipeline == "director"
+    assert uses_director(Settings(data_dir=tmp_path, _env_file=None))
+    assert not uses_director(Settings(data_dir=tmp_path, pipeline="auto", _env_file=None))
+    assert not uses_director(Settings(data_dir=tmp_path, pipeline="legacy", _env_file=None))
+    # Offline deterministic mode without an OpenRouter key falls back cleanly; with a key, director runs by default.
+    assert build_providers(Settings(data_dir=tmp_path, _env_file=None)).director is None
+    assert (
+        build_providers(Settings(data_dir=tmp_path, openrouter_api_key="sk-test", _env_file=None)).director is not None
+    )
+    assert (
+        build_providers(
+            Settings(data_dir=tmp_path, openrouter_api_key="sk-test", pipeline="legacy", _env_file=None)
+        ).director
+        is None
+    )
 
 
 @pytest.mark.db

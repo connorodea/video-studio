@@ -46,7 +46,24 @@ MAIN_EPILOG = """talk to the agent (docs/CLI.md, "Talk to the agent"):
 # ---------- server-side admin commands (run where the database is reachable) ----------
 
 
+def _persist_render_finisher(out_dir: Path, finisher: object) -> None:
+    import os
+
+    meta_path = out_dir / "metadata.json"
+    if not finisher or not meta_path.is_file():
+        return
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    if not isinstance(meta, dict) or meta.get("finisher") == finisher:
+        return
+    updated = {**meta, "finisher": finisher}
+    tmp = meta_path.with_suffix(meta_path.suffix + ".tmp")
+    tmp.write_text(json.dumps(updated, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, meta_path)
+
+
 def _render(args: argparse.Namespace) -> int:
+    import logging
+
     from video_studio.config import get_settings
     from video_studio.pipeline import build_providers, run_pipeline
 
@@ -63,9 +80,10 @@ def _render(args: argparse.Namespace) -> int:
         if visuals.warning:
             print(f"warning: {visuals.warning}", file=sys.stderr)
         picked = {"visuals": args.visuals}
+    out_dir = Path(args.out)
     summary = run_pipeline(
         args.topic,
-        Path(args.out),
+        out_dir,
         build_providers(settings, **_voice_kwargs(args), **picked),
         settings,
         on_stage=lambda s: print(f"stage: {s}", file=sys.stderr),
@@ -73,6 +91,18 @@ def _render(args: argparse.Namespace) -> int:
     )
     if picked:
         summary["visuals"] = visuals.provenance()
+    if getattr(settings, "seo_metadata", True):
+        from video_studio.metadata import write_bundle
+
+        try:
+            summary["metadata"] = write_bundle(out_dir, settings)
+        except Exception:
+            logging.getLogger(__name__).warning("metadata bundle skipped for %s", out_dir, exc_info=True)
+        if summary.get("finisher") and (out_dir / "metadata.json").is_file():
+            try:
+                _persist_render_finisher(out_dir, summary["finisher"])
+            except Exception:
+                logging.getLogger(__name__).warning("metadata finisher update skipped for %s", out_dir, exc_info=True)
     print(json.dumps(summary, indent=2))
     return 0
 

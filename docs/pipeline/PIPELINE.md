@@ -10,7 +10,19 @@ set of deterministic checks plus, where judgement is needed, an LLM judge scorin
 sends its feedback back to the stage (at most 2 retries); a stage that still fails ends the job with the gate's
 reason, shown to the user.
 
-Code: `src/video_studio/director/` (runner, one module per stage family). Opt-in: `VS_PIPELINE=director` (below); the default is the one-shot pipeline.
+Code: `src/video_studio/director/` (runner, one module per stage family). Default: `VS_PIPELINE=director` (below) whenever an OpenRouter model is configured; set `VS_PIPELINE=legacy` to run the one-shot pipeline.
+
+## What every video gets
+
+Every video includes these built-in features by default, each with an explicit off switch:
+
+- **Staged director pipeline** — 15 quality-gated stages from brief and research through script critique, visual scoring, word-aligned timing, and final QA (`VS_PIPELINE=director` by default; set `VS_PIPELINE=legacy` for the one-shot pipeline).
+- **Ducked background music bed** — `music-dark-meditations` at −22 dB ducked under the voice whenever the chosen template has no music of its own (`VS_DIRECTOR_MUSIC=auto` by default; set `VS_DIRECTOR_MUSIC=off` to disable).
+- **Beat-synced visual cuts** — visual scene cuts snap onto detected musical beats when a music bed is present (`VS_BEAT_SYNC=true` by default; set `VS_BEAT_SYNC=false` to disable).
+- **Word-aligned captions** — burned-in captions plus downloadable `captions.srt` timed to the spoken words (on in every template; customize via `--caption-style` or caption options).
+- **Automatic comparison bar charts** — when the script compares 2–6 numbers, renders one animated 9:16 bar-chart shot strictly from those script numbers and skips cleanly if Chromium is unavailable (`VS_CHART_INSERT=auto` by default; set `VS_CHART_INSERT=off` to disable).
+- **Post-production finisher** — finishes the video through DaVinci Resolve when reachable and FFmpeg otherwise, recording provenance in `finisher.json`, `verify.json`, and `metadata.json` (`VS_FINISHER=auto` by default; set `VS_FINISHER=off` to disable).
+- **SEO tags, chapters, and cover** — writes transcript-grounded search `tags`, YouTube `chapters` (for videos 30 s and longer), title, description, hashtags, and `cover.jpg` into `metadata.json`, displayed by `video-studio show` (`VS_SEO_METADATA=true` by default; set `VS_SEO_METADATA=false` to disable).
 
 ## Stages
 
@@ -113,7 +125,7 @@ and vision QA is skipped.
 
 | Setting | Default | Used for |
 |---|---|---|
-| `VS_PIPELINE` | `legacy` | opt-in: `director` runs this pipeline (about $0.33-0.51 a video on Haiku 5.5, estimated, see below); `legacy` (and `auto`, kept for older `.env` files) runs the one-shot pipeline (<= $0.04 a video) |
+| `VS_PIPELINE` | `director` | default: `director` runs this pipeline when OpenRouter is configured (about $0.33-0.51 a video on Haiku 5.5, estimated, see below, falling back to offline deterministic mode when no model key is set); `legacy` (and `auto`, kept for older `.env` files) runs the one-shot pipeline (<= $0.04 a video) |
 | `VS_ORCHESTRATOR_MODEL` | `z-ai/glm-5.3` | the one top-level coordinator: the brief (the producer's plan for the whole video). Any stronger OpenRouter model can replace it; the price of GLM 5.3 is not in the repo |
 | `VS_DIRECTOR_WRITER_MODEL` | `anthropic/claude-haiku-5.5` | angle, outline, script, shot list (workers) |
 | `VS_DIRECTOR_JUDGE_MODEL` | `anthropic/claude-haiku-5.5` | hook, outline, critic, general fact-check, shot-list judges (workers) |
@@ -126,7 +138,11 @@ and vision QA is skipped.
 | `VS_DIRECTOR_MAX_USD_PER_JOB` | `1.00` | hard cap on OpenRouter + fal spend per job |
 | `VS_DIRECTOR_CANDIDATES` | `3` | candidates per shot |
 | `VS_DIRECTOR_MAX_RETRIES` | `2` | retries per gate group |
-| `VS_DIRECTOR_MUSIC` | `auto` | a music bed ducked under the voice when the template has none; `off` |
+| `VS_DIRECTOR_MUSIC` | `auto` | a music bed ducked under the voice when the template has none (both director and legacy); `off` disables |
+| `VS_BEAT_SYNC` | `true` | snap visual cuts onto detected beats of the music bed; `false` disables |
+| `VS_CHART_INSERT` | `auto` | insert one animated 9:16 bar-chart shot when the script compares numbers (skips cleanly without Chromium); `off` disables |
+| `VS_FINISHER` | `auto` | post-production polish via DaVinci Resolve when reachable, FFmpeg otherwise (`resolve`, `ffmpeg`, or `off`) |
+| `VS_SEO_METADATA` | `true` | write transcript search tags, chapters, description, hashtags, and cover into `metadata.json`; `false` disables |
 | `VS_DIRECTOR_ALIGN` | `auto` | Whisper word timing when the `asr` extra is installed; `off` |
 
 Every LLM call logs `research llm call` (step, model, tokens, cost, seconds) and every stage logs `director

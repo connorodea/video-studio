@@ -202,7 +202,13 @@ def _fx_asset(a: PackAsset) -> EffectAsset:
 
 
 def plan_effects(
-    spec: EffectsSpec | None, library: Library | None, seed: str, cuts_ms: list[int], duration_ms: int
+    spec: EffectsSpec | None,
+    library: Library | None,
+    seed: str,
+    cuts_ms: list[int],
+    duration_ms: int,
+    *,
+    beat_sync: bool = True,
 ) -> Effects | None:
     """Pick concrete effects for one job. Same (spec, pack, seed, cuts) -> same plan.
 
@@ -300,6 +306,7 @@ def plan_effects(
         music=music,
         lut=LutFx(asset_id=lut.id, strength=spec.lut_strength) if lut else None,
         caption_font=font.id if font else None,
+        beat_sync=bool(music and beat_sync),
     )
 
 
