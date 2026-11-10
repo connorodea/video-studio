@@ -15,7 +15,6 @@ import logging
 import math
 import os
 import re
-import subprocess
 import time
 from collections import Counter
 from collections.abc import Sequence
@@ -23,20 +22,30 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
-from PIL import Image, ImageDraw, ImageOps
 
 from video_studio.config import Settings
-from video_studio.render import RenderError, _ffmpeg, _hex_rgba, _load_font, _wrap
-from video_studio.timeline import CaptionStyle, Timeline
+from video_studio.thumbnails import (
+    SAFE_ZONE as SAFE_ZONE,
+)
+from video_studio.thumbnails import (
+    THUMBNAIL_FILES,
+    cover_frame,
+    render_cover,
+    write_thumbnails,
+)
+from video_studio.thumbnails import (
+    _frame_time_ms as _frame_time_ms,
+)
+from video_studio.thumbnails import (
+    safe_box as safe_box,
+)
+from video_studio.timeline import Timeline
 
 log = logging.getLogger(__name__)
 
 TITLE_MAX = 100
 DESCRIPTION_MAX = 5000
 MIN_HASHTAGS, MAX_HASHTAGS = 3, 8
-# Fractions of the frame kept clear of the Shorts/Reels/TikTok interface: top bar, right-hand action buttons
-# (mirrored on the left so the title stays centred), bottom caption and channel row.
-SAFE_ZONE = {"left": 0.14, "top": 0.12, "right": 0.14, "bottom": 0.25}
 _PAD_TAGS = ("shorts", "video", "clip")
 _STOP = frozenset(
     "a an and are as at be but by for from has have how in into is it its of on or that the their this to was "
@@ -542,108 +551,8 @@ def source_for(job_dir: Path, tl: Timeline) -> Source:
     return Source(title, sentences, list(terms), medical, research_description, segments, tl.duration_ms)
 
 
-def _frame_time_ms(tl: Timeline) -> int:
-    """A moment of the video with no caption or card on screen (burned-in text would clash with the title)."""
-    covered = sorted((i.start_ms, i.start_ms + i.duration_ms) for i in [*tl.captions(), *tl.cards()])
-    t = 0
-    for start, end in covered:
-        if start > t + 100:
-            break
-        t = max(t, end + 1)
-    return t + 50 if t + 100 < tl.duration_ms else tl.duration_ms // 2
-
-
-def _grab(video: Path, at_ms: int, timeout_s: float = 60) -> Image.Image:
-    for t in (at_ms, 0):
-        proc = subprocess.run(
-            [_ffmpeg(), "-hide_banner", "-loglevel", "error", "-ss", f"{t / 1000:.3f}", "-i", str(video),
-             "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"],
-            capture_output=True,
-            timeout=timeout_s,
-        )  # fmt: skip
-        if proc.returncode == 0 and proc.stdout:
-            import io
-
-            return Image.open(io.BytesIO(proc.stdout)).convert("RGB")
-    raise RenderError(f"could not read a cover frame from {video.name}")
-
-
-def cover_frame(job_dir: Path, tl: Timeline) -> tuple[Image.Image, str]:
-    """The background: the first scene's own visual (no captions on it), or a caption-free frame of the output."""
-    first = tl.visuals()[0] if tl.visuals() else None
-    asset = tl.asset(first.asset_id) if first else None
-    if asset is not None and asset.path != "output.mp4" and (job_dir / asset.path).is_file():
-        path = job_dir / asset.path
-        if asset.kind == "image":
-            with Image.open(path) as img:
-                return img.convert("RGB"), asset.id
-        return _grab(path, 500), asset.id
-    at = _frame_time_ms(tl)
-    return _grab(job_dir / "output.mp4", at), f"output.mp4@{at}ms"
-
-
-def safe_box(width: int, height: int) -> tuple[int, int, int, int]:
-    return (
-        round(width * SAFE_ZONE["left"]),
-        round(height * SAFE_ZONE["top"]),
-        round(width * (1 - SAFE_ZONE["right"])),
-        round(height * (1 - SAFE_ZONE["bottom"])),
-    )
-
-
-def render_cover(
-    background: Image.Image, title: str, style: CaptionStyle, width: int, height: int, out: Path, font_path=None
-) -> dict:
-    """Draw the title on the frame inside the safe zone and save a JPEG. Returns where the text went."""
-    frame = ImageOps.fit(background.convert("RGB"), (width, height), Image.Resampling.LANCZOS)
-    left, top, right, bottom = safe_box(width, height)
-    max_w, max_h = right - left, bottom - top
-    probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    size = min(round(style.font_size * 1.5 * width / 1080), 150)
-    while True:
-        font = _load_font(font_path, size)
-        stroke = max(2, round(max(style.stroke_width, 4) * size / max(style.font_size, 1)))
-        lines = _wrap(title, font, max_w - 2 * stroke, probe)
-        line_h = round(size * 1.18)
-        text_w = max(probe.textlength(line, font=font) for line in lines) + 2 * stroke
-        pad = size // 3
-        box_w, box_h = text_w + 2 * pad, line_h * len(lines) + 2 * pad
-        if (box_w <= max_w and box_h <= max_h * 0.6 and len(lines) <= 5) or size <= 28:
-            break
-        size -= 4
-    box_w, box_h = min(box_w, max_w), min(box_h, max_h)
-    x0 = left + (max_w - box_w) / 2
-    y0 = min(max(round(height * 0.36 - box_h / 2), top), bottom - box_h)
-    layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(layer)
-    draw.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=pad, fill=_hex_rgba(style.box_color or "#000000A0"))
-    for i, line in enumerate(lines):
-        lw = draw.textlength(line, font=font)
-        draw.text(
-            (x0 + (box_w - lw) / 2, y0 + pad + i * line_h),
-            line,
-            font=font,
-            fill=_hex_rgba(style.text_color),
-            stroke_width=stroke,
-            stroke_fill=_hex_rgba(style.stroke_color),
-        )
-    composed = Image.alpha_composite(frame.convert("RGBA"), layer).convert("RGB")
-    tmp = out.with_name(out.name + ".tmp")
-    composed.save(tmp, format="JPEG", quality=90)
-    os.replace(tmp, out)
-    return {
-        "width": width,
-        "height": height,
-        "text_box": [round(x0), round(y0), round(x0 + box_w), round(y0 + box_h)],
-        "safe_zone": list(safe_box(width, height)),
-        "font": Path(getattr(font, "path", "") or "").name,
-        "font_size": size,
-        "lines": lines,
-    }
-
-
-def write_bundle(job_dir: Path, settings: Settings, client: httpx.Client | None = None) -> dict:
-    """Write metadata.json and cover.jpg for a finished job (resumable: a retry never repeats the LLM call)."""
+def write_bundle(job_dir: Path, settings: Settings, client: httpx.Client | None = None, *, media=None) -> dict:
+    """Write metadata.json, cover.jpg, and 3 A/B thumbnail variants (1280x720 and 1080x1920) for a finished job."""
     from video_studio.effects import font_path
 
     tl = Timeline.model_validate_json((job_dir / "timeline.json").read_text())
@@ -675,6 +584,11 @@ def write_bundle(job_dir: Path, settings: Settings, client: httpx.Client | None 
             font_path(tl.effects, settings.effects_dir),
         )
         meta = {**meta, "cover": {"file": "cover.jpg", "frame": frame, **info}}
+        _write_json(meta_path, meta)
+    thumbs_ready = "thumbnails" in meta and all((job_dir / name).is_file() for name in THUMBNAIL_FILES)
+    if not thumbs_ready or media is not None:
+        variants = write_thumbnails(job_dir, tl, title=meta["title"], settings=settings, media=media)
+        meta = {**meta, "thumbnails": variants}
         _write_json(meta_path, meta)
     usage = meta.get("usage") or {}
     return {"title": meta["title"], "source": meta["source"], **({"cost_usd": usage["cost_usd"]} if usage else {})}

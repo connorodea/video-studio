@@ -95,9 +95,11 @@ def batch_table(batch: dict, started: float) -> Table:
 
 
 def summary_table(result: dict, files: dict[str, Path]) -> Table:
+    from video_studio.thumbnails import THUMBNAIL_LABELS
+
     t = Table(title="Output", show_header=False, box=None, padding=(0, 2))
     t.add_column(style="bold")
-    t.add_column()
+    t.add_column(overflow="fold")
     t.add_row("Title", result.get("title", ""))
     t.add_row("Resolution", f"{result['width']}×{result['height']}")
     t.add_row("Duration", f"{result['duration_ms'] / 1000:.1f} s")
@@ -106,7 +108,7 @@ def summary_table(result: dict, files: dict[str, Path]) -> Table:
     t.add_row("Size", f"{result['size_bytes'] / 1e6:.1f} MB")
     t.add_row("SHA-256", result.get("sha256", "")[:16] + "…")
     for name, path in files.items():
-        t.add_row(name, str(path))
+        t.add_row(THUMBNAIL_LABELS.get(name, name), str(path))
     return t
 
 

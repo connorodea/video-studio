@@ -24,9 +24,15 @@ DOWNLOADABLE = {
     "research.json": "application/json",
     "verification.json": "application/json",
     "description.txt": "text/plain; charset=utf-8",
-    # Upload metadata (title, description, hashtags) and a cover image; every job finished since VS-07-008 has them.
+    # Upload metadata (title, description, hashtags), cover image, and 3 A/B thumbnail variants (1280x720 & 1080x1920).
     "metadata.json": "application/json",
     "cover.jpg": "image/jpeg",
+    "thumbnail-1.jpg": "image/jpeg",
+    "thumbnail-2.jpg": "image/jpeg",
+    "thumbnail-3.jpg": "image/jpeg",
+    "thumbnail-1-vertical.jpg": "image/jpeg",
+    "thumbnail-2-vertical.jpg": "image/jpeg",
+    "thumbnail-3-vertical.jpg": "image/jpeg",
     # Studio jobs (video_studio.studio.jobs): audio output, transcripts, the cut in editor formats, clips.
     "output.m4a": "audio/mp4",
     "transcript.txt": "text/plain; charset=utf-8",

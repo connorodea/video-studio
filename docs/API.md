@@ -1826,12 +1826,16 @@ FDA status), `verification.json` (the verifier report per sentence, and token us
 Every job that succeeds (topic, script, upload-caption, edit and export jobs) also has an upload bundle:
 
 - `metadata.json` — `title` (at most 100 characters), `description`, `hashtags` (3-8, each `#word`), `source`
-  (`llm` or `fallback`), `medical`, and `cover` (the frame used, the font, the title's `text_box` and the
-  `safe_zone`, both `[left, top, right, bottom]` in pixels). With `source: "llm"` it also has `usage` (provider,
+  (`llm` or `fallback`), `medical`, `cover` (the frame used, the font, the title's `text_box` and the
+  `safe_zone`, both `[left, top, right, bottom]` in pixels), and `thumbnails` (three A/B variants with their
+  `landscape` 1280x720 and `vertical` 1080x1920 metadata). With `source: "llm"` it also has `usage` (provider,
   model, tokens, `cost_usd`); a reply that was not used is named in `llm_rejected`.
 - `cover.jpg` — a frame of the video at the video's size (1080x1920 for Shorts) with the title drawn in the
   template's caption font, inside the Shorts safe zone (14% left/right, 12% top, 25% bottom stay clear). The frame
   is the first scene's visual, or for an uploaded video a moment with no caption on screen.
+- `thumbnail-1.jpg`, `thumbnail-2.jpg`, `thumbnail-3.jpg` (1280x720) and `thumbnail-1-vertical.jpg`,
+  `thumbnail-2-vertical.jpg`, `thumbnail-3-vertical.jpg` (1080x1920) — three A/B thumbnail variants with
+  high-contrast title text over AI background plates (when AI visuals are enabled) or the strongest video frames.
 
 The text comes from one short call to the configured script LLM (`VS_SCRIPT_PROVIDER=openrouter` or
 `openai_compatible`), capped at `VS_METADATA_MAX_USD_PER_JOB` (default 0.02; 0 turns the call off, as does
