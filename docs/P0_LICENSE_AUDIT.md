@@ -30,6 +30,7 @@ commercial launch.
 | jamiepine/voicebox (fork connorodea/voicebox) | MIT (GitHub license API, both repos, 2026-10-27) | `8af7efe62fab` | Bring-your-own TTS over its REST API only (docs/VOICEBOX.md). **No code vendored**; each tenant runs their own server. |
 | remotion-dev/remotion | Remotion License (company license required above a size) | `1ca84d5657ac` | **Not adopted.** |
 | IgorShadurin/app.yumcut.com | PolyForm Noncommercial 1.0.0 | `7423bb9f09b6` | **Do not reuse.** UX reference only. |
+| connorodea/faceless-scout (Connor's own repo; no LICENSE file) | none declared | `d4ae2dc` | UPS-692. Repo holds only a README, so no code was ported. Scout (`src/video_studio/scout/`) is written from the README's purpose. |
 
 ### Adapted code
 
