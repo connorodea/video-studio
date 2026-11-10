@@ -11,6 +11,8 @@ regenerated from `origin/main` by `python scripts/update_changelog.py`, which th
 
 ### Added
 
+- config: aividio.com as the product domain in examples and derived billing URLs (UPS-677) (#195)
+- publish: TikTok publisher behind a common Publisher interface (UPS-683) (#196)
 - cli: drafts, uploads, assets, webhooks, account, doctor, channels and shared helpers (UPS-667) (#193)
 - studio: agent video-editing API, MCP tools, and audio/timeline engine (#134) (UPS-646)
 - agent: cover the API edit surface and verify route parity (#130) (UPS-673)
@@ -76,6 +78,7 @@ regenerated from `origin/main` by `python scripts/update_changelog.py`, which th
 
 ### Fixed
 
+- jobs: cap re-queues for a job that keeps killing its worker (UPS-664) (#192)
 - web: trap focus, mark background inert, and allow scrolling in mobile nav (#179) (UPS-673)
 - jobs: fail cleanly when job setup raises before pipeline execution (#174) (UPS-673)
 - observability: redact logged secrets and exclude dev paths from sdist (#173) (UPS-673)

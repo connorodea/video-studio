@@ -73,7 +73,13 @@ def test_readme_env_vars_and_cli_commands_exist_in_the_repo():
     unknown = [v for v in env_vars if v not in blob]
     assert unknown == [], f"README names env vars that the repo does not use: {unknown}"
 
-    cli = (ROOT / "src/video_studio/cli.py").read_text()
+    cli = "\n".join(p.read_text() for p in (ROOT / "src/video_studio").glob("cli*.py"))
     subcommands = set(re.findall(r"^\s*(?:uv run )?video-studio ([a-z][a-z-]*)", text, re.M))
     unknown_cmds = sorted(c for c in subcommands if f'"{c}"' not in cli)
     assert unknown_cmds == [], f"README names CLI commands that do not exist: {unknown_cmds}"
+
+    from video_studio.cli import GROUP_MODULES
+
+    missing_groups = sorted(g for g in GROUP_MODULES if g not in subcommands)
+    assert missing_groups == [], f"README CLI section omits command groups: {missing_groups}"
+    assert "VS_PUBLIC_BASE_URL" in env_vars, "README must document VS_PUBLIC_BASE_URL"

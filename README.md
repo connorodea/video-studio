@@ -5,6 +5,9 @@ topic → script → visuals → narration → synced captions → 1080×1920 MP
 captions uploaded talking-head videos, edits finished videos, and drives the same pipeline from a terminal app, an
 MCP server, a web dashboard, and an optional conversational agent.
 
+Product: **https://aividio.com**. A self-hosted deployment serves its own origin instead; set `VS_PUBLIC_BASE_URL`
+to that origin and the Stripe return URLs (`VS_BILLING_SUCCESS_URL`, `VS_BILLING_CANCEL_URL`) follow it (see [`.env.example`](.env.example)).
+
 Architecture map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Run it
@@ -41,7 +44,10 @@ The pack is built by `scripts/effects_pack.py`; see [docs/EFFECTS.md](docs/EFFEC
 Never commit it.
 
 - **Required for the Docker stack:** `VS_REDIS_PASSWORD` (Compose refuses to start without it) and
-  `VS_SIGNING_SECRET` (signs download links and seals stored tenant secrets; downloads fail without it).
+  `VS_SIGNING_SECRET` (signs download links and seals stored tenant secrets such as Voicebox, YouTube channel and
+  TikTok `platform_connections` credentials; downloads fail without it).
+- **Public origin and billing URLs:** `VS_PUBLIC_BASE_URL` defaults to `http://localhost:8080` (`https://aividio.com`
+  in production); when `VS_BILLING_SUCCESS_URL` and `VS_BILLING_CANCEL_URL` are unset or blank they derive from it.
 - **Defaults, free and offline:** `VS_SCRIPT_PROVIDER=deterministic`, `VS_MEDIA_PROVIDER=procedural`,
   `VS_TTS_PROVIDER=espeak`.
 - **Optional providers:** `VS_OPENROUTER_API_KEY` with `VS_SCRIPT_PROVIDER=openrouter`; `VS_PEXELS_API_KEY` or
@@ -87,8 +93,10 @@ uv run uvicorn video_studio.api:app --host 127.0.0.1 --port 8080
 
 ### Worker
 
-Runs queued jobs, scheduled agent work and publications. Compose runs it as the `worker` service, memory-capped by
-`VS_WORKER_MEM_LIMIT` (default `4g`). Outside Docker, with Postgres and Redis up and migrations applied:
+Runs queued jobs, scheduled agent work and publications (`VS_PUBLISHING_ENABLED=true`, `VS_PUBLISH_BATCH` for YouTube;
+`src/video_studio/publisher.py` and `src/video_studio/tiktok.py` provide the common `Publisher` interface and TikTok
+Content Posting API adapter). Compose runs it as the `worker` service, memory-capped by `VS_WORKER_MEM_LIMIT`
+(default `4g`). Outside Docker, with Postgres and Redis up and migrations applied:
 
 ```bash
 uv run celery -A video_studio.worker worker --loglevel=INFO --concurrency=2
@@ -119,10 +127,19 @@ batches, A/B experiments, analytics, templates, account, doctor). Screens and ke
 ```bash
 uv run video-studio                                       # interactive app (the default)
 uv run video-studio login --url http://localhost:8080     # prompts for the key; saved with mode 600
+uv run video-studio account                               # plan, limits and usage (--json for raw JSON)
+uv run video-studio doctor                                # check API, clock, /ready, key, latency, ffmpeg/ffprobe
 uv run video-studio make "How tides work" --open          # live progress, then downloads and preview
+uv run video-studio drafts create "How tides work"        # script drafts: create | list | show | edit | render | delete
 uv run video-studio jobs                                  # recent jobs
 uv run video-studio watch <id> | show <id> | cancel <id>
 uv run video-studio caption talk.mp4 --style pop --open   # captions for your own video (styles: video-studio caption-styles)
+uv run video-studio uploads list                          # source/voiceover files: list | add | delete
+uv run video-studio assets list                           # B-roll clip library: list | upload | delete
+uv run video-studio fonts list                            # tenant caption fonts: list | upload | show | delete
+uv run video-studio webhooks secret show                  # webhook signing secret (create | show) and status <job_id>
+uv run video-studio channels list                         # channel profiles: list | show | create | edit | version | credential
+uv run video-studio publications list                     # YouTube publications: list | show | create | edit | submit | approve | cancel
 uv run video-studio demo                                  # end-to-end product check, PASS/FAIL table
 uv run video-studio render "Why sleep matters" --out var/demo   # one job locally, no API (needs ffmpeg, espeak-ng)
 ```
