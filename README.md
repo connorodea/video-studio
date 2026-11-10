@@ -98,6 +98,7 @@ an MCP server (video tools plus the studio tools for editing media by its words;
 - `docs/ARCHITECTURE.md` — how it works and which rules the code enforces.
 - `docs/OPERATIONS.md` — monitoring, alerts, backup/restore, load testing.
 - `docs/EFFECTS.md` — the FilmFusion effects pack: build, templates, render, sync.
+- [`docs/design/site-to-video.md`](docs/design/site-to-video.md) — design spec for Site-to-Video: continuous video idea pipeline from a website (UPS-693).
 - `docs/THREAT_MODEL.md`, `docs/MEDIA_RIGHTS.md` — security and content policy.
 - `docs/P0_LICENSE_AUDIT.md` — licenses, pinned upstream commits, obligations.
 - `tracker/status.json` — task status keyed by `plan.json` IDs.
