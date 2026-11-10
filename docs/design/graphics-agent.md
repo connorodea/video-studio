@@ -129,10 +129,12 @@ established in `src/video_studio/agent/`:
   (`src/video_studio/director/llm.py`), calls route through `Director.ask()` against the job's `Budget`
   (`src/video_studio/research/llm.py`) so Claude ledger money and OpenRouter job-provider money stay cleanly separated,
   matching `src/video_studio/agent/costs.py` (`docs/AGENT.md#costs-and-traces`).
-- **Cooperative cancellation & bounded loops (`src/video_studio/jobs.py`, `src/video_studio/agent/outcomes.py`)**:
-  Checked before every model call and every `UPS-681` render invocation (`is_cancelled()`), with hard caps on model
-  calls, retries, USD, and wall-clock seconds. A worker lost mid-revision is recorded and fenced rather than blindly
-  re-running uncertain paid model calls.
+- **Cooperative cancellation & bounded loops (`src/video_studio/jobs.py`, `src/video_studio/director/runner.py`)**:
+  Checked before every model call and every `UPS-681` render invocation via the `is_cancelled` callback wired to
+  `_cancel_requested(job_id)` in `src/video_studio/jobs.py` (passed into `Context.is_cancelled` in
+  `src/video_studio/studio/jobs.py` and `run_director` in `src/video_studio/director/runner.py`), with hard caps on
+  model calls, retries, USD, and wall-clock seconds. A worker lost mid-step is recorded and fenced rather than blindly
+  re-running uncertain paid model calls (matching `recover()` in `src/video_studio/agent/outcomes.py`).
 
 ---
 
@@ -210,8 +212,8 @@ class BeatInput(BaseModel):
 
 4. **Aspect ratio, resolution & frame rate**:
    - `aspect: Literal["9:16", "16:9", "1:1", "4:5"] = "9:16"`, mapped to `(1080, 1920)`, `(1920, 1080)`, `(1080, 1080)`,
-     and `(1080, 1350)` (matching `SHAPES` in `src/video_studio/agent/grader.py` and `CaptionUpload.aspect` in
-     `src/video_studio/agent/tools.py`).
+     and `(1080, 1350)` (matching the fixed-dimension entries of `ASPECTS` in `src/video_studio/caption_pipeline.py` and
+     the non-`"original"` literals of `CaptionUpload.aspect` in `src/video_studio/agent/tools.py`).
    - `fps: Literal[24, 30, 60] = 30` (matching `Timeline.fps` in `src/video_studio/timeline.py`, or `24` when matching an
      AnimationUnlimited / Resolve 24p timeline in `src/video_studio/studio/animation.py`).
 
@@ -402,17 +404,18 @@ Overall gate passes when all dimension minimums hold and `total >= 7.0`.
 ### Step 4: Bounded Retries and Graceful Fallback
 
 - **At most `VS_GRAPHICS_MAX_RETRIES = 2` retries** (3 attempts total per beat graphic, matching
-  `VS_DIRECTOR_MAX_RETRIES = 2` in `src/video_studio/config.py` and `VS_AGENT_OUTCOME_MAX_REVISIONS = 2` in
-  `src/video_studio/agent/outcomes.py`). The model has no way to raise this counter.
+  `VS_DIRECTOR_MAX_RETRIES = 2` and `VS_AGENT_OUTCOME_MAX_REVISIONS = 2` in `src/video_studio/config.py`, enforced on
+  `AgentOutcome.max_revisions` in `src/video_studio/agent/outcomes.py`). The model has no way to raise this counter.
 - **Attempt 2 (Revision 1)**: Receives the prior `params` or JS module plus deterministic `problems`, `console_errors`,
   and vision `feedback` (wrapped in `untrusted_data`), editing the existing spec rather than starting cold.
 - **Attempt 3 (Revision 2 — Tier-1 Safety Downgrade)**: If a Tier-2 `freeform` scene fails twice, Attempt 3
   **automatically downgrades to the closest Tier-1 parameterised template** (`bar_chart_d3`, `counter`, or
   `three_title`) instead of spending another Sonnet call on free-form JS.
 - **Exhausted retries**:
-  - In a `director/` video job: an `alpha_overlay` graphic that fails Attempt 3 is dropped and recorded in
-    `dropped_graphics` (matching `Assembly.dropped_overlays` in `src/video_studio/director/models.py`); a `full_scene`
-    graphic falls back to the beat's stock/AI shot (`09_assets` / `10_vision`) so the parent video job still finishes.
+  - In a `director/` video job: an `alpha_overlay` graphic that fails Attempt 3 is dropped and recorded in a new
+    `Assembly.dropped_graphics: list[str]` field in `src/video_studio/director/models.py` (alongside the existing
+    `Assembly.dropped_overlays`, which records on-screen text kept off by fact-check rules); a `full_scene` graphic
+    falls back to the beat's stock/AI shot (`09_assets` / `10_vision`) so the parent video job still finishes.
   - In a standalone `POST /v1/graphics` job: fails with non-retryable `GateFailed` naming the stage and top 3 problems
     (`src/video_studio/director/runner.py: GateFailed`).
 
@@ -431,7 +434,7 @@ Each passed graphic writes its output under `<data_dir>/tenants/<tenant_id>/jobs
 |---|---|---|---|
 | **Resolve timeline (`UPS-680`)** & mezzanine download (`alpha_overlay` or `full_scene`) | QuickTime `.mov`, `prores_ks -profile:v 4444` | `yuva444p10le`, BT.709, **straight alpha** | Native hardware-accelerated NLE mezzanine in DaVinci Resolve Studio 21.2 (`docs/RESOLVE.md`); 10-bit 4:4:4 avoids chroma subsampling halos on sharp D3 text and thin chart strokes. |
 | **Compact web/FFmpeg `alpha_overlay`** (optional profile `vp9_alpha`) | WebM `.webm`, `libvpx-vp9` | `yuva420p`, BT.709 | ~8–12x smaller than ProRes 4444 for S3 object transfer (`src/video_studio/objectstore.py`) and local FFmpeg overlay compositing. |
-| **FFmpeg `full_scene` segment** | MP4 `.mp4`, `libx264 -crf 18` | `yuv420p`, `bt709` (`BT709_OUT` in `src/video_studio/render.py`) | Drops straight into `VisualClip` in `src/video_studio/render.py` with matching stream tags so FFmpeg never re-initializes the downstream filter graph. |
+| **FFmpeg `full_scene` segment** | MP4 `.mp4`, `libx264 -crf 18` | `yuv420p`, `bt709` (`BT709_OUT` in `src/video_studio/render.py`) | Drops straight into `VisualClip` (`src/video_studio/timeline.py`, rendered by `src/video_studio/render.py`) with matching stream tags so FFmpeg never re-initializes the downstream filter graph. |
 
 Every clip is accompanied by `graphics.json` recording `beat_id`, `kind`, `layer_mode`, `start_ms`, `duration_ms`,
 `width`, `height`, `fps`, `alpha_mode` (`"straight"` | `"none"`), `sha256`, `template_id` (or `"freeform"`), QA scores,
@@ -453,10 +456,11 @@ Integrating with the Resolve architecture in `src/video_studio/resolve_timeline_
    - **Track V3**: `particle_transition` alpha clips centered on V1 edit points (`at_ms - duration_ms // 2`), sitting
      above V1/V2 and below Resolve's subtitle/caption track.
 2. **Fenced, idempotent execution**: Every Resolve import and track-placement mutation reserves `(tenant_id,
-   operation_id)` with its intent fingerprint through `ResolveJobTimelineJournal.dispatch_for_job`
-   (`src/video_studio/resolve_journal.py`) inside the held worker lock/fence (`src/video_studio/resolve_worker_lock.py`,
-   `src/video_studio/resolve_fence.py`), verifying active project ownership before mutating and never auto-retrying an
-   `unknown` outcome without reconciliation (`src/video_studio/resolve_mutation_state.py`).
+   operation_id)` with its intent fingerprint through `ResolveJournal.dispatch_for_job` (reached via
+   `ResolveJobTimelineJournal.dispatch` in `src/video_studio/resolve_journal.py`) inside the held worker lock/fence
+   (`src/video_studio/resolve_worker_lock.py`, `src/video_studio/resolve_fence.py`), verifying active project ownership
+   before mutating and never auto-retrying an `unknown` outcome without reconciliation
+   (`src/video_studio/resolve_mutation_state.py`).
 3. **Editor interchange files**: `src/video_studio/studio/timeline_export.py` (`to_otio`, `to_fcpxml`) also emits V2/V3
    alpha graphic references (`edit.otio` second `Track`, `edit.fcpxml` connected `<asset-clip lane="1">`) so desktop
    editors importing a studio export get non-destructive layered graphics.
@@ -607,9 +611,9 @@ until `VS_GRAPHICS_ENABLED=true` and `UPS-681` is reachable):
 
 ## 9. Security and Tenant Isolation
 
-Extending the STRIDE threat model in `docs/THREAT_MODEL.md`, the Graphics Agent introduces one new trust boundary —
-**`TB-12: Celery Worker -> UPS-681 Sandboxed Graphics Renderer`** — where LLM-authored JavaScript/GLSL and
-tenant-supplied strings/fonts are rendered into pixels.
+Extending the STRIDE threat model in `docs/THREAT_MODEL.md` (which defines `TB-1` through `TB-8`), the Graphics Agent
+introduces one new trust boundary — **`TB-9: Celery Worker -> UPS-681 Sandboxed Graphics Renderer`** — where
+LLM-authored JavaScript/GLSL and tenant-supplied strings/fonts are rendered into pixels.
 
 ### Security Invariants
 
@@ -652,9 +656,13 @@ tenant-supplied strings/fonts are rendered into pixels.
 4. **Prompt-injection containment**:
    - Malicious strings in `topic`, `DataTable` cells, `[visual notes]`, or `console.error()` output from a failed render
      enter every LLM call inside `{"untrusted_data": ...}` (`src/video_studio/agent/runner.py`).
-   - Audit rows (`agent_actions` in `src/video_studio/agent/tools.py: _audit_value`) redact free-text prompts and data
-     cells to `<text, N characters>`, keeping only safe enum words (`template`, `aspect`, `kind`, `alpha_codec`) so
-     credentials accidentally pasted into a data table never enter audit logs.
+   - Audit rows (`agent_actions` in `src/video_studio/db.py`, populated via `_audit_value` in
+     `src/video_studio/agent/tools.py`) redact free-text strings and data cells to `<text, N characters>`. Today,
+     `_AUDIT_WORDS` in `src/video_studio/agent/tools.py` keeps only `{template, visuals, transition, caption_style,
+     preset, style, language, silence_pace, zoom_style, hook_template, broll_layout, layout}` when matching
+     `_AUDIT_WORD` (`[a-z0-9_-]{1,40}`); Slice 2 extends `_AUDIT_WORDS` with `graphics` and `alpha_codec` (while
+     `aspect` strings such as `"9:16"` and all free-text prompts/data cells remain redacted to `<text, N characters>`)
+     so credentials accidentally pasted into a data table never enter audit logs.
 
 ---
 
@@ -708,8 +716,8 @@ tenant-supplied strings/fonts are rendered into pixels.
     (`src/video_studio/agent/budget.py`, `src/video_studio/agent/costs.py`).
   - Expose `GET /v1/graphics/templates`, `POST /v1/graphics/plan`, `POST /v1/graphics` (`Job.kind = "studio_graphics"`
     in `src/video_studio/studio/jobs.py` + `DOWNLOADABLE` in `src/video_studio/storage.py`), CLI `video-studio graphics make|show`, MCP tools in `src/video_studio/mcp_server.py`, conversational agent tools (`list_graphics_templates`,
-    `generate_graphics`) in `src/video_studio/agent/tools.py`, and route entries in `docs/API.md` +
-    `docs/agent/EDIT-SURFACE.md`.
+    `generate_graphics`, plus `graphics` and `alpha_codec` in `_AUDIT_WORDS`) in `src/video_studio/agent/tools.py`, and
+    route entries in `docs/API.md` + `docs/agent/EDIT-SURFACE.md`.
 - **Acceptance Tests**:
   1. Self-check repair test: Given a scripted reply whose Attempt 1 produces an overflowing axis title (`safe_area` check
      fails) or low-contrast `#222222` on `#171a22` (`contrast < 7.0`), the agent records Attempt 1 failure, feeds the
@@ -745,7 +753,8 @@ tenant-supplied strings/fonts are rendered into pixels.
      extracted alpha-plane histogram proves both `alpha == 0` background transparency and `alpha == 1023` (10-bit opaque)
      foreground glyphs.
   3. Resolve hand-off & fencing test (`UPS-680`): `CreateTimelinePlan` + `TimelineExecutor` under
-     `ResolveJobTimelineJournal.dispatch_for_job` (`src/video_studio/resolve_journal.py`) places V1 base clips and V2/V3
-     `Straight`-alpha `.mov` clips at frame-accurate record offsets in an isolated disposable Resolve test project (and
-     mock MCP suite), rejects duplicate `(tenant_id, operation_id)` dispatch, and exports valid `edit.otio` /
-     `edit.fcpxml` containing the V2/V3 graphic lanes.
+     `ResolveJournal.dispatch_for_job` (via `ResolveJobTimelineJournal.dispatch` in
+     `src/video_studio/resolve_journal.py`) places V1 base clips and V2/V3 `Straight`-alpha `.mov` clips at
+     frame-accurate record offsets in an isolated disposable Resolve test project (and mock MCP suite), rejects
+     duplicate `(tenant_id, operation_id)` dispatch, and exports valid `edit.otio` / `edit.fcpxml` containing the V2/V3
+     graphic lanes.
