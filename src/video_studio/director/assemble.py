@@ -28,7 +28,7 @@ from video_studio.director.models import (
     Voice,
 )
 from video_studio.effects import EffectsSpec, load_library, plan_effects
-from video_studio.providers.base import ProviderError
+from video_studio.providers.base import ProviderError, heading_groups
 from video_studio.render import RenderError, render, verify_output
 from video_studio.timeline import Asset, AudioClip, Caption, Card, Provenance, Timeline, VisualClip
 
@@ -149,8 +149,14 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[st
             if beat not in seen_beats:
                 seen_beats.add(beat)
                 beat_starts.append(t.start_ms)
-        for i, (heading, start_ms) in enumerate(zip(ctx.template.headings, beat_starts, strict=False)):
-            end_ms = beat_starts[i + 1] if i + 1 < len(beat_starts) else timing.duration_ms
+        beat_spans = [
+            (start_ms, beat_starts[i + 1] if i + 1 < len(beat_starts) else timing.duration_ms)
+            for i, start_ms in enumerate(beat_starts)
+        ]
+        for heading, (a, b) in zip(
+            ctx.template.headings, heading_groups(len(beat_spans), ctx.template.headings), strict=True
+        ):
+            start_ms, end_ms = beat_spans[a][0], beat_spans[b - 1][1]
             items.append(Card(role="text", heading=heading[:80], start_ms=start_ms, duration_ms=end_ms - start_ms))
     else:
         plan = ctx.artifacts["angle"]

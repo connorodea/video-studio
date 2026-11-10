@@ -113,6 +113,11 @@ def run_script(ctx: Ctx, feedback: str) -> DirectorScript:
         f"Total budget: about {target_words(outline.total_s)} spoken words.\nOutline:\n{outline_block(outline)}"
         f"{fact_block(ctx)}"
     )
+    if ctx.template.headings:
+        user += (
+            f"\nSection headings (write one narration line per beat for each heading in order): "
+            f"{', '.join(ctx.template.headings)}."
+        )
     if feedback:
         user += revision(ctx, "script", feedback, "script")
     step = "script" if not feedback else "script:rewrite"
@@ -367,7 +372,8 @@ def gate_verify(ctx: Ctx, v: Verification) -> GateResult:
         problems += [f"false statement: {r['text']!r} ({r['reason']})" for r in v.rows if r["action"] == "flagged"]
     outline: Outline = ctx.artifacts["outline"]  # type: ignore[assignment]
     kept_beats = {line.beat for line in v.script.lines}
-    for b in (outline.beats[0], outline.beats[-1]):
+    required_beats = outline.beats if ctx.template.headings else (outline.beats[0], outline.beats[-1])
+    for b in required_beats:
         if b.id not in kept_beats:
             problems.append(f"the {b.role} beat {b.id} lost all its lines in fact-checking")
     problems += spoken_problems(v.script)  # a fact-checker rewrite may reintroduce an unspeakable code

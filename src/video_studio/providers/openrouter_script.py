@@ -7,20 +7,31 @@ from typing import Annotated
 import httpx
 from pydantic import BaseModel, BeforeValidator, Field, ValidationError
 
-from video_studio.providers.base import SCRIPT_STYLES, ProviderError, Script
+from video_studio.providers.base import SCRIPT_STYLES, ProviderError, Script, fit_script_headings
 
 _RETRYABLE_STATUS = frozenset({408, 429})
 _REQUEST_TIMEOUT_S = 60.0
 
-_SYSTEM_PROMPT = (
+_SYSTEM_PROMPT_TEMPLATE = (
     "You write narration for vertical short-form videos. For the given topic, write a "
     "45-75 second narration and return it as strict JSON with this exact shape: "
-    '{"title": str, "sentences": [str], "search_terms": [str]}. '
-    '"title": a short, punchy title for the video. "sentences": 5-9 narration lines, '
+    '{{"title": str, "sentences": [str], "search_terms": [str]}}. '
+    '"title": a short, punchy title for the video. "sentences": {lines_rule}, '
     "each at most 30 words, in a spoken conversational style, with no emojis and no "
     'stage directions. "search_terms": 3-6 short visual queries for stock footage '
     "matching the beats. Return JSON only, without markdown fences or any other text."
 )
+_SYSTEM_PROMPT = _SYSTEM_PROMPT_TEMPLATE.format(lines_rule="5-9 narration lines")
+
+
+def _system_prompt(style: str | None, headings: tuple[str, ...]) -> str:
+    if headings:
+        parts = ", ".join(headings)
+        rule = f"exactly {len(headings)} narration lines, one for each part in order ({parts})"
+        prompt = _SYSTEM_PROMPT_TEMPLATE.format(lines_rule=rule)
+    else:
+        prompt = _SYSTEM_PROMPT
+    return f"{prompt} Write the narration as {SCRIPT_STYLES[style]}." if style else prompt
 
 
 _TRANSLATE_PROMPT = (
@@ -48,6 +59,12 @@ class _ScriptPayload(BaseModel):
     search_terms: list[_Term] = Field(default_factory=list, max_length=8)
 
 
+class _StructuredPayload(BaseModel):
+    title: _Title
+    sentences: list[_Sentence] = Field(min_length=1, max_length=24)
+    search_terms: list[_Term] = Field(default_factory=list, max_length=8)
+
+
 class _ParseFailure(Exception):
     """Message content failed JSON parsing or schema validation."""
 
@@ -64,15 +81,24 @@ def _unfence(text: str) -> str:
     return stripped.strip()
 
 
-def _parse(content: str) -> _ScriptPayload:
+def _parse(
+    content: str, *, headings: tuple[str, ...] = (), allow_mismatch: bool = False
+) -> _ScriptPayload | _StructuredPayload:
     try:
         data = json.loads(_unfence(content))
     except ValueError as exc:
         raise _ParseFailure(f"invalid JSON: {exc}") from exc
+    schema = _StructuredPayload if headings else _ScriptPayload
     try:
-        return _ScriptPayload.model_validate(data)
+        payload = schema.model_validate(data)
     except ValidationError as exc:
         raise _ParseFailure(f"schema validation failed: {exc}") from exc
+    if headings and not allow_mismatch and len(payload.sentences) != len(headings):
+        raise _ParseFailure(
+            f"expected exactly {len(headings)} sentences (one per part: {', '.join(headings)}), "
+            f"got {len(payload.sentences)}"
+        )
+    return payload
 
 
 class OpenRouterScriptProvider:
@@ -96,15 +122,15 @@ class OpenRouterScriptProvider:
         self._headers = {"X-Title": "Video Studio", **({"Authorization": f"Bearer {api_key}"} if api_key else {})}
         self._client = httpx.Client() if client is None else client
 
-    def generate(self, topic: str, style: str | None = None) -> Script:
-        system = f"{_SYSTEM_PROMPT} Write the narration as {SCRIPT_STYLES[style]}." if style else _SYSTEM_PROMPT
+    def generate(self, topic: str, style: str | None = None, headings: tuple[str, ...] = ()) -> Script:
+        system = _system_prompt(style, headings)
         messages: list[dict[str, str]] = [
             {"role": "system", "content": system},
             {"role": "user", "content": topic},
         ]
         content = self._request(messages)
         try:
-            payload = _parse(content)
+            payload = _parse(content, headings=headings)
         except _ParseFailure as first_failure:
             messages = [
                 *messages,
@@ -119,17 +145,18 @@ class OpenRouterScriptProvider:
             ]
             content = self._request(messages)
             try:
-                payload = _parse(content)
+                payload = _parse(content, headings=headings, allow_mismatch=bool(headings))
             except _ParseFailure as second_failure:
                 raise ProviderError(
                     f"{self._label} returned an invalid script after retry: {second_failure}",
                     retryable=False,
                 ) from second_failure
-        return Script(
+        script = Script(
             title=payload.title,
             sentences=list(payload.sentences),
             search_terms=list(payload.search_terms),
         )
+        return fit_script_headings(script, headings) if headings else script
 
     def translate(self, lines: list[str], language: str) -> list[str]:
         """`lines` in `language`, one for one. A reply that cannot be used gets one retry, as in generate()."""

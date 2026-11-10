@@ -671,6 +671,18 @@ def create_job(
         job = _upload_job(db, tenant_id, body, idempotency_key)
     else:
         template = _resolve_template(db, tenant_id, body.template)
+        if body.script is not None:
+            from video_studio.providers.base import ProviderError
+            from video_studio.script_text import CustomScriptProvider
+            from video_studio.templates import get_template
+
+            tpl_headings = get_template(template).headings
+            if tpl_headings:
+                try:
+                    CustomScriptProvider(body.script).generate(body.topic or "", headings=tpl_headings)
+                except ProviderError as exc:
+                    db.rollback()
+                    raise _unprocessable("script", str(exc)) from exc
         if body.voiceover_upload_id is not None:
             _check_voiceover(db, tenant_id, body.voiceover_upload_id, template)
         if body.caption_font is not None:

@@ -171,6 +171,188 @@ def test_explainer_has_six_structured_headings_and_plans_text_cards():
     assert [c for c in plain_tl.cards() if c.role == "text"] == []
 
 
+def _assert_plain_one_sentence(message: str) -> None:
+    forbidden = ("job", "render", "tenant", "api key", "template", "pipeline")
+    lower = message.lower()
+    for word in forbidden:
+        assert word not in lower, f"jargon {word!r} in user-facing error: {message!r}"
+    # Exactly one plain sentence ending with a period.
+    sentences = [s for s in re.split(r"[.!?]+", message.strip()) if s.strip()]
+    assert len(sentences) == 1, f"expected one sentence, got {len(sentences)}: {message!r}"
+
+
+def test_explainer_plan_timeline_with_4_6_and_8_sentence_scripts():
+    from video_studio.pipeline import plan_timeline
+    from video_studio.providers.base import ProviderError, Script
+    from video_studio.templates import EXPLAINER_HEADINGS
+
+    template = TEMPLATES["explainer"]
+
+    def make_inputs(n: int):
+        s = Script(title="How bees make honey", sentences=[f"Sentence {i + 1} about honey." for i in range(n)])
+        media = [
+            {
+                "path": f"media/scene_{i:02d}.png",
+                "kind": "image",
+                "sha256": "0" * 64,
+                "provenance": {"source": "test", "license": "generated"},
+            }
+            for i in range(n)
+        ]
+        spans = [(i * 2500, 2300) for i in range(n)]
+        return s, media, spans
+
+    # 4-sentence script: refused with one plain sentence, never silently drops Recap / Call to action.
+    s4, m4, sp4 = make_inputs(4)
+    with pytest.raises(ProviderError) as exc4:
+        plan_timeline(s4, m4, "audio/narration.wav", "0" * 64, sp4, template=template)
+    assert exc4.value.retryable is False
+    _assert_plain_one_sentence(str(exc4.value))
+
+    # 6-sentence script: 1-to-1 match, Call to action on the last part.
+    s6, m6, sp6 = make_inputs(6)
+    tl6 = plan_timeline(s6, m6, "audio/narration.wav", "0" * 64, sp6, template=template)
+    cards6 = [c for c in tl6.cards() if c.role == "text"]
+    assert [c.heading for c in cards6] == list(EXPLAINER_HEADINGS)
+    assert cards6[-1].heading == "Call to action"
+    assert cards6[-1].start_ms == sp6[-1][0]
+    assert cards6[-1].start_ms + cards6[-1].duration_ms == tl6.duration_ms
+
+    # 8-sentence script: fixed into 6 contiguous parts; Call to action lands on the last part.
+    s8, m8, sp8 = make_inputs(8)
+    tl8 = plan_timeline(s8, m8, "audio/narration.wav", "0" * 64, sp8, template=template)
+    cards8 = [c for c in tl8.cards() if c.role == "text"]
+    assert [c.heading for c in cards8] == list(EXPLAINER_HEADINGS)
+    assert cards8[0].start_ms == 0
+    for prev, nxt in zip(cards8, cards8[1:], strict=False):
+        assert prev.duration_ms > 0
+        assert prev.start_ms + prev.duration_ms == nxt.start_ms
+    assert cards8[-1].heading == "Call to action"
+    assert cards8[-1].start_ms == sp8[-1][0]
+    assert cards8[-1].start_ms + cards8[-1].duration_ms == tl8.duration_ms
+
+
+def test_explainer_default_pipeline_asks_for_headings_and_handles_4_6_and_8_sentences(tmp_path, monkeypatch):
+    import wave
+
+    from video_studio import pipeline
+    from video_studio.config import Settings
+    from video_studio.pipeline import Providers, run_pipeline
+    from video_studio.providers.base import MediaResult, ProviderError, Script
+    from video_studio.templates import EXPLAINER_HEADINGS
+    from video_studio.timeline import Provenance, Timeline
+
+    class TinyMedia:
+        name = "tiny-media"
+
+        def fetch(self, query, index, out_dir, width, height):
+            out_dir.mkdir(parents=True, exist_ok=True)
+            p = out_dir / f"s_{index:02d}.png"
+            p.write_bytes(b"png")
+            return MediaResult(path=p, kind="image", provenance=Provenance(source="test", license="generated"))
+
+    class TinyTTS:
+        name = "tiny-tts"
+
+        def synthesize(self, text, out_path):
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(out_path), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(24000)
+                wf.writeframes(b"\x00\x00" * 24000)
+            return out_path
+
+    monkeypatch.setattr(pipeline, "render", lambda tl, job_dir, work_dir, out, **_kw: out.write_bytes(b"mp4"))
+    monkeypatch.setattr(
+        pipeline,
+        "verify_output",
+        lambda out, tl: {"duration_ms": tl.duration_ms, "width": tl.width, "height": tl.height, "size_bytes": 3},
+    )
+
+    seen_headings: list[tuple[str, ...]] = []
+
+    class FixedCountScript:
+        name = "fixed"
+
+        def __init__(self, count: int) -> None:
+            self.count = count
+
+        def generate(self, topic: str, style: str | None = None, headings: tuple[str, ...] = ()) -> Script:
+            seen_headings.append(tuple(headings))
+            return Script(
+                title="How bees make honey",
+                sentences=[f"Part {i + 1} of the lesson on bees." for i in range(self.count)],
+                search_terms=["bees", "honeycomb"],
+            )
+
+    template = TEMPLATES["explainer"]
+
+    # 4 sentences: refused before media/narration with one plain sentence.
+    job4 = tmp_path / "job4"
+    with pytest.raises(ProviderError) as exc4:
+        run_pipeline(
+            "How bees make honey",
+            job4,
+            Providers(FixedCountScript(4), TinyMedia(), TinyTTS()),
+            Settings(),
+            template=template,
+        )
+    assert exc4.value.retryable is False
+    _assert_plain_one_sentence(str(exc4.value))
+    assert not (job4 / "media").exists()
+    assert seen_headings[-1] == EXPLAINER_HEADINGS
+
+    # 6 sentences: all 6 headings in order, Call to action on the last scene.
+    job6 = tmp_path / "job6"
+    run_pipeline(
+        "How bees make honey",
+        job6,
+        Providers(FixedCountScript(6), TinyMedia(), TinyTTS()),
+        Settings(),
+        template=template,
+    )
+    tl6 = Timeline.model_validate_json((job6 / "timeline.json").read_text())
+    cards6 = [c for c in tl6.cards() if c.role == "text"]
+    assert [c.heading for c in cards6] == list(EXPLAINER_HEADINGS)
+    assert len(tl6.visuals()) == 6
+    assert cards6[-1].heading == "Call to action"
+    assert cards6[-1].start_ms + cards6[-1].duration_ms == tl6.duration_ms
+
+    # 8 sentences: grouped into 6 scenes, Call to action lands on the last sentence's scene up to duration_ms.
+    job8 = tmp_path / "job8"
+    run_pipeline(
+        "How bees make honey",
+        job8,
+        Providers(FixedCountScript(8), TinyMedia(), TinyTTS()),
+        Settings(),
+        template=template,
+    )
+    tl8 = Timeline.model_validate_json((job8 / "timeline.json").read_text())
+    cards8 = [c for c in tl8.cards() if c.role == "text"]
+    spans8 = json.loads((job8 / "narration.json").read_text())["spans"]
+    assert len(spans8) == 8
+    assert len(tl8.visuals()) == 6
+    assert [c.heading for c in cards8] == list(EXPLAINER_HEADINGS)
+    assert cards8[-1].heading == "Call to action"
+    assert cards8[-1].start_ms == spans8[-1][0]
+    assert cards8[-1].start_ms + cards8[-1].duration_ms == tl8.duration_ms
+
+    # max_duration_ms cutting below 6 sentences refuses cleanly instead of dropping headings.
+    job_short_cap = tmp_path / "job_short_cap"
+    with pytest.raises(ProviderError) as exc_cap:
+        run_pipeline(
+            "How bees make honey",
+            job_short_cap,
+            Providers(FixedCountScript(6), TinyMedia(), TinyTTS()),
+            Settings(),
+            template=template,
+            max_duration_ms=4000,
+        )
+    assert exc_cap.value.retryable is False
+    _assert_plain_one_sentence(str(exc_cap.value))
+
+
 def _bold_kwargs():
     return TEMPLATES["bold"].model_dump()
 

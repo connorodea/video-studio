@@ -94,13 +94,25 @@ def _verifier_block(script: GroundedScript, sheet: FactSheet) -> str:
 
 
 def write(
-    topic: str, sheet: FactSheet, chat: OpenRouterChat, model: str, budget: Budget, feedback: str = ""
+    topic: str,
+    sheet: FactSheet,
+    chat: OpenRouterChat,
+    model: str,
+    budget: Budget,
+    feedback: str = "",
+    headings: tuple[str, ...] = (),
 ) -> GroundedScript:
     user = f"Topic: {topic}\n\nFact sheet:\n{_fact_sheet_block(sheet)}"
     if feedback:
         user += f"\n\nYour previous script was rejected. Fix every problem:\n{feedback}"
     step = "script" if not feedback else "script:rewrite"
-    return chat.structured(step, model, WRITER_PROMPT, user, GroundedScript, budget, 0.4)
+    prompt = WRITER_PROMPT
+    if headings:
+        prompt = WRITER_PROMPT.replace(
+            "6-8 sentences",
+            f"exactly {len(headings)} sentences, one for each part in order ({', '.join(headings)})",
+        )
+    return chat.structured(step, model, prompt, user, GroundedScript, budget, 0.4)
 
 
 def verify(script: GroundedScript, sheet: FactSheet, chat: OpenRouterChat, model: str, budget: Budget) -> list[Verdict]:
@@ -159,11 +171,12 @@ def guarded_script(
     models: dict[str, str],
     budget: Budget,
     min_coverage: float,
+    headings: tuple[str, ...] = (),
 ) -> GuardResult:
     attempts: list[dict] = []
     feedback = ""
     for attempt in (1, 2):
-        draft = write(topic, sheet, chat, models["script"], budget, feedback)
+        draft = write(topic, sheet, chat, models["script"], budget, feedback, headings=headings)
         verdicts = verify(draft, sheet, chat, models["verify"], budget)
         kept, rows = apply_verdicts(draft, verdicts)
         coverage = len(kept) / len(draft.sentences)

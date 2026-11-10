@@ -244,3 +244,53 @@ def test_missing_search_terms_defaults_to_empty() -> None:
 
     assert script.title == "Tea Time"
     assert script.search_terms == []
+
+
+def test_headings_prompt_requests_exact_part_count_and_reasks_or_fixes() -> None:
+    from video_studio.templates import EXPLAINER_HEADINGS
+
+    requests: list[httpx.Request] = []
+    four_line = {
+        "title": "Coffee",
+        "sentences": VALID_SCRIPT["sentences"][:4],
+        "search_terms": ["coffee"],
+    }
+    eight_line = {
+        "title": "Coffee",
+        "sentences": [*VALID_SCRIPT["sentences"], "Pour slowly in circles.", "Follow for more coffee tips."],
+        "search_terms": ["coffee"],
+    }
+
+    # 1) Wrong count on first reply, 6 lines on retry -> re-asks once and returns 6 sentences.
+    def retry_to_six(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return _reply(json.dumps(four_line if len(requests) == 1 else VALID_SCRIPT))
+
+    with _provider(retry_to_six) as provider:
+        script = provider.generate("coffee", headings=EXPLAINER_HEADINGS)
+
+    assert len(requests) == 2
+    sys_prompt = json.loads(requests[0].content)["messages"][0]["content"]
+    assert "5-9" not in sys_prompt
+    assert "6" in sys_prompt
+    for heading in EXPLAINER_HEADINGS:
+        assert heading in sys_prompt
+    assert len(script.sentences) == 6
+
+    # 2) 4 lines twice -> refused with one plain sentence (non-retryable).
+    requests.clear()
+    with _provider(lambda req: (requests.append(req), _reply(json.dumps(four_line)))[1]) as provider:
+        with pytest.raises(ProviderError) as exc4:
+            provider.generate("coffee", headings=EXPLAINER_HEADINGS)
+    assert exc4.value.retryable is False
+    assert len(requests) == 2
+
+    # 3) 8 lines twice -> fixed into 6 scenes with Call to action on the last sentence.
+    requests.clear()
+    with _provider(lambda req: (requests.append(req), _reply(json.dumps(eight_line)))[1]) as provider:
+        script8 = provider.generate("coffee", headings=EXPLAINER_HEADINGS)
+    assert len(requests) == 2
+    assert len(script8.sentences) == 8
+    scene_of = script8.scene_of()
+    assert sorted(set(scene_of)) == [0, 1, 2, 3, 4, 5]
+    assert scene_of[-1] == 5 and scene_of[-2] == 4

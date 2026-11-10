@@ -517,9 +517,9 @@ List the templates usable by job and batch creation. Each entry's identifier is 
 
 Each entry: `id`, `name`, `description`, `caption_style` and `voice` — the Kokoro voice id that fits the
 template's tone (`bold`: `null`, the server voice; `minimal`: `af_sky`; `karaoke`: `af_bella`; `calm`:
-`af_nicole`; `vintage-film`: `bm_george`; `vhs`: `am_puck`; `cinematic`: `am_michael`; `explainer`: `bf_emma`). A job that names no
-`voice` narrates with it on a Kokoro server; when that voice is not in the server's voices file the server voice
-(`VS_KOKORO_VOICE`) is used instead, so the job never fails for it.
+`af_nicole`; `vintage-film`: `bm_george`; `vhs`: `am_puck`; `cinematic`: `am_michael`; `explainer`:
+`bf_emma`). A job that names no `voice` narrates with it on a Kokoro server; when that voice is not in the
+server's voices file the server voice (`VS_KOKORO_VOICE`) is used instead, so the job never fails for it.
 
 Parameters: `Authorization` header.
 

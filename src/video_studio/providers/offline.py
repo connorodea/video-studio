@@ -39,7 +39,7 @@ class DeterministicScriptProvider:
 
     name = "deterministic"
 
-    def generate(self, topic: str, style: str | None = None) -> Script:
+    def generate(self, topic: str, style: str | None = None, headings: tuple[str, ...] = ()) -> Script:
         topic = re.sub(r"\s+", " ", topic).strip().rstrip(".?!")
         if not topic:
             raise ProviderError("empty topic", retryable=False)
@@ -55,6 +55,17 @@ class DeterministicScriptProvider:
         if style:
             opening, closing = _STYLE_LINES[style]
             sentences[0], sentences[4] = opening.format(s=subject), closing.format(s=subject)
+        if headings and len(headings) != len(sentences):
+            if len(headings) == 1:
+                sentences = [sentences[0]]
+            elif len(headings) < len(sentences):
+                sentences = [*sentences[: len(headings) - 1], sentences[-1]]
+            else:
+                extra = [
+                    f"Next, keep {subject} simple and repeatable ({k + 1})."
+                    for k in range(len(headings) - len(sentences))
+                ]
+                sentences = [*sentences[:-2], *extra, *sentences[-2:]]
         words = [w for w in re.findall(r"[A-Za-z][A-Za-z'-]+", topic) if len(w) > 3]
         terms = list(dict.fromkeys(w.lower() for w in words))[:4] or ["abstract"]
         return Script(title=topic[:120], sentences=sentences, search_terms=terms)

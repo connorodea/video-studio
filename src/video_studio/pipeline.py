@@ -5,6 +5,7 @@ stages whose output already exists, so retries resume instead of starting over.
 """
 
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -18,7 +19,15 @@ from video_studio.audio import GAP_MS, concat_wavs, wav_duration_ms
 from video_studio.captions import Cue, cues_for_sentence, merge_short, to_srt
 from video_studio.config import Settings
 from video_studio.effects import load_library, plan_effects
-from video_studio.providers.base import MediaProvider, ProviderError, Script, ScriptProvider, TTSProvider
+from video_studio.providers.base import (
+    MediaProvider,
+    ProviderError,
+    Script,
+    ScriptProvider,
+    TTSProvider,
+    fit_script_headings,
+    heading_groups,
+)
 from video_studio.render import RenderError, render, verify_output
 from video_studio.templates import DEFAULT_TEMPLATE, Look, Template, get_template, resolve_look
 from video_studio.timeline import (
@@ -526,11 +535,13 @@ def plan_timeline(
         )
     ]
     items: list = [AudioClip(asset_id="narration", start_ms=0, duration_ms=narration_ms)]
+    visual_spans: list[tuple[int, int]] = []
     for i, (m, first) in enumerate(zip(media, firsts, strict=True)):
         aid = f"visual_{i:02d}"
         assets.append(Asset(id=aid, kind=m["kind"], path=m["path"], sha256=m["sha256"], provenance=m["provenance"]))
         v_start = 0 if i == 0 else spans[first][0]
         v_end = spans[firsts[i + 1]][0] if i + 1 < len(firsts) else duration
+        visual_spans.append((v_start, v_end))
         items.append(
             VisualClip(
                 asset_id=aid,
@@ -539,8 +550,12 @@ def plan_timeline(
                 motion=template.motion_pattern[i % len(template.motion_pattern)],
             )
         )
-        if i < len(template.headings):
-            items.append(Card(role="text", heading=template.headings[i], start_ms=v_start, duration_ms=v_end - v_start))
+    if template.headings:
+        for heading, (a, b) in zip(
+            template.headings, heading_groups(len(visual_spans), template.headings), strict=True
+        ):
+            start_ms, end_ms = visual_spans[a][0], visual_spans[b - 1][1]
+            items.append(Card(role="text", heading=heading, start_ms=start_ms, duration_ms=end_ms - start_ms))
     if cues is None:
         cues = []
         for sentence, (start, dur) in zip(script.sentences, spans, strict=True):
@@ -717,13 +732,30 @@ def _research(topic: str, research_path: Path, researcher: "Researcher", note: C
     return sheet, budget
 
 
-def _researched_script(topic, job_dir: Path, sheet, researcher: "Researcher", budget, provider: str) -> None:
+def _generate_script(provider: ScriptProvider, topic: str, headings: tuple[str, ...]) -> Script:
+    if headings and "headings" in inspect.signature(provider.generate).parameters:
+        return provider.generate(topic, headings=headings)
+    return provider.generate(topic)
+
+
+def _researched_script(
+    topic,
+    job_dir: Path,
+    sheet,
+    researcher: "Researcher",
+    budget,
+    provider: str,
+    headings: tuple[str, ...] = (),
+) -> None:
     from video_studio.research import GuardrailBlocked
     from video_studio.research.script import script_json
 
     budget = budget or researcher.budget(sheet.usage)
     try:
-        result = researcher.script(topic, sheet, budget)
+        if headings and "headings" in inspect.signature(researcher.script).parameters:
+            result = researcher.script(topic, sheet, budget, headings=headings)
+        else:
+            result = researcher.script(topic, sheet, budget)
     except GuardrailBlocked as exc:
         _write_json(job_dir / "verification.json", {**exc.report, "usage": budget.report()})
         raise
@@ -847,29 +879,37 @@ def run_pipeline(
         sheet, budget = _research(topic, research_path, providers.research, lambda d: report("research", 0.5, d))
 
     checkpoint("script")
+    headings = template.headings if template is not None else ()
     if not script_path.exists() and voiceover is not None:
         from video_studio.voiceover import build_script
 
         report("script", 0.3, "transcribing voiceover")
         s, vo_spans = build_script(topic, voiceover, job_dir, settings, transcribe)
         _refuse_unchecked_voiceover(s, settings)
+        s = fit_script_headings(s, headings)
         _write_json(script_path, {**asdict(s), "provider": "voiceover", "spans": vo_spans})
     elif not script_path.exists():
         if sheet is not None and providers.research is not None:
-            _researched_script(topic, job_dir, sheet, providers.research, budget, providers.script.name)
+            _researched_script(
+                topic, job_dir, sheet, providers.research, budget, providers.script.name, headings=headings
+            )
         else:
-            s = providers.script.generate(topic)
+            s = _generate_script(providers.script, topic, headings)
             _refuse_unchecked_medical(s, providers, settings)
+            s = fit_script_headings(s, headings)
             _write_json(script_path, {**asdict(s), "provider": providers.script.name})
     raw = json.loads(script_path.read_text())
-    script = Script(
-        title=raw["title"],
-        sentences=raw["sentences"],
-        search_terms=raw["search_terms"],
-        scenes=raw.get("scenes"),
-        pauses_ms=raw.get("pauses_ms"),
-        lead_ms=raw.get("lead_ms") or 0,
-        notes=raw.get("notes"),
+    script = fit_script_headings(
+        Script(
+            title=raw["title"],
+            sentences=raw["sentences"],
+            search_terms=raw["search_terms"],
+            scenes=raw.get("scenes"),
+            pauses_ms=raw.get("pauses_ms"),
+            lead_ms=raw.get("lead_ms") or 0,
+            notes=raw.get("notes"),
+        ),
+        headings,
     )
 
     checkpoint("media")
@@ -931,7 +971,15 @@ def run_pipeline(
             projected = total + (GAP_MS + pauses[i - 1] if parts else 0) + dur
             # Always keep the first sentence; stop before a sentence that would push past the plan's length.
             if max_duration_ms is not None and parts and projected + tail > max_duration_ms:
+                if headings and i < len(headings):
+                    raise ProviderError(
+                        f"This video style has {len(headings)} parts and could not fit inside your maximum video "
+                        "length, so try a narrower topic or pick another style.",
+                        retryable=False,
+                    )
                 script = _truncated(script, i)
+                if headings:
+                    script = fit_script_headings(replace(script, scenes=None), headings)
                 if sheet is not None:
                     _check_truncated(sheet, script.sentences, raw.get("claims", [])[:i])
                 kept = {k: getattr(script, k) for k in ("sentences", "scenes", "pauses_ms", "notes")}

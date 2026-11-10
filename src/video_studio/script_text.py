@@ -15,7 +15,7 @@ Markup (docs/API.md, "Script markup"):
 import re
 from dataclasses import dataclass
 
-from video_studio.providers.base import ProviderError, Script
+from video_studio.providers.base import ProviderError, Script, fit_script_headings
 
 SENTENCE_END = frozenset(".!?…。！？؟")
 CLAUSE_MARKS = frozenset(",;:、，；：،؛")
@@ -218,13 +218,13 @@ class CustomScriptProvider:
     def __init__(self, text: str) -> None:
         self._text = text
 
-    def generate(self, topic: str, style: str | None = None) -> Script:
+    def generate(self, topic: str, style: str | None = None, headings: tuple[str, ...] = ()) -> Script:
         try:
             parsed = parse_script(self._text)
         except ValueError as exc:
             raise ProviderError(str(exc), retryable=False) from exc
         title = " ".join(topic.split())[:120] or parsed.sentences[0][:120]
-        return Script(
+        script = Script(
             title=title,
             sentences=parsed.sentences,
             search_terms=[title],
@@ -233,3 +233,4 @@ class CustomScriptProvider:
             lead_ms=parsed.lead_ms,
             notes=parsed.notes,
         )
+        return fit_script_headings(script, headings) if headings else script

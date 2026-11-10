@@ -824,3 +824,133 @@ def test_explainer_template_enforces_six_part_outline_and_places_beat_headings(t
     assert [(card.start_ms, card.duration_ms) for card in cards] == [
         (i * 3000, 3000) for i in range(len(EXPLAINER_HEADINGS))
     ]
+
+
+def test_explainer_director_handles_4_6_and_8_sentence_scripts(tmp_path):
+    from video_studio.director.models import AssetSet, TimedShot, Voice, VoiceLine
+    from video_studio.providers.base import ProviderError
+    from video_studio.templates import EXPLAINER_HEADINGS
+
+    roles = ["hook", "point", "point", "point", "payoff", "close"]
+    durations = [3.0, 4.0, 4.0, 3.5, 3.0, 2.5]
+    six_beat = Outline.model_validate(
+        {
+            "beats": [
+                {
+                    "id": f"b{i + 1}",
+                    "role": role,
+                    "purpose": heading.lower(),
+                    "start_s": sum(durations[:i]),
+                    "duration_s": dur,
+                }
+                for i, (role, heading, dur) in enumerate(zip(roles, EXPLAINER_HEADINGS, durations, strict=True))
+            ]
+        }
+    )
+
+    def make_ctx_for_beats(beat_ids: list[str]) -> Ctx:
+        c = ctx(tmp_path, brief=BRIEF)
+        c.template = get_template("explainer")
+        lines = DirectorScript(
+            title="How bees make honey",
+            lines=[Line(beat=b, text=f"Spoken line {i + 1} about honey.", say="") for i, b in enumerate(beat_ids)],
+        )
+        style = StyleBible(look="clean", palette="warm", lighting="soft", lens="35mm")
+        sl = ShotList(
+            style=style,
+            shots=[
+                Shot(id=f"s{i + 1}", beat=b, line=i, intent="bee", source="stock_photo", query=f"bee {i}")
+                for i, b in enumerate(beat_ids)
+            ],
+        )
+        cand = Candidate(id="c", source="pexels_photo", kind="image", thumb="t.jpg", license="Pexels License")
+        choices = [ShotChoice(shot=s.id, attempts=1, candidate=cand, file="m.jpg", sha256="0" * 64) for s in sl.shots]
+        voice_art = Voice(
+            voice="bf_emma",
+            speed=1.0,
+            wpm=155,
+            loudness_lufs=-16,
+            file="audio/narration.wav",
+            sha256="0" * 64,
+            lines=[
+                VoiceLine(beat=b, file="x.wav", start_ms=i * 2500, duration_ms=2300, words=5)
+                for i, b in enumerate(beat_ids)
+            ],
+        )
+        tim = Timing(
+            method="estimate",
+            shots=[TimedShot(shot=f"s{i + 1}", start_ms=i * 2500, duration_ms=2500) for i in range(len(beat_ids))],
+            captions=[],
+            duration_ms=len(beat_ids) * 2500,
+        )
+        c.artifacts.update(
+            outline=six_beat,
+            voice=voice_art,
+            timing=tim,
+            shots=sl,
+            vision=AssetSet(choices=choices),
+            verify=Verification(method="factcheck", script=lines),
+            angle=_plan(["Bees make honey.", "Honey in steps.", "Inside the hive."]),
+        )
+        return c
+
+    # 4-sentence script: rejected by script_problems, rejected by gate_verify even when b1 and b6 remain,
+    # and refused by assemble.build_timeline with one plain sentence (never silently drops Recap / Call to action).
+    c4 = make_ctx_for_beats(["b1", "b2", "b5", "b6"])
+    assert any("b3" in p for p in script.script_problems(c4, c4.artifacts["verify"].script))
+    assert not script.gate_verify(c4, c4.artifacts["verify"]).passed
+    with pytest.raises(ProviderError) as exc4:
+        assemble.build_timeline(c4, 0.0, False)
+    assert exc4.value.retryable is False
+
+    # 6-sentence script: all 6 headings placed, Call to action on the last part.
+    c6 = make_ctx_for_beats(["b1", "b2", "b3", "b4", "b5", "b6"])
+    assert script.gate_verify(c6, c6.artifacts["verify"]).passed
+    tl6 = assemble.build_timeline(c6, 0.0, False)
+    cards6 = [card for card in tl6.cards() if card.role == "text"]
+    assert [card.heading for card in cards6] == list(EXPLAINER_HEADINGS)
+    assert cards6[-1].heading == "Call to action"
+    assert cards6[-1].start_ms + cards6[-1].duration_ms == tl6.duration_ms
+
+    # 8-sentence script across 6 beats: all 6 headings placed, Call to action lands on the last part (b6, shot 8).
+    c8_grouped = make_ctx_for_beats(["b1", "b2", "b2", "b3", "b3", "b4", "b5", "b6"])
+    assert script.gate_verify(c8_grouped, c8_grouped.artifacts["verify"]).passed
+    tl8g = assemble.build_timeline(c8_grouped, 0.0, False)
+    cards8g = [card for card in tl8g.cards() if card.role == "text"]
+    assert [card.heading for card in cards8g] == list(EXPLAINER_HEADINGS)
+    assert cards8g[-1].heading == "Call to action"
+    assert cards8g[-1].start_ms == 7 * 2500
+    assert cards8g[-1].start_ms + cards8g[-1].duration_ms == tl8g.duration_ms
+
+    # 8-sentence script with 8 distinct beats reaching build_timeline: fixed into 6 parts, Call to action on the last.
+    c8_raw = make_ctx_for_beats([f"b{i + 1}" for i in range(8)])
+    tl8r = assemble.build_timeline(c8_raw, 0.0, False)
+    cards8r = [card for card in tl8r.cards() if card.role == "text"]
+    assert [card.heading for card in cards8r] == list(EXPLAINER_HEADINGS)
+    assert cards8r[-1].heading == "Call to action"
+    assert cards8r[-1].start_ms == 7 * 2500
+    assert cards8r[-1].start_ms + cards8r[-1].duration_ms == tl8r.duration_ms
+
+    # run_script asks the writer for one narration line per heading in order.
+    draft_reply = DirectorScript(
+        title="How bees make honey",
+        lines=[Line(beat=f"b{i + 1}", text=f"Line {i + 1} about honey.", say="") for i in range(6)],
+    )
+    d_script, chat = deps([{"step": "script", "reply": draft_reply.model_dump()}])
+    c_prompt = Ctx(
+        topic="how bees make honey",
+        job_dir=tmp_path / "prompt_check",
+        settings=settings(tmp_path / "prompt_check"),
+        template=get_template("explainer"),
+        director=Director(d_script.chat, config()),
+        deps=d_script,
+    )
+    c_prompt.artifacts.update(
+        brief=BRIEF,
+        angle=_plan(["Bees make honey.", "Honey in steps.", "Inside the hive."]),
+        outline=six_beat,
+    )
+    script.run_script(c_prompt, "")
+    sent_user = chat.last_user["script"]
+    for heading in EXPLAINER_HEADINGS:
+        assert heading in sent_user

@@ -67,8 +67,10 @@ class Researcher:
             )
         return sheet
 
-    def script(self, topic: str, sheet: FactSheet, budget: Budget) -> GuardResult:
-        return guarded_script(topic, sheet, self.chat, self.config.models, budget, self.config.min_coverage)
+    def script(self, topic: str, sheet: FactSheet, budget: Budget, headings: tuple[str, ...] = ()) -> GuardResult:
+        return guarded_script(
+            topic, sheet, self.chat, self.config.models, budget, self.config.min_coverage, headings=headings
+        )
 
 
 _MEDICAL_DOSE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|μg|iu|milligrams?|micrograms?)\b", re.I)
