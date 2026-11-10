@@ -33,7 +33,8 @@ The request waits for the answer, for up to `VS_AGENT_MAX_RUN_SECONDS`. See [API
 
 **Agent** in the dashboard menu is the same API. Type a message and press Enter (Shift+Enter starts a new line); the first
 message starts a conversation named after it. Each message is sent once and never retried by the screen, because a repeat
-could start a second paid video. If the answer does not come back, read the run history before you send it again.
+could start a second paid video. If the answer does not come back, read the run history before you send it again. The screen
+follows the run as it works; see [Sessions](#sessions).
 
 Under the chat are the destructive tools you can allow for this conversation, all unchecked at the start, and the run
 history: for each message its status, tokens, Claude cost, and every action from the audit log. Model and tool text shows
@@ -83,6 +84,28 @@ docker exec video-studio-api-1 video-studio agent-reconcile <id> --usd 0.0012 --
 
 Each entry can be reconciled once; a call that may still be running is refused. The note is kept on the entry.
 
+## Sessions
+
+A conversation is a session: its messages, questions and events are rows in Postgres, so it survives a restart. Send
+another message to go on after a stop. A run the server lost closes as `abandoned` after twice `VS_AGENT_MAX_RUN_SECONDS`,
+either on the next message or when someone reads its events.
+
+- **Follow it.** `POST .../messages?wait=false` answers 202 at once. Poll `GET .../events?after=<last seq>` for what
+  happens next. It is a poll, not a held connection: each open stream would take one of the API's few threads. Events name
+  tools but hold no tool input or result. Past `VS_AGENT_MAX_BACKGROUND_RUNS` (4) such runs, the API answers 503 and stores
+  nothing. These runs live on a thread in the API process, so a deploy ends them.
+- **Stop it.** `POST .../runs/{run}/interrupt` ends a waiting run now, and a running one before its next tool or model call.
+  A model call already in flight cannot be recalled: it finishes and is charged. Tool calls that did not run are told so to
+  the model. This works while the agent is off. On a schedule's run it does not count as a failure.
+- **Steer it.** `POST .../runs/{run}/steer` gives a running run more words, read before its next model call, with the
+  authority of a user message. They change no limit: the budget, step counts and deadline stay. Up to 5 can wait. Words a
+  run ended before reading join the history for the next message; a run the server lost drops them.
+
+The dashboard uses these routes. A message or answer sent there returns at once, and the page polls for events every 2 s
+while a run is running, also after a reload or in a second tab. It shows the last steps, a **Stop** button, and a message box
+that adds to the running request. Added words show as unread until the run reads them. No tool reaches these routes, so the
+model cannot stop or steer a run.
+
 ## Memory
 
 Notes the agent keeps for one account, such as brand and style preferences. Every conversation and schedule on the
@@ -116,6 +139,51 @@ curl -X DELETE $API/v1/agent/memory/$NOTE -H "Authorization: Bearer $KEY"
 - An audit row for `remember` keeps the text's length only. The note itself is in the notes table until deleted, and in
   the conversation's stored history as the model's tool call.
 
+## Outcomes
+
+`set_outcome` gives a job a brief. When the job ends, the server measures the video and needs no model to do it:
+
+| Check | Measured with | Fails when |
+|---|---|---|
+| `video_file` | ffprobe | `output.mp4` is missing or cannot be read |
+| `shape` | ffprobe | not the brief's `shape`: vertical 1080x1920 (default), square 1080x1080, landscape 1920x1080 |
+| `duration` | ffprobe | outside `min_seconds` to `max_seconds`; only checked if the brief sets one |
+| `audio`, `audio_not_silent` | ffprobe, ffmpeg `volumedetect` | no track, or its loudest point is under -60 dB; `audio: false` skips both |
+| `captions`, `captions_timing` | `captions.srt` | no captions, or the last ends over 1 s after the video; `captions: false` skips both |
+| `must_mention` | `captions.srt` | a phrase in the brief is not there as whole words, ignoring case and punctuation |
+
+The score is the part of the checks that passed. A video passes only if all of them did. A job that failed scores 0.
+
+**A failed video goes back.** The server adds a message to the conversation, marked as automatic, with the failed checks
+inside `untrusted_data`, and starts a run nobody watches. It follows the server's rules for such runs: a tool that must ask
+is refused. The run then has `VS_AGENT_OUTCOME_MAX_PAID_PER_REVISION` (2) paid actions. The server takes the last job the
+run really started and checks that against the same brief. The model has no way to change the brief or the count, and
+`set_outcome` is refused during a revision.
+
+**It always ends.** After `VS_AGENT_OUTCOME_MAX_REVISIONS` (2) revisions a video that still fails closes as `failed`.
+
+| `status` | Means |
+|---|---|
+| `watching` | its job has not ended |
+| `revising`, `revision_running` | a revision is due, or a run is making the next video |
+| `passed` | every check passed |
+| `failed` | out of revisions, or a revision made no new video, hit a spending limit, or lost its worker; `reason` says which |
+| `cancelled` | the user cancelled it, stopped the revision run, or cancelled the job |
+| `unverifiable` | the job or its files are gone, or the server could not run ffmpeg. No revision starts: this says nothing about the video |
+
+**Every pass costs.** A revision's model calls reserve from the same [budget](#cost) as any other, so an exhausted budget
+ends the outcome as `failed` with no call made. Each video started counts against the plan's quota, as any job does. A run
+open in the conversation goes first, and the revision waits for it. A revision whose worker dies is closed, not repeated,
+because it may have started a paid video.
+
+Read it with `GET .../outcomes`. `POST .../outcomes/{id}/cancel` starts no more checks or revisions; `.../interrupt`
+stops a run already going. Events `outcome_graded` and `outcome_finished` join the conversation's stream. The Agent screen
+lists each check under "Video checks", with every video's results, a link to it, and a button to stop an open check.
+
+**What it does not judge.** These are facts about the file. Nothing here watches the picture or decides if the video is
+good, and `must_mention` reads captions, not the audio. A video with wrong facts can pass. Tell the model what to look at
+only with words it can find in the captions.
+
 ## What it can do
 
 | Tool | Does | Counts as paid |
@@ -125,15 +193,17 @@ curl -X DELETE $API/v1/agent/memory/$NOTE -H "Authorization: Bearer $KEY"
 | `list_drafts`, `get_draft`, `update_draft` | read and edit drafts | no |
 | `create_draft`, `render_draft` | write or store a draft; start its video | yes |
 | `write_script` | write narration without storing it | yes |
-| `list_templates`, `list_voices`, `list_transitions`, `list_caption_styles`, `list_caption_fonts` | list the options | no |
+| `list_templates`, `list_voices`, `list_transitions`, `list_visuals`, `list_caption_styles`, `list_caption_fonts` | list the options | no |
+| `get_batch`, `get_experiment` | read a batch or template experiment the user started | no |
 | `list_uploads`, `get_upload` | read this account's uploaded files | no |
 | `caption_upload` | caption and cut a ready video upload, as `POST /v1/jobs` with `source_upload_id` | yes |
 | `get_captions` | a finished video's captions | no |
-| `edit_job`, `export_job` | a new video with changed captions, or in another shape | yes |
+| `edit_job`, `export_job` | a new video with changed caption words, timing or look, or in another shape | yes |
 | `list_job_files` | a finished job's file names, without links | no |
 | `get_analytics`, `get_account`, `get_recommendation` | read job numbers, plan and usage, the favoured template | no |
 | `get_costs` | this account's Claude and video provider money this month | no |
 | `list_schedules`, `pause_schedule` | read this account's schedules; stop one until it is resumed | no |
+| `set_outcome` | have the server check a video against the user's brief when it finishes ([Outcomes](#outcomes)) | no |
 | `remember` | keep a note for later conversations; refused on a run nobody watches ([Memory](#memory)) | no |
 
 These need a [grant](#grants) and do nothing without one:
@@ -143,6 +213,7 @@ These need a [grant](#grants) and do nothing without one:
 | `cancel_job` | stop a queued or running job; it cannot be resumed |
 | `purge_job` | delete a finished job's video and files; also needs `confirm_downloaded: true` |
 | `delete_upload` | delete an uploaded file |
+| `delete_draft` | delete a draft; its video, if any, stays |
 | `delete_caption_font` | delete an uploaded caption font |
 | `create_schedule` | run a prompt at set times or continuously; the schedule it makes has no grants and the server's limits |
 | `resume_schedule`, `cancel_schedule` | start a paused schedule again; stop one for good |
@@ -156,6 +227,8 @@ tool call.
 
 - It has no shell, no raw HTTP client and no API key of any kind. No tool has a tenant, key or URL parameter, and
   unknown arguments are refused. A job's `webhook_url` is not offered, so stored text cannot make the server call out.
+- [Edit surface](agent/EDIT-SURFACE.md) lists every route with its tool, why a route has none, and the edits the API
+  itself cannot do yet. A test fails if a new route or job option is in neither list.
 - It cannot upload a file: only the user can send one, from the dashboard or the API.
 - It gets no download links. A link works for anyone who holds it, and tool results go to the model provider and into
   stored history. `list_job_files` gives names only; the user downloads from the dashboard or `GET /v1/jobs/{id}/files`.
