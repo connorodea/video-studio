@@ -22,15 +22,30 @@ SENTENCE = "The agent is off on this server"
 TIMELINE = [
     {"seq": 1, "run_id": RUN, "kind": "run_started", "data": {"text": "x"}},
     {"seq": 2, "run_id": RUN, "kind": "assistant_text", "data": {"text": "Sure, I will write the script first."}},
-    {"seq": 3, "run_id": RUN, "kind": "tool_started", "data": {"tool": "make_video", "tool_use_id": "t1"}},
-    {"seq": 4, "run_id": RUN, "kind": "tool_finished", "data": {"tool": "make_video", "tool_use_id": "t1", "ok": True}},
-    {"seq": 5, "run_id": RUN, "kind": "assistant_text", "data": {"text": "Your video is rendering."}},
+    {"seq": 3, "run_id": RUN, "kind": "tool_started", "data": {"tool": "create_job", "tool_use_id": "t1"}},
+    {"seq": 4, "run_id": RUN, "kind": "tool_finished", "data": {"tool": "create_job", "tool_use_id": "t1", "ok": True}},
+    {"seq": 5, "run_id": RUN, "kind": "assistant_text", "data": {"text": "I started your video about ocean tides."}},
     {
         "seq": 6,
         "run_id": RUN,
         "kind": "run_finished",
-        "data": {"status": "succeeded", "stop_reason": "end_turn", "reply": "Your video is rendering."},
+        "data": {"status": "succeeded", "stop_reason": "end_turn", "reply": "I started your video about ocean tides."},
     },
+]
+
+TRACE_WITH_VIDEO = [
+    {
+        "run": {"id": RUN, "status": "succeeded"},
+        "events": [
+            {
+                "kind": "tool_call",
+                "tool": "create_job",
+                "outcome": "ok",
+                "job_id": JOB,
+                "job_status": "succeeded",
+            }
+        ],
+    }
 ]
 
 
@@ -41,12 +56,25 @@ def _event(seq, run, kind, **data):
 class FakeAgent:
     """Scripted agent API: runs are handed out in order; events are every scripted event after `after`."""
 
-    def __init__(self, *, status=ON, runs=(RUN,), timeline=TIMELINE, outcomes=(), start_error=None):
+    def __init__(
+        self,
+        *,
+        status=ON,
+        runs=(RUN,),
+        timeline=TIMELINE,
+        trace=(),
+        outcomes=(),
+        start_error=None,
+        send_error=None,
+    ):
         self.status = status
         self.runs = list(runs)
         self.timeline = list(timeline)
+        self.trace = list(trace)
         self.outcomes = list(outcomes)
         self.start_error = start_error
+        self.send_error = send_error
+        self.started_titles: list[str | None] = []
         self.sent: list[tuple[str, str]] = []
         self.answers: list[tuple[str, str, bool]] = []
 
@@ -56,9 +84,12 @@ class FakeAgent:
     def agent_start(self, title=None):
         if self.start_error is not None:
             raise self.start_error
+        self.started_titles.append(title)
         return {"id": CONV, "title": title}
 
     def agent_send(self, conversation_id, text):
+        if self.send_error is not None:
+            raise self.send_error
         self.sent.append((conversation_id, text))
         return {"run": {"id": self.runs.pop(0), "status": "running"}, "reply": None}
 
@@ -69,8 +100,14 @@ class FakeAgent:
         self.answers.append((conversation_id, run_id, approve))
         return {"run": {"id": run_id, "status": "running"}, "reply": None}
 
+    def agent_trace(self, conversation_id):
+        return list(self.trace)
+
     def agent_outcomes(self, conversation_id):
         return list(self.outcomes)
+
+    def files(self, job_id):
+        return {"output.mp4": f"http://api/v1/media/{job_id}.mp4"}
 
 
 @pytest.fixture
@@ -89,6 +126,7 @@ def test_free_text_starts_a_session_with_that_exact_message(use_client, console,
     read_lines()
     assert cli.main(["make a 60 second video about ocean tides"]) == 0
     assert c.sent == [(CONV, "make a 60 second video about ocean tides")]
+    assert c.started_titles == ["make a 60 second video about ocean tides"]
 
 
 def test_ask_sends_its_text(use_client, console, read_lines):  # noqa: F811
@@ -117,7 +155,9 @@ def test_replies_and_progress_stream_in_order(use_client, console, read_lines): 
     read_lines()
     cli.main(["ask", "make a video"])
     out = _out(console)
-    positions = [out.index(text) for text in ("Sure, I will write", "make_video", "Your video is rendering.")]
+    positions = [
+        out.index(text) for text in ("Sure, I will write", "create_job", "I started your video about ocean tides.")
+    ]
     assert positions == sorted(positions)
 
 
@@ -136,14 +176,27 @@ def test_follow_up_lines_continue_the_same_conversation(use_client, console, rea
 def test_a_waiting_run_asks_and_answers_yes(use_client, console, read_lines):  # noqa: F811
     timeline = [
         _event(1, RUN, "run_started", text="x"),
-        _event(2, RUN, "waiting", asks=[{"id": "t1", "name": "delete_job"}]),
+        _event(2, RUN, "waiting", asks=[{"id": "t1", "name": "delete_draft"}]),
         _event(3, RUN, "run_finished", status="succeeded", stop_reason="end_turn", reply="Deleted."),
     ]
     c = use_client(FakeAgent(timeline=timeline))
     read_lines("y")
     assert cli.main(["ask", "delete it"]) == 0
     assert c.answers == [(CONV, RUN, True)]
-    assert "delete_job" in _out(console)
+    assert "delete_draft" in _out(console)
+
+
+def test_a_video_made_by_the_agent_is_reported_with_link_at_end(use_client, console, read_lines):  # noqa: F811
+    use_client(FakeAgent(trace=TRACE_WITH_VIDEO))
+    read_lines()
+    cli.main(["ask", "make a video"])
+    out = _out(console)
+    assert "Your video is ready" in out
+    assert JOB in out
+    assert f"video-studio watch {JOB}" in out
+    assert f"video-studio show {JOB}" in out
+    assert out.strip().endswith(f"http://api/v1/media/{JOB}.mp4")
+    assert "job" not in out.splitlines()[-1].lower()
 
 
 def test_a_finished_video_prints_its_job_id(use_client, console, read_lines):  # noqa: F811
@@ -152,6 +205,7 @@ def test_a_finished_video_prints_its_job_id(use_client, console, read_lines):  #
     cli.main(["ask", "make a video"])
     out = _out(console)
     assert JOB in out and f"video-studio show {JOB}" in out
+    assert out.strip().endswith(f"http://api/v1/media/{JOB}.mp4")
 
 
 def test_agent_off_prints_one_sentence_and_starts_nothing(use_client, console, read_lines, capsys):  # noqa: F811
@@ -159,7 +213,9 @@ def test_agent_off_prints_one_sentence_and_starts_nothing(use_client, console, r
     read_lines()
     assert cli.main(["ask", "hi"]) == 1
     out = _out(console)
-    assert SENTENCE in out and "VS_AGENT_ENABLED" in out
+    assert SENTENCE in out and "video" in out.lower()
+    for jargon in ("VS_AGENT_ENABLED", "VS_ANTHROPIC_API_KEY", ".env", "API key", "job", "run", "tenant"):
+        assert jargon.lower() not in out.lower()
     assert c.sent == []
     assert "Traceback" not in capsys.readouterr().err
 
@@ -168,14 +224,85 @@ def test_agent_refusing_the_session_with_503_is_the_same_message(use_client, con
     use_client(FakeAgent(start_error=ClientError("HTTP 503: the agent is off", status=503)))
     read_lines()
     assert cli.main(["make a video"]) == 1
-    assert "VS_AGENT_ENABLED" in _out(console)
+    out = _out(console)
+    assert SENTENCE in out
+    assert "VS_AGENT_ENABLED" not in out
+
+
+def test_agent_send_503_and_busy_503_are_handled_plainly(use_client, console, read_lines):  # noqa: F811
+    use_client(
+        FakeAgent(send_error=ClientError("HTTP 503: the agent is busy with other requests; try again in a minute", 503))
+    )
+    read_lines()
+    assert cli.main(["make a video"]) == 1
+    out = _out(console)
+    assert "busy" in out.lower() and "try again in a minute" in out.lower()
+
+
+def test_unauthenticated_401_says_sign_in_without_api_key_jargon(use_client, console, read_lines, capsys):  # noqa: F811
+    use_client(FakeAgent(start_error=ClientError("HTTP 401: invalid API key", status=401)))
+    read_lines()
+    assert cli.main(["ask", "hi"]) == 1
+    out = _out(console)
+    assert "sign in" in out.lower() and "video-studio login" in out
+    assert "api key" not in out.lower()
+    assert capsys.readouterr().err == ""
+
+
+def test_stopped_turn_without_reply_speaks_plainly(use_client, console, read_lines):  # noqa: F811
+    timeline = [
+        _event(1, RUN, "run_started", text="x"),
+        _event(2, RUN, "run_finished", status="stopped", stop_reason="call_limit", reply=None),
+    ]
+    use_client(FakeAgent(timeline=timeline))
+    read_lines()
+    assert cli.main(["ask", "make a video"]) == 0
+    out = _out(console)
+    assert "call_limit" not in out and "the run" not in out.lower()
+    assert "continue" in out.lower()
+
+
+def test_follow_sleeps_between_non_terminal_event_polls(use_client, console, read_lines, monkeypatch):  # noqa: F811
+    batches = [
+        [_event(1, RUN, "run_started", text="x"), _event(2, RUN, "assistant_text", text="Working...")],
+        [_event(3, RUN, "run_finished", status="succeeded", stop_reason="end_turn", reply="Working...")],
+    ]
+    agent = FakeAgent()
+    agent.agent_events = lambda conversation_id, after=0: batches.pop(0)
+    slept = []
+    monkeypatch.setattr("video_studio.cli_agent.time.sleep", lambda s: slept.append(s))
+    use_client(agent)
+    read_lines()
+    assert cli.main(["ask", "make a video"]) == 0
+    assert slept == [1.0]
+
+
+def test_follow_respects_deadline_on_endless_events(use_client, console, read_lines, monkeypatch):  # noqa: F811
+    seq = 0
+    agent = FakeAgent()
+
+    def endless_events(conversation_id, after=0):
+        nonlocal seq
+        seq += 1
+        assert seq <= 5, "_follow spun past deadline without stopping"
+        return [_event(seq, RUN, "assistant_text", text=f"step {seq}")]
+
+    agent.agent_events = endless_events
+    ticks = iter([0.0, 2000.0])
+    monkeypatch.setattr("video_studio.cli_agent.time.monotonic", lambda: next(ticks, 2000.0))
+    monkeypatch.setattr("video_studio.cli_agent.time.sleep", lambda s: None)
+    use_client(agent)
+    read_lines()
+    assert cli.main(["ask", "make a video"]) == 0
+    out = _out(console)
+    assert "30 minutes" in out and "the run" not in out.lower()
 
 
 def test_other_api_errors_are_still_reported(use_client, console, read_lines, capsys):  # noqa: F811
-    use_client(FakeAgent(start_error=ClientError("HTTP 401: bad key", status=401)))
+    use_client(FakeAgent(start_error=ClientError("HTTP 500: server error", status=500)))
     read_lines()
     assert cli.main(["ask", "hi"]) == 1
-    assert "HTTP 401: bad key" in capsys.readouterr().err
+    assert "HTTP 500: server error" in capsys.readouterr().err
 
 
 def test_near_miss_of_a_command_is_a_did_you_mean_error_not_a_prompt(use_client, capsys):  # noqa: F811
@@ -210,21 +337,29 @@ def test_help_epilog_shows_free_text_and_ask(capsys):
     assert "video-studio ask" in out
 
 
-def test_client_send_posts_without_waiting_and_events_poll_after_a_seq():
+def test_client_send_and_answer_post_without_waiting_and_events_and_trace_poll():
     seen = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append((request.method, request.url.path, request.url.params.get("wait"), request.url.params.get("after")))
         if request.method == "POST":
-            assert json.loads(request.content) == {"text": "hi"}
+            body = json.loads(request.content)
+            if request.url.path.endswith("/messages"):
+                assert body == {"text": "hi"}
+            else:
+                assert body == {"approve": True}
             return httpx.Response(202, json={"run": {"id": RUN, "status": "running"}, "reply": None})
         return httpx.Response(200, json=[])
 
     http = httpx.Client(base_url="http://api", transport=httpx.MockTransport(handler))
     client = Client(ClientConfig("http://api", "k"), http=http)
     client.agent_send(CONV, "hi")
+    client.agent_answer(CONV, RUN, True)
     client.agent_events(CONV, after=4)
+    client.agent_trace(CONV)
     assert seen == [
         ("POST", f"/v1/agent/conversations/{CONV}/messages", "false", None),
+        ("POST", f"/v1/agent/conversations/{CONV}/runs/{RUN}/answer", "false", None),
         ("GET", f"/v1/agent/conversations/{CONV}/events", None, "4"),
+        ("GET", f"/v1/agent/conversations/{CONV}/trace", None, None),
     ]

@@ -514,12 +514,21 @@ class Client:
         return self._check(self._get(f"/v1/agent/conversations/{conversation_id}/events", params={"after": after}))
 
     def agent_answer(self, conversation_id: str, run_id: str, approve: bool) -> dict:
+        """Answers a waiting run and returns at once (202). Follow the rest of the run with agent_events."""
         return self._check(
-            self.http.post(f"/v1/agent/conversations/{conversation_id}/runs/{run_id}/answer", json={"approve": approve})
+            self.http.post(
+                f"/v1/agent/conversations/{conversation_id}/runs/{run_id}/answer",
+                params={"wait": "false"},
+                json={"approve": approve},
+            )
         )
 
+    def agent_trace(self, conversation_id: str) -> list:
+        """Each run in this conversation with its model and tool calls (including any job_id a tool started)."""
+        return self._check(self._get(f"/v1/agent/conversations/{conversation_id}/trace"))
+
     def agent_outcomes(self, conversation_id: str) -> list:
-        """Each video the agent made in this conversation, with its job id."""
+        """Each video check (set_outcome) in this conversation, with its job id and revisions."""
         return self._check(self._get(f"/v1/agent/conversations/{conversation_id}/outcomes"))
 
     def wait_for_job(self, job_id: str, timeout_s: float = 120.0) -> dict:
