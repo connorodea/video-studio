@@ -51,7 +51,8 @@ def test_gemini_omni_flash_is_wired_only_through_provider_check():
     assert "sound" in omni["strengths"].lower()
     assert "9:16" in omni["strengths"] and "16:9" in omni["strengths"]
     assert "10" in omni["strengths"]
-    assert "follow-up" in omni["strengths"].lower()
+    assert "follow-up" not in omni["strengths"].lower()
+    assert "refine" not in omni["strengths"].lower()
     assert not JARGON.search(omni["strengths"])
     assert catalog.is_wired_video_model("google/gemini-omni-flash") is True
     assert catalog.is_wired_video_model("unwired/model-id") is False

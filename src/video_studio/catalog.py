@@ -66,10 +66,7 @@ MODEL_SPECS: tuple[tuple[str, str, str, Literal["ai-video", "engine"], str, bool
         "Gemini Omni Flash",
         "Google, via fal.ai",
         "ai-video",
-        (
-            "High-quality clips up to 10 seconds with generated sound, in 9:16 or 16:9, "
-            "that you can refine with a follow-up prompt."
-        ),
+        "High-quality clips up to 10 seconds with generated sound, in 9:16 or 16:9.",
         False,
     ),
     (

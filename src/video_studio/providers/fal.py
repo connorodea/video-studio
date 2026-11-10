@@ -33,7 +33,8 @@ HIGH_VIDEO_ASPECT_RATIOS = ("9:16", "16:9")
 HIGH_VIDEO_MIN_DURATION_S = 3
 HIGH_VIDEO_MAX_DURATION_S = 10
 DEFAULT_HIGH_VIDEO_DURATION_S = 5
-DEFAULT_HIGH_VIDEO_PRICE_PER_SECOND_USD = 0.03
+# Published 720p rate on https://fal.ai/models/google/gemini-omni-flash ($21.875 / 1M tokens, ~$0.125/s at 720p).
+DEFAULT_HIGH_VIDEO_PRICE_PER_SECOND_USD = 0.125
 
 IMAGE_PROMPT = "{query}, vertical 9:16 photograph, natural light, high detail, no text, no watermark"
 VIDEO_PROMPT = "{query}, vertical 9:16 video, smooth camera motion, natural light, high detail, no text, no watermark"
@@ -223,7 +224,10 @@ class FalClient:
                     detail = response.json().get("detail")
                 except (ValueError, AttributeError):
                     detail = None
-                reason = f": {str(detail)[:200]}" if detail else ""
+                cleaned_detail = str(detail) if detail else ""
+                if self._api_key and self._api_key in cleaned_detail:
+                    cleaned_detail = cleaned_detail.replace(self._api_key, "[REDACTED]")
+                reason = f": {cleaned_detail[:200]}" if cleaned_detail else ""
                 raise ProviderError(
                     f"fal {method} {url} failed with HTTP {response.status_code}{reason}", retryable=False
                 )
@@ -309,7 +313,7 @@ class FalVideoProvider:
         self._high_model = high_model
         self._duration_s = duration_s
         self._price_per_second = price_per_second
-        self._last_video_url: str | None = None
+        self._video_urls_by_index: dict[int, str] = {}
 
     @property
     def quality(self) -> str:
@@ -323,9 +327,8 @@ class FalVideoProvider:
     def has_generated_audio(self) -> bool:
         return self._quality == "high"
 
-    @property
-    def last_video_url(self) -> str | None:
-        return self._last_video_url
+    def video_url_for(self, index: int = 0) -> str | None:
+        return self._video_urls_by_index.get(index)
 
     def estimate_cost(self, duration_s: int | None = None) -> float:
         if self._quality == "high":
@@ -356,7 +359,7 @@ class FalVideoProvider:
                 duration_s=duration_s,
                 follow_up_prompt=follow_up_prompt,
             )
-        self._budget.charge(self._price_per_video, f"fal video {query!r}")
+        self._budget.charge(self.estimate_cost(), f"fal video {query!r}")
         payload = {
             "prompt": VIDEO_PROMPT.format(query=query),
             "negative_prompt": VIDEO_NEGATIVE_PROMPT,
@@ -392,7 +395,7 @@ class FalVideoProvider:
     ) -> MediaResult:
         dur = _validate_high_duration(self._duration_s if duration_s is None else duration_s)
         ratio = _video_aspect_ratio(width, height)
-        clip_cost = self._price_per_second * dur
+        clip_cost = self.estimate_cost(dur)
         if follow_up_prompt is not None:
             if not follow_up_prompt.strip():
                 raise ProviderError("follow-up refinement prompt must not be empty", retryable=False)
@@ -410,7 +413,7 @@ class FalVideoProvider:
         url = video.get("url") if isinstance(video, dict) else None
         if not isinstance(url, str):
             raise ProviderError("fal video response missing video url", retryable=False)
-        self._last_video_url = url
+        self._video_urls_by_index[index] = url
         if follow_up_prompt is not None:
             return self.refine(
                 follow_up_prompt,
@@ -452,12 +455,12 @@ class FalVideoProvider:
         cleaned = prompt.strip() if isinstance(prompt, str) else ""
         if not cleaned:
             raise ProviderError("follow-up refinement prompt must not be empty", retryable=False)
-        target_url = video_url or self._last_video_url
+        target_url = video_url if video_url is not None else self._video_urls_by_index.get(index)
         if not isinstance(target_url, str) or not target_url:
             raise ProviderError("cannot refine clip without a prior video_url", retryable=False)
         netguard.require_public_https(target_url)
         dur = _validate_high_duration(self._duration_s if duration_s is None else duration_s)
-        cost = self._price_per_second * dur
+        cost = self.estimate_cost(dur)
         self._budget.charge(cost, f"fal refine video {cleaned!r}")
         edit_model = f"{self._high_model}/edit"
         result = self._client.run(edit_model, {"prompt": cleaned, "video_url": target_url})
@@ -465,7 +468,7 @@ class FalVideoProvider:
         url = video.get("url") if isinstance(video, dict) else None
         if not isinstance(url, str):
             raise ProviderError("fal refine response missing video url", retryable=False)
-        self._last_video_url = url
+        self._video_urls_by_index[index] = url
         dest = out_dir / (filename or f"fal_video_refined_{index:02d}.mp4")
         self._client.download(url, dest, MAX_VIDEO_BYTES)
         return MediaResult(
