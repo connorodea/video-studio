@@ -267,9 +267,10 @@ def test_tenant_and_channel_isolation(client, tenant, make_tenant):
 def test_metadata_error_does_not_echo_the_submitted_text(client, tenant):
     tenant_id, headers, cid = tenant
     marker = "SEC9-MARKER"  # short enough to fall inside pydantic's truncated input_value preview
-    # Over Metadata's 5000-character limit: the error must not repeat the description back.
-    job = _job(tenant_id, cid, metadata={"title": "Ok", "description": marker + "x" * 5000})
-    r = _create(client, headers, job)
+    # A stored description is trimmed to fit (UPS-684); a request description over 5000 characters is refused,
+    # and the error must not repeat it back.
+    job = _job(tenant_id, cid, metadata={"title": "Ok", "description": "Fine."})
+    r = _create(client, headers, job, description=marker + "x" * 5000)
     assert r.status_code == 422
     assert marker not in r.text
     assert "input_value" not in r.text
