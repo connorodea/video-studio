@@ -11,6 +11,10 @@ regenerated from `origin/main` by `python scripts/update_changelog.py`, which th
 
 ### Added
 
+- quotas: per-plan LLM budget for scripts and research (UPS-694) (#211)
+- resolve: finish an exported timeline in Resolve Studio and render MP4 (UPS-680) (#205)
+- metadata: transcript-grounded tags and chapters (UPS-684) (#204)
+- graphql: GraphQL over the REST API (jobs, agent runs, assets, channels, usage) (UPS-668) (#203)
 - config: refuse to start in production with unsafe settings (UPS-694) (#207)
 - api: list, create, revoke and rotate API keys (UPS-665) (#199)
 - llm: Haiku 5.5 for every agent, GLM 5.3 orchestrator, via OpenRouter (UPS-686) (#197)
@@ -122,6 +126,7 @@ regenerated from `origin/main` by `python scripts/update_changelog.py`, which th
 
 ### Docs
 
+- design: Site-to-Video idea pipeline from a website (UPS-693) (#210)
 - running CHANGELOG and a README for every component (UPS-688) (#198)
 - config: .env.example lists every setting, enforced by a test (UPS-694) (#209)
 - api: document the concurrency-limit 429 and fix the walkthrough download key (#92)
