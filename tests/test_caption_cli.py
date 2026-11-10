@@ -49,8 +49,10 @@ def test_caption_options_from_flags():
         silence_ms=800,
         keep_fillers=False,
         no_zoom=True,
+        zoom_style="expo",
         no_hook=False,
         hook="Big news",
+        hook_template="card",
         language="es",
         silence_pace="fast",
     )
@@ -61,8 +63,10 @@ def test_caption_options_from_flags():
         "silence_pace": "fast",
         "remove_fillers": True,
         "zoom": False,
+        "zoom_style": "expo",
         "hook_title": True,
         "hook_text": "Big news",
+        "hook_template": "card",
         "language": "es",
     }
 

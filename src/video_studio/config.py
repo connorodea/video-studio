@@ -115,6 +115,8 @@ class Settings(BaseSettings):
     # Older turns are left out of the prompt to stay under this estimate. Below the long-prompt threshold on purpose.
     agent_max_prompt_tokens: int = Field(default=30_000, ge=1000, le=100_000)
     agent_max_tool_result_chars: int = Field(default=8000, ge=500, le=100_000)
+    # Messages sent with wait=false run on a thread in the API process; past this many the API answers 503.
+    agent_max_background_runs: int = Field(default=4, ge=1, le=32)
     # Notes go into every model call of this tenant, so this count is also a limit on what each call costs.
     agent_memory_max_notes: int = Field(default=20, ge=1, le=100)
     # Schedules (docs/AGENT.md#schedules). A worker checks for due schedules this often, only while the agent is on.
@@ -132,6 +134,11 @@ class Settings(BaseSettings):
     agent_continuous_min_delay_seconds: int = Field(default=300, ge=60)
     agent_continuous_max_runs: int = Field(default=100, ge=1)
     agent_continuous_max_backoff_seconds: int = Field(default=21600, ge=60)
+    # Outcomes (docs/AGENT.md#outcomes): how many times a video can go back, the paid actions one revision may use, and
+    # how many unfinished outcomes an account can have.
+    agent_outcome_max_revisions: int = Field(default=2, ge=0, le=5)
+    agent_outcome_max_paid_per_revision: int = Field(default=2, ge=1, le=10)
+    agent_outcome_max_open_per_tenant: int = Field(default=10, ge=0)
 
     pexels_api_key: str = Field(default="", repr=False)
     pixabay_api_key: str = Field(default="", repr=False)
@@ -194,6 +201,13 @@ class Settings(BaseSettings):
     # credential and polls processing status (docs/PUBLICATIONS.md). Lease expiry runs either way.
     publishing_enabled: bool = False
     publish_batch: int = Field(default=3, ge=1, le=20)
+    # Agent video-editing API (docs/AGENT_API.md). Animated videos cost provider money, so they are off until the
+    # operator picks a generator: "animationunlimited" (the private generator, needs its provider keys) or "fake".
+    studio_animation: Literal["off", "fake", "animationunlimited"] = "off"
+    studio_animation_render_backend: str = "preview"
+    studio_animation_timeout_s: int = Field(default=3600, ge=60, le=14400)
+    studio_whisper_model: str = ""  # empty = upload_whisper_model; a request may choose another size
+    studio_max_clips: int = Field(default=10, ge=1, le=10)
     render_timeout_s: int = 900
     render_threads: int = 2
     max_retries: int = 3

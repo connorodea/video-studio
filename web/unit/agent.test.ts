@@ -1,17 +1,22 @@
 import { expect, test } from "@playwright/test";
 import {
+  briefWords,
   chatItems,
   errorText,
   formatInZone,
   formatUsd,
   isAllowedAgentPath,
   noteAuthor,
+  outcomeWords,
+  progressSteps,
   runProblem,
   scheduleBody,
   scheduleTiming,
   shiftMonth,
   titleFrom,
+  unreadSteers,
   withToolMode,
+  type AgentEvent,
   type AgentMessage,
   type ScheduleForm,
 } from "../lib/agent";
@@ -202,4 +207,90 @@ test("a waiting run is not a problem, and auto is not stored", () => {
   expect(runProblem({ status: "waiting", stop_reason: null }, "I need your answer.")).toBeNull();
   expect(withToolMode({ create_job: "ask" }, "list_jobs", "check_first")).toEqual({ create_job: "ask", list_jobs: "check_first" });
   expect(withToolMode({ create_job: "ask" }, "create_job", "auto")).toEqual({});
+});
+
+const event = (seq: number, kind: string, data: Record<string, unknown> = {}): AgentEvent => ({
+  seq,
+  run_id: ID,
+  kind,
+  data,
+  created_at: "2026-11-01T00:00:00Z",
+});
+
+test("the chat can follow, stop and steer a run, and nothing nearby", () => {
+  expect(isAllowedAgentPath("GET", ["conversations", ID, "events"])).toBe(true);
+  expect(isAllowedAgentPath("POST", ["conversations", ID, "events"])).toBe(false);
+  expect(isAllowedAgentPath("POST", ["conversations", ID, "runs", ID, "interrupt"])).toBe(true);
+  expect(isAllowedAgentPath("POST", ["conversations", ID, "runs", ID, "steer"])).toBe(true);
+  expect(isAllowedAgentPath("GET", ["conversations", ID, "runs", ID, "steer"])).toBe(false);
+  expect(isAllowedAgentPath("POST", ["conversations", ID, "runs", "..", "steer"])).toBe(false);
+});
+
+test("a run's progress reads in plain words and skips what the transcript shows", () => {
+  expect(
+    progressSteps([
+      event(1, "run_started", { text: "hello" }),
+      event(2, "model_call_started", { call: 1 }),
+      event(3, "model_call_finished"),
+      event(4, "tool_started", { tool: "list_jobs" }),
+      event(5, "tool_finished", { tool: "list_jobs", ok: true }),
+      event(6, "tool_started", { tool: "create_job" }),
+      event(7, "tool_finished", { tool: "create_job", ok: false }),
+      event(8, "assistant_text", { text: "done" }),
+      event(9, "steer_read", { count: 1 }),
+      event(10, "interrupt_requested"),
+    ]),
+  ).toEqual([
+    "Thinking",
+    "Running list_jobs",
+    "list_jobs finished",
+    "Running create_job",
+    "create_job did not work",
+    "Read what you added",
+    "Stopping before the next step",
+  ]);
+});
+
+test("added words stay on screen only until the run has read them", () => {
+  const first = event(1, "steer_received", { text: "shorter" });
+  const second = event(2, "steer_received", { text: "calmer" });
+  expect(unreadSteers([])).toEqual([]);
+  expect(unreadSteers([first, second])).toEqual(["shorter", "calmer"]);
+  expect(unreadSteers([first, event(2, "steer_read", { count: 1 }), event(3, "steer_received", { text: "calmer" })])).toEqual([
+    "calmer",
+  ]);
+  expect(unreadSteers([first, second, event(3, "steer_read", { count: 2 })])).toEqual([]);
+});
+
+test("a video check's routes pass the proxy, and nothing near them does", () => {
+  expect(isAllowedAgentPath("GET", ["conversations", ID, "outcomes"])).toBe(true);
+  expect(isAllowedAgentPath("POST", ["conversations", ID, "outcomes", ID, "cancel"])).toBe(true);
+  expect(isAllowedAgentPath("POST", ["conversations", ID, "outcomes", "..", "cancel"])).toBe(false);
+  expect(isAllowedAgentPath("DELETE", ["conversations", ID, "outcomes", ID])).toBe(false);
+  expect(isAllowedAgentPath("POST", ["conversations", ID, "outcomes"])).toBe(false);
+});
+
+test("a brief reads in words and leaves out what it does not ask for", () => {
+  expect(briefWords({})).toBe("vertical · audio · captions");
+  expect(briefWords({ shape: "square", audio: false, captions: false })).toBe("square · no audio check · no captions check");
+  expect(briefWords({ min_seconds: 10, max_seconds: 60, must_mention: ["tides", "moon"] })).toBe(
+    "vertical · 10 to 60 s · audio · captions · must say: tides, moon",
+  );
+  expect(briefWords({ max_seconds: 60 })).toContain("at most 60 s");
+  expect(outcomeWords("revision_running")).toContain("making a new video");
+});
+
+test("the server's revision message is not shown as the user's words, and a user's own is", () => {
+  const text = (body: string, seq: number): AgentMessage => ({
+    seq,
+    role: "user",
+    created_at: "",
+    content: [{ type: "text", text: body }],
+  });
+  const items = chatItems([
+    text("Automatic check from the server, not typed by the user: revision 1 of 2.", 1),
+    text("Is this an Automatic check from the server, not typed by the user: yes?", 2),
+  ]);
+  expect(items[0]).toMatchObject({ role: "server" });
+  expect(items[1]).toMatchObject({ role: "user" });
 });
