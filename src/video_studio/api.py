@@ -49,6 +49,7 @@ from video_studio.telemetry import init_telemetry
 from video_studio.validation_errors import public_errors
 
 log = logging.getLogger(__name__)
+BILLING_REFUSED = "the billing provider could not complete this request; retry later"
 configure_logging(get_settings().log_level)
 app = FastAPI(title="Video Studio API", version=__version__)
 openapi_doc.install(app)
@@ -938,8 +939,9 @@ def voice_preview(
         except LookupError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "voice not found") from exc
         except ProviderError as exc:
-            log.info("voicebox preview %s failed: %s", voice_id, exc)
-            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+            log.info("voicebox preview %s failed: %s", voice_id, exc)  # the detail (host, upstream body) stays here
+            detail = "the Voicebox could not make this preview; retry later"
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail) from exc
         return FileResponse(
             path, media_type="audio/wav", filename=f"{pid}.wav", headers={"Cache-Control": "private, max-age=3600"}
         )
@@ -1004,7 +1006,9 @@ def put_voicebox(body: VoiceboxSettings, tenant_id: TenantId, db: DbSession) -> 
     try:
         check_public(url)
     except ProviderError as exc:
-        raise _unprocessable("base_url", f"{exc}; Video Studio only connects to public https addresses") from exc
+        # The host and the address it resolved to stay in the server log; the caller gets the rule only.
+        what = "base_url host cannot be resolved" if exc.retryable else "base_url resolves to a non-public address"
+        raise _unprocessable("base_url", f"{what}; Video Studio only connects to public https addresses") from exc
     conn = voicebox.get_connection(db, tenant_id)
     if conn is None:
         conn = VoiceboxConnection(tenant_id=tenant_id, base_url=url)
@@ -1546,7 +1550,8 @@ def billing_checkout(body: CheckoutRequest, tenant_id: TenantId, db: DbSession) 
             f"checkout-{tenant_id}-{body.plan}-{uuid.uuid4().hex[:8]}",
         )
     except BillingError as exc:
-        raise HTTPException(exc.status, str(exc)) from exc
+        log.warning("billing checkout refused (HTTP %s): %s", exc.status, exc)  # Stripe's text can repeat the name sent
+        raise HTTPException(exc.status, BILLING_REFUSED) from exc
     audit("billing.checkout_started", plan=body.plan)
     return {"url": url}
 
@@ -1562,7 +1567,8 @@ def billing_portal(tenant_id: TenantId, db: DbSession) -> dict:
     try:
         return {"url": stripe.create_portal_session(tenant.stripe_customer_id, get_settings().billing_success_url)}
     except BillingError as exc:
-        raise HTTPException(exc.status, str(exc)) from exc
+        log.warning("billing portal refused (HTTP %s): %s", exc.status, exc)
+        raise HTTPException(exc.status, BILLING_REFUSED) from exc
 
 
 @app.post("/v1/billing/webhook")

@@ -12,6 +12,7 @@ POST   /v1/publications/{id}/resolve     operator answer: the video id found on 
 """
 
 import json
+import logging
 import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -30,6 +31,7 @@ from video_studio.observability import audit
 from video_studio.storage import job_dir
 from video_studio.validation_errors import public_errors
 
+log = logging.getLogger(__name__)
 router = APIRouter()
 VIDEO_FILE = "output.mp4"
 
@@ -316,7 +318,8 @@ def reconcile_publication(pub_id: uuid.UUID, tenant_id: TenantId, db: DbSession)
         raise _conflict(exc) from exc
     except PublishError as exc:
         db.rollback()
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"could not ask YouTube about the upload: {exc}") from exc
+        log.warning("could not ask YouTube about publication %s: %s", pub_id, exc)  # YouTube's text stays here
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "could not ask YouTube about the upload; retry later") from exc
     db.commit()
     audit("publication.reconciled", publication_id=str(pub.id), state=pub.state.value)
     return _out(pub)
