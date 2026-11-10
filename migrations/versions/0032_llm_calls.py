@@ -1,14 +1,14 @@
 """llm_calls: one row per paid LLM call by POST /v1/scripts or POST /v1/research, for the per-plan monthly budget (UPS-694)
 
-Revision ID: 0031
-Revises: 0030
+Revision ID: 0032
+Revises: 0031
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0031"
-down_revision = "0030"
+revision = "0032"
+down_revision = "0031"
 branch_labels = None
 depends_on = None
 
