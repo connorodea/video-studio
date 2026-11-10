@@ -68,3 +68,22 @@ def test_styles_unknown_type_is_a_plain_error(console, capsys):
     assert "error: No style called 'nope'" in capsys.readouterr().err
     assert cli.main(["styles", "make-like", "nope"]) == 1
     assert "error: No style called 'nope'" in capsys.readouterr().err
+
+
+def test_styles_make_like_from_reference_video(console, tmp_path):
+    from tests.test_catalog import _make_ref_video
+
+    ref = _make_ref_video(tmp_path / "ref.mp4")
+    assert cli.main(["styles", "make-like", "--from", str(ref), "--topic", "how bees make honey"]) == 0
+    out = _out(console)
+    assert "how bees make honey" in out
+    assert "To make it now: video-studio make" in out
+
+
+def test_styles_make_like_requires_type_or_from_and_validates_source(console, tmp_path, capsys):
+    assert cli.main(["styles", "make-like"]) == 1
+    err = capsys.readouterr().err
+    assert "error:" in err and "--from" in err
+    assert cli.main(["styles", "make-like", "--from", str(tmp_path / "missing.mp4")]) == 1
+    err2 = capsys.readouterr().err
+    assert "error:" in err2 and "try again" in err2

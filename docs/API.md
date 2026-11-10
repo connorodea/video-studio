@@ -594,22 +594,23 @@ curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/catalog/types/shorts"
 
 ### `POST /v1/catalog/types/{id}/make-like`
 
-A ready-to-send prompt for a new video of this type, in plain words, with the type's default look. Send the prompt
-to the agent, or make the video with `POST /v1/jobs` using the returned `template`.
+A ready-to-send prompt for a new video of this type, in plain words, with the type's default look (or matched to an
+extracted reference format `spec`). Send the prompt to the agent, or make the video with `POST /v1/jobs` using the
+returned `template`.
 
-Body (optional): `{"topic": string (max 500)}`. Without a topic the prompt says "your subject". Unknown fields are
-`422`.
+Body (optional): `{"topic": string (max 500), "spec": object}`. Without a topic the prompt says "your subject". Unknown
+fields are `422`.
 
-Responses: `200` — `{"type": id, "template": id, "prompt": string}`; `401` — missing or unknown key; `404` — no
-type with that id; `422` — invalid body.
+Responses: `200` — `{"type": id, "template": id, "prompt": string}` (plus `"spec"` when a reference spec is given);
+`401` — missing or unknown key; `404` — no type with that id; `422` — invalid body.
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   "$BASE/v1/catalog/types/shorts/make-like" -d '{"topic": "how bees make honey"}'
 ```
 
-The CLI shows the same catalog: `video-studio styles`, `video-studio styles show ID`, and
-`video-studio styles make-like ID --topic "..."`.
+The CLI shows the same catalog: `video-studio styles`, `video-studio styles show ID`,
+`video-studio styles make-like ID --topic "..."`, and `video-studio styles make-like --from <file|url>`.
 
 ### `GET /v1/visuals`
 

@@ -446,9 +446,13 @@ class Client:
     def catalog_type(self, type_id: str) -> dict:
         return self._check(self._get(f"/v1/catalog/types/{quote(type_id, safe='')}"))
 
-    def make_like(self, type_id: str, topic: str | None = None) -> dict:
+    def make_like(self, type_id: str, topic: str | None = None, spec: dict | None = None) -> dict:
         """A ready-to-send prompt for a new video of this type (POST /v1/catalog/types/{id}/make-like)."""
-        body = {"topic": topic} if topic else {}
+        body: dict = {}
+        if topic:
+            body["topic"] = topic
+        if spec is not None:
+            body["spec"] = spec
         return self._check(self.http.post(f"/v1/catalog/types/{quote(type_id, safe='')}/make-like", json=body))
 
     def suggest_clips(

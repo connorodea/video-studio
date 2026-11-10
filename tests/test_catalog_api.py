@@ -62,6 +62,17 @@ def test_make_like_returns_a_plain_prompt(client, make_tenant):
     too_long = {"topic": "x" * 501}
     assert client.post("/v1/catalog/types/shorts/make-like", json=too_long, headers=h).status_code == 422
     assert client.post("/v1/catalog/types/shorts/make-like", json={"junk": 1}, headers=h).status_code == 422
+    spec_res = client.post(
+        "/v1/catalog/types/shorts/make-like",
+        json={"topic": "how bees make honey", "spec": {"duration_s": 12, "pacing": {"pace": "fast", "wpm": 170}}},
+        headers=h,
+    )
+    assert spec_res.status_code == 200
+    assert spec_res.json()["spec"]["duration_s"] == 12.0
+    assert (
+        client.post("/v1/catalog/types/shorts/make-like", json={"spec": {"duration_s": -5}}, headers=h).status_code
+        == 422
+    )
 
 
 def test_catalog_is_the_same_for_every_tenant(client, make_tenant):

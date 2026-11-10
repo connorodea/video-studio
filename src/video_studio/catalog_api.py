@@ -18,6 +18,7 @@ router = APIRouter()
 class MakeLikeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     topic: str | None = Field(default=None, max_length=500)
+    spec: dict | None = Field(default=None)
 
 
 @router.get("/v1/catalog/models")
@@ -41,6 +42,12 @@ def catalog_type(id: str, _tenant_id: TenantId) -> dict:
 @router.post("/v1/catalog/types/{id}/make-like")
 def catalog_make_like(id: str, _tenant_id: TenantId, body: MakeLikeIn | None = None) -> dict:
     try:
-        return catalog.make_like(id, body.topic if body else None)
+        return catalog.make_like(
+            id,
+            body.topic if body else None,
+            from_ref=body.spec if body else None,
+        )
     except KeyError as exc:
         raise HTTPException(404, exc.args[0]) from None
+    except catalog.ReferenceSpecError as exc:
+        raise HTTPException(422, str(exc)) from None
