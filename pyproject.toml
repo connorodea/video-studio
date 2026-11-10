@@ -22,7 +22,6 @@ dependencies = [
     "anthropic>=2.3,<3",
     "strawberry-graphql[fastapi]>=0.250",
     "python-multipart>=0.0.20",
-    "scenedetect==0.7.3",
 ]
 
 [project.scripts]

@@ -20,13 +20,6 @@ comment. Runtime dependencies and their licenses are listed in [docs/P0_LICENSE_
   Used by `video_studio.gql` for the `/v1/graphql` endpoint (`strawberry-graphql[fastapi]`). Its SDL export is
   `docs/graphql/schema.graphql`. `scripts/license_check.py` covers it and everything it pulls in.
 
-## PySceneDetect (dependency, no code included)
-
-- Source: https://github.com/Breakthrough/PySceneDetect, BSD-3-Clause, Copyright (C) 2014 Brandon Castellano. Pinned at
-  `scenedetect==0.7.3`. Used by `video_studio.scenes` for scene cut detection on uploaded footage (UPS-680).
-- Its dependency opencv-python ships Apache-2.0 OpenCV binaries with bundled LGPL-2.1 FFmpeg; the license texts
-  are in the installed wheel (`LICENSE-3RD-PARTY.txt`). Details: [docs/P0_LICENSE_AUDIT.md](docs/P0_LICENSE_AUDIT.md).
-
 ## Voicebox (integrated over HTTP, no code included)
 
 - Source: https://github.com/jamiepine/voicebox (fork https://github.com/connorodea/voicebox) at commit

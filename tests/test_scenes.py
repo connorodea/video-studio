@@ -1,4 +1,4 @@
-"""Scene cut detection (UPS-680): PySceneDetect under the hood, plain-language errors on top."""
+"""Scene cut detection (UPS-680): ffmpeg scene scores under the hood, plain-language errors on top."""
 
 import json
 import shutil
@@ -60,6 +60,34 @@ def test_three_segments_give_three_scenes_at_0_2_4_seconds(colour_video):
     # scenes tile the video: each one starts where the previous one ends
     for (_, end), (start, _) in zip(scenes, scenes[1:], strict=False):
         assert end == pytest.approx(start, abs=0.05)
+
+
+def test_no_module_imports_scenedetect_or_cv2():
+    """UPS-680: scenedetect pulls opencv-python (bundled LGPL-2.1 FFmpeg). Scene cuts use the ffmpeg CLI only."""
+    import ast
+
+    repo = Path(__file__).resolve().parents[1]
+    banned = {"scenedetect", "cv2", "opencv"}
+    offenders = []
+    for py in (repo / "src").rglob("*.py"):
+        tree = ast.parse(py.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module]
+            else:
+                continue
+            for name in names:
+                if name.split(".")[0] in banned:
+                    offenders.append(f"{py.relative_to(repo)}:{node.lineno} imports {name}")
+    assert offenders == []
+
+
+def test_dependencies_do_not_pull_scenedetect_or_opencv():
+    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8").lower()
+    assert "scenedetect" not in text
+    assert "opencv" not in text
 
 
 def test_format_scene_lines_are_plain_text():
