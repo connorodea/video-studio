@@ -24,16 +24,22 @@ from typing import Any, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from video_studio import api, caption_api, draft_api, upload_api
+from video_studio import api, caption_api, draft_api, studio_api, upload_api
 from video_studio.agent import costs
-from video_studio.caption_pipeline import CaptionOptions
-from video_studio.config import Settings
-from video_studio.db import AgentAction, AgentConversation, AgentRun, session_scope, utcnow
+from video_studio.agent.grader import Brief
+from video_studio.caption_pipeline import CaptionOptions, ManualBroll
+from video_studio.config import Settings, get_settings
+from video_studio.db import AgentAction, AgentConversation, AgentOutcome, AgentRun, session_scope, utcnow
 from video_studio.draft_api import ScriptStyle
 from video_studio.edits import CaptionEdit, EditRequest
 from video_studio.observability import audit
+from video_studio.studio import textedit
+from video_studio.studio import transcript as studio_transcript
+from video_studio.studio import usage as studio_usage
+from video_studio.studio.jobs import WHISPER_MODELS
+from video_studio.timeline import CaptionStyle
 
 log = logging.getLogger(__name__)
 
@@ -62,6 +68,10 @@ class CreateJob(_Params):
     effects: bool = True
     caption_style: str | None = Field(default=None, description="an id from list_caption_styles")
     caption_font: uuid.UUID | None = Field(default=None, description="an id from list_caption_fonts")
+    caption_emoji: bool | None = Field(default=None, description="icons on key words; left out, the style decides")
+    channel_id: uuid.UUID | None = Field(default=None, description="a channel profile id; fills options left out")
+    preset_id: uuid.UUID | None = Field(default=None, description="a preset id; fills options left out")
+    brand_kit_id: uuid.UUID | None = Field(default=None, description="a brand kit id; fills options left out")
 
 
 class Nothing(_Params):
@@ -101,6 +111,16 @@ class RenderDraft(_Params):
     transition: str = "auto"
     effects: bool = True
     caption_style: str | None = None
+    caption_font: uuid.UUID | None = None
+    caption_emoji: bool | None = None
+
+
+class BatchRef(_Params):
+    batch_id: uuid.UUID
+
+
+class ExperimentRef(_Params):
+    experiment_id: uuid.UUID
 
 
 class ListUploads(_Params):
@@ -111,15 +131,36 @@ class UploadRef(_Params):
     upload_id: uuid.UUID
 
 
+class BrollCutaway(_Params, ManualBroll):
+    pass
+
+
 class CaptionUpload(_Params):
     upload_id: uuid.UUID
     style: str | None = Field(default=None, description="an id from list_caption_styles")
     remove_silences: bool = True
+    silence_threshold_ms: int = Field(default=400, ge=200, le=3000, description="pauses at least this long are cut")
+    silence_pace: Literal["natural", "fast", "extra_fast"] | None = Field(
+        default=None, description="pause pace preset; overrides silence_threshold_ms"
+    )
     remove_fillers: bool = True
+    remove_bad_takes: bool | None = Field(
+        default=None, description="cut abandoned takes and keep the last; left out, follows remove_fillers"
+    )
     zoom: bool = True
+    zoom_style: Literal["smooth", "linear", "expo", "crash", "pulse", "drift"] = "smooth"
     hook_title: bool = True
     hook_text: str | None = Field(default=None, max_length=80)
+    hook_template: str = Field(default="card", description="card, banner, bold or slide")
     language: str | None = Field(default=None, description="ISO 639-1 code; left out, it is detected")
+    aspect: Literal["9:16", "4:5", "1:1", "16:9", "original"] = "9:16"
+    broll_frequency: int = Field(
+        default=0, ge=0, le=100, description="percent of the video covered by stock B-roll; 0 is off"
+    )
+    broll_layout: Literal["full", "rounded", "split-50", "split-35", "pip-tr", "pip-br"] = "full"
+    broll_manual: list[BrollCutaway] = Field(
+        default_factory=list, max_length=50, description="cutaways placed by hand; they win over automatic ones"
+    )
 
 
 class CaptionChange(_Params):
@@ -129,9 +170,16 @@ class CaptionChange(_Params):
     duration_ms: int | None = Field(default=None, ge=1)
 
 
+class CaptionLook(_Params, CaptionStyle):
+    pass
+
+
 class EditJob(_Params):
     job_id: uuid.UUID
     captions: list[CaptionChange] = Field(min_length=1, max_length=100)
+    caption_style: CaptionLook | None = Field(
+        default=None, description="a new look for every caption: colours as #RRGGBB or #RRGGBBAA, size, position"
+    )
 
 
 class ExportJob(_Params):
@@ -177,6 +225,81 @@ class Remember(_Params):
 
 class NoteRef(_Params):
     note_id: uuid.UUID
+
+
+class SetOutcome(Brief):
+    job_id: uuid.UUID = Field(description="the job to check when it finishes; it can still be running")
+
+
+class ProjectRef(_Params):
+    project_id: uuid.UUID
+
+
+class ListProjects(_Params):
+    folder: str | None = Field(default=None, max_length=200, description="only this folder, like /interviews")
+    query: str | None = Field(default=None, max_length=200, description="words in a project's name or transcript")
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class GetTranscript(_Params):
+    project_id: uuid.UUID
+    edited: bool = Field(default=False, description="the words of the current cut, in the order they play")
+    from_word: int = Field(default=0, ge=0, description="where to start: a word number, or with edited a position")
+    max_words: int = Field(default=300, ge=1, le=1000)
+
+
+class EditTranscript(_Params):
+    project_id: uuid.UUID
+    ops: list[textedit.EditOp] = Field(
+        min_length=1, max_length=50, description="word numbers are those of get_transcript"
+    )
+    label: str | None = Field(default=None, max_length=200, description="a few words saying what this edit is for")
+
+
+class TranscribeProject(_Params):
+    project_id: uuid.UUID
+    model: Literal[*WHISPER_MODELS] | None = None
+    language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$")
+
+
+class RenderProject(_Params):
+    project_id: uuid.UUID
+    aspect: Literal["source", "9:16"] = "source"
+    caption_style: str | None = Field(
+        default=None, description="an id from list_caption_styles; none draws no captions"
+    )
+    normalize: bool = True
+
+
+class MakeClips(_Params):
+    project_id: uuid.UUID
+    count: int = Field(default=3, ge=1, le=10)
+    caption_style: str | None = "pop"
+
+
+class CleanAudio(_Params):
+    project_id: uuid.UUID
+    denoise: bool = True
+    eq: bool = True
+
+
+class Revoice(_Params):
+    project_id: uuid.UUID
+    from_word: int = Field(ge=0)
+    to_word: int = Field(ge=0)
+    text: str = Field(min_length=1, max_length=500, description="what to say instead")
+    voice: str | None = Field(default=None, description="an id from list_voices; the project's own voice if left out")
+
+
+class MakeAnimatedVideo(_Params):
+    topic: str = Field(min_length=3, max_length=500)
+    format: Literal["short_reflection", "short_reflection_vertical", "long_listicle"] = "short_reflection"
+    aspect: Literal["16:9", "9:16"] = "16:9"
+    name: str | None = Field(default=None, max_length=200)
+
+
+class UsageDays(_Params):
+    days: int = Field(default=30, ge=1, le=366)
 
 
 @dataclass(frozen=True)
@@ -249,6 +372,11 @@ def _update_draft(c: Context, p: UpdateDraft) -> draft_api.DraftOut:
     return draft_api.update_draft(p.draft_id, body, c.tenant_id, c.db)
 
 
+def _delete_draft(c: Context, p: DraftRef) -> dict:
+    draft_api.delete_draft(p.draft_id, c.tenant_id, c.db)
+    return {"deleted": str(p.draft_id)}
+
+
 def _render_draft(c: Context, p: RenderDraft) -> api.JobOut:
     body = draft_api.DraftRender(**p.model_dump(exclude={"draft_id"}, exclude_unset=True))
     return draft_api.render_draft(p.draft_id, body, c.tenant_id, c.db)
@@ -267,7 +395,10 @@ def _delete_upload(c: Context, p: UploadRef) -> upload_api.UploadOut:
 
 
 def _caption_upload(c: Context, p: CaptionUpload) -> api.JobOut:
-    options = CaptionOptions(**p.model_dump(exclude={"upload_id"}, exclude_unset=True))
+    raw = p.model_dump(mode="json", exclude={"upload_id"}, exclude_unset=True)
+    if raw.get("style") is None:
+        raw.pop("style", None)
+    options = CaptionOptions(**raw)
     body = api.JobCreate(source_upload_id=p.upload_id, captions=options)
     return api.create_job(body, c.tenant_id, c.db, c.idempotency_key)
 
@@ -282,7 +413,8 @@ def _get_captions(c: Context, p: JobRef) -> list[dict]:
 
 def _edit_job(c: Context, p: EditJob) -> api.JobOut:
     edits = [CaptionEdit(**e.model_dump(exclude_unset=True)) for e in p.captions]
-    return api.edit_job(p.job_id, EditRequest(captions=edits), c.tenant_id, c.db)
+    look = CaptionStyle(**p.caption_style.model_dump()) if p.caption_style else None
+    return api.edit_job(p.job_id, EditRequest(captions=edits, caption_style=look), c.tenant_id, c.db)
 
 
 def _export_job(c: Context, p: ExportJob) -> api.JobOut:
@@ -350,6 +482,18 @@ def _list_transitions(c: Context, _p: Nothing) -> list[dict]:
     return api.transitions(c.tenant_id)
 
 
+def _list_visuals(c: Context, _p: Nothing) -> dict:
+    return api.visuals(c.tenant_id)
+
+
+def _get_batch(c: Context, p: BatchRef) -> api.BatchOut:
+    return api.get_batch(p.batch_id, c.tenant_id, c.db)
+
+
+def _get_experiment(c: Context, p: ExperimentRef) -> dict:
+    return api.get_experiment(p.experiment_id, c.tenant_id, c.db)
+
+
 def _get_costs(c: Context, _p: Nothing) -> dict:
     return costs.tenant_month(c.db, c.tenant_id, None, utcnow())
 
@@ -372,10 +516,142 @@ def _remember(c: Context, p: Remember) -> Any:
     return memory_api.add_note(c.db, c.tenant_id, p.text, "agent", c.run_id)
 
 
+def _set_outcome(c: Context, p: SetOutcome) -> dict:
+    settings = get_settings()
+    job = api.get_job(p.job_id, c.tenant_id, c.db)
+    run = c.db.get(AgentRun, c.run_id)
+    # A revision's video is followed by the server. A new outcome here would start the revision count again.
+    if c.db.scalar(select(AgentOutcome.id).where(AgentOutcome.revision_run_id == c.run_id).limit(1)):
+        raise HTTPException(409, "this run is a revision: the server already checks the video it makes")
+    row = c.db.scalar(
+        select(AgentOutcome).where(AgentOutcome.conversation_id == run.conversation_id, AgentOutcome.job_id == job.id)
+    )
+    if row is None:
+        waiting = c.db.scalar(
+            select(func.count())
+            .select_from(AgentOutcome)
+            .where(AgentOutcome.tenant_id == c.tenant_id, AgentOutcome.finished_at.is_(None))
+        )
+        if waiting >= settings.agent_outcome_max_open_per_tenant:
+            raise HTTPException(429, "this account has too many videos waiting for a check")
+        row = AgentOutcome(
+            tenant_id=c.tenant_id,
+            conversation_id=run.conversation_id,
+            run_id=c.run_id,
+            job_id=job.id,
+            brief=p.model_dump(mode="json", exclude={"job_id"}),
+            max_revisions=settings.agent_outcome_max_revisions,
+        )
+        c.db.add(row)
+        c.db.flush()
+    return {"outcome_id": str(row.id), "status": row.status, "max_revisions": row.max_revisions}
+
+
 def _forget_note(c: Context, p: NoteRef) -> Any:
     from video_studio import agent_memory_api as memory_api
 
     return memory_api.delete_note(p.note_id, c.tenant_id, c.db)
+
+
+def _list_projects(c: Context, p: ListProjects) -> list[dict]:
+    rows = studio_api.list_projects(c.tenant_id, c.db, p.folder, False, p.query, p.limit, None)
+    return [
+        r.model_dump(
+            mode="json",
+            include={"id", "name", "folder", "kind", "status", "duration_ms", "edited_duration_ms", "words"},
+        )
+        for r in rows
+    ]
+
+
+def _get_project(c: Context, p: ProjectRef) -> Any:
+    return studio_api.get_project(p.project_id, c.tenant_id, c.db)
+
+
+def _get_transcript(c: Context, p: GetTranscript) -> dict:
+    project = studio_api.owned_project(c.db, c.tenant_id, p.project_id)
+    if not project.transcript:
+        raise HTTPException(409, "the project has no transcript yet; use transcribe_project")
+    from video_studio import edit_ops as eo
+
+    transcript = studio_transcript.Transcript.from_json(project.transcript)
+    if p.edited and project.edl:
+        numbered = studio_transcript.edited_words(eo.Edl.from_json(project.edl), transcript.words)
+    else:
+        numbered = list(enumerate(transcript.words))
+    page = numbered[p.from_word : p.from_word + p.max_words]
+    end = p.from_word + len(page)
+    return {
+        "project_id": str(project.id),
+        "words_total": len(numbered),
+        "from": p.from_word,
+        "next_from": end if end < len(numbered) else None,
+        "text": " ".join(f"[{i}]{w.text}" for i, w in page),
+        "start_ms": page[0][1].start_ms if page else None,
+        "end_ms": page[-1][1].end_ms if page else None,
+    }
+
+
+def _edit_transcript(c: Context, p: EditTranscript) -> Any:
+    return studio_api.apply_edit(
+        c.db, c.tenant_id, p.project_id, textedit.TextEditRequest(ops=p.ops, label=p.label), "agent"
+    )
+
+
+def _undo_edit(c: Context, p: ProjectRef) -> Any:
+    return studio_api.undo_edit(p.project_id, c.tenant_id, c.db)
+
+
+def _list_edits(c: Context, p: ProjectRef) -> Any:
+    return studio_api.list_edits(p.project_id, c.tenant_id, c.db)
+
+
+def _transcribe_project(c: Context, p: TranscribeProject) -> api.JobOut:
+    body = studio_api.TranscribeBody(model=p.model, language=p.language)
+    return studio_api.transcribe(p.project_id, body, c.tenant_id, c.db, c.idempotency_key)
+
+
+def _render_project(c: Context, p: RenderProject) -> api.JobOut:
+    body = studio_api.RenderBody(aspect=p.aspect, caption_style=p.caption_style, normalize=p.normalize)
+    return studio_api.render(p.project_id, body, c.tenant_id, c.db, c.idempotency_key)
+
+
+def _make_clips(c: Context, p: MakeClips) -> api.JobOut:
+    return studio_api.make_clips(
+        p.project_id,
+        studio_api.ClipsBody(count=p.count, caption_style=p.caption_style),
+        c.tenant_id,
+        c.db,
+        c.idempotency_key,
+    )
+
+
+def _clean_audio(c: Context, p: CleanAudio) -> api.JobOut:
+    return studio_api.cleanup(
+        p.project_id, studio_api.CleanupBody(denoise=p.denoise, eq=p.eq), c.tenant_id, c.db, c.idempotency_key
+    )
+
+
+def _revoice(c: Context, p: Revoice) -> api.JobOut:
+    body = studio_api.RevoiceBody(from_word=p.from_word, to_word=p.to_word, text=p.text, voice=p.voice)
+    return studio_api.revoice(p.project_id, body, c.tenant_id, c.db, c.idempotency_key)
+
+
+def _make_animated_video(c: Context, p: MakeAnimatedVideo) -> api.JobOut:
+    body = studio_api.AnimateBody(topic=p.topic, format=p.format, aspect=p.aspect, name=p.name)
+    return studio_api.animate(body, c.tenant_id, c.db, c.idempotency_key)
+
+
+def _delete_project(c: Context, p: ProjectRef) -> Any:
+    return studio_api.delete_project(p.project_id, c.tenant_id, c.db)
+
+
+def _get_studio_usage(c: Context, p: UsageDays) -> dict:
+    return studio_usage.summary(c.db, c.tenant_id, p.days)
+
+
+def _get_studio_capabilities(c: Context, _p: Nothing) -> dict:
+    return studio_api.capabilities(c.tenant_id, c.db)
 
 
 @dataclass(frozen=True)
@@ -444,7 +720,9 @@ _TOOLS = (
     Tool("get_captions", "A finished video's captions, with the index edit_job needs.", JobRef, _get_captions),
     Tool(
         "edit_job",
-        "Change a finished video's captions. Makes a new video and keeps the old one. Counts against the quota.",
+        "Change a finished video's captions: words, timing, or with caption_style the look of all of them. Name at "
+        "least one caption, with its present words if only the look changes. Makes a new video and keeps the old one. "
+        "Counts against the quota.",
         EditJob,
         _edit_job,
         True,
@@ -465,6 +743,14 @@ _TOOLS = (
     Tool("list_caption_styles", "The caption styles this server offers.", Nothing, _list_caption_styles),
     Tool("list_caption_fonts", "The caption fonts this account uploaded.", Nothing, _list_caption_fonts),
     Tool("list_transitions", "The scene transitions this server offers.", Nothing, _list_transitions),
+    Tool("list_visuals", "The visuals choices for a video, the default, and what each costs.", Nothing, _list_visuals),
+    Tool("get_batch", "One batch of videos the user started: each job and the totals.", BatchRef, _get_batch),
+    Tool(
+        "get_experiment",
+        "One template experiment the user started: its videos and the numbers recorded for them.",
+        ExperimentRef,
+        _get_experiment,
+    ),
     Tool("get_analytics", "Job counts, render times and failures over a number of days.", Analytics, _get_analytics),
     Tool("get_costs", "This month's Claude and video provider spending on this account.", Nothing, _get_costs),
     Tool("get_account", "This account's plan, limits and usage this period.", Nothing, _get_account),
@@ -497,7 +783,17 @@ _TOOLS = (
         needs_grant=True,
     ),
     Tool("delete_upload", "Delete an uploaded file for good.", UploadRef, _delete_upload, needs_grant=True),
+    Tool(
+        "delete_draft", "Delete a draft for good. Its video, if any, stays.", DraftRef, _delete_draft, needs_grant=True
+    ),
     Tool("delete_caption_font", "Delete an uploaded caption font.", FontRef, _delete_caption_font, needs_grant=True),
+    Tool(
+        "set_outcome",
+        "Have the server check a video when it finishes, against what the user asked for: length, shape, audio, "
+        "captions and words they must hear. If it fails, the server asks you for a new video, a set number of times.",
+        SetOutcome,
+        _set_outcome,
+    ),
     Tool(
         "remember",
         "Keep a short preference for this account's later conversations, when the user asks you to.",
@@ -512,6 +808,94 @@ _TOOLS = (
         _forget_note,
         needs_grant=True,
         needs_user=True,
+    ),
+    Tool(
+        "list_projects",
+        "This account's studio projects (media with a transcript and a cut), newest first.",
+        ListProjects,
+        _list_projects,
+    ),
+    Tool(
+        "get_project", "One studio project: length, edited length, words and edits in force.", ProjectRef, _get_project
+    ),
+    Tool(
+        "get_transcript",
+        "A project's words, each with its number like [12]word. Edits name words by these numbers. Long media comes in "
+        "pages: use next_from.",
+        GetTranscript,
+        _get_transcript,
+    ),
+    Tool(
+        "edit_transcript",
+        "Edit a project's media by editing its words: delete_words, keep_words, move_words, delete_range, keep_range, "
+        "remove_fillers, remove_silences, reset. Word numbers are those of get_transcript and never shift between "
+        "operations. Returns what was cut or moved. Renders nothing; the user can undo it.",
+        EditTranscript,
+        _edit_transcript,
+    ),
+    Tool("undo_edit", "Take back the latest edit still in force.", ProjectRef, _undo_edit),
+    Tool("list_edits", "A project's edits, with what each changed and whether it was undone.", ProjectRef, _list_edits),
+    Tool(
+        "transcribe_project",
+        "Transcribe a project with word timings so it can be edited. Counts against the quota.",
+        TranscribeProject,
+        _transcribe_project,
+        True,
+    ),
+    Tool(
+        "render_project",
+        "Render a project's current cut as a video or audio file, with optional captions. Counts against the quota.",
+        RenderProject,
+        _render_project,
+        True,
+    ),
+    Tool(
+        "make_clips",
+        "Pick the best short vertical clips of a video's current cut and render them. Counts against the quota.",
+        MakeClips,
+        _make_clips,
+        True,
+    ),
+    Tool(
+        "clean_audio",
+        "Denoise, equalise and level a project's sound as a new project. Counts against the quota.",
+        CleanAudio,
+        _clean_audio,
+        True,
+    ),
+    Tool(
+        "revoice_phrase",
+        "Replace words from_word to to_word with new text spoken in a text-to-speech voice, as a new project. Counts "
+        "against the quota.",
+        Revoice,
+        _revoice,
+        True,
+    ),
+    Tool(
+        "make_animated_video",
+        "Make a whole animated video from a topic, as a new project. Slow and costly: check with the user first.",
+        MakeAnimatedVideo,
+        _make_animated_video,
+        True,
+    ),
+    Tool(
+        "get_studio_usage",
+        "Studio minutes processed, files rendered, images and spoken characters.",
+        UsageDays,
+        _get_studio_usage,
+    ),
+    Tool(
+        "get_studio_capabilities",
+        "What the studio can do on this server: models, caption styles, animation.",
+        Nothing,
+        _get_studio_capabilities,
+    ),
+    Tool(
+        "delete_project",
+        "Delete a studio project, its transcript and its edit history. The media stays.",
+        ProjectRef,
+        _delete_project,
+        needs_grant=True,
     ),
 )
 TOOLS = tuple(sorted(_TOOLS, key=lambda t: t.name))
@@ -557,7 +941,20 @@ def _problem(exc: ValidationError) -> str:
 
 # Option values safe to keep in the audit log. Anything else that is text is reduced to its length, because the model
 # chooses these strings and a user can paste anything into a chat. Everything else is denied by default.
-_AUDIT_WORDS = {"template", "visuals", "transition", "caption_style", "preset", "style", "language"}
+_AUDIT_WORDS = {
+    "template",
+    "visuals",
+    "transition",
+    "caption_style",
+    "preset",
+    "style",
+    "language",
+    "silence_pace",
+    "zoom_style",
+    "hook_template",
+    "broll_layout",
+    "layout",
+}
 _AUDIT_WORD = re.compile(r"[a-z0-9_-]{1,40}")
 
 
@@ -635,7 +1032,9 @@ def _run_tool(
 
 def refuse(name: str, raw: Any, tenant_id: uuid.UUID, run_id: uuid.UUID, tool_use_id: str, answered: bool) -> str:
     """Record a call the user said no to, or could not be asked about because nobody is there. Nothing runs."""
-    tool = _BY_NAME[name]
+    tool = _BY_NAME.get(name)
+    if tool is None:  # the model made up a name, so nothing could have run
+        return f"error: there is no tool named {name[:64]}."
     outcome = "declined" if answered else "denied"
     try:
         arguments = _audit_value("", tool.params.model_validate(raw).model_dump(exclude_unset=True))
