@@ -62,6 +62,8 @@ file shipped). Feature map: `docs/integrations/MONEYPRINTERTURBO.md`.
 | DejaVu Sans Bold (bundled font) | Bitstream Vera license + public-domain changes | Embedded in renders | License file shipped at `src/video_studio/assets/fonts/DejaVu-LICENSE.txt`. |
 | cryptography | Apache-2.0 OR BSD-3-Clause (PyPI metadata) | Imported: seals tenant secrets (Voicebox token) | Keep the license files in distributions. |
 | Python deps (FastAPI, SQLAlchemy, psycopg, Celery, Pillow, httpx, Alembic) | MIT / BSD / LGPL-3 (psycopg) / HPND (Pillow) | Imported | psycopg is LGPL-3: dynamic use is fine; do not modify-and-ship without source. |
+| PySceneDetect 0.7.3 (`scenedetect==0.7.3`, pinned in `pyproject.toml`; UPS-680, checked 2026-11-10 from installed metadata and upstream `LICENSE` at tag v0.7.3) | BSD-3-Clause | Imported lazily in `video_studio.scenes` (scene cuts for `video-studio scenes`, `clips --video`, `repurpose --snap-scenes`) | Keep the BSD-3 notice (`THIRD_PARTY_NOTICES.md`) in any distribution. No copyleft. |
+| opencv-python 5.0.0.93 (transitive dependency of PySceneDetect, pinned in `uv.lock`; checked 2026-11-10) | Apache-2.0 for OpenCV, plus bundled **LGPL-2.1** FFmpeg and other LGPL/MIT libraries (`LICENSE-3RD-PARTY.txt` in the wheel) | Imported in-process by PySceneDetect | Keep the Apache-2.0 and LGPL notices. The bundled FFmpeg is LGPL-2.1 (not the GPL build above): dynamic use is fine, but if the image is distributed, the same **Counsel** source-offer question applies. Engineering note: PyAV (`av`, BSD-3, bundled with the `asr` extra) also ships FFmpeg dylibs; with both loaded, macOS prints duplicate Objective-C class warnings. Harmless so far, but watch for crashes. |
 
 ## Media sources
 
