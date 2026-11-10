@@ -8,6 +8,7 @@ from tests._billing import bind_customer
 from tests._billing import hook as _hook
 from tests._billing import signed as _signed
 from tests._billing import sub_event as _sub_event
+from video_studio.billing import StripeClient
 from video_studio.db import Tenant, session_scope
 
 pytestmark = pytest.mark.db

@@ -464,8 +464,8 @@ def test_migration_chains_after_main_head_with_one_head():
     cfg = Config(str(root / "alembic.ini"))
     cfg.set_main_option("script_location", str(root / "migrations"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0030"]
-    assert script.get_revision("0030").down_revision == "0029"
+    assert len(script.get_heads()) == 1  # one chain; later migrations may follow 0031
+    assert script.get_revision("0031").down_revision == "0030"
 
 
 def test_migration_0030_downgrades_and_upgrades_cleanly(database):
@@ -493,7 +493,7 @@ def test_migration_0030_downgrades_and_upgrades_cleanly(database):
     root = Path(__file__).resolve().parents[1]
     cfg = Config(str(root / "alembic.ini"))
     cfg.set_main_option("script_location", str(root / "migrations"))
-    step_back = ScriptDirectory.from_config(cfg).get_revision("0030").down_revision
+    step_back = ScriptDirectory.from_config(cfg).get_revision("0031").down_revision
 
     previous = os.environ.get("VS_DATABASE_URL")
     os.environ["VS_DATABASE_URL"] = url.set(database=scratch).render_as_string(hide_password=False)
