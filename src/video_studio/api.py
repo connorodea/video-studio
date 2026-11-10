@@ -46,8 +46,10 @@ from video_studio.storage import (
     verify,
 )
 from video_studio.telemetry import init_telemetry
+from video_studio.validation_errors import public_errors
 
 log = logging.getLogger(__name__)
+BILLING_REFUSED = "the billing provider could not complete this request; retry later"
 configure_logging(get_settings().log_level)
 app = FastAPI(title="Video Studio API", version=__version__)
 openapi_doc.install(app)
@@ -333,7 +335,7 @@ class JobCreate(BaseModel):
         from video_studio.templates import PACK_TRANSITIONS
 
         if self.transition in PACK_TRANSITIONS and not self.effects:
-            raise ValueError(f"transition {self.transition!r} comes from the effects pack; it needs effects on")
+            raise ValueError("this transition comes from the effects pack; it needs effects on")
         if self.source_upload_id is not None and self.visuals is not None:
             raise ValueError("visuals apply only to a job made from a topic")
         if self.source_upload_id is not None and self.caption_options():
@@ -470,9 +472,11 @@ def _finite(value: Any) -> Any:
     return value
 
 
+# FastAPI's default handler would send `input` (the submitted value); this one replaces it for every route on the
+# app, including the included routers. See validation_errors.py for the shape.
 @app.exception_handler(RequestValidationError)
 def _invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
-    return JSONResponse({"detail": _finite(jsonable_encoder(exc.errors()))}, status_code=422)
+    return JSONResponse({"detail": _finite(jsonable_encoder(public_errors(exc.errors())))}, status_code=422)
 
 
 @app.exception_handler(DataError)
@@ -731,9 +735,7 @@ def _fill_preset_defaults(body: JobCreate, defaults_by_kind: dict[str, dict]) ->
             elif getattr(body, key) is None:
                 setattr(body, key, value)
     if body.transition in PACK_TRANSITIONS and not body.effects:
-        raise _unprocessable(
-            "transition", f"transition {body.transition!r} comes from the effects pack; it needs effects on"
-        )
+        raise _unprocessable("transition", "this transition comes from the effects pack; it needs effects on")
     if body.caption_emoji is not None and body.caption_style is None and body.channel_id is None:
         raise _unprocessable("caption_emoji", "caption_emoji needs a caption_style (none set here or on the preset)")
 
@@ -1013,11 +1015,9 @@ def transitions(_tenant_id: TenantId) -> list[dict]:
 
 
 def _voice_problem(problem: str, voice: str | None) -> HTTPException:
-    # Same shape as a body validation error, so clients handle every bad field the same way.
-    return HTTPException(
-        status.HTTP_422_UNPROCESSABLE_CONTENT,
-        [{"type": "value_error", "loc": ["body", "voice"], "msg": problem, "input": voice}],
-    )
+    # Same shape as a body validation error, so clients handle every bad field the same way. The voice itself is
+    # never repeated back: `problem` describes the rule, not the value.
+    return _unprocessable("voice", problem)
 
 
 def _check_voice(db: Session, tenant_id: uuid.UUID, voice: str | None) -> None:
@@ -1082,8 +1082,9 @@ def voice_preview(
         except LookupError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "voice not found") from exc
         except ProviderError as exc:
-            log.info("voicebox preview %s failed: %s", voice_id, exc)
-            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+            log.info("voicebox preview %s failed: %s", voice_id, exc)  # the detail (host, upstream body) stays here
+            detail = "the Voicebox could not make this preview; retry later"
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail) from exc
         return FileResponse(
             path, media_type="audio/wav", filename=f"{pid}.wav", headers={"Cache-Control": "private, max-age=3600"}
         )
@@ -1141,20 +1142,16 @@ def put_voicebox(body: VoiceboxSettings, tenant_id: TenantId, db: DbSession) -> 
     from video_studio.providers.voicebox import check_public, normalize_base_url
     from video_studio.tenant_secrets import SecretError, seal
 
-    def bad(msg: str) -> HTTPException:
-        return HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            [{"type": "value_error", "loc": ["body", "base_url"], "msg": msg, "input": body.base_url}],
-        )
-
     try:
         url = normalize_base_url(body.base_url)
     except ValueError as exc:
-        raise bad(str(exc)) from exc
+        raise _unprocessable("base_url", str(exc)) from exc
     try:
         check_public(url)
     except ProviderError as exc:
-        raise bad(f"{exc}; Video Studio only connects to public https addresses") from exc
+        # The host and the address it resolved to stay in the server log; the caller gets the rule only.
+        what = "base_url host cannot be resolved" if exc.retryable else "base_url resolves to a non-public address"
+        raise _unprocessable("base_url", f"{what}; Video Studio only connects to public https addresses") from exc
     conn = voicebox.get_connection(db, tenant_id)
     if conn is None:
         conn = VoiceboxConnection(tenant_id=tenant_id, base_url=url)
@@ -1598,7 +1595,7 @@ def translate_job(job_id: uuid.UUID, body: TranslationCreate, tenant_id: TenantI
         raise HTTPException(status.HTTP_409_CONFLICT, "only succeeded jobs can be translated")
     result = parent.result or {}
     if body.language == (result.get("caption_language") or result.get("language")):
-        raise _unprocessable("language", f"the captions are already in {body.language}")
+        raise _unprocessable("language", "the captions are already in that language")
     src = job_dir(get_settings().data_dir, tenant_id, parent.id)
     if (src / "research.json").exists():
         # The fact-check covers the English words. A new translation has not been checked, so it must not carry
@@ -1696,7 +1693,8 @@ def billing_checkout(body: CheckoutRequest, tenant_id: TenantId, db: DbSession) 
             f"checkout-{tenant_id}-{body.plan}-{uuid.uuid4().hex[:8]}",
         )
     except BillingError as exc:
-        raise HTTPException(exc.status, str(exc)) from exc
+        log.warning("billing checkout refused (HTTP %s): %s", exc.status, exc)  # Stripe's text can repeat the name sent
+        raise HTTPException(exc.status, BILLING_REFUSED) from exc
     audit("billing.checkout_started", plan=body.plan)
     return {"url": url}
 
@@ -1712,14 +1710,140 @@ def billing_portal(tenant_id: TenantId, db: DbSession) -> dict:
     try:
         return {"url": stripe.create_portal_session(tenant.stripe_customer_id, get_settings().billing_success_url)}
     except BillingError as exc:
-        raise HTTPException(exc.status, str(exc)) from exc
+        log.warning("billing portal refused (HTTP %s): %s", exc.status, exc)
+        raise HTTPException(exc.status, BILLING_REFUSED) from exc
+
+
+def _apply_stripe_event(event: dict) -> dict:
+    """Apply one verified Stripe event once, and never let an older, foreign, or cancelled subscription win.
+
+    Ordering rules, per tenant (the row is locked for the whole decision):
+    - the event must come from the tenant's own Stripe customer (`metadata.tenant_id` alone is not proof);
+    - both top-level `event.created` and `data.object.created` must be integers;
+    - per subscription (`stripe_subscriptions`): once terminally cancelled (`deleted`, `canceled`, or
+      `incomplete_expired`), no later event for that subscription may apply (`unpaid` is non-terminal and
+      can reactivate when paid); `customer.subscription.created` is initial state and never overwrites an
+      already-recorded subscription; events older than `last_event_created` are ignored;
+    - across subscriptions: a `"free"` event for a subscription that does not own `stripe_subscription_id`
+      records its per-subscription state without claiming `stripe_subscription_id`; a paid subscription
+      takes over from another when `sub_created > stripe_subscription_created` (or `>=` when the tenant is
+      currently on `"free"`).
+
+    Runs in a worker thread: it is sync DB work. The event id insert and the plan change share one
+    transaction, so a crash leaves neither and Stripe's retry applies it cleanly.
+    """
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from video_studio.billing import (
+        is_terminal_subscription_event,
+        plan_change_from_event,
+        subscription_created,
+        subscription_customer,
+        subscription_ref,
+    )
+    from video_studio.db import StripeEvent, StripeSubscription, session_scope
+
+    skipped = {"received": True, "applied": False}
+    event_id = event.get("id")
+    if not isinstance(event_id, str) or not event_id:
+        return skipped
+    event_type = event.get("type")
+    change = plan_change_from_event(event)
+    terminal = is_terminal_subscription_event(event)
+    sub_id, created = subscription_ref(event)
+    sub_created = subscription_created(event)
+    customer = subscription_customer(event)
+    plan_changed = False
+    with session_scope() as db:
+        first = db.execute(
+            pg_insert(StripeEvent)
+            .values(id=event_id, received_at=utcnow())
+            .on_conflict_do_nothing(index_elements=["id"])
+            .returning(StripeEvent.id)
+        ).scalar_one_or_none()
+        if first is None:
+            return skipped
+        if (
+            not (change and isinstance(change[0], str) and change[0] and change[1])
+            or sub_id is None
+            or sub_created is None
+            or created is None
+        ):
+            return skipped
+        try:
+            tenant_uuid = uuid.UUID(change[0])
+        except ValueError:
+            return skipped
+        tenant = db.execute(select(Tenant).where(Tenant.id == tenant_uuid).with_for_update()).scalar_one_or_none()
+        if tenant is None:
+            return skipped
+        if customer is None or tenant.stripe_customer_id != customer:
+            return skipped
+        plan = change[1]
+        current = tenant.stripe_subscription_id
+        sub_row = db.get(StripeSubscription, (tenant.id, sub_id))
+        if sub_row is not None and sub_row.terminal:
+            return skipped
+        if (sub_row is not None or current == sub_id) and event_type == "customer.subscription.created":
+            return skipped
+        if sub_row is not None and created < sub_row.last_event_created:
+            return skipped
+        if current == sub_id and tenant.plan_event_created is not None and created < tenant.plan_event_created:
+            return skipped
+
+        def _record_sub() -> None:
+            if sub_row is None:
+                db.add(
+                    StripeSubscription(
+                        tenant_id=tenant.id,
+                        id=sub_id,
+                        last_event_created=created,
+                        terminal=terminal,
+                    )
+                )
+            else:
+                sub_row.last_event_created = max(sub_row.last_event_created, created)
+                sub_row.terminal = sub_row.terminal or terminal
+
+        if current is not None and current != sub_id:
+            if plan == "free":
+                # Record cancellation/unpaid state on that foreign subscription so its late `created` cannot
+                # resurrect later, without disturbing the subscription that actually owns the tenant.
+                _record_sub()
+                return skipped
+            if tenant.stripe_subscription_created is None:
+                return skipped
+            newer = (
+                sub_created >= tenant.stripe_subscription_created
+                if tenant.plan == "free"
+                else sub_created > tenant.stripe_subscription_created
+            )
+            if not newer:
+                return skipped
+
+        _record_sub()
+        previous_plan = tenant.plan
+        if current is None and plan == "free":
+            # A subscription that never activated must not claim stripe_subscription_id or block an earlier
+            # 3DS/async checkout that is still completing.
+            tenant.plan = "free"
+        else:
+            tenant.stripe_subscription_id = sub_id
+            tenant.stripe_subscription_created = sub_created
+            tenant.plan = plan
+            tenant.plan_event_created = created
+        plan_changed = previous_plan != tenant.plan
+    if plan_changed:
+        audit("billing.plan_changed", tenant=str(tenant_uuid), plan=plan, stripe_event=event_type)
+    return {"received": True, "applied": True, "plan": plan}
 
 
 @app.post("/v1/billing/webhook")
 async def billing_webhook(request: Request) -> dict:
     """Stripe webhook: signature-verified; switches the tenant's plan on subscription changes."""
-    from video_studio.billing import BillingError, plan_change_from_event, verify_webhook
-    from video_studio.db import session_scope
+    from fastapi.concurrency import run_in_threadpool
+
+    from video_studio.billing import BillingError, verify_webhook
 
     secret = get_settings().stripe_webhook_secret
     if not secret:
@@ -1729,20 +1853,9 @@ async def billing_webhook(request: Request) -> dict:
         event = verify_webhook(payload, request.headers.get("stripe-signature", ""), secret)
     except BillingError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-    change = plan_change_from_event(event)
-    if change and change[0] and change[1]:
-        try:
-            tenant_uuid = uuid.UUID(change[0])
-        except ValueError:
-            return {"received": True, "applied": False}
-        with session_scope() as db:
-            tenant = db.get(Tenant, tenant_uuid)
-            if tenant is None:
-                return {"received": True, "applied": False}
-            tenant.plan = change[1]
-        audit("billing.plan_changed", tenant=change[0], plan=change[1], stripe_event=event.get("type"))
-        return {"received": True, "applied": True, "plan": change[1]}
-    return {"received": True, "applied": False}
+    if not isinstance(event, dict):
+        return {"received": True, "applied": False}
+    return await run_in_threadpool(_apply_stripe_event, event)
 
 
 class ExperimentCreate(BaseModel):
@@ -1807,7 +1920,7 @@ def create_experiment(body: ExperimentCreate, tenant_id: TenantId, db: DbSession
     try:
         variants = plan_variants(body.templates, TEMPLATES)
     except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+        raise _unprocessable("templates", str(exc)) from exc
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
     usage = current_usage(db, tenant, utcnow())
     if reason := bulk_rejection(plan_for(tenant), usage, len(variants)):
@@ -1838,7 +1951,7 @@ def record_observation(experiment_id: uuid.UUID, body: ObservationIn, tenant_id:
     exp = _owned_experiment(db, tenant_id, experiment_id)
     known = set(db.scalars(select(ExperimentVariant.key).where(ExperimentVariant.experiment_id == exp.id)))
     if body.variant not in known:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"unknown variant {body.variant}")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown variant for this experiment")
     if body.views > body.impressions:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "views cannot exceed impressions")
     db.add(ExperimentObservation(experiment_id=exp.id, **body.model_dump()))
