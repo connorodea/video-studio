@@ -166,3 +166,51 @@ def test_keys_rotate_revokes_new_key_when_saving_config_fails(use_client, consol
     assert cli.main(["keys", "rotate", "--yes"]) == 1
     assert [c[:2] for c in old.calls] == [("keys", ()), ("create_key", ()), ("revoke_key", (NEW["id"],))]
     assert not config_path.exists()
+
+
+def test_keys_rotate_at_cap_prints_new_key_once_when_saving_config_fails(
+    use_client, console, config_path, capsys, monkeypatch
+):
+    old = use_client(
+        FakeClient(
+            keys=[OLD],
+            create_key=ClientError("HTTP 409: 20 active keys already", status=409),
+            rotate_key=NEW,
+        )
+    )
+    fresh = FakeClient(keys=[{**NEW, "current": True}])
+    monkeypatch.setattr(cli, "_client_for", lambda url, key: fresh)
+    monkeypatch.setattr(ClientConfig, "save", lambda self: (_ for _ in ()).throw(OSError("read-only filesystem")))
+    assert cli.main(["keys", "rotate", "--yes"]) == 1
+    assert [c[:2] for c in old.calls] == [("keys", ()), ("create_key", ()), ("rotate_key", (OLD["id"],))]
+    assert fresh.calls == []
+    assert not config_path.exists()
+    err = capsys.readouterr().err
+    assert err.count("vs_brand_new_secret") == 1
+    assert OLD["id"] in err and NEW["id"] in err and "shown once" in err
+    assert "vs_brand_new_secret" not in _out(console)
+
+
+@pytest.mark.parametrize(
+    "verify_err",
+    [ClientError("HTTP 503: down", status=503), httpx.ConnectError("network down")],
+)
+def test_keys_rotate_at_cap_keeps_saved_key_and_reports_state_when_verify_fails(
+    use_client, console, config_path, capsys, monkeypatch, verify_err
+):
+    old = use_client(
+        FakeClient(
+            keys=[OLD],
+            create_key=ClientError("HTTP 409: 20 active keys already", status=409),
+            rotate_key=NEW,
+        )
+    )
+    fresh = FakeClient(keys=verify_err)
+    monkeypatch.setattr(cli, "_client_for", lambda url, key: fresh)
+    assert cli.main(["keys", "rotate", "--yes"]) == 1
+    assert [c[:2] for c in old.calls] == [("keys", ()), ("create_key", ()), ("rotate_key", (OLD["id"],))]
+    assert [c[:2] for c in fresh.calls] == [("keys", ())]
+    assert json.loads(config_path.read_text()) == {"url": "http://api", "api_key": "vs_brand_new_secret"}
+    out = _out(console)
+    assert NEW["id"] in out and str(config_path) in out and OLD["id"] in out and "revoked" in out
+    assert "vs_brand_new_secret" not in out and "vs_brand_new_secret" not in capsys.readouterr().err

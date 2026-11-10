@@ -317,6 +317,84 @@ def test_cli_keys_rotate_end_to_end_invalidates_old_key_even_at_cap(client, make
     assert client.get("/v1/keys", headers=_bearer(saved_key)).status_code == 200
 
 
+def test_cli_keys_rotate_at_cap_recovers_new_key_when_save_fails(client, make_tenant, tmp_path, capsys, monkeypatch):
+    import re
+
+    from video_studio import api, cli
+    from video_studio.client import Client, ClientConfig
+
+    monkeypatch.setattr(api, "MAX_ACTIVE_KEYS", 1)
+    _, headers = make_tenant()
+    old_raw = headers["Authorization"][7:]
+    cfg_file = tmp_path / "cli-config.json"
+    monkeypatch.setattr("video_studio.client.CONFIG_PATH", cfg_file)
+    monkeypatch.delenv("VS_API_KEY", raising=False)
+    ClientConfig("http://testserver", old_raw).save()
+
+    def build_client(url: str, key: str) -> Client:
+        def forward(req: httpx.Request) -> httpx.Response:
+            r = client.request(req.method, str(req.url), headers=dict(req.headers), content=req.content)
+            return httpx.Response(r.status_code, headers=dict(r.headers), content=r.content)
+
+        http = httpx.Client(
+            transport=httpx.MockTransport(forward),
+            base_url=url,
+            headers={"Authorization": f"Bearer {key}"},
+        )
+        return Client(ClientConfig(url, key), http=http)
+
+    monkeypatch.setattr(cli, "_client", lambda: build_client(*(lambda c: (c.url, c.api_key))(ClientConfig.load())))
+    monkeypatch.setattr(cli, "_client_for", build_client)
+    monkeypatch.setattr(ClientConfig, "save", lambda self: (_ for _ in ()).throw(OSError("disk full")))
+    capsys.readouterr()
+
+    assert cli.main(["keys", "rotate", "--yes"]) == 1
+    out_capture = capsys.readouterr()
+    tokens = re.findall(r"vs_[A-Za-z0-9_-]+", out_capture.err)
+    assert len(tokens) == 1
+    recovered_key = tokens[0]
+    assert recovered_key != old_raw
+    assert "vs_" not in out_capture.out
+    assert json.loads(cfg_file.read_text())["api_key"] == old_raw
+    assert client.get("/v1/keys", headers=headers).status_code == 401
+    assert client.get("/v1/keys", headers=_bearer(recovered_key)).status_code == 200
+
+
+def test_concurrent_rotate_and_revoke_serialize_under_tenant_lock(database, make_tenant):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi.testclient import TestClient
+
+    from video_studio.api import app
+
+    tenant_id, headers = make_tenant()
+    with TestClient(app) as setup_client:
+        old_id = setup_client.get("/v1/keys", headers=headers).json()[0]["id"]
+
+    barrier = threading.Barrier(2)
+
+    def attempt_rotate() -> tuple[int, dict]:
+        with TestClient(app) as tc:
+            barrier.wait(timeout=10)
+            r = tc.post(f"/v1/keys/{old_id}/rotate", headers=headers)
+            return r.status_code, r.json()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: attempt_rotate(), range(2)))
+
+    codes = sorted(code for code, _ in results)
+    assert codes in ([201, 401], [201, 409]), results
+    winner = next(body for code, body in results if code == 201)
+    with session_scope() as db:
+        active = (
+            db.execute(select(ApiKey).where(ApiKey.tenant_id == uuid.UUID(tenant_id), ApiKey.revoked_at.is_(None)))
+            .scalars()
+            .all()
+        )
+        assert [str(k.id) for k in active] == [winner["id"]]
+
+
 def test_operator_commands_do_not_audit_or_print_when_commit_fails(make_tenant, capsys, audit_log, monkeypatch):
     from video_studio import cli
     from video_studio import db as db_mod

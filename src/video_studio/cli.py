@@ -148,7 +148,8 @@ def _create_tenant(args: argparse.Namespace) -> int:
 
 
 def _create_key(args: argparse.Namespace) -> int:
-    """Operator path for a tenant that lost every key: issue a new one and print it once."""
+    """Operator path for a tenant that lost every key: issue a new one and print it once. No MAX_ACTIVE_KEYS guard so
+    emergency recovery works even when the tenant is at or over the active-key cap."""
     from video_studio.db import Tenant, create_api_key, session_scope
     from video_studio.observability import audit
 
@@ -1288,37 +1289,51 @@ def _keys_rotate(args: argparse.Namespace) -> int:
     ):
         console.print("not rotated")
         return 1
-    already_revoked = False
     try:
         made = old_client.create_key()
     except ClientError as exc:
         if exc.status != 409:
             raise
         made = old_client.rotate_key(old["id"])
-        already_revoked = True
+        try:
+            path = ClientConfig(old_client.cfg.url, made["api_key"]).save()
+        except OSError as save_exc:
+            console.print(
+                f"[red]old key {old['id']} was revoked, and saving new key {made['id']} to {CONFIG_PATH} failed:[/] "
+                f"{save_exc}"
+            )
+            print(
+                f"error: could not save {CONFIG_PATH} ({save_exc}); old key {old['id']} is already revoked. "
+                f"Store new key {made['id']} now (shown once):\n{made['api_key']}",
+                file=sys.stderr,
+            )
+            return 1
+        console.print(f"[green]new key[/] {made['id']} saved to {path} (mode 600)")
+        console.print(f"old key {old['id']} revoked")
+        try:
+            _client_for(old_client.cfg.url, made["api_key"]).keys()
+        except (ClientError, httpx.HTTPError) as verify_exc:
+            console.print(f"[red]could not verify new key {made['id']}:[/] {verify_exc}")
+            return 1
+        return 0
     new_client = _client_for(old_client.cfg.url, made["api_key"])
     try:
-        if not already_revoked:
-            new_client.keys()  # the new key works before anything is saved or revoked
+        new_client.keys()  # the new key works before anything is saved or revoked
         path = ClientConfig(old_client.cfg.url, made["api_key"]).save()
-        if already_revoked:
-            new_client.keys()
     except (ClientError, httpx.HTTPError, OSError) as exc:
-        if not already_revoked:
-            try:
-                old_client.revoke_key(made["id"])
-            except (ClientError, httpx.HTTPError):
-                pass
+        try:
+            old_client.revoke_key(made["id"])
+        except (ClientError, httpx.HTTPError):
+            pass
         console.print(f"[red]could not finish rotating key:[/] {exc}")
         return 1
     console.print(f"[green]new key[/] {made['id']} saved to {path} (mode 600)")
-    if not already_revoked:
-        try:
-            new_client.revoke_key(old["id"])
-        except (ClientError, httpx.HTTPError) as exc:
-            console.print(f"[red]could not revoke the old key {old['id']}; it is still active:[/] {exc}")
-            console.print(f"run `video-studio keys revoke {old['id']}` to finish")
-            return 1
+    try:
+        new_client.revoke_key(old["id"])
+    except (ClientError, httpx.HTTPError) as exc:
+        console.print(f"[red]could not revoke the old key {old['id']}; it is still active:[/] {exc}")
+        console.print(f"run `video-studio keys revoke {old['id']}` to finish")
+        return 1
     console.print(f"old key {old['id']} revoked")
     return 0
 
