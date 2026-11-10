@@ -1,11 +1,18 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
+
+DEFAULT_PUBLIC_BASE_URL = "http://localhost:8080"
+# The Next.js web UI on 3100 is where Stripe returns the user in development.
+DEV_BILLING_SUCCESS_URL = "http://localhost:3100/?billing=success"
+DEV_BILLING_CANCEL_URL = "http://localhost:3100/?billing=cancelled"
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 class Settings(BaseSettings):
@@ -21,7 +28,9 @@ class Settings(BaseSettings):
     api_max_inflight: int = Field(default=50, ge=0)
     redis_url: str = "redis://localhost:6379/0"
     data_dir: Path = Path("./var/data")
-    public_base_url: str = "http://localhost:8080"
+    # The origin the API is reachable at (media links, llms.txt, Stripe return URLs). Stored without a trailing
+    # slash; a blank value means unset.
+    public_base_url: str = DEFAULT_PUBLIC_BASE_URL
 
     signing_secret: str = Field(default="", repr=False)
     signed_url_ttl_s: int = 900
@@ -185,9 +194,9 @@ class Settings(BaseSettings):
 
     stripe_secret_key: str = Field(default="", repr=False)
     stripe_webhook_secret: str = Field(default="", repr=False)
-    # Dev defaults. Unset while VS_PUBLIC_BASE_URL is set = derived from it (_derive_billing_urls).
-    billing_success_url: str = "http://localhost:3100/?billing=success"
-    billing_cancel_url: str = "http://localhost:3100/?billing=cancelled"
+    # Unset, or blank, they follow VS_PUBLIC_BASE_URL (see _derive_billing_urls); an explicit value always wins.
+    billing_success_url: str = DEV_BILLING_SUCCESS_URL
+    billing_cancel_url: str = DEV_BILLING_CANCEL_URL
 
     log_level: str = "INFO"
     rate_limit_backend: Literal["redis", "memory", "off"] = "redis"
@@ -218,6 +227,12 @@ class Settings(BaseSettings):
     def _empty_is_off(cls, v: object) -> object:
         return None if v in ("", None) else v
 
+    @field_validator("public_base_url", mode="after")
+    @classmethod
+    def _normalize_public_base_url(cls, v: str) -> str:
+        """Strip whitespace and trailing slashes, so no link built from it gets a double slash; blank means unset."""
+        return v.strip().rstrip("/") or DEFAULT_PUBLIC_BASE_URL
+
     @field_validator("database_url")
     @classmethod
     def _database_url_parses(cls, v: str) -> str:
@@ -240,15 +255,16 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _derive_billing_urls(self) -> "Settings":
-        # Only when the operator set a public base URL and left a billing URL unset: an explicit value always wins,
-        # and with no public base URL the localhost dev default stays.
-        if "public_base_url" not in self.model_fields_set:
-            return self
-        base = self.public_base_url.rstrip("/")
-        if "billing_success_url" not in self.model_fields_set:
-            self.billing_success_url = f"{base}/?billing=success"
-        if "billing_cancel_url" not in self.model_fields_set:
-            self.billing_cancel_url = f"{base}/?billing=cancelled"
+        # A billing URL the operator set (non-blank) wins. An unset or blank one follows the public origin. A loopback
+        # origin is the local API, which has no web UI, so Stripe keeps returning to the dev web UI on 3100.
+        origin = self.public_base_url
+        if urlsplit(origin).hostname in LOOPBACK_HOSTS:
+            success, cancel = DEV_BILLING_SUCCESS_URL, DEV_BILLING_CANCEL_URL
+        else:
+            success, cancel = f"{origin}/?billing=success", f"{origin}/?billing=cancelled"
+        for name, derived in (("billing_success_url", success), ("billing_cancel_url", cancel)):
+            if name not in self.model_fields_set or not getattr(self, name).strip():
+                setattr(self, name, derived)
         return self
 
 
