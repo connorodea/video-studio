@@ -134,6 +134,8 @@ uv run video-studio ask "How tides work"                  # talk to the agent (o
 uv run video-studio agent "How tides work"                # same (`agent` is an alias for `ask`)
 uv run video-studio drafts create "How tides work"        # script drafts: create | list | show | edit | render | delete
 uv run video-studio jobs                                  # recent jobs
+uv run video-studio commissioning list                   # video concepts to review and approve (Spectanda)
+uv run video-studio styles                                # video types and AI models; styles show | make-like
 uv run video-studio watch <id> | show <id> | cancel <id>
 uv run video-studio caption talk.mp4 --style pop --open   # captions for your own video (styles: video-studio caption-styles)
 uv run video-studio uploads list                          # source/voiceover files: list | add | delete
@@ -249,6 +251,7 @@ Steps in [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 - [docs/EFFECTS.md](docs/EFFECTS.md): the FilmFusion effects pack.
 - [docs/CHANNELS.md](docs/CHANNELS.md), [docs/PUBLICATIONS.md](docs/PUBLICATIONS.md): channel profiles and publishing.
 - [docs/VOICEBOX.md](docs/VOICEBOX.md): bring-your-own Voicebox voices.
+- [docs/design/site-to-video.md](docs/design/site-to-video.md): design spec for Site-to-Video, a continuous video idea pipeline from a website (UPS-693).
 - [docs/RESOLVE.md](docs/RESOLVE.md): the DaVinci Resolve integration.
 - [docs/OPERATIONS.md](docs/OPERATIONS.md): monitoring, alerts, backup and restore, load testing.
 - [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), [docs/MEDIA_RIGHTS.md](docs/MEDIA_RIGHTS.md): security and content policy.

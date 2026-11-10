@@ -892,12 +892,15 @@ class ScriptOut(BaseModel):
 
 
 @app.post("/v1/scripts", response_model=ScriptOut)
-def write_script(body: ScriptCreate, _tenant_id: TenantId) -> ScriptOut:
+def write_script(body: ScriptCreate, tenant_id: TenantId, db: DbSession) -> ScriptOut:
     """The narration a topic job would speak, without starting a job. The dashboard's "Voicebox on this computer"
     mode sends it to the user's own Voicebox from the browser, then uploads the speech as a voiceover
     (POST /v1/uploads, then POST /v1/jobs `voiceover_upload_id`). Nothing is stored.
 
-    A voiceover is not fact-checked, so a medical topic or script is refused here (422) as the job would be."""
+    A voiceover is not fact-checked, so a medical topic or script is refused here (422) as the job would be.
+    Writing a topic calls the paid script model, so it counts against the plan's monthly LLM budget (429 when used
+    up); your own script makes no model call and is not counted."""
+    from video_studio.llm_budget import spend_llm_call
     from video_studio.pipeline import build_script_provider
     from video_studio.providers.base import ProviderError
     from video_studio.research import unresearched_medical
@@ -916,6 +919,8 @@ def write_script(body: ScriptCreate, _tenant_id: TenantId) -> ScriptOut:
             )
 
     refuse_medical([body.topic])
+    if body.script is None:
+        spend_llm_call(db, tenant_id, "script")
     try:
         provider = CustomScriptProvider(body.script) if body.script is not None else build_script_provider(settings)
         result = provider.generate(body.topic)
@@ -2136,8 +2141,10 @@ from video_studio.agent_memory_api import router as _agent_memory_router  # noqa
 from video_studio.agent_schedule_api import router as _agent_schedule_router  # noqa: E402
 from video_studio.asset_api import router as _asset_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
+from video_studio.catalog_api import router as _catalog_router  # noqa: E402
 from video_studio.channel_api import router as _channel_router  # noqa: E402
 from video_studio.clips_api import router as _clips_router  # noqa: E402
+from video_studio.commissioning_api import router as _commissioning_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
@@ -2153,10 +2160,12 @@ app.include_router(_caption_router)
 app.include_router(_clips_router)
 app.include_router(_asset_router)
 app.include_router(_channel_router)
+app.include_router(_commissioning_router)
 app.include_router(_preset_router)
 app.include_router(_publication_router)
 app.include_router(_draft_router)
 app.include_router(_webhook_router)
+app.include_router(_catalog_router)
 app.include_router(_agent_router)
 app.include_router(_agent_schedule_router)
 app.include_router(_agent_cost_router)

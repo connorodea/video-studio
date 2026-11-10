@@ -31,6 +31,8 @@ GROUP_MODULES: tuple[str, ...] = (
     "account",
     "channels",
     "agent",
+    "commissioning",
+    "styles",
 )
 # fmt: on
 

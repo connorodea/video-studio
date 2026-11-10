@@ -6,6 +6,7 @@ import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 
@@ -305,6 +306,37 @@ class Client:
         if r.is_error:
             self._check(r)
 
+    def commission_run(self, body: dict) -> dict:
+        return self._check(self.http.post("/v1/commissioning/runs", json=body))
+
+    def commissions(self, run_id: str | None = None, status: str | None = None) -> list:
+        params = {k: v for k, v in (("run_id", run_id), ("status", status)) if v}
+        return self._check(self._get("/v1/commissioning/commissions", params=params))
+
+    def commission(self, commission_id: str) -> dict:
+        return self._check(self._get(f"/v1/commissioning/commissions/{commission_id}"))
+
+    def commission_decide(self, commission_id: str, body: dict) -> dict:
+        return self._check(self.http.post(f"/v1/commissioning/commissions/{commission_id}/decisions", json=body))
+
+    def commission_submit(self, commission_id: str, revision: int) -> dict:
+        return self._check(self.http.post(f"/v1/commissioning/commissions/{commission_id}/revisions/{revision}/submit"))
+
+    def commission_brief(self, commission_id: str) -> dict:
+        return self._check(self._get(f"/v1/commissioning/commissions/{commission_id}/brief"))
+
+    def commission_dispatch(self, commission_id: str, body: dict, idempotency_key: str) -> dict:
+        return self._check(
+            self.http.post(
+                f"/v1/commissioning/commissions/{commission_id}/dispatch",
+                json=body,
+                headers={"Idempotency-Key": idempotency_key},
+            )
+        )
+
+    def commission_receipt(self, receipt_id: str) -> dict:
+        return self._check(self._get(f"/v1/commissioning/receipts/{receipt_id}"))
+
     def publications(self, channel_id: str | None = None, state: str | None = None, limit: int = 100) -> list:
         params: dict = {"limit": limit}
         if channel_id:
@@ -404,6 +436,20 @@ class Client:
 
     def transitions(self) -> list:
         return self._check(self._get("/v1/transitions"))
+
+    def catalog_models(self) -> list:
+        return self._check(self._get("/v1/catalog/models"))
+
+    def catalog_types(self) -> list:
+        return self._check(self._get("/v1/catalog/types"))
+
+    def catalog_type(self, type_id: str) -> dict:
+        return self._check(self._get(f"/v1/catalog/types/{quote(type_id, safe='')}"))
+
+    def make_like(self, type_id: str, topic: str | None = None) -> dict:
+        """A ready-to-send prompt for a new video of this type (POST /v1/catalog/types/{id}/make-like)."""
+        body = {"topic": topic} if topic else {}
+        return self._check(self.http.post(f"/v1/catalog/types/{quote(type_id, safe='')}/make-like", json=body))
 
     def suggest_clips(
         self,
