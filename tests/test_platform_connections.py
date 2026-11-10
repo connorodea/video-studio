@@ -78,3 +78,20 @@ def test_only_registered_platforms_can_hold_credentials(database, make_tenant):
     with session_scope() as db:
         with pytest.raises(ValueError, match="unsupported platform"):
             platform_connections.store(db, _secret(), tid, "myspace", TOKEN)
+
+
+def test_an_unsupported_platform_is_refused_without_echoing_its_name(database, make_tenant):
+    tid = uuid.UUID(make_tenant("tiktok-unsupported")[0])
+    with session_scope() as db:
+        with pytest.raises(PublishError) as exc:
+            platform_connections.access_token(db, _secret(), tid, "myspace")
+    assert exc.value.kind == "unsupported_platform"
+    assert "myspace" not in str(exc.value)
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "act.tok\n", "act tok"])
+def test_a_token_that_is_blank_or_has_whitespace_is_not_stored(database, make_tenant, bad):
+    tid = uuid.UUID(make_tenant("tiktok-bad-token")[0])
+    with session_scope() as db:
+        with pytest.raises(ValueError):
+            platform_connections.store(db, _secret(), tid, "tiktok", bad)

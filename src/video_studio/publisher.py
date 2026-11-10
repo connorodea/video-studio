@@ -11,6 +11,7 @@ logs or returns the token.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,13 @@ from typing import Protocol, runtime_checkable
 
 # Platforms with an adapter. A tenant can only store a credential for one of these.
 PLATFORMS = frozenset({"tiktok"})
+
+_TOKEN = re.compile(r"[\x21-\x7e]{1,4096}")
+
+
+def is_plausible_token(token: str) -> bool:
+    """A bearer token is printable ASCII without spaces. Anything else would become a malformed request header."""
+    return isinstance(token, str) and _TOKEN.fullmatch(token) is not None
 
 
 class PublishError(Exception):
@@ -51,6 +59,10 @@ class Publisher(Protocol):
 
     def status(self, publish_id: str) -> PublishStatus:
         """Where the platform has got to with a post returned by ``publish``."""
+        ...
+
+    def close(self) -> None:
+        """Release the adapter's HTTP connections. Safe to call more than once."""
         ...
 
 

@@ -28,8 +28,8 @@ def store(db: Session, signing_secret: str, tenant_id: uuid.UUID, platform: str,
     """Seal and save the tenant's token for ``platform``, replacing any earlier one."""
     if platform not in publisher.PLATFORMS:
         raise ValueError(f"unsupported platform {platform!r}")
-    if not token or len(token) > _MAX_TOKEN_CHARS:
-        raise ValueError("the access token is empty or too long")
+    if not token or len(token) > _MAX_TOKEN_CHARS or not publisher.is_plausible_token(token):
+        raise ValueError("the access token is empty, too long, or has spaces or control characters")
     sealed = seal(signing_secret, tenant_id, token)
     row = db.get(PlatformConnection, (tenant_id, platform))
     if row is None:
@@ -41,8 +41,12 @@ def store(db: Session, signing_secret: str, tenant_id: uuid.UUID, platform: str,
 
 
 def access_token(db: Session, signing_secret: str, tenant_id: uuid.UUID, platform: str) -> str:
-    """The tenant's token for ``platform``. Raises PublishError (kind ``auth``) when there is none or it cannot be read.
+    """The tenant's token for ``platform``. Raises PublishError: kind ``auth`` when there is none or it cannot be read,
+    kind ``unsupported_platform`` for a platform with no adapter.
     The message never contains the token."""
+    if platform not in publisher.PLATFORMS:
+        # The raw name is caller input, so it is not echoed back.
+        raise PublishError("unsupported publishing platform", kind="unsupported_platform")
     row = db.execute(
         select(PlatformConnection).where(
             PlatformConnection.tenant_id == tenant_id, PlatformConnection.platform == platform

@@ -20,33 +20,72 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from video_studio.publisher import PublishError, PublishStatus
+from video_studio.publisher import PublishError, PublishStatus, is_plausible_token
 
 API_BASE = "https://open.tiktokapis.com"
 INIT_PATH = "/v2/post/publish/video/init/"
 STATUS_PATH = "/v2/post/publish/status/fetch/"
-# A video of up to 64 MiB may go in one chunk; larger files use 10 MiB chunks, and the last chunk may be smaller.
-CHUNK_BYTES = 10 * 1024 * 1024
+
+MIB = 1024 * 1024
+# TikTok FILE_UPLOAD: a video of up to 64 MiB may be one chunk. Larger videos use chunks of 5-64 MiB, the chunk count
+# is the video size floor-divided by the chunk size (at most 1000), and the final chunk absorbs the remainder (at most
+# 128 MiB). CHUNK_BYTES is the preferred size; plan_chunks() is the only place the plan is computed.
+SINGLE_CHUNK_MAX = 64 * MIB
+CHUNK_BYTES = 10 * MIB
+MIN_CHUNK_BYTES = 5 * MIB
+MAX_CHUNK_BYTES = 64 * MIB
+MAX_CHUNKS = 1000
 MAX_TITLE_UTF16_UNITS = 2200
 PRIVACY_LEVELS = frozenset({"SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "PUBLIC_TO_EVERYONE"})
 _CHUNK_RETRIES = 3
-_CODE = re.compile(r"^[a-z_]{1,64}$")
+_CODE = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 _PUBLISH_ID = re.compile(r"^[A-Za-z0-9_.~-]{1,128}$")
 _PROCESSING = frozenset({"PROCESSING_UPLOAD", "PROCESSING_DOWNLOAD", "SEND_TO_USER_INBOX"})
 
 
+def plan_chunks(size: int) -> tuple[int, int]:
+    """(chunk_size, total_chunk_count) for a video of ``size`` bytes, following TikTok's FILE_UPLOAD rules."""
+    if size <= SINGLE_CHUNK_MAX:
+        return size, 1
+    chunk = CHUNK_BYTES
+    count = size // chunk
+    if count > MAX_CHUNKS:
+        chunk = size // MAX_CHUNKS
+        count = size // chunk
+    if chunk > MAX_CHUNK_BYTES or count > MAX_CHUNKS:
+        raise PublishError("the video is too large for a TikTok upload", kind="rejected")
+    return chunk, count
+
+
+def _json_body(resp: httpx.Response):
+    try:
+        return resp.json()
+    except ValueError:
+        return None
+
+
 def _error_code(resp: httpx.Response) -> str:
     """TikTok's machine-readable error code, or '' when there is none. The free-text message is never used."""
-    try:
-        body = resp.json()
-    except ValueError:
-        return ""
+    body = _json_body(resp)
     error = body.get("error") if isinstance(body, dict) else None
     code = error.get("code") if isinstance(error, dict) else None
     return code if isinstance(code, str) and _CODE.fullmatch(code) else ""
 
 
+def _error_object_is_ok(body) -> bool:
+    """True when the v2 envelope carries no error. Any error object whose code is not 'ok' is an error, even when
+    its code is not one this module can name."""
+    error = body.get("error") if isinstance(body, dict) else None
+    if error is None:
+        return True
+    if isinstance(error, dict):
+        return error.get("code") in (None, "", "ok")
+    return False
+
+
 def _upload_url_ok(url: str) -> bool:
+    if not url.isascii() or not all(33 <= ord(ch) <= 126 for ch in url):
+        return False
     parts = urlsplit(url)
     return (
         parts.scheme == "https"
@@ -76,14 +115,20 @@ class TikTokPublisher:
         sleep: Callable[[float], None] = time.sleep,
         timeout_s: float = 60.0,
     ) -> None:
-        if not access_token:
-            raise PublishError("no TikTok access token: connect TikTok first", kind="auth")
+        if not access_token or not is_plausible_token(access_token):
+            raise PublishError("no usable TikTok access token: connect TikTok first", kind="auth")
         self._token = access_token
         self._sleep = sleep
         self._http = httpx.Client(base_url=API_BASE, transport=transport, timeout=timeout_s, follow_redirects=False)
 
     def close(self) -> None:
         self._http.close()
+
+    def __enter__(self) -> TikTokPublisher:
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
 
     # -- public ---------------------------------------------------------------------------------------------------
 
@@ -103,8 +148,7 @@ class TikTokPublisher:
             raise PublishError(f"unknown TikTok privacy level {privacy!r}", kind="rejected")
 
         size = video_path.stat().st_size
-        chunk = min(size, CHUNK_BYTES)
-        count = -(-size // chunk)
+        chunk, count = plan_chunks(size)
         body = {
             "post_info": {
                 "title": title,
@@ -167,67 +211,81 @@ class TikTokPublisher:
         with open(path, "rb") as f:
             for index in range(count):
                 start = index * chunk
-                end = min(size, start + chunk) - 1
+                final = index == count - 1
+                end = size - 1 if final else start + chunk - 1
                 piece = f.read(end - start + 1)
-                self._put_chunk(url, piece, start, end, size)
+                self._put_chunk(url, piece, start, end, size, final=final)
                 if on_progress is not None:
                     on_progress((end + 1) / size)
 
-    def _put_chunk(self, url: str, piece: bytes, start: int, end: int, size: int) -> None:
+    def _put_chunk(self, url: str, piece: bytes, start: int, end: int, size: int, *, final: bool) -> None:
         headers = {
             "Content-Type": "video/mp4",
             "Content-Range": f"bytes {start}-{end}/{size}",
             "Content-Length": str(len(piece)),
         }
         failure = "connection failed"
+        rate_limited = False
         for attempt in range(_CHUNK_RETRIES + 1):
             try:
                 resp = self._http.put(url, content=piece, headers=headers)
             except httpx.HTTPError:
                 failure = "connection failed"
+                rate_limited = False
             else:
                 if resp.status_code in (200, 201, 206):
                     return
-                if resp.status_code >= 500 or resp.status_code == 429:
+                if resp.status_code in (408, 429) or resp.status_code >= 500:
                     failure = f"HTTP {resp.status_code}"
+                    rate_limited = resp.status_code == 429
                 else:
                     code = _error_code(resp) or f"HTTP {resp.status_code}"
                     raise PublishError(f"TikTok refused the video bytes: {code}", kind="rejected")
             if attempt < _CHUNK_RETRIES:
                 self._sleep(min(2**attempt, 30))
+        if rate_limited:
+            # TikTok turned the chunk away and holds nothing: a later attempt starts from a fresh init.
+            raise PublishError(
+                f"TikTok rate limit reached while uploading; {_CHUNK_RETRIES} retries did not get through",
+                retryable=True,
+                kind="rate_limited",
+            )
+        # A failed non-final chunk leaves no complete upload, so retrying from a fresh init cannot duplicate a post.
+        # A failed final chunk may have landed, so the post may already exist.
+        suffix = "; check the TikTok account before uploading again" if final else ""
         raise PublishError(
-            f"TikTok upload stopped after {_CHUNK_RETRIES} retries ({failure}); check the TikTok account before "
-            "uploading again",
+            f"TikTok upload stopped after {_CHUNK_RETRIES} retries ({failure}){suffix}",
             retryable=True,
             kind="network",
-            outcome_unknown=True,
+            outcome_unknown=final,
         )
 
 
 def _answer(resp: httpx.Response, action: str) -> dict:
     code = _error_code(resp)
+    if code == "scope_not_authorized":
+        # TikTok answers this with HTTP 401 too, so it must be checked before the generic token-expiry branch.
+        raise PublishError(
+            "the TikTok connection lacks the video.publish permission; reconnect TikTok with it", kind="auth"
+        )
     if resp.status_code == 401 or code == "access_token_invalid":
         raise PublishError(
             f"TikTok rejected the access token while trying to {action}: it may have expired or been revoked; "
             "reconnect TikTok",
             kind="auth",
         )
-    if code == "scope_not_authorized":
-        raise PublishError(
-            "the TikTok connection lacks the video.publish permission; reconnect TikTok with it", kind="auth"
-        )
     if resp.status_code == 429 or code == "rate_limit_exceeded":
         raise PublishError(f"TikTok rate limit reached while trying to {action}", retryable=True, kind="rate_limited")
-    if resp.status_code >= 500:
+    if resp.status_code >= 500 or code == "internal_error":
+        # Transient: nothing is published until the upload completes, so the caller may safely try again.
         raise PublishError(
             f"TikTok is unavailable while trying to {action} (HTTP {resp.status_code})", retryable=True, kind="network"
         )
-    if resp.status_code != 200 or code not in ("", "ok"):
+    body = _json_body(resp)
+    if resp.status_code != 200 or not _error_object_is_ok(body):
         reason = code or f"HTTP {resp.status_code}"
         raise PublishError(f"TikTok refused to {action}: {reason}", kind="rejected")
-    try:
-        body = resp.json()
-    except ValueError:
-        raise PublishError("TikTok's answer was not JSON", kind="bad_response") from None
+    if body is None:
+        raise PublishError("TikTok's answer was not JSON", kind="bad_response")
     data = body.get("data") if isinstance(body, dict) else None
     return data if isinstance(data, dict) else {}
