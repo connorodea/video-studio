@@ -38,7 +38,7 @@ image = (
     # The Dockerfile's runtime deps (ffmpeg, espeak-ng, nodejs) plus what the gate needs around them: Postgres and
     # Redis to test against, and fontconfig + DejaVu so libass resolves a fallback font like the dev machines.
     .apt_install(
-        "ffmpeg", "espeak-ng", "postgresql", "redis-server", "fontconfig", "fonts-dejavu-core", "nodejs", "npm"
+        "ffmpeg", "espeak-ng", "postgresql", "redis-server", "fontconfig", "fonts-dejavu-core", "git", "nodejs", "npm"
     )
     .pip_install("uv==0.11.7")
     .env(
