@@ -1492,17 +1492,35 @@ def _register_groups(sub: argparse._SubParsersAction) -> None:
         importlib.import_module(f"video_studio.cli_{name}").register(sub)
 
 
+_COMMAND_ALIASES: dict[str, str] = {
+    "download": "show",
+    "get": "show",
+    "list": "jobs",
+    "ls": "jobs",
+    "delete": "purge",
+    "rm": "purge",
+    "remove": "purge",
+    "status": "watch",
+}
+
+
 def _route_free_text(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
     """Free text is a request to the agent: when the first word is not a command and more than one word follows (or it
-    is quoted), the words run as `ask`. A single bare word is never a prompt: it stays a command error, with a
-    did-you-mean hint when it is close to a command name (`mkae`). Returns (argv to parse, error hint or None)."""
+    is quoted), the words run as `ask`. A single bare word or a command typo (`mkae`, `download`, `lsit`) is never a
+    prompt: it stays a command error, with a did-you-mean hint when close to a command name. Returns (argv, hint)."""
     first = next((i for i, token in enumerate(argv) if not token.startswith("-")), None)
     if first is None or argv[first] in commands:
         return argv, None
     word = argv[first]
-    if " " not in word and not any(not token.startswith("-") for token in argv[first + 1 :]):
-        near = difflib.get_close_matches(word, sorted(commands), n=1, cutoff=0.6)
-        return argv, (f"invalid choice: '{word}'. Did you mean '{near[0]}'?" if near else None)
+    if " " not in word:
+        if word in _COMMAND_ALIASES:
+            return argv, f"invalid choice: '{word}'. Did you mean '{_COMMAND_ALIASES[word]}'?"
+        near = difflib.get_close_matches(word, sorted(commands | set(_COMMAND_ALIASES)), n=1, cutoff=0.6)
+        if near:
+            target = _COMMAND_ALIASES.get(near[0], near[0])
+            return argv, f"invalid choice: '{word}'. Did you mean '{target}'?"
+        if not any(not token.startswith("-") for token in argv[first + 1 :]):
+            return argv, None
     return [*argv[:first], "ask", *argv[first:]], None
 
 

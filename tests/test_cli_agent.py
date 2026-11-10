@@ -158,9 +158,12 @@ def test_replies_and_progress_stream_in_order(use_client, console, read_lines): 
     cli.main(["ask", "make a video"])
     out = _out(console)
     positions = [
-        out.index(text) for text in ("Sure, I will write", "create_job", "I started your video about ocean tides.")
+        out.index(text)
+        for text in ("Sure, I will write", "make a video: done", "I started your video about ocean tides.")
     ]
     assert positions == sorted(positions)
+    assert "create_job" not in out
+    assert "job" not in out.lower()
 
 
 def test_follow_up_lines_continue_the_same_conversation(use_client, console, read_lines):  # noqa: F811
@@ -172,7 +175,8 @@ def test_follow_up_lines_continue_the_same_conversation(use_client, console, rea
     read_lines("and add captions")
     assert cli.main(["ask", "make a video"]) == 0
     assert c.sent == [(CONV, "make a video"), (CONV, "and add captions")]
-    assert "Added captions." in _out(console)
+    out = _out(console)
+    assert "Added captions." in out
 
 
 def test_a_waiting_run_asks_and_answers_yes(use_client, console, read_lines):  # noqa: F811
@@ -185,7 +189,10 @@ def test_a_waiting_run_asks_and_answers_yes(use_client, console, read_lines):  #
     read_lines("y")
     assert cli.main(["ask", "delete it"]) == 0
     assert c.answers == [(CONV, RUN, True)]
-    assert "delete_draft" in _out(console)
+    out = _out(console)
+    assert "delete a script draft" in out.lower()
+    assert "delete_draft" not in out
+    assert "job" not in out.lower()
 
 
 def test_a_video_made_by_the_agent_is_reported_with_link_at_end(use_client, console, read_lines):  # noqa: F811
@@ -244,6 +251,7 @@ def test_succeeded_video_without_output_mp4_is_not_reported_ready(use_client, co
     read_lines()
     assert cli.main(["ask", "make a video"]) == 0
     out = _out(console)
+    assert "I started your video about ocean tides." in out
     assert "Your video is ready" not in out
     assert f"/v1/media/{JOB}" not in out
 
@@ -280,13 +288,116 @@ def test_video_link_fallback_prints_plain_next_step_never_unsigned_media_url(use
 
     agent = FakeAgent(trace=TRACE_WITH_VIDEO)
     agent.files = lambda job_id: (_ for _ in ()).throw(ClientError("HTTP 503: downloads are not configured", 503))
-    assert _video_link(agent, JOB) == f"Run: video-studio download {JOB}"
+    assert _video_link(agent, JOB) == f"Run: video-studio show {JOB}"
+    agent.files = lambda job_id: {"output.mp4": f"http://api/v1/media/{job_id}"}
+    assert _video_link(agent, JOB) == f"Run: video-studio show {JOB}"
     use_client(agent)
     read_lines()
     assert cli.main(["ask", "make a video"]) == 0
     out = _out(console)
-    assert f"Run: video-studio download {JOB}" in out
+    assert f"Run: video-studio show {JOB}" in out
+    assert f"video-studio download {JOB}" not in out
     assert f"/v1/media/{JOB}" not in out
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ClientError("HTTP 500: internal error", status=500),
+        ClientError("HTTP 401: invalid API key", status=401),
+        ClientError("HTTP 503: downloads are not configured", status=503),
+        ClientError("HTTP 404: not found", status=404),
+        RuntimeError("network down"),
+    ],
+)
+def test_files_error_never_claims_ready_and_retries_next_turn(use_client, console, read_lines, exc):  # noqa: F811
+    timeline = TIMELINE + [
+        _event(7, RUN2, "assistant_text", text="Checking again."),
+        _event(8, RUN2, "run_finished", status="succeeded", stop_reason="end_turn", reply="Checking again."),
+    ]
+    agent = FakeAgent(runs=(RUN, RUN2), timeline=timeline, trace=TRACE_WITH_VIDEO)
+    calls = 0
+
+    def flaky_files(job_id):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise exc
+        return {"output.mp4": f"http://api/v1/media/{job_id}.mp4"}
+
+    agent.files = flaky_files
+    use_client(agent)
+    read_lines("")
+    assert cli.main(["ask", "make a video"]) == 0
+    first_out = _out(console)
+    expected = (
+        f"Your video is finished, but I couldn't get the download link right now. "
+        f"Try again in a minute: video-studio show {JOB}"
+    )
+    assert expected in first_out
+    assert "Your video is ready" not in first_out
+    assert f"/v1/media/{JOB}" not in first_out
+    for jargon in ("job", "render", "tenant", "api key"):
+        assert jargon not in first_out.splitlines()[-1].lower()
+
+    # In a two-turn session, because the video was not marked seen when files() failed, the second turn reports it.
+    calls = 0
+    agent2 = FakeAgent(runs=(RUN, RUN2), timeline=timeline, trace=TRACE_WITH_VIDEO)
+    agent2.files = flaky_files
+    use_client(agent2)
+    read_lines("is the link ready?")
+    assert cli.main(["ask", "make a video"]) == 0
+    second_out = _out(console)
+    assert expected in second_out
+    assert "Your video is ready" in second_out
+    assert second_out.strip().endswith(f"http://api/v1/media/{JOB}.mp4")
+
+
+def test_queued_video_is_announced_when_it_finishes_on_later_turn(use_client, console, read_lines):  # noqa: F811
+    timeline = TIMELINE + [
+        _event(7, RUN2, "assistant_text", text="Checking status."),
+        _event(8, RUN2, "run_finished", status="succeeded", stop_reason="end_turn", reply="Checking status."),
+    ]
+    traces = [
+        [
+            {
+                "run": {"id": RUN, "status": "succeeded"},
+                "events": [
+                    {
+                        "kind": "tool_call",
+                        "tool": "create_job",
+                        "outcome": "ok",
+                        "job_id": JOB,
+                        "job_status": "queued",
+                    }
+                ],
+            }
+        ],
+        [
+            {"run": {"id": RUN2, "status": "succeeded"}, "events": []},
+            {
+                "run": {"id": RUN, "status": "succeeded"},
+                "events": [
+                    {
+                        "kind": "tool_call",
+                        "tool": "create_job",
+                        "outcome": "ok",
+                        "job_id": JOB,
+                        "job_status": "succeeded",
+                    }
+                ],
+            },
+        ],
+    ]
+    agent = FakeAgent(runs=(RUN, RUN2), timeline=timeline)
+    agent.agent_trace = lambda conversation_id: traces.pop(0)
+    use_client(agent)
+    read_lines("is it done yet?")
+    assert cli.main(["ask", "make a video"]) == 0
+    out = _out(console)
+    assert "Your video is still being made. Check back in a few minutes." in out
+    assert "Your video is ready" in out
+    assert out.strip().endswith(f"http://api/v1/media/{JOB}.mp4")
 
 
 def test_older_video_from_earlier_turn_is_not_announced(use_client, console, read_lines):  # noqa: F811
@@ -351,6 +462,15 @@ def test_agent_send_503_and_busy_503_are_handled_plainly(use_client, console, re
     assert cli.main(["make a video"]) == 1
     out = _out(console)
     assert "busy" in out.lower() and "try again in a minute" in out.lower()
+
+
+def test_agent_switched_off_mid_session_reports_off_not_busy(use_client, console, read_lines):  # noqa: F811
+    use_client(FakeAgent(send_error=ClientError("HTTP 503: The agent is turned off on this server.", status=503)))
+    read_lines()
+    assert cli.main(["make a video"]) == 1
+    out = _out(console)
+    assert SENTENCE in out
+    assert "busy" not in out.lower()
 
 
 def test_unauthenticated_401_says_sign_in_without_api_key_jargon(use_client, console, read_lines, capsys):  # noqa: F811
@@ -426,6 +546,53 @@ def test_near_miss_of_a_command_is_a_did_you_mean_error_not_a_prompt(use_client,
     assert exc.value.code == 2
     assert "Did you mean 'make'?" in capsys.readouterr().err
     assert c.sent == []
+
+
+@pytest.mark.parametrize(
+    ("argv", "suggested"),
+    [
+        (["download", "abc"], "show"),
+        (["lsit", "jobs"], "jobs"),
+        (["mkae", "tides"], "make"),
+    ],
+)
+def test_command_typo_with_args_is_rejected_not_sent_to_agent(use_client, capsys, argv, suggested):  # noqa: F811
+    c = use_client(FakeAgent())
+    with pytest.raises(SystemExit) as exc:
+        cli.main(argv)
+    assert exc.value.code == 2
+    assert f"Did you mean '{suggested}'?" in capsys.readouterr().err
+    assert c.sent == []
+
+
+def test_every_printed_command_in_cli_agent_is_a_real_subcommand(monkeypatch):
+    import ast
+    import re
+    from pathlib import Path
+
+    from video_studio import cli_agent
+
+    captured: set[str] = set()
+    real_route = cli._route_free_text
+
+    def spy_route(argv, commands):
+        captured.update(commands)
+        return real_route(argv, commands)
+
+    monkeypatch.setattr(cli, "_route_free_text", spy_route)
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    assert captured
+
+    source = Path(cli_agent.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    strings = [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+    mentioned = {
+        match for text in [source, *strings] for match in re.findall(r"video-studio\s+([a-z][a-z0-9-]*)", text)
+    }
+    assert mentioned
+    assert "download" not in mentioned
+    assert mentioned <= captured
 
 
 def test_a_bare_word_is_never_a_prompt_even_when_not_close_to_a_command(use_client, capsys):  # noqa: F811

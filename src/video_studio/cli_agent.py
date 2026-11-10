@@ -33,9 +33,37 @@ _NON_VIDEO_TOOLS = {
     "transcribe_project",
 }
 
+_TOOL_LABELS = {
+    "create_job": "make a video",
+    "get_job": "check a video",
+    "list_jobs": "list your videos",
+    "edit_job": "edit a video",
+    "export_job": "resize a video",
+    "list_job_files": "list video files",
+    "cancel_job": "stop a video",
+    "purge_job": "delete a video",
+    "render_draft": "make a video from a draft",
+    "render_project": "export a project",
+    "create_draft": "save a script draft",
+    "get_draft": "read a script draft",
+    "list_drafts": "list script drafts",
+    "update_draft": "update a script draft",
+    "delete_draft": "delete a script draft",
+    "write_script": "write a script",
+}
+
+
+def _tool_label(name: object) -> str:
+    raw = str(name or "action").strip()
+    if raw in _TOOL_LABELS:
+        return _TOOL_LABELS[raw]
+    words = raw.replace("_", " ").replace("-", " ").split()
+    plain = ["video" if w == "job" else "videos" if w == "jobs" else "make" if w == "render" else w for w in words]
+    return " ".join(plain) or "action"
+
 
 def register(sub: argparse._SubParsersAction) -> None:
-    p = sub.add_parser("ask", help="Talk to the agent: it writes scripts and makes videos for you")
+    p = sub.add_parser("ask", aliases=["agent"], help="Talk to the agent: it writes scripts and makes videos for you")
     p.add_argument("text", nargs="*", help="what you want; with none, you are asked for it")
     p.set_defaults(func=_ask)
 
@@ -66,7 +94,10 @@ def _is_busy_503(exc, session_started: bool) -> bool:
     code = getattr(exc, "code", None)
     if code in ("off", "agent_off", "disabled", "unavailable"):
         return False
-    if code in ("busy", "agent_busy", "overloaded") or getattr(exc, "retry_after", None) is not None:
+    text = str(exc).lower()
+    if any(phrase in text for phrase in ("is off", "turned off", "not configured", "disabled")):
+        return False
+    if code in ("busy", "agent_busy", "overloaded") or getattr(exc, "retry_after", None) is not None or "busy" in text:
         return True
     return session_started
 
@@ -83,12 +114,14 @@ def converse(c, console, first: str) -> int:
         conversation_id = c.agent_start(title=_title(first))["id"]
         started = True
         seen_videos: set[str] = set()
+        run_ids: list[str] = []
         after, message = 0, first
         while message:
             turn = c.agent_send(conversation_id, message)
             run_id = str(turn["run"]["id"])
+            run_ids.append(run_id)
             after = _follow(c, console, conversation_id, run_id, after)
-            _report_videos(c, console, conversation_id, seen_videos, run_id=run_id)
+            _report_videos(c, console, conversation_id, seen_videos, run_id=run_ids)
             message = _read_line("you> ")
     except ClientError as exc:
         if exc.status == 401 or "not logged in" in str(exc).lower():
@@ -126,12 +159,12 @@ def _show(c, console, conversation_id: str, run_id: str, event: dict) -> bool:
     if kind == "assistant_text":
         _say(console, data.get("text", ""))
     elif kind == "tool_started":
-        _say(console, f"  running {data.get('tool')}...", style="dim")
+        _say(console, f"  running {_tool_label(data.get('tool'))}...", style="dim")
     elif kind == "tool_finished":
-        _say(console, f"  {data.get('tool')}: {'done' if data.get('ok') else 'failed'}", style="dim")
+        _say(console, f"  {_tool_label(data.get('tool'))}: {'done' if data.get('ok') else 'failed'}", style="dim")
     elif kind == "waiting":
-        names = ", ".join(str(ask.get("name")) for ask in data.get("asks") or [])
-        _say(console, f"The agent wants to use {names}.")
+        names = ", ".join(_tool_label(ask.get("name")) for ask in data.get("asks") or [])
+        _say(console, f"The agent wants to {names}.")
         approve = _read_line("Allow it? [y/N] ").lower() in ("y", "yes")
         c.agent_answer(conversation_id, run_id, approve)
     elif kind == "run_finished":
@@ -146,24 +179,28 @@ def _show(c, console, conversation_id: str, run_id: str, event: dict) -> bool:
     return False
 
 
-def _conversation_videos(c, conversation_id: str, run_id: str | None = None) -> list[tuple[str, str | None]]:
-    """Videos made in `run_id` (this turn), as (video_id, job_status) pairs in creation order."""
+def _conversation_videos(
+    c, conversation_id: str, run_id: str | list[str] | set[str] | tuple[str, ...] | None = None
+) -> list[tuple[str, str | None]]:
+    """Videos made in `run_id`, as (video_id, job_status) pairs in creation order."""
     if not hasattr(c, "agent_trace"):
         return []
     trace = list(c.agent_trace(conversation_id))
     if run_id is None and trace and isinstance(trace[0], dict) and "run" in trace[0]:
         trace = trace[:1]
+    allowed_runs = None if run_id is None else {str(run_id)} if isinstance(run_id, str) else {str(r) for r in run_id}
     statuses: dict[str, str | None] = {}
     for item in reversed(trace):
         if not isinstance(item, dict):
             continue
         if "run" in item:
             item_run = str((item.get("run") or {}).get("id") or "")
-            if run_id is not None and item_run != str(run_id):
+            if allowed_runs is not None and item_run not in allowed_runs:
                 continue
             events = item.get("events") or ()
         else:
-            if run_id is not None and item.get("run_id") is not None and str(item.get("run_id")) != str(run_id):
+            item_run = item.get("run_id")
+            if allowed_runs is not None and item_run is not None and str(item_run) not in allowed_runs:
                 continue
             events = (item,)
         for event in events:
@@ -186,17 +223,20 @@ def _video_link(c, video_id: str, files: dict | None = None) -> str:
     url = files.get("output.mp4") if isinstance(files, dict) else None
     if isinstance(url, str) and url and not url.rstrip("/").endswith(f"/v1/media/{video_id}"):
         return url
-    return f"Run: video-studio download {video_id}"
+    return f"Run: video-studio show {video_id}"
 
 
-def _report_videos(c, console, conversation_id: str, seen: set[str], run_id: str | None = None) -> None:
-    from video_studio.client import ClientError
-
+def _report_videos(
+    c, console, conversation_id: str, seen: set[str], run_id: str | list[str] | set[str] | tuple[str, ...] | None = None
+) -> None:
     for video_id, status in _conversation_videos(c, conversation_id, run_id=run_id):
         if video_id in seen:
             continue
         if status in ("queued", "running"):
-            seen.add(video_id)
+            pending_key = f"pending:{video_id}"
+            if pending_key in seen:
+                continue
+            seen.add(pending_key)
             _say(
                 console,
                 "Your video is still being made. Check back in a few minutes. "
@@ -210,19 +250,17 @@ def _report_videos(c, console, conversation_id: str, seen: set[str], run_id: str
                 'send another message or try again with `video-studio make "<topic>"`.',
             )
         elif status == "succeeded":
-            if hasattr(c, "files"):
-                try:
-                    files = c.files(video_id)
-                except ClientError as exc:
-                    if exc.status in (404, 409, 410):
-                        continue
-                    files = {"output.mp4": ""}
-                except Exception:
-                    files = {"output.mp4": ""}
-                if not isinstance(files, dict) or "output.mp4" not in files:
-                    continue
-            else:
-                files = {"output.mp4": ""}
+            try:
+                files = c.files(video_id)
+            except Exception:
+                _say(
+                    console,
+                    "Your video is finished, but I couldn't get the download link right now. "
+                    f"Try again in a minute: video-studio show {video_id}",
+                )
+                continue
+            if not isinstance(files, dict) or not files.get("output.mp4"):
+                continue
             seen.add(video_id)
             link = _video_link(c, video_id, files)
             _say(
