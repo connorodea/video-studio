@@ -35,7 +35,7 @@ from video_studio.render import RenderError, _ffmpeg, cpu_limits
 from video_studio.studio import audio_fx, textedit, timeline_export
 from video_studio.studio import transcript as tr
 from video_studio.studio import usage as meter
-from video_studio.studio.render import RenderOptions, render_cut
+from video_studio.studio.render import RenderOptions, render_cut, verify
 from video_studio.studio.sources import Source, locate
 
 log = logging.getLogger(__name__)
@@ -233,6 +233,25 @@ def _options(ctx: Context, source: Source) -> RenderOptions:
     )
 
 
+def _finish(ctx: Context, source: Source, summary: dict, name: str) -> dict:
+    """Finish the cut in DaVinci Resolve when VS_RESOLVE is on and Resolve works. Otherwise the ffmpeg video stays.
+
+    The result names the finisher that ran (``finisher``) and why ffmpeg ran instead (``finisher_reason``).
+    A Resolve video that does not match the ffmpeg render's length and size is not used.
+    """
+    from video_studio.finisher import finish_render
+
+    if not source.has_video:
+        return {"finisher": "ffmpeg", "finisher_reason": "audio only, so there is no picture for DaVinci Resolve"}
+    size = (summary["width"], summary["height"])
+
+    def check(path: Path) -> dict:
+        facts = verify(path, summary["duration_ms"], True, source.has_audio, size)
+        return {"duration_ms": facts["duration_ms"], "size_bytes": facts["size_bytes"]}
+
+    return finish_render(ctx.settings, ctx.dir, ctx.dir / "edit.fcpxml", ctx.dir / name, check=check)
+
+
 def run_render(ctx: Context) -> dict:
     project = load_project(ctx.job)
     ctx.stage("read", 0.02, "finding the media")
@@ -270,9 +289,11 @@ def run_render(ctx: Context) -> dict:
         write_transcript_files(ctx.dir, transcript, edl)
         _caption_file(ctx.dir, words)
     _timeline_files(ctx.dir, edl, source, words, project.name, f"{project.name}")
+    finish = _finish(ctx, source, summary, name)
     (ctx.dir / "cut.json").write_text(json.dumps(edl.to_json(), indent=2), encoding="utf-8")
     summary.update(
         {
+            **finish,
             "kind": "studio_render",
             "project_id": str(project.id),
             "sha256": _sha256(ctx.dir / name),

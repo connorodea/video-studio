@@ -157,6 +157,34 @@ def download(client, h, job_id, name, tmp_path) -> Path:
 
 @needs_ffmpeg
 @pytest.mark.render
+def test_render_still_finishes_when_resolve_is_turned_on_but_not_available(
+    client, make_tenant, media_bytes, tmp_path, monkeypatch
+):
+    from video_studio import finisher
+    from video_studio.config import get_settings
+    from video_studio.resolve_finish import ResolveUnavailableError
+
+    def unavailable(*args, **kwargs):
+        raise ResolveUnavailableError("DaVinci Resolve Studio executable was not found")
+
+    _, h = make_tenant("studio")
+    p = transcribed(client, h, media_bytes)
+    url = f"/v1/studio/projects/{p['id']}"
+    monkeypatch.setenv("VS_RESOLVE", "true")
+    monkeypatch.setattr(finisher, "finish_with_resolve", unavailable)
+    get_settings.cache_clear()
+    try:
+        job = run(client, h, client.post(f"{url}/render", json={}, headers=h))
+    finally:
+        get_settings.cache_clear()
+    assert job["status"] == "succeeded", job["error"]
+    assert job["result"]["finisher"] == "ffmpeg"
+    assert "not available" in job["result"]["finisher_reason"]
+    assert download(client, h, job["id"], "output.mp4", tmp_path).stat().st_size > 0
+
+
+@needs_ffmpeg
+@pytest.mark.render
 def test_render_makes_a_playable_video_of_the_cut_with_captions_and_edit_files(
     client, make_tenant, media_bytes, tmp_path
 ):
@@ -170,6 +198,7 @@ def test_render_makes_a_playable_video_of_the_cut_with_captions_and_edit_files(
     job = run(client, h, client.post(f"{url}/render", json={"caption_style": "pop"}, headers=h))
     assert job["status"] == "succeeded", job["error"]
     assert abs(job["result"]["duration_ms"] - edited) < 250 and job["result"]["captions"] == "pop"
+    assert job["result"]["finisher"] == "ffmpeg"  # DaVinci Resolve is off by default
     video = download(client, h, job["id"], "output.mp4", tmp_path)
     streams = {s["codec_type"]: s for s in probe(video)["streams"]}
     assert streams["video"]["codec_name"] == "h264" and streams["audio"]["codec_name"] == "aac"
