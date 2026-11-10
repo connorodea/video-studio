@@ -5,7 +5,7 @@ OpenAPI 3.1 schema (API version 0.5.1). Requests and responses are JSON except `
 (Prometheus text format) and media downloads. Examples use two shell variables:
 
 ```bash
-BASE=http://localhost:8000   # your deployment's origin
+BASE=https://aividio.com     # the hosted product; a self-hosted deployment uses its own origin
 KEY=your-api-key             # an API key issued to you
 ```
 
@@ -98,13 +98,14 @@ Every non-2xx response is a JSON object with a single top-level `detail` field.
   limit, concurrency limit or quota): `{"detail": "<message>"}`. Read `detail` to tell
   the `429` cases apart (see [Concurrency limit](#concurrency-limit) and
   [Quotas](#quotas)).
-- **List form**, for `422` validation failures. Each item carries `loc` (array
-  locating the offending input), `msg` and `type` (strings), optionally `input`
-  and `ctx`:
+- **List form**, for `422` validation failures. Each item carries exactly `loc`
+  (array locating the offending input), `msg` and `type` (strings). The value you
+  sent is never repeated back (no `input` or `ctx`), so a secret that fails
+  validation does not appear in the response:
 
 ```json
 {"detail": [{"loc": ["body", "topic"], "msg": "String should have at least 3 characters",
-             "type": "string_too_short", "input": "x"}]}
+             "type": "string_too_short"}]}
 ```
 
 Any authenticated endpoint may also return `401` or `429`; the sections below list the
@@ -146,8 +147,10 @@ curl -s "$BASE/health"
 
 ### `GET /ready`
 
-Readiness probe (no auth): `200 {"status":"ok","database":"ok","redis":"ok","storage":"ok"}` when both dependencies
-answer and `VS_DATA_DIR` takes a new file, `503 {"status":"degraded", ...}` naming which one is down. `/health` is
+Readiness probe (no auth): `200 {"status":"ok","database":"ok","redis":"ok","storage":"ok","config":"ok"}` when both
+dependencies answer, `VS_DATA_DIR` takes a new file and the production config is valid. `503
+{"status":"degraded", ...}` names which one is down; `"config":"bad"` comes with `"config_problems"` listing the
+settings to fix (`VS_ENV=production` only, see `docs/OPERATIONS.md`). `/health` is
 liveness only.
 
 When the data directory is not writable, routes that create jobs (`POST /v1/jobs`, `/v1/batches`, `/v1/experiments`,
@@ -613,6 +616,58 @@ its host); `503` — the preview could not be rendered.
 
 ```bash
 curl -s -H "Authorization: Bearer $KEY" -o heart.wav "$BASE/v1/voices/af_heart/preview"
+```
+
+## API keys
+
+A tenant can hold several keys, so a key can be replaced without downtime: **rotate = create a new key, move your
+clients to it, then revoke the old one.** Keys are named by their `id`; the server stores only a SHA-256 of each key,
+so no route ever returns a stored key, its hash or part of it. A revoked key is refused with `401` on its next call.
+Every key change writes an audit event (`api_key.created`, `api_key.revoked`) with the key id, never the key.
+
+From the CLI: `video-studio keys list | create | revoke ID [--yes] [--confirm-self] | rotate [--yes]`. `rotate` creates
+a key, checks it works, saves it to the CLI config the way `login` does, then revokes the old key with the new one.
+It refuses when `VS_API_KEY` is set, since that variable overrides the config; then use `keys create` and `keys revoke`.
+Operators on the server: `video-studio revoke-key KEY_ID` (no last-key check) and `video-studio create-key TENANT_ID`
+(for a tenant that lost every key).
+
+### `GET /v1/keys`
+
+Every key of the caller's tenant, oldest first: `[{"id", "created_at", "revoked_at", "active", "current"}]`. `current`
+is `true` for the key that made this request.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/keys"
+```
+
+### `POST /v1/keys`
+
+Creates a key for the caller's tenant. Answers `201` with the same fields plus `api_key`, the raw key. It is shown only
+in this response, so store it. `409` when the tenant already has 20 active keys; revoke one first.
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $KEY" "$BASE/v1/keys"
+```
+
+### `POST /v1/keys/{key_id}/revoke`
+
+Revokes one key at once and answers `200` with the key (`active: false`, `revoked_at` set). Revoking a key that is
+already revoked changes nothing and answers the same. `404` for another tenant's key or an unknown id. `409` when
+`key_id` is the key this request uses, unless `?confirm_self=true` (so a client cannot lock itself out by mistake), and
+`409` when it is the tenant's last active key (create another first, or rotate it with `POST /v1/keys/{key_id}/rotate`).
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $NEW_KEY" "$BASE/v1/keys/$OLD_KEY_ID/revoke"
+```
+
+### `POST /v1/keys/{key_id}/rotate`
+
+Replaces `key_id` atomically: revokes `key_id` at once and answers `201` with a newly created key (`api_key` is the raw
+key, shown only in this response). Works even on the tenant's only active key or when the tenant is at the 20-active-key
+cap. `404` for another tenant's key or an unknown id. `409` when `key_id` is already revoked.
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $KEY" "$BASE/v1/keys/$OLD_KEY_ID/rotate"
 ```
 
 ## Webhooks
@@ -1200,7 +1255,7 @@ Connect a YouTube OAuth credential (the authorized-user JSON that `video-studio 
 channel the credential acts for (`channels.list mine=true`, needs the `youtube.readonly` scope) and stores it,
 sealed with the tenant's key, only when that is the profile's `youtube_channel_id`. Responses: `200`
 `ChannelOut`; `422` no `youtube_channel_id` yet, missing fields, or a credential for another channel; `502`
-YouTube refused the lookup; `503` the server cannot seal secrets (`VS_SIGNING_SECRET` unset).
+YouTube refused the lookup (a fixed message; the reason goes to the server log only); `503` the server cannot seal secrets (`VS_SIGNING_SECRET` unset).
 
 ### `DELETE /v1/channels/{profile_id}/credential`
 
@@ -1681,6 +1736,59 @@ Responses: `200` — the requested artifact (the schema declares no specific sha
 curl -fL -o video.mp4 "$VIDEO_URL"
 ```
 
+### `POST /v1/graphql`
+
+GraphQL over the same handlers as the REST routes: one request can read and change several
+resources. It uses the same `Authorization` API key, the same tenant isolation and the same
+rate limits (a POST is charged to the `write` bucket). Body: `{"query": "...", "variables": {...}}`.
+
+The full schema covers jobs, agent runs, assets, channels and usage. See the [GraphQL](#graphql)
+section below and the SDL in `docs/graphql/schema.graphql`. Field names are camelCase (`createdAt`).
+
+Responses: `200` — GraphQL result; `401` — missing or invalid key; `429` — rate limit.
+
+### `GET /v1/graphql`
+
+The same endpoint for read-only queries passed as `?query=...` (charged to the `read`
+bucket). Mutations are refused over GET. Needs the `Authorization` header.
+
+## GraphQL
+
+Endpoint: `POST $BASE/v1/graphql` (and `GET` for read-only queries, above). Authenticate with the
+same `Authorization: Bearer <API key>` header as the REST routes. A GraphQL request sees exactly
+what its key's tenant sees over REST: the same handlers, tenant isolation and rate limits.
+Another tenant's resource is reported as `NOT_FOUND`.
+
+Limits, enforced on every operation:
+
+- Depth: at most 8 levels of selection nesting.
+- Aliases: at most 20 aliases per operation.
+
+Errors come back in `errors[]` with HTTP `200`. A REST error keeps its message and adds:
+
+- `extensions.code`, one of: `INVALID` (400/422), `UNAUTHENTICATED` (401), `PAYMENT_REQUIRED` (402),
+  `FORBIDDEN` (403), `NOT_FOUND` (404), `CONFLICT` (409), `TOO_LARGE` (413), `RATE_LIMITED` (429),
+  `SERVER_ERROR` (5xx), or `ERROR` (any other 4xx).
+- `extensions.status`, the REST status code.
+
+Argument checks such as `limit` out of range keep their message and have no `code`. Any other
+server error is masked to a generic message.
+
+Query, listing the 3 newest jobs' ids and statuses:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"query": "{ jobs(limit: 3) { id status createdAt } }"}' "$BASE/v1/graphql"
+```
+
+Mutation, cancelling a job:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"query": "mutation($id: UUID!) { cancelJob(id: $id) { id status } }", "variables": {"id": "'"$JOB_ID"'"}}' \
+  "$BASE/v1/graphql"
+```
+
 ### `POST /v1/research`
 
 Research a video topic or medical/peptide subject (PubMed, ClinicalTrials.gov, OpenFDA, DailyMed, plus script
@@ -1722,7 +1830,7 @@ Create a job, poll it to completion, fetch the signed links, download. Needs `cu
 and `jq`:
 
 ```bash
-BASE=http://localhost:8000
+BASE=https://aividio.com
 KEY=your-api-key
 
 # 1) Create the job. Re-running this script with the same Idempotency-Key

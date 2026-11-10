@@ -72,6 +72,10 @@ the model to send that caption's present words.
 | `GET /v1/recommendations` | `get_recommendation` | |
 | `GET /v1/analytics` | `get_analytics` | |
 | `GET /v1/account` | `get_account` | |
+| `GET /v1/keys` | none | API keys are the tenant's credentials; key management stays with the user |
+| `POST /v1/keys` | none | a secret must not reach the model |
+| `POST /v1/keys/{key_id}/revoke` | none | API keys are the tenant's credentials; key management stays with the user |
+| `POST /v1/keys/{key_id}/rotate` | none | a secret must not reach the model |
 | `GET /v1/integrations/voicebox` | none | holds a private address; the user's set-up |
 | `PUT /v1/integrations/voicebox` | none | makes the server call an address; the user's set-up |
 | `DELETE /v1/integrations/voicebox` | none | the user's set-up |
@@ -134,3 +138,5 @@ the model to send that caption's present words.
 | `POST /v1/studio/animations` | `make_animated_video` | |
 | `GET /v1/studio/usage` | `get_studio_usage` | |
 | `GET /v1/studio/capabilities` | `get_studio_capabilities` | |
+| `GET /v1/graphql` | none | GraphQL wraps the same handlers; the agent calls the named tools directly |
+| `POST /v1/graphql` | none | GraphQL wraps the same handlers and `/v1/agent/*`; the agent calls the named tools directly |
