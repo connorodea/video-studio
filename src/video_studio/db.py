@@ -71,7 +71,7 @@ class Tenant(Base):
     # foreign subscription events must not overwrite a newer state.
     stripe_subscription_id: Mapped[str | None] = mapped_column(String(255))
     # When that subscription was created (Stripe's object `created`): a different subscription may take over
-    # the tenant only if it was created later.
+    # only if created later (or in the same second once the tenant is already on `free`).
     stripe_subscription_created: Mapped[int | None] = mapped_column(BigInteger)
     plan_event_created: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -83,6 +83,16 @@ class StripeEvent(Base):
     __tablename__ = "stripe_events"
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StripeSubscription(Base):
+    """Per-tenant Stripe subscription ordering and terminal-cancellation state."""
+
+    __tablename__ = "stripe_subscriptions"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    last_event_created: Mapped[int] = mapped_column(BigInteger)
+    terminal: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class ApiKey(Base):

@@ -261,6 +261,200 @@ def test_event_for_tenant_without_bound_customer_is_ignored(client, make_tenant)
     assert _tenant(tid).plan == "free"
 
 
+# --- AV8 cold-review findings (UPS-663) -----------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("billing_env")
+def test_paying_unpaid_subscription_reactivates_and_allows_upgrade(client, make_tenant):
+    """AV8 F1: `unpaid` is non-terminal in Stripe; paying the open invoice reactivates the same subscription."""
+    tid = _bound(make_tenant, "unpaid-reactivate")
+    t0 = int(time.time()) - 500
+    assert _send(client, _event("customer.subscription.created", tid, "sub_u1", t0, sub_created=t0)).json()["plan"] == (
+        "pro"
+    )
+    unpaid = _send(
+        client, _event("customer.subscription.updated", tid, "sub_u1", t0 + 100, status="unpaid", sub_created=t0)
+    )
+    assert unpaid.json() == {"received": True, "applied": True, "plan": "free"}
+    # An out-of-order event from before the subscription went unpaid is still ignored.
+    stale = _send(client, _event("customer.subscription.updated", tid, "sub_u1", t0 + 50, sub_created=t0))
+    assert stale.json()["applied"] is False and _tenant(tid).plan == "free"
+    # Customer pays the open invoice via the billing portal; Stripe moves the same subscription back to active.
+    paid = _send(client, _event("customer.subscription.updated", tid, "sub_u1", t0 + 200, sub_created=t0))
+    assert paid.json() == {"received": True, "applied": True, "plan": "pro"}
+    assert _tenant(tid).plan == "pro"
+    # Subsequent plan upgrades on that subscription also apply.
+    upgraded = _send(
+        client, _event("customer.subscription.updated", tid, "sub_u1", t0 + 300, lookup=BUSINESS, sub_created=t0)
+    )
+    assert upgraded.json() == {"received": True, "applied": True, "plan": "business"}
+    assert _tenant(tid).plan == "business"
+
+
+@pytest.mark.usefixtures("billing_env")
+@pytest.mark.parametrize(
+    ("end_kind", "end_status"),
+    [
+        ("customer.subscription.deleted", "canceled"),
+        ("customer.subscription.updated", "canceled"),
+        ("customer.subscription.updated", "incomplete_expired"),
+    ],
+)
+def test_truly_terminal_subscriptions_never_reactivate(client, make_tenant, end_kind, end_status):
+    """AV8 F1 guard: canceled / incomplete_expired / deleted remain permanently terminal."""
+    tid = _bound(make_tenant, f"term-{end_kind.split('.')[-1]}-{end_status}")
+    t0 = int(time.time()) - 500
+    _send(client, _event("customer.subscription.created", tid, "sub_term", t0, sub_created=t0))
+    ended = _send(client, _event(end_kind, tid, "sub_term", t0 + 100, status=end_status, sub_created=t0))
+    assert ended.json()["plan"] == "free"
+    # Even a same-second unpaid event or a later active event cannot clear the terminal latch.
+    _send(client, _event("customer.subscription.updated", tid, "sub_term", t0 + 100, status="unpaid", sub_created=t0))
+    revive = _send(client, _event("customer.subscription.updated", tid, "sub_term", t0 + 200, sub_created=t0))
+    assert revive.json()["applied"] is False
+    assert _tenant(tid).plan == "free"
+
+
+@pytest.mark.usefixtures("billing_env")
+@pytest.mark.parametrize(
+    ("end_kind", "end_status"),
+    [
+        ("customer.subscription.deleted", "canceled"),
+        ("customer.subscription.updated", "incomplete_expired"),
+    ],
+)
+def test_abandoned_second_checkout_does_not_block_earlier_3ds_subscription(
+    client, make_tenant, monkeypatch, end_kind, end_status
+):
+    """AV8 F2: a cancelled/expired incomplete checkout must not claim stripe_subscription_id or block 3DS."""
+    import video_studio.api as api_mod
+
+    audits: list[tuple[str, dict]] = []
+    real_audit = api_mod.audit
+    monkeypatch.setattr(api_mod, "audit", lambda name, **kw: (audits.append((name, kw)), real_audit(name, **kw)))
+
+    tid = _bound(make_tenant, f"abandoned-{end_status}")
+    t0 = int(time.time()) - 300
+    assert (
+        _send(
+            client, _event("customer.subscription.created", tid, "sub_1", t0, status="incomplete", sub_created=t0)
+        ).json()["applied"]
+        is False
+    )
+    assert (
+        _send(
+            client,
+            _event("customer.subscription.created", tid, "sub_2", t0 + 10, status="incomplete", sub_created=t0 + 10),
+        ).json()["applied"]
+        is False
+    )
+    _send(client, _event(end_kind, tid, "sub_2", t0 + 20, status=end_status, sub_created=t0 + 10))
+    after_abandon = _tenant(tid)
+    assert after_abandon.plan == "free"
+    assert after_abandon.stripe_subscription_id is None
+    assert after_abandon.stripe_subscription_created is None
+    assert [a for a in audits if a[0] == "billing.plan_changed"] == []
+    # A late created(active) for the abandoned sub_2 itself is still blocked by its tombstone.
+    assert (
+        _send(
+            client, _event("customer.subscription.created", tid, "sub_2", t0 + 10, lookup=BUSINESS, sub_created=t0 + 10)
+        ).json()["applied"]
+        is False
+    )
+    # Finishing 3DS on the earlier-started sub_1 activates the paid plan cleanly.
+    paid = _send(client, _event("customer.subscription.updated", tid, "sub_1", t0 + 30, sub_created=t0))
+    assert paid.json() == {"received": True, "applied": True, "plan": "pro"}
+    final = _tenant(tid)
+    assert final.plan == "pro"
+    assert final.stripe_subscription_id == "sub_1"
+    assert final.stripe_subscription_created == t0
+
+
+@pytest.mark.usefixtures("billing_env")
+def test_same_second_update_before_created_keeps_updated_plan(client, make_tenant):
+    """AV8 F3.1: `created` is initial state and must not overwrite an already-applied same-second `updated`."""
+    tid = _bound(make_tenant, "samesec-upd-crt")
+    t0 = int(time.time()) - 100
+    upd = _send(client, _event("customer.subscription.updated", tid, "sub_s1", t0, lookup=BUSINESS, sub_created=t0))
+    assert upd.json() == {"received": True, "applied": True, "plan": "business"}
+    crt = _send(client, _event("customer.subscription.created", tid, "sub_s1", t0, sub_created=t0))
+    assert crt.json()["applied"] is False
+    assert _tenant(tid).plan == "business"
+
+
+@pytest.mark.usefixtures("billing_env")
+def test_same_second_cancel_and_resubscribe_applies_new_subscription(client, make_tenant):
+    """AV8 F3.2: after cancelling sub_old at t0, a distinct paid sub_new created at t0 takes over."""
+    tid = _bound(make_tenant, "samesec-resub")
+    t0 = int(time.time()) - 100
+    assert _send(client, _event("customer.subscription.created", tid, "sub_old", t0, sub_created=t0)).json()[
+        "plan"
+    ] == ("pro")
+    assert _send(client, _event("customer.subscription.deleted", tid, "sub_old", t0, sub_created=t0)).json()[
+        "plan"
+    ] == ("free")
+    resub = _send(client, _event("customer.subscription.created", tid, "sub_new", t0, lookup=BUSINESS, sub_created=t0))
+    assert resub.json() == {"received": True, "applied": True, "plan": "business"}
+    tenant = _tenant(tid)
+    assert tenant.plan == "business" and tenant.stripe_subscription_id == "sub_new"
+    # Once sub_new is active, a stray event from sub_old at the same sub_created cannot take back over.
+    stray = _send(client, _event("customer.subscription.updated", tid, "sub_old", t0 + 10, sub_created=t0))
+    assert stray.json()["applied"] is False
+    assert _tenant(tid).plan == "business"
+
+
+@pytest.mark.usefixtures("billing_env")
+@pytest.mark.parametrize("mode", ["null", "missing"])
+def test_missing_or_null_event_created_does_not_overwrite_newer_plan(client, make_tenant, mode):
+    """AV8 F3.3: top-level event `created` is required to prove event ordering."""
+    tid = _bound(make_tenant, f"evt-created-{mode}")
+    t0 = int(time.time()) - 200
+    _send(client, _event("customer.subscription.created", tid, "sub_c1", t0, sub_created=t0))
+    _send(client, _event("customer.subscription.updated", tid, "sub_c1", t0 + 50, lookup=BUSINESS, sub_created=t0))
+    stale = _event("customer.subscription.updated", tid, "sub_c1", t0, sub_created=t0)
+    if mode == "null":
+        stale["created"] = None
+    else:
+        del stale["created"]
+    r = _send(client, stale)
+    assert r.status_code == 200 and r.json() == {"received": True, "applied": False}
+    tenant = _tenant(tid)
+    assert tenant.plan == "business" and tenant.plan_event_created == t0 + 50
+
+
+@pytest.mark.usefixtures("billing_env")
+@pytest.mark.parametrize("mode", ["null", "empty", "missing"])
+def test_missing_or_empty_event_id_is_ignored(client, make_tenant, mode):
+    """Events without a non-empty string `id` cannot be deduplicated in `stripe_events` and must be ignored."""
+    tid = _bound(make_tenant, f"evt-id-{mode}")
+    event = _event("customer.subscription.created", tid, "sub_noid_evt", int(time.time()) - 100)
+    if mode == "null":
+        event["id"] = None
+    elif mode == "empty":
+        event["id"] = ""
+    else:
+        del event["id"]
+    r = _send(client, event)
+    assert r.status_code == 200 and r.json() == {"received": True, "applied": False}
+    assert _tenant(tid).plan == "free"
+
+
+@pytest.mark.usefixtures("billing_env")
+def test_non_ascii_signature_header_returns_400_not_500(database):
+    """AV8 F4: latin-1 non-ASCII bytes in Stripe-Signature must return HTTP 400, never an unhandled 500."""
+    from fastapi.testclient import TestClient
+
+    from video_studio.api import app
+
+    raw_sig = f"t={int(time.time())},v1=".encode() + b"\x80\xff" + b"a" * 62
+    with TestClient(app, raise_server_exceptions=False) as raw_client:
+        r = raw_client.post(
+            "/v1/billing/webhook",
+            content=b"{}",
+            headers=[(b"stripe-signature", raw_sig)],
+        )
+    assert r.status_code == 400
+
+
 def test_migration_chains_after_main_head_with_one_head():
     """F1: exactly one head, chained after origin/main's head (0029); the revision id must be unique."""
     from alembic.config import Config
@@ -307,19 +501,23 @@ def test_migration_0030_downgrades_and_upgrades_cleanly(database):
     get_engine.cache_clear()
     engine = get_engine()
 
-    def shape() -> tuple[set[str], bool]:
+    def shape() -> tuple[set[str], bool, bool]:
         insp = inspect(engine)
-        return {c["name"] for c in insp.get_columns("tenants")}, insp.has_table("stripe_events")
+        return (
+            {c["name"] for c in insp.get_columns("tenants")},
+            insp.has_table("stripe_events"),
+            insp.has_table("stripe_subscriptions"),
+        )
 
     billing_cols = {"stripe_subscription_id", "plan_event_created", "stripe_subscription_created"}
     try:
         command.upgrade(cfg, "head")
         command.downgrade(cfg, step_back)
-        cols, has_events = shape()
-        assert not (billing_cols & cols) and not has_events
+        cols, has_events, has_subs = shape()
+        assert not (billing_cols & cols) and not has_events and not has_subs
         command.upgrade(cfg, "head")
-        cols, has_events = shape()
-        assert billing_cols <= cols and has_events
+        cols, has_events, has_subs = shape()
+        assert billing_cols <= cols and has_events and has_subs
         command.check(cfg)
     finally:
         engine.dispose()

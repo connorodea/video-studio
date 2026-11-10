@@ -43,11 +43,12 @@ def sub_event(
     created: int | None = None,
     customer: str | None = None,
 ) -> dict:
+    now = int(time.time())
     subscription: dict = {
         "object": "subscription",
         "status": status,
         "customer": customer or customer_for(tenant_id),
-        "created": created if created is not None else int(time.time()) - 100,
+        "created": created if created is not None else now - 100,
         "metadata": {"tenant_id": tenant_id},
         "items": {"data": [{"price": {"lookup_key": lookup}}]},
     }
@@ -55,6 +56,7 @@ def sub_event(
         subscription["id"] = sub_id
     return {
         "id": f"evt_{uuid.uuid4().hex[:8]}",
+        "created": now,
         "type": kind,
         "data": {"object": subscription},
     }

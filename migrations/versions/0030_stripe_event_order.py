@@ -26,9 +26,17 @@ def upgrade() -> None:
         sa.Column("id", sa.Text(), primary_key=True),
         sa.Column("received_at", sa.DateTime(timezone=True), nullable=False),
     )
+    op.create_table(
+        "stripe_subscriptions",
+        sa.Column("tenant_id", sa.Uuid(), sa.ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True),
+        sa.Column("id", sa.String(255), primary_key=True),
+        sa.Column("last_event_created", sa.BigInteger(), nullable=False),
+        sa.Column("terminal", sa.Boolean(), nullable=False),
+    )
 
 
 def downgrade() -> None:
+    op.drop_table("stripe_subscriptions")
     op.drop_table("stripe_events")
     op.drop_column("tenants", "plan_event_created")
     op.drop_column("tenants", "stripe_subscription_created")
