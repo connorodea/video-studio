@@ -172,7 +172,8 @@ def _render(project, plan: FinishPlan, clock, sleep, *, state: _RenderState | No
     if pool is None:
         raise ResolveFinishError("the throwaway project has no media pool")
     if plan.media_paths:
-        items = pool.ImportMedia([{"FilePath": path} for path in plan.media_paths])
+        # Plain paths: Resolve 21.2 treats {"FilePath": ...} as an image-sequence clip info and imports nothing.
+        items = pool.ImportMedia([str(path) for path in plan.media_paths])
         if not items:
             raise ResolveFinishError("DaVinci Resolve did not import the media")
     timeline = pool.ImportTimelineFromFile(

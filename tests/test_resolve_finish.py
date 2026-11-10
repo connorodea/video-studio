@@ -41,7 +41,9 @@ class FakeMediaPool:
 
     def ImportMedia(self, infos):  # noqa: N802 - Resolve API name
         self.calls.append("ImportMedia")
-        return [object() for _ in infos]
+        # Resolve 21.2 imports plain file paths; a {"FilePath": ...} dict without StartIndex/EndIndex (the
+        # image-sequence form) imports nothing. Measured live 2026-11-09: dict -> 0 items, str -> 1 item.
+        return [object() for info in infos if isinstance(info, str)]
 
     def ImportTimelineFromFile(self, path, options=None):  # noqa: N802
         self.calls.append("ImportTimelineFromFile")
@@ -295,7 +297,8 @@ def test_media_and_timeline_are_imported_from_the_plan(tmp_path):
 
     class SpyPool(FakeMediaPool):
         def ImportMedia(self, infos):  # noqa: N802
-            seen["media"] = [info["FilePath"] for info in infos]
+            assert all(isinstance(info, str) for info in infos), "Resolve needs plain paths, not clip-info dicts"
+            seen["media"] = list(infos)
             return super().ImportMedia(infos)
 
         def ImportTimelineFromFile(self, path, options=None):  # noqa: N802
