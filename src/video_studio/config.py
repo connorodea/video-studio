@@ -47,10 +47,14 @@ class Settings(BaseSettings):
     # replicate and fal both mean "AI visuals": Replicate first when its token is set, then fal when its key is set,
     # then free stock (Pexels, else procedural).
     media_provider: Literal["procedural", "pexels", "pixabay", "replicate", "fal"] = "procedural"
-    tts_provider: Literal["espeak", "kokoro", "fish_audio"] = "espeak"
+    # fish_audio narrates with Deepgram as the backup when its key is set (pipeline._fish_audio). deepgram alone is
+    # also a choice. espeak and kokoro are never used as a fallback.
+    tts_provider: Literal["espeak", "kokoro", "fish_audio", "deepgram"] = "espeak"
     fish_api_key: str = Field(default="", repr=False)
     fish_audio_tts_model: str = "s2.1-pro-free"
     fish_audio_voice: str = ""
+    deepgram_api_key: str = Field(default="", repr=False)
+    deepgram_tts_model: str = "aura-2-thalia-en"
     fish_agent_id: str = ""
     fish_webhook_secret: str = Field(default="", repr=False)
     kokoro_command: str = "uv run -q --project services/kokoro_tts python services/kokoro_tts/synth.py"
@@ -106,6 +110,9 @@ class Settings(BaseSettings):
     director_max_retries: int = Field(default=2, ge=0, le=4)
     director_music: Literal["auto", "off"] = "auto"  # auto: a ducked music bed when the template has none
     director_align: Literal["auto", "off"] = "auto"  # auto: Whisper word timing when the asr extra is installed
+    # DaVinci Resolve finishes a studio render when VS_RESOLVE=true and Resolve Studio is running or can start on
+    # this computer. Off by default: a render then uses ffmpeg only. Any Resolve failure falls back to ffmpeg.
+    resolve_enabled: bool = Field(default=False, validation_alias=AliasChoices("VS_RESOLVE", "vs_resolve"))
     # Conversational agent (docs/AGENT.md). Off unless VS_AGENT_ENABLED=true and a key is set; both are the operator's
     # step. Prices are per million tokens for the route's priced model
     # (platform.claude.com/docs/en/about-claude/pricing, checked 2026-10-31). Changing the route's model alone turns
