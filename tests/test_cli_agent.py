@@ -285,7 +285,16 @@ def test_failed_video_prints_one_plain_sentence_with_next_step(use_client, conso
 
 @pytest.mark.parametrize(
     "bad_link",
-    [f"http://api/v1/media/{JOB}", f"http://api/v1/media/{JOB}/", "not-a-link", "ftp://api/v1/media/tok", 1],
+    [
+        f"http://api/v1/media/{JOB}",
+        f"http://api/v1/media/{JOB}/",
+        f"https://api.example/v1/media/{JOB}?x=1",
+        "not-a-link",
+        "ftp://api/v1/media/tok",
+        "https://",
+        "",
+        1,
+    ],
 )
 def test_ready_needs_a_real_signed_link(use_client, console, read_lines, bad_link):  # noqa: F811
     from video_studio.cli_agent import _video_link
@@ -657,3 +666,14 @@ def test_client_send_and_answer_post_without_waiting_and_events_and_trace_poll()
         ("GET", f"/v1/agent/conversations/{CONV}/events", None, "4"),
         ("GET", f"/v1/agent/conversations/{CONV}/trace", None, None),
     ]
+
+
+def test_finished_video_without_a_file_entry_says_try_again(use_client, console, read_lines):  # noqa: F811
+    agent = FakeAgent(trace=TRACE_WITH_VIDEO)
+    agent.files = lambda job_id: {"captions.srt": "https://api.example/v1/media/tok"}
+    use_client(agent)
+    read_lines()
+    assert cli.main(["ask", "make a video"]) == 0
+    out = _out(console)
+    assert "Your video is ready" not in out
+    assert "couldn't get the download link" in out

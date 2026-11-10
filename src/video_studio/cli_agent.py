@@ -6,6 +6,7 @@ or Ctrl-D ends it. The main parser routes free text here; see cli._route_free_te
 
 import argparse
 import time
+from urllib.parse import urlsplit
 
 AGENT_OFF = 'The agent is off on this server. Make a video now with `video-studio make "<topic>"`.'
 AGENT_BUSY = "The agent is busy right now. Try again in a minute."
@@ -222,9 +223,12 @@ def _video_link(c, video_id: str, files: dict | None = None) -> str | None:
         except Exception:  # noqa: S110  (no link: the caller says to try again)
             files = None
     url = files.get("output.mp4") if isinstance(files, dict) else None
-    if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+    if not isinstance(url, str):
         return None
-    if url.rstrip("/").endswith(f"/v1/media/{video_id}"):  # the unsigned form never downloads
+    parts = urlsplit(url)
+    if parts.scheme not in ("https", "http") or not parts.netloc:
+        return None
+    if parts.path.rstrip("/").endswith(f"/v1/media/{video_id}"):  # the unsigned form never downloads
         return None
     return url
 
@@ -257,8 +261,6 @@ def _report_videos(
                 files = c.files(video_id)
             except Exception:
                 files = None
-            if isinstance(files, dict) and not files.get("output.mp4"):
-                continue
             link = _video_link(c, video_id, files) if files is not None else None
             if link is None:
                 _say(
