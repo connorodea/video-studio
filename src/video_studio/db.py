@@ -836,7 +836,8 @@ class CommissionDecision(Base):
 
     __tablename__ = "commission_decisions"
     __table_args__ = (
-        UniqueConstraint("commission_id", "revision", name="uq_commission_decisions_rev"),
+        # A deferred revision can take a later decision, so one row per decision kind, not one per revision.
+        UniqueConstraint("commission_id", "revision", "decision", name="uq_commission_decisions_rev"),
         Index("ix_commission_decisions_lookup", "tenant_id", "commission_id", "revision"),
     )
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)

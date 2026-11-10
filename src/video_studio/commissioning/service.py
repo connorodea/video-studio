@@ -71,6 +71,11 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _plain_actor(actor: str) -> str:
+    """The audit row stores the API key id; users see a plain label instead."""
+    return "you" if actor.startswith("api_key") else actor
+
+
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
@@ -226,7 +231,7 @@ class CommissioningService:
             "content_hash": dec.content_hash,
             "changes": dec.changes,
             "notes": dec.notes,
-            "actor": dec.actor,
+            "actor": _plain_actor(dec.actor),
             "created_at": _iso(dec.created_at),
         }
 
@@ -435,24 +440,32 @@ class CommissioningService:
             raise Invalid(f"fields not revisable: {sorted(set(changes) - REVISABLE_FIELDS)}")
 
         c = self._lock(tenant_id, commission_id)
-        prior = self.db.execute(
-            select(CommissionDecision).where(
-                CommissionDecision.tenant_id == tenant_id,
-                CommissionDecision.commission_id == c.id,
-                CommissionDecision.revision == revision,
+        earlier = (
+            self.db.execute(
+                select(CommissionDecision)
+                .where(
+                    CommissionDecision.tenant_id == tenant_id,
+                    CommissionDecision.commission_id == c.id,
+                    CommissionDecision.revision == revision,
+                )
+                .order_by(CommissionDecision.created_at)
             )
-        ).scalar_one_or_none()
-        if prior is not None:
+            .scalars()
+            .all()
+        )
+        for prior in earlier:
             if prior.decision == decision and prior.content_hash == content_hash_ and prior.changes == changes:
                 return self._decision_view_full(prior), False
+        # A defer parks a revision and leaves it open. Any other decision is final for that revision.
+        if any(d.decision != "defer" for d in earlier):
             raise Conflict("revision is already decided with a different decision")
         if revision != c.current_revision:
             raise Conflict(f"revision {revision} is stale; the current revision is {c.current_revision}")
         rev = self._revision(tenant_id, c.id, revision)
         if rev is None or rev.content_hash != content_hash_:
             raise Conflict("content_hash does not match the current revision")
-        if rev.status != "ready_for_review":
-            raise Conflict(f"revision status is {rev.status}, not ready_for_review")
+        if rev.status not in ("ready_for_review", "deferred"):
+            raise Conflict(f"revision status is {rev.status}, not ready_for_review or deferred")
 
         now = _now()
         dec = CommissionDecision(
@@ -574,6 +587,10 @@ class CommissioningService:
         idempotency_key: str,
     ) -> tuple[dict, bool]:
         """Returns (receipt view, created). created=False is a replay of the same Idempotency-Key."""
+        # Request validation first: a producer this release does not ship is refused whatever the commission state.
+        adapter_cls = AVAILABLE.get(producer)
+        if adapter_cls is None:
+            raise ProducerUnavailable(f"producer {producer!r} is not available in this release")
         c = self._lock(tenant_id, commission_id)
         prior = self.db.execute(
             select(CommissionHandoffAttempt).where(
@@ -597,9 +614,6 @@ class CommissioningService:
             raise Conflict("current revision is not approved; cannot dispatch")
         if brief.brief_hash != brief_hash:
             raise Conflict("brief_hash does not match the current approved brief")
-        adapter_cls = AVAILABLE.get(producer)
-        if adapter_cls is None:
-            raise ProducerUnavailable(f"producer {producer!r} is not available in this release")
 
         now = _now()
         try:

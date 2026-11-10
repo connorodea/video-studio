@@ -1318,14 +1318,16 @@ Body: `decision` (`approve`, `revise`, `reject` or `defer`), `revision` (the rev
 non-empty only for `revise`). `changes` may set `title`, `hook`, `angle`, `outline` (list), `visual_plan` (list),
 `production_mode` (`filmfusion` or `animation`) and `target_length_seconds` (60 to 3600). Any other key is `422`.
 
-The revision must be the commission's current one, the hash must match it, and it must be `ready_for_review`.
-Repeating the identical decision returns `200` with `idempotent: true` and the same `decision_id`. A different
-decision on a decided revision is `409`.
+The revision must be the commission's current one, the hash must match it, and it must be `ready_for_review` or
+`deferred`. Repeating the identical decision returns `200` with `idempotent: true` and the same `decision_id`. A
+different decision on a decided revision is `409`.
 
 - `approve` materializes the brief and sets the commission to `approved`.
 - `revise` supersedes the revision and creates revision N+1 as a `draft`. The response includes `new_revision`.
   Evidence citations carry over unchanged.
-- `reject` and `defer` set the commission to `rejected` or `deferred`.
+- `reject` is final: the commission becomes `rejected`, and no later decision or brief is accepted.
+- `defer` parks the commission as `deferred`. A deferred revision is not final: it can later be `approve`d,
+  `reject`ed, or `revise`d (which opens revision N+1 as a `draft`).
 
 Responses: `201` recorded; `200` identical replay; `404`; `409`; `422`.
 

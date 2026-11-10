@@ -34,8 +34,8 @@ class DryRunProducer:
         missing = [f for f in REQUIRED_BRIEF_FIELDS if brief.get(f) in (None, "", [])]
         if missing:
             raise AdapterRejected(f"brief missing required fields: {missing}")
-        # No downstream job exists in a dry run, so none is invented.
-        return {"status": "dry_run_validated", "dry_run": True, "downstream_job_id": None}
+        # No downstream job exists in a dry run, so no job id is invented or shown.
+        return {"status": "dry_run_validated", "dry_run": True}
 
 
 AVAILABLE = {"dry_run": DryRunProducer}

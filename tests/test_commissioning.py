@@ -123,9 +123,7 @@ def test_revision_and_approval_hash_binding(client, make_tenant):
 
     stale = _decide(client, headers, cid, {"decision": "approve", "revision": 1, "content_hash": h1, "notes": "ok"})
     assert stale.status_code == 409
-    mutated = "0" * 64 if h2 != "0" * 64 else "1" * 64
-    wrong_hash = _decide(client, headers, cid, {"decision": "approve", "revision": 2, "content_hash": mutated})
-    assert wrong_hash.status_code == 409
+    # A draft cannot be approved, whatever hash is sent.
     before_submit = _decide(client, headers, cid, {"decision": "approve", "revision": 2, "content_hash": h2})
     assert before_submit.status_code == 409
 
@@ -133,8 +131,16 @@ def test_revision_and_approval_hash_binding(client, make_tenant):
     assert submitted.status_code == 200, submitted.text
     assert submitted.json()["status"] == "ready_for_review"
 
+    # Now revision 2 is ready_for_review, so a wrong hash reaches the hash check and is refused by it.
+    mutated = "0" * 64 if h2 != "0" * 64 else "1" * 64
+    wrong_hash = _decide(client, headers, cid, {"decision": "approve", "revision": 2, "content_hash": mutated})
+    assert wrong_hash.status_code == 409
+    assert "content_hash" in wrong_hash.json()["detail"]
+    assert _view(client, headers, cid)["status"] == "ready_for_review"
+
     approved = _decide(client, headers, cid, {"decision": "approve", "revision": 2, "content_hash": h2, "notes": "go"})
     assert approved.status_code == 201, approved.text
+    assert approved.json()["actor"] == "you"  # plain label for the user, never an internal key id
     assert _view(client, headers, cid)["status"] == "approved"
 
     brief = client.get(f"{COMMISSIONS}/{cid}/brief", headers=headers)
@@ -168,20 +174,82 @@ def test_decision_and_dispatch_idempotency(client, make_tenant):
     body = {"producer": "dry_run", "brief_hash": bh}
     receipt = client.post(dispatch_url, headers={**headers, **key}, json=body)
     assert receipt.status_code == 201, receipt.text
-    assert receipt.json()["dry_run"] is True and receipt.json()["downstream_job_id"] is None
+    assert receipt.json()["dry_run"] is True
+    assert "downstream_job_id" not in receipt.json()  # no job exists in a dry run, so none is shown
     again = client.post(dispatch_url, headers={**headers, **key}, json=body)
     assert again.status_code == 200, again.text
     assert again.json()["replayed"] is True
     assert again.json()["receipt_id"] == receipt.json()["receipt_id"]
 
-    other_producer = client.post(
-        dispatch_url, headers={**headers, **key}, json={"producer": "filmfusion_job", "brief_hash": bh}
+    # Reusing the key for a different dispatch (another brief) is a conflict.
+    reused_key = client.post(
+        dispatch_url, headers={**headers, **key}, json={"producer": "dry_run", "brief_hash": "0" * 64}
     )
-    assert other_producer.status_code == 409
+    assert reused_key.status_code == 409
     other_commission = client.post(
         f"/v1/commissioning/commissions/{other}/dispatch", headers={**headers, **key}, json=body
     )
     assert other_commission.status_code == 409
+    # A fresh key for a producer that is not in this release reaches the 422 path.
+    unavailable = client.post(
+        dispatch_url,
+        headers={**headers, "Idempotency-Key": "idem-key-unavailable"},
+        json={"producer": "filmfusion_job", "brief_hash": bh},
+    )
+    assert unavailable.status_code == 422, unavailable.text
+    assert "not available in this release" in unavailable.json()["detail"]
+
+
+def test_reject_and_defer_are_reviewable_not_dead_ends(client, make_tenant):
+    tid, headers = make_tenant("comm-reject-defer")
+    pid = _channel(client, headers)
+    rejected, deferred, reworked = _start(client, headers, pid)["commissions"][:3]
+    rej_id, def_id, rew_id = rejected["commission_id"], deferred["commission_id"], reworked["commission_id"]
+
+    # ready_for_review -> rejected is final: no later approval, and no brief.
+    h_rej = rejected["revision"]["content_hash"]
+    rej = _decide(client, headers, rej_id, {"decision": "reject", "revision": 1, "content_hash": h_rej, "notes": "no"})
+    assert rej.status_code == 201, rej.text
+    assert _view(client, headers, rej_id)["status"] == "rejected"
+    assert (
+        _decide(client, headers, rej_id, {"decision": "approve", "revision": 1, "content_hash": h_rej}).status_code
+        == 409
+    )
+    assert client.get(f"{COMMISSIONS}/{rej_id}/brief", headers=headers).status_code == 409
+
+    # ready_for_review -> deferred is parked, not final: the same defer replays, and a later approval is accepted.
+    h_def = deferred["revision"]["content_hash"]
+    defer = {"decision": "defer", "revision": 1, "content_hash": h_def, "notes": "later"}
+    first = _decide(client, headers, def_id, defer)
+    assert first.status_code == 201, first.text
+    assert _view(client, headers, def_id)["status"] == "deferred"
+    replay = _decide(client, headers, def_id, defer)
+    assert replay.status_code == 200 and replay.json()["idempotent"] is True
+    later = _decide(client, headers, def_id, {"decision": "approve", "revision": 1, "content_hash": h_def})
+    assert later.status_code == 201, later.text
+    assert _view(client, headers, def_id)["status"] == "approved"
+    assert client.get(f"{COMMISSIONS}/{def_id}/brief", headers=headers).status_code == 200
+
+    # deferred -> revise: a deferred revision can be reworked into a new revision, then reviewed again.
+    h_rew = reworked["revision"]["content_hash"]
+    assert (
+        _decide(client, headers, rew_id, {"decision": "defer", "revision": 1, "content_hash": h_rew}).status_code == 201
+    )
+    reworked_out = _decide(
+        client,
+        headers,
+        rew_id,
+        {"decision": "revise", "revision": 1, "content_hash": h_rew, "changes": {"hook": "Reworked hook."}},
+    )
+    assert reworked_out.status_code == 201, reworked_out.text
+    view = _view(client, headers, rew_id)
+    assert view["current_revision"] == 2 and view["revision"]["status"] == "draft"
+    h_new = view["revision"]["content_hash"]
+    assert client.post(f"{COMMISSIONS}/{rew_id}/revisions/2/submit", headers=headers).status_code == 200
+    done = _decide(client, headers, rew_id, {"decision": "approve", "revision": 2, "content_hash": h_new})
+    assert done.status_code == 201, done.text
+    brief = client.get(f"{COMMISSIONS}/{rew_id}/brief", headers=headers).json()
+    assert brief["payload"]["hook"] == "Reworked hook."
 
 
 def test_tenant_isolation_and_cli_roundtrip(client, make_tenant, monkeypatch, console, use_client):  # noqa: F811
@@ -205,6 +273,22 @@ def test_tenant_isolation_and_cli_roundtrip(client, make_tenant, monkeypatch, co
     assert dispatch.status_code == 404
     assert client.get(COMMISSIONS, headers=headers_b).json() == []
     assert _run(client, headers_b, pid_a).status_code == 404
+
+    # Submit and receipts are tenant-scoped too: tenant B gets 404 for tenant A's revision and receipt.
+    submit_b = client.post(f"{COMMISSIONS}/{cid}/revisions/1/submit", headers=headers_b)
+    assert submit_b.status_code == 404
+    approved_a = _decide(client, headers_a, cid, {"decision": "approve", "revision": 1, "content_hash": h1})
+    assert approved_a.status_code == 201, approved_a.text
+    brief_hash_a = client.get(f"{COMMISSIONS}/{cid}/brief", headers=headers_a).json()["brief_hash"]
+    receipt_a = client.post(
+        f"/v1/commissioning/commissions/{cid}/dispatch",
+        headers={**headers_a, "Idempotency-Key": "tenant-a-receipt"},
+        json={"producer": "dry_run", "brief_hash": brief_hash_a},
+    )
+    assert receipt_a.status_code == 201, receipt_a.text
+    receipt_id_a = receipt_a.json()["receipt_id"]
+    assert client.get(f"/v1/commissioning/receipts/{receipt_id_a}", headers=headers_b).status_code == 404
+    assert client.get(f"/v1/commissioning/receipts/{receipt_id_a}", headers=headers_a).status_code == 200
 
     # CLI roundtrip, end to end, against the same app through TestClient (tenant A's key).
     with TestClient(app, headers=headers_a) as tc:

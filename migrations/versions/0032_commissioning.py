@@ -7,8 +7,8 @@ Revises: 0030
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0031"
-down_revision = "0030"
+revision = "0032"
+down_revision = "0031"
 branch_labels = None
 depends_on = None
 
@@ -137,7 +137,7 @@ def upgrade() -> None:
         sa.Column("changes", sa.JSON(), nullable=True),
         sa.Column("created_at", _TS, nullable=False),
         sa.PrimaryKeyConstraint("id", name="pk_commission_decisions"),
-        sa.UniqueConstraint("commission_id", "revision", name="uq_commission_decisions_rev"),
+        sa.UniqueConstraint("commission_id", "revision", "decision", name="uq_commission_decisions_rev"),
     )
     op.create_index(
         "ix_commission_decisions_lookup", "commission_decisions", ["tenant_id", "commission_id", "revision"]
