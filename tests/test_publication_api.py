@@ -73,6 +73,40 @@ def test_create_uses_job_metadata_channel_and_disclosure(client, tenant):
     assert len(pub["artifact_sha256"]) == 64 and pub["has_upload_session"] is False
 
 
+def test_create_includes_transcript_chapters_tags_and_fits_5000_char_limit(client, tenant):
+    tenant_id, h, ch = tenant
+    meta = {
+        "title": "Stop chasing invoices",
+        "description": ("word " * 996).strip(),
+        "hashtags": ["#shorts", "#video", "#clip"],
+        "tags": ["invoices", "reminders"],
+        "chapters": [
+            {"start_ms": 0, "title": "Invoice Intake"},
+            {"start_ms": 15_000, "title": "Due Dates"},
+            {"start_ms": 30_000, "title": "Follow Ups"},
+        ],
+    }
+    r = _create(client, h, _job(tenant_id, uuid.UUID(ch), metadata=meta))
+    assert r.status_code == 201, r.text
+    pub = r.json()
+    assert pub["metadata"]["tags"] == ["invoices", "reminders"]
+    assert len(pub["metadata"]["description"]) <= 5000
+    assert "00:00 Invoice Intake\n00:15 Due Dates\n00:30 Follow Ups" in pub["metadata"]["description"]
+    assert pub["metadata"]["description"].endswith("Narrated with a synthetic voice.")
+
+    # Empty transcript tags stay empty rather than uploading padded hashtags.
+    silent = {
+        "title": "Silent clip",
+        "description": "No spoken words.",
+        "hashtags": ["#shorts", "#video", "#clip"],
+        "tags": [],
+        "chapters": [],
+    }
+    r2 = _create(client, h, _job(tenant_id, uuid.UUID(ch), metadata=silent))
+    assert r2.status_code == 201, r2.text
+    assert r2.json()["metadata"]["tags"] == []
+
+
 def test_create_falls_back_to_topic_and_refuses_bad_jobs(client, tenant):
     tenant_id, h, ch = tenant
     r = _create(client, h, _job(tenant_id), channel_id=ch)

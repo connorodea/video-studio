@@ -430,7 +430,10 @@ def build_package(
     meta = json.loads(meta_path.read_text())
     notice = channel.disclosures.description_notice.strip()
     if notice and notice not in meta["description"]:
-        meta["description"] = f"{meta['description']}\n\n{notice}"
+        from video_studio.metadata import DESCRIPTION_MAX, _trim_body
+
+        trimmed = _trim_body(meta["description"], DESCRIPTION_MAX - len(notice) - 2)
+        meta["description"] = f"{trimmed}\n\n{notice}".strip()
     meta["contains_synthetic_media"] = channel.disclosures.synthetic_media
     meta["made_for_kids"] = channel.disclosures.made_for_kids
     meta_path.write_text(json.dumps(meta, indent=2) + "\n")
