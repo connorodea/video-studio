@@ -283,21 +283,34 @@ def test_failed_video_prints_one_plain_sentence_with_next_step(use_client, conso
         assert jargon not in last.lower()
 
 
-def test_video_link_fallback_prints_plain_next_step_never_unsigned_media_url(use_client, console, read_lines):  # noqa: F811
+@pytest.mark.parametrize(
+    "bad_link",
+    [f"http://api/v1/media/{JOB}", f"http://api/v1/media/{JOB}/", "not-a-link", "ftp://api/v1/media/tok", 1],
+)
+def test_ready_needs_a_real_signed_link(use_client, console, read_lines, bad_link):  # noqa: F811
     from video_studio.cli_agent import _video_link
 
     agent = FakeAgent(trace=TRACE_WITH_VIDEO)
-    agent.files = lambda job_id: (_ for _ in ()).throw(ClientError("HTTP 503: downloads are not configured", 503))
-    assert _video_link(agent, JOB) == f"Run: video-studio show {JOB}"
-    agent.files = lambda job_id: {"output.mp4": f"http://api/v1/media/{job_id}"}
-    assert _video_link(agent, JOB) == f"Run: video-studio show {JOB}"
+    agent.files = lambda job_id: {"output.mp4": bad_link}
+    assert _video_link(agent, JOB) is None
     use_client(agent)
     read_lines()
     assert cli.main(["ask", "make a video"]) == 0
     out = _out(console)
-    assert f"Run: video-studio show {JOB}" in out
-    assert f"video-studio download {JOB}" not in out
+    assert "Your video is ready" not in out
+    assert "couldn't get the download link" in out and f"video-studio show {JOB}" in out
     assert f"/v1/media/{JOB}" not in out
+
+
+def test_ready_prints_the_signed_link(use_client, console, read_lines):  # noqa: F811
+    signed = "https://api.example/v1/media/eyJ0b2tlbiI6MX0.sig"
+    agent = FakeAgent(trace=TRACE_WITH_VIDEO)
+    agent.files = lambda job_id: {"output.mp4": signed}
+    use_client(agent)
+    read_lines()
+    assert cli.main(["ask", "make a video"]) == 0
+    out = _out(console)
+    assert "Your video is ready" in out and signed in out
 
 
 @pytest.mark.parametrize(

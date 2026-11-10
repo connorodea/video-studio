@@ -214,16 +214,19 @@ def _conversation_videos(
     return list(statuses.items())
 
 
-def _video_link(c, video_id: str, files: dict | None = None) -> str:
+def _video_link(c, video_id: str, files: dict | None = None) -> str | None:
+    """The signed download link for the video, or None when there is no usable one."""
     if files is None and hasattr(c, "files"):
         try:
             files = c.files(video_id)
-        except Exception:  # noqa: S110  (when signed links are unavailable, fall back to the plain CLI command)
+        except Exception:  # noqa: S110  (no link: the caller says to try again)
             files = None
     url = files.get("output.mp4") if isinstance(files, dict) else None
-    if isinstance(url, str) and url and not url.rstrip("/").endswith(f"/v1/media/{video_id}"):
-        return url
-    return f"Run: video-studio show {video_id}"
+    if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+        return None
+    if url.rstrip("/").endswith(f"/v1/media/{video_id}"):  # the unsigned form never downloads
+        return None
+    return url
 
 
 def _report_videos(
@@ -253,16 +256,18 @@ def _report_videos(
             try:
                 files = c.files(video_id)
             except Exception:
+                files = None
+            if isinstance(files, dict) and not files.get("output.mp4"):
+                continue
+            link = _video_link(c, video_id, files) if files is not None else None
+            if link is None:
                 _say(
                     console,
                     "Your video is finished, but I couldn't get the download link right now. "
                     f"Try again in a minute: video-studio show {video_id}",
                 )
                 continue
-            if not isinstance(files, dict) or not files.get("output.mp4"):
-                continue
             seen.add(video_id)
-            link = _video_link(c, video_id, files)
             _say(
                 console,
                 f"Your video is ready ({video_id}): watch with `video-studio watch {video_id}`, "
