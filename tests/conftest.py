@@ -17,8 +17,11 @@ os.environ.update(
         "VS_DATA_DIR": str(_DATA),
         "VS_SIGNING_SECRET": "test-signing-secret-not-for-production",
         "VS_CELERY_EAGER": "true",
+        # The offline settings are explicit: a server with no keys would otherwise pick real services (or refuse the
+        # robot video, see video_studio.config.service_gap). Tests that need real services set them themselves.
         "VS_SCRIPT_PROVIDER": "deterministic",
         "VS_MEDIA_PROVIDER": "procedural",
+        "VS_TTS_PROVIDER": "espeak",
         "VS_PUBLIC_BASE_URL": "http://testserver",
         "VS_RATE_LIMIT_BACKEND": "memory",
     }

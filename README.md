@@ -48,13 +48,17 @@ Never commit it.
   TikTok `platform_connections` credentials; downloads fail without it).
 - **Public origin and billing URLs:** `VS_PUBLIC_BASE_URL` defaults to `http://localhost:8080` (`https://aividio.com`
   in production); when `VS_BILLING_SUCCESS_URL` and `VS_BILLING_CANCEL_URL` are unset or blank they derive from it.
-- **Defaults, free and offline:** `VS_SCRIPT_PROVIDER=deterministic`, `VS_MEDIA_PROVIDER=procedural`,
-  `VS_TTS_PROVIDER=espeak`.
-- **Optional providers:** `VS_OPENROUTER_API_KEY` with `VS_SCRIPT_PROVIDER=openrouter`; `VS_PEXELS_API_KEY` or
-  `VS_PIXABAY_API_KEY` with `VS_MEDIA_PROVIDER=pexels` or `pixabay`; `VS_REPLICATE_API_TOKEN` with
-  `VS_MEDIA_PROVIDER=replicate` (`fal` uses `VS_FAL_API_KEY`); `VS_FISH_API_KEY` with `VS_TTS_PROVIDER=fish_audio`;
-  `VS_LLM_BASE_URL`, `VS_LLM_API_KEY`, `VS_LLM_MODEL` with `VS_SCRIPT_PROVIDER=openai_compatible`.
-  Every key and its cost cap is commented in [`.env.example`](.env.example).
+- **Real services by default:** the three provider settings (`VS_SCRIPT_PROVIDER`, `VS_MEDIA_PROVIDER`,
+  `VS_TTS_PROVIDER`) default to `auto`, which picks the best service the server's keys allow. Footage is free stock
+  (Pixabay, then Pexels) when a stock key is set, else AI (Replicate, then fal). Narration is Fish Audio when its key
+  is set, else Kokoro, a natural voice. Script writing is OpenRouter when its key is set. An explicit setting always
+  wins. No setting is needed before the first video: [docs/SETUP.md](docs/SETUP.md) lists the keys.
+- **Never the robot:** the espeak robot voice and the plain backgrounds are used only when set explicitly. A video
+  that would use them, or a server with no voice files, is refused with one sentence that says what to add.
+  `video-studio doctor` shows the voice, footage and script in use, and fails on the robot voice or blank backgrounds.
+- **Optional keys:** `VS_OPENROUTER_API_KEY`; `VS_PEXELS_API_KEY` or `VS_PIXABAY_API_KEY`; `VS_REPLICATE_API_TOKEN`
+  (`VS_FAL_API_KEY` for fal.ai); `VS_FISH_API_KEY`; `VS_LLM_BASE_URL`, `VS_LLM_API_KEY`, `VS_LLM_MODEL` for any
+  OpenAI-compatible writer. Every key and its cost cap is commented in [`.env.example`](.env.example).
 
 Model routing:
 
@@ -128,7 +132,7 @@ batches, A/B experiments, analytics, templates, account, doctor). Screens and ke
 uv run video-studio                                       # interactive app (the default)
 uv run video-studio login --url http://localhost:8080     # prompts for the key; saved with mode 600
 uv run video-studio account                               # plan, limits and usage (--json for raw JSON)
-uv run video-studio doctor                                # check API, clock, /ready, key, latency, ffmpeg/ffprobe
+uv run video-studio doctor                                # check API, clock, /ready, key, latency, ffmpeg/ffprobe, voice, footage
 uv run video-studio make "How tides work" --open          # live progress, then downloads and preview
 uv run video-studio ask "How tides work"                  # talk to the agent (or pass quoted free text)
 uv run video-studio agent "How tides work"                # same (`agent` is an alias for `ask`)

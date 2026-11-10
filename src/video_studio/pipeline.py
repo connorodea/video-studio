@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from video_studio.audio import GAP_MS, concat_wavs, wav_duration_ms
 from video_studio.captions import Cue, cues_for_sentence, merge_short, to_srt
-from video_studio.config import Settings
+from video_studio.config import NO_FOOTAGE, Settings, service_gap, voice_model_installed
 from video_studio.effects import load_library, plan_effects
 from video_studio.providers.base import MediaProvider, ProviderError, Script, ScriptProvider, TTSProvider
 from video_studio.render import RenderError, render, verify_output
@@ -281,7 +281,8 @@ def build_director(
         images_backup=ai_images[1] if len(ai_images) > 1 else None,
         researcher=research,
         aligner=_aligner_factory(settings),
-        fallback_media=ProceduralMediaProvider(),
+        # Plain stills only when the operator chose procedural footage; a failed search is never a blank background.
+        fallback_media=ProceduralMediaProvider() if settings.media_provider == "procedural" else None,
         voice=voice,
     )
 
@@ -295,8 +296,11 @@ def build_providers(
 ) -> Providers:
     """`voice`, `speed` and `visuals` are a job's choices (POST /v1/jobs); None keeps the server voice, the template
     pace and the server's visuals. `visuals="stock"` never builds a paid media provider."""
+    gap = service_gap(settings)
+    if gap is not None:  # a robot voice or blank backgrounds would be produced without a real service (docs/SETUP.md)
+        raise ProviderError(gap, retryable=False)
     media_budgets: list = []
-    from video_studio.providers.offline import EspeakTTS, ProceduralMediaProvider
+    from video_studio.providers.offline import ProceduralMediaProvider
 
     script = build_script_provider(settings)
     used = resolve_visuals(settings, visuals).used
@@ -314,27 +318,7 @@ def build_providers(
         media = stock_media(settings)
     else:
         media = ProceduralMediaProvider()
-    wpm = (template or get_template(DEFAULT_TEMPLATE)).tts_words_per_minute
-    if settings.tts_provider == "kokoro":
-        # Kokoro's natural pace is about 165 wpm; templates express pace in wpm. A job's speed replaces it.
-        from video_studio.voices import template_voice
-
-        # No voice asked for: the template's voice (when installed here), else the server voice.
-        tts: TTSProvider = _kokoro(
-            settings,
-            voice or template_voice(settings, template),
-            speed if speed is not None else round(wpm / 165, 3),
-        )
-    elif settings.tts_provider == "fish_audio":
-        tts = _fish_audio(
-            settings,
-            voice or settings.fish_audio_voice or None,
-            speed if speed is not None else round(wpm / 165, 3),
-        )
-    else:
-        if voice is not None:  # the API refuses this; a server switched to espeak after the job was queued gets here
-            log.warning("voice %s ignored: the server narrates with %s", voice, settings.tts_provider)
-        tts = EspeakTTS(words_per_minute=round(ESPEAK_BASE_WPM * speed) if speed is not None else wpm)
+    tts = build_narrator(settings, template, voice=voice, speed=speed)
     from video_studio.research import from_settings
 
     research = from_settings(settings)
@@ -342,6 +326,32 @@ def build_providers(
     return Providers(
         script=script, media=media, tts=tts, research=research, director=director, media_budgets=tuple(media_budgets)
     )
+
+
+def build_narrator(
+    settings: Settings, template: Template | None = None, voice: str | None = None, speed: float | None = None
+) -> TTSProvider:
+    """The narrator the server is configured with, with the job's voice and speed. Narration alone (a studio revoice)
+    uses this: it needs no footage, so it is not held to the footage check in build_providers."""
+    from video_studio.providers.offline import EspeakTTS
+
+    wpm = (template or get_template(DEFAULT_TEMPLATE)).tts_words_per_minute
+    if settings.tts_provider == "kokoro":
+        # Kokoro's natural pace is about 165 wpm; templates express pace in wpm. A job's speed replaces it.
+        from video_studio.voices import template_voice
+
+        # No voice asked for: the template's voice (when installed here), else the server voice.
+        natural_speed = speed if speed is not None else round(wpm / 165, 3)
+        tts: TTSProvider = _kokoro(settings, voice or template_voice(settings, template), natural_speed)
+        return _with_voice_backup(settings, tts, natural_speed)
+    if settings.tts_provider == "fish_audio":
+        natural_speed = speed if speed is not None else round(wpm / 165, 3)
+        return _with_voice_backup(
+            settings, _fish_audio(settings, voice or settings.fish_audio_voice or None, natural_speed), natural_speed
+        )
+    if voice is not None:  # the API refuses this; a server switched to espeak after the job was queued gets here
+        log.warning("voice %s ignored: the server narrates with %s", voice, settings.tts_provider)
+    return EspeakTTS(words_per_minute=round(ESPEAK_BASE_WPM * speed) if speed is not None else wpm)
 
 
 def build_script_provider(settings: Settings) -> ScriptProvider:
@@ -388,7 +398,8 @@ def _pixabay_media(settings: Settings) -> MediaProvider:
 
 
 def stock_media(settings: Settings) -> MediaProvider:
-    """Free visuals only: Pixabay (then Pexels) or Pexels when a key is set, else procedural. No paid provider."""
+    """Free visuals only: Pixabay (then Pexels) or Pexels when a key is set. No paid provider. Without a stock key the
+    only answer is procedural, and only a server that chose procedural footage gets it."""
     from video_studio.providers.offline import ProceduralMediaProvider
 
     if settings.pixabay_api_key:
@@ -397,7 +408,20 @@ def stock_media(settings: Settings) -> MediaProvider:
         from video_studio.providers.pexels import PexelsMediaProvider
 
         return PexelsMediaProvider(settings.pexels_api_key)
-    return ProceduralMediaProvider()
+    if settings.media_provider == "procedural":
+        return ProceduralMediaProvider()
+    raise ProviderError(NO_FOOTAGE, retryable=False)
+
+
+def _with_voice_backup(settings: Settings, primary: TTSProvider, speed: float) -> TTSProvider:
+    """A failed narration retries, then falls back to the other real voice when this server has one. Never espeak."""
+    from video_studio.providers.budget import FallbackTTSProvider
+
+    if settings.tts_provider == "kokoro" and settings.fish_api_key:
+        return FallbackTTSProvider(primary, _fish_audio(settings, settings.fish_audio_voice or None, speed))
+    if settings.tts_provider == "fish_audio" and voice_model_installed(settings):
+        return FallbackTTSProvider(primary, _kokoro(settings, settings.kokoro_voice, speed))
+    return primary
 
 
 def _replicate_client(settings: Settings):
@@ -414,7 +438,6 @@ def _ai_media(settings: Settings, budgets: list | None = None) -> MediaProvider:
     """AI visuals for the one-shot pipeline: Replicate first, then fal, then free stock. Each paid provider has its
     own per-job USD budget; a failure or an exhausted budget degrades to the next tier instead of failing the job."""
     from video_studio.providers.budget import CostBudget, FallbackMediaProvider
-    from video_studio.providers.offline import ProceduralMediaProvider
 
     if not settings.replicate_api_token and not settings.fal_api_key:
         raise ProviderError("VS_REPLICATE_API_TOKEN (or VS_FAL_API_KEY) is not set", retryable=False)
@@ -464,13 +487,15 @@ def _ai_media(settings: Settings, budgets: list | None = None) -> MediaProvider:
             else None
         )
         tiers.append((f_image, f_video))
+    # Still images: each AI tier, then Pexels when its key is set. A failure in the last one is the job's failure:
+    # the plain backgrounds are never the fallback.
+    image_tiers: list[MediaProvider] = [image for image, _video in tiers]
     if settings.pexels_api_key:
         from video_studio.providers.pexels import PexelsMediaProvider
 
-        images: MediaProvider = PexelsMediaProvider(settings.pexels_api_key)
-    else:
-        images = ProceduralMediaProvider()
-    for image, _video in reversed(tiers):
+        image_tiers.append(PexelsMediaProvider(settings.pexels_api_key))
+    images: MediaProvider = image_tiers[-1]
+    for image in reversed(image_tiers[:-1]):
         images = FallbackMediaProvider(image, images)
     media: MediaProvider = images
     for _image, video in reversed(tiers):

@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import AliasChoices, Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, PrivateAttr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -16,6 +16,11 @@ LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 MIN_SIGNING_SECRET_LENGTH = 32
+
+# What a server with no real voice or no real footage says before it refuses a video (docs/SETUP.md).
+NO_VOICE_OR_FOOTAGE = "Add a voice and footage key to make real videos: see docs/SETUP.md"
+NO_FOOTAGE = "Add a footage key to make real videos: see docs/SETUP.md"
+NO_VOICE = "Add a voice key, or install the voice files, to make real videos: see docs/SETUP.md"
 
 
 class Settings(BaseSettings):
@@ -43,11 +48,14 @@ class Settings(BaseSettings):
     signing_secret: str = Field(default="", repr=False)
     signed_url_ttl_s: int = 900
 
-    script_provider: Literal["deterministic", "openrouter", "openai_compatible"] = "deterministic"
-    # replicate and fal both mean "AI visuals": Replicate first when its token is set, then fal when its key is set,
-    # then free stock (Pexels, else procedural).
-    media_provider: Literal["procedural", "pexels", "pixabay", "replicate", "fal"] = "procedural"
-    tts_provider: Literal["espeak", "kokoro", "fish_audio"] = "espeak"
+    # "auto" (the default) takes the best real service the server's keys allow; an explicit value always wins. See
+    # _choose_services_from_keys and docs/SETUP.md. espeak (robot voice) and procedural (plain backgrounds) are
+    # never chosen automatically: a job that would use them is refused unless they are set explicitly.
+    script_provider: Literal["auto", "deterministic", "openrouter", "openai_compatible"] = "auto"
+    # replicate and fal both mean "AI visuals": Replicate first when its token is set, then fal when its key is set.
+    # Stock footage (pixabay, then pexels) is preferred for b-roll whenever its key is set.
+    media_provider: Literal["auto", "procedural", "pexels", "pixabay", "replicate", "fal"] = "auto"
+    tts_provider: Literal["auto", "espeak", "kokoro", "fish_audio"] = "auto"
     fish_api_key: str = Field(default="", repr=False)
     fish_audio_tts_model: str = "s2.1-pro-free"
     fish_audio_voice: str = ""
@@ -248,6 +256,8 @@ class Settings(BaseSettings):
     render_threads: int = 2
     max_retries: int = 3
 
+    _automatic: frozenset[str] = PrivateAttr(default_factory=frozenset)
+
     @field_validator("effects_dir", "agent_tenant_monthly_budget_usd", mode="before")
     @classmethod
     def _empty_is_off(cls, v: object) -> object:
@@ -278,6 +288,28 @@ class Settings(BaseSettings):
         if "agent_provider" not in self.model_fields_set and self.openrouter_api_key and not self.anthropic_api_key:
             self.agent_provider = "openrouter"
         return self
+
+    @model_validator(mode="after")
+    def _choose_services_from_keys(self) -> "Settings":
+        """A provider setting left at "auto" takes the best real service the keys allow. Narration is never espeak and
+        footage is never procedural unless the setting says so; with no key for footage, the choice is procedural and
+        service_gap refuses the job. Remembered in _automatic, because setting the field marks it as set."""
+        automatic: set[str] = set()
+        if self.script_provider == "auto":
+            self.script_provider = _pick_script(self)
+            automatic.add("script_provider")
+        if self.media_provider == "auto":
+            self.media_provider = _pick_media(self)
+            automatic.add("media_provider")
+        if self.tts_provider == "auto":
+            self.tts_provider = _pick_tts(self)
+            automatic.add("tts_provider")
+        self._automatic = frozenset(automatic)
+        return self
+
+    def is_automatic(self, field: str) -> bool:
+        """True when this provider setting was chosen from the keys rather than set by the operator."""
+        return field in self._automatic
 
     @property
     def agent_model_id(self) -> str:
@@ -329,6 +361,52 @@ class Settings(BaseSettings):
             if name not in self.model_fields_set or not getattr(self, name).strip():
                 setattr(self, name, derived)
         return self
+
+
+def _pick_script(s: Settings) -> str:
+    if s.openrouter_api_key:
+        return "openrouter"
+    if s.llm_base_url and s.llm_model:
+        return "openai_compatible"
+    return "deterministic"
+
+
+def _pick_media(s: Settings) -> str:
+    # Stock footage first: it is the b-roll. An AI key is used only when no stock key is set.
+    if s.pixabay_api_key:
+        return "pixabay"
+    if s.pexels_api_key:
+        return "pexels"
+    if s.replicate_api_token:
+        return "replicate"
+    if s.fal_api_key:
+        return "fal"
+    return "procedural"
+
+
+def _pick_tts(s: Settings) -> str:
+    return "fish_audio" if s.fish_api_key else "kokoro"
+
+
+def voice_model_installed(settings: Settings) -> bool:
+    """Kokoro's model and voices files are on disk (the Docker image ships them; see Dockerfile)."""
+    return settings.kokoro_model.resolve().is_file() and settings.kokoro_voices.resolve().is_file()
+
+
+def service_gap(settings: Settings) -> str | None:
+    """The one plain sentence that says what to add before this server can make a real video, or None when it can.
+
+    A job on a server with no real footage (automatic procedural) or no real voice (kokoro without its files) is
+    refused. Explicit offline settings are the operator's deliberate choice and are not a gap."""
+    no_footage = settings.media_provider == "procedural" and settings.is_automatic("media_provider")
+    no_voice = settings.tts_provider == "kokoro" and not voice_model_installed(settings)
+    if no_footage and no_voice:
+        return NO_VOICE_OR_FOOTAGE
+    if no_footage:
+        return NO_FOOTAGE
+    if no_voice:
+        return NO_VOICE
+    return None
 
 
 def production_problems(settings: Settings) -> list[tuple[str, str]]:

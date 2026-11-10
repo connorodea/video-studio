@@ -265,6 +265,59 @@ def clock_skew(date_header: str | None, now: datetime) -> float | None:
     return (now - server).total_seconds()
 
 
+def service_checks(settings) -> list[Check]:
+    """Which voice, footage and script writer a video on this server will use (docs/SETUP.md).
+
+    Voice and footage FAIL when they would be the robot voice or the plain backgrounds, or when the natural voice
+    is not installed. A script writer never fails: without a key the built-in script is used."""
+    from video_studio.config import voice_model_installed
+
+    checks: list[Check] = []
+
+    def note(field: str) -> str:
+        return " (chosen from your keys)" if settings.is_automatic(field) else ""
+
+    tts = settings.tts_provider
+    if tts == "fish_audio":
+        ok = bool(settings.fish_api_key)
+        detail = f"Fish Audio narration{note('tts_provider')}" if ok else "Fish Audio needs its key: see docs/SETUP.md"
+    elif tts == "kokoro":
+        ok = voice_model_installed(settings)
+        detail = (
+            f"Kokoro natural voice ({settings.kokoro_voice}){note('tts_provider')}"
+            if ok
+            else "the natural voice files are not installed: see docs/SETUP.md"
+        )
+    else:
+        ok = False
+        detail = "the robot voice (espeak); set VS_TTS_PROVIDER to kokoro or fish_audio: see docs/SETUP.md"
+    checks.append(Check("voice used", ok, detail))
+
+    media = settings.media_provider
+    if media == "procedural":
+        checks.append(
+            Check("footage used", False, "plain backgrounds, no footage: add a footage key, see docs/SETUP.md")
+        )
+    else:
+        labels = {
+            "pixabay": "Pixabay stock footage" + (" (Pexels as backup)" if settings.pexels_api_key else ""),
+            "pexels": "Pexels stock footage",
+            "replicate": "Replicate AI images and clips",
+            "fal": "fal.ai AI images and clips",
+        }
+        checks.append(Check("footage used", True, labels[media] + note("media_provider")))
+
+    script = settings.script_provider
+    if script == "openrouter":
+        detail = f"OpenRouter writes the script ({settings.openrouter_model}){note('script_provider')}"
+    elif script == "openai_compatible":
+        detail = f"an OpenAI-compatible writer ({settings.llm_model}){note('script_provider')}"
+    else:
+        detail = "built-in script (add a script key to have one written: see docs/SETUP.md)"
+    checks.append(Check("script used", True, detail))
+    return checks
+
+
 def run_doctor(
     client,
     which: Callable[[str], str | None] | None = None,

@@ -478,13 +478,13 @@ def run_cleanup(ctx: Context) -> dict:
 
 
 def synthesize(ctx: Context, text: str, voice: str | None, speed: float | None, out: Path) -> Path:
-    from video_studio.pipeline import build_providers
+    from video_studio.pipeline import build_narrator
     from video_studio.voicebox import PREFIX, tts_for_job
 
     if voice and voice.startswith(PREFIX):
         tts = tts_for_job(ctx.settings, ctx.job.tenant_id, voice, speed)
     else:
-        tts = build_providers(ctx.settings, None, voice=voice, speed=speed).tts
+        tts = build_narrator(ctx.settings, None, voice=voice, speed=speed)
     return tts.synthesize(text, out)
 
 

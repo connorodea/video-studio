@@ -65,13 +65,14 @@ def _account(args: argparse.Namespace) -> int:
 def _doctor(args: argparse.Namespace) -> int:
     from video_studio import cli
     from video_studio.client import ClientError
-    from video_studio.menu.logic import run_doctor
+    from video_studio.config import get_settings
+    from video_studio.menu.logic import run_doctor, service_checks
 
     try:
         client = cli._client()
     except ClientError:
         client = None  # run_doctor reports "logged in" as a failed check
-    checks = run_doctor(client)
+    checks = run_doctor(client) + service_checks(get_settings())
     console = cli._console()
     for c in checks:
         mark = "[green]PASS[/]" if c.ok else "[red]FAIL[/]"
@@ -85,5 +86,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("account", help="Your plan, limits and usage this billing period")
     p.add_argument("--json", action="store_true", help="print the raw JSON")
     p.set_defaults(func=_account)
-    p = sub.add_parser("doctor", help="Check the API, its dependencies and local tools; exit 1 if any fails")
+    p = sub.add_parser(
+        "doctor",
+        help="Check the API, dependencies, local tools, voice and footage; exit 1 if any fails",
+    )
     p.set_defaults(func=_doctor)

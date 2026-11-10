@@ -15,6 +15,7 @@ from video_studio.pipeline import Providers, build_providers, run_pipeline, tts_
 from video_studio.providers.base import ProviderError
 from video_studio.providers.kokoro_proc import KokoroProcessTTS
 from video_studio.providers.offline import DeterministicScriptProvider, EspeakTTS, ProceduralMediaProvider
+from video_studio.voices import template_voice
 
 INSTALLED = ["af_heart", "bf_emma", "ff_siwis", "jm_kumo", "zf_xiaobei", "xx_bogus", "af"]
 
@@ -36,8 +37,20 @@ def _wav(path: Path, ms: int = 400) -> Path:
     return path
 
 
+def _model_file(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"onnx")
+    return path
+
+
 def _kokoro_settings(tmp_path: Path, **kw) -> Settings:
-    return Settings(tts_provider="kokoro", kokoro_voices=_voices_file(tmp_path / "voices.bin"), data_dir=tmp_path, **kw)
+    return Settings(
+        tts_provider="kokoro",
+        kokoro_model=_model_file(tmp_path / "kokoro.onnx"),
+        kokoro_voices=_voices_file(tmp_path / "voices.bin"),
+        data_dir=tmp_path,
+        **kw,
+    )
 
 
 # --- catalogue --------------------------------------------------------------------------------------------------
@@ -194,6 +207,7 @@ def test_template_voice_used_when_installed_else_server_voice(tmp_path):
 
     s = Settings(
         tts_provider="kokoro",
+        kokoro_model=_model_file(tmp_path / "kokoro.onnx"),
         kokoro_voices=_voices_file(tmp_path / "v.bin", ["af_heart", "bm_george", "af_nicole"]),
         data_dir=tmp_path,
     )
@@ -205,9 +219,17 @@ def test_template_voice_used_when_installed_else_server_voice(tmp_path):
     assert build_providers(s, get_template("bold")).tts.voice == "af_heart"
     # A job's own voice wins over its template's.
     assert build_providers(s, get_template("vintage-film"), voice="af_nicole").tts.voice == "af_nicole"
-    # Missing voices file: server voice.
-    missing = Settings(tts_provider="kokoro", kokoro_voices=tmp_path / "nope.bin", data_dir=tmp_path)
-    assert build_providers(missing, get_template("vintage-film")).tts.voice == missing.kokoro_voice
+    # Missing voices file: the server voice is still the choice, but the natural voice is not installed, so the job
+    # is refused in plain words rather than narrated by a robot (docs/SETUP.md).
+    missing = Settings(
+        tts_provider="kokoro",
+        kokoro_model=_model_file(tmp_path / "kokoro.onnx"),
+        kokoro_voices=tmp_path / "nope.bin",
+        data_dir=tmp_path,
+    )
+    assert template_voice(missing, get_template("vintage-film")) == missing.kokoro_voice
+    with pytest.raises(ProviderError, match="voice files"):
+        build_providers(missing, get_template("vintage-film"))
 
 
 def test_espeak_server_ignores_template_voices():
@@ -244,6 +266,7 @@ def test_templates_api_lists_each_templates_voice():
 @pytest.fixture
 def kokoro_env(tmp_path, monkeypatch):
     monkeypatch.setenv("VS_TTS_PROVIDER", "kokoro")
+    monkeypatch.setenv("VS_KOKORO_MODEL", str(_model_file(tmp_path / "kokoro.onnx")))
     monkeypatch.setenv("VS_KOKORO_VOICES", str(_voices_file(tmp_path / "voices.bin")))
     monkeypatch.setenv("VS_DATA_DIR", str(tmp_path))
     renders = []

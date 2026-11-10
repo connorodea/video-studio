@@ -24,8 +24,10 @@ command resumes the job directory and renders nothing twice.
   `call_to_action` (index into the channel's list, or null). Unknown keys are refused. The chosen call to action
   is added as the closing scene unless the script already says it.
 
-No paid call is made: the script is the brief's own text, research is off, metadata uses the deterministic
-fallback (`VS_METADATA_LLM` is forced off), and media comes from `VS_MEDIA_PROVIDER` (procedural by default).
+No script or metadata LLM call is made: the script is the brief's own text, research is off, metadata uses the
+deterministic fallback (`VS_METADATA_LLM` is forced off), and media comes from `VS_MEDIA_PROVIDER` (automatic when unset: free stock when a stock key is set, AI
+when only an AI key is set, else procedural; see [SETUP](SETUP.md)). An AI key makes footage a paid call, so set
+`VS_MEDIA_PROVIDER=pexels` or `procedural` for a pilot that must cost nothing.
 
 ## Output (in `--out`)
 

@@ -4,9 +4,12 @@ import json
 from datetime import UTC, datetime
 from email.utils import format_datetime
 
+import pytest
+
 from tests.test_cli_more import FakeClient, _out, console, use_client  # noqa: F401  (pytest fixtures)
 from video_studio import cli
 from video_studio.client import ClientError
+from video_studio.config import get_settings
 from video_studio.menu import logic
 
 ACCOUNT = {
@@ -86,7 +89,23 @@ def _tools(monkeypatch, present=True):
     monkeypatch.setattr(logic.shutil, "which", lambda t: f"/bin/{t}" if present else None)
 
 
-def test_doctor_all_pass_exits_zero(use_client, console, monkeypatch):  # noqa: F811
+@pytest.fixture
+def real_services(monkeypatch, tmp_path):
+    """A server with its natural voice installed and stock footage keyed: the voice and footage rows pass."""
+    model, voices = tmp_path / "kokoro.onnx", tmp_path / "voices.bin"
+    model.write_bytes(b"m")
+    voices.write_bytes(b"v")
+    monkeypatch.setenv("VS_TTS_PROVIDER", "auto")
+    monkeypatch.setenv("VS_MEDIA_PROVIDER", "auto")
+    monkeypatch.setenv("VS_PEXELS_API_KEY", "p")
+    monkeypatch.setenv("VS_KOKORO_MODEL", str(model))
+    monkeypatch.setenv("VS_KOKORO_VOICES", str(voices))
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def test_doctor_all_pass_exits_zero(use_client, console, monkeypatch, real_services):  # noqa: F811
     _tools(monkeypatch)
     use_client(_doctor_client())
     assert cli.main(["doctor"]) == 0

@@ -929,13 +929,14 @@ async def test_doctor_table(tmp_path, monkeypatch):
         app.action_section("doctor")
         await settle(pilot)
         table = app.query_one("#doc-table", DataTable)
-        assert table.row_count == 8
+        # 8 connection checks, then voice / footage / script: the test server has the robot voice and no footage.
+        assert table.row_count == 11
         results = [str(table.get_row_at(i)[1]) for i in range(table.row_count)]
-        assert results.count(" PASS ") == 6 and results.count(" FAIL ") == 2
-        assert "6/8 passed" in static_text(app, "#doc-summary")
+        assert results.count(" PASS ") == 7 and results.count(" FAIL ") == 4
+        assert "7/11 passed" in static_text(app, "#doc-summary")
         await pilot.click("#doc-run")
         await settle(pilot)
-        assert table.row_count == 8
+        assert table.row_count == 11
 
 
 # ---------------------------------------------------------------- entry points

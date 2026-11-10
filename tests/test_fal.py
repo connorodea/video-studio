@@ -316,10 +316,10 @@ def test_build_providers_wires_fal_with_free_fallback(monkeypatch):
     media = build_providers(
         Settings(media_provider="fal", fal_api_key="k", replicate_api_token="", pexels_api_key="")
     ).media
-    assert media.name == "fal_video+fal_image+procedural"
+    assert media.name == "fal_video+fal_image"  # no plain-background tail (see docs/SETUP.md)
     images_only = build_providers(
         Settings(media_provider="fal", fal_api_key="k", replicate_api_token="", fal_video_scenes=0)
     ).media
-    assert images_only.name == "fal_image+procedural"
+    assert images_only.name == "fal_image"
     with pytest.raises(PE):
         build_providers(Settings(media_provider="fal", fal_api_key="", replicate_api_token=""))

@@ -14,6 +14,8 @@ from video_studio.pipeline import (
     resolve_visuals,
     visuals_catalog,
 )
+from video_studio.providers.base import ProviderError
+from video_studio.timeline import Provenance
 
 PAID = [
     "video_studio.providers.replicate.ReplicateClient",
@@ -101,7 +103,9 @@ def test_catalog_cost_notes_come_from_the_server_prices(tmp_path):
 
 def test_stock_on_an_ai_server_builds_no_paid_provider(tmp_path, paid_guard):
     s = _ai_settings(tmp_path)
-    assert build_providers(s, visuals="stock").media.name == "procedural"
+    # No stock key: refused in plain words, never the plain backgrounds (docs/SETUP.md).
+    with pytest.raises(ProviderError, match="footage key"):
+        build_providers(s, visuals="stock")
     assert build_providers(_ai_settings(tmp_path, pexels_api_key="p"), visuals="stock").media.name == "pexels"
     both = build_providers(_ai_settings(tmp_path, pexels_api_key="p", pixabay_api_key="x"), visuals="stock")
     assert both.media.name == "pixabay+pexels"
@@ -113,8 +117,8 @@ def test_stock_on_an_ai_server_builds_no_paid_provider(tmp_path, paid_guard):
 
 def test_ai_keeps_the_current_paid_chain(tmp_path):
     s = _ai_settings(tmp_path, fal_api_key="")
-    assert build_providers(s).media.name == "replicate_video+replicate_image+procedural"
-    assert build_providers(s, visuals="ai").media.name == "replicate_video+replicate_image+procedural"
+    assert build_providers(s).media.name == "replicate_video+replicate_image"
+    assert build_providers(s, visuals="ai").media.name == "replicate_video+replicate_image"
 
 
 def test_explicit_choice_on_a_procedural_server_uses_stock_keys(tmp_path):
@@ -170,9 +174,24 @@ def _finished(job_id):
 
 
 @pytest.mark.db
-def test_stock_job_on_an_ai_server_renders_with_zero_paid_media_calls(make_tenant, ai_server, paid_guard):
-    from video_studio import jobs
+def test_stock_job_on_an_ai_server_renders_with_zero_paid_media_calls(make_tenant, ai_server, paid_guard, monkeypatch):
+    from dataclasses import replace
 
+    from video_studio import jobs
+    from video_studio.providers.offline import ProceduralMediaProvider
+
+    class FreeStock:  # Pexels stands in: the tests are offline, and stock must come from a free provider
+        name = "pexels"
+
+        def __init__(self, key):
+            self._inner = ProceduralMediaProvider()
+
+        def fetch(self, query, index, out_dir, width, height):
+            result = self._inner.fetch(query, index, out_dir, width, height)
+            return replace(result, provenance=Provenance(source="pexels:stub", license="pexels"))
+
+    monkeypatch.setattr("video_studio.providers.pexels.PexelsMediaProvider", FreeStock)
+    monkeypatch.setattr(ai_server, "pexels_api_key", "p")
     job_id = _job(make_tenant, {"visuals": "stock"})
     jobs.execute(job_id, ai_server, None, True)
     status, result, error = _finished(job_id)

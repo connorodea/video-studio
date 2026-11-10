@@ -17,6 +17,7 @@ from video_studio.providers.replicate import (
     aspect_ratio,
     output_urls,
 )
+from video_studio.timeline import Provenance
 
 API = "https://api.replicate.com/v1"
 IMAGE_MODEL = "black-forest-labs/flux-schnell"
@@ -337,32 +338,53 @@ def test_build_providers_puts_replicate_first(tmp_path):
     from video_studio.pipeline import build_providers
 
     s = _settings(tmp_path, media_provider="replicate", replicate_api_token="r")
-    assert build_providers(s).media.name == "replicate_video+replicate_image+procedural"
+    assert build_providers(s).media.name == "replicate_video+replicate_image"
     s = _settings(tmp_path, media_provider="replicate", replicate_api_token="r", replicate_video_scenes=0)
-    assert build_providers(s).media.name == "replicate_image+procedural"
+    assert build_providers(s).media.name == "replicate_image"
+    # Free stock is the last tier when its key is set; a server without one never falls back to plain backgrounds.
+    s = _settings(
+        tmp_path, media_provider="replicate", replicate_api_token="r", replicate_video_scenes=0, pexels_api_key="p"
+    )
+    assert build_providers(s).media.name == "replicate_image+pexels"
     # An existing VS_MEDIA_PROVIDER=fal deployment switches to Replicate once the token is set; fal stays as backup.
     s = _settings(tmp_path, media_provider="fal", replicate_api_token="r", fal_api_key="f")
-    assert build_providers(s).media.name == "replicate_video+fal_video+replicate_image+fal_image+procedural"
+    assert build_providers(s).media.name == "replicate_video+fal_video+replicate_image+fal_image"
     with pytest.raises(ProviderError, match="VS_REPLICATE_API_TOKEN"):
         build_providers(_settings(tmp_path, media_provider="replicate"))
 
 
-def test_out_of_credit_replicate_degrades_to_free_media(tmp_path):
-    """End to end through the wiring: Replicate says 402, the job still gets a (procedural) image for every scene,
-    and only the first request reaches Replicate."""
-    from video_studio import pipeline
+def test_out_of_credit_replicate_degrades_to_free_media(tmp_path, monkeypatch):
+    """End to end through the wiring: Replicate says 402, the job still gets free stock for every scene, and only the
+    first request reaches Replicate. Pexels is stubbed: the tests are offline."""
+    from dataclasses import replace
 
+    from video_studio import pipeline
+    from video_studio.providers.offline import ProceduralMediaProvider
+
+    class FreeStock:
+        name = "pexels"
+
+        def __init__(self, key):
+            self._inner = ProceduralMediaProvider()
+
+        def fetch(self, query, index, out_dir, width, height):
+            result = self._inner.fetch(query, index, out_dir, width, height)
+            return replace(result, provenance=Provenance(source="pexels:stub", license="pexels"))
+
+    monkeypatch.setattr("video_studio.providers.pexels.PexelsMediaProvider", FreeStock)
     router = Router({f"POST {CREATE_IMAGE}": lambda r: httpx.Response(402, json={"detail": "insufficient credit"})})
     clock = FakeClock()
     original = pipeline._replicate_client
     pipeline._replicate_client = lambda s: make_client(router, clock, tmp_path)
     try:
-        s = _settings(tmp_path, media_provider="replicate", replicate_api_token="r", replicate_video_scenes=0)
+        s = _settings(
+            tmp_path, media_provider="replicate", replicate_api_token="r", replicate_video_scenes=0, pexels_api_key="p"
+        )
         media = pipeline.build_providers(s).media
         results = [media.fetch("forest", i, tmp_path / "m", 1080, 1920) for i in range(3)]
     finally:
         pipeline._replicate_client = original
-    assert [r.provenance.source.split(":")[0] for r in results] == ["procedural"] * 3
+    assert [r.provenance.source.split(":")[0] for r in results] == ["pexels"] * 3
     assert len(router.log) == 1
 
 

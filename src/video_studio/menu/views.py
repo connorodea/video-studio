@@ -26,6 +26,7 @@ from textual.widgets import (
 from textual.widgets.option_list import Option
 
 from video_studio.client import ClientConfig
+from video_studio.config import get_settings
 from video_studio.menu.app import ApiFailed
 from video_studio.menu.logic import (
     EXAMPLE_TOPICS,
@@ -39,6 +40,7 @@ from video_studio.menu.logic import (
     mask_key,
     quota_line,
     run_doctor,
+    service_checks,
     sparkline,
     status_chip,
 )
@@ -1043,6 +1045,7 @@ class DoctorView(View):
     async def fetch(self) -> None:
         self.query_one("#doc-summary", Static).update(Text("running…", style="cyan"))
         checks = await asyncio.to_thread(run_doctor, self.app.client)
+        checks += service_checks(get_settings())
         t = self.query_one("#doc-table", DataTable)
         t.clear()
         for c in checks:
