@@ -322,6 +322,18 @@ class VoiceboxConnection(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class PlatformConnection(Base):
+    """A tenant's sealed credential for one publishing platform other than YouTube (UPS-683). tenant_secrets uses the
+    tenant id as associated data, so a row copied to another tenant does not open."""
+
+    __tablename__ = "platform_connections"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    platform: Mapped[str] = mapped_column(String(32), primary_key=True)
+    token_sealed: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class PublicationState(enum.StrEnum):
     """Lifecycle of one publication (docs/PUBLICATIONS.md)."""
 
@@ -760,7 +772,14 @@ def create_tenant(db: Session, name: str, plan: str = "free") -> tuple[Tenant, s
     tenant = Tenant(name=name, plan=plan)
     db.add(tenant)
     db.flush()
-    raw = API_KEY_PREFIX + secrets.token_urlsafe(32)
-    db.add(ApiKey(tenant_id=tenant.id, key_hash=hash_key(raw)))
-    db.flush()
+    _, raw = create_api_key(db, tenant.id)
     return tenant, raw
+
+
+def create_api_key(db: Session, tenant_id: uuid.UUID) -> tuple[ApiKey, str]:
+    """Add one API key to a tenant. The raw key is returned once; only its SHA-256 is stored."""
+    raw = API_KEY_PREFIX + secrets.token_urlsafe(32)
+    key = ApiKey(tenant_id=tenant_id, key_hash=hash_key(raw))
+    db.add(key)
+    db.flush()
+    return key, raw
