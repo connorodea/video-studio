@@ -2696,7 +2696,8 @@
         "Script checks enforced in code: word budget, speakers in cast, every fact cites a checked claim",
         "Tenant isolation: cast lookup reads only the caller's asset library; another tenant's key gets 404",
         "Unit + integration tests, positive and negative, with recorded model replies (no live call in the gate)",
-        "implemented flags in the pipeline JSON are set to true and the contract test still passes"
+        "implemented flags in the pipeline JSON are set to true and the contract test still passes",
+        "The contract test parses each stage argv with the real CLI parser, so one built stage cannot mark the others as built"
       ]
     },
     {
@@ -2704,7 +2705,7 @@
       "effort": "M",
       "points": 5,
       "id": "VS-14-005",
-      "title": "anim voice, timing and validate: per-character voices, measured frames and lip sync",
+      "title": "anim voice, timing, bind and validate: per-character voices, measured frames and lip sync",
       "status": "Backlog",
       "dependencies": [
         "VS-14-004"
@@ -2712,6 +2713,7 @@
       "todoist_id": "6hxfHR5WXG8RJvGh",
       "evidence": [],
       "acceptance": [
+        "The lip-sync code on branch feat/unify-animationunlimited is read first and reused, or the reason it cannot be is written down",
         "One WAV per line with a distinct voice per character; no shared voice_profile_id in an episode",
         "timing.json and episode.json frames come only from measured audio; a test proves no model-written frame survives",
         "validate refuses an episode with a missing rig, a gap between shots or an unknown action",

@@ -5,7 +5,7 @@ characters act out how something works. Only the last command (`video-studio pub
 
 | File | What it is |
 | --- | --- |
-| `character_explainer.pipeline.json` | The chain: 18 stages, each with its command, inputs, outputs, gate, retries and idempotency key. Also the format numbers, the design decisions and the open risks. |
+| `character_explainer.pipeline.json` | The chain: 19 stages, each with its command, inputs, outputs, gate, retries and idempotency key. Also the format numbers, the design decisions and the open risks. |
 | `pipeline.schema.json` | The shape every pipeline definition must have. |
 | `contracts.schema.json` | The JSON files stages pass to each other (cast, script, rig, voice, timing, QA report, approval, ...). |
 | `../episode.schema.json` | The episode itself. Shared with the research kit; not redefined here. |
@@ -20,23 +20,24 @@ flowchart LR
   cast --> background_build
   script --> voice
   shotplan --> timing
-  voice --> timing --> validate
-  rig_build --> validate
-  background_build --> validate
+  voice --> timing --> bind --> validate
+  rig_build --> bind
+  background_build --> bind
+  voice --> bind
   validate --> animatic --> render_shots --> assemble
   voice --> mix
-  timing --> mix --> assemble --> qa --> approve --> package --> publish
+  bind --> mix --> assemble --> qa --> approve --> package --> publish
 ```
 
 Each stage input says where it comes from: `param:<name>` is a run setting, `stage:<id>.<output>` is a
 file an earlier stage wrote. A runner needs nothing else to order the work.
 
 - **Models write plans, code writes numbers.** `brief`, `research`, `cast`, `script`, `shotplan`,
-  `rig_build` and `package` call a model and must return JSON that passes a schema. `timing`, `validate`,
+  `rig_build` and `package` call a model and must return JSON that passes a schema. `timing`, `bind`, `validate`,
   `render_shots`, `mix`, `assemble` and `qa` are plain code: the same input gives the same bytes.
 - **Three gates always need a person:** new character art (`rig_build`), the finished video (`approve`)
-  and `publish`. The others are `skippable`: a show with an approved cast runs them as automatic, so the
-  user types one topic and answers one question.
+  and `publish`. The others are `skippable`: a show with an approved cast and approved locations runs them as
+  automatic, so the user types one topic and answers two questions: approve the video, then publish it.
 - **Idempotency key.** The listed values are hashed to name a stage's result. Same key, same stored
   output, nothing spent. Changing one line of dialogue re-speaks one line and re-renders the shots that
   use it.
