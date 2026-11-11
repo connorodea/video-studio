@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import secrets
+import stat
 import uuid
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -99,6 +100,20 @@ def _is_direct_loopback(request: Request) -> bool:
     return client_host in _LOOPBACK_CLIENTS
 
 
+def _is_production_env() -> bool:
+    s = get_settings()
+    for attr in ("vs_env", "env"):
+        val = getattr(s, attr, None)
+        if isinstance(val, str) and val.strip().lower() == "production":
+            return True
+    return False
+
+
+def _require_non_production_preview() -> None:
+    if _is_production_env():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+
+
 def _require_direct_loopback(request: Request) -> None:
     if not _is_direct_loopback(request):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
@@ -112,44 +127,77 @@ def _require_same_origin(request: Request) -> None:
     origin = (request.headers.get("origin") or "").strip()
     if origin:
         try:
-            origin_host = (urlsplit(origin).hostname or "").lower()
+            parsed_origin = urlsplit(origin)
+            origin_scheme = (parsed_origin.scheme or "").lower()
+            origin_host = (parsed_origin.hostname or "").lower()
         except ValueError as exc:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin preview request refused") from exc
-        if origin_host not in _LOOPBACK_HOSTS:
+        if origin_scheme not in {"http", "https"} or origin_host not in _LOOPBACK_HOSTS:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin preview request refused")
+    else:
+        referer = (request.headers.get("referer") or "").strip()
+        if referer:
+            try:
+                parsed_ref = urlsplit(referer)
+                ref_scheme = (parsed_ref.scheme or "").lower()
+                ref_host = (parsed_ref.hostname or "").lower()
+            except ValueError as exc:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin preview request refused") from exc
+            if ref_scheme not in {"http", "https"} or ref_host not in _LOOPBACK_HOSTS:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin preview request refused")
+
+
+def _read_regular_file_utf8(path: Path) -> str | None:
+    if path.is_symlink():
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 4096:
+            return None
+        with os.fdopen(fd, "r", encoding="utf-8") as fh:
+            fd = -1
+            return fh.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def _load_local_preview_api_key() -> str | None:
     """Read the private local-preview tenant key from disk without ever exposing it to browser HTML/JS."""
+    if _is_production_env():
+        return None
     explicit = (os.environ.get("VS_LOCAL_PREVIEW_KEY_FILE") or "").strip()
     if explicit:
         path = Path(explicit).expanduser()
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             return None
-        try:
-            raw = path.read_text(encoding="utf-8").strip()
-        except OSError:
-            return None
-        return raw if raw.startswith("vs_") else None
+        raw = _read_regular_file_utf8(path)
+        return raw if (raw and raw.startswith("vs_")) else None
 
     s = get_settings()
     candidates: list[Path] = []
     if s.data_dir:
         try:
-            candidates.append(Path(s.data_dir).expanduser().resolve().parent / "api-key")
+            raw_data_dir = Path(s.data_dir).expanduser()
+            if not raw_data_dir.is_symlink() and not (raw_data_dir.parent / "api-key").is_symlink():
+                candidates.append(raw_data_dir.resolve().parent / "api-key")
         except OSError:
             pass
     if "local-preview" in str(s.data_dir) or "filmfusion_preview" in str(s.database_url):
         candidates.append(Path.home() / "Library/Application Support/FilmFusion/local-preview/api-key")
 
     for candidate in candidates:
-        if not candidate.is_file():
+        if candidate.is_symlink() or not candidate.is_file():
             continue
-        try:
-            raw = candidate.read_text(encoding="utf-8").strip()
-        except OSError:
-            continue
-        if raw.startswith("vs_"):
+        raw = _read_regular_file_utf8(candidate)
+        if raw and raw.startswith("vs_"):
             return raw
     return None
 
@@ -173,10 +221,11 @@ def _resolve_preview_tenant(
     db: DbSession,
     authorization: str | None = None,
 ) -> uuid.UUID:
-    if authorization and authorization.startswith("Bearer ") and authorization[7:].strip():
-        return current_tenant(request, db, authorization=authorization)
+    _require_non_production_preview()
     _require_direct_loopback(request)
     _require_same_origin(request)
+    if authorization and authorization.startswith("Bearer ") and authorization[7:].strip():
+        return current_tenant(request, db, authorization=authorization)
     if not _verify_preview_csrf(request.cookies.get(_PREVIEW_COOKIE_NAME), request.headers.get("x-preview-csrf")):
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
@@ -395,8 +444,32 @@ def research_topic(body: ResearchRequest, tenant_id: TenantId, db: DbSession) ->
     return ResearchOut.model_validate(result)
 
 
+MAX_FISH_WEBHOOK_BYTES = 262_144
+
+
+async def _read_webhook_body(request: Request) -> bytes:
+    raw_len = (request.headers.get("content-length") or "").strip()
+    if raw_len:
+        try:
+            declared = int(raw_len)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid Content-Length header") from exc
+        if declared < 0:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid Content-Length header")
+        if declared > MAX_FISH_WEBHOOK_BYTES:
+            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "webhook payload exceeds maximum size")
+    buf = bytearray()
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        buf.extend(chunk)
+        if len(buf) > MAX_FISH_WEBHOOK_BYTES:
+            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "webhook payload exceeds maximum size")
+    return bytes(buf)
+
+
 async def _parse_fish_webhook(request: Request) -> dict[str, Any]:
-    payload = await request.body()
+    payload = await _read_webhook_body(request)
     secret = get_settings().fish_webhook_secret.strip()
     sig = request.headers.get("x-fish-webhook-signature")
     if secret:
@@ -404,6 +477,10 @@ async def _parse_fish_webhook(request: Request) -> dict[str, Any]:
             return verify_fish_webhook(payload, sig, secret)
         except FishWebhookSignatureError as exc:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
+    if _is_production_env():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "fish webhook secret is not configured")
+    if sig is not None and sig.strip():
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "webhook secret is not configured")
     try:
         data = json.loads(payload.decode("utf-8")) if payload else {}
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -1060,6 +1137,7 @@ _PREVIEW_HTML_TEMPLATE = """<!doctype html>
 @router.get("/fish-agent/preview", include_in_schema=False, response_class=HTMLResponse)
 def fish_agent_preview_page(request: Request) -> HTMLResponse:
     """Self-contained browser preview UI for talking live to the Fish Audio Studio Agent."""
+    _require_non_production_preview()
     auto_key = _load_local_preview_api_key() if _is_direct_loopback(request) else None
     if auto_key:
         nonce, cookie_val = _mint_preview_csrf()
