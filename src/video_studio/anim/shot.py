@@ -455,6 +455,8 @@ def _background(background: str | Path) -> tuple[str, str]:
         return background, ""
     if _DATA_URI.match(background):
         return STAGE_FILL, background
+    if not background.startswith("data:") and Path(background).suffix.lower() in _IMAGE_TYPES:
+        return _background(Path(background))
     raise ShotError("the background must be a colour like #f3efe6, an image file path, or a base64 image data URI")
 
 
@@ -532,7 +534,10 @@ def render_shot(
 
 
 def demo_shot() -> tuple[Shot, Timing]:
-    """A 6 second shot at 24 fps: bobbin speaks from visemes, stilt answers on the fallback cycle, tuff walks in."""
+    """A 6 second shot at 24 fps with all six primitives.
+
+    bobbin speaks from visemes, stilt answers on the fallback cycle, tuff walks in, points and holds the point.
+    """
 
     def act(actor: str, primitive: str, start: int, frames: int, **params: ParamValue) -> dict[str, Any]:
         return {
@@ -566,6 +571,7 @@ def demo_shot() -> tuple[Shot, Timing]:
                 act("tuff", "idle", 66, 78),
                 act("tuff", "blink", 78, 8),
                 act("tuff", "point", 98, 42, at="stilt"),
+                act("tuff", "hold", 122, 22),  # keeps pointing to the end of the shot
             ],
             "dialogue": [
                 line("line_a", "bobbin", "Heat always moves from hot to cold.", 6, 56),
