@@ -335,9 +335,12 @@ def test_redis_limiter_translates_a_negative_retry_after_to_minus_one():
         redis.exceptions.TimeoutError("socket timed out"),
     ],
 )
-def test_redis_limiter_fails_open_on_redis_errors(error):
-    verdict = RedisRateLimiter(_FakeRedis(_FakeScript(error=error))).hit("k", Limit(10, 1.0))
-    assert verdict == Verdict(True, -1, 0)  # availability beats limiting while Redis is down
+def test_redis_limiter_falls_back_to_memory_bucket_on_redis_errors(error):
+    limiter = RedisRateLimiter(_FakeRedis(_FakeScript(error=error)))
+    limit = Limit(2, 0.5)
+    assert limiter.hit("k", limit) == Verdict(True, 1, 0)
+    assert limiter.hit("k", limit) == Verdict(True, 0, 0)
+    assert limiter.hit("k", limit) == Verdict(False, 0, 2)
 
 
 def test_redis_limiter_does_not_swallow_non_redis_errors():
@@ -345,18 +348,18 @@ def test_redis_limiter_does_not_swallow_non_redis_errors():
         RedisRateLimiter(_FakeRedis(_FakeScript(error=ValueError("corrupt script result")))).hit("k", Limit(10, 1.0))
 
 
-def test_fail_open_warning_is_throttled_to_once_per_interval(monkeypatch, caplog):
+def test_redis_fallback_warning_is_throttled_to_once_per_interval(monkeypatch, caplog):
     clock = FakeClock()
     monkeypatch.setattr(ratelimit, "time", types.SimpleNamespace(monotonic=clock))
-    monkeypatch.setattr(ratelimit._FailOpen, "_last_warning_ts", 0.0)
-    expected = Verdict(True, -1, 0)
+    limiter = RedisRateLimiter(_FakeRedis(_FakeScript(error=redis.exceptions.ConnectionError("down"))))
+    limit = Limit(10, 1.0)
     with caplog.at_level(logging.WARNING, logger="video_studio.ratelimit"):
-        assert ratelimit._FailOpen.warn() == expected
+        assert limiter.hit("k", limit) == Verdict(True, 9, 0)
         clock.advance(1.0)
-        assert ratelimit._FailOpen.warn() == expected  # inside the 60 s window: no second warning
+        assert limiter.hit("k", limit) == Verdict(True, 9, 0)  # inside the 60 s window: no second warning
         clock.advance(59.0)
-        assert ratelimit._FailOpen.warn() == expected
-    assert caplog.text.count("RateLimiter unavailable; failing open") == 2
+        assert limiter.hit("k", limit) == Verdict(True, 9, 0)
+    assert caplog.text.count("RateLimiter Redis unavailable; falling back to in-memory bucket") == 2
 
 
 def test_memory_limiter_without_refill_denies_forever():

@@ -23,6 +23,7 @@ x-app: &app
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   environment:
+    VS_ENV: production
     # statement_timeout bounds any runaway query to 60 s.
     VS_DATABASE_URL: postgresql+psycopg://video:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/video_studio?options=-c%20statement_timeout%3D60000
     VS_REDIS_URL: redis://:${VS_REDIS_PASSWORD:?set VS_REDIS_PASSWORD in .env}@redis:6379/0
