@@ -124,6 +124,11 @@ the model to send that caption's present words.
 | `POST /v1/fish-agent/action` | none | called by the Fish voice session bridge |
 | `POST /v1/fish-agent/webhooks/inbound` | none | called by Fish Audio |
 | `POST /v1/fish-agent/webhooks/events` | none | called by Fish Audio |
+| `GET /v1/numbers` | none | phone numbers for SMS codes stay with the user |
+| `GET /v1/numbers/account` | none | phone numbers for SMS codes stay with the user |
+| `PUT /v1/numbers/{phone_number}` | none | binding a number stays with the user |
+| `GET /v1/numbers/{phone_number}/code` | none | a verification code must not pass through the model |
+| `POST /v1/telnyx/webhooks/messaging` | none | called by Telnyx |
 | `POST /v1/studio/media` | none | only the user sends a file |
 | `POST /v1/studio/media/import` | none | a link makes the server fetch from the network; only the user names one |
 | `POST /v1/studio/projects` | none | a project is made from an upload the user sent, or from a finished video: the user picks which |

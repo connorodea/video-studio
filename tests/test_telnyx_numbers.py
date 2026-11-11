@@ -146,7 +146,8 @@ def test_every_call_sends_the_key_as_bearer_and_never_in_the_url():
     assert request.headers["authorization"] == f"Bearer {KEY}"
     assert KEY not in str(request.url)
     assert request.url.path == "/v2/phone_numbers"
-    assert request.url.params["filter[phone_number]"] == "+13125550001"
+    # Telnyx returns nothing for a filter with a non-digit, so the "+" must not be sent.
+    assert request.url.params["filter[phone_number]"] == "13125550001"
 
 
 def test_list_numbers_follows_pages():

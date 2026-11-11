@@ -2,6 +2,7 @@
 
 import json
 import logging
+import secrets
 import time
 
 import httpx
@@ -26,17 +27,18 @@ def setup(client, make_tenant, monkeypatch):
     monkeypatch.setenv("VS_TELNYX_PUBLIC_KEY", public)
     monkeypatch.setenv("VS_TELNYX_TENANT_ID", a_id)
     get_settings.cache_clear()
-    suffix = f"{time.time_ns() % 10**7:07d}"
+    suffix = f"{secrets.randbelow(10**7):07d}"
     owned = [f"+1312{suffix}", f"+1773{suffix}"]
     calls = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         wanted = request.url.params.get("filter[phone_number]")
+        assert wanted is None or wanted.isdigit()  # real Telnyx returns nothing for a filter with a "+"
         rows = [
             {"id": f"id-{n[-4:]}", "phone_number": n, "status": "active", "messaging_profile_id": "mp-1"}
             for n in owned
-            if wanted in (None, n)
+            if wanted is None or wanted in n
         ]
         return httpx.Response(200, json={"data": rows, "meta": {"total_pages": 1}})
 
@@ -240,3 +242,19 @@ def test_logs_hold_no_key_no_body_and_at_most_two_digits_of_a_code(setup, caplog
     received = [r for r in caplog.records if r.getMessage() == "telnyx.sms_received"]
     assert len(received) == 1 and received[0].code_tail == "16" and received[0].number_tail == n[-4:]
     assert [r.code_tail for r in caplog.records if r.getMessage() == "telnyx.code_revealed"] == ["16"]
+
+
+def test_a_storage_failure_is_answered_not_raised_and_holds_no_sms_text(setup, monkeypatch, caplog):
+    """An exception that leaves the handler would reach Sentry with frame locals, which hold the SMS text."""
+    s, n = setup, setup.owned[0]
+    s.c.put(f"/v1/numbers/{n}", json={"channel_label": "x"}, headers=s.a)
+
+    def broken(*_args):
+        raise RuntimeError(f"disk full while sealing {SMS}")
+
+    monkeypatch.setattr("video_studio.numbers_api.seal", broken)
+    with caplog.at_level(logging.DEBUG):
+        r = s.deliver(event(to=n, message_id=f"m-{n}"))  # TestClient re-raises an exception that leaves the app
+    assert r.status_code == 503 and "481516" not in r.text
+    assert "481516" not in caplog.text and "telnyx webhook failed (RuntimeError)" in caplog.text
+    assert _stored(n) == []

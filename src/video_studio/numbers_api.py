@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -238,10 +239,28 @@ async def _raw_body(request: Request) -> bytes:
     return body
 
 
-@router.post("/v1/telnyx/webhooks/messaging")
-def telnyx_messaging_webhook(request: Request, raw: Annotated[bytes, Depends(_raw_body)], db: DbSession) -> dict:
+@router.post("/v1/telnyx/webhooks/messaging", response_model=None)
+def telnyx_messaging_webhook(
+    request: Request, raw: Annotated[bytes, Depends(_raw_body)], db: DbSession
+) -> dict | JSONResponse:
     """Store an inbound SMS for a registered number. Unsigned or badly signed calls are refused; with no public key
-    configured every call is refused. No Telnyx call is made here (Telnyx waits 2 seconds for the answer)."""
+    configured every call is refused. No Telnyx call is made here (Telnyx waits 2 seconds for the answer).
+
+    A server-side failure is answered, never raised: an exception that leaves this function reaches Sentry with the
+    local variables of each frame, and here those hold the SMS text."""
+    try:
+        return _store_inbound(request, raw, db)
+    except HTTPException as exc:
+        if exc.status_code < 500:  # telemetry.scrub drops 4xx events
+            raise
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    except Exception as exc:
+        db.rollback()
+        log.error("telnyx webhook failed (%s)", type(exc).__name__)
+        return JSONResponse({"detail": "the message could not be stored"}, status_code=503)
+
+
+def _store_inbound(request: Request, raw: bytes, db: DbSession) -> dict:
     s = get_settings()
     if not s.telnyx_public_key.strip():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the Telnyx webhook is not configured")

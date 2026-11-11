@@ -34,6 +34,8 @@ you ── video-studio numbers code +1... ──> GET /v1/numbers/{number}/code
   read a code; every other tenant gets `404`.
 - A number is the primary key of the register, so it belongs to one tenant only.
 - The SMS body is stored sealed (AES-256-GCM, tenant id as associated data, key from `VS_SIGNING_SECRET`).
+- A server-side failure in the webhook is answered with `503` and never raised, so the SMS text cannot reach an
+  error tracker through stack variables. Sentry events already carry no request body (`telemetry.scrub`).
 - Logs hold the last four digits of a number and at most the last two digits of a code. They never hold the API
   key or an SMS body.
 - A stored SMS is deleted when a newer one arrives for the same number after `VS_TELNYX_MESSAGE_TTL_S` (one day).
@@ -109,7 +111,7 @@ channel profile.
 | GET | `/v2/phone_numbers` | `list_numbers` | no |
 | POST | `/v2/messaging_profiles` | `create_messaging_profile` | no |
 | PATCH | `/v2/phone_numbers/{id}/messaging` | `set_messaging_profile` | no |
-| GET | `/v2/messages/{id}` | `get_message` (kept 10 days; there is no list endpoint) | no |
+| GET | `/v2/messages/{id}` | `get_message` (kept 10 days; no confirmed endpoint lists inbound messages with their text) | no |
 | POST | `/v2/actions/purchase/esims` | `purchase_esims` | **yes** |
 | GET | `/v2/sim_cards` | `list_sim_cards` | no |
 | POST | `/v2/sim_cards/{id}/actions/enable` | `enable_sim_card` | monthly charge while active |

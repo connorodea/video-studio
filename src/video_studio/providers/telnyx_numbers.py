@@ -204,8 +204,15 @@ class TelnyxNumbers:
         return _data(self._call("POST", "/number_orders", body=body))
 
     def list_numbers(self, phone_number: str | None = None) -> list[dict[str, Any]]:
-        """GET /phone_numbers: numbers the account owns."""
-        return self._pages("/phone_numbers", {"filter[phone_number]": phone_number} if phone_number else {})
+        """GET /phone_numbers: numbers the account owns. With `phone_number`, only numbers that contain its digits:
+        Telnyx's filter is a partial match on digits, so the caller must still compare the whole number."""
+        if phone_number is None:
+            return self._pages("/phone_numbers", {})
+        # Telnyx: "Non-numerical characters will result in no values being returned", so the "+" is not sent.
+        digits = re.sub(r"\D", "", phone_number)
+        if len(digits) < 3:
+            raise ValueError("phone_number needs at least three digits")
+        return self._pages("/phone_numbers", {"filter[phone_number]": digits})
 
     def create_messaging_profile(self, name: str, webhook_url: str) -> dict[str, Any]:
         """POST /messaging_profiles with the webhook that receives `message.received` events."""
@@ -225,8 +232,9 @@ class TelnyxNumbers:
         return _data(self._call("PATCH", f"/phone_numbers/{_segment(number_id)}/messaging", body=body))
 
     def get_message(self, message_id: str) -> dict[str, Any]:
-        """GET /messages/{id}: one message with its text. Telnyx keeps it for 10 days. There is no list endpoint; the
-        id comes from the webhook. The return value holds the SMS body: do not log it."""
+        """GET /messages/{id}: one message with its text. Telnyx keeps it for 10 days. No documented endpoint
+        lists inbound messages with their text; the id comes from the webhook. The return value holds the SMS body:
+        do not log it."""
         return _data(self._call("GET", f"/messages/{_segment(message_id)}"))
 
     # --- eSIMs (the Telnyx docs say SMS on SIM numbers is "coming soon": these do not receive codes today) ---
