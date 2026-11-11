@@ -306,6 +306,20 @@ class Client:
         if r.is_error:
             self._check(r)
 
+    def numbers(self) -> list:
+        return self._check(self._get("/v1/numbers"))
+
+    def account_numbers(self) -> list:
+        return self._check(self._get("/v1/numbers/account"))
+
+    def assign_number(self, phone_number: str, channel_label: str) -> dict:
+        path = f"/v1/numbers/{quote(phone_number, safe='')}"
+        return self._check(self.http.put(path, json={"channel_label": channel_label}))
+
+    def number_code(self, phone_number: str, reveal: bool = False) -> dict:
+        path = f"/v1/numbers/{quote(phone_number, safe='')}/code"
+        return self._check(self._get(path, params={"reveal": "true"} if reveal else None))
+
     def commission_run(self, body: dict) -> dict:
         return self._check(self.http.post("/v1/commissioning/runs", json=body))
 

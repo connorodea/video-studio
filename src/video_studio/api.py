@@ -2148,6 +2148,7 @@ from video_studio.commissioning_api import router as _commissioning_router  # no
 from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
+from video_studio.numbers_api import router as _numbers_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
 from video_studio.studio_api import router as _studio_router  # noqa: E402
@@ -2172,3 +2173,4 @@ app.include_router(_agent_cost_router)
 app.include_router(_graphql_router)
 app.include_router(_fish_agent_router)
 app.include_router(_studio_router)
+app.include_router(_numbers_router)
