@@ -893,7 +893,9 @@ def test_a_failed_stage_writes_no_file_and_exits_1(tmp_path, anim_cli, capsys) -
     anim_cli([said("anim:brief", bad)] + [said("anim:brief:retry", bad)] * RETRIES["brief"])
     assert cli.main(["anim", "brief", "--job-dir", str(tmp_path), "--topic", TOPIC]) == 1
     err = capsys.readouterr().err
-    assert err.startswith("error: The brief stage did not give a valid result after 3 attempt(s).")
+    lines = [line for line in err.splitlines() if line.startswith("error: ")]
+    assert len(lines) == 1
+    assert lines[0].startswith("error: The brief stage did not give a valid result after 3 attempt(s).")
     assert list(tmp_path.iterdir()) == []
 
 
@@ -921,10 +923,11 @@ def test_shotplan_options_reach_the_episode(tmp_path, anim_cli, capsys) -> None:
         }
     )
     (tmp_path / "cast.json").write_text(json.dumps(cast.to_contract()))
-    argv = ["anim", "shotplan", "--job-dir", str(tmp_path), "--width", "1080", "--height", "1920", "--fps", "30"]
+    argv = ["anim", "shotplan", "--job-dir", str(tmp_path), "--canvas", "1080x1920", "--fps", "30"]
     assert cli.main([*argv, "--language", "en-US", "--episode-id", "flush_vertical"]) == 0
     doc = json.loads((tmp_path / "episode.draft.json").read_text())
     assert (doc["canvas"], doc["fps"], doc["language"]) == ({"width": 1080, "height": 1920}, 30, "en-US")
     assert (doc["episode_id"], doc["show_id"]) == ("flush_vertical", "pipe_show")
-    assert cli.main(["anim", "shotplan", "--job-dir", str(tmp_path), "--width", "100"]) == 1
-    assert "--width must be 480 to 7680" in capsys.readouterr().err
+    for bad in ("100x100", "wide", "1920"):
+        assert cli.main(["anim", "shotplan", "--job-dir", str(tmp_path), "--canvas", bad]) == 1
+        assert "--canvas must be WIDTHxHEIGHT" in capsys.readouterr().err

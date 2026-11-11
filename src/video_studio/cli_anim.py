@@ -135,9 +135,12 @@ def _shotplan(args: argparse.Namespace) -> int:
         from video_studio.anim.contracts import Canvas, Cast, DialogueScript
 
         try:
-            canvas = Canvas(width=args.width, height=args.height)
-        except ValidationError as exc:
-            raise Stop("--width must be 480 to 7680 and --height 480 to 4320.") from exc
+            width, _, height = args.canvas.lower().partition("x")
+            canvas = Canvas(width=int(width), height=int(height))
+        except (ValueError, ValidationError) as exc:
+            raise Stop(
+                "--canvas must be WIDTHxHEIGHT, for example 1920x1080 (width 480 to 7680, height 480 to 4320)."
+            ) from exc
         script = _read(job_dir, SCRIPT, DialogueScript)
         return plan.shotplan(
             script,
@@ -174,8 +177,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--show-id", default=DEFAULT_SHOW_ID)
     stage("script", "brief.json + claims.json + cast.json -> script.json: the dialogue, checked in code", _script)
     p = stage("shotplan", "script.json + cast.json -> episode.draft.json: shots with estimated frames", _shotplan)
-    p.add_argument("--width", type=int, default=FORMAT.canvas.width)
-    p.add_argument("--height", type=int, default=FORMAT.canvas.height)
+    size = f"{FORMAT.canvas.width}x{FORMAT.canvas.height}"
+    p.add_argument("--canvas", default=size, metavar="WIDTHxHEIGHT", help=f"output size (default {size})")
     p.add_argument("--fps", type=int, default=FORMAT.fps, choices=(24, 25, 30, 60))
     p.add_argument("--language", default=DEFAULT_LANGUAGE)
     p.add_argument("--episode-id", default=None, help="default: made from the script title")
