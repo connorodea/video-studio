@@ -271,3 +271,264 @@ def test_upload_storage_cap_counts_files_already_held():
     assert check_upload_storage(free, 0, 100 * MB).allowed
     full = check_upload_storage(free, free.max_upload_storage_bytes - 10 * MB, 100 * MB)
     assert not full.allowed and "MB" in full.reason and "delete" in full.reason
+
+
+# ---------------------------------------------------------------------------
+# Host-capacity bounds & multi-tenant queue fairness (Lane A38)
+# ---------------------------------------------------------------------------
+
+
+def test_effective_concurrent_limit_caps_business_to_host_envelope_and_fair_share():
+    import video_studio.quotas as quotas_mod
+
+    free, pro, business = PLANS["free"], PLANS["pro"], PLANS["business"]
+
+    # Unbounded (None) preserves raw plan limits.
+    assert quotas_mod.effective_concurrent_limit(business, host_worker_slots=None) == 10
+    assert quotas_mod.effective_concurrent_limit(pro, host_worker_slots=None) == 3
+    assert quotas_mod.effective_concurrent_limit(free, host_worker_slots=None) == 1
+
+    # 2-slot host (burst_multiplier=2 -> envelope=4) bounds uncontended business (10) to 4.
+    assert quotas_mod.effective_concurrent_limit(business, host_worker_slots=2, active_tenants=1) == 4
+    assert quotas_mod.effective_concurrent_limit(pro, host_worker_slots=2, active_tenants=1) == 3
+    assert quotas_mod.effective_concurrent_limit(free, host_worker_slots=2, active_tenants=1) == 1
+
+    # Contention across 2, 3, 4, 8 active tenants scales fair share to 2, 2, 1, 1 without exceeding plan cap.
+    assert quotas_mod.effective_concurrent_limit(business, host_worker_slots=2, active_tenants=2) == 2
+    assert quotas_mod.effective_concurrent_limit(business, host_worker_slots=2, active_tenants=3) == 2
+    assert quotas_mod.effective_concurrent_limit(business, host_worker_slots=2, active_tenants=4) == 1
+    assert quotas_mod.effective_concurrent_limit(business, host_worker_slots=2, active_tenants=8) == 1
+    assert quotas_mod.effective_concurrent_limit(free, host_worker_slots=8, active_tenants=1) == 1
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"host_worker_slots": 0},
+        {"host_worker_slots": -2},
+        {"host_worker_slots": 2, "active_tenants": 0},
+        {"host_worker_slots": 2, "burst_multiplier": 0},
+    ],
+)
+def test_effective_concurrent_limit_rejects_invalid_parameters(kwargs):
+    import video_studio.quotas as quotas_mod
+
+    with pytest.raises(ValueError):
+        quotas_mod.effective_concurrent_limit(PLANS["business"], **kwargs)
+
+
+def test_check_fair_admission_enforces_host_cap_plan_quota_and_fair_share():
+    import video_studio.quotas as quotas_mod
+
+    business = PLANS["business"]
+    now = utc(2025, 2, 15, 12)
+
+    # 1. Global host backpressure takes top precedence.
+    usage_ok = Usage(period_start=date(2025, 1, 31), render_seconds_used=0, jobs_running=0)
+    at_cap = quotas_mod.check_fair_admission(
+        business,
+        usage_ok,
+        now,
+        host_worker_slots=2,
+        host_active_jobs=8,
+        max_host_active_jobs=8,
+    )
+    assert at_cap == Decision(allowed=False, reason="server queue at capacity", retry_after_s=30)
+
+    # 2. Plan concurrency limit ("concurrency limit reached") preserved.
+    at_plan = Usage(period_start=date(2025, 1, 31), render_seconds_used=0, jobs_running=10)
+    assert quotas_mod.check_fair_admission(business, at_plan, now, host_worker_slots=8) == Decision(
+        allowed=False,
+        reason="concurrency limit reached",
+        retry_after_s=30,
+    )
+
+    # 3. Monthly render quota ("monthly render quota exceeded" + exact reset) preserved.
+    exhausted = Usage(period_start=date(2025, 1, 31), render_seconds_used=60_000, jobs_running=0)
+    quota_denial = quotas_mod.check_fair_admission(business, exhausted, now, host_worker_slots=2)
+    assert quota_denial == Decision(
+        allowed=False,
+        reason="monthly render quota exceeded",
+        retry_after_s=1_080_000,
+    )
+
+    # 4. Fair-share cap denies business at 4 on a 2-slot host (uncontended) and at 2 under contention.
+    four_running = Usage(period_start=date(2025, 1, 31), render_seconds_used=100, jobs_running=4)
+    assert quotas_mod.check_fair_admission(business, four_running, now, host_worker_slots=2, active_tenants=1) == (
+        Decision(allowed=False, reason="fair-share concurrency limit reached", retry_after_s=30)
+    )
+    three_running = Usage(period_start=date(2025, 1, 31), render_seconds_used=100, jobs_running=3)
+    assert (
+        quotas_mod.check_fair_admission(business, three_running, now, host_worker_slots=2, active_tenants=1).allowed
+        is True
+    )
+    assert quotas_mod.check_fair_admission(business, three_running, now, host_worker_slots=2, active_tenants=2) == (
+        Decision(allowed=False, reason="fair-share concurrency limit reached", retry_after_s=30)
+    )
+
+    # 5. Naive `now` and negative host_active_jobs rejected.
+    with pytest.raises(ValueError):
+        quotas_mod.check_fair_admission(business, usage_ok, datetime(2025, 2, 15))
+    with pytest.raises(ValueError):
+        quotas_mod.check_fair_admission(business, usage_ok, now, host_active_jobs=-1)
+
+
+def test_select_next_tenant_fair_prevents_starvation_and_round_robins_ties():
+    import video_studio.quotas as quotas_mod
+
+    queued = {
+        "t_business": [f"biz-{i}" for i in range(10)],
+        "t_free": ["free-0"],
+        "t_pro": ["pro-0"],
+    }
+    plan_limits = {"t_business": 10, "t_free": 1, "t_pro": 3}
+
+    # Business already has 1 running; newly arrived free & pro have 0 running -> free & pro jump ahead!
+    first = quotas_mod.select_next_tenant_fair(
+        queued,
+        running_by_tenant={"t_business": 1, "t_free": 0, "t_pro": 0},
+        plan_limits=plan_limits,
+        host_worker_slots=4,
+    )
+    assert first == ("t_free", "free-0")
+
+    # Round-robin across tied 0-running tenants using both unique list and multi-step append log.
+    assert quotas_mod.select_next_tenant_fair(
+        {"t_a": ["a1"], "t_b": ["b1"], "t_c": ["c1"]},
+        last_served_tenants=["t_a", "t_b"],
+    ) == ("t_c", "c1")
+    assert quotas_mod.select_next_tenant_fair(
+        {"t_a": ["a2"], "t_b": ["b2"]},
+        last_served_tenants=["t_a", "t_b", "t_a"],
+    ) == ("t_b", "b2")
+
+    # Returns None when host_worker_slots are full or all queued tenants hit plan_limits.
+    assert (
+        quotas_mod.select_next_tenant_fair(
+            queued,
+            running_by_tenant={"t_business": 2},
+            host_worker_slots=2,
+        )
+        is None
+    )
+    assert (
+        quotas_mod.select_next_tenant_fair(
+            {"t_free": ["free-blocked"]},
+            running_by_tenant={"t_free": 1},
+            plan_limits={"t_free": 1},
+        )
+        is None
+    )
+
+
+def test_schedule_fair_batch_dispatches_idle_tenants_ahead_without_mutating_inputs():
+    import video_studio.quotas as quotas_mod
+
+    queued = {
+        "t_business": [f"biz-{i}" for i in range(5)],
+        "t_free": ["free-0"],
+        "t_pro": ["pro-0", "pro-1", "pro-2"],
+    }
+    running = {"t_business": 1}
+    limits = {"t_business": 10, "t_free": 1, "t_pro": 3}
+
+    batch = quotas_mod.schedule_fair_batch(
+        queued,
+        running_by_tenant=running,
+        plan_limits=limits,
+        host_worker_slots=6,
+    )
+    # Idle t_free & t_pro jump ahead first; then least-active + round-robin alternates up to 6 slots.
+    assert batch == [
+        ("t_free", "free-0"),
+        ("t_pro", "pro-0"),
+        ("t_business", "biz-0"),
+        ("t_pro", "pro-1"),
+        ("t_business", "biz-1"),
+    ]
+    # Caller inputs remain untouched.
+    assert len(queued["t_business"]) == 5
+    assert len(queued["t_free"]) == 1
+    assert len(queued["t_pro"]) == 3
+    assert running == {"t_business": 1}
+
+
+def test_usage_cluster_snapshot_fair_admit_and_bulk_rejection_sqlite_memory():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    import video_studio.usage as usage_mod
+    from video_studio.db import Base, Batch, ChannelProfile, Job, JobStatus, Tenant, Upload
+
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(
+        engine,
+        tables=[
+            Tenant.__table__,
+            Batch.__table__,
+            Upload.__table__,
+            ChannelProfile.__table__,
+            Job.__table__,
+        ],
+    )
+    now = utc(2026, 11, 11, 10, 0)
+    created = utc(2026, 11, 1, 0, 0)
+
+    with Session(engine) as db:
+        biz = Tenant(name="Biz Corp", plan="business", created_at=created)
+        pro = Tenant(name="Pro Studio", plan="pro", created_at=created)
+        idle = Tenant(name="Idle Free", plan="free", created_at=created)
+        db.add_all([biz, pro, idle])
+        db.flush()
+
+        # Biz has 2 RUNNING + 1 QUEUED + 1 SUCCEEDED; Pro has 1 RUNNING + 1 FAILED.
+        db.add_all(
+            [
+                Job(tenant_id=biz.id, topic="b1", status=JobStatus.RUNNING, created_at=now),
+                Job(tenant_id=biz.id, topic="b2", status=JobStatus.RUNNING, created_at=now),
+                Job(tenant_id=biz.id, topic="b3", status=JobStatus.QUEUED, created_at=now),
+                Job(
+                    tenant_id=biz.id,
+                    topic="b0",
+                    status=JobStatus.SUCCEEDED,
+                    result={"duration_ms": 15_000},
+                    finished_at=now,
+                    created_at=created,
+                ),
+                Job(tenant_id=pro.id, topic="p1", status=JobStatus.RUNNING, created_at=now),
+                Job(tenant_id=pro.id, topic="p0", status=JobStatus.FAILED, finished_at=now, created_at=created),
+            ]
+        )
+        db.commit()
+
+        # Total active (QUEUED + RUNNING) = 4 across 2 active tenants (biz + pro).
+        assert usage_mod.cluster_queue_snapshot(db) == (2, 4)
+        assert usage_mod.cluster_queue_snapshot(db, exclude_tenant_id=biz.id) == (1, 4)
+        assert usage_mod.cluster_queue_snapshot(db, exclude_tenant_id=idle.id) == (2, 4)
+
+        # Backward compatibility: default `admit(db, biz.id, now)` ignores host_worker_slots and allows (3 < 10).
+        assert usage_mod.admit(db, biz.id, now) == Decision(allowed=True)
+
+        # Fair admission on a 2-slot host: 2 active tenants -> fair_cap = ceil(4 / 2) = 2; biz has 3 -> denied!
+        assert usage_mod.admit(db, biz.id, now, host_worker_slots=2) == Decision(
+            allowed=False,
+            reason="fair-share concurrency limit reached",
+            retry_after_s=30,
+        )
+
+        # Idle free tenant has 0 active jobs -> allowed under fair share, unless max_host_active_jobs=4 is saturated!
+        assert usage_mod.admit(db, idle.id, now, host_worker_slots=2, max_host_active_jobs=8) == Decision(allowed=True)
+        assert usage_mod.admit(db, idle.id, now, host_worker_slots=2, max_host_active_jobs=4) == Decision(
+            allowed=False,
+            reason="server queue at capacity",
+            retry_after_s=30,
+        )
+
+        # Host-bounded bulk_rejection caps business queue depth to 4 * 10 = 40 on a 2-slot host.
+        biz_usage = usage_mod.current_usage(db, biz, now)
+        assert biz_usage.jobs_running == 3
+        assert biz_usage.render_seconds_used == 15
+        assert usage_mod.bulk_rejection(PLANS["business"], biz_usage, 38) is None  # default unbounded: 41 <= 100
+        assert usage_mod.bulk_rejection(PLANS["business"], biz_usage, 37, host_worker_slots=2) is None  # 40 <= 40
+        rejected_msg = usage_mod.bulk_rejection(PLANS["business"], biz_usage, 38, host_worker_slots=2)
+        assert rejected_msg == "too many queued jobs: 41 would exceed this plan's limit of 40"
