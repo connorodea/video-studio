@@ -2013,6 +2013,38 @@ Fish Audio `call.inbound` conversation-init webhook for WhatsApp and telephony c
 Fish Audio post-call (`call.ended`, `call.analyzed`) webhook receiver with `X-Fish-Webhook-Signature` verification and
 `event_id` deduplication. Returns `{"received": true, "duplicate": bool, "event_type": str, "session_id": str}`.
 
+### `GET /v1/numbers`
+
+The register of phone numbers that receive SMS verification codes: `[{phone_number, channel_label, created_at,
+updated_at, last_sms_at}]`. This route and the three below answer only the tenant in `VS_TELNYX_TENANT_ID`; any other
+tenant gets `404`. See `docs/TELNYX_NUMBERS.md`.
+
+### `GET /v1/numbers/account`
+
+Every number the deployment's Telnyx account owns: `[{phone_number, status, messaging_profile_id, channel_label}]`
+(`channel_label` is `null` for a number that is not in the register). `503` when `VS_TELNYX_API_KEY` is not set, `502`
+when Telnyx fails.
+
+### `PUT /v1/numbers/{phone_number}`
+
+Bind a number (E.164, `+` written as `%2B`) to a channel label: `{"channel_label": str}` (1 to 100 characters). The
+Telnyx account must own the number (`404` otherwise). A number that is already in the register gets the new label.
+`409` when the number is bound to another tenant. This route does not order a number.
+
+### `GET /v1/numbers/{phone_number}/code`
+
+The latest SMS code for a number: `{phone_number, channel_label, code, masked, text, sender, received_at, age_s}`. The
+server hides all but the last two digits (`••••16`) unless `?reveal=true`; a reveal is written to the audit log.
+`code` is `null` when the SMS has no 4 to 8 digit code; `text` then holds the SMS, with `reveal=true` only. `404` when
+the number is not in the register or no SMS has arrived.
+
+### `POST /v1/telnyx/webhooks/messaging`
+
+Telnyx `message.received` webhook (no bearer token). The Ed25519 signature in `telnyx-signature-ed25519` is checked
+over `{telnyx-timestamp}|{raw body}` with `VS_TELNYX_PUBLIC_KEY`: `401` for a missing, wrong or stale signature, `503`
+when no public key is set, `413` above 64 KB. Returns `{"status": "stored" | "duplicate" | "ignored"}`; a message for
+a number that is not in the register, and any other event type, is ignored and not stored.
+
 ## End-to-end walkthrough
 
 Create a job, poll it to completion, fetch the signed links, download. Needs `curl`

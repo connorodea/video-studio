@@ -145,6 +145,7 @@ uv run video-studio assets list                           # B-roll clip library:
 uv run video-studio fonts list                            # tenant caption fonts: list | upload | show | delete
 uv run video-studio webhooks secret show                  # webhook signing secret (create | show) and status <job_id>
 uv run video-studio channels list                         # channel profiles: list | show | create | edit | version | credential
+uv run video-studio numbers list                          # phone numbers for SMS codes: list | assign | code (docs/TELNYX_NUMBERS.md)
 uv run video-studio publications list                     # YouTube publications: list | show | create | edit | submit | approve | cancel
 uv run video-studio demo                                  # end-to-end product check, PASS/FAIL table
 uv run video-studio render "Why sleep matters" --out var/demo   # one job locally, no API (needs ffmpeg, espeak-ng)
@@ -252,6 +253,7 @@ Steps in [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 - [docs/pipeline/PIPELINE.md](docs/pipeline/PIPELINE.md): the director pipeline.
 - [docs/EFFECTS.md](docs/EFFECTS.md): the FilmFusion effects pack.
 - [docs/CHANNELS.md](docs/CHANNELS.md), [docs/PUBLICATIONS.md](docs/PUBLICATIONS.md): channel profiles and publishing.
+- [docs/TELNYX_NUMBERS.md](docs/TELNYX_NUMBERS.md): phone numbers that receive SMS verification codes (Telnyx); a person does each signup.
 - [docs/VOICEBOX.md](docs/VOICEBOX.md): bring-your-own Voicebox voices.
 - [docs/NARRATION.md](docs/NARRATION.md): text-to-speech engines, the Fish Audio to Deepgram backup, and their settings.
 - [docs/design/site-to-video.md](docs/design/site-to-video.md): design spec for Site-to-Video, a continuous video idea pipeline from a website (UPS-693).
