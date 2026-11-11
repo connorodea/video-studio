@@ -1,10 +1,12 @@
 """Job execution with explicit state transitions. Used by the Celery task and by tests."""
 
+import contextlib
 import logging
 import shutil
 import time
 import uuid
 from contextvars import copy_context
+from pathlib import Path
 
 from sqlalchemy import and_, func, or_, select, update
 
@@ -54,7 +56,11 @@ def claim(job_id: uuid.UUID) -> Job | None:
     try:
         return _claim(job_id)
     except JobDeferred:
-        _set(job_id, heartbeat_at=utcnow())  # its broker message is alive: requeue_lost must leave it alone
+        # Its broker message is alive: requeue_lost must leave it alone while it stays QUEUED.
+        with session_scope() as db:
+            db.execute(
+                update(Job).where(Job.id == job_id, Job.status == JobStatus.QUEUED).values(heartbeat_at=utcnow())
+            )
         raise
 
 
@@ -174,16 +180,19 @@ def requeue_lost(lost_after_s: int = LOST_QUEUED_AFTER_S) -> list[uuid.UUID]:
 class _Heartbeat:
     """Background thread stamping heartbeat_at while a job runs, independent of progress callbacks."""
 
-    def __init__(self, job_id: uuid.UUID) -> None:
+    def __init__(self, job_id: uuid.UUID, attempt: int | None = None) -> None:
         import threading
 
-        self._job_id, self._stop = job_id, threading.Event()
+        self._job_id, self._attempt, self._stop = job_id, attempt, threading.Event()
         self._thread = threading.Thread(target=self._run, name=f"heartbeat-{job_id}", daemon=True)
 
     def _run(self) -> None:
         while not self._stop.wait(HEARTBEAT_S):
             try:
-                _set(self._job_id, heartbeat_at=utcnow())
+                if self._attempt is None:
+                    _set(self._job_id, heartbeat_at=utcnow())
+                else:
+                    _set_for_attempt(self._job_id, self._attempt, heartbeat_at=utcnow())
             except Exception:  # a missed beat is harmless; the next one retries
                 log.warning("heartbeat failed for %s", self._job_id, exc_info=True)
 
@@ -201,9 +210,111 @@ def _set(job_id: uuid.UUID, **values: object) -> None:
         db.execute(update(Job).where(Job.id == job_id).values(**values))
 
 
+def _set_for_attempt(job_id: uuid.UUID, attempt: int, **values: object) -> bool:
+    """Update a RUNNING job only when `attempt` still holds the active claim."""
+    with session_scope() as db:
+        res = db.execute(
+            update(Job)
+            .where(Job.id == job_id, Job.attempts == attempt, Job.status == JobStatus.RUNNING)
+            .values(**values)
+        )
+        return bool(res.rowcount)
+
+
 def _cancel_requested(job_id: uuid.UUID) -> bool:
     with session_scope() as db:
         return bool(db.scalar(select(Job.cancel_requested).where(Job.id == job_id)))
+
+
+def _attempt_cancelled(job_id: uuid.UUID, attempt: int) -> bool:
+    """True when cancellation was requested or when `attempt` was reaped/superseded."""
+    with session_scope() as db:
+        row = db.execute(select(Job.cancel_requested, Job.attempts, Job.status).where(Job.id == job_id)).one_or_none()
+    if row is None:
+        return True
+    cancel_requested, current_attempts, current_status = row
+    return bool(cancel_requested) or current_attempts != attempt or current_status != JobStatus.RUNNING
+
+
+def _attempt_is_active(job_id: uuid.UUID, attempt: int) -> bool:
+    with session_scope() as db:
+        return (
+            db.scalar(
+                select(Job.id).where(
+                    Job.id == job_id,
+                    Job.attempts == attempt,
+                    Job.status == JobStatus.RUNNING,
+                )
+            )
+            is not None
+        )
+
+
+def _current_status(job_id: uuid.UUID) -> JobStatus:
+    with session_scope() as db:
+        current = db.scalar(select(Job.status).where(Job.id == job_id))
+    return current or JobStatus.FAILED
+
+
+def _prepare_stage_dir(canonical: Path, attempt: int) -> tuple[Path, Path]:
+    """Create an attempt-isolated directory whose leaf name matches `canonical.name` (`str(job.id)`)."""
+    stage_root = canonical.parent / ".attempts" / f"{attempt}-{uuid.uuid4().hex[:8]}"
+    stage_dir = stage_root / canonical.name
+    stage_root.mkdir(parents=True, exist_ok=True)
+    if canonical.is_dir():
+        shutil.copytree(canonical, stage_dir)
+    else:
+        stage_dir.mkdir(parents=True, exist_ok=True)
+    return stage_root, stage_dir
+
+
+def _rewrite_staged_paths(stage_dir: Path, canonical: Path) -> None:
+    """Rewrite staged folder paths in exported timelines before publishing to the canonical job directory."""
+    from urllib.parse import quote
+
+    pairs = [
+        (str(stage_dir.resolve()), str(canonical.resolve())),
+        (str(stage_dir), str(canonical)),
+        (quote(str(stage_dir.resolve()), safe="/:"), quote(str(canonical.resolve()), safe="/:")),
+        (quote(str(stage_dir), safe="/:"), quote(str(canonical), safe="/:")),
+    ]
+    for name in ("edit.otio", "edit.fcpxml", "edit.edl"):
+        path = stage_dir / name
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        updated = text
+        for old, new in pairs:
+            if old != new:
+                updated = updated.replace(old, new)
+        if updated != text:
+            path.write_text(updated, encoding="utf-8")
+
+
+def _publish_stage_dir(stage_dir: Path, canonical: Path) -> None:
+    """Atomically replace `canonical` with `stage_dir` while holding the job row lock."""
+    canonical.parent.mkdir(parents=True, exist_ok=True)
+    if not canonical.exists():
+        stage_dir.replace(canonical)
+        return
+    backup = stage_dir.parent / f"prev-{uuid.uuid4().hex[:8]}"
+    canonical.replace(backup)
+    try:
+        stage_dir.replace(canonical)
+    except Exception:
+        if not canonical.exists() and backup.exists():
+            backup.replace(canonical)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
+
+
+def _cleanup_stage_root(stage_root: Path | None) -> None:
+    if stage_root is None:
+        return
+    attempts_dir = stage_root.parent
+    shutil.rmtree(stage_root, ignore_errors=True)
+    with contextlib.suppress(OSError):
+        attempts_dir.rmdir()
 
 
 def _max_duration_ms(tenant_id: uuid.UUID) -> int:
@@ -214,7 +325,7 @@ def _max_duration_ms(tenant_id: uuid.UUID) -> int:
         return plan_for(db.get(Tenant, tenant_id)).max_video_seconds * 1000
 
 
-def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dict:
+def _run_upload_job(job: Job, attempt: int, settings: Settings, directory: Path, on_progress) -> dict:
     """Caption an uploaded video. The source is read from local storage, or fetched from S3 when missing."""
     from video_studio.asset_library import library_dir
     from video_studio.caption_pipeline import CaptionOptions, run_caption_pipeline
@@ -240,28 +351,50 @@ def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dic
         directory,
         settings,
         CaptionOptions.model_validate(job.options or {}),
-        on_stage=lambda s: _set(job.id, stage=s),
-        is_cancelled=lambda: _cancel_requested(job.id),
+        on_stage=lambda s: _set_for_attempt(job.id, attempt, stage=s),
+        is_cancelled=lambda: _attempt_cancelled(job.id, attempt),
         on_progress=on_progress,
         max_output_ms=_max_duration_ms(job.tenant_id),
         asset_dir=library_dir(settings.data_dir, job.tenant_id),
     )
 
 
-def _run_studio_job(job: Job, settings: Settings, directory, on_progress) -> dict:
+def _run_studio_job(
+    job: Job, attempt: int, settings: Settings, directory: Path, on_progress
+) -> tuple[dict, list[dict]]:
     """A job of the agent video-editing API (video_studio.studio.jobs): transcribe, render, clips and so on."""
-    from video_studio.studio.jobs import Context, run
+    from video_studio.studio.jobs import RUNNERS, Context
 
+    runner = RUNNERS.get(job.kind)
+    if runner is None:
+        raise RenderError(f"unknown job kind {job.kind!r}")
     ctx = Context(
         job,
         settings,
         directory,
-        lambda s: _set(job.id, stage=s),
-        lambda: _cancel_requested(job.id),
+        lambda s: _set_for_attempt(job.id, attempt, stage=s),
+        lambda: _attempt_cancelled(job.id, attempt),
         on_progress,
         _max_duration_ms(job.tenant_id),
     )
-    return run(ctx)
+    summary = runner(ctx)
+    charges = list(summary.pop("usage", []))
+    summary["charged"] = charges
+    ctx.on_progress(1.0, "done")
+    return summary, charges
+
+
+def _record_studio_usage(db, job: Job, summary: dict, charges: list[dict]) -> None:
+    if not charges:
+        return
+    from video_studio.db import StudioProject
+    from video_studio.studio import usage as studio_meter
+
+    project_id = summary.get("project_id")
+    pid = uuid.UUID(project_id) if project_id else None
+    if pid is not None and db.get(StudioProject, pid) is None:
+        pid = None
+    studio_meter.record(db, job.tenant_id, charges, job.id, pid)
 
 
 def _voiceover(job: Job, settings: Settings):
@@ -386,19 +519,22 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
 def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
     job = claim(job_id)
     if job is None:
-        with session_scope() as db:
-            current = db.scalar(select(Job.status).where(Job.id == job_id))
-        return current or JobStatus.FAILED
+        return _current_status(job_id)
+    attempt = job.attempts
     from video_studio.observability import bind
 
     bind(job_id=str(job.id), tenant_id=str(job.tenant_id))
     from video_studio.telemetry import set_job_context
 
     set_job_context(str(job.id), str(job.tenant_id))
-    log.info("job started", extra={"attempt": job.attempts})
+    log.info("job started", extra={"attempt": attempt})
     from video_studio.templates import Look, get_template
 
-    directory = None
+    canonical: Path | None = None
+    stage_root: Path | None = None
+    stage_dir: Path | None = None
+    studio = False
+    studio_charges: list[dict] = []
     last = {"t": 0.0, "p": -1.0}
 
     def on_progress(fraction: float, detail: str) -> None:
@@ -407,101 +543,159 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
         if fraction < 1.0 and now - last["t"] < 0.5 and fraction - last["p"] < 0.02:
             return
         last.update(t=now, p=fraction)
-        _set(job_id, progress=fraction, detail=detail[:160])
+        _set_for_attempt(job_id, attempt, progress=fraction, detail=detail[:160])
 
     try:
-        with _Heartbeat(job_id):
-            directory = job_dir(settings.data_dir, job.tenant_id, job.id)
-            uploaded = job.source_upload_id is not None
-            studio = job.kind != "video"
-            voiceover = None
-            if not uploaded and not studio:
-                template = get_template(job.template)
-                opts = job.options or {}
-                look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
-                providers = providers or _job_providers(settings, template, job.tenant_id, opts)
-                if opts.get("script"):
-                    providers = _with_custom_script(providers, job.options["script"])
-            captions = None if uploaded or studio else _caption_choice(job, settings)
-            if captions is not None and providers is not None and providers.director is not None:
-                # The director renders its own captions; a job that picks its caption look runs the one-shot pipeline.
-                from dataclasses import replace
-
-                providers = replace(providers, director=None)
-            if not uploaded and not studio:
-                voiceover = _voiceover(job, settings)
-            if studio:
-                summary = _run_studio_job(job, settings, directory, on_progress)
-            elif uploaded:
-                summary = _run_upload_job(job, settings, directory, on_progress)
-            else:
-                summary = run_pipeline(
-                    job.topic,
-                    directory,
-                    providers,
-                    settings,
-                    on_stage=lambda s: _set(job_id, stage=s),
-                    is_cancelled=lambda: _cancel_requested(job_id),
-                    on_progress=on_progress,
-                    template=template,
-                    max_duration_ms=_max_duration_ms(job.tenant_id),
-                    look=look,
-                    voiceover=voiceover,
-                    **({"captions": captions} if captions is not None else {}),
-                )
-            if not uploaded and not studio:
-                _record_visuals(summary, job, settings)
-            if (job.options or {}).get("caption_language"):
-                summary["caption_language"] = job.options["caption_language"]
-            if not studio:
-                from video_studio.metadata import write_bundle
-
-                try:
-                    summary["metadata"] = write_bundle(directory, settings)
-                except Exception:  # the video is done; a missing title/cover must not fail the job
-                    log.warning("job %s metadata bundle failed", job_id, exc_info=True)
-    except Cancelled:
-        _set(job_id, status=JobStatus.CANCELLED, finished_at=utcnow())
-        return JobStatus.CANCELLED
-    except (ProviderError, RenderError, OSError) as exc:
-        retryable = getattr(exc, "retryable", isinstance(exc, OSError))
-        log.warning("job %s failed (retryable=%s): %s", job_id, retryable, exc)
-        if retryable and not final_attempt:
-            _set(job_id, status=JobStatus.QUEUED, error=str(exc)[:2000])
-            raise RetryableJobError(str(exc)) from exc
-        partial = _partial(directory) if directory is not None and directory.is_dir() else None
-        _set(job_id, status=JobStatus.FAILED, error=str(exc)[:2000], finished_at=utcnow(), result=partial)
-        return JobStatus.FAILED
-    except Exception as exc:
-        log.exception("job %s crashed", job_id)
-        _set(job_id, status=JobStatus.FAILED, error=f"internal error: {type(exc).__name__}", finished_at=utcnow())
-        return JobStatus.FAILED
-    if settings.storage_backend == "s3":
-        from video_studio.objectstore import from_settings, object_key
-
         try:
-            store = from_settings(settings)
-            for name in available_downloads(directory, only_existing=studio):
-                store.put_file(object_key(job.tenant_id, job.id, name), directory / name, DOWNLOADABLE[name])
-        except Exception as exc:
-            log.warning("job %s upload failed: %s", job_id, exc)
-            if not final_attempt:
-                _set(job_id, status=JobStatus.QUEUED, error=f"upload failed: {type(exc).__name__}")
+            with _Heartbeat(job_id, attempt):
+                canonical = job_dir(settings.data_dir, job.tenant_id, job.id)
+                uploaded = job.source_upload_id is not None
+                studio = job.kind != "video"
+                voiceover = None
+                if not uploaded and not studio:
+                    template = get_template(job.template)
+                    opts = job.options or {}
+                    look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
+                    providers = providers or _job_providers(settings, template, job.tenant_id, opts)
+                    if opts.get("script"):
+                        providers = _with_custom_script(providers, job.options["script"])
+                captions = None if uploaded or studio else _caption_choice(job, settings)
+                if captions is not None and providers is not None and providers.director is not None:
+                    # Director renders its own captions; a job picking its caption look runs the one-shot pipeline.
+                    from dataclasses import replace
+
+                    providers = replace(providers, director=None)
+                if not uploaded and not studio:
+                    voiceover = _voiceover(job, settings)
+                stage_root, stage_dir = _prepare_stage_dir(canonical, attempt)
+                if studio:
+                    summary, studio_charges = _run_studio_job(job, attempt, settings, stage_dir, on_progress)
+                elif uploaded:
+                    summary = _run_upload_job(job, attempt, settings, stage_dir, on_progress)
+                else:
+                    summary = run_pipeline(
+                        job.topic,
+                        stage_dir,
+                        providers,
+                        settings,
+                        on_stage=lambda s: _set_for_attempt(job_id, attempt, stage=s),
+                        is_cancelled=lambda: _attempt_cancelled(job_id, attempt),
+                        on_progress=on_progress,
+                        template=template,
+                        max_duration_ms=_max_duration_ms(job.tenant_id),
+                        look=look,
+                        voiceover=voiceover,
+                        **({"captions": captions} if captions is not None else {}),
+                    )
+                if not uploaded and not studio:
+                    _record_visuals(summary, job, settings)
+                if (job.options or {}).get("caption_language"):
+                    summary["caption_language"] = job.options["caption_language"]
+                if not studio:
+                    from video_studio.metadata import write_bundle
+
+                    try:
+                        summary["metadata"] = write_bundle(stage_dir, settings)
+                    except Exception:  # the video is done; a missing title/cover must not fail the job
+                        log.warning("job %s metadata bundle failed", job_id, exc_info=True)
+                else:
+                    _rewrite_staged_paths(stage_dir, canonical)
+        except Cancelled:
+            with session_scope() as db:
+                row = db.execute(select(Job).where(Job.id == job_id).with_for_update()).scalar_one_or_none()
+                if row is None or row.attempts != attempt or row.status != JobStatus.RUNNING:
+                    return row.status if row is not None else JobStatus.FAILED
+                row.status, row.finished_at = JobStatus.CANCELLED, utcnow()
+            return JobStatus.CANCELLED
+        except (ProviderError, RenderError, OSError) as exc:
+            retryable = getattr(exc, "retryable", isinstance(exc, OSError))
+            log.warning("job %s failed (retryable=%s): %s", job_id, retryable, exc)
+            requeue = False
+            with session_scope() as db:
+                row = db.execute(select(Job).where(Job.id == job_id).with_for_update()).scalar_one_or_none()
+                if row is None or row.attempts != attempt or row.status != JobStatus.RUNNING:
+                    return row.status if row is not None else JobStatus.FAILED
+                if stage_dir is not None and stage_dir.is_dir() and canonical is not None:
+                    shutil.rmtree(stage_dir / "work", ignore_errors=True)
+                    if any(stage_dir.iterdir()):
+                        _publish_stage_dir(stage_dir, canonical)
+                if retryable and not final_attempt:
+                    row.status = JobStatus.QUEUED
+                    row.error = str(exc)[:2000]
+                    requeue = True
+                else:
+                    partial = _partial(canonical) if canonical is not None and canonical.is_dir() else None
+                    row.status = JobStatus.FAILED
+                    row.error = str(exc)[:2000]
+                    row.finished_at = utcnow()
+                    row.result = partial
+            if requeue:
                 raise RetryableJobError(str(exc)) from exc
-            _set(job_id, status=JobStatus.FAILED, error="upload failed", finished_at=utcnow())
             return JobStatus.FAILED
-    # Render intermediates are only needed while rendering; edits and exports reuse script, media and narration.
-    shutil.rmtree(directory / "work", ignore_errors=True)
-    _set(
-        job_id,
-        status=JobStatus.SUCCEEDED,
-        result=summary,
-        stage=None,
-        progress=1.0,
-        detail="done",
-        finished_at=utcnow(),
-    )
-    log.info(
-        "job succeeded", extra={"duration_ms": summary.get("duration_ms"), "size_bytes": summary.get("size_bytes")}
-    )
-    return JobStatus.SUCCEEDED
+        except Exception as exc:
+            log.exception("job %s crashed", job_id)
+            with session_scope() as db:
+                row = db.execute(select(Job).where(Job.id == job_id).with_for_update()).scalar_one_or_none()
+                if row is None or row.attempts != attempt or row.status != JobStatus.RUNNING:
+                    return row.status if row is not None else JobStatus.FAILED
+                row.status = JobStatus.FAILED
+                row.error = f"internal error: {type(exc).__name__}"
+                row.finished_at = utcnow()
+            return JobStatus.FAILED
+
+        if not _attempt_is_active(job_id, attempt):
+            return _current_status(job_id)
+
+        if settings.storage_backend == "s3":
+            from video_studio.objectstore import from_settings, object_key
+
+            try:
+                store = from_settings(settings)
+                for name in available_downloads(stage_dir, only_existing=studio):
+                    if not _attempt_is_active(job_id, attempt):
+                        return _current_status(job_id)
+                    store.put_file(object_key(job.tenant_id, job.id, name), stage_dir / name, DOWNLOADABLE[name])
+            except Exception as exc:
+                log.warning("job %s upload failed: %s", job_id, exc)
+                requeue = False
+                with session_scope() as db:
+                    row = db.execute(select(Job).where(Job.id == job_id).with_for_update()).scalar_one_or_none()
+                    if row is None or row.attempts != attempt or row.status != JobStatus.RUNNING:
+                        return row.status if row is not None else JobStatus.FAILED
+                    if stage_dir is not None and stage_dir.is_dir() and canonical is not None:
+                        shutil.rmtree(stage_dir / "work", ignore_errors=True)
+                        if any(stage_dir.iterdir()):
+                            _publish_stage_dir(stage_dir, canonical)
+                    if not final_attempt:
+                        row.status = JobStatus.QUEUED
+                        row.error = f"upload failed: {type(exc).__name__}"
+                        requeue = True
+                    else:
+                        row.status = JobStatus.FAILED
+                        row.error = "upload failed"
+                        row.finished_at = utcnow()
+                if requeue:
+                    raise RetryableJobError(str(exc)) from exc
+                return JobStatus.FAILED
+
+        # Render intermediates are only needed while rendering; edits and exports reuse script, media and narration.
+        shutil.rmtree(stage_dir / "work", ignore_errors=True)
+        with session_scope() as db:
+            row = db.execute(select(Job).where(Job.id == job_id).with_for_update()).scalar_one_or_none()
+            if row is None or row.attempts != attempt or row.status != JobStatus.RUNNING:
+                return row.status if row is not None else JobStatus.FAILED
+            _publish_stage_dir(stage_dir, canonical)
+            if studio:
+                _record_studio_usage(db, job, summary, studio_charges)
+            row.status = JobStatus.SUCCEEDED
+            row.result = summary
+            row.stage = None
+            row.progress = 1.0
+            row.detail = "done"
+            row.finished_at = utcnow()
+        log.info(
+            "job succeeded", extra={"duration_ms": summary.get("duration_ms"), "size_bytes": summary.get("size_bytes")}
+        )
+        return JobStatus.SUCCEEDED
+    finally:
+        _cleanup_stage_root(stage_root)
