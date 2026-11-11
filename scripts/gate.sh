@@ -1,19 +1,47 @@
 #!/usr/bin/env bash
 # Local quality gate. GitHub Actions is disabled for this repo; this is the merge bar.
-# Usage: scripts/gate.sh          lint + full test suite (needs Postgres on :55432)
+# Usage: scripts/gate.sh          lint + full test suite with coverage >= VS_GATE_COV_MIN (default 70%; Postgres :55432)
 #        scripts/gate.sh --docker  also builds the stack and renders one job end to end
-#        scripts/gate.sh --web     also lints, type-checks and builds the Next.js dashboard
+#        scripts/gate.sh --web     also lints, type-checks, unit-tests and builds the Next.js dashboard
+#        scripts/gate.sh --e2e     also runs Playwright browser end-to-end tests in web/
 #        scripts/gate.sh --remote  runs migrations + tests on Modal (scripts/modal_gate.py); automatic under load
 #        scripts/gate.sh --post-status  on success, marks HEAD green on GitHub (status "local-gate"),
 #                                       which the main branch ruleset requires before a PR can merge
 set -euo pipefail
-cd "$(dirname "$0")/.."
+
+do_docker=0
+do_web=0
+do_e2e=0
+do_remote_flag=0
+do_post_status=0
+for arg in "$@"; do
+  case "$arg" in
+    --docker) do_docker=1 ;;
+    --web) do_web=1 ;;
+    --e2e) do_e2e=1 ;;
+    --remote) do_remote_flag=1 ;;
+    --post-status) do_post_status=1 ;;
+    *)
+      echo "unknown argument: $arg (usage: scripts/gate.sh [--docker] [--web] [--e2e] [--remote] [--post-status])" >&2
+      exit 2
+      ;;
+  esac
+done
+
+COV_MIN="${VS_GATE_COV_MIN:-70}"
+if [[ ! "$COV_MIN" =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$COV_MIN" 'BEGIN { exit !(v >= 0 && v <= 100) }'; then
+  echo "invalid VS_GATE_COV_MIN='$COV_MIN' (must be a number between 0 and 100)" >&2
+  exit 2
+fi
+
+ROOT="${VS_GATE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+cd "$ROOT"
 export DOCKER_CONTEXT="${DOCKER_CONTEXT:-orbstack}"
 
 # Optional features (Whisper alignment, YouTube publishing) have tests too: install every extra so a fresh
 # checkout runs the same suite as a long-lived one.
 uv sync -q --all-extras
-if [[ " $* " == *" --post-status "* ]]; then
+if (( do_post_status )); then
   # The status names a commit, so the tested tree must be exactly that commit and GitHub must have it.
   [[ -z "$(git status --porcelain)" ]] || { echo "--post-status needs a clean tree" >&2; exit 1; }
   git fetch -q origin
@@ -25,7 +53,7 @@ fi
 # The Modal profile is connorodea unless MODAL_PROFILE says otherwise.
 MODAL_VERSION=1.4.3
 remote="${VS_GATE_REMOTE:-}"
-[[ " $* " == *" --remote "* ]] && remote=1
+(( do_remote_flag )) && remote=1
 if [[ -z "$remote" ]]; then
   load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print int($2)}' || true)
   [[ -n "$load" ]] || load=$(awk '{print int($1)}' /proc/loadavg 2>/dev/null || echo 0)
@@ -40,33 +68,56 @@ echo "== licenses"; uv run python scripts/license_check.py | tail -1
 if [[ "$remote" == 1 ]]; then
   echo "== migrations + tests (modal)"
   modal_args=()
-  [[ " $* " == *" --post-status "* ]] && modal_args+=(--require-clean)
+  (( do_post_status )) && modal_args+=(--require-clean)
   # uvx gets its own small cache: under load the shared uv cache lock is held for hours by other syncs, and the
   # remote path exists precisely for that situation.
   UV_CACHE_DIR="${VS_GATE_UVX_CACHE:-${TMPDIR:-/tmp}/vs-gate-uvx}" MODAL_PROFILE="${MODAL_PROFILE:-connorodea}" \
     uvx -q --from "modal==$MODAL_VERSION" modal run scripts/modal_gate.py ${modal_args[@]+"${modal_args[@]}"}
 else
-# A Postgres already answering on :55432 (another worktree's stack, or a host server) is reused: each
-# checkout gets its own test database (tests/conftest.py), so parallel gates no longer collide on the port.
-if nc -z 127.0.0.1 55432 2>/dev/null; then echo "== postgres (reusing :55432)"; docker compose up -d --wait redis >/dev/null
-else echo "== postgres"; docker compose up -d --wait postgres redis >/dev/null; fi
-# Alembic needs an explicit database: without one it falls back to config.py's localhost:5432 default. Two
-# separate commands, because set -e ignores a failure on the left of && and the gate would carry on.
-mig_db="video_studio_migcheck_$(python3 -c 'import hashlib,os;print(hashlib.sha1(os.getcwd().encode()).hexdigest()[:8])')"
-export VS_DATABASE_URL="postgresql+psycopg://video:video@localhost:55432/$mig_db"
-echo "== migrations"
-PGPASSWORD=video psql -h localhost -p 55432 -U video -d postgres -qc "DROP DATABASE IF EXISTS \"$mig_db\"" -c "CREATE DATABASE \"$mig_db\""
-uv run alembic upgrade head >/dev/null
-uv run alembic check
-unset VS_DATABASE_URL
-echo "== tests"; uv run pytest -q
+  # A Postgres already answering on :55432 (another worktree's stack, or a host server) is reused: each
+  # checkout gets its own test database (tests/conftest.py), so parallel gates no longer collide on the port.
+  if nc -z 127.0.0.1 55432 2>/dev/null; then echo "== postgres (reusing :55432)"; docker compose up -d --wait redis >/dev/null
+  else echo "== postgres"; docker compose up -d --wait postgres redis >/dev/null; fi
+  # Alembic needs an explicit database: without one it falls back to config.py's localhost:5432 default. Two
+  # separate commands, because set -e ignores a failure on the left of && and the gate would carry on.
+  mig_db="video_studio_migcheck_$(python3 -c 'import hashlib,os;print(hashlib.sha1(os.getcwd().encode()).hexdigest()[:8])')"
+  export VS_DATABASE_URL="postgresql+psycopg://video:video@localhost:55432/$mig_db"
+  echo "== migrations"
+  PGPASSWORD=video psql -h localhost -p 55432 -U video -d postgres -qc "DROP DATABASE IF EXISTS \"$mig_db\"" -c "CREATE DATABASE \"$mig_db\""
+  uv run alembic upgrade head >/dev/null
+  uv run alembic check
+  unset VS_DATABASE_URL
+
+  default_cov_file=""
+  if [[ -z "${COVERAGE_FILE:-}" ]]; then
+    default_cov_file="${TMPDIR:-/tmp}/vs-gate.coverage.$$"
+    trap 'rm -f "$default_cov_file"' EXIT
+  fi
+  echo "== tests (cov >= ${COV_MIN}%)"
+  COVERAGE_FILE="${COVERAGE_FILE:-$default_cov_file}" uv run pytest -q \
+    --cov=video_studio \
+    --cov-report=term-missing:skip-covered \
+    --cov-fail-under="$COV_MIN"
+  if [[ -n "$default_cov_file" ]]; then
+    rm -f "$default_cov_file"
+    trap - EXIT
+  fi
 fi
 
-if [[ " $* " == *" --web "* ]]; then
-  echo "== web"; (cd web && pnpm install --frozen-lockfile --silent && pnpm -s lint && pnpm -s typecheck && pnpm -s build >/dev/null)
+if (( do_web )); then
+  echo "== web"
+  (cd web && pnpm install --frozen-lockfile --silent && pnpm -s lint && pnpm -s typecheck && pnpm -s test:unit && pnpm -s build >/dev/null)
 fi
 
-if [[ " $* " == *" --docker "* ]]; then
+if (( do_e2e )); then
+  echo "== web e2e"
+  if (( ! do_web )); then
+    (cd web && pnpm install --frozen-lockfile --silent)
+  fi
+  (cd web && pnpm -s e2e)
+fi
+
+if (( do_docker )); then
   echo "== docker e2e"
   docker compose up -d --build --wait api worker >/dev/null
   key=$(docker compose exec -T api video-studio create-tenant "gate-$(date +%s)" | python3 -c 'import json,sys;print(json.load(sys.stdin)["api_key"])')
@@ -82,11 +133,17 @@ if [[ " $* " == *" --docker "* ]]; then
   ffprobe -v error -show_entries stream=codec_name,width,height:format=duration -of compact "$tmp"
   rm -f "$tmp"
 fi
-if [[ " $* " == *" --post-status "* ]]; then
+
+if (( do_post_status )); then
   ran="lint format licenses migrations tests"
-  [[ "$remote" == 1 ]] && ran+=" (modal)"
-  [[ " $* " == *" --web "* ]] && ran+=" web"
-  [[ " $* " == *" --docker "* ]] && ran+=" docker-e2e"
+  if [[ "$remote" == 1 ]]; then
+    ran+=" (modal)"
+  else
+    ran+=" (cov>=${COV_MIN}%)"
+  fi
+  (( do_web )) && ran+=" web+unit"
+  (( do_e2e )) && ran+=" web-e2e"
+  (( do_docker )) && ran+=" docker-e2e"
   sha="$(git rev-parse HEAD)"
   repo="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
   env -u GITHUB_TOKEN gh api -X POST "repos/$repo/statuses/$sha" -f state=success -f context=local-gate \
