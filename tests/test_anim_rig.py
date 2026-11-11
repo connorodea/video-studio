@@ -260,6 +260,16 @@ def test_a_pivot_outside_the_view_box_is_reported_with_a_shifted_origin() -> Non
     ]
 
 
+def test_a_view_box_that_differs_from_the_svg_is_reported() -> None:
+    assert check_rig(_manifest(view_box=[0, 20, 220, 300]), GOOD_SVG) == [
+        "view_box 0 20 220 300 differs from the SVG viewBox 10 20 200 300"
+    ]
+    assert check_rig(_manifest(), GOOD_SVG.replace("10 20 200 300", "10,20,200,300")) == []
+    assert check_rig(_manifest(), GOOD_SVG.replace(' viewBox="10 20 200 300"', "")) == [
+        "the SVG root has no viewBox with four numbers"
+    ]
+
+
 def test_duplicate_parts_swapped_limits_and_an_empty_view_box_are_reported() -> None:
     doc = _good()
     doc["parts"].append(copy.deepcopy(doc["parts"][4]))

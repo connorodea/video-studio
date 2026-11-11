@@ -99,14 +99,16 @@ class SvgParseError(ValueError):
     """The SVG text is not well-formed XML, or it declares a DOCTYPE or an entity."""
 
 
-def parse_svg_ids(svg_text: str) -> dict[str, tuple[str, ...]]:
-    """Map every element id in the SVG to the ids of its ancestors, nearest first."""
+def _parse_svg(svg_text: str) -> ET.Element:
     if _FORBIDDEN_XML.search(svg_text):
         raise SvgParseError("the SVG declares a DOCTYPE or an entity, which a rig may not use")
     try:
-        root = ET.fromstring(svg_text)  # noqa: S314 - DOCTYPE and ENTITY are refused above
+        return ET.fromstring(svg_text)  # noqa: S314 - DOCTYPE and ENTITY are refused above
     except ET.ParseError as exc:
         raise SvgParseError(f"the SVG is not well-formed XML: {exc}") from exc
+
+
+def _ids_with_ancestors(root: ET.Element) -> dict[str, tuple[str, ...]]:
     found: dict[str, tuple[str, ...]] = {}
 
     def walk(node: ET.Element, ancestors: tuple[str, ...]) -> None:
@@ -121,13 +123,34 @@ def parse_svg_ids(svg_text: str) -> dict[str, tuple[str, ...]]:
     return found
 
 
+def parse_svg_ids(svg_text: str) -> dict[str, tuple[str, ...]]:
+    """Map every element id in the SVG to the ids of its ancestors, nearest first."""
+    return _ids_with_ancestors(_parse_svg(svg_text))
+
+
+def _svg_view_box(root: ET.Element) -> tuple[float, ...] | None:
+    try:
+        numbers = tuple(float(n) for n in re.split(r"[\s,]+", (root.get("viewBox") or "").strip()))
+    except ValueError:
+        return None
+    return numbers if len(numbers) == 4 else None
+
+
 def check_rig(manifest: RigManifest, svg_text: str) -> list[str]:
     """Every way the manifest and the SVG disagree, as plain sentences. An empty list means the rig can be posed."""
     try:
-        svg_ids = parse_svg_ids(svg_text)
+        root = _parse_svg(svg_text)
     except SvgParseError as exc:
         return [str(exc)]
+    svg_ids = _ids_with_ancestors(root)
     out: list[str] = []
+    # Pivots are in view-box units, so they mean nothing unless both files name the same box.
+    drawn = _svg_view_box(root)
+    if drawn is None:
+        out.append("the SVG root has no viewBox with four numbers")
+    elif drawn != tuple(manifest.view_box):
+        box = " ".join(f"{n:g}" for n in drawn)
+        out.append(f"view_box {' '.join(f'{n:g}' for n in manifest.view_box)} differs from the SVG viewBox {box}")
     part_ids = [p.id for p in manifest.parts]
     out += [f"part id {i} is used twice" for i in sorted({i for i in part_ids if part_ids.count(i) > 1})]
     known = set(part_ids)
