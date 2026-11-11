@@ -64,6 +64,11 @@ def _write(job_dir: Path, name: str, model) -> Path:
     return path
 
 
+def _given(**options) -> dict:
+    """The options the caller gave. One left out keeps the stage's default (the pipeline's `params` default)."""
+    return {name: value for name, value in options.items() if value is not None}
+
+
 def _run(args: argparse.Namespace, name: str, work) -> int:
     """Run one stage: `work(job_dir, ask)` returns the stage output, which is written to DIR/`name`."""
     from video_studio.providers.base import ProviderError
@@ -86,9 +91,7 @@ def _brief(args: argparse.Namespace) -> int:
         return plan.brief(
             args.topic,
             ask,
-            audience=args.audience,
-            target_duration_s=args.target_duration_s,
-            language=args.language,
+            **_given(audience=args.audience, target_duration_s=args.target_duration_s, language=args.language),
         )
 
     return _run(args, BRIEF, work)
@@ -110,7 +113,7 @@ def _cast(args: argparse.Namespace) -> int:
         from video_studio.anim.contracts import Brief, Claims
 
         brief = _read(job_dir, BRIEF, Brief)
-        return plan.cast(brief, _read(job_dir, CLAIMS, Claims), ask, show_id=args.show_id)
+        return plan.cast(brief, _read(job_dir, CLAIMS, Claims), ask, **_given(show_id=args.show_id))
 
     return _run(args, CAST, work)
 
@@ -134,29 +137,23 @@ def _shotplan(args: argparse.Namespace) -> int:
         from video_studio.anim import plan
         from video_studio.anim.contracts import Canvas, Cast, DialogueScript
 
-        try:
-            width, _, height = args.canvas.lower().partition("x")
-            canvas = Canvas(width=int(width), height=int(height))
-        except (ValueError, ValidationError) as exc:
-            raise Stop(
-                "--canvas must be WIDTHxHEIGHT, for example 1920x1080 (width 480 to 7680, height 480 to 4320)."
-            ) from exc
+        canvas = None
+        if args.canvas is not None:
+            try:
+                width, _, height = args.canvas.lower().partition("x")
+                canvas = Canvas(width=int(width), height=int(height))
+            except (ValueError, ValidationError) as exc:
+                raise Stop(
+                    "--canvas must be WIDTHxHEIGHT, for example 1920x1080 (width 480 to 7680, height 480 to 4320)."
+                ) from exc
         script = _read(job_dir, SCRIPT, DialogueScript)
-        return plan.shotplan(
-            script,
-            _read(job_dir, CAST, Cast),
-            ask,
-            canvas=canvas,
-            fps=args.fps,
-            language=args.language,
-            episode_id=args.episode_id,
-        )
+        options = _given(canvas=canvas, fps=args.fps, language=args.language, episode_id=args.episode_id)
+        return plan.shotplan(script, _read(job_dir, CAST, Cast), ask, **options)
 
     return _run(args, EPISODE, work)
 
 
 def register(sub: argparse._SubParsersAction) -> None:
-    from video_studio.anim.contracts import DEFAULT_AUDIENCE, DEFAULT_LANGUAGE, DEFAULT_SHOW_ID, FORMAT
     from video_studio.cli import subcommands
 
     g = subcommands(sub, "anim", help="Character explainer cartoon: plan stages (brief, research, cast, script, shots)")
@@ -169,16 +166,15 @@ def register(sub: argparse._SubParsersAction) -> None:
 
     p = stage("brief", "Topic -> brief.json: audience, goal, tone, length and the real steps to act out", _brief)
     p.add_argument("--topic", required=True, help="what the video explains")
-    p.add_argument("--audience", default=DEFAULT_AUDIENCE)
-    p.add_argument("--target-duration-s", type=int, default=FORMAT.duration_s.target, metavar="SECONDS")
-    p.add_argument("--language", default=DEFAULT_LANGUAGE)
+    p.add_argument("--audience", default=None, help="who the video is for (default: the pipeline's)")
+    p.add_argument("--target-duration-s", type=int, default=None, metavar="SECONDS")
+    p.add_argument("--language", default=None, help="spoken language, for example en")
     stage("research", "brief.json -> claims.json: the facts the script may state, each with a source", _research)
     p = stage("cast", "brief.json + claims.json -> cast.json: original characters and locations", _cast)
-    p.add_argument("--show-id", default=DEFAULT_SHOW_ID)
+    p.add_argument("--show-id", default=None)
     stage("script", "brief.json + claims.json + cast.json -> script.json: the dialogue, checked in code", _script)
     p = stage("shotplan", "script.json + cast.json -> episode.draft.json: shots with estimated frames", _shotplan)
-    size = f"{FORMAT.canvas.width}x{FORMAT.canvas.height}"
-    p.add_argument("--canvas", default=size, metavar="WIDTHxHEIGHT", help=f"output size (default {size})")
-    p.add_argument("--fps", type=int, default=FORMAT.fps, choices=(24, 25, 30, 60))
-    p.add_argument("--language", default=DEFAULT_LANGUAGE)
+    p.add_argument("--canvas", default=None, metavar="WIDTHxHEIGHT", help="output size, for example 1920x1080")
+    p.add_argument("--fps", type=int, default=None, choices=(24, 25, 30, 60))
+    p.add_argument("--language", default=None, help="spoken language, for example en or en-US")
     p.add_argument("--episode-id", default=None, help="default: made from the script title")

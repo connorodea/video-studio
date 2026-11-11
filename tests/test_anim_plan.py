@@ -775,6 +775,38 @@ def test_shotplan_refuses_bad_settings_without_a_call(script_doc: DialogueScript
     assert d.chat.calls == []
 
 
+def test_a_script_that_does_not_fit_the_cast_spends_no_attempt(script_doc: DialogueScript, cast_doc: Cast) -> None:
+    # cast.json was written again after script.json: floaty is gone and so is the bowl room.
+    smaller = cast_doc.model_copy(update={"characters": cast_doc.characters[:2], "locations": cast_doc.locations[:1]})
+    d = director([])
+    with pytest.raises(PlanError) as refused:
+        plan.shotplan(script_doc, smaller, d.ask)
+    assert d.chat.calls == []
+    message = str(refused.value)
+    assert message.startswith("The script and the cast do not fit together, so no shot plan was made:")
+    assert "who is not in the cast" in message and message.endswith("Run the script stage again for this cast.")
+    assert "scene sc2 is at bowl_room, which is not a location of the cast" in refused.value.problems
+    assert plan.shotplan_input_problems(script_doc, cast_doc) == []
+
+
+def test_a_failed_call_does_not_send_an_older_reply_back(brief_doc: Brief) -> None:
+    replies = iter([research_reply(), None, research_reply()])
+    prompts = []
+
+    def ask(step, role, system, user, schema, temperature=0.3):
+        if step == "anim:research:check":
+            return schema.model_validate(verdicts(unsupported={"c1": "wrong"}) if len(prompts) == 1 else verdicts())
+        prompts.append(user)
+        reply = next(replies)
+        if reply is None:
+            raise ProviderError("OpenRouter failed during anim:research: HTTP 503", retryable=True)
+        return schema.model_validate(reply)
+
+    plan.research(brief_doc, ask)
+    assert "Previous reply:" in prompts[1] and "claim c1 was not confirmed" in prompts[1]
+    assert "Previous reply:" not in prompts[2] and "HTTP 503" in prompts[2]
+
+
 def test_other_canvas_and_frame_rate_still_give_a_valid_episode(script_doc: DialogueScript, cast_doc: Cast) -> None:
     d = director([said("anim:shotplan", shotplan_reply(script_reply()))])
     episode = plan.shotplan(

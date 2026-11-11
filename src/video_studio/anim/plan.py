@@ -228,6 +228,7 @@ def _attempt_loop[R: BaseModel, T](
         step = f"anim:{stage}" if attempt == 0 else f"anim:{stage}:retry"
         prompt = user + (_revision(previous, problems) if problems else "")
         try:
+            previous = ""  # a call that fails leaves no reply to revise
             reply = llm(step, role, system, prompt, reply_model, temperature=temperature)
             previous = reply.model_dump_json()
             output, problems = build(reply)
@@ -846,6 +847,31 @@ def build_episode(
     return (episode, []) if not problems else (None, problems)
 
 
+def shotplan_input_problems(script: DialogueScript, cast: Cast) -> list[str]:
+    """What is wrong with the script for this cast that no shot plan can repair: the model plans shots, it does not
+    rewrite the script. Found before any call, so no attempt is spent on it."""
+    members = {c.id for c in cast.characters}
+    places = {loc.id for loc in cast.locations}
+    lines = script.lines()
+    out = [
+        f"line {line.line_id} is spoken by {line.speaker_id}, who is not in the cast"
+        for _, line in lines
+        if line.speaker_id not in members
+    ]
+    out += [
+        f"scene {scene.id} is at {scene.location_id}, which is not a location of the cast"
+        for scene in script.scenes
+        if scene.location_id not in places
+    ]
+    out += _id_problems("line", [line.line_id for _, line in lines])
+    out += _id_problems("scene", [scene.id for scene in script.scenes])
+    if len(script.title) < 3:
+        out.append("the title must have at least 3 characters")
+    if not lines:
+        out.append("the script has no lines")
+    return out
+
+
 def shotplan(
     script: DialogueScript,
     cast: Cast,
@@ -869,6 +895,15 @@ def shotplan(
         raise PlanError("shotplan", [], f"The language {language!r} must look like 'en' or 'en-US'.")
     if fps not in EPISODE_FPS:
         raise PlanError("shotplan", [], f"The frame rate must be one of {', '.join(map(str, EPISODE_FPS))}.")
+    mismatch = shotplan_input_problems(script, cast)
+    if mismatch:
+        raise PlanError(
+            "shotplan",
+            mismatch,
+            "The script and the cast do not fit together, so no shot plan was made: "
+            + "; ".join(mismatch[:6])
+            + ". Run the script stage again for this cast.",
+        )
     system = SHOTPLAN_SYSTEM.format(
         min_shots=fmt.shots.count.min,
         max_shots=fmt.shots.count.max,
