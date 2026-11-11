@@ -698,7 +698,7 @@ def build_make_custom_app(
                     },
                 },
                 "detach": {
-                    "url": f"{base}/v1/webhooks/subscriptions/{{webhook.externalHookId}}",
+                    "url": f"{base}/v1/webhooks/subscriptions/{{{{webhook.externalHookId}}}}",
                     "method": "DELETE",
                 },
                 "output": {
@@ -865,7 +865,7 @@ def build_zapier_app_definition(
                         },
                     },
                     "performUnsubscribe": {
-                        "url": f"{base}/v1/webhooks/subscriptions/{{bundle.subscribeData.id}}",
+                        "url": f"{base}/v1/webhooks/subscriptions/{{{{bundle.subscribeData.id}}}}",
                         "method": "DELETE",
                     },
                     "perform": {
@@ -909,6 +909,14 @@ def _require_mapping(obj: Any, path: str) -> Mapping[str, Any]:
 def _require_https_in_descriptor(url: Any, path: str) -> None:
     if not isinstance(url, str) or webhooks.url_shape_problem(url) is not None:
         raise AutomationConnectorError(f"{path} must be a valid https URL")
+
+
+def _require_unsubscribe_template_url(url: Any, *, placeholder: str, path: str) -> None:
+    if not isinstance(url, str) or not url.endswith(f"/v1/webhooks/subscriptions/{placeholder}"):
+        raise AutomationConnectorError(f"{path} must end with /v1/webhooks/subscriptions/{placeholder}")
+    concrete_url = url.replace(placeholder, "sub_placeholder_check")
+    if "{" in concrete_url or "}" in concrete_url or webhooks.url_shape_problem(concrete_url) is not None:
+        raise AutomationConnectorError(f"{path} must be a valid https URL with escaped {placeholder}")
 
 
 def validate_connector_descriptors(
@@ -971,6 +979,15 @@ def validate_connector_descriptors(
     hook_methods = _require_mapping(trigger_node.get("webhookMethods"), "n8n trigger.webhookMethods").get("default", {})
     if "create" not in hook_methods or "delete" not in hook_methods:
         raise AutomationConnectorError("n8n trigger missing REST Hook create/delete methods")
+    _require_https_in_descriptor(
+        _require_mapping(hook_methods["create"], "n8n trigger.create").get("url"),
+        "n8n trigger.create.url",
+    )
+    _require_unsubscribe_template_url(
+        _require_mapping(hook_methods["delete"], "n8n trigger.delete").get("url"),
+        placeholder="{{$webhookData.subscriptionId}}",
+        path="n8n trigger.delete.url",
+    )
     trig_props = {p.get("name"): p for p in trigger_node.get("properties", []) if isinstance(p, Mapping)}
     n8n_events = {opt.get("value") for opt in trig_props.get("events", {}).get("options", [])}
     if n8n_events != expected_events:
@@ -1002,6 +1019,15 @@ def validate_connector_descriptors(
     make_hook_map = _require_mapping(make_hook, "make_app.webhooks.jobFinished")
     if "attach" not in make_hook_map or "detach" not in make_hook_map:
         raise AutomationConnectorError("make_app.webhooks.jobFinished must define attach and detach REST Hook bindings")
+    _require_https_in_descriptor(
+        _require_mapping(make_hook_map["attach"], "make_app.webhooks.jobFinished.attach").get("url"),
+        "make_app.webhooks.jobFinished.attach.url",
+    )
+    _require_unsubscribe_template_url(
+        _require_mapping(make_hook_map["detach"], "make_app.webhooks.jobFinished.detach").get("url"),
+        placeholder="{{webhook.externalHookId}}",
+        path="make_app.webhooks.jobFinished.detach.url",
+    )
     if set(make_hook_map.get("events", [])) != expected_events:
         raise AutomationConnectorError("make_app.webhooks.jobFinished events out of parity")
 
@@ -1042,6 +1068,15 @@ def validate_connector_descriptors(
     for hook_field in ("performSubscribe", "performUnsubscribe", "perform", "performList", "sample", "outputFields"):
         if not trig_op.get(hook_field):
             raise AutomationConnectorError(f"zapier_app.triggers.job_finished missing required {hook_field}")
+    _require_https_in_descriptor(
+        _require_mapping(trig_op["performSubscribe"], "zapier_app.performSubscribe").get("url"),
+        "zapier_app.performSubscribe.url",
+    )
+    _require_unsubscribe_template_url(
+        _require_mapping(trig_op["performUnsubscribe"], "zapier_app.performUnsubscribe").get("url"),
+        placeholder="{{bundle.subscribeData.id}}",
+        path="zapier_app.performUnsubscribe.url",
+    )
     perform_list = _require_mapping(trig_op["performList"], "zapier_app.triggers.job_finished.operation.performList")
     _require_https_in_descriptor(perform_list.get("url"), "zapier_app.performList.url")
     if perform_list.get("method") != "GET":

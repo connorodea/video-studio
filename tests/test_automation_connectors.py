@@ -126,6 +126,9 @@ def test_connector_descriptors_generate_valid_schemas_with_template_and_voice_pa
     action_node = n8n_pkg["VideoStudio.node.json"]
     assert set(action_node["operations"]) == {"job:create", "job:get", "job:listFiles"}
     trigger_node = n8n_pkg["VideoStudioTrigger.node.json"]
+    assert trigger_node["webhookMethods"]["default"]["delete"]["url"].endswith(
+        "/v1/webhooks/subscriptions/{{$webhookData.subscriptionId}}"
+    )
     trigger_events = next(p for p in trigger_node["properties"] if p["name"] == "events")
     assert {opt["value"] for opt in trigger_events["options"]} == {
         "job.succeeded",
@@ -139,6 +142,9 @@ def test_connector_descriptors_generate_valid_schemas_with_template_and_voice_pa
     assert {"createJob", "getJob"} <= set(make_app["modules"].keys())
     assert "attach" in make_app["webhooks"]["jobFinished"]
     assert "detach" in make_app["webhooks"]["jobFinished"]
+    assert make_app["webhooks"]["jobFinished"]["detach"]["url"].endswith(
+        "/v1/webhooks/subscriptions/{{webhook.externalHookId}}"
+    )
 
     # Verify Zapier Platform app details (hook + performSubscribe/Unsubscribe/List fallback + creates.create_job)
     assert zapier_app["version"] and zapier_app["platformVersion"]
@@ -152,6 +158,7 @@ def test_connector_descriptors_generate_valid_schemas_with_template_and_voice_pa
     assert hook["type"] == "hook"
     assert hook["performSubscribe"]["method"] == "POST"
     assert hook["performUnsubscribe"]["method"] == "DELETE"
+    assert hook["performUnsubscribe"]["url"].endswith("/v1/webhooks/subscriptions/{{bundle.subscribeData.id}}")
     assert hook["performList"]["method"] == "GET"
     assert "/v1/jobs" in hook["performList"]["url"]
     assert hook["sample"] and hook["outputFields"]
@@ -208,6 +215,46 @@ def test_connector_descriptors_support_custom_voices_and_reject_invalid_schemas(
             voices_list=[extra_voice, "af_sky"],
         )
     assert exc_make.value.status_code == 422
+
+    # Unescaped single-brace subscription ID placeholders in n8n / Make / Zapier unsubscribe URLs -> 422
+    single_brace_n8n = copy.deepcopy(n8n_pkg)
+    single_brace_n8n["VideoStudioTrigger.node.json"]["webhookMethods"]["default"]["delete"]["url"] = (
+        f"{BASE_URL}/v1/webhooks/subscriptions/{{$webhookData.subscriptionId}}"
+    )
+    with pytest.raises(ac.AutomationConnectorError) as exc_n8n_brace:
+        ac.validate_connector_descriptors(
+            n8n_pkg=single_brace_n8n,
+            make_app=make_app,
+            zapier_app=zapier_app,
+            voices_list=[extra_voice, "af_sky"],
+        )
+    assert exc_n8n_brace.value.status_code == 422
+
+    single_brace_make = copy.deepcopy(make_app)
+    single_brace_make["webhooks"]["jobFinished"]["detach"]["url"] = (
+        f"{BASE_URL}/v1/webhooks/subscriptions/{{webhook.externalHookId}}"
+    )
+    with pytest.raises(ac.AutomationConnectorError) as exc_make_brace:
+        ac.validate_connector_descriptors(
+            n8n_pkg=n8n_pkg,
+            make_app=single_brace_make,
+            zapier_app=zapier_app,
+            voices_list=[extra_voice, "af_sky"],
+        )
+    assert exc_make_brace.value.status_code == 422
+
+    single_brace_zapier = copy.deepcopy(zapier_app)
+    single_brace_zapier["triggers"]["job_finished"]["operation"]["performUnsubscribe"]["url"] = (
+        f"{BASE_URL}/v1/webhooks/subscriptions/{{bundle.subscribeData.id}}"
+    )
+    with pytest.raises(ac.AutomationConnectorError) as exc_zap_brace:
+        ac.validate_connector_descriptors(
+            n8n_pkg=n8n_pkg,
+            make_app=make_app,
+            zapier_app=single_brace_zapier,
+            voices_list=[extra_voice, "af_sky"],
+        )
+    assert exc_zap_brace.value.status_code == 422
 
     # Non-HTTPS base_url rejected at build time -> 422
     for bad_base in ("http://studio.example.com", "https://user:pass@studio.example.com"):
