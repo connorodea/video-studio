@@ -123,7 +123,7 @@ def test_ymyl_disclaimer_validator_injector_and_prohibited_claim_blocker() -> No
 
     # 3. Outright "guaranteed return" or "miracle cure" -> BLOCK even when auto_inject=True!
     scam_res = enforce_ymyl_disclaimers(
-        narration_text="Our options signal gives a guaranteed 200% risk-free return every week.",
+        narration_text="Our options signal gives a guaranteed 200% return every week.",
         description="Sign up now.",
         auto_inject=True,
     )
