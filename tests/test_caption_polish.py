@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -235,7 +236,7 @@ def test_ass_karaoke_webvtt_srt_exporters_injection_and_ffmpeg_probe(tmp_path: P
     assert "1\n00:00:00," in srt_text
     assert " --> 00:00:0" in srt_text
 
-    # Symlink rejection (422)
+    # Symlink file + symlink directory rejection (422), while standard OS TemporaryDirectory works
     symlink_target = tmp_path / "real.srt"
     symlink_target.write_text("placeholder", encoding="utf-8")
     symlink_path = tmp_path / "link.srt"
@@ -243,6 +244,18 @@ def test_ass_karaoke_webvtt_srt_exporters_injection_and_ffmpeg_probe(tmp_path: P
     with pytest.raises(CaptionPolishValidationError) as sym_exc:
         write_subtitle_file_safe(symlink_path, srt_text)
     assert sym_exc.value.status_code == 422
+
+    real_subdir = tmp_path / "real_subdir"
+    real_subdir.mkdir()
+    sym_subdir = tmp_path / "sym_subdir"
+    sym_subdir.symlink_to(real_subdir)
+    with pytest.raises(CaptionPolishValidationError) as sym_dir_exc:
+        write_subtitle_file_safe(sym_subdir / "nested.srt", srt_text)
+    assert sym_dir_exc.value.status_code == 422
+
+    with tempfile.TemporaryDirectory() as std_tmp:
+        safe_out = write_subtitle_file_safe(Path(std_tmp) / "portable.srt", srt_text)
+        assert safe_out.is_file()
 
     # Verify ASS with real ffmpeg if available on PATH (handles both libass burn-in on Linux CI
     # and native ASS demux/mux fallback on macOS Homebrew ffmpeg without libass)

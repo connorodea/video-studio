@@ -269,10 +269,24 @@ def _ensure_finite_non_negative(value: float, name: str) -> float:
     return fval
 
 
+def _is_macos_private_root_symlink(candidate: Path) -> bool:
+    if not candidate.is_symlink():
+        return False
+    if candidate.parent != Path(candidate.anchor):
+        return False
+    try:
+        target = str(os.readlink(candidate))
+    except OSError:
+        return False
+    return target.startswith("private/")
+
+
 def _reject_symlink_chain(path: Path) -> None:
     if path.is_symlink():
         raise CaptionPolishValidationError(f"Symlink path rejected: {path}")
     for ancestor in path.parents:
+        if _is_macos_private_root_symlink(ancestor):
+            continue
         if ancestor.is_symlink():
             raise CaptionPolishValidationError(f"Symlink ancestor directory rejected: {ancestor}")
 
