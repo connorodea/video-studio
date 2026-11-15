@@ -7,6 +7,7 @@ same EDL, so they stay in sync by construction.
 
 from __future__ import annotations
 
+import heapq
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
@@ -287,6 +288,49 @@ def limit_edl(edl: Edl, max_ms: int) -> Edl:
     return Edl(edl.source_duration_ms, tuple(segments), tuple(removals))
 
 
+def _complement(duration_ms: int, kept: Sequence[tuple[int, int]], old: Sequence[Removal]) -> tuple[Removal, ...]:
+    """Describe uncovered source time, retaining old removal reasons where they apply."""
+    if duration_ms <= 0:
+        return ()
+    merged: list[list[int]] = []
+    for a, b in sorted((max(0, a), min(duration_ms, b)) for a, b in kept if min(duration_ms, b) > max(0, a)):
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    removals = sorted(
+        (max(0, r.start_ms), min(duration_ms, r.end_ms), i, r.reason)
+        for i, r in enumerate(old)
+        if min(duration_ms, r.end_ms) > max(0, r.start_ms)
+    )
+    coords = {0, duration_ms}
+    for a, b in merged:
+        coords.update((a, b))
+    for a, b, _, _ in removals:
+        coords.update((a, b))
+    out: list[Removal] = []
+    active: list[tuple[int, int, str]] = []
+    j = k = 0
+    edges = sorted(coords)
+    for a, b in zip(edges, edges[1:], strict=False):
+        while j < len(removals) and removals[j][0] <= a:
+            _, end, index, reason = removals[j]
+            heapq.heappush(active, (index, end, reason))
+            j += 1
+        while active and active[0][1] <= a:
+            heapq.heappop(active)
+        while k < len(merged) and merged[k][1] <= a:
+            k += 1
+        if k < len(merged) and merged[k][0] <= a:
+            continue
+        reason = active[0][2] if active else "snap"
+        if out and out[-1].end_ms == a and out[-1].reason == reason:
+            out[-1] = Removal(out[-1].start_ms, b, reason)
+        else:
+            out.append(Removal(a, b, reason))
+    return tuple(out)
+
+
 def snap_edl(edl: Edl, fps: float) -> Edl:
     """Move every cut onto the source frame grid so the video and audio of each segment have the same length."""
     if fps <= 0:
@@ -311,7 +355,12 @@ def snap_edl(edl: Edl, fps: float) -> Edl:
         segments.append(Segment(a, b, out))
         out += b - a
         previous = s
-    return Edl(edl.source_duration_ms, tuple(segments) or edl.segments, edl.removals)
+    final = tuple(segments) or edl.segments
+    return Edl(
+        edl.source_duration_ms,
+        final,
+        _complement(edl.source_duration_ms, [(s.src_start_ms, s.src_end_ms) for s in final], edl.removals),
+    )
 
 
 def to_output_ms(edl: Edl, src_ms: int) -> int | None:
