@@ -300,14 +300,17 @@ def snap_edl(edl: Edl, fps: float) -> Edl:
 
     segments: list[Segment] = []
     out = 0
+    previous = None
     for s in edl.segments:
         a, b = snap(s.src_start_ms), snap(s.src_end_ms)
-        if segments and a < segments[-1].src_end_ms:
+        if segments and previous is not None and previous.src_end_ms <= s.src_start_ms and a < segments[-1].src_end_ms:
             a = segments[-1].src_end_ms
-        if b - a < frame:
+        # Integer milliseconds can represent one frame as floor(frame), such as 33 ms at 30 fps.
+        if b - a < max(1, int(frame)):
             continue
         segments.append(Segment(a, b, out))
         out += b - a
+        previous = s
     return Edl(edl.source_duration_ms, tuple(segments) or edl.segments, edl.removals)
 
 
