@@ -290,6 +290,25 @@ def execute(args: argparse.Namespace) -> None:
         return
     config = CreatorConfig.load(config_path)
     store = Store(config.root)
+    if args.command == "watch":
+        # Keep one long-lived watcher, but acquire the profile state lock only
+        # for a sweep so operator review and TikTok consent work while idle.
+        with store.watching():
+            client = studio_client()
+            try:
+                last = None
+                while True:
+                    with store.locked():
+                        result = run_once(config, store, client)
+                    if result != last:
+                        _print(result)
+                        last = result
+                    if args.once:
+                        break
+                    time.sleep(config.poll_seconds)
+            finally:
+                client.http.close()
+        return
     with store.locked():
         if args.command == "status":
             _print([summary(state) for state in store.all()])
@@ -387,17 +406,6 @@ def execute(args: argparse.Namespace) -> None:
                 if config.targets:
                     publisher_key(config)
                 _print(install_service(config_path, config))
-                return
-            if args.command == "watch":
-                last = None
-                while True:
-                    result = run_once(config, store, client)
-                    if result != last:
-                        _print(result)
-                        last = result
-                    if args.once:
-                        break
-                    time.sleep(config.poll_seconds)
                 return
             if args.command in {"prepare", "run"}:
                 state = workflow.prepare(args.video, topic=args.topic or sidecar_topic(args.video))

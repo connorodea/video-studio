@@ -63,6 +63,22 @@ class Store:
         finally:
             os.close(fd)
 
+    @contextmanager
+    def watching(self):
+        # A continuous watcher is exclusive, but does not hold the state lock
+        # during idle polling. An operator can review/consent between passes.
+        import fcntl
+
+        fd = os.open(self.root / ".watch.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise StateError("another creator watcher is already using this profile") from exc
+            yield
+        finally:
+            os.close(fd)
+
     def bind(self, studio_url: str, tenant_id: str, publisher_url: str) -> None:
         path = self.root / "identity.json"
         identity = {

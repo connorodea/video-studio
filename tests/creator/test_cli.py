@@ -412,3 +412,60 @@ def test_attention_summary_names_the_delivery_and_reason_without_payload_or_secr
     assert result["attention"][0]["reason"] == "target_account_is_missing_or_disabled"
     assert "not-for-output" not in json.dumps(result)
     assert result["published_urls"] == ["https://www.youtube.com/watch?v=published"]
+
+
+def test_watcher_releases_state_lock_between_poll_intervals(config, monkeypatch, tmp_path):
+    """The long-lived watcher excludes peer watchers, not idle operator commands."""
+    config_path = tmp_path / "creator.json"
+    write_json(config_path, config.model_dump())
+    probe = Store(config.root)
+    closed = []
+    client = SimpleNamespace(http=SimpleNamespace(close=lambda: closed.append(True)))
+
+    monkeypatch.setattr(cli, "studio_client", lambda: client)
+    sweeps = []
+
+    def sweep(_config, _store, _client):
+        with pytest.raises(StateError, match="another creator worker"):
+            with probe.locked():
+                pass
+        sweeps.append(True)
+        return []
+
+    monkeypatch.setattr(cli, "run_once", sweep)
+
+    class StopWatch(Exception):
+        pass
+
+    def during_idle(_seconds):
+        with probe.locked():
+            pass  # Another CLI can inspect or update the profile between sweeps.
+        with pytest.raises(StateError, match="another creator watcher"):
+            with probe.watching():
+                pass
+        raise StopWatch
+
+    monkeypatch.setattr(cli.time, "sleep", during_idle)
+    args = SimpleNamespace(command="watch", config=config_path, once=False)
+    with pytest.raises(StopWatch):
+        cli.execute(args)
+    assert sweeps == [True]
+    assert closed == [True]
+    # Both file locks are released when a watcher exits.
+    with probe.watching(), probe.locked():
+        pass
+
+
+def test_watch_once_releases_watcher_and_profile_locks(config, monkeypatch, tmp_path):
+    config_path = tmp_path / "creator.json"
+    write_json(config_path, config.model_dump())
+    probe = Store(config.root)
+    closed = []
+    client = SimpleNamespace(http=SimpleNamespace(close=lambda: closed.append(True)))
+    monkeypatch.setattr(cli, "studio_client", lambda: client)
+    monkeypatch.setattr(cli, "run_once", lambda *_args: [])
+    monkeypatch.setattr(cli.time, "sleep", lambda *_args: pytest.fail("watch --once must not sleep"))
+    cli.execute(SimpleNamespace(command="watch", config=config_path, once=True))
+    assert closed == [True]
+    with probe.watching(), probe.locked():
+        pass
