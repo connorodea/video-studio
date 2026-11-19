@@ -10,6 +10,18 @@ results = []
 
 
 def call(method, path, key=KEY_A, body=None, headers=None, raw=None, timeout=60):
+    """Like _call, but a free-plan 429 'concurrency limit reached' on job creation is retried after Retry-After,
+    exactly as the API documents (one job at a time per free tenant)."""
+    for attempt in range(40):
+        st, js, hd = _call(method, path, key, body, headers, raw, timeout)
+        if st == 429 and method == "POST" and path == "/v1/jobs" and "concurrency" in str(js):
+            time.sleep(min(int(hd.get("Retry-After", "5")), 10))
+            continue
+        return st, js, hd
+    return st, js, hd
+
+
+def _call(method, path, key=KEY_A, body=None, headers=None, raw=None, timeout=60):
     h = {"Accept": "application/json"}
     if key:
         h["Authorization"] = f"Bearer {key}"
