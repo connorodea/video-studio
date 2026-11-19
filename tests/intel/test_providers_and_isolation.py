@@ -220,9 +220,7 @@ class TestHttpIntelProviderOptInAndErrors:
         tid = uuid.uuid4()
         cfg = _test_settings()
         sealed = seal_tenant_api_key(tid, "live-cred-value", settings=cfg)
-        client = httpx.Client(
-            transport=httpx.MockTransport(lambda req: httpx.Response(200, content=b"not-json"))
-        )
+        client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=b"not-json")))
         prov = HttpIntelProvider(
             tenant_id=tid,
             allow_paid=True,

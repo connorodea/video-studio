@@ -297,14 +297,10 @@ def build_format_spec(
     wpm = total_words / minutes if minutes > 0 and total_words > 0 else 0.0
 
     hook_end = (
-        options.hook_window_s
-        if options.hook_window_s is not None
-        else round(duration_s * options.hook_fraction, 2)
+        options.hook_window_s if options.hook_window_s is not None else round(duration_s * options.hook_fraction, 2)
     )
     close_span = (
-        options.close_window_s
-        if options.close_window_s is not None
-        else round(duration_s * options.close_fraction, 2)
+        options.close_window_s if options.close_window_s is not None else round(duration_s * options.close_fraction, 2)
     )
     close_start = max(0.0, round(duration_s - close_span, 2))
 

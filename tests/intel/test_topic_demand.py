@@ -18,10 +18,7 @@ def _trend_item(
     granularity: str = "week",
     stale: bool = False,
 ) -> dict[str, Any]:
-    series = [
-        {"date": f"2026-01-{idx + 1:02d}", "value": val, "partial": False}
-        for idx, val in enumerate(values)
-    ]
+    series = [{"date": f"2026-01-{idx + 1:02d}", "value": val, "partial": False} for idx, val in enumerate(values)]
     if series and partial_last:
         series[-1]["partial"] = True
     return {
@@ -53,9 +50,10 @@ class TestPayloadShapingAndPureScores:
 
     def test_related_terms(self) -> None:
         assert td.related_terms({"queries": ["a", " b ", ""]}) == ["a", "b"]
-        assert td.related_terms(
-            {"related": [{"query": "dovetail"}, {"title": "mortise"}, {"other": 1}]}
-        ) == ["dovetail", "mortise"]
+        assert td.related_terms({"related": [{"query": "dovetail"}, {"title": "mortise"}, {"other": 1}]}) == [
+            "dovetail",
+            "mortise",
+        ]
         assert td.related_terms(None) == []
         assert td.related_terms({"unknown": 1}) == []
 

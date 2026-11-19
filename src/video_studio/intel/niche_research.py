@@ -83,11 +83,7 @@ def rpm_boost(topic: str, high_value_terms: Iterable[str], *, boost_cap: int = 3
     if not words:
         return 0
     target_terms = {normalize_topic(t) for t in high_value_terms if normalize_topic(t)}
-    matched = sum(
-        1
-        for term in target_terms
-        if (term in words if " " not in term else is_forbidden(topic, [term]))
-    )
+    matched = sum(1 for term in target_terms if (term in words if " " not in term else is_forbidden(topic, [term])))
     return min(matched, boost_cap)
 
 

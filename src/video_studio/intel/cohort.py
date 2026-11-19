@@ -179,11 +179,7 @@ def distribution(
     strictness_iqr_ratio: float = 0.25,
 ) -> dict[str, Any]:
     """Median, quartiles, count, and strictness classification for numeric ``values``."""
-    clean = sorted(
-        float(v)
-        for v in values
-        if isinstance(v, int | float) and not isinstance(v, bool)
-    )
+    clean = sorted(float(v) for v in values if isinstance(v, int | float) and not isinstance(v, bool))
     if not clean:
         return {"median": None, "p25": None, "p75": None, "n": 0, "strictness": None}
     median = statistics.median(clean)
@@ -268,13 +264,11 @@ def prompt_block(
             continue
         if dist.get("strictness") == "strict":
             lines.append(
-                f"- {label}: aim for {dist['median']:g} "
-                f"(the niche holds this tightly: {dist['p25']:g}-{dist['p75']:g})"
+                f"- {label}: aim for {dist['median']:g} (the niche holds this tightly: {dist['p25']:g}-{dist['p75']:g})"
             )
         else:
             lines.append(
-                f"- {label}: anywhere in {dist['p25']:g}-{dist['p75']:g} "
-                "is normal here; this is not a tight constraint"
+                f"- {label}: anywhere in {dist['p25']:g}-{dist['p75']:g} is normal here; this is not a tight constraint"
             )
     convention = cohort.get("title_convention")
     if (
@@ -320,10 +314,7 @@ def fetch_and_build_cohort(
 
     parsed = [
         m
-        for m in (
-            video_metrics(r, hook_window_s=options.hook_window_s, separators=options.separators)
-            for r in records
-        )
+        for m in (video_metrics(r, hook_window_s=options.hook_window_s, separators=options.separators) for r in records)
         if m is not None
     ]
     kept = [m for m in parsed if m["duration_s"] >= options.min_duration_s]
@@ -669,14 +660,10 @@ def _fetch_filtered_side(
             raise
         return [], f"{channel_id}: {exc}"
     normalized = [
-        v
-        for v in (normalize_video(r, min_age_floor_days=options.min_age_floor_days) for r in raw)
-        if v is not None
+        v for v in (normalize_video(r, min_age_floor_days=options.min_age_floor_days) for r in raw) if v is not None
     ]
     kept = [
-        v
-        for v in normalized
-        if keep_video(v, min_duration_s=options.min_duration_s, max_age_days=options.max_age_days)
+        v for v in normalized if keep_video(v, min_duration_s=options.min_duration_s, max_age_days=options.max_age_days)
     ]
     return kept, None
 
@@ -705,9 +692,7 @@ def run_benchmark(
     slug = str(ch_meta.get("slug") or "default").strip() or "default"
     own_id = str(ch_meta.get("youtube_channel_id") or "").strip()
     rival_ids = [
-        str(cid).strip()
-        for cid in (comp_meta.get("channel_ids") or [])
-        if isinstance(cid, str) and str(cid).strip()
+        str(cid).strip() for cid in (comp_meta.get("channel_ids") or []) if isinstance(cid, str) and str(cid).strip()
     ]
 
     min_dur = int(comp_meta.get("min_duration_s", options.min_duration_s))
