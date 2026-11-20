@@ -3,14 +3,15 @@ import { STATUS_LABEL, STATUS_STYLES, type JobStatus } from "@/lib/types";
 import { Icon, type IconName } from "./Icon";
 
 const BASE =
-  "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap";
+  "inline-flex items-center justify-center gap-2 font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap";
 
+// aividio.com buttons: full pills for actions (44px primary), 8px radius for quiet icon/ghost controls.
 export const button = {
-  primary: `${BASE} h-11 px-5 text-[15px] bg-accent text-on-accent hover:bg-accent-hover shadow-[inset_0_-2px_0_rgb(0_0_0/0.12)]`,
-  secondary: `${BASE} h-10 px-4 text-sm bg-surface text-ink ring-1 ring-line-strong hover:bg-raised`,
-  ghost: `${BASE} h-10 px-3 text-sm text-muted hover:text-ink hover:bg-sunken`,
-  danger: `${BASE} h-10 px-4 text-sm bg-danger text-white hover:opacity-90 dark:text-[#12141a]`,
-  icon: `${BASE} size-10 text-muted hover:text-ink hover:bg-sunken`,
+  primary: `${BASE} rounded-full h-11 px-6 text-sm bg-accent text-on-accent hover:bg-accent-hover`,
+  secondary: `${BASE} rounded-full h-10 px-5 text-sm bg-transparent text-ink ring-1 ring-line-strong hover:bg-raised`,
+  ghost: `${BASE} rounded-lg h-10 px-3 text-sm text-muted hover:text-ink hover:bg-sunken`,
+  danger: `${BASE} rounded-full h-10 px-5 text-sm bg-danger text-white hover:opacity-90 dark:text-black`,
+  icon: `${BASE} rounded-lg size-10 text-muted hover:text-ink hover:bg-sunken`,
 };
 
 export const card = "rounded-2xl bg-surface ring-1 ring-line";

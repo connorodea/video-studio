@@ -5,49 +5,51 @@
 
 :root {
   color-scheme: light;
-  --vs-canvas: #f3f4f6;
+  /* AIVidio neutral system (aividio.com): near-black ink, hairline borders, emerald only for progress/success. */
+  --vs-canvas: #fafafa;
   --vs-surface: #ffffff;
-  --vs-raised: #f8f9fb;
-  --vs-sunken: #eceef2;
-  --vs-ink: #12141a;
-  --vs-muted: #5a6070;
-  --vs-faint: #8a90a0;
-  --vs-line: #e3e5ea;
-  --vs-line-strong: #cfd3db;
-  --vs-accent: #ffd60a;
-  --vs-accent-hover: #f5c800;
-  --vs-on-accent: #12141a;
-  --vs-ring: #12141a;
-  --vs-success: #12795a;
-  --vs-success-soft: #e3f4ec;
-  --vs-danger: #c2261d;
-  --vs-danger-soft: #fdecea;
+  --vs-raised: #fafafa;
+  --vs-sunken: #f5f5f5;
+  --vs-ink: #0a0a0a;
+  --vs-muted: #525252;
+  --vs-faint: #6b6b6b;
+  --vs-line: #e5e5e5;
+  --vs-line-strong: #c7c7c7;
+  --vs-accent: #0a0a0a;
+  --vs-accent-hover: #262626;
+  --vs-on-accent: #ffffff;
+  --vs-ring: #0a0a0a;
+  --vs-success: #047857;
+  --vs-success-soft: #e6f6ef;
+  --vs-danger: #dc2626;
+  --vs-danger-soft: #fef2f2;
   --vs-warn: #9a4a07;
   --vs-warn-soft: #fff3e0;
   --vs-info: #2457d6;
   --vs-info-soft: #e8eefc;
-  --vs-scrim: rgb(18 20 26 / 0.45);
+  --vs-scrim: rgb(10 10 10 / 0.45);
 }
 
 .dark {
   color-scheme: dark;
-  --vs-canvas: #0f1117;
-  --vs-surface: #171a22;
-  --vs-raised: #1e222c;
-  --vs-sunken: #12141b;
-  --vs-ink: #eef0f4;
-  --vs-muted: #a2a8b6;
-  --vs-faint: #767d8d;
-  --vs-line: #2a2f3a;
-  --vs-line-strong: #3a404d;
-  --vs-accent: #ffd60a;
-  --vs-accent-hover: #ffe04a;
-  --vs-on-accent: #12141a;
-  --vs-ring: #ffd60a;
-  --vs-success: #4fd1a1;
-  --vs-success-soft: #123326;
-  --vs-danger: #ff7b72;
-  --vs-danger-soft: #3a1714;
+  /* Mirrors the aividio.com dashboard mock: #000 canvas, #0a0a0a/#111 panels, white at 6-8% for borders. */
+  --vs-canvas: #000000;
+  --vs-surface: #0a0a0a;
+  --vs-raised: #111111;
+  --vs-sunken: #050505;
+  --vs-ink: #fafafa;
+  --vs-muted: #a1a1a1;
+  --vs-faint: #8a8a8a;
+  --vs-line: #1f1f1f;
+  --vs-line-strong: #333333;
+  --vs-accent: #ffffff;
+  --vs-accent-hover: #e5e5e5;
+  --vs-on-accent: #000000;
+  --vs-ring: #fafafa;
+  --vs-success: #00d294;
+  --vs-success-soft: #07251c;
+  --vs-danger: #ff6568;
+  --vs-danger-soft: #2a1010;
   --vs-warn: #f5b25c;
   --vs-warn-soft: #382510;
   --vs-info: #84a9ff;
@@ -80,11 +82,11 @@
   --color-scrim: var(--vs-scrim);
 
   --font-sans:
-    ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, sans-serif;
+    "Inter Variable", "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
   --font-display:
-    ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI",
-    Roboto, "Helvetica Neue", Arial, sans-serif;
+    "Inter Variable", "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
   --font-caption: "Arial Black", "Helvetica Neue", Impact, ui-sans-serif, sans-serif;
 
   --radius-frame: 14px;
@@ -96,7 +98,7 @@ html {
 
 body {
   @apply bg-canvas font-sans text-ink antialiased;
-  font-feature-settings: "cv11", "ss01";
+  font-feature-settings: "cv11";
 }
 
 @layer base {

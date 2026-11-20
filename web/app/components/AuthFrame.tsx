@@ -13,9 +13,9 @@ const SHOWCASE = [
 export function AuthFrame({ children }: { children: ReactNode }) {
   return (
     <div className="grid min-h-dvh lg:grid-cols-[1.1fr_1fr]">
-      <div className="relative hidden overflow-hidden bg-[#12141a] text-white lg:flex lg:flex-col lg:justify-between lg:p-12">
+      <div className="relative hidden overflow-hidden border-r border-white/[0.08] bg-black text-white lg:flex lg:flex-col lg:justify-between lg:p-12">
         <div className="flex items-center gap-2.5">
-          <LogoMark />
+          <LogoMark onDark />
           <span className="font-display text-lg font-semibold">Video Studio</span>
         </div>
         <div className="flex items-end justify-center gap-5 py-10" aria-hidden>

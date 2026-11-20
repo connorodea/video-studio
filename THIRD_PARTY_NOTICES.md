@@ -107,3 +107,9 @@ SOFTWARE.
   Corporation; Chromium Headless Shell, BSD-3-Clause License, Copyright The Chromium Authors.
 - Installed in `/opt/playwright` inside the container image and driven as an isolated Node subprocess by
   `video_studio.graphics.render` (`capture.mjs`); no Playwright or Chromium code is copied or imported into Python.
+
+## Inter (via @fontsource-variable/inter)
+
+- Source: https://github.com/rsms/inter, packaged by https://fontsource.org
+- License: SIL Open Font License 1.1
+- Use: self-hosted web font for the dashboard (`web/`); no runtime request to a font CDN.
