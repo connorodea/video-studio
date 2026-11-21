@@ -372,6 +372,34 @@ class PlatformConnection(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class PhoneNumber(Base):
+    """A phone number that receives SMS codes, and the channel label it is used for (docs/TELNYX_NUMBERS.md). The
+    number is the primary key, so one number belongs to one tenant only."""
+
+    __tablename__ = "phone_numbers"
+    phone_number: Mapped[str] = mapped_column(String(16), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    channel_label: Mapped[str] = mapped_column(String(100))
+    provider_number_id: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InboundSms(Base):
+    """One SMS received on a registered number. The body is sealed by tenant_secrets (tenant id as associated data)
+    and never stored or logged in plain text."""
+
+    __tablename__ = "inbound_sms"
+    __table_args__ = (UniqueConstraint("provider_message_id", name="uq_inbound_sms_provider_message_id"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    provider_message_id: Mapped[str] = mapped_column(String(64))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    phone_number: Mapped[str] = mapped_column(ForeignKey("phone_numbers.phone_number", ondelete="CASCADE"), index=True)
+    sender: Mapped[str] = mapped_column(String(32))
+    text_sealed: Mapped[str] = mapped_column(Text)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class PublicationState(enum.StrEnum):
     """Lifecycle of one publication (docs/PUBLICATIONS.md)."""
 

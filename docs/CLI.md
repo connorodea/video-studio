@@ -293,6 +293,17 @@ video-studio channels credential set <profile id> --from-youtube-login   # or --
 video-studio channels credential remove <profile id>         # asks you to type 'delete'; --yes skips the question
 ```
 
+Phone numbers that receive SMS verification codes ([TELNYX_NUMBERS.md](TELNYX_NUMBERS.md)). You do the signup and
+type the code yourself; the CLI only shows it:
+
+```bash
+video-studio numbers list                                     # the register: number, channel label, last SMS
+video-studio numbers list --account                           # every number the Telnyx account owns
+video-studio numbers assign +13125550001 "Operator Daily"     # bind an account number to a channel label
+video-studio numbers code +13125550001                        # the latest code, masked: ••••16
+video-studio numbers code +13125550001 --reveal               # the whole code; the server records the reveal
+```
+
 Publications ([PUBLICATIONS.md](PUBLICATIONS.md)) take a finished job to YouTube only after you approve the exact
 video and metadata version:
 

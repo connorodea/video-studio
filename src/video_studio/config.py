@@ -57,6 +57,16 @@ class Settings(BaseSettings):
     deepgram_tts_model: str = "aura-2-thalia-en"
     fish_agent_id: str = ""
     fish_webhook_secret: str = Field(default="", repr=False)
+    # Phone numbers that receive SMS verification codes (docs/TELNYX_NUMBERS.md). One Telnyx account serves the whole
+    # deployment, so only the tenant named in telnyx_tenant_id may bind a number and read its codes. The public key
+    # (base64 Ed25519, Mission Control > Keys & Credentials) checks webhook signatures; with no key the webhook
+    # refuses every call.
+    telnyx_api_key: str = Field(default="", repr=False)
+    telnyx_public_key: str = ""
+    telnyx_tenant_id: str = ""
+    telnyx_webhook_tolerance_s: int = Field(default=300, ge=30, le=900)
+    # A stored SMS is deleted when a newer one arrives for the same number after this many seconds.
+    telnyx_message_ttl_s: int = Field(default=86400, ge=60, le=10 * 86400)
     kokoro_command: str = "uv run -q --project services/kokoro_tts python services/kokoro_tts/synth.py"
     kokoro_model: Path = Path("var/models/kokoro-v1.0.onnx")
     kokoro_voices: Path = Path("var/models/voices-v1.0.bin")
