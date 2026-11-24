@@ -28,6 +28,9 @@ def session(plan="pro", **changes):
 def client_for(subscriptions, sessions):
     calls = []
 
+    def response(payload):
+        return httpx.Response(200, content=b"null") if payload is None else httpx.Response(200, json=payload)
+
     def handler(request):
         calls.append(request.url.path)
         assert request.method == "GET"
@@ -35,10 +38,10 @@ def client_for(subscriptions, sessions):
         assert request.url.params["limit"] == "100"
         if request.url.path == "/v1/subscriptions":
             assert request.url.params["status"] == "all"
-            return httpx.Response(200, json=subscriptions)
+            return response(subscriptions)
         assert request.url.path == "/v1/checkout/sessions"
         assert request.url.params["status"] == "open"
-        return httpx.Response(200, json=sessions)
+        return response(sessions)
 
     return StripeClient("sk_test_mock", client=httpx.Client(transport=httpx.MockTransport(handler))), calls
 
@@ -124,3 +127,24 @@ def test_checkout_creation_records_plan_metadata_and_attempt_key():
     assert stripe.create_checkout_session(
         CUSTOMER, "price_pro", "https://s", "https://c", "tenant", "checkout-tenant-attempt", plan="pro"
     ) == "https://checkout.stripe.test/session"
+
+
+@pytest.mark.parametrize("body", [b"null", b"[]", b'{"error": null}', b'{"error": {"message": []}}'])
+def test_malformed_provider_error_is_a_billing_error(body):
+    def handler(_request):
+        return httpx.Response(400, content=body)
+
+    stripe = StripeClient("sk_test_mock", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    with pytest.raises(BillingError) as exc:
+        stripe.reusable_subscription_checkout(CUSTOMER, "pro")
+    assert exc.value.status == 502
+    assert str(exc.value) == "stripe error: stripe request failed"
+
+
+def test_empty_provider_response_is_a_billing_error():
+    stripe = StripeClient(
+        "sk_test_mock", client=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200)))
+    )
+    with pytest.raises(BillingError) as exc:
+        stripe.reusable_subscription_checkout(CUSTOMER, "pro")
+    assert exc.value.status == 502

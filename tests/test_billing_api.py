@@ -1,5 +1,7 @@
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from urllib.parse import parse_qs
 
 import pytest
@@ -120,9 +122,7 @@ def test_checkout_attempt_key_is_stable_and_tenant_scoped(client, make_tenant, b
 
     def capture(self, customer_id, price_id, success_url, cancel_url, tenant_id, idempotency_key, *, plan=None):
         calls.append((tenant_id, idempotency_key, plan))
-        return original(
-            self, customer_id, price_id, success_url, cancel_url, tenant_id, idempotency_key, plan=plan
-        )
+        return original(self, customer_id, price_id, success_url, cancel_url, tenant_id, idempotency_key, plan=plan)
 
     monkeypatch.setattr(StripeClient, "create_checkout_session", capture)
     attempt = str(uuid.uuid4())
@@ -138,9 +138,10 @@ def test_checkout_attempt_key_is_stable_and_tenant_scoped(client, make_tenant, b
         (ta, f"checkout-{ta}-{attempt}", "pro"),
         (tb, f"checkout-{tb}-{attempt}", "pro"),
     ]
-    assert client.post(
+    invalid = client.post(
         "/v1/billing/checkout", json={"plan": "pro"}, headers={**ha, "Idempotency-Key": "invalid"}
-    ).status_code == 422
+    )
+    assert invalid.status_code == 422
     assert len(calls) == 3
 
 
@@ -157,3 +158,39 @@ def test_checkout_provider_conflict_does_not_create_another_subscription(client,
     assert "billing portal" in response.json()["detail"]
     assert not any(c[0] == "POST" and c[1] == "/v1/checkout/sessions" for c in billing_env)
     assert client.post("/v1/billing/portal", headers=h).status_code == 200
+
+
+def test_checkout_respects_verified_subscription_when_provider_inventory_lags(client, make_tenant, billing_env):
+    tid, headers = make_tenant("verified-subscription", plan="free")
+    bind_customer(tid)
+    payload, sig = _signed(_sub_event("customer.subscription.created", tid, sub_id="sub_existing"))
+    assert _hook(client, payload, sig).json()["plan"] == "pro"
+    response = client.post("/v1/billing/checkout", json={"plan": "business"}, headers=headers)
+    assert response.status_code == 409
+    assert "billing portal" in response.json()["detail"]
+    assert not billing_env
+    payload, sig = _signed(_sub_event("customer.subscription.deleted", tid, sub_id="sub_existing"))
+    assert _hook(client, payload, sig).json()["plan"] == "free"
+    assert client.post("/v1/billing/checkout", json={"plan": "business"}, headers=headers).status_code == 200
+
+
+def test_concurrent_checkout_requests_reuse_one_open_session(client, make_tenant, billing_env):
+    _, headers = make_tenant("concurrent-checkout", plan="free")
+    barrier = Barrier(2)
+
+    def submit():
+        barrier.wait(timeout=10)
+        return client.post(
+            "/v1/billing/checkout",
+            json={"plan": "pro"},
+            headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(submit)
+        second = pool.submit(submit)
+        responses = [first.result(timeout=20), second.result(timeout=20)]
+    assert [r.status_code for r in responses] == [200, 200], [r.text for r in responses]
+    assert responses[0].json()["url"] == responses[1].json()["url"]
+    assert sum(1 for c in billing_env if c[0] == "POST" and c[1] == "/v1/customers") == 1
+    assert sum(1 for c in billing_env if c[0] == "POST" and c[1] == "/v1/checkout/sessions") == 1

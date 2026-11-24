@@ -1689,6 +1689,7 @@ def billing_checkout(
     idempotency_key: Annotated[uuid.UUID | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict:
     from video_studio.billing import PLAN_LOOKUP_KEYS, BillingError
+    from video_studio.db import StripeSubscription
 
     stripe = _stripe()
     lookup = next(k for k, plan in PLAN_LOOKUP_KEYS.items() if plan == body.plan)
@@ -1704,6 +1705,12 @@ def billing_checkout(
             _lock_tenant(db, tenant_id, request)
             tenant = db.get(Tenant, tenant_id)
         customer = tenant.stripe_customer_id
+        if tenant.stripe_subscription_id:
+            recorded = db.get(StripeSubscription, (tenant_id, tenant.stripe_subscription_id))
+            if recorded is None or not recorded.terminal:
+                # Do not let a transiently stale provider read override a verified,
+                # nonterminal local subscription. Portal handles plan changes.
+                raise BillingError("a subscription already exists; manage it in the billing portal", status=409)
         url = stripe.reusable_subscription_checkout(customer, body.plan)
         reused = url is not None
         if not reused:

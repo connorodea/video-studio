@@ -101,7 +101,9 @@ class StripeClient:
         except ValueError as exc:
             raise BillingError(f"stripe returned non-JSON ({response.status_code})", status=502) from exc
         if response.status_code >= 400:
-            message = body.get("error", {}).get("message", "stripe request failed")
+            message = _as_map(_as_map(body).get("error")).get("message")
+            if not isinstance(message, str) or not message:
+                message = "stripe request failed"
             raise BillingError(f"stripe error: {message}", status=502)
         return body
 
