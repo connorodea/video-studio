@@ -53,6 +53,8 @@ class ObjectStore(Protocol):
 
     def exists(self, key: str) -> bool: ...
 
+    def object_size(self, key: str) -> int | None: ...
+
     def get_file(self, key: str, path: Path) -> None: ...
 
     def delete_prefix(self, prefix: str) -> int: ...
@@ -120,6 +122,19 @@ class S3ObjectStore(ObjectStore):
                 return False
             raise
         return True
+
+    def object_size(self, key: str) -> int | None:
+        """Read the stored length with one HEAD; missing is distinct from an empty object."""
+        try:
+            response = self._client.head_object(Bucket=self._bucket, Key=key)
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code", "") in _NOT_FOUND:
+                return None
+            raise
+        size = response.get("ContentLength")
+        if type(size) is not int or size < 0:
+            raise ValueError("invalid object size")
+        return size
 
     def delete_prefix(self, prefix: str) -> int:
         """Delete every object under a tenants/<uuid>/ subtree and return how many were removed."""
