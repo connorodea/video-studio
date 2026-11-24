@@ -46,7 +46,9 @@ def client_for(subscriptions, sessions):
     return StripeClient("sk_test_mock", client=httpx.Client(transport=httpx.MockTransport(handler))), calls
 
 
-@pytest.mark.parametrize("status", ["active", "trialing", "past_due", "unpaid", "incomplete", "paused", "unknown", None])
+@pytest.mark.parametrize(
+    "status", ["active", "trialing", "past_due", "unpaid", "incomplete", "paused", "unknown", None]
+)
 def test_nonterminal_subscription_blocks_checkout_even_before_webhook(status):
     stripe, calls = client_for(inventory([sub(status)]), inventory())
     with pytest.raises(BillingError) as exc:
@@ -75,7 +77,13 @@ def test_existing_subscription_blocks_even_same_plan_pending_session():
 
 @pytest.mark.parametrize(
     "rows",
-    [[session("business")], [session(metadata={})], [session(url=None)], [session(url="http://bad")], [session(), session()]],
+    [
+        [session("business")],
+        [session(metadata={})],
+        [session(url=None)],
+        [session(url="http://bad")],
+        [session(), session()],
+    ],
 )
 def test_ambiguous_or_conflicting_open_subscription_checkout_blocks(rows):
     stripe, _ = client_for(inventory(), inventory(rows))
@@ -103,7 +111,9 @@ def test_open_non_subscription_session_does_not_block():
 )
 @pytest.mark.parametrize("stage", ["subscriptions", "sessions"])
 def test_incomplete_or_malformed_provider_inventory_fails_closed(bad, stage):
-    stripe, _ = client_for(bad if stage == "subscriptions" else inventory(), bad if stage == "sessions" else inventory())
+    stripe, _ = client_for(
+        bad if stage == "subscriptions" else inventory(), bad if stage == "sessions" else inventory()
+    )
     with pytest.raises(BillingError) as exc:
         stripe.reusable_subscription_checkout(CUSTOMER, "pro")
     assert exc.value.status == 503
