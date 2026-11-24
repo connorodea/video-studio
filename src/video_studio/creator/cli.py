@@ -118,10 +118,15 @@ def _publish_if_enabled(config: CreatorConfig, store: Store, state: dict) -> Non
     if not config.auto_publish or not config.targets:
         return
     manifest_path = store.directory(state["id"]) / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    # A watcher may still hold an older auto_publish=True policy in memory.
+    # Promotional manifests always require the separate explicit publish command.
+    if any(isinstance(asset, dict) and "promotion" in asset for asset in manifest.get("assets", [])):
+        raise StateError("promotional manifest requires explicit publish after reviewing destination payloads")
     revision = fingerprint(
         {
             "targets": [target.model_dump() for target in config.targets],
-            "manifest": json.loads(manifest_path.read_text()),
+            "manifest": manifest,
         }
     )
     if state.get("publisher_revision") == revision and time.time() < state.get("publisher_check_after", 0):

@@ -509,3 +509,23 @@ def test_promotion_cli_is_local_explicit_and_requires_review_mode(config, tmp_pa
     assert revised["description"] == asset["description"]
     cli.execute(cli.parser().parse_args(base + ["--route", "off"]))
     assert json.loads(manifest_path.read_text())["assets"] == [asset]
+
+
+def test_automatic_publisher_refuses_promotional_manifest_even_with_stale_enabled_policy(config, monkeypatch):
+    configured = config.model_copy(
+        update={
+            "targets": CreatorConfig(
+                targets=[{"name": "youtube", "provider": "youtube", "integration_id": "channel-a"}]
+            ).targets
+        }
+    )
+    store = Store(configured.root)
+    state = {"id": "d" * 64, "deliveries": {}}
+    store.save(state)
+    write_json(
+        store.directory(state["id"]) / "manifest.json",
+        {"version": 1, "recording_id": state["id"], "assets": [{"promotion": {"youtube": {}}}]},
+    )
+    monkeypatch.setattr(cli, "publisher", lambda *_args: pytest.fail("automatic promotion must not publish"))
+    with pytest.raises(StateError, match="requires explicit publish"):
+        cli._publish_if_enabled(configured, store, state)

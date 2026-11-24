@@ -344,6 +344,6 @@ copy/settings. This is an operator attestation, not verification of ownership or
 
 The command only edits a local prepared manifest and previews the validated payload. It does not
 upload, publish, attach links, or change old receipts; a changed payload cannot resubmit a previously
-acknowledged delivery. Existing review/explicit publication steps still apply. To remove the added
+acknowledged delivery. A running watcher may retain an older enabled policy, so any promotional manifest also refuses the\nautomatic publication path; use explicit `publish` after review and `reconcile` for receipts. To remove the added
 CTA use `--route off`; customer-supplied original copy remains untouched. Conversion telemetry and
 live platform acceptance are separate release gates.
