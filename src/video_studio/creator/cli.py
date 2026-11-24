@@ -24,6 +24,7 @@ from video_studio.creator.config import CreatorConfig, Target, checked_origin
 from video_studio.creator.distribution import Publisher, delivery_payload
 from video_studio.creator.metadata import write_review
 from video_studio.creator.postiz import PostizClient, PostizError
+from video_studio.creator.promotion import set_promotion
 from video_studio.creator.state import StateError, Store, fingerprint, now_iso, write_json
 from video_studio.creator.studio import CreatorStudio
 
@@ -270,6 +271,13 @@ def parser() -> argparse.ArgumentParser:
         cmd.add_argument("target")
     consent.add_argument("--payload-sha256", required=True)
     consent.add_argument("--creator-controls-confirmed", action="store_true", required=True)
+    promotion = commands.add_parser("promotion", help="opt one prepared asset and destination into product promotion")
+    promotion.add_argument("recording_id")
+    promotion.add_argument("asset_id")
+    promotion.add_argument("target")
+    promotion.add_argument("--route", choices=["off", "profile", "related-demo", "site"], required=True)
+    promotion.add_argument("--rights", choices=["owned", "licensed-with-promotion"])
+    promotion.add_argument("--confirm-destination", action="store_true")
     link = commands.add_parser("link-post", help="recover a lost scheduler receipt after inspecting the publisher")
     link.add_argument("recording_id")
     link.add_argument("delivery_key")
@@ -361,13 +369,36 @@ def execute(args: argparse.Namespace) -> None:
             webbrowser.open(review.as_uri())
             _print({"review": str(review), "metadata": str(directory / "manifest.json")})
             return
-        if args.command in {"payload", "record-tiktok-consent"}:
+        if args.command in {"payload", "record-tiktok-consent", "promotion"}:
             directory = store.directory(store.resolve(args.recording_id))
             manifest = json.loads((directory / "manifest.json").read_text())
             asset = next((item for item in manifest["assets"] if item["id"] == args.asset_id), None)
             target = next((item for item in config.targets if item.name == args.target), None)
             if asset is None or target is None:
                 raise StateError("asset or target not found")
+            if args.command == "promotion":
+                if args.route != "off" and config.auto_publish:
+                    raise StateError("disable auto_publish before opting in; review the exact payload before publishing")
+                try:
+                    revised = set_promotion(
+                        asset,
+                        target,
+                        route=args.route,
+                        rights=args.rights,
+                        destination_confirmed=args.confirm_destination,
+                    )
+                except ValueError as error:
+                    raise StateError(str(error)) from None
+                if args.route != "off":
+                    # Validate the actual destination's caption and disclosure settings before saving consent.
+                    payload = delivery_payload(revised, target)
+                else:
+                    payload = None
+                asset.clear()
+                asset.update(revised)
+                write_json(directory / "manifest.json", manifest)
+                _print({"promotion": args.route, "payload": payload, "published": False})
+                return
             payload = delivery_payload(asset, target)
             digest = fingerprint(payload)
             if args.command == "record-tiktok-consent":

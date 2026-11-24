@@ -8,6 +8,7 @@ from video_studio.creator.config import CreatorConfig, Target
 from video_studio.creator.distribution import Publisher, delivery_key, delivery_payload
 from video_studio.creator.media import sha256_file
 from video_studio.creator.postiz import MediaNotReady, PublicationRejected, PublicationUncertain
+from video_studio.creator.promotion import set_promotion
 from video_studio.creator.state import StateError, Store, fingerprint, write_json
 
 NOW = datetime(2026, 11, 17, 18, tzinfo=UTC)
@@ -617,3 +618,74 @@ def test_manifest_recording_identity_must_match_state(setup):
     with pytest.raises(StateError, match="does not identify"):
         publisher.publish(state)
     assert not api.uploads and not api.posts
+
+
+def test_promotion_uses_actual_long_and_short_caption_paths_and_preserves_overrides(setup):
+    store, _, _ = setup
+    _, manifest = recording(store)
+    asset = manifest["assets"][0]
+    youtube, instagram = target(), target("instagram")
+    revised = set_promotion(asset, youtube, route="related-demo", rights="owned", destination_confirmed=True)
+    revised = set_promotion(revised, instagram, route="profile", rights="owned", destination_confirmed=True)
+    revised["overrides"] = {"instagram": {"content": "My own words."}}
+    yt = delivery_payload(revised, youtube)["content"]
+    ig = delivery_payload(revised, instagram)["content"]
+    assert yt.startswith(asset["description"] + "\n\n")
+    assert "related video" in yt and "https://" not in yt
+    assert ig.startswith("My own words.\n\n")
+    assert "profile links" in ig and "https://" not in ig
+    assert delivery_payload(revised, target("linkedin"))["content"] == asset["description"]
+    assert delivery_payload(revised, youtube)["content"] == yt
+    revised = set_promotion(revised, instagram, route="off")
+    assert delivery_payload(revised, instagram)["content"] == "My own words."
+
+
+def test_promotion_short_content_and_caption_limit_are_enforced(setup):
+    store, _, _ = setup
+    _, manifest = recording(store)
+    asset = manifest["assets"][0]
+    destination = target("x")
+    revised = set_promotion(asset, destination, route="profile", rights="owned", destination_confirmed=True)
+    assert delivery_payload(revised, destination)["content"].startswith(asset["short_content"] + "\n\n")
+    with pytest.raises(PublicationRejected, match="does not fit"):
+        delivery_payload({**revised, "short_content": "a" * 280}, destination)
+
+
+def test_promotion_requires_tiktok_disclosure_and_invalidates_prior_payload_digest(setup):
+    store, _, _ = setup
+    _, manifest = recording(store)
+    asset = manifest["assets"][0]
+    destination = target("tiktok", settings=TIKTOK_SETTINGS)
+    original = delivery_payload(asset, destination)
+    revised = set_promotion(asset, destination, route="profile", rights="owned", destination_confirmed=True)
+    with pytest.raises(PublicationRejected, match="organic brand disclosure"):
+        delivery_payload(revised, destination)
+    reviewed = target("tiktok", settings={**TIKTOK_SETTINGS, "brand_organic_toggle": True})
+    assert fingerprint(delivery_payload(revised, reviewed)) != fingerprint(original)
+
+
+def test_promotion_change_after_submission_does_not_duplicate_post(setup):
+    store, build, _ = setup
+    state, manifest = recording(store)
+    destination = target()
+    publisher, api = build([destination])
+    publisher.publish(state)
+    manifest["assets"][0] = set_promotion(
+        manifest["assets"][0], destination, route="profile", rights="owned", destination_confirmed=True
+    )
+    write_json(store.directory(state["id"]) / "manifest.json", manifest)
+    publisher.publish(state)
+    assert len(api.posts) == 1
+    assert only_delivery(state)["state"] == "submitted"
+    assert "no_duplicate" in only_delivery(state)["warning"]
+
+
+def test_promotion_does_not_assume_story_captions_are_supported(setup):
+    store, _, _ = setup
+    _, manifest = recording(store)
+    destination = target("instagram", settings={"post_type": "story"})
+    revised = set_promotion(
+        manifest["assets"][0], destination, route="profile", rights="owned", destination_confirmed=True
+    )
+    with pytest.raises(PublicationRejected, match="story"):
+        delivery_payload(revised, destination)

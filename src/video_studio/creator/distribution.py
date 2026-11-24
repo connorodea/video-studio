@@ -27,6 +27,7 @@ from video_studio.creator.postiz import (
     _content_length,
     _provider_settings,
 )
+from video_studio.creator.promotion import promotion_cta
 from video_studio.creator.state import StateError, Store, fingerprint
 
 _NO_RESUBMIT = {"submitted", "published", "draft", "needs_action", "reconciliation_required"}
@@ -67,11 +68,15 @@ def delivery_payload(asset: dict, target: Target) -> dict[str, Any]:
     content = selected.get("content", asset.get("description" if long_caption else "short_content"))
     if not isinstance(title, str) or not title.strip() or len(title) > 200:
         raise PublicationRejected("A prepared title of 1 to 200 characters is required.")
-    if (
-        not isinstance(content, str)
-        or not content.strip()
-        or _content_length(target.provider, content) > CONTENT_LIMITS[target.provider]
-    ):
+    if not isinstance(content, str) or not content.strip():
+        raise PublicationRejected(f"The prepared caption does not fit {target.provider}.")
+    try:
+        cta = promotion_cta(asset, target)
+    except ValueError as error:
+        raise PublicationRejected(str(error)) from None
+    if cta and cta not in content:
+        content = f"{content}\n\n{cta}"
+    if _content_length(target.provider, content) > CONTENT_LIMITS[target.provider]:
         raise PublicationRejected(f"The prepared caption does not fit {target.provider}.")
     if target.provider == "youtube" and ("<" in content or ">" in content):
         raise PublicationRejected("YouTube descriptions cannot include angle brackets.")
@@ -87,6 +92,10 @@ def delivery_payload(asset: dict, target: Target) -> dict[str, Any]:
     if settings.get("thumbnail") is not None:
         raise PublicationRejected("Use the prepared thumbnail file instead of an external thumbnail override.")
     settings = _provider_settings(target.provider, title, settings, thumbnail=None)
+    if cta and target.provider == "tiktok" and not settings.get("brand_organic_toggle"):
+        raise PublicationRejected("AIVIDIO promotion on TikTok requires explicit organic brand disclosure.")
+    if cta and settings.get("post_type") == "story":
+        raise PublicationRejected("Promotional captions are not supported for story destinations.")
     digest = asset.get("sha256")
     if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
         raise PublicationRejected("The prepared video checksum is missing or invalid.")
