@@ -101,6 +101,8 @@ def next_period_start(period_start: date, anchor_day: int | None = None) -> date
 def clip_render_seconds(options: dict | None) -> int:
     """Conservative output bound for a native clip bundle, not a separate commercial entitlement."""
     options = options or {}
+    if not isinstance(options, dict):
+        return 0
     try:
         return max(0, int(options.get("count", 3))) * max(0, int(options.get("max_seconds", 60)))
     except (TypeError, ValueError, OverflowError):

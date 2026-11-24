@@ -337,7 +337,14 @@ def run_clips(ctx: Context) -> dict:
     from video_studio.longvideo import segments_from_words
 
     o = ctx.options
-    max_seconds = int(o.get("max_seconds", 60))
+    try:
+        max_seconds = int(o.get("max_seconds", 60))
+        min_seconds = int(o.get("min_seconds", 20))
+        count = min(int(o.get("count", 3)), ctx.settings.studio_max_clips)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise RenderError("invalid clip count or duration bounds") from exc
+    if count < 1 or min_seconds < 1 or max_seconds <= min_seconds:
+        raise RenderError("invalid clip count or duration bounds")
     # Recheck the current entitlement in the worker: an older queued request, or a plan downgrade,
     # must not bypass the same per-video limit used by ordinary renders. Do not truncate the input;
     # highlights may occur anywhere in the source, and every selected clip must fit in its entirety.
@@ -353,10 +360,9 @@ def run_clips(ctx: Context) -> dict:
     transcript, edl, words = _edited(project, source, 0)
     if transcript is None or not words:
         raise RenderError("finding clips needs a transcript; transcribe the project first")
-    count = min(int(o.get("count", 3)), ctx.settings.studio_max_clips)
     found = find_clips(
         segments_from_words([(w.text, w.start_ms, w.end_ms) for w in words]),
-        min_s=int(o.get("min_seconds", 20)),
+        min_s=min_seconds,
         max_s=max_seconds,
         count=count,
     )

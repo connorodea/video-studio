@@ -12,6 +12,8 @@ def test_bundle_reservation_is_requested_count_times_maximum_not_a_flat_video():
     assert clip_render_seconds({"count": 10, "max_seconds": 60}) == 600
     assert clip_render_seconds({}) == 180
     assert clip_render_seconds({"count": 3, "max_seconds": "45"}) == 135
+    assert clip_render_seconds({"count": -1, "max_seconds": 60}) == 0
+    assert clip_render_seconds({"count": "invalid"}) == 0
 
 
 def test_clips_may_exactly_fill_remaining_budget_but_not_exceed_it():

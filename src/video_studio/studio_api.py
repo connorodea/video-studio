@@ -218,7 +218,7 @@ def queue(
         # The earlier request validation may have raced an entitlement change. admit()
         # holds the tenant lock and refreshed the plan before creating the reservation.
         plan = plan_for(db.get(Tenant, tenant_id, populate_existing=True))
-        if options["max_seconds"] > plan.max_video_seconds:
+        if int(options.get("max_seconds", 60)) > plan.max_video_seconds:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 f"max_seconds exceeds this plan's {plan.max_video_seconds} s per-video limit; request shorter clips",

@@ -145,3 +145,27 @@ def test_clipping_worker_renders_captioned_vertical_h264_with_audible_audio(tmp_
         bright = sum(count for count, (r, g, _) in colors if r > 120 and g > 120)
     assert bright > 100, "the output frame contains no visible caption text"
     assert json.loads((ctx.dir / "clips.json").read_text())[0]["file"] == clip["file"]
+
+
+def test_worker_rejects_negative_legacy_count_before_reading_source(tmp_path, monkeypatch):
+    ctx = context(tmp_path)
+    ctx.options["count"] = -1
+
+    def unexpected_read(job):
+        pytest.fail("invalid count must not reach the selector or media")
+
+    monkeypatch.setattr(jobs, "load_project", unexpected_read)
+    with pytest.raises(RenderError, match="invalid clip count"):
+        jobs.run_clips(ctx)
+
+
+def test_worker_does_not_publish_bundle_that_exceeds_the_reserved_duration(tmp_path, monkeypatch):
+    ctx = context(tmp_path, max_seconds=10)
+    source = Source(tmp_path / "source.mp4", "mov", True, True, 12_000, 640, 360, 30)
+    source_project(ctx, source, timed_words(), monkeypatch)
+    monkeypatch.setattr("video_studio.caption_pipeline.subject_center", lambda *args: 0.5)
+    monkeypatch.setattr(jobs, "render_cut", lambda *args: {"duration_ms": 10_001})
+
+    with pytest.raises(RenderError, match="rendered clip exceeds the requested duration limit"):
+        jobs.run_clips(ctx)
+    assert not (ctx.dir / "clips.json").exists()
