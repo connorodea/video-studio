@@ -39,8 +39,8 @@ function job(kind: "studio_transcribe" | "studio_clips", status = "succeeded") {
   };
 }
 
-async function mockClipping(page: Page, options: { rateLimit?: boolean; ambiguousCreate?: boolean; failTranscription?: boolean; lostClipResponse?: boolean } = {}) {
-  const state = { transcribed: false, projectCreated: false, creates: 0, transcriptions: 0, renders: 0, keys: [] as string[], settings: [] as unknown[], limited: options.rateLimit ?? false, lostClipResponse: options.lostClipResponse ?? false };
+async function mockClipping(page: Page, options: { rateLimit?: boolean; lostCreate?: "before" | "after"; legacyProject?: boolean; failTranscription?: boolean; lostClipResponse?: boolean } = {}) {
+  const state = { transcribed: false, projectCreated: options.legacyProject ?? false, creates: 0, createPosts: 0, createKeys: [] as string[], createBodies: [] as unknown[], transcriptions: 0, renders: 0, keys: [] as string[], settings: [] as unknown[], limited: options.rateLimit ?? false, lostClipResponse: options.lostClipResponse ?? false, lostCreate: options.lostCreate };
   const project = () => ({ id: projectId, name: "interview.mp4", status: state.transcribed ? "ready" : "needs_transcript", words: state.transcribed ? 120 : 0, upload_id: uploadId, duration_ms: 60000 });
   await page.route("**/api/**", async (route) => {
     const req = route.request();
@@ -50,8 +50,17 @@ async function mockClipping(page: Page, options: { rateLimit?: boolean; ambiguou
       return json({ id: uploadId, status: path.endsWith("/complete") ? "ready" : "pending", received_bytes: req.method() === "PATCH" ? req.postDataBuffer()?.length ?? 0 : 0, size_bytes: 8, chunk_size: 1024, max_bytes: 1048576, max_duration_s: 120, duration_ms: 60000, width: 1280, height: 720, error: null });
     }
     if (path === "/api/studio/projects" && req.method() === "POST") {
-      state.creates += 1; state.projectCreated = true;
-      if (options.ambiguousCreate) return json({ error: "Response was lost" }, 502);
+      state.createPosts += 1;
+      const key = req.headers()["idempotency-key"];
+      state.createKeys.push(key);
+      state.createBodies.push(req.postDataJSON());
+      if (!/^clips-create-[0-9a-f-]{36}$/.test(key ?? "")) return json({ error: "Missing creation key" }, 400);
+      const loss = state.lostCreate;
+      state.lostCreate = undefined;
+      if (loss === "before") return json({ error: "Request was lost before creation" }, 502);
+      if (!state.projectCreated) { state.creates += 1; state.projectCreated = true; }
+      else if (state.createKeys[0] !== key) return json({ error: "Duplicate creation attempt" }, 409);
+      if (loss === "after") return json({ error: "Response was lost after creation" }, 502);
       return json(project(), 201);
     }
     if (path === "/api/studio/projects" && req.method() === "GET") return json(state.projectCreated ? [project()] : []);
@@ -110,12 +119,38 @@ test("upload, transcribe and render a batch; refreshing restores downloads witho
   expect(state.creates).toBe(1); expect(state.transcriptions).toBe(1); expect(state.renders).toBe(1);
 });
 
-test("ambiguous project creation reconciles the upload without another POST", async ({ page }) => {
-  const state = await mockClipping(page, { ambiguousCreate: true });
-  await begin(page);
-  await expect(page.getByRole("heading", { name: "Your clips are ready" })).toBeVisible();
-  expect(state.creates).toBe(1);
-});
+for (const loss of ["before", "after"] as const) {
+  test(`project creation recovers a lost ${loss}-commit response after reload with the same key`, async ({ page }) => {
+    const state = await mockClipping(page, { lostCreate: loss });
+    await begin(page);
+    await expect(page.getByRole("alert")).toContainText(loss === "before" ? "Request was lost before creation" : "Response was lost after creation");
+    expect(state.creates).toBe(loss === "before" ? 0 : 1);
+    const checkpoint = new URL(page.url()).searchParams;
+    expect(state.createKeys).toEqual([`clips-create-${checkpoint.get("createKey")}`]);
+    expect(checkpoint.get("upload")).toBe(uploadId);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Your clips are ready" })).toBeVisible();
+    expect(state.creates).toBe(1);
+    expect(state.createPosts).toBe(2);
+    expect(new Set(state.createKeys).size).toBe(1);
+    expect(state.createBodies).toEqual([state.createBodies[0], state.createBodies[0]]);
+    expect(state.transcriptions).toBe(1);
+    expect(state.renders).toBe(1);
+    expect(new URL(page.url()).searchParams.has("createKey")).toBe(false);
+  });
+}
+
+for (const exists of [true, false]) {
+  test(`legacy unkeyed creation ${exists ? "recovers the exact project" : "does not risk a duplicate POST"}`, async ({ page }) => {
+    const state = await mockClipping(page, { legacyProject: exists });
+    const query = new URLSearchParams({ upload: uploadId, attempt: transcribeId, create: "1", name: "interview.mp4" });
+    await page.goto(`/clips?${query}`);
+    if (exists) await expect(page.getByRole("heading", { name: "Your clips are ready" })).toBeVisible();
+    else await expect(page.getByRole("alert")).toContainText("older project creation could not be confirmed");
+    expect(state.createPosts).toBe(0);
+    if (!exists) expect(state.renders).toBe(0);
+  });
+}
 
 test("a quota response preserves the source and retries the same clip attempt", async ({ page }) => {
   const state = await mockClipping(page, { rateLimit: true });

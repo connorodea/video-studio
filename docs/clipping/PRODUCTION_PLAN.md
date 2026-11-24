@@ -11,7 +11,7 @@ Use the integrated Studio engine in `src/video_studio/studio/` and the existing 
 ## Current contract
 
 1. Upload through the existing resumable `/v1/uploads` flow.
-2. Create `/v1/studio/projects` with the completed `upload_id`.
+2. Create `/v1/studio/projects` with the completed `upload_id`, canonical name and a durable tenant-scoped `Idempotency-Key` persisted before the request. Replay the same key and body after an ambiguous response.
 3. Queue `/v1/studio/projects/{id}/transcribe` with a stable idempotency key and poll the returned job.
 4. Queue `/v1/studio/projects/{id}/clips` with count, duration bounds, and caption style; poll its job.
 5. Read `result.clips` and `/v1/jobs/{id}/files`. A single bundle job contains multiple MP4 files and `clips.json`.

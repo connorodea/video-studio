@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CaptionStyleOption } from "@/lib/captionStyles";
 import {
   clipCheckpointUrl, clipProjectId, clipSettingsFromJob, isStudioId, parseClipResults, parseProject,
-  retryAfterSeconds, safeClipUrl, validateClipSettings,
+  recoverLegacyClipProject, retryAfterSeconds, safeClipUrl, validateClipSettings,
   type ClipCheckpoint, type ClipSettings, type StudioProject,
 } from "@/lib/clips";
 import type { Account, Job } from "@/lib/types";
@@ -179,32 +179,26 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
           persist();
         }
         setPhase("Preparing your project");
-        const reconcile = async () => {
-          const rows = await request(`/api/studio/projects?limit=100&upload_id=${current.upload}`, signal);
-          return Array.isArray(rows) ? rows.map(parseProject).find((p) => p?.upload_id === current.upload) ?? null : null;
-        };
-        let prepared = current.createRequested ? await reconcile() : null;
-        if (!prepared && current.createRequested) {
-          throw new ClipRequestError("Project creation could not be confirmed. Retry to check for the project without creating a duplicate.");
-        }
-        if (!prepared) {
-          current.createRequested = true;
+        const upload = current.upload;
+        const name = current.name?.trim() || "Clipping project";
+        let prepared: StudioProject | null;
+        if (current.createRequested) {
+          // Old links predate durable server receipts. Never issue a second uncorrelated POST.
+          const rows = await request(`/api/studio/projects?limit=100&upload_id=${upload}`, signal);
+          prepared = recoverLegacyClipProject(rows, upload, name);
+          if (!prepared) throw new ClipRequestError("This older project creation could not be confirmed. Retry to check for it, or start a new recording. No duplicate project was created.");
+        } else {
+          // Persist both the canonical name and independent creation UUID before issuing POST.
+          // If the request or its response is lost, resume sends the identical key and body.
+          current.name = name;
+          current.createKey ??= crypto.randomUUID();
           persist();
-          try {
-            prepared = parseProject(await request("/api/studio/projects", signal, { upload_id: current.upload, name: current.name || "Clipping project" }));
-          } catch (failure) {
-            if (signal.aborted) throw failure;
-            // Creation has no idempotency contract. Reconcile an ambiguous response instead of repeating POST.
-            if (failure instanceof ClipRequestError && failure.status >= 400 && failure.status < 500) {
-              current.createRequested = false; persist(); throw failure;
-            }
-            prepared = await reconcile();
-            if (!prepared) throw new ClipRequestError("Project creation could not be confirmed. Retry to check for the project without creating a duplicate.");
-          }
+          prepared = parseProject(await request("/api/studio/projects", signal, { upload_id: upload, name }, `clips-create-${current.createKey}`));
         }
-        if (!prepared) throw new ClipRequestError("The server returned an invalid project.");
+        if (!prepared || prepared.upload_id !== upload) throw new ClipRequestError("The server returned a project that does not match this recording.");
         current.project = prepared.id;
-        current.createRequested = false;
+        delete current.createKey;
+        delete current.createRequested;
         persist();
       }
       let prepared = await getProject(current.project);

@@ -45,9 +45,13 @@ The connected Mac was discovered as a possible full-stack execution target, but 
 
 See [evidence/VERIFICATION.md](evidence/VERIFICATION.md), [the actual API output](evidence/api-clip.mp4), and [measured media properties](evidence/media-verification.json). The transcription and source are synthetic test fixtures; this does not establish real-recording transcription quality.
 
+## Project creation recovery pass
+
+The database receipt is scoped to the tenant and validated creation request; conflicting key reuse returns 409 and deleted receipts return 410. The new web code does not repeat a legacy unkeyed POST. Unit tests cover key validation, checkpoint round trips and conservative legacy matching; browser contract tests cover a lost request before commit, a lost response after commit, reload and stable request identity. Earlier media and test evidence belongs to the first implementation, not these later changes. The receipt migration passed offline PostgreSQL DDL generation, not live PostgreSQL execution. This runtime lacks the locked web dependencies and the earlier package fetch was blocked by DNS; full web and database execution remains a release blocker. No merge or deployment was performed.
+
 ## Known product gaps
 
-- Project creation has no server-side idempotency contract. Exact-upload lookup recovers a project when it exists. If the original request never reached the server, the ambiguous attempt remains unresolved; implement durable idempotent creation before claiming full recovery.
+- Project creation now has tenant-scoped durable receipts (migration 0034 and API commit `9eb7759b94b91c2f71846ae6adc8d18d3bd0024e`). The browser persists a separate creation UUID and canonical request name before POST; the proxy forwards only the operation-scoped UUID key. Lost requests and lost responses can be replayed with the identical body and key. Legacy unkeyed links only reconcile a single exact match and never reissue an uncorrelated POST. The backend and browser recovery regressions are authored; exact-head database and web tests remain pending.
 - Stage orchestration still depends on the browser until transcription and clip submission complete. Add a server-owned workflow for unattended completion and worker restart recovery.
 - Atomic source-minute/export quota reservations and the production billing/upgrade journey remain incomplete.
 - Explicit promotional metadata and conversion attribution have not been added by this pass.
@@ -58,7 +62,7 @@ See [evidence/VERIFICATION.md](evidence/VERIFICATION.md), [the actual API output
 2. Acquire the shared integration lease without overwriting another active owner.
 3. Resolve test/review findings in the customer flow and backend protection before adding scope.
 4. Resolve the named provider/runtime failures and run production PostgreSQL 17 plus browser journeys. Retain actual media proof and inspect captions/audio. Do not repeat a known unavailable browser or Docker check without a changed capability.
-5. Implement idempotent project creation and server-owned workflow recovery, followed by atomic quota reservations. Advertising attribution follows the working core flow. Continue useful code work while an external execution gate is unavailable.
+5. Verify the new project-creation receipt and browser recovery together; implement server-owned workflow recovery and atomic quota reservations next. Advertising attribution follows the working core flow. Continue useful code work while an external execution gate is unavailable.
 6. Checkpoint actual results, release the lease, and keep the PR draft while required gates remain blocked.
 
 ## Existing constraints and overlap

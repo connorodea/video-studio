@@ -5,6 +5,11 @@ const STYLE = /^[a-z0-9-]{1,32}$/;
 
 export const isStudioId = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 
+export function isClippingAttemptKey(value: string | null, stage: "create" | "transcribe" | "render"): value is string {
+  const prefix = `clips-${stage}-`;
+  return value !== null && value.startsWith(prefix) && isStudioId(value.slice(prefix.length));
+}
+
 export interface ClipSettings {
   count: number;
   min_seconds: number;
@@ -38,6 +43,9 @@ export interface ClipCheckpoint {
   job?: string;
   attempt?: string;
   stage?: "transcribe" | "clips";
+  /** Stable UUID persisted before a new project POST; independent of render retries. */
+  createKey?: string;
+  /** Legacy links from before the server supported project-creation idempotency. */
   createRequested?: boolean;
   settings: ClipSettings;
 }
@@ -82,6 +90,13 @@ export function parseProject(value: unknown): StudioProject | null {
   return { id: p.id, name: p.name, status: p.status as StudioProject["status"], words: p.words,
     upload_id: isStudioId(p.upload_id) ? p.upload_id : null,
     duration_ms: typeof p.duration_ms === "number" && Number.isFinite(p.duration_ms) ? p.duration_ms : null };
+}
+
+/** Unkeyed legacy POSTs cannot be safely replayed; only recover an unambiguous exact match. */
+export function recoverLegacyClipProject(value: unknown, upload: string, name: string): StudioProject | null {
+  if (!Array.isArray(value) || value.length >= 100) return null;
+  const matches = value.map(parseProject).filter((p): p is StudioProject => p !== null && p.upload_id === upload && p.name === name);
+  return matches.length === 1 ? matches[0] : null;
 }
 
 export function clipProjectId(job: Job): string | null {
@@ -153,7 +168,7 @@ export function readClipCheckpoint(query: URLSearchParams): ClipCheckpoint {
   }
   if (query.has("style")) settings.caption_style = query.get("style") === "none" ? null : query.get("style");
   const out: ClipCheckpoint = { settings };
-  for (const key of ["upload", "project", "job", "attempt"] as const) {
+  for (const key of ["upload", "project", "job", "attempt", "createKey"] as const) {
     const id = query.get(key);
     if (id !== null) {
       if (!isStudioId(id)) throw new Error(`This clipping link has an invalid ${key} ID.`);
@@ -166,13 +181,14 @@ export function readClipCheckpoint(query: URLSearchParams): ClipCheckpoint {
   if (stage === "transcribe" || stage === "clips") out.stage = stage;
   else if (stage !== null) throw new Error("This clipping link has an invalid stage.");
   if (query.get("create") === "1") out.createRequested = true;
+  if (out.createKey && (!out.upload || !out.attempt || out.createRequested)) throw new Error("This clipping link has an invalid project creation checkpoint.");
   if (query.get("name")) out.name = query.get("name")!.slice(0, 200);
   return out;
 }
 
 export function clipCheckpointUrl(checkpoint: ClipCheckpoint): string {
   const query = new URLSearchParams();
-  for (const key of ["upload", "project", "job", "attempt", "stage", "name"] as const) {
+  for (const key of ["upload", "project", "job", "attempt", "stage", "name", "createKey"] as const) {
     if (checkpoint[key]) query.set(key, checkpoint[key]!);
   }
   if (checkpoint.createRequested) query.set("create", "1");

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { api } from "@/lib/api";
-import { isStudioId, studioProxyPath, validateClipSettings, type ClipSettings } from "@/lib/clips";
+import { isClippingAttemptKey, isStudioId, studioProxyPath, validateClipSettings, type ClipSettings } from "@/lib/clips";
 
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ path: string[] }> };
@@ -28,17 +28,18 @@ async function forward(req: NextRequest, ctx: Context): Promise<NextResponse> {
     } catch {
       return NextResponse.json({ error: "Invalid JSON request." }, { status: 400 });
     }
+    const key = req.headers.get("idempotency-key");
+    const stage = path.length === 1 ? "create" : path[2] === "transcribe" ? "transcribe" : "render";
+    if (!isClippingAttemptKey(key, stage)) {
+      return NextResponse.json({ error: "A valid clipping attempt key is required." }, { status: 400 });
+    }
+    headers.set("Idempotency-Key", key);
     if (path.length === 1) {
       if (!isStudioId(value.upload_id) || typeof value.name !== "string" || !value.name.trim() || value.name.length > 200) {
         return NextResponse.json({ error: "A valid upload and project name are required." }, { status: 400 });
       }
       body = JSON.stringify({ upload_id: value.upload_id, name: value.name.trim() });
     } else {
-      const key = req.headers.get("idempotency-key");
-      if (!key || !/^clips-(transcribe|render)-[0-9a-f-]{36}$/i.test(key)) {
-        return NextResponse.json({ error: "A valid clipping attempt key is required." }, { status: 400 });
-      }
-      headers.set("Idempotency-Key", key);
       if (path[2] === "transcribe") {
         body = "{}";
       } else {

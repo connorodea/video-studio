@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   DEFAULT_CLIP_SETTINGS, clipCheckpointUrl, clipMediaTarget, clipProjectId, clipSettingsFromJob, isStudioId, parseClipResults,
-  parseProject, readClipCheckpoint, retryAfterSeconds, safeClipUrl, studioProxyPath,
+  isClippingAttemptKey, parseProject, readClipCheckpoint, recoverLegacyClipProject, retryAfterSeconds, safeClipUrl, studioProxyPath,
   validateClipSettings,
 } from "../lib/clips";
 import type { Job } from "../lib/types";
@@ -49,10 +49,32 @@ test("reloading preserves project, stage, job, settings and the idempotent attem
   expect(readClipCheckpoint(url.searchParams)).toEqual(before);
   const ambiguous = { upload: project, attempt, createRequested: true, settings: DEFAULT_CLIP_SETTINGS };
   expect(readClipCheckpoint(new URL(clipCheckpointUrl(ambiguous), "https://studio.example").searchParams)).toEqual(ambiguous);
+  const keyed = { upload: project, attempt, createKey: job, name: "Interview", settings: DEFAULT_CLIP_SETTINGS };
+  expect(readClipCheckpoint(new URL(clipCheckpointUrl(keyed), "https://studio.example").searchParams)).toEqual(keyed);
+});
+
+test("creation and job keys are UUIDs scoped to the intended operation", () => {
+  for (const stage of ["create", "transcribe", "render"] as const) {
+    expect(isClippingAttemptKey(`clips-${stage}-${attempt}`, stage)).toBe(true);
+    expect(isClippingAttemptKey(`clips-${stage}-${"-".repeat(36)}`, stage)).toBe(false);
+    expect(isClippingAttemptKey(`clips-other-${attempt}`, stage)).toBe(false);
+    expect(isClippingAttemptKey(null, stage)).toBe(false);
+  }
+  expect(isClippingAttemptKey(`clips-create-${attempt}`, "render")).toBe(false);
+});
+
+test("legacy project recovery requires one exact match and refuses ambiguous or truncated lists", () => {
+  const candidate = { id: project, name: "Interview", status: "ready", words: 20, upload_id: job };
+  expect(recoverLegacyClipProject([candidate], job, "Interview")?.id).toBe(project);
+  expect(recoverLegacyClipProject([], job, "Interview")).toBeNull();
+  expect(recoverLegacyClipProject([candidate], job, "Other")).toBeNull();
+  expect(recoverLegacyClipProject([candidate], attempt, "Interview")).toBeNull();
+  expect(recoverLegacyClipProject([candidate, { ...candidate, id: attempt }], job, "Interview")).toBeNull();
+  expect(recoverLegacyClipProject([candidate, ...Array(99).fill(null)], job, "Interview")).toBeNull();
 });
 
 test("invalid recovery links never become API paths or rendering settings", () => {
-  for (const query of ["job=../../keys", "project=bad", "attempt=hello", "stage=publish", "count=0", "max=NaN", "style=../file"]) {
+  for (const query of ["job=../../keys", "project=bad", "attempt=hello", "stage=publish", "count=0", "max=NaN", "style=../file", "createKey=bad", `createKey=${attempt}`, `createKey=${attempt}&upload=${project}&attempt=${job}&create=1`]) {
     expect(() => readClipCheckpoint(new URLSearchParams(query))).toThrow();
   }
   expect(isStudioId(`${project}/clips`)).toBe(false);
