@@ -573,3 +573,72 @@ def test_broker_error_during_handoff_recovers_same_clip_job(client, make_tenant,
         assert db.scalar(
             select(func.count()).select_from(Job).where(Job.tenant_id == uuid.UUID(tenant), Job.kind == "studio_clips")
         ) == 1
+
+
+def test_reconcile_exception_defers_failed_workflow_without_blocking_another_tenant(client, make_tenant, monkeypatch):
+    from video_studio import studio_api
+
+    _, first_auth, _, first_project, first = start(client, make_tenant, monkeypatch)
+    _, second_auth, _, second_project, second = start(client, make_tenant, monkeypatch)
+    finish_transcription(first, first_project)
+    finish_transcription(second, second_project)
+    first_id = uuid.UUID(first["id"])
+    second_id = uuid.UUID(second["id"])
+    before = utcnow()
+    with session_scope() as db:
+        db.get(ClipWorkflow, first_id).next_check_at = before - timedelta(minutes=2)
+        db.get(ClipWorkflow, second_id).next_check_at = before - timedelta(minutes=1)
+    original = studio_api._advance_clip_workflow
+    failures = []
+
+    def interrupted(db, workflow_id, tenant_id):
+        if workflow_id == first_id:
+            failures.append(workflow_id)
+            row = db.get(ClipWorkflow, workflow_id)
+            row.state = "failed"  # Must roll back before deferral.
+            row.next_check_at = utcnow() + timedelta(hours=1)
+            raise RuntimeError("simulated reconciliation failure")
+        return original(db, workflow_id, tenant_id)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(studio_api, "_advance_clip_workflow", interrupted)
+        studio_api.advance_clip_workflows()
+        assert client.get(f"{WORKFLOWS}/{first_id}", headers=first_auth).json()["state"] == "transcribing"
+        assert client.get(f"{WORKFLOWS}/{second_id}", headers=second_auth).json()["state"] == "clipping"
+        with session_scope() as db:
+            deferred_until = db.get(ClipWorkflow, first_id).next_check_at
+            assert before < deferred_until < before + timedelta(minutes=2)
+        studio_api.advance_clip_workflows()
+        assert failures == [first_id]
+    due(first)
+    studio_api.advance_clip_workflows()
+    assert client.get(f"{WORKFLOWS}/{first_id}", headers=first_auth).json()["state"] == "clipping"
+
+
+@pytest.mark.parametrize("settled_state", ["clipping", "cancelled"])
+def test_reconcile_error_after_commit_preserves_newer_workflow_state(client, make_tenant, monkeypatch, settled_state):
+    from video_studio import studio_api
+
+    _, _, _, _, workflow = start(client, make_tenant, monkeypatch)
+    workflow_id = uuid.UUID(workflow["id"])
+    now = utcnow()
+    old_due = now - timedelta(minutes=1)
+    expected_due = now + timedelta(minutes=5) if settled_state == "clipping" else old_due
+    with session_scope() as db:
+        db.get(ClipWorkflow, workflow_id).next_check_at = old_due
+    original = studio_api._advance_clip_workflow
+
+    def committed_then_failed(db, ident, tenant_id):
+        if ident != workflow_id:
+            return original(db, ident, tenant_id)
+        row = db.get(ClipWorkflow, ident)
+        row.state = settled_state
+        row.next_check_at = expected_due
+        db.commit()
+        raise RuntimeError("simulated failure after committed change")
+
+    monkeypatch.setattr(studio_api, "_advance_clip_workflow", committed_then_failed)
+    studio_api.advance_clip_workflows()
+    with session_scope() as db:
+        row = db.get(ClipWorkflow, workflow_id)
+        assert row.state == settled_state and row.next_check_at == expected_due

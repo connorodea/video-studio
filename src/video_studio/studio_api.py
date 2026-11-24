@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import String, and_, cast, func, or_, select
+from sqlalchemy import String, and_, cast, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from video_studio import edit_ops as eo
@@ -1162,17 +1162,35 @@ def advance_clip_workflows() -> None:
 
     with session_scope() as db:
         due = db.execute(
-            select(ClipWorkflow.id, ClipWorkflow.tenant_id)
+            select(ClipWorkflow.id, ClipWorkflow.tenant_id, ClipWorkflow.next_check_at)
             .where(ClipWorkflow.state.in_(ClipWorkflow.ACTIVE), ClipWorkflow.next_check_at <= utcnow())
             .order_by(ClipWorkflow.next_check_at, ClipWorkflow.id)
             .limit(50)
         ).all()
-    for workflow_id, tenant_id in due:
+    for workflow_id, tenant_id, due_at in due:
         try:
             with session_scope() as db:
                 _advance_clip_workflow(db, workflow_id, tenant_id)
         except Exception:
             logging.getLogger(__name__).exception("clipping workflow reconciliation failed: %s", workflow_id)
+            # The failed transaction rolled back its next_check_at change. Move only
+            # the same still-due row to the back of the queue, so a batch of failing
+            # workflows cannot repeatedly starve other customers. A concurrent
+            # successful advance or cancellation must never be overwritten.
+            try:
+                with session_scope() as db:
+                    db.execute(
+                        update(ClipWorkflow)
+                        .where(
+                            ClipWorkflow.id == workflow_id,
+                            ClipWorkflow.tenant_id == tenant_id,
+                            ClipWorkflow.state.in_(ClipWorkflow.ACTIVE),
+                            ClipWorkflow.next_check_at == due_at,
+                        )
+                        .values(next_check_at=utcnow() + timedelta(seconds=60))
+                    )
+            except Exception:
+                logging.getLogger(__name__).exception("clipping workflow retry deferral failed: %s", workflow_id)
 
 
 class CleanupBody(BaseModel):
