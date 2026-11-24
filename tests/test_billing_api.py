@@ -20,9 +20,13 @@ def test_checkout_creates_customer_once_and_returns_url(client, make_tenant, bil
     r2 = client.post("/v1/billing/checkout", json={"plan": "pro"}, headers=h)
     assert r1.status_code == r2.status_code == 200 and r1.json()["url"].startswith("https://checkout.stripe.test")
     assert sum(1 for c in billing_env if c[1] == "/v1/customers") == 1
+    assert sum(1 for c in billing_env if c[0] == "POST" and c[1] == "/v1/checkout/sessions") == 1
+    conflict = client.post("/v1/billing/checkout", json={"plan": "business"}, headers=h)
+    assert conflict.status_code == 409
+    assert "already open" in conflict.json()["detail"]
     with session_scope() as db:
         assert db.get(Tenant, uuid.UUID(tid)).stripe_customer_id.startswith("cus_")
-    checkout = next(c for c in billing_env if c[1] == "/v1/checkout/sessions")
+    checkout = next(c for c in billing_env if c[0] == "POST" and c[1] == "/v1/checkout/sessions")
     assert "client_reference_id=" + tid in checkout[3] and "mode=subscription" in checkout[3]
     prices = next(c for c in billing_env if c[1] == "/v1/prices")
     assert "vs_pro_monthly" in prices[2]
@@ -45,7 +49,7 @@ def test_checkout_and_portal_send_the_billing_return_urls(client, make_tenant, b
     _, h = make_tenant("urls", plan="free")
     client.post("/v1/billing/checkout", json={"plan": "pro"}, headers=h)
     client.post("/v1/billing/portal", headers=h)
-    checkout = parse_qs(next(c for c in billing_env if c[1] == "/v1/checkout/sessions")[3])
+    checkout = parse_qs(next(c for c in billing_env if c[0] == "POST" and c[1] == "/v1/checkout/sessions")[3])
     assert checkout["success_url"] == [s.billing_success_url]
     assert checkout["cancel_url"] == [s.billing_cancel_url]
     portal = parse_qs(next(c for c in billing_env if c[1] == "/v1/billing_portal/sessions")[3])
@@ -59,7 +63,7 @@ def test_billing_is_isolated_between_tenants(client, make_tenant, billing_env):
     # Tenant B has no customer yet, so its portal is refused and never reaches Stripe with A's customer.
     assert client.post("/v1/billing/portal", headers=hb).status_code == 409
     assert client.post("/v1/billing/checkout", json={"plan": "pro"}, headers=hb).status_code == 200
-    checkouts = [parse_qs(c[3]) for c in billing_env if c[1] == "/v1/checkout/sessions"]
+    checkouts = [parse_qs(c[3]) for c in billing_env if c[0] == "POST" and c[1] == "/v1/checkout/sessions"]
     assert [c["client_reference_id"] for c in checkouts] == [[ta], [tb]]
     cust_a, cust_b = checkouts[0]["customer"], checkouts[1]["customer"]
     assert cust_a != cust_b
@@ -106,3 +110,50 @@ def test_checkout_stripe_error_text_is_not_echoed(client, make_tenant, billing_e
     r = client.post("/v1/billing/checkout", json={"plan": "pro"}, headers=h)
     assert r.status_code == 502
     assert "SEC9-MARKER" not in r.text
+
+
+def test_checkout_attempt_key_is_stable_and_tenant_scoped(client, make_tenant, billing_env, monkeypatch):
+    # Simulate an ambiguous provider response before inventory reflects the session.
+    monkeypatch.setattr(StripeClient, "reusable_subscription_checkout", lambda *_: None)
+    calls = []
+    original = StripeClient.create_checkout_session
+
+    def capture(self, customer_id, price_id, success_url, cancel_url, tenant_id, idempotency_key, *, plan=None):
+        calls.append((tenant_id, idempotency_key, plan))
+        return original(
+            self, customer_id, price_id, success_url, cancel_url, tenant_id, idempotency_key, plan=plan
+        )
+
+    monkeypatch.setattr(StripeClient, "create_checkout_session", capture)
+    attempt = str(uuid.uuid4())
+    ta, ha = make_tenant("attempt-a", plan="free")
+    tb, hb = make_tenant("attempt-b", plan="free")
+    for headers in (ha, ha, hb):
+        response = client.post(
+            "/v1/billing/checkout", json={"plan": "pro"}, headers={**headers, "Idempotency-Key": attempt}
+        )
+        assert response.status_code == 200
+    assert calls == [
+        (ta, f"checkout-{ta}-{attempt}", "pro"),
+        (ta, f"checkout-{ta}-{attempt}", "pro"),
+        (tb, f"checkout-{tb}-{attempt}", "pro"),
+    ]
+    assert client.post(
+        "/v1/billing/checkout", json={"plan": "pro"}, headers={**ha, "Idempotency-Key": "invalid"}
+    ).status_code == 422
+    assert len(calls) == 3
+
+
+def test_checkout_provider_conflict_does_not_create_another_subscription(client, make_tenant, billing_env, monkeypatch):
+    from video_studio.billing import BillingError
+
+    def refuse(self, customer_id, plan):
+        raise BillingError("a subscription already exists; manage it in the billing portal", status=409)
+
+    monkeypatch.setattr(StripeClient, "reusable_subscription_checkout", refuse)
+    _, h = make_tenant("provider-conflict", plan="free")
+    response = client.post("/v1/billing/checkout", json={"plan": "pro"}, headers=h)
+    assert response.status_code == 409
+    assert "billing portal" in response.json()["detail"]
+    assert not any(c[0] == "POST" and c[1] == "/v1/checkout/sessions" for c in billing_env)
+    assert client.post("/v1/billing/portal", headers=h).status_code == 200

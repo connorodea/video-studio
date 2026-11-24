@@ -65,6 +65,8 @@ def database() -> str:
 @pytest.fixture
 def billing_env(monkeypatch):
     """Stripe mocked and the webhook secret set; yields the recorded Stripe calls."""
+    from urllib.parse import parse_qs
+
     import httpx
 
     from tests._billing import SECRET
@@ -75,6 +77,7 @@ def billing_env(monkeypatch):
     monkeypatch.setenv("VS_STRIPE_WEBHOOK_SECRET", SECRET)
     get_settings.cache_clear()
     calls = []
+    open_sessions = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append((request.method, request.url.path, request.url.query.decode(), request.content.decode()))
@@ -82,8 +85,24 @@ def billing_env(monkeypatch):
             return httpx.Response(200, json={"id": f"cus_{uuid.uuid4().hex[:12]}"})
         if request.url.path == "/v1/prices":
             return httpx.Response(200, json={"data": [{"id": "price_pro"}]})
+        if request.url.path == "/v1/subscriptions":
+            return httpx.Response(200, json={"data": [], "has_more": False})
         if request.url.path == "/v1/checkout/sessions":
-            return httpx.Response(200, json={"url": "https://checkout.stripe.test/s1"})
+            if request.method == "GET":
+                customer = request.url.params["customer"]
+                rows = [open_sessions[customer]] if customer in open_sessions else []
+                return httpx.Response(200, json={"data": rows, "has_more": False})
+            body = parse_qs(request.content.decode())
+            customer = body["customer"][0]
+            session = {
+                "customer": customer,
+                "mode": "subscription",
+                "status": "open",
+                "metadata": {"vs_plan": body["metadata[vs_plan]"][0]},
+                "url": "https://checkout.stripe.test/s1",
+            }
+            open_sessions[customer] = session
+            return httpx.Response(200, json=session)
         if request.url.path == "/v1/billing_portal/sessions":
             return httpx.Response(200, json={"url": "https://portal.stripe.test/p1"})
         return httpx.Response(404, json={"error": {"message": "unexpected"}})

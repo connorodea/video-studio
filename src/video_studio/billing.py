@@ -122,6 +122,42 @@ class StripeClient:
         )
         return str(body["id"])
 
+    def reusable_subscription_checkout(self, customer_id: str, plan: str) -> str | None:
+        """Refuse another subscription or reuse one known open checkout for this plan.
+
+        The caller serializes admission per tenant. Provider inventory also covers
+        subscriptions whose webhooks have not yet reached our database. If the
+        inventory is incomplete or malformed, fail closed instead of charging again.
+        """
+        # Read open sessions first: a session completing between the two reads
+        # must not disappear from both inventories in the normal transition.
+        sessions = self._request(
+            "GET", "/checkout/sessions", data={"customer": customer_id, "status": "open", "limit": 100}
+        )
+        pending = []
+        for session in _checkout_inventory(sessions, customer_id):
+            if session.get("status") != "open" or session.get("mode") not in ("subscription", "payment", "setup"):
+                raise BillingError("stripe returned inconsistent checkout inventory", status=503)
+            if session["mode"] == "subscription":
+                pending.append(session)
+
+        subscriptions = self._request(
+            "GET", "/subscriptions", data={"customer": customer_id, "status": "all", "limit": 100}
+        )
+        for sub in _checkout_inventory(subscriptions, customer_id):
+            if sub.get("status") not in ("canceled", "incomplete_expired"):
+                raise BillingError("a subscription already exists; manage it in the billing portal", status=409)
+
+        if not pending:
+            return None
+        if len(pending) == 1:
+            session = pending[0]
+            url = session.get("url")
+            if _as_map(session.get("metadata")).get("vs_plan") == plan and isinstance(url, str):
+                if url.startswith("https://") and len(url) > len("https://"):
+                    return url
+        raise BillingError("a subscription checkout is already open; complete it or let it expire", status=409)
+
     def create_checkout_session(
         self,
         customer_id: str,
@@ -130,6 +166,8 @@ class StripeClient:
         cancel_url: str,
         tenant_id: str,
         idempotency_key: str,
+        *,
+        plan: str | None = None,
     ) -> str:
         body = self._request(
             "POST",
@@ -142,6 +180,7 @@ class StripeClient:
                 "cancel_url": cancel_url,
                 "client_reference_id": tenant_id,
                 "subscription_data[metadata][tenant_id]": tenant_id,
+                **({"metadata[vs_plan]": plan} if plan is not None else {}),
             },
             idempotency_key=idempotency_key,
         )
@@ -154,6 +193,18 @@ class StripeClient:
             data={"customer": customer_id, "return_url": return_url},
         )
         return str(body["url"])
+
+
+def _checkout_inventory(body: Any, customer_id: str) -> list[Mapping[str, Any]]:
+    """Require a complete customer-scoped list before admitting another checkout."""
+    if not isinstance(body, Mapping) or body.get("has_more") is not False:
+        raise BillingError("stripe checkout inventory is incomplete", status=503)
+    rows = body.get("data")
+    if not isinstance(rows, list) or any(
+        not isinstance(row, Mapping) or row.get("customer") != customer_id for row in rows
+    ):
+        raise BillingError("stripe checkout inventory is invalid", status=503)
+    return rows
 
 
 def _parse_sig_header(sig_header: str) -> tuple[int | None, list[str]]:

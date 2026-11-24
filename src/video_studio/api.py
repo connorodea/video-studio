@@ -1681,27 +1681,51 @@ def _customer_id(db: Session, tenant: Tenant, stripe) -> str:
 
 
 @app.post("/v1/billing/checkout")
-def billing_checkout(body: CheckoutRequest, tenant_id: TenantId, db: DbSession) -> dict:
+def billing_checkout(
+    body: CheckoutRequest,
+    tenant_id: TenantId,
+    db: DbSession,
+    request: Request,
+    idempotency_key: Annotated[uuid.UUID | None, Header(alias="Idempotency-Key")] = None,
+) -> dict:
     from video_studio.billing import PLAN_LOOKUP_KEYS, BillingError
 
     stripe = _stripe()
-    tenant = db.get(Tenant, tenant_id)
     lookup = next(k for k, plan in PLAN_LOOKUP_KEYS.items() if plan == body.plan)
     s = get_settings()
+    # Serialize checkout admission for a tenant and revalidate the authenticating
+    # key. Creating a customer commits its durable identity before checkout;
+    # reacquire the tenant lock because that commit releases it.
+    _lock_tenant(db, tenant_id, request)
+    tenant = db.get(Tenant, tenant_id)
     try:
-        customer = _customer_id(db, tenant, stripe)
-        url = stripe.create_checkout_session(
-            customer,
-            stripe.price_for_lookup_key(lookup),
-            s.billing_success_url,
-            s.billing_cancel_url,
-            str(tenant_id),
-            f"checkout-{tenant_id}-{body.plan}-{uuid.uuid4().hex[:8]}",
-        )
+        if not tenant.stripe_customer_id:
+            _customer_id(db, tenant, stripe)
+            _lock_tenant(db, tenant_id, request)
+            tenant = db.get(Tenant, tenant_id)
+        customer = tenant.stripe_customer_id
+        url = stripe.reusable_subscription_checkout(customer, body.plan)
+        reused = url is not None
+        if not reused:
+            # Explicit attempt IDs are stable across ambiguous responses and
+            # scoped to the tenant, not the plan. Stripe detects changed params
+            # for a reused attempt. Legacy callers still receive a fresh UUID.
+            attempt = idempotency_key or uuid.uuid4()
+            url = stripe.create_checkout_session(
+                customer,
+                stripe.price_for_lookup_key(lookup),
+                s.billing_success_url,
+                s.billing_cancel_url,
+                str(tenant_id),
+                f"checkout-{tenant_id}-{attempt}",
+                plan=body.plan,
+            )
+        db.commit()
     except BillingError as exc:
         log.warning("billing checkout refused (HTTP %s): %s", exc.status, exc)  # Stripe's text can repeat the name sent
-        raise HTTPException(exc.status, BILLING_REFUSED) from exc
-    audit("billing.checkout_started", plan=body.plan)
+        # Only the local inventory guard emits 409; provider error text remains private.
+        raise HTTPException(exc.status, str(exc) if exc.status == 409 else BILLING_REFUSED) from exc
+    audit("billing.checkout_reused" if reused else "billing.checkout_started", plan=body.plan)
     return {"url": url}
 
 
