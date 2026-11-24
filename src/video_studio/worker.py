@@ -99,7 +99,9 @@ def periodic_pass() -> None:
     except Exception:
         log.warning("upload expiry pass failed", exc_info=True)
     try:
-        from video_studio.studio_api import advance_clip_workflows
+        # Load api first, which owns router initialization. Importing studio_api first
+        # on a fresh worker would cycle through api's router registration.
+        from video_studio.api import advance_clip_workflows
 
         advance_clip_workflows()
     except Exception:

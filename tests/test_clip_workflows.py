@@ -73,9 +73,9 @@ def test_handoff_is_durable_and_only_one_native_clip_job(client, make_tenant, mo
     view = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()
     assert view["state"] == "clipping" and view["clips_job_id"]
     with session_scope() as db:
-        assert db.scalar(select(func.count()).select_from(Job).where(
-            Job.tenant_id == uuid.UUID(tenant), Job.kind == "studio_clips"
-        )) == 1
+        assert db.scalar(
+            select(func.count()).select_from(Job).where(Job.tenant_id == uuid.UUID(tenant), Job.kind == "studio_clips")
+        ) == 1
         clip = db.get(Job, uuid.UUID(view["clips_job_id"]))
         clip.status, clip.finished_at = JobStatus.SUCCEEDED, utcnow()
     due(workflow)
@@ -92,9 +92,9 @@ def test_cancel_handoff_never_admits_clips(client, make_tenant, monkeypatch):
     assert response.status_code == 200 and response.json()["state"] == "cancelled"
     advance_clip_workflows()
     with session_scope() as db:
-        assert db.scalar(select(func.count()).select_from(Job).where(
-            Job.tenant_id == uuid.UUID(tenant), Job.kind == "studio_clips"
-        )) == 0
+        assert db.scalar(
+            select(func.count()).select_from(Job).where(Job.tenant_id == uuid.UUID(tenant), Job.kind == "studio_clips")
+        ) == 0
     assert client.delete(f"/v1/uploads/{upload}", headers=auth).status_code == 200
 
 
@@ -108,5 +108,74 @@ def test_native_failure_is_visible_without_submitting_clips(client, make_tenant,
     advance_clip_workflows()
     view = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()
     assert view["state"] == "failed" and view["error"] == "speech provider unavailable"
+    assert view["clips_job_id"] is None
+    assert client.delete(f"/v1/uploads/{upload}", headers=auth).status_code == 200
+
+
+
+def test_capacity_deferral_resumes_and_keeps_source(client, make_tenant, monkeypatch):
+    from video_studio.studio_api import advance_clip_workflows
+
+    tenant, auth, upload, project, workflow = start(client, make_tenant, monkeypatch)
+    finish_transcription(workflow, project)
+    with session_scope() as db:
+        busy = Job(tenant_id=uuid.UUID(tenant), topic="another native job")
+        db.add(busy)
+        db.flush()
+        busy_id = busy.id
+    advance_clip_workflows()
+    view = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()
+    assert view["state"] == "waiting" and view["error"] == "concurrency limit reached"
+    assert view["clips_job_id"] is None
+    assert client.delete(f"/v1/uploads/{upload}", headers=auth).status_code == 409
+    with session_scope() as db:
+        busy = db.get(Job, busy_id)
+        busy.status, busy.finished_at = JobStatus.CANCELLED, utcnow()
+    due(workflow)
+    advance_clip_workflows()
+    view = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()
+    assert view["state"] == "clipping" and view["clips_job_id"] and view["error"] is None
+
+
+def test_crash_after_handoff_commit_uses_native_lost_job_recovery(client, make_tenant, monkeypatch):
+    from video_studio.jobs import requeue_lost
+    from video_studio.studio_api import advance_clip_workflows
+
+    tenant, auth, _, project, workflow = start(client, make_tenant, monkeypatch)
+    finish_transcription(workflow, project)
+
+    def interrupted(_db, _job):
+        raise RuntimeError("interrupted after commit before broker dispatch")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("video_studio.studio_api._dispatch_prepared_job", interrupted)
+        advance_clip_workflows()
+    view = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()
+    assert view["state"] == "clipping" and view["clips_job_id"]
+    clip_id = uuid.UUID(view["clips_job_id"])
+    with session_scope() as db:
+        clip = db.get(Job, clip_id)
+        assert clip.tenant_id == uuid.UUID(tenant) and clip.status == JobStatus.QUEUED
+        clip.created_at = utcnow() - timedelta(hours=1)
+    assert clip_id in requeue_lost(lost_after_s=60)
+    due(workflow)
+    advance_clip_workflows()
+    assert client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()["clips_job_id"] == str(clip_id)
+    with session_scope() as db:
+        assert db.scalar(
+            select(func.count()).select_from(Job).where(Job.tenant_id == uuid.UUID(tenant), Job.kind == "studio_clips")
+        ) == 1
+
+
+def test_expired_handoff_releases_source_and_does_not_start_clips(client, make_tenant, monkeypatch):
+    from video_studio.studio_api import advance_clip_workflows
+
+    _, auth, upload, project, workflow = start(client, make_tenant, monkeypatch)
+    finish_transcription(workflow, project)
+    with session_scope() as db:
+        db.get(Job, uuid.UUID(workflow["transcribe_job_id"])).finished_at = utcnow() - timedelta(hours=2)
+    advance_clip_workflows()
+    view = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()
+    assert view["state"] == "failed" and view["error"] == "clipping handoff expired"
     assert view["clips_job_id"] is None
     assert client.delete(f"/v1/uploads/{upload}", headers=auth).status_code == 200

@@ -435,10 +435,12 @@ def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
         # was locked. Re-read dependencies in a fresh statement while holding the upload lock;
         # new queue transactions now wait, and already committed jobs are visible.
         if upload.status == UploadStatus.READY and db.scalar(
-            select(or_(
-                exists().where(uses_upload(upload.id), Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])),
-                workflow_uses_upload(upload.id),
-            ))
+            select(
+                or_(
+                    exists().where(uses_upload(upload.id), Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])),
+                    workflow_uses_upload(upload.id),
+                )
+            )
         ):
             continue
         delete_upload_files(settings, upload.tenant_id, upload.id)

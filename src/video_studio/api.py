@@ -2164,6 +2164,7 @@ from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E4
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
+from video_studio.studio_api import advance_clip_workflows as advance_clip_workflows  # noqa: E402
 from video_studio.studio_api import router as _studio_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402

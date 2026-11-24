@@ -765,7 +765,7 @@ def make_clips(
 class ClipWorkflowOut(BaseModel):
     id: uuid.UUID
     project_id: uuid.UUID
-    state: str
+    state: Literal["transcribing", "waiting", "clipping", "succeeded", "failed", "cancelled"]
     transcribe_job_id: uuid.UUID | None
     clips_job_id: uuid.UUID | None
     error: str | None
@@ -788,7 +788,10 @@ def _lock_workflow_tenant(db: Session, tenant_id: uuid.UUID) -> Tenant:
     response_model=ClipWorkflowOut,
 )
 def start_clip_workflow(
-    project_id: uuid.UUID, body: ClipsBody, tenant_id: TenantId, db: DbSession,
+    project_id: uuid.UUID,
+    body: ClipsBody,
+    tenant_id: TenantId,
+    db: DbSession,
     idempotency_key: IdempotencyKey = None,
 ) -> ClipWorkflowOut:
     """Persist the first job and workflow together. The worker owns subsequent stage admission."""
@@ -808,13 +811,16 @@ def start_clip_workflow(
     project = owned_project(db, tenant_id, project_id, lock=True)
     if project.upload_id is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "clipping workflows require an uploaded recording")
-    if db.scalar(
-        select(ClipWorkflow.id).where(
+    active_project_workflow = db.scalar(
+        select(ClipWorkflow.id)
+        .where(
             ClipWorkflow.tenant_id == tenant_id,
             ClipWorkflow.project_id == project.id,
             ClipWorkflow.state.in_(ClipWorkflow.ACTIVE),
-        ).limit(1)
-    ) is not None:
+        )
+        .limit(1)
+    )
+    if active_project_workflow is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "a clipping workflow is already active for this project")
     from video_studio.quotas import clip_render_seconds
     from video_studio.usage import admit, plan_for
@@ -825,18 +831,23 @@ def start_clip_workflow(
     decision = admit(db, tenant_id, utcnow(), requested_render_seconds=clip_render_seconds(clip_options))
     if not decision.allowed:
         raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS, decision.reason,
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            decision.reason,
             headers={"Retry-After": str(decision.retry_after_s or 60)},
         )
     # Bound waiting workflow work as well as native jobs, without changing commercial plan limits.
-    active_count = db.scalar(
-        select(func.count()).select_from(ClipWorkflow).where(
-            ClipWorkflow.tenant_id == tenant_id, ClipWorkflow.state.in_(ClipWorkflow.ACTIVE)
+    active_count = (
+        db.scalar(
+            select(func.count())
+            .select_from(ClipWorkflow)
+            .where(ClipWorkflow.tenant_id == tenant_id, ClipWorkflow.state.in_(ClipWorkflow.ACTIVE))
         )
-    ) or 0
+        or 0
+    )
     if active_count >= plan_for(tenant).max_concurrent_jobs:
         raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS, "clipping workflow concurrency limit reached",
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "clipping workflow concurrency limit reached",
             headers={"Retry-After": "60"},
         )
     ready = bool((project.transcript or {}).get("words"))
@@ -844,9 +855,14 @@ def start_clip_workflow(
     job_options = clip_options if ready else {"project_id": str(project.id)}
     job, _ = _prepare_job(db, tenant_id, kind, project.name, job_options)
     workflow = ClipWorkflow(
-        tenant_id=tenant_id, project_id=project.id, upload_id=project.upload_id,
-        creation_key=idempotency_key, options=options, state="clipping" if ready else "transcribing",
-        transcribe_job_id=None if ready else job.id, clips_job_id=job.id if ready else None,
+        tenant_id=tenant_id,
+        project_id=project.id,
+        upload_id=project.upload_id,
+        creation_key=idempotency_key,
+        options=options,
+        state="clipping" if ready else "transcribing",
+        transcribe_job_id=None if ready else job.id,
+        clips_job_id=job.id if ready else None,
     )
     db.add(workflow)
     db.commit()
@@ -870,9 +886,9 @@ def cancel_clip_workflow(workflow_id: uuid.UUID, tenant_id: TenantId, db: DbSess
     """Cancel a pending handoff. An already admitted job uses the native job cancellation API."""
     _lock_workflow_tenant(db, tenant_id)
     workflow = db.scalar(
-        select(ClipWorkflow).where(
-            ClipWorkflow.id == workflow_id, ClipWorkflow.tenant_id == tenant_id
-        ).with_for_update()
+        select(ClipWorkflow)
+        .where(ClipWorkflow.id == workflow_id, ClipWorkflow.tenant_id == tenant_id)
+        .with_for_update()
     )
     if workflow is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "clipping workflow not found")
@@ -897,9 +913,10 @@ def _advance_clip_workflow(db: Session, workflow_id: uuid.UUID, tenant_id: uuid.
     # Same tenant-first order as admission. No job row locks: the native worker claims job then tenant.
     _lock_workflow_tenant(db, tenant_id)
     workflow = db.scalar(
-        select(ClipWorkflow).where(
-            ClipWorkflow.id == workflow_id, ClipWorkflow.tenant_id == tenant_id
-        ).with_for_update().execution_options(populate_existing=True)
+        select(ClipWorkflow)
+        .where(ClipWorkflow.id == workflow_id, ClipWorkflow.tenant_id == tenant_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     now = utcnow()
     if workflow is None or workflow.state not in ClipWorkflow.ACTIVE or workflow.next_check_at > now:
