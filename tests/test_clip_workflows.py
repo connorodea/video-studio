@@ -406,3 +406,63 @@ def test_direct_transcription_and_clips_cannot_be_admitted_together(client, make
             .select_from(Job)
             .where(Job.tenant_id == uuid.UUID(tenant), Job.kind.in_(("studio_transcribe", "studio_clips")))
         ) == 1
+
+
+def test_workflow_discovery_without_saved_browser_state(client, make_tenant, monkeypatch):
+    tenant, auth, _, project, first = start(client, make_tenant, monkeypatch)
+    assert client.post(f"{WORKFLOWS}/{first['id']}/cancel", headers=auth).status_code == 200
+    second = client.post(
+        f"{PROJECTS}/{project}/clip-workflows", json={}, headers={**auth, "Idempotency-Key": "workflow-2"}
+    )
+    assert second.status_code == 202, second.text
+    second = second.json()
+    _, foreign_auth, _, _, foreign = start(client, make_tenant, monkeypatch)
+    with session_scope() as db:
+        # Exact timestamp ties must not omit a workflow from subsequent pages.
+        timestamp = utcnow()
+        for item in (first, second):
+            db.get(ClipWorkflow, uuid.UUID(item["id"])).created_at = timestamp
+    expected = sorted([first["id"], second["id"]], reverse=True)
+    page = client.get(WORKFLOWS, params={"project_id": project, "limit": 1}, headers=auth)
+    assert page.status_code == 200, page.text
+    assert [item["id"] for item in page.json()] == expected[:1]
+    next_page = client.get(
+        WORKFLOWS, params={"project_id": project, "limit": 1, "before": expected[0]}, headers=auth
+    )
+    assert next_page.status_code == 200
+    assert [item["id"] for item in next_page.json()] == expected[1:]
+    assert client.get(WORKFLOWS, params={"before": expected[1]}, headers=auth).json() == []
+    assert [item["id"] for item in client.get(WORKFLOWS, headers=auth).json()] == expected
+    active = client.get(WORKFLOWS, params={"active_only": True}, headers=auth)
+    assert [item["id"] for item in active.json()] == [second["id"]]
+    assert "creation_key" not in active.json()[0] and "options" not in active.json()[0]
+    assert client.get(WORKFLOWS, params={"before": foreign["id"]}, headers=auth).status_code == 404
+    assert client.get(WORKFLOWS, params={"project_id": project}, headers=foreign_auth).json() == []
+    assert client.get(WORKFLOWS, params={"limit": 101}, headers=auth).status_code == 422
+    # An active-only anchor can settle before the next page; it remains a valid cursor.
+    assert client.post(f"{WORKFLOWS}/{second['id']}/cancel", headers=auth).status_code == 200
+    settled = client.get(WORKFLOWS, params={"active_only": True, "before": second["id"]}, headers=auth)
+    assert settled.status_code == 200 and settled.json() == []
+
+
+def test_workflow_discovery_matches_detail_and_survives_soft_deletion(client, make_tenant, monkeypatch):
+    _, auth, upload, project, workflow = start(client, make_tenant, monkeypatch)
+    with session_scope() as db:
+        job = db.get(Job, uuid.UUID(workflow["transcribe_job_id"]))
+        job.status = JobStatus.RUNNING
+    pending = client.post(f"{WORKFLOWS}/{workflow['id']}/cancel", headers=auth)
+    assert pending.status_code == 200 and pending.json()["cancel_pending"]
+    listed = client.get(WORKFLOWS, params={"active_only": True}, headers=auth)
+    detail = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth)
+    assert listed.status_code == 200 and detail.status_code == 200
+    assert listed.json() == [detail.json()]
+    with session_scope() as db:
+        job = db.get(Job, uuid.UUID(workflow["transcribe_job_id"]))
+        job.status, job.finished_at = JobStatus.CANCELLED, utcnow()
+    settled = client.post(f"{WORKFLOWS}/{workflow['id']}/cancel", headers=auth)
+    assert settled.status_code == 200 and settled.json()["state"] == "cancelled"
+    assert client.delete(f"{PROJECTS}/{project}", headers=auth).status_code == 200
+    assert client.delete(f"/v1/uploads/{upload}", headers=auth).status_code == 200
+    history = client.get(WORKFLOWS, params={"project_id": project}, headers=auth)
+    assert history.status_code == 200 and history.json() == [settled.json()]
+    assert not history.json()[0]["cancel_pending"]

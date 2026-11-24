@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from video_studio import edit_ops as eo
@@ -944,14 +944,70 @@ def start_clip_workflow(
     return _workflow_out(db, workflow)
 
 
+def _workflow_view(workflow: ClipWorkflow, cancel_requested: bool | None) -> ClipWorkflowOut:
+    out = ClipWorkflowOut.model_validate(workflow, from_attributes=True)
+    out.cancel_pending = workflow.state in ClipWorkflow.ACTIVE and bool(cancel_requested)
+    return out
+
+
+def _workflow_rows(tenant_id: uuid.UUID):
+    # Keep the workflow and current native job in one read snapshot. Never join
+    # a foreign tenant's job, even if a historical pointer is inconsistent.
+    return (
+        select(ClipWorkflow, Job.cancel_requested)
+        .outerjoin(
+            Job,
+            and_(
+                Job.id == func.coalesce(ClipWorkflow.clips_job_id, ClipWorkflow.transcribe_job_id),
+                Job.tenant_id == ClipWorkflow.tenant_id,
+                Job.status.in_((JobStatus.QUEUED, JobStatus.RUNNING)),
+            ),
+        )
+        .where(ClipWorkflow.tenant_id == tenant_id)
+    )
+
+
+@router.get("/v1/studio/clip-workflows", response_model=list[ClipWorkflowOut])
+def list_clip_workflows(
+    tenant_id: TenantId,
+    db: DbSession,
+    project_id: uuid.UUID | None = None,
+    active_only: bool = False,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    before: uuid.UUID | None = None,
+) -> list[ClipWorkflowOut]:
+    """Discover saved workflows without browser storage; page newest first using the last returned ID."""
+    query = _workflow_rows(tenant_id)
+    if project_id is not None:
+        query = query.where(ClipWorkflow.project_id == project_id)
+    if active_only:
+        query = query.where(ClipWorkflow.state.in_(ClipWorkflow.ACTIVE))
+    if before is not None:
+        anchor_query = select(ClipWorkflow.created_at).where(
+            ClipWorkflow.tenant_id == tenant_id, ClipWorkflow.id == before
+        )
+        if project_id is not None:
+            anchor_query = anchor_query.where(ClipWorkflow.project_id == project_id)
+        # The cursor can become terminal between requests; it is still a valid anchor.
+        anchor = db.scalar(anchor_query)
+        if anchor is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "clipping workflow cursor not found")
+        query = query.where(
+            or_(
+                ClipWorkflow.created_at < anchor,
+                and_(ClipWorkflow.created_at == anchor, ClipWorkflow.id < before),
+            )
+        )
+    rows = db.execute(query.order_by(ClipWorkflow.created_at.desc(), ClipWorkflow.id.desc()).limit(limit))
+    return [_workflow_view(workflow, cancel_requested) for workflow, cancel_requested in rows]
+
+
 @router.get("/v1/studio/clip-workflows/{workflow_id}", response_model=ClipWorkflowOut)
 def get_clip_workflow(workflow_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> ClipWorkflowOut:
-    workflow = db.scalar(
-        select(ClipWorkflow).where(ClipWorkflow.id == workflow_id, ClipWorkflow.tenant_id == tenant_id)
-    )
-    if workflow is None:
+    row = db.execute(_workflow_rows(tenant_id).where(ClipWorkflow.id == workflow_id)).one_or_none()
+    if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "clipping workflow not found")
-    return _workflow_out(db, workflow)
+    return _workflow_view(*row)
 
 
 @router.post("/v1/studio/clip-workflows/{workflow_id}/cancel", response_model=ClipWorkflowOut)
