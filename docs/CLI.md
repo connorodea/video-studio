@@ -372,3 +372,25 @@ video-studio chart "bar chart of monthly sales" --data sales.csv --out chart.mp4
 uv run python scripts/cli_tour.py --url http://localhost:8080 --key-file KEYFILE \
     --with-batch --with-experiment --out docs/cli/screenshots
 ```
+
+## Durable clipping workflow (CLI)
+
+Use the existing account login and a recording you own or are cleared to process. This uses the native Studio workflow and workers, not a separate local renderer.
+
+```bash
+video-studio uploads add recording.mp4
+# Save the upload UUID printed above, and generate/store two distinct UUIDs once:
+python -c 'import uuid; print(uuid.uuid4()); print(uuid.uuid4())'
+video-studio clip-workflow project "$UPLOAD_ID" --name "Recording" --idempotency-key "$PROJECT_KEY"
+# Save the returned project id before starting:
+video-studio clip-workflow start "$PROJECT_ID" --idempotency-key "$WORKFLOW_KEY" --count 3 --min-seconds 20 --max-seconds 60
+# Save the returned workflow id, or rediscover it after switching devices:
+video-studio clip-workflow list --project-id "$PROJECT_ID"
+video-studio clip-workflow status "$WORKFLOW_ID"
+video-studio clip-workflow wait "$WORKFLOW_ID" --timeout 3600
+video-studio clip-workflow download "$WORKFLOW_ID" --out ./recording-clips
+```
+
+Assign the shell variables from the saved identifiers. After a lost response, repeat the identical project or start command with its original idempotency key. Do not generate a fresh key for the same uncertain request. Waiting is optional; the server owns the workflow. A wait timeout does not cancel it. Use `clip-workflow cancel "$WORKFLOW_ID"` to request cancellation, then inspect status (cancellation can be pending). For list pagination use `--before` with the last returned workflow id; `--active-only` filters to unfinished workflows.
+
+Successful download stages the native clip MP4s and `clips.json` privately, checks that the manifest matches the job, and publishes the directory only after all files arrive. Choose a new output directory. Expired signed links are refreshed once per file on 401/403; purged files return their server error. A workflow record is not a guarantee that files still exist. JSON results are printed for scripting. The CLI does not change entitlements, post to social media, charge a payment, or replace the browser acceptance gate.

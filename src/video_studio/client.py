@@ -519,8 +519,8 @@ class Client:
         tmp = dest.with_suffix(dest.suffix + ".part")
         # Signed URLs carry their own auth; never send the API key to them.
         with httpx.stream("GET", url, timeout=120) as r:
-            if r.is_error:
-                raise ClientError(f"download failed: HTTP {r.status_code}")
+            if not r.is_success:
+                raise ClientError(f"download failed: HTTP {r.status_code}", status=r.status_code)
             with tmp.open("wb") as f:
                 for chunk in r.iter_bytes():
                     f.write(chunk)
