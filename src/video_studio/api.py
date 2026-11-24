@@ -991,6 +991,7 @@ def account(tenant_id: TenantId, db: DbSession) -> dict:
             "period_start": usage.period_start.isoformat(),
             "period_end": next_period_start(usage.period_start, tenant.created_at.day).isoformat(),
             "render_seconds_used": usage.render_seconds_used,
+            "render_seconds_reserved": usage.render_seconds_reserved,
             "jobs_running": usage.jobs_running,
         },
     }

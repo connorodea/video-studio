@@ -383,6 +383,10 @@ def run_clips(ctx: Context) -> dict:
             ctx.timeout,
             lambda f, n=n: ctx.on_progress(0.05 + 0.9 * (n - 1 + f) / len(found), f"clip {n} of {len(found)}"),
         )
+        # Selection is bounded in transcript time, but frame snapping and encoding can
+        # expand a clip. Do not report or deliver a bundle larger than its reserved bound.
+        if made["duration_ms"] > max_seconds * 1000:
+            raise RenderError("rendered clip exceeds the requested duration limit; request shorter clips")
         total_ms += made["duration_ms"]
         out.append(
             {

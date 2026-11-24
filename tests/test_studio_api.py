@@ -918,3 +918,89 @@ def test_render_reaches_resolve_when_it_is_available(client, make_tenant, media_
     [media] = plan["media_paths"]
     assert Path(media).resolve().parent == Path(plan["timeline_path"]).resolve().parent and Path(media).is_file()
     assert download(client, h, job["id"], "output.mp4", tmp_path).stat().st_size > 0
+
+
+@needs_ffmpeg
+def test_concurrent_clip_bundles_reserve_the_remaining_render_budget(client, make_tenant, media_bytes, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from video_studio.db import Job, JobStatus, session_scope, utcnow
+
+    tenant_id, h = make_tenant("clip-budget-race", plan="pro")
+    project = transcribed(client, h, media_bytes)
+    url = f"/v1/studio/projects/{project['id']}/clips"
+    with session_scope() as db:
+        db.add(
+            Job(
+                tenant_id=uuid.UUID(tenant_id),
+                topic="earlier exports",
+                status=JobStatus.SUCCEEDED,
+                result={"duration_ms": 5_800_000},
+                finished_at=utcnow(),
+            )
+        )
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    barrier = Barrier(2)
+    body = {"count": 3, "max_seconds": 60}
+
+    def submit(index):
+        barrier.wait(timeout=10)
+        return client.post(url, json=body, headers={**h, "Idempotency-Key": f"bundle-{index}"})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replies = list(pool.map(submit, range(2)))
+    assert sorted(reply.status_code for reply in replies) == [202, 429]
+    accepted_index = next(i for i, reply in enumerate(replies) if reply.status_code == 202)
+    accepted = replies[accepted_index].json()
+    usage = client.get("/v1/account", headers=h).json()["usage"]
+    assert usage["render_seconds_used"] == 5800
+    assert usage["render_seconds_reserved"] == 180
+
+    replay = client.post(url, json=body, headers={**h, "Idempotency-Key": f"bundle-{accepted_index}"})
+    assert replay.status_code == 202 and replay.json()["id"] == accepted["id"]
+    assert client.get("/v1/account", headers=h).json()["usage"]["render_seconds_reserved"] == 180
+
+    cancelled = client.post(f"/v1/jobs/{accepted['id']}/cancel", headers=h)
+    assert cancelled.status_code == 200
+    assert client.get("/v1/account", headers=h).json()["usage"]["render_seconds_reserved"] == 0
+    retry = client.post(url, json=body, headers={**h, "Idempotency-Key": f"bundle-{1 - accepted_index}"})
+    assert retry.status_code == 202, retry.text
+    # Settlement replaces the conservative reservation with measured output, not both.
+    with session_scope() as db:
+        row = db.get(Job, uuid.UUID(retry.json()["id"]))
+        row.status, row.finished_at, row.result = JobStatus.SUCCEEDED, utcnow(), {"duration_ms": 10_700}
+    usage = client.get("/v1/account", headers=h).json()["usage"]
+    assert usage["render_seconds_reserved"] == 0 and usage["render_seconds_used"] == 5811
+
+
+def test_clip_reservations_survive_billing_rollover_and_are_tenant_scoped(client, make_tenant):
+    from datetime import timedelta
+
+    from video_studio.db import Job, JobStatus, session_scope, utcnow
+
+    tenant_id, h = make_tenant("clip-old-reservation", plan="pro")
+    _, other = make_tenant("clip-other-tenant", plan="pro")
+    with session_scope() as db:
+        job = Job(
+            tenant_id=uuid.UUID(tenant_id),
+            kind="studio_clips",
+            topic="prior-period bundle",
+            status=JobStatus.QUEUED,
+            options={"count": 2, "max_seconds": 40},
+            created_at=utcnow() - timedelta(days=40),
+        )
+        db.add(job)
+        db.flush()
+        job_id = job.id
+    assert client.get("/v1/account", headers=h).json()["usage"]["render_seconds_reserved"] == 80
+    assert client.get("/v1/account", headers=other).json()["usage"]["render_seconds_reserved"] == 0
+    with session_scope() as db:
+        job = db.get(Job, job_id)
+        job.status = JobStatus.RUNNING
+    assert client.get("/v1/account", headers=h).json()["usage"]["render_seconds_reserved"] == 80
+    with session_scope() as db:
+        job = db.get(Job, job_id)
+        job.status = JobStatus.FAILED
+        job.finished_at = utcnow()
+    assert client.get("/v1/account", headers=h).json()["usage"]["render_seconds_reserved"] == 0

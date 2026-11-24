@@ -202,13 +202,27 @@ def queue(
 ) -> JobOut:
     """Queue a studio job after the plan's quota says yes. A repeated idempotency key answers with the first job."""
     from video_studio.api import _enqueue_all
-    from video_studio.usage import admit
+    from video_studio.quotas import clip_render_seconds
+    from video_studio.usage import admit, plan_for
 
     # admit() locks this tenant. Checking the key while holding that lock makes simultaneous retries
     # replay the committed job, including when that first job has just used the last concurrency slot.
-    decision = admit(db, tenant_id, utcnow())
+    now = utcnow()
+    if kind == "studio_clips":
+        decision = admit(db, tenant_id, now, requested_render_seconds=clip_render_seconds(options))
+    else:
+        decision = admit(db, tenant_id, now)
     if replay := _replayed_job(db, tenant_id, kind, options, idempotency_key):
         return replay
+    if kind == "studio_clips":
+        # The earlier request validation may have raced an entitlement change. admit()
+        # holds the tenant lock and refreshed the plan before creating the reservation.
+        plan = plan_for(db.get(Tenant, tenant_id, populate_existing=True))
+        if options["max_seconds"] > plan.max_video_seconds:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"max_seconds exceeds this plan's {plan.max_video_seconds} s per-video limit; request shorter clips",
+            )
     if not decision.allowed:
         db.rollback()
         raise HTTPException(
