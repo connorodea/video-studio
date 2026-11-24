@@ -29,6 +29,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from video_studio import edit_ops as eo
+from video_studio.clip_integrity import file_integrity
 from video_studio.config import Settings
 from video_studio.db import Job, StudioEdit, StudioProject, session_scope, utcnow
 from video_studio.pipeline import Cancelled
@@ -393,6 +394,10 @@ def run_clips(ctx: Context) -> dict:
         # expand a clip. Do not report or deliver a bundle larger than its reserved bound.
         if made["duration_ms"] > max_seconds * 1000:
             raise RenderError("rendered clip exceeds the requested duration limit; request shorter clips")
+        try:
+            integrity = file_integrity(ctx.dir / name)
+        except (OSError, ValueError) as exc:
+            raise RenderError("could not verify the rendered clip bytes") from exc
         total_ms += made["duration_ms"]
         out.append(
             {
@@ -400,6 +405,7 @@ def run_clips(ctx: Context) -> dict:
                 "start_ms": clip.start_ms,
                 "end_ms": clip.end_ms,
                 "duration_ms": made["duration_ms"],
+                **integrity,
                 "score": round(clip.score, 3),
                 "reasons": list(clip.reasons),
                 "text": clip.text[:300],

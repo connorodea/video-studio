@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 from contextlib import contextmanager
 from pathlib import Path
@@ -130,7 +131,7 @@ def test_invalid_workflow_state(monkeypatch, state):
 
 
 def _bundle_client(
-    monkeypatch, *, job=None, state="succeeded", manifest=None, fail=None, missing=None, files_status=200
+    monkeypatch, *, job=None, state="succeeded", manifest=None, fail=None, missing=None, files_status=200, media=None
 ):
     file_requests = []
     downloads = []
@@ -161,7 +162,8 @@ def _bundle_client(
         if fail and (status := fail(name, parsed.params["generation"])):
             yield httpx.Response(status)
         else:
-            yield httpx.Response(200, content=json.dumps(clips).encode() if name == "clips.json" else b"fixture")
+            content = json.dumps(clips).encode() if name == "clips.json" else (media or {}).get(name, b"fixture")
+            yield httpx.Response(200, content=content)
 
     monkeypatch.setattr(httpx, "stream", stream)
     return _client(handler), file_requests, downloads
@@ -175,7 +177,9 @@ def test_download_refreshes_expired_link_and_keeps_native_order(monkeypatch, tmp
     assert _run(monkeypatch, client, "download", WORKFLOW, "--out", str(out)) == 0
     assert len(requests) == 2
     assert len(downloads) == 4
-    assert json.loads(capsys.readouterr().out)["files"] == ["clip-2.mp4", "clip-1.mp4", "clips.json"]
+    result = json.loads(capsys.readouterr().out)
+    assert result["files"] == ["clip-2.mp4", "clip-1.mp4", "clips.json"]
+    assert result["integrity"] == "legacy-unverified"
     assert sorted(p.name for p in out.iterdir()) == ["clip-1.mp4", "clip-2.mp4", "clips.json"]
     assert json.loads((out / "clips.json").read_text()) == CLIPS
     assert not list(tmp_path.glob(".aividio-clips-*"))
@@ -211,3 +215,26 @@ def test_existing_output_is_preserved(monkeypatch, tmp_path):
         _run(monkeypatch, client, "download", WORKFLOW, "--out", str(out))
     assert not requests and not downloads
     assert (out / "clip-1.mp4").read_bytes() == b"existing"
+
+
+@pytest.mark.parametrize("mode", ["complete", "truncated", "same-size-corrupt", "partial"])
+def test_export_verifies_native_clip_bytes(monkeypatch, tmp_path, capsys, mode):
+    clips = [{**clip, "size_bytes": 7, "sha256": hashlib.sha256(b"fixture").hexdigest()} for clip in CLIPS]
+    media = {}
+    if mode == "partial":
+        del clips[1]["sha256"]
+    elif mode == "truncated":
+        media["clip-1.mp4"] = b"fixtur"
+    elif mode == "same-size-corrupt":
+        media["clip-1.mp4"] = b"corrupt"
+    client, _, downloads = _bundle_client(monkeypatch, job=_job(clips), manifest=clips, media=media)
+    out = tmp_path / "export"
+    if mode == "complete":
+        assert _run(monkeypatch, client, "download", WORKFLOW, "--out", str(out)) == 0
+        assert json.loads(capsys.readouterr().out)["integrity"] == "sha256-verified"
+    else:
+        with pytest.raises(ClientError, match="integrity"):
+            _run(monkeypatch, client, "download", WORKFLOW, "--out", str(out))
+        assert not list(tmp_path.iterdir())
+        if mode == "partial":
+            assert not downloads

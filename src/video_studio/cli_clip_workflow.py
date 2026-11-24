@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from video_studio.client import Client, ClientError
+from video_studio.clip_integrity import bundle_integrity, verify_file
 
 _ROOT = "/v1/studio/clip-workflows"
 _TERMINAL = {"succeeded", "failed", "cancelled"}
@@ -130,6 +131,10 @@ def _download_bundle(client: Client, workflow_id: str, output: Path) -> dict:
         raise ClientError("workflow clip job is not a matching successful native bundle")
     clips = result.get("clips")
     names = [*_clip_names(clips), "clips.json"]
+    try:
+        expected = bundle_integrity(clips)
+    except ValueError as exc:
+        raise ClientError(str(exc)) from None
     output = output.expanduser().absolute()
     if output.exists() or output.is_symlink():
         raise ClientError(f"output directory already exists: {output}; choose a new directory")
@@ -154,6 +159,11 @@ def _download_bundle(client: Client, workflow_id: str, output: Path) -> dict:
                 raise ClientError(f"download interrupted for {name}; retry the download command") from None
             if not (stage / name).is_file() or not (stage / name).stat().st_size:
                 raise ClientError(f"download returned an empty file: {name}")
+            if name in expected:
+                try:
+                    verify_file(stage / name, expected[name])
+                except ValueError as exc:
+                    raise ClientError(str(exc)) from None
         try:
             manifest = json.loads((stage / "clips.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -166,7 +176,13 @@ def _download_bundle(client: Client, workflow_id: str, output: Path) -> dict:
             stage.rename(output)
         except OSError as exc:
             raise ClientError(f"could not finalize the clip bundle: {exc.strerror}") from None
-    return {"workflow_id": workflow_id, "job_id": job_id, "directory": str(output), "files": names}
+    return {
+        "workflow_id": workflow_id,
+        "job_id": job_id,
+        "directory": str(output),
+        "files": names,
+        "integrity": "sha256-verified" if expected else "legacy-unverified",
+    }
 
 
 def _run(args: argparse.Namespace) -> int:

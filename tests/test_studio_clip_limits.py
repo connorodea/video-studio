@@ -4,6 +4,7 @@ The render substitutes only project/source lookup. It uses synthetic speech timi
 and exercises the actual clip selector, FFmpeg renderer, captions and encoded audio/video.
 """
 
+import hashlib
 import json
 import re
 import shutil
@@ -80,6 +81,7 @@ def test_clip_limit_does_not_discard_highlights_late_in_the_source(tmp_path, mon
 
     def render(source, edl, words, out, work, options, timeout, progress):
         rendered.append(edl)
+        out.write_bytes(b"fixture")
         return {"duration_ms": edl.duration_ms}
 
     monkeypatch.setattr(jobs, "render_cut", render)
@@ -144,7 +146,9 @@ def test_clipping_worker_renders_captioned_vertical_h264_with_audible_audio(tmp_
         assert colors is not None
         bright = sum(count for count, (r, g, _) in colors if r > 120 and g > 120)
     assert bright > 100, "the output frame contains no visible caption text"
-    assert json.loads((ctx.dir / "clips.json").read_text())[0]["file"] == clip["file"]
+    assert json.loads((ctx.dir / "clips.json").read_text())[0] == clip
+    assert clip["size_bytes"] == output.stat().st_size
+    assert clip["sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
 
 
 def test_worker_rejects_negative_legacy_count_before_reading_source(tmp_path, monkeypatch):
