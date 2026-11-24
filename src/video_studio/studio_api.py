@@ -255,7 +255,7 @@ def _prepare_job(
     options: dict,
     idempotency_key: str | None = None,
     *,
-    workflow_stage: bool = False,
+    workflow_id: uuid.UUID | None = None,
 ) -> tuple[Job, bool]:
     """Prepare a native job inside the caller's transaction; dispatch only after commit."""
     from video_studio.quotas import clip_render_seconds
@@ -265,7 +265,13 @@ def _prepare_job(
     # replay the committed job, including when that first job has just used the last concurrency slot.
     now = utcnow()
     if kind == "studio_clips":
-        decision = admit(db, tenant_id, now, requested_render_seconds=clip_render_seconds(options))
+        decision = admit(
+            db,
+            tenant_id,
+            now,
+            requested_render_seconds=clip_render_seconds(options),
+            transfer_workflow_id=workflow_id,
+        )
     else:
         decision = admit(db, tenant_id, now)
     if idempotency_key:
@@ -282,7 +288,7 @@ def _prepare_job(
         # Serialize competing direct stage submissions against workflow creation.
         # Replays above remain valid even while another workflow owns the project.
         project = owned_project(db, tenant_id, uuid.UUID(project_id), lock=True)
-        if not workflow_stage:
+        if workflow_id is None:
             _require_workflow_idle(db, tenant_id, project.id)
             _require_native_stage_idle(db, tenant_id, project.id, allow_parallel_clips=kind == "studio_clips")
         # The initial clip validation is outside the project lock. Recheck the
@@ -899,8 +905,9 @@ def start_clip_workflow(
     from video_studio.usage import admit, plan_for
 
     clip_options = _clip_options(db, tenant_id, project, body, require_transcript=False)
-    # Refuse an impossible bundle before spending transcription resources. Re-admit at the actual
-    # clip stage; this check is not a reservation across the transcription stage.
+    # Refuse an impossible bundle before spending transcription resources. The workflow
+    # row commits its reservation with transcription, or the native clip job reserves it
+    # immediately if a transcript is already ready.
     decision = admit(db, tenant_id, utcnow(), requested_render_seconds=clip_render_seconds(clip_options))
     if not decision.allowed:
         raise HTTPException(
@@ -1111,7 +1118,9 @@ def _advance_clip_workflow(db: Session, workflow_id: uuid.UUID, tenant_id: uuid.
         if project.upload_id != workflow.upload_id:
             raise HTTPException(status.HTTP_409_CONFLICT, "the project's source changed")
         opts = _clip_options(db, tenant_id, project, ClipsBody.model_validate(workflow.options))
-        clips, _ = _prepare_job(db, tenant_id, "studio_clips", project.name, opts, workflow_stage=True)
+        # Re-admit against current entitlements, replacing only this workflow's own
+        # reservation. The native job and stage pointer commit together below.
+        clips, _ = _prepare_job(db, tenant_id, "studio_clips", project.name, opts, workflow_id=workflow.id)
     except HTTPException as exc:
         if exc.status_code == 429 and int((exc.headers or {}).get("Retry-After", "60")) <= 60:
             workflow.state, workflow.error = "waiting", str(exc.detail)

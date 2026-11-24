@@ -179,3 +179,7 @@ soft-deleted, replay returns HTTP 410 rather than creating another project. A re
 created a project does not consume the key. Omitting the header preserves the existing create-new behavior.
 Keys for project creation and job creation have separate namespaces. The API migration is required before
 running this version of the API. Clients must actually send a stable key to benefit from this contract.
+
+### Clipping workflow render reservations
+
+The durable `POST /v1/studio/projects/{id}/clip-workflows` reserves the requested count × maximum clip seconds when it commits its first native job. While transcription or handoff is pending, the workflow holds the reservation; once the clip job is admitted, the reservation transfers to that job in the same transaction. `GET /v1/account` reports both kinds in `usage.render_seconds_reserved`. The reserved seconds are not usage charged. Success accounts for actual rendered duration; cancellation or failure releases the remaining reservation. Existing plan limits and source-duration limits are unchanged. Capacity and current entitlements are rechecked at handoff. Ordinary non-clip rendering is still subject to its existing admission estimate/limits; this does not establish a strict all-job-kind reservation guarantee.
