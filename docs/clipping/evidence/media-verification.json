@@ -1,0 +1,75 @@
+{
+  "source_test": "tests/test_studio_api.py::test_clips_are_vertical_videos_with_a_score_file",
+  "base_commit": "c245c01af7f71c971bc085d2788ea21d613907ed",
+  "transport": "FastAPI TestClient using real routes, PostgreSQL 16.2, and eager Celery tasks",
+  "transcription": "synthetic timed words substituted in the test; no live ASR validation",
+  "source": "synthetic 40-second test video from tests/upload_fixtures.py",
+  "request": {
+    "count": 2,
+    "min_seconds": 8,
+    "max_seconds": 15
+  },
+  "file": "api-clip.mp4",
+  "bytes": 2679524,
+  "sha256": "cf81e9f603d92bf5d224b0be229986e8c1d2427c64f0c4df5a9d9ba47ba3fa2e",
+  "duration_ms": 10700.0,
+  "timeline_ms": 10700,
+  "duration_delta_ms": 0.0,
+  "streams": [
+    {
+      "codec_type": "video",
+      "codec_name": "h264",
+      "width": 1080,
+      "height": 1920,
+      "duration": "10.700000",
+      "r_frame_rate": "30/1"
+    },
+    {
+      "codec_type": "audio",
+      "codec_name": "aac",
+      "width": null,
+      "height": null,
+      "duration": "10.700000",
+      "r_frame_rate": "0/0"
+    }
+  ],
+  "audio_peak_db": -11.4,
+  "audio_mean_db": -18.1,
+  "frame_sample_seconds": 0.8,
+  "clips": [
+    {
+      "file": "clip-1.mp4",
+      "start_ms": 3600,
+      "end_ms": 14300,
+      "duration_ms": 10700,
+      "score": 3.519,
+      "reasons": [
+        "hook:none",
+        "density:1.68wps(1.35)",
+        "completeness:sentence-final",
+        "start:sentence-boundary"
+      ],
+      "text": "word6 word7 word8 word9 word10 word11. word12 word13 word14 word15 word16 word17. word18 word19 word20 word21 word22 word23."
+    },
+    {
+      "file": "clip-2.mp4",
+      "start_ms": 14400,
+      "end_ms": 25100,
+      "duration_ms": 10700,
+      "score": 3.519,
+      "reasons": [
+        "hook:none",
+        "density:1.68wps(1.35)",
+        "completeness:sentence-final",
+        "start:sentence-boundary"
+      ],
+      "text": "word24 word25 word26 word27 word28 word29. word30 word31 word32 word33 word34 word35. word36 word37 word38 word39 word40 word41."
+    }
+  ],
+  "limitations": [
+    "Production PostgreSQL 17 not exercised",
+    "No distributed broker/worker process in this test",
+    "Browser playback and live speech-recognition model not validated",
+    "Full exact-head local-gate remains pending"
+  ]
+}

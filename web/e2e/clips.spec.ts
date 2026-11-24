@@ -1,0 +1,187 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+
+// Browser contract tests use a controlled API. Real renderer quality belongs to the API/media suite.
+const uploadId = "10000000-0000-4000-8000-000000000001";
+const projectId = "20000000-0000-4000-8000-000000000002";
+const transcribeId = "30000000-0000-4000-8000-000000000003";
+const clipId = "40000000-0000-4000-8000-000000000004";
+let media: Buffer;
+
+test.beforeAll(() => {
+  const directory = mkdtempSync(join(tmpdir(), "clipping-browser-"));
+  try {
+    const path = join(directory, "preview.mp4");
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=180x320:r=15:d=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path]);
+    media = readFileSync(path);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test.beforeEach(async ({ context, baseURL }) => {
+  await context.addCookies([{ name: "vs_key", value: "synthetic-clipping-test-key", url: baseURL! }]);
+});
+
+function job(kind: "studio_transcribe" | "studio_clips", status = "succeeded") {
+  return {
+    id: kind === "studio_transcribe" ? transcribeId : clipId,
+    kind, options: { project_id: projectId }, topic: "Interview", template: "pop", status,
+    stage: status === "succeeded" ? "done" : "queued", progress: status === "succeeded" ? 1 : 0,
+    error: null, detail: null, attempts: 1,
+    result: status === "succeeded" && kind === "studio_clips" ? {
+      kind, project_id: projectId, clips: [
+        { file: "clip-1.mp4", start_ms: 0, end_ms: 20000, duration_ms: 20000, score: 2, text: "First excerpt", reasons: ["Complete thought"] },
+        { file: "clip-2.mp4", start_ms: 20000, end_ms: 45000, duration_ms: 25000, score: 9, text: "Second excerpt", reasons: ["Clear opening"] },
+      ],
+    } : null,
+  };
+}
+
+async function mockClipping(page: Page, options: { rateLimit?: boolean; ambiguousCreate?: boolean; failTranscription?: boolean; lostClipResponse?: boolean } = {}) {
+  const state = { transcribed: false, projectCreated: false, creates: 0, transcriptions: 0, renders: 0, keys: [] as string[], settings: [] as unknown[], limited: options.rateLimit ?? false, lostClipResponse: options.lostClipResponse ?? false };
+  const project = () => ({ id: projectId, name: "interview.mp4", status: state.transcribed ? "ready" : "needs_transcript", words: state.transcribed ? 120 : 0, upload_id: uploadId, duration_ms: 60000 });
+  await page.route("**/api/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    const json = (data: unknown, status = 200, headers?: Record<string, string>) => route.fulfill({ status, json: data, headers });
+    if (path === "/api/uploads" || path.startsWith(`/api/uploads/${uploadId}`)) {
+      return json({ id: uploadId, status: path.endsWith("/complete") ? "ready" : "pending", received_bytes: req.method() === "PATCH" ? req.postDataBuffer()?.length ?? 0 : 0, size_bytes: 8, chunk_size: 1024, max_bytes: 1048576, max_duration_s: 120, duration_ms: 60000, width: 1280, height: 720, error: null });
+    }
+    if (path === "/api/studio/projects" && req.method() === "POST") {
+      state.creates += 1; state.projectCreated = true;
+      if (options.ambiguousCreate) return json({ error: "Response was lost" }, 502);
+      return json(project(), 201);
+    }
+    if (path === "/api/studio/projects" && req.method() === "GET") return json(state.projectCreated ? [project()] : []);
+    if (path === `/api/studio/projects/${projectId}`) return json(project());
+    if (path === `/api/studio/projects/${projectId}/transcribe`) {
+      state.transcriptions += 1; state.keys.push(req.headers()["idempotency-key"]);
+      return json(job("studio_transcribe", "queued"), 202);
+    }
+    if (path === `/api/jobs/${transcribeId}`) {
+      if (options.failTranscription) return json({ ...job("studio_transcribe", "failed"), error: "No audible speech was found." });
+      state.transcribed = true;
+      return json(job("studio_transcribe"));
+    }
+    if (path === `/api/studio/projects/${projectId}/clips`) {
+      state.renders += 1; state.keys.push(req.headers()["idempotency-key"]); state.settings.push(req.postDataJSON());
+      if (state.limited) { state.limited = false; return json({ detail: "Concurrent job limit reached." }, 429, { "Retry-After": "1" }); }
+      if (state.lostClipResponse) { state.lostClipResponse = false; return json({ error: "Clip response was lost after acceptance." }, 502); }
+      return json(job("studio_clips", "queued"), 202);
+    }
+    if (path === `/api/jobs/${clipId}`) return json(job("studio_clips"));
+    if (path === `/api/jobs/${clipId}/files`) return json({ expires_in: 900, files: { "clip-1.mp4": "/api/media/one", "clip-2.mp4": "https://storage.example/signed-two", "clips.json": "/api/media/metadata" } });
+    if (path.startsWith(`/api/jobs/${clipId}/clips/`)) return route.fulfill({ status: 200, contentType: "video/mp4", body: media });
+    return json({ detail: "Unexpected request in clipping test" }, 404);
+  });
+  return state;
+}
+
+async function begin(page: Page, preferences?: { count: string; min: string; max: string; style: string }) {
+  await page.goto("/clips");
+  await page.getByLabel("Video recording", { exact: true }).setInputFiles({ name: "interview.mp4", mimeType: "video/mp4", buffer: Buffer.from("recording") });
+  await page.getByRole("checkbox", { name: /I own this recording/ }).check();
+  if (preferences) {
+    await page.getByLabel("Number of clips", { exact: true }).fill(preferences.count);
+    await page.getByLabel("Minimum seconds", { exact: true }).fill(preferences.min);
+    await page.getByLabel("Maximum seconds", { exact: true }).fill(preferences.max);
+    await page.getByLabel("Caption style", { exact: true }).selectOption(preferences.style);
+  }
+  await page.getByRole("button", { name: "Create clips", exact: true }).click();
+}
+
+test("upload, transcribe and render a batch; refreshing restores downloads without duplicate jobs", async ({ page }) => {
+  const state = await mockClipping(page);
+  await begin(page, { count: "5", min: "10", max: "45", style: "none" });
+  await expect(page.getByRole("heading", { name: "Your clips are ready" })).toBeVisible();
+  await expect(page.locator("article").first().getByRole("heading")).toHaveText("clip-2.mp4");
+  await expect(page.getByRole("link", { name: "Download clip-2.mp4" })).toHaveAttribute("href", `/api/jobs/${clipId}/clips/clip-2.mp4?download=1`);
+  await expect(page.locator("article").first().locator("video")).toHaveAttribute("src", `/api/jobs/${clipId}/clips/clip-2.mp4`);
+  expect(state.creates).toBe(1); expect(state.transcriptions).toBe(1); expect(state.renders).toBe(1);
+  expect(state.settings).toEqual([{ count: 5, min_seconds: 10, max_seconds: 45, caption_style: null }]);
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Download clip-2.mp4" })).toBeVisible();
+  await expect(page.getByLabel("Number of clips", { exact: true })).toHaveValue("5");
+  await expect(page.getByLabel("Minimum seconds", { exact: true })).toHaveValue("10");
+  await expect(page.getByLabel("Maximum seconds", { exact: true })).toHaveValue("45");
+  await expect(page.getByLabel("Caption style", { exact: true })).toHaveValue("none");
+  expect(state.creates).toBe(1); expect(state.transcriptions).toBe(1); expect(state.renders).toBe(1);
+});
+
+test("ambiguous project creation reconciles the upload without another POST", async ({ page }) => {
+  const state = await mockClipping(page, { ambiguousCreate: true });
+  await begin(page);
+  await expect(page.getByRole("heading", { name: "Your clips are ready" })).toBeVisible();
+  expect(state.creates).toBe(1);
+});
+
+test("a quota response preserves the source and retries the same clip attempt", async ({ page }) => {
+  const state = await mockClipping(page, { rateLimit: true });
+  await begin(page);
+  await expect(page.getByRole("alert")).toContainText("Concurrent job limit reached");
+  const resume = page.getByRole("button", { name: "Resume attempt" });
+  await expect(resume).toBeEnabled();
+  await resume.click();
+  await expect(page.getByRole("heading", { name: "Your clips are ready" })).toBeVisible();
+  expect(state.transcriptions).toBe(1);
+  expect(state.creates).toBe(1);
+  expect(state.keys.filter((key) => key.startsWith("clips-render-"))).toEqual([state.keys[1], state.keys[1]]);
+});
+
+test("failed transcription never submits a clip job and gives a recoverable error", async ({ page }) => {
+  const state = await mockClipping(page, { failTranscription: true });
+  await begin(page);
+  await expect(page.getByRole("alert")).toContainText("No audible speech was found");
+  await expect(page.getByRole("button", { name: "Retry failed batch" })).toBeEnabled();
+  expect(state.renders).toBe(0);
+});
+
+test("a lost clip enqueue response retries with the same key after transcription succeeded", async ({ page }) => {
+  const state = await mockClipping(page, { lostClipResponse: true });
+  await begin(page);
+  await expect(page.getByRole("alert")).toContainText("Clip response was lost after acceptance");
+  await page.getByRole("button", { name: "Resume attempt" }).click();
+  await expect(page.getByRole("heading", { name: "Your clips are ready" })).toBeVisible();
+  const keys = state.keys.filter((key) => key.startsWith("clips-render-"));
+  expect(keys).toHaveLength(2);
+  expect(new Set(keys).size).toBe(1);
+  expect(state.transcriptions).toBe(1);
+  expect(state.creates).toBe(1);
+});
+
+test("a late refresh from an old batch cannot replace the next batch's downloads", async ({ page }) => {
+  await mockClipping(page);
+  await begin(page);
+  await expect(page.getByRole("heading", { name: "Your clips are ready" })).toBeVisible();
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let arrived: () => void = () => {};
+  const requested = new Promise<void>((resolve) => { arrived = resolve; });
+  let first = true;
+  await page.route(`**/api/jobs/${clipId}/files`, async (route) => {
+    if (!first) return route.fallback();
+    first = false;
+    arrived();
+    await held;
+    await route.fulfill({ json: { expires_in: 900, files: { "clip-99.mp4": "/api/media/old-batch" } } }).catch(() => {});
+  });
+  await page.getByRole("button", { name: "Refresh downloads" }).click();
+  await requested;
+  await page.getByRole("button", { name: "Create another batch" }).click();
+  await expect(page.getByRole("heading", { name: "Rendering your clips" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your clips are ready" })).toBeVisible();
+  release();
+  await expect(page.getByRole("button", { name: "Refresh downloads" })).toBeEnabled();
+  await expect(page.getByRole("link", { name: "Download clip-2.mp4" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Download clip-99.mp4" })).toHaveCount(0);
+});
+
+test("malformed clipping links cannot start a request", async ({ page }) => {
+  const state = await mockClipping(page);
+  await page.goto("/clips?project=../../private");
+  await expect(page.getByRole("alert")).toContainText("invalid project ID");
+  await expect(page.getByRole("button", { name: "Create clips" })).toBeDisabled();
+  expect(state.creates).toBe(0); expect(state.renders).toBe(0);
+});

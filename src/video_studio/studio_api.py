@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from video_studio import edit_ops as eo
 from video_studio.api import DbSession, JobOut, TenantId, _out
 from video_studio.config import get_settings
-from video_studio.db import Job, StudioEdit, StudioProject, Upload, UploadStatus, utcnow
+from video_studio.db import Job, StudioEdit, StudioProject, Tenant, Upload, UploadStatus, utcnow
 from video_studio.observability import audit
 from video_studio.studio import textedit
 from video_studio.studio import transcript as tr
@@ -176,6 +176,20 @@ def make_project(db: Session, tenant_id: uuid.UUID, body: ProjectCreate) -> Stud
 # ---------- jobs ----------
 
 
+def _replayed_job(
+    db: Session, tenant_id: uuid.UUID, kind: str, options: dict, idempotency_key: str | None
+) -> JobOut | None:
+    if idempotency_key:
+        existing = db.execute(
+            select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key)
+        ).scalar_one_or_none()
+        if existing is not None:
+            if existing.kind != kind or (existing.options or {}) != options:
+                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different request")
+            return _out(existing)
+    return None
+
+
 def queue(
     db: Session,
     tenant_id: uuid.UUID,
@@ -185,18 +199,14 @@ def queue(
     idempotency_key: str | None = None,
 ) -> JobOut:
     """Queue a studio job after the plan's quota says yes. A repeated idempotency key answers with the first job."""
+    from video_studio.api import _enqueue_all
     from video_studio.usage import admit
-    from video_studio.worker import enqueue
 
-    if idempotency_key:
-        existing = db.execute(
-            select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key)
-        ).scalar_one_or_none()
-        if existing is not None:
-            if existing.kind != kind or (existing.options or {}) != options:
-                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different request")
-            return _out(existing)
+    # admit() locks this tenant. Checking the key while holding that lock makes simultaneous retries
+    # replay the committed job, including when that first job has just used the last concurrency slot.
     decision = admit(db, tenant_id, utcnow())
+    if replay := _replayed_job(db, tenant_id, kind, options, idempotency_key):
+        return replay
     if not decision.allowed:
         db.rollback()
         raise HTTPException(
@@ -204,13 +214,35 @@ def queue(
             decision.reason,
             headers={"Retry-After": str(decision.retry_after_s or 60)},
         )
+    source_upload_id = None
+    if project_id := options.get("project_id"):
+        project = owned_project(db, tenant_id, uuid.UUID(project_id))
+        if project.upload_id is not None:
+            # Deletion and expiry take this same lock. Hold it until the new job is committed so
+            # neither can remove a source between admission and recording the active dependency.
+            source = db.execute(
+                select(Upload)
+                .where(Upload.id == project.upload_id, Upload.tenant_id == tenant_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            ).scalar_one_or_none()
+            if source is None or source.status != UploadStatus.READY:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "the project's source upload is no longer available; upload it again"
+                )
+            source_upload_id = source.id
     job = Job(
-        tenant_id=tenant_id, topic=topic[:500] or kind, kind=kind, options=options, idempotency_key=idempotency_key
+        tenant_id=tenant_id,
+        topic=topic[:500] or kind,
+        kind=kind,
+        options=options,
+        source_upload_id=source_upload_id,
+        idempotency_key=idempotency_key,
     )
     db.add(job)
     db.commit()
     audit("studio.job_queued", job_id=str(job.id), kind=kind)
-    enqueue(job.id)
+    _enqueue_all(db, [job])
     db.refresh(job)
     return _out(job)
 
@@ -340,8 +372,11 @@ def list_projects(
     q: Annotated[str | None, Query(max_length=200, description="words in the name or the transcript")] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     before: datetime | None = None,
+    upload_id: uuid.UUID | None = None,
 ) -> list[ProjectOut]:
     query = select(StudioProject).where(StudioProject.tenant_id == tenant_id, StudioProject.deleted_at.is_(None))
+    if upload_id is not None:
+        query = query.where(StudioProject.upload_id == upload_id)
     if folder is not None:
         try:
             folder = clean_folder(folder)
@@ -606,12 +641,29 @@ def make_clips(
     if body.max_seconds <= body.min_seconds:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "max_seconds must be more than min_seconds")
     project = owned_project(db, tenant_id, project_id)
+    options = {"project_id": str(project.id), **body.model_dump()}
+    if replay := _replayed_job(db, tenant_id, "studio_clips", options, idempotency_key):
+        return replay
+    if not (project.transcript or {}).get("words"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "finding clips needs a transcript; transcribe the project first")
+    if project.upload_id is not None:
+        source = db.get(Upload, project.upload_id)
+        if source is not None and source.tenant_id == tenant_id and not source.width:
+            raise HTTPException(status.HTTP_409_CONFLICT, "clips are vertical videos; this project is audio only")
+    from video_studio.usage import plan_for
+
+    plan = plan_for(db.get(Tenant, tenant_id))
+    if body.max_seconds > plan.max_video_seconds:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"max_seconds exceeds this plan's {plan.max_video_seconds} s per-video limit; request shorter clips",
+        )
     return queue(
         db,
         tenant_id,
         "studio_clips",
         project.name,
-        {"project_id": str(project.id), **body.model_dump()},
+        options,
         idempotency_key,
     )
 

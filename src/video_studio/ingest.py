@@ -369,15 +369,27 @@ def restore_part(data_dir: Path, tenant_id: uuid.UUID, upload_id: uuid.UUID) -> 
 
 
 def uses_upload(upload_id):
-    """SQL condition: a job made from this upload, as its source video or as its voiceover.
+    """SQL condition: a job using this upload directly, as a voiceover, or through its Studio project.
 
+    The project lookup also protects Studio jobs queued before source_upload_id was populated. It is tenant
+    correlated, and does not make an inactive project retain its source beyond the ordinary upload TTL.
     `upload_id` is a UUID, or a column such as Upload.id for a correlated subquery."""
-    from sqlalchemy import String, cast, or_
+    from sqlalchemy import String, cast, exists, or_, select
 
-    from video_studio.db import Job
+    from video_studio.db import Job, StudioProject
 
     ref = str(upload_id) if isinstance(upload_id, uuid.UUID) else cast(upload_id, String)
-    return or_(Job.source_upload_id == upload_id, Job.options["voiceover_upload_id"].as_string() == ref)
+    via_project = exists(
+        select(StudioProject.id)
+        .where(
+            StudioProject.upload_id == upload_id,
+            StudioProject.tenant_id == Job.tenant_id,
+            cast(StudioProject.id, String) == Job.options["project_id"].as_string(),
+            Job.kind.in_(("studio_transcribe", "studio_render", "studio_clips", "studio_cleanup", "studio_revoice")),
+        )
+        .correlate_except(StudioProject)
+    )
+    return or_(Job.source_upload_id == upload_id, Job.options["voiceover_upload_id"].as_string() == ref, via_project)
 
 
 def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
@@ -405,11 +417,20 @@ def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
         restore_part(settings.data_dir, upload.tenant_id, upload.id)
         upload.status, upload.check_started_at = UploadStatus.PENDING, None
     expired = db.execute(q.with_for_update(skip_locked=True, of=Upload)).scalars().all()
+    deleted = 0
     for upload in expired:
+        # The selection's snapshot can predate a queue transaction that committed before this row
+        # was locked. Re-read dependencies in a fresh statement while holding the upload lock;
+        # new queue transactions now wait, and already committed jobs are visible.
+        if upload.status == UploadStatus.READY and db.scalar(
+            select(exists().where(uses_upload(upload.id), Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])))
+        ):
+            continue
         delete_upload_files(settings, upload.tenant_id, upload.id)
         reason = "expired before completion" if upload.status == UploadStatus.PENDING else "expired unused"
         upload.status, upload.deleted_at, upload.error = UploadStatus.DELETED, now, reason
-    return len(expired)
+        deleted += 1
+    return deleted
 
 
 def delete_upload_files(settings, tenant_id: uuid.UUID, upload_id: uuid.UUID) -> None:

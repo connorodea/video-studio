@@ -790,20 +790,20 @@
       "id": "VS-07-003",
       "phase": "P6",
       "title": "Long video to shorts in the API and dashboard (Magic Clips parity)",
-      "status": "Backlog",
+      "status": "InProgress",
       "priority": "P1",
-      "owner": "",
-      "dependencies": [
-        "branch:feat/upload-captions"
-      ],
+      "owner": "clipping-production-24h",
+      "dependencies": [],
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWcccj9x97Q3C",
-      "evidence": "",
+      "evidence": "Implementation and verification checkpoint: docs/clipping/CURRENT.md. Continue feat/clipping-production-2026-11-23; do not mark Done until the exact-head gate and real media/browser evidence pass.",
       "acceptance": [
-        "POST /v1/clips takes an uploaded long video and returns N child jobs, one vertical captioned short each",
+        "The dashboard uses the integrated resumable upload and /v1/studio/projects transcription/clips APIs; one native studio_clips bundle job returns independently downloadable vertical captioned shorts",
         "Each clip carries its score and reason from clips.py; the dashboard lists clips sorted by score",
-        "Quota counts render seconds of the produced clips; a 60-min source on the free plan is rejected with 429",
+        "Enforce the account's existing source upload and per-clip duration limits; account for produced clip duration without allowing concurrent work to overspend quota",
+        "Queued and running Studio jobs retain their source upload; completed jobs do not pin uploads beyond the documented retention policy",
+        "Refreshing or retrying the dashboard resumes the existing project/job without duplicating billable work, and expired download links can be renewed",
         "Tenant isolation: another tenant's key gets 404 for every new resource",
         "Unit + integration tests, positive and negative"
       ],

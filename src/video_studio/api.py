@@ -2068,19 +2068,32 @@ def purge_job(job_id: uuid.UUID, body: PurgeRequest, tenant_id: TenantId, db: Db
 
 def _purge_source_upload(db: Session, settings, tenant_id: uuid.UUID, job: Job, upload_id: uuid.UUID) -> None:
     """Purging a job also deletes the upload it was made from (its source video or its voiceover), unless another
-    unfinished job still needs it."""
+    unfinished job or a Studio project still needs it. Inactive projects remain subject to the upload TTL."""
     from sqlalchemy import func
 
-    from video_studio.db import Upload, UploadStatus
+    from video_studio.db import StudioProject, Upload, UploadStatus
     from video_studio.ingest import delete_upload_files, uses_upload
 
+    upload = db.execute(
+        select(Upload).where(Upload.id == upload_id, Upload.tenant_id == tenant_id).with_for_update()
+    ).scalar_one_or_none()
+    if upload is None or upload.status == UploadStatus.DELETED:
+        return
+    project_uses_source = db.scalar(
+        select(StudioProject.id)
+        .where(
+            StudioProject.upload_id == upload_id,
+            StudioProject.tenant_id == tenant_id,
+            StudioProject.deleted_at.is_(None),
+        )
+        .limit(1)
+    )
     busy = db.scalar(
         select(func.count())
         .select_from(Job)
         .where(uses_upload(upload_id), Job.id != job.id, Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING]))
     )
-    upload = db.get(Upload, upload_id)
-    if busy or upload is None or upload.tenant_id != tenant_id or upload.status == UploadStatus.DELETED:
+    if busy or project_uses_source is not None:
         return
     delete_upload_files(settings, tenant_id, upload.id)
     upload.status, upload.deleted_at = UploadStatus.DELETED, utcnow()

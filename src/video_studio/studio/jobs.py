@@ -336,6 +336,15 @@ def run_clips(ctx: Context) -> dict:
     from video_studio.clips import find_clips
     from video_studio.longvideo import segments_from_words
 
+    o = ctx.options
+    max_seconds = int(o.get("max_seconds", 60))
+    # Recheck the current entitlement in the worker: an older queued request, or a plan downgrade,
+    # must not bypass the same per-video limit used by ordinary renders. Do not truncate the input;
+    # highlights may occur anywhere in the source, and every selected clip must fit in its entirety.
+    if ctx.max_output_ms and max_seconds * 1000 > ctx.max_output_ms:
+        raise RenderError(
+            f"max_seconds exceeds this plan's {ctx.max_output_ms / 1000:g} s per-video limit; request shorter clips"
+        )
     project = load_project(ctx.job)
     ctx.stage("read", 0.02, "finding the media")
     source = locate(ctx.settings, project)
@@ -344,12 +353,11 @@ def run_clips(ctx: Context) -> dict:
     transcript, edl, words = _edited(project, source, 0)
     if transcript is None or not words:
         raise RenderError("finding clips needs a transcript; transcribe the project first")
-    o = ctx.options
     count = min(int(o.get("count", 3)), ctx.settings.studio_max_clips)
     found = find_clips(
         segments_from_words([(w.text, w.start_ms, w.end_ms) for w in words]),
         min_s=int(o.get("min_seconds", 20)),
-        max_s=int(o.get("max_seconds", 60)),
+        max_s=max_seconds,
         count=count,
     )
     if not found:
