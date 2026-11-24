@@ -392,6 +392,15 @@ def uses_upload(upload_id):
     return or_(Job.source_upload_id == upload_id, Job.options["voiceover_upload_id"].as_string() == ref, via_project)
 
 
+def workflow_uses_upload(upload_id):
+    """Keep a source through the durable handoff between native jobs."""
+    from sqlalchemy import exists
+
+    from video_studio.db import ClipWorkflow
+
+    return exists().where(ClipWorkflow.upload_id == upload_id, ClipWorkflow.state.in_(ClipWorkflow.ACTIVE))
+
+
 def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
     """Delete abandoned uploads (all tenants, or one): unfinished past PENDING_UPLOAD_TTL, or ready past
     READY_UPLOAD_TTL with no queued or running job. A completion check that died (process killed) is returned to
@@ -403,7 +412,10 @@ def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
     from video_studio.quotas import PENDING_UPLOAD_TTL, READY_UPLOAD_TTL
 
     now = utcnow()
-    in_use = exists().where(uses_upload(Upload.id), Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING]))
+    in_use = or_(
+        exists().where(uses_upload(Upload.id), Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])),
+        workflow_uses_upload(Upload.id),
+    )
     q = select(Upload).where(
         or_(
             and_(Upload.status == UploadStatus.PENDING, Upload.created_at < now - PENDING_UPLOAD_TTL),
@@ -423,7 +435,10 @@ def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
         # was locked. Re-read dependencies in a fresh statement while holding the upload lock;
         # new queue transactions now wait, and already committed jobs are visible.
         if upload.status == UploadStatus.READY and db.scalar(
-            select(exists().where(uses_upload(upload.id), Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])))
+            select(or_(
+                exists().where(uses_upload(upload.id), Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])),
+                workflow_uses_upload(upload.id),
+            ))
         ):
             continue
         delete_upload_files(settings, upload.tenant_id, upload.id)

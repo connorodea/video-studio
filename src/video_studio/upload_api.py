@@ -39,6 +39,7 @@ from video_studio.ingest import (
     source_path,
     upload_kind,
     uses_upload,
+    workflow_uses_upload,
 )
 from video_studio.observability import audit
 
@@ -294,6 +295,8 @@ def delete_upload(upload_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> U
     )
     if busy:
         raise HTTPException(status.HTTP_409_CONFLICT, "a job is still using this upload; cancel it first")
+    if db.scalar(select(workflow_uses_upload(upload.id))):
+        raise HTTPException(status.HTTP_409_CONFLICT, "a clipping workflow is still using this upload")
     if upload.status == UploadStatus.COMPLETING:
         raise HTTPException(status.HTTP_409_CONFLICT, "the upload is being checked; delete it when the check ends")
     if upload.status != UploadStatus.DELETED:

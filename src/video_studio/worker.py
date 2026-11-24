@@ -99,6 +99,12 @@ def periodic_pass() -> None:
     except Exception:
         log.warning("upload expiry pass failed", exc_info=True)
     try:
+        from video_studio.studio_api import advance_clip_workflows
+
+        advance_clip_workflows()
+    except Exception:
+        log.warning("clip workflow pass failed", exc_info=True)
+    try:
         publication_pass()
     except Exception:
         log.warning("publication pass failed", exc_info=True)

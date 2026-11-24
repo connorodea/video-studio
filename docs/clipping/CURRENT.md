@@ -81,3 +81,9 @@ The database receipt is scoped to the tenant and validated creation request; con
 No GitHub Actions, live billing activation, unapproved paid provider calls, public social posting or production deployment. `VS-05-002` explicitly holds live billing. Respect these existing restrictions without treating routine local implementation as needing another permission request.
 
 Open PRs #256 (standalone clipping), #314 (standalone remix planner), #296 (standalone funnel) and #258 (standalone brand kit) are not integrated equivalents of this customer flow. Review useful logic individually. #315 concerns a real transcript reorder issue; do not expose reorder claims without its verification. Avoid unrelated theme work in #324. Review job-attempt fencing in #239 before asserting crash-safe operation.
+
+## Durable backend stage handoff — November 24 UTC
+
+- Incoming feature head `a732dcb78cecc87c855f85f02fcaf5e4afd2b7f5`, main `c245c01af7f71c971bc085d2788ea21d613907ed`.
+- Added tenant-scoped workflow start/replay, status and pending-handoff cancellation endpoints, native job/pointer atomic commit, worker reconciliation, and source protection across the inter-job gap. Native job status and error remain authoritative; no parallel renderer. First-stage admission and the subsequent clip admission use existing limits; preflight is not a cross-stage reservation. Transient quota/concurrency deferrals are bounded to one hour after transcription. This backend slice is not yet wired into the dashboard. The authored PostgreSQL regression tests cover concurrent handoff, replay, tenant isolation, cancellation, source retention and failure. Full exact-head execution and review remain outstanding.
+- Next: verify migration and runtime tests, integrate dashboard workflow polling/recovery and native job cancellation, then reconcile #239 and remaining quota/entitlement gaps. Keep draft and live-billing hold.

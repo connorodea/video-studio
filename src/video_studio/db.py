@@ -724,6 +724,31 @@ class StudioProject(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ClipWorkflow(Base):
+    """Durable native clip-stage intent and its admitted jobs; no second media queue."""
+
+    __tablename__ = "clip_workflows"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "creation_key", name="uq_clip_workflows_tenant_creation_key"),
+        Index("ix_clip_workflows_due", "state", "next_check_at"),
+        Index("ix_clip_workflows_upload_state", "upload_id", "state"),
+    )
+    ACTIVE = ("transcribing", "waiting", "clipping")
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("studio_projects.id", ondelete="CASCADE"))
+    upload_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("uploads.id", ondelete="CASCADE"))
+    creation_key: Mapped[str] = mapped_column(String(128))
+    options: Mapped[dict] = mapped_column(JSON)
+    state: Mapped[str] = mapped_column(String(16))
+    transcribe_job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
+    clips_job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    next_check_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class StudioEdit(Base):
     """One change to a project's cut. `actor` is who made it: api, agent or auto (filler and silence removal)."""
 
