@@ -770,10 +770,24 @@ class ClipWorkflowOut(BaseModel):
     clips_job_id: uuid.UUID | None
     error: str | None
     created_at: datetime
+    cancel_pending: bool = False
 
 
-def _workflow_out(workflow: ClipWorkflow) -> ClipWorkflowOut:
-    return ClipWorkflowOut.model_validate(workflow, from_attributes=True)
+def _workflow_out(db: Session, workflow: ClipWorkflow) -> ClipWorkflowOut:
+    out = ClipWorkflowOut.model_validate(workflow, from_attributes=True)
+    if workflow.state in ClipWorkflow.ACTIVE:
+        job_id = workflow.clips_job_id or workflow.transcribe_job_id
+        if job_id is not None:
+            out.cancel_pending = bool(
+                db.scalar(
+                    select(Job.cancel_requested).where(
+                        Job.id == job_id,
+                        Job.tenant_id == workflow.tenant_id,
+                        Job.status.in_((JobStatus.QUEUED, JobStatus.RUNNING)),
+                    )
+                )
+            )
+    return out
 
 
 def _lock_workflow_tenant(db: Session, tenant_id: uuid.UUID) -> Tenant:
@@ -807,7 +821,7 @@ def start_clip_workflow(
     if existing is not None:
         if existing.project_id != project_id or existing.options != options:
             raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different workflow request")
-        return _workflow_out(existing)
+        return _workflow_out(db, existing)
     project = owned_project(db, tenant_id, project_id, lock=True)
     if project.upload_id is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "clipping workflows require an uploaded recording")
@@ -868,7 +882,7 @@ def start_clip_workflow(
     db.commit()
     _dispatch_prepared_job(db, job)
     db.refresh(workflow)
-    return _workflow_out(workflow)
+    return _workflow_out(db, workflow)
 
 
 @router.get("/v1/studio/clip-workflows/{workflow_id}", response_model=ClipWorkflowOut)
@@ -878,35 +892,67 @@ def get_clip_workflow(workflow_id: uuid.UUID, tenant_id: TenantId, db: DbSession
     )
     if workflow is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "clipping workflow not found")
-    return _workflow_out(workflow)
+    return _workflow_out(db, workflow)
 
 
 @router.post("/v1/studio/clip-workflows/{workflow_id}/cancel", response_model=ClipWorkflowOut)
 def cancel_clip_workflow(workflow_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> ClipWorkflowOut:
-    """Cancel a pending handoff. An already admitted job uses the native job cancellation API."""
-    _lock_workflow_tenant(db, tenant_id)
-    workflow = db.scalar(
-        select(ClipWorkflow)
-        .where(ClipWorkflow.id == workflow_id, ClipWorkflow.tenant_id == tenant_id)
-        .with_for_update()
-    )
-    if workflow is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "clipping workflow not found")
-    if workflow.state == "cancelled":
-        return _workflow_out(workflow)
-    job = db.get(Job, workflow.transcribe_job_id) if workflow.transcribe_job_id else None
-    if (
-        workflow.state not in ("transcribing", "waiting")
-        or workflow.clips_job_id is not None
-        or job is None
-        or job.status != JobStatus.SUCCEEDED
-    ):
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "cancel the active job through the job cancellation API; no pending handoff"
+    """Cancel the current native stage or the pending handoff, without a browser-side race."""
+    # The native worker claims Job -> Tenant. Lock in that order, then the workflow.
+    # A handoff can replace the stage pointer between the optimistic read and locking;
+    # roll back and re-read instead of taking a second job lock under the tenant lock.
+    for _ in range(3):
+        pointers = db.execute(
+            select(ClipWorkflow.clips_job_id, ClipWorkflow.transcribe_job_id).where(
+                ClipWorkflow.id == workflow_id, ClipWorkflow.tenant_id == tenant_id
+            )
+        ).one_or_none()
+        if pointers is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "clipping workflow not found")
+        job_id = pointers[0] or pointers[1]
+        job = None
+        if job_id is not None:
+            job = db.scalar(
+                select(Job)
+                .where(Job.id == job_id, Job.tenant_id == tenant_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        _lock_workflow_tenant(db, tenant_id)
+        workflow = db.scalar(
+            select(ClipWorkflow)
+            .where(ClipWorkflow.id == workflow_id, ClipWorkflow.tenant_id == tenant_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-    workflow.state, workflow.error = "cancelled", None
-    db.commit()
-    return _workflow_out(workflow)
+        if workflow is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "clipping workflow not found")
+        if (workflow.clips_job_id or workflow.transcribe_job_id) != job_id:
+            db.rollback()
+            continue
+        if workflow.state not in ClipWorkflow.ACTIVE:
+            return _workflow_out(db, workflow)
+        if job is None:
+            workflow.state, workflow.error = "failed", "workflow job is missing"
+        elif job.status == JobStatus.RUNNING:
+            # Preserve active source/quota ownership until the native worker terminates.
+            job.cancel_requested = True
+        elif job.status == JobStatus.QUEUED:
+            job.cancel_requested = True
+            job.status, job.finished_at = JobStatus.CANCELLED, utcnow()
+            workflow.state, workflow.error = "cancelled", None
+        elif job.status == JobStatus.SUCCEEDED:
+            # Completed clips remain available. Completed transcription can be stopped
+            # before the next stage starts, while holding the handoff's same locks.
+            workflow.state = "succeeded" if workflow.clips_job_id else "cancelled"
+            workflow.error = None
+        elif job.status == JobStatus.CANCELLED:
+            workflow.state, workflow.error = "cancelled", job.error
+        else:
+            workflow.state, workflow.error = "failed", job.error
+        db.commit()
+        return _workflow_out(db, workflow)
+    raise HTTPException(status.HTTP_409_CONFLICT, "clipping stage changed; retry cancellation")
 
 
 def _advance_clip_workflow(db: Session, workflow_id: uuid.UUID, tenant_id: uuid.UUID) -> None:
@@ -935,6 +981,11 @@ def _advance_clip_workflow(db: Session, workflow_id: uuid.UUID, tenant_id: uuid.
         return
     if workflow.clips_job_id is not None:
         workflow.state, workflow.error = "succeeded", None
+        return
+    # A cooperative transcription worker can finish just after cancellation was
+    # requested. Its success must never silently trigger the next paid render.
+    if job.cancel_requested:
+        workflow.state, workflow.error = "cancelled", None
         return
     # An unfinished handoff is retryable for one hour after transcription, not indefinitely.
     if job.finished_at is None or now >= job.finished_at + timedelta(hours=1):

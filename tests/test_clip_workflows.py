@@ -112,7 +112,6 @@ def test_native_failure_is_visible_without_submitting_clips(client, make_tenant,
     assert client.delete(f"/v1/uploads/{upload}", headers=auth).status_code == 200
 
 
-
 def test_capacity_deferral_resumes_and_keeps_source(client, make_tenant, monkeypatch):
     from video_studio.studio_api import advance_clip_workflows
 
@@ -179,3 +178,103 @@ def test_expired_handoff_releases_source_and_does_not_start_clips(client, make_t
     assert view["state"] == "failed" and view["error"] == "clipping handoff expired"
     assert view["clips_job_id"] is None
     assert client.delete(f"/v1/uploads/{upload}", headers=auth).status_code == 200
+
+
+def test_cancel_queued_workflow_releases_source_and_is_idempotent(client, make_tenant, monkeypatch):
+    _, auth, upload, _, workflow = start(client, make_tenant, monkeypatch)
+    url = f"{WORKFLOWS}/{workflow['id']}/cancel"
+    _, other = make_tenant()
+    assert client.post(url, headers=other).status_code == 404
+    for _ in range(2):
+        response = client.post(url, headers=auth)
+        assert response.status_code == 200 and response.json()["state"] == "cancelled"
+        assert response.json()["cancel_pending"] is False
+    with session_scope() as db:
+        job = db.get(Job, uuid.UUID(workflow["transcribe_job_id"]))
+        assert job.status == JobStatus.CANCELLED and job.cancel_requested and job.finished_at
+    assert client.delete(f"/v1/uploads/{upload}", headers=auth).status_code == 200
+
+
+def test_cancel_running_transcription_blocks_handoff_even_after_native_success(client, make_tenant, monkeypatch):
+    from video_studio.studio_api import advance_clip_workflows
+
+    tenant, auth, upload, project, workflow = start(client, make_tenant, monkeypatch)
+    with session_scope() as db:
+        db.get(Job, uuid.UUID(workflow["transcribe_job_id"])).status = JobStatus.RUNNING
+    response = client.post(f"{WORKFLOWS}/{workflow['id']}/cancel", headers=auth)
+    assert response.status_code == 200
+    assert response.json()["state"] == "transcribing" and response.json()["cancel_pending"] is True
+    assert client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()["cancel_pending"] is True
+    assert client.delete(f"/v1/uploads/{upload}", headers=auth).status_code == 409
+    finish_transcription(workflow, project)
+    due(workflow)
+    advance_clip_workflows()
+    view = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()
+    assert view["state"] == "cancelled" and view["clips_job_id"] is None
+    assert view["cancel_pending"] is False
+    with session_scope() as db:
+        assert db.scalar(
+            select(func.count()).select_from(Job).where(Job.tenant_id == uuid.UUID(tenant), Job.kind == "studio_clips")
+        ) == 0
+    assert client.delete(f"/v1/uploads/{upload}", headers=auth).status_code == 200
+
+
+def test_workflow_cancel_targets_clip_job_after_handoff(client, make_tenant, monkeypatch):
+    from video_studio.studio_api import advance_clip_workflows
+
+    _, auth, upload, project, workflow = start(client, make_tenant, monkeypatch)
+    finish_transcription(workflow, project)
+    advance_clip_workflows()
+    view = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()
+    assert view["state"] == "clipping"
+    response = client.post(f"{WORKFLOWS}/{workflow['id']}/cancel", headers=auth)
+    assert response.status_code == 200 and response.json()["state"] == "cancelled"
+    with session_scope() as db:
+        assert db.get(Job, uuid.UUID(view["clips_job_id"])).status == JobStatus.CANCELLED
+        assert db.get(Job, uuid.UUID(view["transcribe_job_id"])).status == JobStatus.SUCCEEDED
+    assert client.delete(f"/v1/uploads/{upload}", headers=auth).status_code == 200
+
+
+def test_workflow_cancel_preserves_completed_clips(client, make_tenant, monkeypatch):
+    from video_studio.studio_api import advance_clip_workflows
+
+    _, auth, _, project, workflow = start(client, make_tenant, monkeypatch)
+    finish_transcription(workflow, project)
+    advance_clip_workflows()
+    view = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()
+    with session_scope() as db:
+        clip = db.get(Job, uuid.UUID(view["clips_job_id"]))
+        clip.status, clip.finished_at = JobStatus.SUCCEEDED, utcnow()
+    response = client.post(f"{WORKFLOWS}/{workflow['id']}/cancel", headers=auth)
+    assert response.status_code == 200 and response.json()["state"] == "succeeded"
+    assert response.json()["clips_job_id"] == view["clips_job_id"]
+
+
+def test_cancel_racing_handoff_never_leaves_queued_clips(client, make_tenant, monkeypatch):
+    from video_studio.studio_api import advance_clip_workflows
+
+    tenant, auth, _, project, workflow = start(client, make_tenant, monkeypatch)
+    finish_transcription(workflow, project)
+    barrier = Barrier(2)
+
+    def handoff():
+        barrier.wait(timeout=10)
+        advance_clip_workflows()
+
+    def cancel():
+        barrier.wait(timeout=10)
+        return client.post(f"{WORKFLOWS}/{workflow['id']}/cancel", headers=auth)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        advance = pool.submit(handoff)
+        cancellation = pool.submit(cancel)
+        response = cancellation.result(timeout=20)
+        advance.result(timeout=20)
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == "cancelled"
+    with session_scope() as db:
+        jobs = db.scalars(
+            select(Job).where(Job.tenant_id == uuid.UUID(tenant), Job.kind == "studio_clips")
+        ).all()
+        assert len(jobs) <= 1
+        assert all(job.status == JobStatus.CANCELLED for job in jobs)
