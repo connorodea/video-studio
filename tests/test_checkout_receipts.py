@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from video_studio.billing import BillingError, StripeClient
 from video_studio.checkout_receipts import REPLAY_SECONDS, checkout_with_receipt
-from video_studio.db import Base, CheckoutAttempt, StripeSubscription, Tenant
+from video_studio.db import Base, CheckoutAttempt, CheckoutAttemptAlias, StripeSubscription, Tenant
 
 
 class Provider:
@@ -90,7 +90,8 @@ class Provider:
 def harness(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'receipts.db'}")
     Base.metadata.create_all(
-        engine, tables=[Tenant.__table__, StripeSubscription.__table__, CheckoutAttempt.__table__]
+        engine,
+        tables=[Tenant.__table__, StripeSubscription.__table__, CheckoutAttempt.__table__, CheckoutAttemptAlias.__table__],
     )
     tenant_id = uuid.uuid4()
     with Session(engine) as db:
@@ -403,3 +404,81 @@ def test_fresh_provider_url_is_used_after_post(harness, monkeypatch):
     monkeypatch.setattr(provider.stripe, "create_receipted_checkout", changed_url)
     assert submit(harness, uuid.uuid4()) == ("https://checkout.stripe.test/current", False)
     assert len(provider.posts) == 1
+
+
+def test_joined_key_cannot_start_new_checkout_after_expiration(harness):
+    _, provider, _ = harness
+    original, joined = uuid.uuid4(), uuid.uuid4()
+    url, _ = submit(harness, original)
+    assert submit(harness, joined) == (url, True)
+    provider.sessions["cs_test_1"].update(status="expired", url=None)
+    with pytest.raises(BillingError) as exc:
+        submit(harness, joined)
+    assert exc.value.status == 409
+    assert attempts(harness)[0].retired_at_s is not None
+    assert len(provider.posts) == 1
+    assert submit(harness, uuid.uuid4())[0].endswith("cs_test_2")
+    with pytest.raises(BillingError) as exc:
+        submit(harness, joined)
+    assert exc.value.status == 409 and len(provider.posts) == 2
+
+
+def test_ambiguous_joined_key_is_bound_before_provider_retry(harness, monkeypatch):
+    engine, provider, tenant_id = harness
+    original, joined = uuid.uuid4(), uuid.uuid4()
+    provider.fail_next = "before"
+    with pytest.raises(BillingError):
+        submit(harness, original)
+    real_post = provider.stripe.create_receipted_checkout
+
+    def observed_post(*args):
+        with Session(engine) as observer:
+            alias = observer.get(CheckoutAttemptAlias, (tenant_id, joined))
+            assert alias is not None and alias.attempt_id == original
+        return real_post(*args)
+
+    monkeypatch.setattr(provider.stripe, "create_receipted_checkout", observed_post)
+    provider.fail_next = "after"
+    with pytest.raises(BillingError) as exc:
+        submit(harness, joined)
+    assert exc.value.status == 503
+    monkeypatch.setattr(provider.stripe, "create_receipted_checkout", real_post)
+    provider.sessions["cs_test_1"].update(status="expired", url=None)
+    with pytest.raises(BillingError):
+        submit(harness, original)
+    with pytest.raises(BillingError) as exc:
+        submit(harness, joined)
+    assert exc.value.status == 409 and len(provider.posts) == 2
+
+
+def test_conflicting_plan_key_is_not_bound_to_existing_attempt(harness):
+    engine, provider, tenant_id = harness
+    original, fresh = uuid.uuid4(), uuid.uuid4()
+    submit(harness, original)
+    with pytest.raises(BillingError) as exc:
+        submit(harness, fresh, "business")
+    assert exc.value.status == 409
+    with Session(engine) as db:
+        assert db.get(CheckoutAttemptAlias, (tenant_id, fresh)) is None
+    provider.sessions["cs_test_1"].update(status="expired", url=None)
+    assert submit(harness, fresh, "business")[0].endswith("cs_test_2")
+
+
+def test_joined_keys_are_tenant_scoped(harness):
+    engine, provider, first = harness
+    second = uuid.uuid4()
+    with Session(engine) as db:
+        db.add(Tenant(id=second, name="second", stripe_customer_id="cus_second"))
+        db.commit()
+    original, other, joined = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    submit(harness, original)
+    submit(harness, joined)
+    submit((engine, provider, second), other)
+    submit((engine, provider, second), joined)
+    with Session(engine) as db:
+        assert db.get(CheckoutAttemptAlias, (first, joined)).attempt_id == original
+        assert db.get(CheckoutAttemptAlias, (second, joined)).attempt_id == other
+    provider.sessions["cs_test_1"].update(status="expired", url=None)
+    with pytest.raises(BillingError):
+        submit(harness, joined)
+    assert submit((engine, provider, second), joined)[0].endswith("cs_test_2")

@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from video_studio.billing import BillingError, CheckoutSessionReceipt, StripeClient
-from video_studio.db import CheckoutAttempt, StripeSubscription, Tenant
+from video_studio.db import CheckoutAttempt, CheckoutAttemptAlias, StripeSubscription, Tenant
 
 # Stripe v1 can prune idempotency keys after 24 hours. Leave a safety margin;
 # never submit an unresolved receipt again outside this bounded window.
@@ -67,8 +67,18 @@ def checkout_with_receipt(
             raise BillingError("billing customer is unavailable", status=503)
         customer = tenant.stripe_customer_id
         _assert_no_local_subscription(db, tenant)
+        previous = None
         if requested_key is not None:
             previous = db.get(CheckoutAttempt, (tenant_id, requested_key))
+            alias = db.get(CheckoutAttemptAlias, (tenant_id, requested_key))
+            if alias is not None:
+                if previous is not None:
+                    raise BillingError(
+                        "checkout retry identity is inconsistent; reconciliation is required", status=409
+                    )
+                previous = db.get(CheckoutAttempt, (tenant_id, alias.attempt_id))
+                if previous is None:
+                    raise BillingError("checkout retry identity is unresolved; reconciliation is required", status=409)
             if previous is not None and previous.retired_at_s is not None:
                 raise BillingError("this checkout attempt has ended; start a new checkout", status=409)
 
@@ -79,6 +89,8 @@ def checkout_with_receipt(
         ).scalar_one_or_none()
         if submitted_here is not None and (receipt is None or receipt.attempt_id != submitted_here):
             raise BillingError("checkout state changed; retry later", status=409)
+        if previous is not None and (receipt is None or receipt.attempt_id != previous.attempt_id):
+            raise BillingError("checkout retry identity changed; reconciliation is required", status=409)
         if receipt is None:
             # Preserve legacy open sessions, but never create another one when
             # the provider sees a subscription or a conflicting checkout.
@@ -123,6 +135,10 @@ def checkout_with_receipt(
                 raise BillingError("a subscription checkout is already open; complete it or let it expire", status=409)
             stripe.assert_only_open_checkout(customer, session.id)
             reused = created_here != receipt.attempt_id
+            if requested_key is not None and previous is None:
+                db.add(
+                    CheckoutAttemptAlias(tenant_id=tenant_id, request_id=requested_key, attempt_id=receipt.attempt_id)
+                )
             db.commit()
             return session.open_url(), reused
 
@@ -141,6 +157,12 @@ def checkout_with_receipt(
         # missing is ambiguous. Do not adopt it or mint a fresh provider key.
         if stripe.reusable_subscription_checkout(customer, plan) is not None:
             raise BillingError("checkout inventory is unresolved; retry later", status=409)
+        if requested_key is not None and previous is None:
+            # A joined key must survive even a lost provider response. Re-lock
+            # and revalidate the receipt before sending the original frozen POST.
+            db.add(CheckoutAttemptAlias(tenant_id=tenant_id, request_id=requested_key, attempt_id=receipt.attempt_id))
+            db.commit()
+            continue
         session = stripe.create_receipted_checkout(
             customer,
             receipt.price_id,

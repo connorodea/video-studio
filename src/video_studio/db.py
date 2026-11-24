@@ -15,6 +15,7 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     MetaData,
@@ -118,6 +119,23 @@ class CheckoutAttempt(Base):
     session_id: Mapped[str | None] = mapped_column(String(255))
     created_at_s: Mapped[int] = mapped_column(BigInteger)
     retired_at_s: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class CheckoutAttemptAlias(Base):
+    """A client retry key permanently bound to its original checkout attempt."""
+
+    __tablename__ = "checkout_attempt_aliases"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "attempt_id"],
+            ["checkout_attempts.tenant_id", "checkout_attempts.attempt_id"],
+            ondelete="CASCADE",
+        ),
+        Index("ix_checkout_attempt_aliases_attempt", "tenant_id", "attempt_id"),
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    attempt_id: Mapped[uuid.UUID] = mapped_column()
 
 
 class ApiKey(Base):
