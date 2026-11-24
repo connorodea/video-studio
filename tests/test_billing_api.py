@@ -115,16 +115,14 @@ def test_checkout_stripe_error_text_is_not_echoed(client, make_tenant, billing_e
 
 
 def test_checkout_attempt_key_is_stable_and_tenant_scoped(client, make_tenant, billing_env, monkeypatch):
-    # Simulate an ambiguous provider response before inventory reflects the session.
-    monkeypatch.setattr(StripeClient, "reusable_subscription_checkout", lambda *_: None)
     calls = []
-    original = StripeClient.create_checkout_session
+    original = StripeClient.create_receipted_checkout
 
-    def capture(self, customer_id, price_id, success_url, cancel_url, tenant_id, idempotency_key, *, plan=None):
-        calls.append((tenant_id, idempotency_key, plan))
-        return original(self, customer_id, price_id, success_url, cancel_url, tenant_id, idempotency_key, plan=plan)
+    def capture(self, customer_id, price_id, success_url, cancel_url, tenant_id, plan, attempt):
+        calls.append((tenant_id, attempt, plan))
+        return original(self, customer_id, price_id, success_url, cancel_url, tenant_id, plan, attempt)
 
-    monkeypatch.setattr(StripeClient, "create_checkout_session", capture)
+    monkeypatch.setattr(StripeClient, "create_receipted_checkout", capture)
     attempt = str(uuid.uuid4())
     ta, ha = make_tenant("attempt-a", plan="free")
     tb, hb = make_tenant("attempt-b", plan="free")
@@ -133,16 +131,12 @@ def test_checkout_attempt_key_is_stable_and_tenant_scoped(client, make_tenant, b
             "/v1/billing/checkout", json={"plan": "pro"}, headers={**headers, "Idempotency-Key": attempt}
         )
         assert response.status_code == 200
-    assert calls == [
-        (ta, f"checkout-{ta}-{attempt}", "pro"),
-        (ta, f"checkout-{ta}-{attempt}", "pro"),
-        (tb, f"checkout-{tb}-{attempt}", "pro"),
-    ]
+    assert calls == [(ta, attempt, "pro"), (tb, attempt, "pro")]
     invalid = client.post(
         "/v1/billing/checkout", json={"plan": "pro"}, headers={**ha, "Idempotency-Key": "invalid"}
     )
     assert invalid.status_code == 422
-    assert len(calls) == 3
+    assert len(calls) == 2
 
 
 def test_checkout_provider_conflict_does_not_create_another_subscription(client, make_tenant, billing_env, monkeypatch):
@@ -194,3 +188,35 @@ def test_concurrent_checkout_requests_reuse_one_open_session(client, make_tenant
     assert responses[0].json()["url"] == responses[1].json()["url"]
     assert sum(1 for c in billing_env if c[0] == "POST" and c[1] == "/v1/customers") == 1
     assert sum(1 for c in billing_env if c[0] == "POST" and c[1] == "/v1/checkout/sessions") == 1
+
+
+def test_checkout_receipt_survives_lost_provider_response_and_new_client_key(client, make_tenant, billing_env, monkeypatch):
+    from video_studio.billing import BillingError
+    from video_studio.db import CheckoutAttempt
+
+    tid, headers = make_tenant("lost-response", plan="free")
+    key = uuid.uuid4()
+    original = StripeClient.create_receipted_checkout
+
+    def lose_response(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        raise BillingError("simulated lost provider response", status=503)
+
+    monkeypatch.setattr(StripeClient, "create_receipted_checkout", lose_response)
+    first = client.post(
+        "/v1/billing/checkout", json={"plan": "pro"}, headers={**headers, "Idempotency-Key": str(key)}
+    )
+    assert first.status_code == 503
+    with session_scope() as db:
+        receipt = db.get(CheckoutAttempt, (uuid.UUID(tid), key))
+        assert receipt is not None and receipt.session_id is None and receipt.retired_at_s is None
+
+    retry = client.post(
+        "/v1/billing/checkout", json={"plan": "pro"}, headers={**headers, "Idempotency-Key": str(uuid.uuid4())}
+    )
+    assert retry.status_code == 200, retry.text
+    assert sum(1 for c in billing_env if c[0] == "POST" and c[1] == "/v1/checkout/sessions") == 1
+    with session_scope() as db:
+        receipt = db.get(CheckoutAttempt, (uuid.UUID(tid), key))
+        assert receipt.session_id.startswith("cs_test_")
+        assert db.get(Tenant, uuid.UUID(tid)).plan == "free"

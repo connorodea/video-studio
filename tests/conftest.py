@@ -95,14 +95,24 @@ def billing_env(monkeypatch):
             body = parse_qs(request.content.decode())
             customer = body["customer"][0]
             session = {
+                "id": f"cs_test_{uuid.uuid4().hex}",
                 "customer": customer,
                 "mode": "subscription",
                 "status": "open",
-                "metadata": {"vs_plan": body["metadata[vs_plan]"][0]},
+                "metadata": {
+                    "vs_plan": body["metadata[vs_plan]"][0],
+                    "vs_attempt": body.get("metadata[vs_attempt]", [""])[0],
+                },
                 "url": "https://checkout.stripe.test/s1",
+                "subscription": None,
             }
             open_sessions[customer] = session
             return httpx.Response(200, json=session)
+        if request.url.path.startswith("/v1/checkout/sessions/"):
+            session_id = request.url.path.rsplit("/", 1)[1]
+            for session in open_sessions.values():
+                if session["id"] == session_id:
+                    return httpx.Response(200, json=session)
         if request.url.path == "/v1/billing_portal/sessions":
             return httpx.Response(200, json={"url": "https://portal.stripe.test/p1"})
         return httpx.Response(404, json={"error": {"message": "unexpected"}})

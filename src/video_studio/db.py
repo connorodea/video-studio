@@ -95,6 +95,31 @@ class StripeSubscription(Base):
     terminal: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class CheckoutAttempt(Base):
+    """A frozen provider request; only a confirmed terminal session releases admission."""
+
+    __tablename__ = "checkout_attempts"
+    __table_args__ = (
+        Index(
+            "uq_checkout_attempts_active_tenant",
+            "tenant_id",
+            unique=True,
+            postgresql_where=text("retired_at_s IS NULL"),
+            sqlite_where=text("retired_at_s IS NULL"),
+        ),
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    attempt_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    customer_id: Mapped[str] = mapped_column(String(64))
+    plan: Mapped[str] = mapped_column(String(32))
+    price_id: Mapped[str] = mapped_column(String(255))
+    success_url: Mapped[str] = mapped_column(Text)
+    cancel_url: Mapped[str] = mapped_column(Text)
+    session_id: Mapped[str | None] = mapped_column(String(255))
+    created_at_s: Mapped[int] = mapped_column(BigInteger)
+    retired_at_s: Mapped[int | None] = mapped_column(BigInteger)
+
+
 class ApiKey(Base):
     __tablename__ = "api_keys"
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)

@@ -8,10 +8,12 @@ mismatch and timestamp skew are handled separately (constant-time compare).
 import hashlib
 import hmac
 import json
+import re
 import time
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -50,6 +52,81 @@ def _form_encode(data: Mapping[str, Any], prefix: str = "") -> list[tuple[str, s
         else:
             pairs.append((name, str(value)))
     return pairs
+
+
+@dataclass(frozen=True)
+class CheckoutSessionReceipt:
+    id: str
+    status: str
+    url: str | None
+    subscription_id: str | None
+
+    def open_url(self) -> str:
+        if self.status != "open" or self.url is None:
+            raise BillingError("checkout is not open", status=409)
+        return self.url
+
+
+def _provider_id(value: Any, prefix: str) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) <= 255
+        and re.fullmatch(re.escape(prefix) + r"[A-Za-z0-9_]+", value) is not None
+    )
+
+
+def _receipt_snapshot(
+    body: Any, customer_id: str, plan: str, attempt: str, *, expected_id: str | None = None
+) -> CheckoutSessionReceipt:
+    if not isinstance(body, Mapping):
+        raise BillingError("stripe returned an invalid checkout session", status=503)
+    metadata = _as_map(body.get("metadata"))
+    session_id = body.get("id")
+    status = body.get("status")
+    if (
+        not _provider_id(session_id, "cs_")
+        or (expected_id is not None and session_id != expected_id)
+        or body.get("customer") != customer_id
+        or body.get("mode") != "subscription"
+        or metadata.get("vs_plan") != plan
+        or metadata.get("vs_attempt") != attempt
+        or status not in ("open", "complete", "expired")
+    ):
+        raise BillingError("stripe returned an inconsistent checkout receipt", status=503)
+    url = body.get("url")
+    if status == "open":
+        if not isinstance(url, str) or not url.startswith("https://") or any(c.isspace() for c in url):
+            raise BillingError("stripe returned an invalid checkout URL", status=503)
+        try:
+            parsed = urlsplit(url)
+            if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+                raise ValueError("invalid checkout URL")
+        except ValueError as exc:
+            raise BillingError("stripe returned an invalid checkout URL", status=503) from exc
+    else:
+        url = None
+    subscription = body.get("subscription")
+    if subscription is not None and not _provider_id(subscription, "sub_"):
+        raise BillingError("stripe returned an invalid checkout subscription", status=503)
+    # An expired session with a linked subscription is inconsistent; never release it.
+    if status == "expired" and subscription is not None:
+        raise BillingError("stripe returned an inconsistent expired checkout", status=503)
+    return CheckoutSessionReceipt(session_id, status, url, subscription)
+
+
+def _checkout_parameters(
+    customer_id: str, price_id: str, success_url: str, cancel_url: str, tenant_id: str, plan: str | None
+) -> dict[str, Any]:
+    return {
+        "mode": "subscription",
+        "customer": customer_id,
+        "line_items[0][price]": price_id,
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "client_reference_id": tenant_id,
+        "subscription_data[metadata][tenant_id]": tenant_id,
+        **({"metadata[vs_plan]": plan} if plan is not None else {}),
+    }
 
 
 class StripeClient:
@@ -133,22 +210,8 @@ class StripeClient:
         """
         # Read open sessions first: a session completing between the two reads
         # must not disappear from both inventories in the normal transition.
-        sessions = self._request(
-            "GET", "/checkout/sessions", data={"customer": customer_id, "status": "open", "limit": 100}
-        )
-        pending = []
-        for session in _checkout_inventory(sessions, customer_id):
-            if session.get("status") != "open" or session.get("mode") not in ("subscription", "payment", "setup"):
-                raise BillingError("stripe returned inconsistent checkout inventory", status=503)
-            if session["mode"] == "subscription":
-                pending.append(session)
-
-        subscriptions = self._request(
-            "GET", "/subscriptions", data={"customer": customer_id, "status": "all", "limit": 100}
-        )
-        for sub in _checkout_inventory(subscriptions, customer_id):
-            if sub.get("status") not in ("canceled", "incomplete_expired"):
-                raise BillingError("a subscription already exists; manage it in the billing portal", status=409)
+        pending = self._open_subscription_checkouts(customer_id)
+        self.ensure_no_subscription(customer_id)
 
         if not pending:
             return None
@@ -159,6 +222,83 @@ class StripeClient:
                 if url.startswith("https://") and len(url) > len("https://"):
                     return url
         raise BillingError("a subscription checkout is already open; complete it or let it expire", status=409)
+
+    def _open_subscription_checkouts(self, customer_id: str) -> list[Mapping[str, Any]]:
+        sessions = self._request(
+            "GET", "/checkout/sessions", data={"customer": customer_id, "status": "open", "limit": 100}
+        )
+        pending = []
+        for session in _checkout_inventory(sessions, customer_id):
+            if session.get("status") != "open" or session.get("mode") not in ("subscription", "payment", "setup"):
+                raise BillingError("stripe returned inconsistent checkout inventory", status=503)
+            if session["mode"] == "subscription":
+                pending.append(session)
+        return pending
+
+    def assert_only_open_checkout(self, customer_id: str, session_id: str) -> None:
+        # An exact receipt can be visible before the list catches up, but a
+        # different visible open subscription session is a conflict.
+        pending = self._open_subscription_checkouts(customer_id)
+        if len(pending) > 1 or any(row.get("id") != session_id for row in pending):
+            raise BillingError(
+                "a conflicting subscription checkout is open; billing reconciliation is required", status=409
+            )
+        self.ensure_no_subscription(customer_id)
+
+    def ensure_no_subscription(self, customer_id: str) -> None:
+        subscriptions = self._request(
+            "GET", "/subscriptions", data={"customer": customer_id, "status": "all", "limit": 100}
+        )
+        for sub in _checkout_inventory(subscriptions, customer_id):
+            if sub.get("status") not in ("canceled", "incomplete_expired"):
+                raise BillingError("a subscription already exists; manage it in the billing portal", status=409)
+
+    def reconcile_receipted_checkout(
+        self, customer_id: str, plan: str, attempt: str, session_id: str | None
+    ) -> CheckoutSessionReceipt | None:
+        if session_id is not None:
+            if not _provider_id(session_id, "cs_"):
+                raise BillingError("invalid stored checkout identity", status=503)
+            body = self._request("GET", f"/checkout/sessions/{session_id}")
+            return _receipt_snapshot(body, customer_id, plan, attempt, expected_id=session_id)
+        # Query all statuses: a lost POST response may already have completed or expired.
+        body = self._request("GET", "/checkout/sessions", data={"customer": customer_id, "limit": 100})
+        matches = [
+            row
+            for row in _checkout_inventory(body, customer_id)
+            if _as_map(row.get("metadata")).get("vs_attempt") == attempt
+        ]
+        if len(matches) > 1:
+            raise BillingError("multiple sessions match the checkout receipt", status=503)
+        return _receipt_snapshot(matches[0], customer_id, plan, attempt) if matches else None
+
+    def subscription_is_terminal(self, customer_id: str, subscription_id: str) -> bool:
+        if not _provider_id(subscription_id, "sub_"):
+            raise BillingError("invalid checkout subscription identity", status=503)
+        body = self._request("GET", f"/subscriptions/{subscription_id}")
+        if not isinstance(body, Mapping) or body.get("customer") != customer_id or body.get("id") != subscription_id:
+            raise BillingError("stripe returned an inconsistent subscription", status=503)
+        return body.get("status") in ("canceled", "incomplete_expired")
+
+    def create_receipted_checkout(
+        self,
+        customer_id: str,
+        price_id: str,
+        success_url: str,
+        cancel_url: str,
+        tenant_id: str,
+        plan: str,
+        attempt: str,
+    ) -> CheckoutSessionReceipt:
+        body = self._request(
+            "POST",
+            "/checkout/sessions",
+            data=_checkout_parameters(customer_id, price_id, success_url, cancel_url, tenant_id, plan)
+            | {"metadata[vs_attempt]": attempt},
+            # Separate namespace from legacy non-receipted checkouts.
+            idempotency_key=f"checkout-receipt-{tenant_id}-{attempt}",
+        )
+        return _receipt_snapshot(body, customer_id, plan, attempt)
 
     def create_checkout_session(
         self,
@@ -174,16 +314,7 @@ class StripeClient:
         body = self._request(
             "POST",
             "/checkout/sessions",
-            data={
-                "mode": "subscription",
-                "customer": customer_id,
-                "line_items[0][price]": price_id,
-                "success_url": success_url,
-                "cancel_url": cancel_url,
-                "client_reference_id": tenant_id,
-                "subscription_data[metadata][tenant_id]": tenant_id,
-                **({"metadata[vs_plan]": plan} if plan is not None else {}),
-            },
+            data=_checkout_parameters(customer_id, price_id, success_url, cancel_url, tenant_id, plan),
             idempotency_key=idempotency_key,
         )
         return str(body["url"])
