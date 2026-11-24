@@ -4,6 +4,8 @@ Status: **in progress; not production ready, merged or deployed**.
 
 - Task: `VS-07-003`; Todoist `6hqcWcccj9x97Q3C` in AIVIDIO - AI Video Automation.
 - Branch: `feat/clipping-production-2026-11-23`.
+- Draft integration PR: https://github.com/connorodea/video-studio/pull/325.
+- First implementation commit: `13885062363a0537d041fea07a20386fd03b9d9e` (subsequent documentation commits do not alter tested application code).
 - Starting main: `c245c01af7f71c971bc085d2788ea21d613907ed`.
 - Plan: [PRODUCTION_PLAN.md](PRODUCTION_PLAN.md).
 - Owner-authorized development window ends November 24, 2026 at 7:22 PM America/Denver (November 25 at 02:22 UTC).
@@ -38,6 +40,8 @@ The first PostgreSQL helper attempt failed because AF_UNIX sockets are disallowe
 | Independent integration review | Completed; identified expiry/retry/refresh issues were fixed and re-reviewed |
 
 The four existing integration-test failures are `test_project_from_a_finished_video_job_and_the_job_cannot_be_purged_under_it` (missing `espeak-ng`) and three upload-caption rendering tests (Whisper model could not load; the configured SOCKS transport lacks `socksio`). These failures have not been suppressed or reported as passes. Live ASR, production PostgreSQL 17, a distributed broker/worker and the complete exact-head gate remain unverified.
+
+The connected Mac was discovered as a possible full-stack execution target, but Desktop Commander rejected the first command because this month's usage limit is exhausted. No command executed there. The tool explicitly says not to retry or reconnect; do not spend subsequent passes repeating this unavailable route. Continue useful implementation and available local checks while the release gate is blocked.
 
 See [evidence/VERIFICATION.md](evidence/VERIFICATION.md), [the actual API output](evidence/api-clip.mp4), and [measured media properties](evidence/media-verification.json). The transcription and source are synthetic test fixtures; this does not establish real-recording transcription quality.
 
