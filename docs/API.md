@@ -39,6 +39,13 @@ sizes scale with your plan.
 - Each plan carries a monthly render budget in seconds of finished video
   (`limits.monthly_render_seconds` in `GET /v1/account`). Every succeeded job adds its
   video length to `usage.render_seconds_used`.
+- Native Studio clip bundles reserve `count * max_seconds` of that existing budget while
+  queued or running. `usage.render_seconds_reserved` reports those reservations separately
+  from completed output. A successful bundle replaces its reservation with measured total
+  duration; cancellation or failure releases the reservation. The requested maximum is
+  conservative, including when the selector returns fewer clips. Reservations stay active
+  across the billing-period boundary until the job finishes. Other job kinds retain their
+  existing admission/estimation policy; this is not a universal hard reservation for mixed workloads.
 - An exhausted budget makes the creation endpoints answer `429` with
   `{"detail": "monthly render quota exceeded"}` and `Retry-After` set to the seconds
   until the next billing period. A batch or experiment whose estimated length does not
@@ -486,7 +493,7 @@ bars). Usage is derived from the jobs table, the same source admission control u
 Parameters: `Authorization` header.
 
 Responses: `200` — `{"tenant_id", "name", "plan", "limits": {"monthly_render_seconds", "max_concurrent_jobs",
-"max_video_seconds", "max_upload_bytes", "max_upload_seconds", "max_upload_storage_bytes"}, "usage": {"period_start", "period_end", "render_seconds_used", "jobs_running"}}`
+"max_video_seconds", "max_upload_bytes", "max_upload_seconds", "max_upload_storage_bytes"}, "usage": {"period_start", "period_end", "render_seconds_used", "render_seconds_reserved", "jobs_running"}}`
 (dates are ISO `YYYY-MM-DD`; `period_end` is the first day of the next period).
 
 ```bash
@@ -1069,6 +1076,13 @@ Body `{aspect: source|9:16, caption_style?, normalize}`. Queues a job that rende
 
 Body `{count: 1-10, min_seconds, max_seconds, caption_style}`. Queues a job that picks the strongest 9:16 highlights of
 the current cut and renders each with captions: `clip-1.mp4` ... and `clips.json` (times, scores, reasons).
+Requires a transcript and a video source. `max_seconds` cannot exceed the plan's per-video cap.
+The tenant's pending clip reservations and requested `count * max_seconds` must fit its
+remaining monthly render budget. A too-large request returns 429 with an actionable reason;
+if pending clip jobs hold the remaining budget, retry after they finish or request fewer/shorter
+clips. Use the same `Idempotency-Key` and validated body to replay an accepted job without another
+reservation. A measured output exceeding the requested duration limit fails rather than exporting
+an over-limit bundle.
 
 ### `POST /v1/studio/projects/{project_id}/cleanup`
 
