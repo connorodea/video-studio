@@ -28,17 +28,92 @@ def _assert_no_local_subscription(db: Session, tenant: Tenant) -> None:
             raise BillingError("a subscription already exists; manage it in the billing portal", status=409)
 
 
-def _resolve_session(
-    stripe: StripeClient, receipt: CheckoutAttempt, session: CheckoutSessionReceipt
-) -> bool:
+def _session_is_terminal(stripe: StripeClient, receipt: CheckoutAttempt, session: CheckoutSessionReceipt) -> bool:
+    return session.status == "expired" or (
+        session.status == "complete"
+        and session.subscription_id is not None
+        and stripe.subscription_is_terminal(receipt.customer_id, session.subscription_id)
+    )
+
+
+def _resolve_session(stripe: StripeClient, receipt: CheckoutAttempt, session: CheckoutSessionReceipt) -> bool:
     """Persist the exact provider identity and retire only a proven terminal attempt."""
+    terminal = _session_is_terminal(stripe, receipt, session)
     receipt.session_id = session.id
-    terminal = session.status == "expired"
-    if session.status == "complete" and session.subscription_id:
-        terminal = stripe.subscription_is_terminal(receipt.customer_id, session.subscription_id)
     if terminal:
         receipt.retired_at_s = int(time.time())
     return terminal
+
+
+def reconcile_checkout_attempt(
+    db: Session,
+    stripe: StripeClient,
+    tenant_id: uuid.UUID,
+    attempt_id: uuid.UUID | None = None,
+    *,
+    apply: bool = False,
+) -> dict:
+    """Inspect or persist exact test-mode evidence; never submit a checkout or grant a plan.
+
+    The caller commits on success. Missing, incomplete or inconsistent provider evidence
+    never retires an attempt. The tenant lock serializes this with customer admission.
+    """
+    tenant = db.scalar(
+        select(Tenant).where(Tenant.id == tenant_id).with_for_update().execution_options(populate_existing=True)
+    )
+    if tenant is None:
+        raise BillingError("tenant not found", status=404)
+    query = select(CheckoutAttempt).where(CheckoutAttempt.tenant_id == tenant_id)
+    if attempt_id is None:
+        query = query.where(CheckoutAttempt.retired_at_s.is_(None))
+    else:
+        query = query.where(CheckoutAttempt.attempt_id == attempt_id)
+    receipt = db.execute(query.execution_options(populate_existing=True)).scalar_one_or_none()
+    if receipt is None:
+        raise BillingError("checkout attempt not found", status=404)
+    if receipt.customer_id != tenant.stripe_customer_id:
+        raise BillingError("checkout customer changed; billing reconciliation is required", status=409)
+    if receipt.session_id is not None and not receipt.session_id.startswith("cs_test_"):
+        raise BillingError("operator reconciliation is limited to test-mode checkout sessions", status=409)
+    now = int(time.time())
+    retired = receipt.retired_at_s is not None
+    result = {
+        "tenant_id": str(tenant.id),
+        "attempt_id": str(receipt.attempt_id),
+        "plan": receipt.plan,
+        "state": "retired" if retired else "unresolved",
+        "stored_session_id": receipt.session_id,
+        "provider_session_id": None,
+        "provider_status": None,
+        "replay_window_open": not retired and 0 <= now - receipt.created_at_s < REPLAY_SECONDS,
+        "retired": retired,
+        "changed": False,
+    }
+    if retired:
+        return result
+    session = stripe.reconcile_receipted_checkout(
+        receipt.customer_id, receipt.plan, str(receipt.attempt_id), receipt.session_id
+    )
+    if session is None:
+        return result
+    if not session.id.startswith("cs_test_"):
+        raise BillingError("operator reconciliation is limited to test-mode checkout sessions", status=409)
+    terminal = _session_is_terminal(stripe, receipt, session)
+    if apply:
+        result["changed"] = receipt.session_id != session.id or terminal
+        receipt.session_id = session.id
+        if terminal:
+            receipt.retired_at_s = now
+    result.update(
+        state="terminal" if terminal else ("open" if session.status == "open" else "awaiting_confirmation"),
+        stored_session_id=receipt.session_id,
+        provider_session_id=session.id,
+        provider_status=session.status,
+        retired=receipt.retired_at_s is not None,
+    )
+    if result["retired"]:
+        result["replay_window_open"] = False
+    return result
 
 
 def checkout_with_receipt(

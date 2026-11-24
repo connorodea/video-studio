@@ -394,3 +394,29 @@ video-studio clip-workflow download "$WORKFLOW_ID" --out ./recording-clips
 Assign the shell variables from the saved identifiers. After a lost response, repeat the identical project or start command with its original idempotency key. Do not generate a fresh key for the same uncertain request. Waiting is optional; the server owns the workflow. A wait timeout does not cancel it. Use `clip-workflow cancel "$WORKFLOW_ID"` to request cancellation, then inspect status (cancellation can be pending). For list pagination use `--before` with the last returned workflow id; `--active-only` filters to unfinished workflows.
 
 Successful download stages the native clip MP4s and `clips.json` privately, checks that the manifest matches the job, and publishes the directory only after all files arrive. New native clip jobs record each MP4's byte length and SHA-256 in the job result and manifest; the CLI rejects mismatched or partially specified integrity metadata before exposing the directory. The JSON result reports `integrity: sha256-verified` for verified bytes or `legacy-unverified` for older bundles without this metadata. A checksum match proves byte equality, not playable media or caption quality. Choose a new output directory. Expired signed links are refreshed once per file on 401/403; purged files return their server error. A workflow record is not a guarantee that files still exist. JSON results are printed for scripting. The CLI does not change entitlements, post to social media, charge a payment, or replace the browser acceptance gate.
+
+## Test-mode checkout receipt recovery
+
+Run on the authorized server where the database is reachable, with a Stripe **test** key configured:
+
+```bash
+uv run video-studio billing-reconcile-checkout TENANT_UUID
+uv run video-studio billing-reconcile-checkout TENANT_UUID --attempt-id ATTEMPT_UUID
+uv run video-studio billing-reconcile-checkout TENANT_UUID --attempt-id ATTEMPT_UUID --apply
+```
+
+The default is a read-only preview. The optional attempt ID selects a specific tenant-owned
+receipt; otherwise the active receipt is inspected. The command uses only Stripe GET requests;
+it never creates or expires a checkout, charges a card, prints a payment URL, grants entitlements,
+or clears a receipt by operator assertion. It refuses non-test keys and non-test checkout IDs.
+
+An unknown receipt scans at most ten customer-scoped pages, rejects repeated/invalid cursors and
+multiple matches, then reads the exact matched session again. A known receipt reads only its exact
+provider ID. `--apply` stores the verified session identity and retires only an expired checkout
+or a completed checkout whose linked subscription is proven terminal. Open or incomplete
+payments remain active; retry aliases stay bound. Verified webhook events still control entitlements.
+Preview `terminal` means retirement is eligible, not committed; check `retired` and `changed`
+after apply. Exit 1 indicates unresolved evidence or an error; a missing session, provider error,
+incomplete inventory, or scan limit is **not** proof that no session was created. Escalate unresolved
+aged receipts to provider support and retain the block; there is intentionally no force-release flag.
+Do not use live credentials or alter billing plans as a workaround. VS-05-002 remains test-mode only.

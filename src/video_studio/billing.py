@@ -261,16 +261,37 @@ class StripeClient:
                 raise BillingError("invalid stored checkout identity", status=503)
             body = self._request("GET", f"/checkout/sessions/{session_id}")
             return _receipt_snapshot(body, customer_id, plan, attempt, expected_id=session_id)
-        # Query all statuses: a lost POST response may already have completed or expired.
-        body = self._request("GET", "/checkout/sessions", data={"customer": customer_id, "limit": 100})
-        matches = [
-            row
-            for row in _checkout_inventory(body, customer_id)
-            if _as_map(row.get("metadata")).get("vs_attempt") == attempt
-        ]
-        if len(matches) > 1:
-            raise BillingError("multiple sessions match the checkout receipt", status=503)
-        return _receipt_snapshot(matches[0], customer_id, plan, attempt) if matches else None
+        # Scan all statuses: a lost POST response may already have completed or expired.
+        # A match on an early page is not enough: a second match is ambiguous.
+        matches = []
+        seen = set()
+        params = {"customer": customer_id, "limit": 100}
+        for _ in range(10):
+            body = self._request("GET", "/checkout/sessions", data=params)
+            rows = _checkout_inventory(body, customer_id, allow_more=True)
+            for row in rows:
+                row_id = row.get("id")
+                if not _provider_id(row_id, "cs_") or row_id in seen:
+                    raise BillingError("stripe returned inconsistent checkout pagination", status=503)
+                seen.add(row_id)
+                if _as_map(row.get("metadata")).get("vs_attempt") == attempt:
+                    matches.append(row)
+                    if len(matches) > 1:
+                        raise BillingError("multiple sessions match the checkout receipt", status=503)
+            if not body["has_more"]:
+                break
+            if not rows:
+                raise BillingError("stripe checkout inventory is incomplete", status=503)
+            params["starting_after"] = rows[-1]["id"]
+        else:
+            raise BillingError("stripe checkout inventory exceeds the bounded reconciliation scan", status=503)
+        if not matches:
+            return None
+        # The list can contain an older snapshot. Resolve the unique identity, then
+        # read current state before returning a payment URL or terminal evidence.
+        match = _receipt_snapshot(matches[0], customer_id, plan, attempt)
+        body = self._request("GET", f"/checkout/sessions/{match.id}")
+        return _receipt_snapshot(body, customer_id, plan, attempt, expected_id=match.id)
 
     def subscription_is_terminal(self, customer_id: str, subscription_id: str) -> bool:
         if not _provider_id(subscription_id, "sub_"):
@@ -328,9 +349,13 @@ class StripeClient:
         return str(body["url"])
 
 
-def _checkout_inventory(body: Any, customer_id: str) -> list[Mapping[str, Any]]:
-    """Require a complete customer-scoped list before admitting another checkout."""
-    if not isinstance(body, Mapping) or body.get("has_more") is not False:
+def _checkout_inventory(body: Any, customer_id: str, *, allow_more: bool = False) -> list[Mapping[str, Any]]:
+    """Require a complete customer-scoped list, except within a bounded cursor scan."""
+    if (
+        not isinstance(body, Mapping)
+        or not isinstance(body.get("has_more"), bool)
+        or (body["has_more"] and not allow_more)
+    ):
         raise BillingError("stripe checkout inventory is incomplete", status=503)
     rows = body.get("data")
     if not isinstance(rows, list) or any(
