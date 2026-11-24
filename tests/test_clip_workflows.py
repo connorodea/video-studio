@@ -143,11 +143,11 @@ def test_crash_after_handoff_commit_uses_native_lost_job_recovery(client, make_t
     tenant, auth, _, project, workflow = start(client, make_tenant, monkeypatch)
     finish_transcription(workflow, project)
 
-    def interrupted(_db, _job):
+    def interrupted(_job_id, _kind):
         raise RuntimeError("interrupted after commit before broker dispatch")
 
     with monkeypatch.context() as patch:
-        patch.setattr("video_studio.studio_api._dispatch_prepared_job", interrupted)
+        patch.setattr("video_studio.studio_api._dispatch_workflow_stage", interrupted)
         advance_clip_workflows()
     view = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()
     assert view["state"] == "clipping" and view["clips_job_id"]
@@ -466,3 +466,110 @@ def test_workflow_discovery_matches_detail_and_survives_soft_deletion(client, ma
     history = client.get(WORKFLOWS, params={"project_id": project}, headers=auth)
     assert history.status_code == 200 and history.json() == [settled.json()]
     assert not history.json()[0]["cancel_pending"]
+
+
+@pytest.mark.parametrize("transcript_ready", [False, True])
+def test_initial_broker_error_preserves_accepted_workflow(client, make_tenant, monkeypatch, transcript_ready):
+    from video_studio.jobs import requeue_lost
+
+    tenant, auth = make_tenant(plan="free")
+    upload = ready_upload(tenant)
+    project = client.post(PROJECTS, json={"upload_id": upload}, headers=auth).json()["id"]
+    if transcript_ready:
+        with session_scope() as db:
+            db.get(StudioProject, uuid.UUID(project)).transcript = {"words": [{"text": "hello"}]}
+    attempts = []
+
+    def unavailable(job_id):
+        attempts.append(job_id)
+        raise OSError("broker unavailable")
+
+    monkeypatch.setattr("video_studio.worker.enqueue", unavailable)
+    url = f"{PROJECTS}/{project}/clip-workflows"
+    headers = {**auth, "Idempotency-Key": "broker-outage"}
+    first = client.post(url, json={}, headers=headers)
+    assert first.status_code == 202, first.text
+    workflow = first.json()
+    pointer = "clips_job_id" if transcript_ready else "transcribe_job_id"
+    job_id = uuid.UUID(workflow[pointer])
+    assert workflow["state"] == ("clipping" if transcript_ready else "transcribing")
+    replay = client.post(url, json={}, headers=headers)
+    assert replay.status_code == 202 and replay.json()["id"] == workflow["id"]
+    assert replay.json()[pointer] == str(job_id)
+    assert attempts == [job_id]
+    with session_scope() as db:
+        job = db.get(Job, job_id)
+        assert job.status == JobStatus.QUEUED and job.error is None and job.finished_at is None
+        assert db.scalar(select(func.count()).select_from(Job).where(Job.tenant_id == uuid.UUID(tenant))) == 1
+        job.created_at = utcnow() - timedelta(hours=1)
+    assert client.delete(f"/v1/uploads/{upload}", headers=auth).status_code == 409
+    assert job_id in requeue_lost(lost_after_s=60)
+    assert job_id not in requeue_lost(lost_after_s=60)
+    cancelled = client.post(f"{WORKFLOWS}/{workflow['id']}/cancel", headers=auth)
+    assert cancelled.status_code == 200 and cancelled.json()["state"] == "cancelled"
+
+
+def test_lost_broker_ack_does_not_overwrite_native_claim(client, make_tenant, monkeypatch):
+    tenant, auth = make_tenant(plan="free")
+    upload = ready_upload(tenant)
+    project = client.post(PROJECTS, json={"upload_id": upload}, headers=auth).json()["id"]
+    attempts = []
+
+    def claimed_then_timeout(job_id):
+        attempts.append(job_id)
+        with session_scope() as db:
+            job = db.get(Job, job_id)
+            job.status = JobStatus.RUNNING
+            job.started_at = job.heartbeat_at = utcnow()
+            job.attempts = 1
+        raise TimeoutError("delivery accepted, acknowledgement lost")
+
+    monkeypatch.setattr("video_studio.worker.enqueue", claimed_then_timeout)
+    url = f"{PROJECTS}/{project}/clip-workflows"
+    headers = {**auth, "Idempotency-Key": "lost-broker-ack"}
+    response = client.post(url, json={}, headers=headers)
+    assert response.status_code == 202, response.text
+    workflow = response.json()
+    job_id = uuid.UUID(workflow["transcribe_job_id"])
+    with session_scope() as db:
+        job = db.get(Job, job_id)
+        assert job.status == JobStatus.RUNNING and job.error is None and job.finished_at is None
+        assert job.attempts == 1
+    replay = client.post(url, json={}, headers=headers)
+    assert replay.status_code == 202 and replay.json()["transcribe_job_id"] == str(job_id)
+    assert attempts == [job_id]
+
+
+def test_broker_error_during_handoff_recovers_same_clip_job(client, make_tenant, monkeypatch):
+    from video_studio.jobs import requeue_lost
+    from video_studio.studio_api import advance_clip_workflows
+
+    tenant, auth, upload, project, workflow = start(client, make_tenant, monkeypatch)
+    finish_transcription(workflow, project)
+    attempts = []
+
+    def unavailable(job_id):
+        attempts.append(job_id)
+        raise OSError("broker unavailable")
+
+    monkeypatch.setattr("video_studio.worker.enqueue", unavailable)
+    advance_clip_workflows()
+    view = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()
+    assert view["state"] == "clipping" and view["clips_job_id"]
+    job_id = uuid.UUID(view["clips_job_id"])
+    assert attempts == [job_id]
+    with session_scope() as db:
+        job = db.get(Job, job_id)
+        assert job.status == JobStatus.QUEUED and job.finished_at is None
+        job.created_at = utcnow() - timedelta(hours=1)
+    assert job_id in requeue_lost(lost_after_s=60)
+    due(workflow)
+    advance_clip_workflows()
+    again = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth).json()
+    assert again["state"] == "clipping" and again["clips_job_id"] == str(job_id)
+    assert attempts == [job_id]
+    assert client.delete(f"/v1/uploads/{upload}", headers=auth).status_code == 409
+    with session_scope() as db:
+        assert db.scalar(
+            select(func.count()).select_from(Job).where(Job.tenant_id == uuid.UUID(tenant), Job.kind == "studio_clips")
+        ) == 1

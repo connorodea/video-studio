@@ -348,6 +348,28 @@ def _dispatch_prepared_job(db: Session, job: Job) -> None:
     _enqueue_all(db, [job])
 
 
+def _dispatch_workflow_stage(job_id: uuid.UUID, kind: str) -> None:
+    """Best-effort wakeup for an already committed native workflow job.
+
+    A broker exception does not prove non-delivery. Leave the authoritative job
+    row untouched; the existing lost-job reaper can resend its exact ID.
+    """
+    import logging
+
+    from video_studio.worker import enqueue
+
+    audit("studio.job_queued", job_id=str(job_id), kind=kind)
+    try:
+        enqueue(job_id)
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "clipping workflow dispatch uncertain for native job %s (%s); lost-job recovery will retry",
+            job_id,
+            type(exc).__name__,
+        )
+        audit("studio.workflow_dispatch_uncertain", job_id=str(job_id), kind=kind)
+
+
 def queue(
     db: Session,
     tenant_id: uuid.UUID,
@@ -946,7 +968,7 @@ def start_clip_workflow(
     )
     db.add(workflow)
     db.commit()
-    _dispatch_prepared_job(db, job)
+    _dispatch_workflow_stage(job.id, job.kind)
     db.refresh(workflow)
     return _workflow_out(db, workflow)
 
@@ -1131,7 +1153,7 @@ def _advance_clip_workflow(db: Session, workflow_id: uuid.UUID, tenant_id: uuid.
     # The job and pointer become visible in one commit. A crash before broker delivery is
     # repaired by the existing lost-job reaper, not by creating another clip job.
     db.commit()
-    _dispatch_prepared_job(db, clips)
+    _dispatch_workflow_stage(clips.id, clips.kind)
 
 
 def advance_clip_workflows() -> None:

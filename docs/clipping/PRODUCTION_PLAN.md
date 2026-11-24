@@ -1,6 +1,6 @@
 # Clipping product production plan
 
-Owner directive: continue building the AIVIDIO clipping product toward production readiness, using bounded hourly development passes for 24 hours beginning November 23, 2026. This document defines the release bar; it is not a claim that the product has passed it.
+Owner directive: continue building the AIVIDIO clipping product toward production readiness, using bounded hourly development passes. Authorization originally began November 23, 2026, and was explicitly renewed November 24 at 13:43:30 America/Denver for a further 24 hours. This document defines the release bar; it is not a claim that the product has passed it.
 
 ## Product
 
@@ -65,4 +65,4 @@ Continue one integration branch, `feat/clipping-production-2026-11-23`, and its 
 
 Read `AGENTS.md`, `plan.json`, the current checkpoint, main and open PRs before selecting work. Reconcile overlap rather than copying standalone proposed modules wholesale. Keep at most two implementation lanes. Follow existing local-gate, no-GitHub-Actions and billing restrictions.
 
-Scheduled passes end November 24, 2026 at 7:22 PM America/Denver (November 25 at 02:22 UTC). Stop or checkpoint at that boundary. Report actual shipped changes, remaining gates and operational holds; do not claim production readiness from elapsed time.
+The renewed hard stop is November 25, 2026 at 13:43:30 America/Denver (20:43:30 UTC). Do not extend without a new explicit owner instruction. Each pass must finish by the earlier of its 40-minute cap, lease expiry, or this deadline. Checkpoint and release the lease on the final pass. Report actual shipped changes, remaining gates and operational holds; do not claim production readiness from elapsed time.
