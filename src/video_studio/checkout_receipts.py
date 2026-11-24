@@ -59,6 +59,7 @@ def checkout_with_receipt(
     granted here; subscription webhooks still own plan changes.
     """
     created_here = None
+    submitted_here = None
     for _ in range(4):
         lock_tenant()
         tenant = db.get(Tenant, tenant_id)
@@ -76,6 +77,8 @@ def checkout_with_receipt(
                 CheckoutAttempt.tenant_id == tenant_id, CheckoutAttempt.retired_at_s.is_(None)
             )
         ).scalar_one_or_none()
+        if submitted_here is not None and (receipt is None or receipt.attempt_id != submitted_here):
+            raise BillingError("checkout state changed; retry later", status=409)
         if receipt is None:
             # Preserve legacy open sessions, but never create another one when
             # the provider sees a subscription or a conflicting checkout.
@@ -105,7 +108,10 @@ def checkout_with_receipt(
         session = stripe.reconcile_receipted_checkout(customer, receipt.plan, attempt, receipt.session_id)
         if session is not None:
             if _resolve_session(stripe, receipt, session):
+                just_submitted = submitted_here == receipt.attempt_id
                 db.commit()
+                if just_submitted:
+                    raise BillingError("this checkout attempt has ended; start a new checkout", status=409)
                 continue
             # A complete checkout can still be awaiting asynchronous payment.
             # Keep its identity even if no subscription webhook has arrived.
@@ -116,9 +122,12 @@ def checkout_with_receipt(
                 db.commit()
                 raise BillingError("a subscription checkout is already open; complete it or let it expire", status=409)
             stripe.assert_only_open_checkout(customer, session.id)
+            reused = created_here != receipt.attempt_id
             db.commit()
-            return session.open_url(), True
+            return session.open_url(), reused
 
+        if receipt.session_id is not None:
+            raise BillingError("checkout outcome is unresolved; retry later", status=409)
         if receipt.plan != plan:
             raise BillingError(
                 "a subscription checkout is already open or unresolved; retry the original plan", status=409
@@ -141,12 +150,12 @@ def checkout_with_receipt(
             receipt.plan,
             attempt,
         )
-        if _resolve_session(stripe, receipt, session):
-            db.commit()
-            raise BillingError("this checkout attempt has ended; start a new checkout", status=409)
+        # An idempotent POST can return its original, now-stale response. Persist
+        # only the bound session identity, then re-lock and read current provider
+        # state before returning a URL or retiring the attempt. If that GET fails,
+        # the next request can recover directly without another POST.
+        submitted_here = receipt.attempt_id
+        receipt.session_id = session.id
         db.commit()
-        if session.status != "open":
-            raise BillingError("checkout is awaiting subscription confirmation; use the billing portal", status=409)
-        return session.open_url(), created_here != receipt.attempt_id
 
     raise BillingError("checkout state changed; retry later", status=409)

@@ -324,3 +324,82 @@ def test_multiple_matches_to_unknown_receipt_fail_closed(harness):
     with pytest.raises(BillingError) as exc:
         submit(harness, uuid.uuid4())
     assert exc.value.status == 503 and len(provider.posts) == 1
+
+
+@pytest.mark.parametrize("state", ["expired", "complete"])
+def test_cached_post_response_cannot_return_stale_open_url(harness, state):
+    _, provider, _ = harness
+    key = uuid.uuid4()
+    provider.fail_next = "after"
+    with pytest.raises(BillingError):
+        submit(harness, key)
+    # Stripe's idempotency response can still say open even after the real session
+    # has expired or completed. Hide list visibility to exercise the replay path.
+    provider.hide_inventory = True
+    provider.sessions["cs_test_1"].update(status=state, url=None)
+    with pytest.raises(BillingError) as exc:
+        submit(harness, uuid.uuid4())
+    assert exc.value.status == 409
+    [receipt] = attempts(harness)
+    assert receipt.session_id == "cs_test_1"
+    assert (receipt.retired_at_s is not None) == (state == "expired")
+    assert len(provider.posts) == 2 and len(provider.sessions) == 1
+    assert "/v1/checkout/sessions/cs_test_1" in provider.gets
+
+
+def test_provider_read_failure_after_post_keeps_identity_for_retry(harness, monkeypatch):
+    _, provider, _ = harness
+    key = uuid.uuid4()
+    original = provider.stripe.reconcile_receipted_checkout
+
+    def interrupted(customer, plan, attempt, session_id):
+        if session_id is not None:
+            # The ID must be durable before attempting this provider read.
+            assert attempts(harness)[0].session_id == session_id
+            raise BillingError("stripe unreachable", status=503)
+        return original(customer, plan, attempt, session_id)
+
+    monkeypatch.setattr(provider.stripe, "reconcile_receipted_checkout", interrupted)
+    with pytest.raises(BillingError) as exc:
+        submit(harness, key)
+    assert exc.value.status == 503
+    assert len(provider.posts) == 1
+    assert attempts(harness)[0].session_id == "cs_test_1"
+    monkeypatch.setattr(provider.stripe, "reconcile_receipted_checkout", original)
+    provider.hide_inventory = True
+    assert submit(harness, uuid.uuid4()) == ("https://checkout.stripe.test/cs_test_1", True)
+    assert len(provider.posts) == 1
+
+
+def test_first_checkout_rechecks_conflicting_provider_inventory(harness, monkeypatch):
+    _, provider, _ = harness
+    original = provider.stripe.create_receipted_checkout
+
+    def competing_checkout(*args):
+        snapshot = original(*args)
+        provider.sessions["cs_conflict"] = {
+            **provider.sessions[snapshot.id], "id": "cs_conflict", "metadata": {"vs_plan": "pro"}
+        }
+        return snapshot
+
+    monkeypatch.setattr(provider.stripe, "create_receipted_checkout", competing_checkout)
+    with pytest.raises(BillingError) as exc:
+        submit(harness, uuid.uuid4())
+    assert exc.value.status == 409
+    assert len(provider.posts) == 1
+    [receipt] = attempts(harness)
+    assert receipt.session_id == "cs_test_1" and receipt.retired_at_s is None
+
+
+def test_fresh_provider_url_is_used_after_post(harness, monkeypatch):
+    _, provider, _ = harness
+    original = provider.stripe.create_receipted_checkout
+
+    def changed_url(*args):
+        snapshot = original(*args)
+        provider.sessions[snapshot.id]["url"] = "https://checkout.stripe.test/current"
+        return snapshot
+
+    monkeypatch.setattr(provider.stripe, "create_receipted_checkout", changed_url)
+    assert submit(harness, uuid.uuid4()) == ("https://checkout.stripe.test/current", False)
+    assert len(provider.posts) == 1
