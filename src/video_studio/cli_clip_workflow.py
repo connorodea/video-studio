@@ -108,6 +108,27 @@ def _signed_link(links: dict, name: str) -> str:
     return url
 
 
+def _confirm_export(client: Client, job_id: str) -> str:
+    """A receipt failure must not turn an already saved export into a failed download."""
+    path = f"/v1/jobs/{job_id}/clip-export-confirmation"
+    for _ in range(2):
+        try:
+            receipt = client.studio("POST", path, json={"confirm_downloaded": True})
+        except httpx.TransportError:
+            continue  # same job, same assertion; the server records it at most once
+        except (ClientError, ValueError):
+            return "unknown"
+        if (
+            isinstance(receipt, dict)
+            and receipt.get("job_id") == job_id
+            and isinstance(receipt.get("download_confirmed_at"), str)
+            and receipt["download_confirmed_at"]
+        ):
+            return "recorded"
+        return "unknown"
+    return "unknown"
+
+
 def _download_bundle(client: Client, workflow_id: str, output: Path) -> dict:
     workflow = _status(client, workflow_id)
     if workflow["state"] != "succeeded":
@@ -182,6 +203,7 @@ def _download_bundle(client: Client, workflow_id: str, output: Path) -> dict:
         "directory": str(output),
         "files": names,
         "integrity": "sha256-verified" if expected else "legacy-unverified",
+        "confirmation": _confirm_export(client, job_id),
     }
 
 

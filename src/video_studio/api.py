@@ -2132,14 +2132,29 @@ def job_files(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> Download
         raise HTTPException(status.HTTP_409_CONFLICT, "job has not succeeded")
     s = get_settings()
     if job.kind == "studio_clips":
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from video_studio.clip_activation import ExportReceiptError, record_links_issued
         from video_studio.clip_downloads import ClipManifestError, ClipStorageUnavailable, clip_download_links
 
+        validated_result = job.result
         try:
-            links = clip_download_links(s, tenant_id, job_id, job.result)
+            links = clip_download_links(s, tenant_id, job_id, validated_result)
         except ClipManifestError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
         except ClipStorageUnavailable as exc:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+        try:
+            record_links_issued(db, tenant_id, job_id, validated_result, utcnow())
+            db.commit()
+        except ExportReceiptError as exc:
+            db.rollback()
+            raise HTTPException(exc.status_code, str(exc)) from exc
+        except SQLAlchemyError:
+            # Analytics is not an entitlement or delivery dependency. Never lose
+            # an otherwise valid export solely because its observation could not be stored.
+            db.rollback()
+            log.warning("clip export link receipt unavailable for job %s", job_id)
         return DownloadLinks(expires_in=s.signed_url_ttl_s, files=links)
     names = available_downloads(job_dir(s.data_dir, tenant_id, job_id), only_existing=job.kind != "video")
     if s.storage_backend == "s3":
@@ -2185,6 +2200,7 @@ from video_studio.asset_api import router as _asset_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.catalog_api import router as _catalog_router  # noqa: E402
 from video_studio.channel_api import router as _channel_router  # noqa: E402
+from video_studio.clip_activation_api import router as _clip_activation_router  # noqa: E402
 from video_studio.clips_api import router as _clips_router  # noqa: E402
 from video_studio.commissioning_api import router as _commissioning_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
@@ -2200,6 +2216,7 @@ from video_studio.webhook_api import router as _webhook_router  # noqa: E402
 app.include_router(_upload_router)
 app.include_router(_agent_memory_router)
 app.include_router(_caption_router)
+app.include_router(_clip_activation_router)
 app.include_router(_clips_router)
 app.include_router(_asset_router)
 app.include_router(_channel_router)

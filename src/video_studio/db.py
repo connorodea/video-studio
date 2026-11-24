@@ -319,6 +319,15 @@ class Job(Base):
     )
 
 
+class ClipExportReceipt(Base):
+    """First observed link issuance and client-confirmed download of a native bundle."""
+
+    __tablename__ = "clip_export_receipts"
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True)
+    links_issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    download_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class ChannelProfile(Base):
     """One YouTube channel a tenant runs (docs/CHANNELS.md). The editable settings live in versions."""
 

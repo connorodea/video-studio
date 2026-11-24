@@ -500,6 +500,14 @@ Responses: `200` — `{"tenant_id", "name", "plan", "limits": {"monthly_render_s
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/account"
 ```
 
+### `GET /v1/account/clip-activation`
+
+Authenticated tenant-only first-party export milestones. Returns `bundles_links_issued`,
+`bundles_download_confirmed`, `first_links_issued_at`, `first_download_confirmed_at`, and
+`last_download_confirmed_at` (nullable ISO 8601 timestamps). Counts are distinct native clip jobs,
+not requests, viewers, paid conversions, or verified transfer completion. No historical backfill;
+observations start with migration 0038. Receipts are removed if the job row is deleted.
+
 ### `POST /v1/clips/suggest`
 
 Pick the best clip windows from a long video's transcript. Each clip carries a `title`, a `score`, the
@@ -1818,6 +1826,16 @@ with `purged_at` set. Idempotent: purging again returns the same `purged_at`. A 
 Afterwards `GET /files`, edits and exports of that job answer **410 Gone**; the job record itself stays (status,
 timings, usage). Video Studio does not keep videos after the download is confirmed.
 
+### `POST /v1/jobs/{job_id}/clip-export-confirmation`
+
+Authenticated client acknowledgement of a saved, complete native clip bundle.
+Body: `{"confirm_downloaded": true}`. A successful native clip job with previously observed
+validated link issuance is required. Returns `job_id`, `links_issued_at`, `download_confirmed_at`.
+Replays (including after purge) return the same first confirmation timestamp. The acknowledgement
+does not purge data, change billing, or independently prove transfer/byte integrity. A missing
+or foreign job returns 404, non-native or unfinished jobs and missing issuance return 409,
+and invalid payloads return 422. A lost response can be retried for the same job.
+
 ### `GET /v1/jobs/{job_id}/files`
 
 Signed download links to a job's artifacts; call it once the job has
@@ -1832,7 +1850,7 @@ Responses: `200` — `DownloadLinks`; `422` — validation error.
 | `expires_in` | integer | Seconds the signed links remain valid |
 | `files` | object | Maps a file name to its signed `GET /v1/media/{token}` URL |
 
-Every job has `output.mp4`, `captions.srt` and `timeline.json`. Medical/peptide videos made with the research
+Ordinary video jobs have `output.mp4`, `captions.srt` and `timeline.json`. Native `studio_clips` jobs instead return all declared clip files and `clips.json`; every required artifact must exist and pass its size checks before links are issued. Medical/peptide videos made with the research
 guardrails (docs/research/README.md) also have `research.json` (the fact sheet: claims, sources, evidence levels,
 FDA status), `verification.json` (the verifier report per sentence, and token usage and cost per step) and
 `description.txt` (title, disclaimer, regulatory status and every source with its URL, for a post description).

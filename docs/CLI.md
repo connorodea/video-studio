@@ -395,6 +395,13 @@ Assign the shell variables from the saved identifiers. After a lost response, re
 
 Successful download stages the native clip MP4s and `clips.json` privately, checks that the manifest matches the job, and publishes the directory only after all files arrive. New native clip jobs record each MP4's byte length and SHA-256 in the job result and manifest; the CLI rejects mismatched or partially specified integrity metadata before exposing the directory. The JSON result reports `integrity: sha256-verified` for verified bytes or `legacy-unverified` for older bundles without this metadata. A checksum match proves byte equality, not playable media or caption quality. Choose a new output directory. Expired signed links are refreshed once per file on 401/403; purged files return their server error. A workflow record is not a guarantee that files still exist. JSON results are printed for scripting. The CLI does not change entitlements, post to social media, charge a payment, or replace the browser acceptance gate.
 
+Native clip downloads also acknowledge the saved bundle via the authenticated export confirmation endpoint
+after local directory finalization. The JSON result's `confirmation` is `recorded` or `unknown`;
+unknown includes older servers, lost responses or receipt storage failures and does not invalidate
+a successfully saved bundle. Retry the same job's `POST /v1/jobs/{job_id}/clip-export-confirmation`
+with `{"confirm_downloaded":true}` only after confirming that the complete bundle was saved.
+Link issuance is not proof of a download; the receipt is a client assertion, not a payment event.
+
 ## Test-mode checkout receipt recovery
 
 Run on the authorized server where the database is reachable, with a Stripe **test** key configured:

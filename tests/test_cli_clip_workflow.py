@@ -131,7 +131,16 @@ def test_invalid_workflow_state(monkeypatch, state):
 
 
 def _bundle_client(
-    monkeypatch, *, job=None, state="succeeded", manifest=None, fail=None, missing=None, files_status=200, media=None
+    monkeypatch,
+    *,
+    job=None,
+    state="succeeded",
+    manifest=None,
+    fail=None,
+    missing=None,
+    files_status=200,
+    media=None,
+    confirm_handler=None,
 ):
     file_requests = []
     downloads = []
@@ -143,6 +152,12 @@ def _bundle_client(
             return httpx.Response(200, json=_row(state))
         if request.url.path == f"/v1/jobs/{JOB}":
             return httpx.Response(200, json=_job() if job is None else job)
+        if request.url.path == f"/v1/jobs/{JOB}/clip-export-confirmation":
+            assert request.method == "POST"
+            assert json.loads(request.content) == {"confirm_downloaded": True}
+            if confirm_handler is not None:
+                return confirm_handler(request)
+            return httpx.Response(200, json={"job_id": JOB, "download_confirmed_at": "2026-11-24T20:40:00Z"})
         assert request.url.path == f"/v1/jobs/{JOB}/files"
         file_requests.append(request.url.path)
         if files_status != 200:
@@ -238,3 +253,34 @@ def test_export_verifies_native_clip_bytes(monkeypatch, tmp_path, capsys, mode):
         assert not list(tmp_path.iterdir())
         if mode == "partial":
             assert not downloads
+
+
+@pytest.mark.parametrize("receipt_mode", ["success", "lost_response", "unsupported"])
+def test_export_receipt_follows_finalization(monkeypatch, tmp_path, receipt_mode):
+    out = tmp_path / "saved-clips"
+    calls = []
+
+    def confirm(request):
+        assert (out / "clips.json").is_file()
+        assert (out / "clip-1.mp4").is_file()
+        assert (out / "clip-2.mp4").is_file()
+        calls.append(request)
+        if receipt_mode == "lost_response" and len(calls) == 1:
+            raise httpx.ReadError("response lost", request=request)
+        if receipt_mode == "unsupported":
+            return httpx.Response(404, json={"detail": "not found"})
+        return httpx.Response(200, json={"job_id": JOB, "download_confirmed_at": "2026-11-24T20:40:00Z"})
+
+    client, *_ = _bundle_client(monkeypatch, confirm_handler=confirm)
+    result = workflow._download_bundle(client, WORKFLOW, out)
+    assert result["confirmation"] == ("unknown" if receipt_mode == "unsupported" else "recorded")
+    assert len(calls) == (2 if receipt_mode == "lost_response" else 1)
+
+
+def test_incomplete_export_does_not_confirm(monkeypatch, tmp_path):
+    def confirm(_request):
+        pytest.fail("incomplete bundle must not be acknowledged")
+
+    client, *_ = _bundle_client(monkeypatch, missing="clip-2.mp4", confirm_handler=confirm)
+    with pytest.raises(ClientError):
+        workflow._download_bundle(client, WORKFLOW, tmp_path / "not-saved")
