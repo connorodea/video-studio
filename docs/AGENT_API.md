@@ -14,7 +14,7 @@ Route reference: [API.md](API.md#studio-edit-media-by-editing-its-words). What t
 |---|---|---|
 | Upload media | `POST /v1/studio/media` (multipart, up to 512 MB) or `POST /v1/uploads` (resumable, chunked) | done |
 | Import from a link | `POST /v1/studio/media/import`: a job; https only, public addresses only, redirects re-checked | done |
-| Projects, folders, search | `GET/POST /v1/studio/projects`, `GET /v1/studio/folders`; `q` searches names and transcripts | done |
+| Projects, folders, search | `GET/POST /v1/studio/projects`, `GET /v1/studio/folders`; `q` searches names and transcripts; optional creation `Idempotency-Key` | done |
 | Transcription with word times | `POST .../transcribe`: local faster-whisper, free; model size per request | done |
 | Transcript export | `GET .../transcript?format=json\|txt\|srt\|vtt&edited=` | done |
 | Text-based editing | `POST .../edits`: delete, keep and move words or ranges; fillers; long pauses; each edit has a diff and can be undone | done |
@@ -168,3 +168,14 @@ variables): `STUDIO_WHISPER_MODEL` (default: `UPLOAD_WHISPER_MODEL`), `STUDIO_MA
 `STUDIO_ANIMATION_RENDER_BACKEND`, `STUDIO_ANIMATION_TIMEOUT_S`. Migration `0026` adds `jobs.kind` (default `video`, so
 existing rows and the live app are untouched) and three tables. Tests: `tests/test_studio_*.py`, `tests/test_mcp_server.py`;
 `tests/test_studio_whisper.py` runs the real `tiny.en` model when it is cached (or `VS_TEST_REAL_WHISPER=1`).
+
+### Retrying project creation
+
+`POST /v1/studio/projects` accepts an optional non-blank `Idempotency-Key` header (at most 128 characters).
+Persist a unique key and the original request body before sending. Retrying the same validated request under
+the same tenant returns HTTP 201 and the original project's current representation, even if its name changed
+or its original source expired. A different request using that key returns HTTP 409. If the project was
+soft-deleted, replay returns HTTP 410 rather than creating another project. A refused request that never
+created a project does not consume the key. Omitting the header preserves the existing create-new behavior.
+Keys for project creation and job creation have separate namespaces. The API migration is required before
+running this version of the API. Clients must actually send a stable key to benefit from this contract.

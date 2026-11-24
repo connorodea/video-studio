@@ -13,6 +13,8 @@ that render them. Everything is tenant-scoped through the API key, long work is 
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
 from datetime import datetime
@@ -356,8 +358,34 @@ def import_media(
 
 
 @router.post("/v1/studio/projects", status_code=status.HTTP_201_CREATED, response_model=ProjectOut)
-def create_project(body: ProjectCreate, tenant_id: TenantId, db: DbSession) -> ProjectOut:
+def create_project(
+    body: ProjectCreate, tenant_id: TenantId, db: DbSession, idempotency_key: IdempotencyKey = None
+) -> ProjectOut:
+    """Create an editable project, or replay the original creation using a tenant-scoped key."""
+    request_hash = None
+    if idempotency_key is not None:
+        if not idempotency_key.strip():
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "idempotency key must not be empty")
+        # Hash the validated creation request, not the mutable project name or source state.
+        canonical = json.dumps(body.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        request_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        # Serialize same-tenant creation requests before reading the receipt. The DB uniqueness
+        # constraint is the durable invariant; the tenant lock avoids racing inserts.
+        db.execute(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
+        existing = db.execute(
+            select(StudioProject).where(
+                StudioProject.tenant_id == tenant_id, StudioProject.creation_key == idempotency_key
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            if existing.creation_request_hash != request_hash:
+                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different request")
+            if existing.deleted_at is not None:
+                raise HTTPException(status.HTTP_410_GONE, "the project created by this request was deleted")
+            return _out_project(db, existing)
     project = make_project(db, tenant_id, body)
+    project.creation_key = idempotency_key
+    project.creation_request_hash = request_hash
     db.commit()
     audit("studio.project_created", project_id=str(project.id), via="api")
     return _out_project(db, project)

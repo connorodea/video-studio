@@ -700,7 +700,10 @@ class StudioProject(Base):
     production spec of an animated video, for reference."""
 
     __tablename__ = "studio_projects"
-    __table_args__ = (Index("ix_studio_projects_tenant", "tenant_id", "folder", "created_at"),)
+    __table_args__ = (
+        Index("ix_studio_projects_tenant", "tenant_id", "folder", "created_at"),
+        UniqueConstraint("tenant_id", "creation_key", name="uq_studio_projects_tenant_creation_key"),
+    )
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(200))
@@ -713,6 +716,9 @@ class StudioProject(Base):
     edl: Mapped[dict | None] = mapped_column(JSON)
     spec: Mapped[dict | None] = mapped_column(JSON)
     tts_voice: Mapped[str | None] = mapped_column(String(80))
+    # The immutable creation receipt survives rename, source expiry and soft deletion.
+    creation_key: Mapped[str | None] = mapped_column(String(128))
+    creation_request_hash: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
