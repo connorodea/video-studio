@@ -2131,6 +2131,16 @@ def job_files(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> Download
     if job.status != JobStatus.SUCCEEDED:
         raise HTTPException(status.HTTP_409_CONFLICT, "job has not succeeded")
     s = get_settings()
+    if job.kind == "studio_clips":
+        from video_studio.clip_downloads import ClipManifestError, ClipStorageUnavailable, clip_download_links
+
+        try:
+            links = clip_download_links(s, tenant_id, job_id, job.result)
+        except ClipManifestError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        except ClipStorageUnavailable as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+        return DownloadLinks(expires_in=s.signed_url_ttl_s, files=links)
     names = available_downloads(job_dir(s.data_dir, tenant_id, job_id), only_existing=job.kind != "video")
     if s.storage_backend == "s3":
         from video_studio.objectstore import from_settings, object_key
