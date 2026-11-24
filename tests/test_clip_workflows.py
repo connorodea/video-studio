@@ -278,3 +278,70 @@ def test_cancel_racing_handoff_never_leaves_queued_clips(client, make_tenant, mo
         ).all()
         assert len(jobs) <= 1
         assert all(job.status == JobStatus.CANCELLED for job in jobs)
+
+
+def test_active_workflow_protects_project_and_blocks_competing_stages(client, make_tenant, monkeypatch):
+    _, auth, _, project, workflow = start(client, make_tenant, monkeypatch)
+    url = f"{PROJECTS}/{project}"
+    assert client.delete(url, headers=auth).status_code == 409
+    assert client.post(f"{url}/transcribe", json={}, headers=auth).status_code == 409
+    # Exercise the gap after native transcription has completed but before handoff.
+    finish_transcription(workflow, project)
+    assert client.post(f"{url}/clips", json={}, headers=auth).status_code == 409
+    assert client.post(f"{url}/edits/undo", headers=auth).status_code == 409
+    response = client.post(
+        f"{url}/edits", json={"ops": [{"op": "delete_words", "from_word": 0, "to_word": 0}]}, headers=auth
+    )
+    assert response.status_code == 409, response.text
+    assert client.patch(url, json={"name": "Renamed recording"}, headers=auth).status_code == 200
+    assert client.get(url, headers=auth).status_code == 200
+    assert client.post(f"{WORKFLOWS}/{workflow['id']}/cancel", headers=auth).json()["state"] == "cancelled"
+    assert client.delete(url, headers=auth).status_code == 200
+
+
+@pytest.mark.parametrize("stage", ["transcribe", "clips"])
+def test_existing_native_stage_blocks_new_workflow(client, make_tenant, monkeypatch, stage):
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda _id: None)
+    tenant, auth = make_tenant(plan="free")
+    upload = ready_upload(tenant)
+    project = client.post(PROJECTS, json={"upload_id": upload}, headers=auth).json()["id"]
+    url = f"{PROJECTS}/{project}"
+    if stage == "clips":
+        with session_scope() as db:
+            db.get(StudioProject, uuid.UUID(project)).transcript = {"words": [{"text": "hello"}]}
+    native_headers = {**auth, "Idempotency-Key": "direct-stage"}
+    native = client.post(f"{url}/{stage}", json={}, headers=native_headers)
+    assert native.status_code == 202, native.text
+    workflow_headers = {**auth, "Idempotency-Key": "workflow-after-native"}
+    blocked = client.post(f"{url}/clip-workflows", json={}, headers=workflow_headers)
+    assert blocked.status_code == 409, blocked.text
+    assert client.post(f"/v1/jobs/{native.json()['id']}/cancel", headers=auth).status_code == 200
+    accepted = client.post(f"{url}/clip-workflows", json={}, headers=workflow_headers)
+    assert accepted.status_code == 202, accepted.text
+    replay = client.post(f"{url}/{stage}", json={}, headers=native_headers)
+    assert replay.status_code == 202 and replay.json()["id"] == native.json()["id"]
+
+
+def test_direct_transcription_and_workflow_admission_are_serialized(client, make_tenant, monkeypatch):
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda _id: None)
+    tenant, auth = make_tenant(plan="pro")
+    upload = ready_upload(tenant)
+    project = client.post(PROJECTS, json={"upload_id": upload}, headers=auth).json()["id"]
+    url = f"{PROJECTS}/{project}"
+    barrier = Barrier(2)
+
+    def submit(stage):
+        barrier.wait(timeout=10)
+        return client.post(f"{url}/{stage}", json={}, headers={**auth, "Idempotency-Key": stage})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        direct = pool.submit(submit, "transcribe")
+        workflow = pool.submit(submit, "clip-workflows")
+        responses = [direct.result(timeout=20), workflow.result(timeout=20)]
+    assert sorted(r.status_code for r in responses) == [202, 409], [r.text for r in responses]
+    with session_scope() as db:
+        assert db.scalar(
+            select(func.count())
+            .select_from(Job)
+            .where(Job.tenant_id == uuid.UUID(tenant), Job.kind == "studio_transcribe")
+        ) == 1
