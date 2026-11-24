@@ -163,6 +163,26 @@ def _require_workflow_idle(db: Session, tenant_id: uuid.UUID, project_id: uuid.U
         )
 
 
+def _require_native_stage_idle(
+    db: Session, tenant_id: uuid.UUID, project_id: uuid.UUID, *, allow_parallel_clips: bool = False
+) -> None:
+    # Call only under the project lock. Never lock job rows here: worker claims
+    # take Job -> Tenant. Parallel read-only clip bundles can share a stable cut.
+    kinds = ("studio_transcribe",) if allow_parallel_clips else ("studio_transcribe", "studio_clips")
+    active = db.scalar(
+        select(Job.id)
+        .where(
+            Job.tenant_id == tenant_id,
+            Job.kind.in_(kinds),
+            Job.status.in_((JobStatus.QUEUED, JobStatus.RUNNING)),
+            Job.options["project_id"].as_string() == str(project_id),
+        )
+        .limit(1)
+    )
+    if active is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "a transcription or clip job is already active for this project")
+
+
 def _unique_name(db: Session, tenant_id: uuid.UUID, base: str) -> str:
     from video_studio.studio.sources import new_name
 
@@ -264,6 +284,11 @@ def _prepare_job(
         project = owned_project(db, tenant_id, uuid.UUID(project_id), lock=True)
         if not workflow_stage:
             _require_workflow_idle(db, tenant_id, project.id)
+            _require_native_stage_idle(db, tenant_id, project.id, allow_parallel_clips=kind == "studio_clips")
+        # The initial clip validation is outside the project lock. Recheck the
+        # current transcript, which a just-completed transcription may have reset.
+        if kind == "studio_clips" and not (project.transcript or {}).get("words"):
+            raise HTTPException(status.HTTP_409_CONFLICT, "finding clips needs a transcript; transcribe the project first")
     if kind == "studio_clips":
         # The earlier request validation may have raced an entitlement change. admit()
         # holds the tenant lock and refreshed the plan before creating the reservation.
@@ -556,6 +581,7 @@ def delete_project(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) ->
     """Remove the project, its transcript and its edit history. The media (an upload or a job's video) stays."""
     project = owned_project(db, tenant_id, project_id, lock=True)
     _require_workflow_idle(db, tenant_id, project.id)
+    _require_native_stage_idle(db, tenant_id, project.id)
     out = _out_project(db, project)
     project.deleted_at = utcnow()
     project.transcript = project.edl = None
@@ -647,6 +673,7 @@ def apply_edit(
 
     project = owned_project(db, tenant_id, project_id, lock=True)
     _require_workflow_idle(db, tenant_id, project.id)
+    _require_native_stage_idle(db, tenant_id, project.id)
     if not project.transcript or not project.duration_ms:
         raise HTTPException(status.HTTP_409_CONFLICT, "the project has no transcript yet; POST .../transcribe")
     words = tr.Transcript.from_json(project.transcript).words
@@ -691,6 +718,7 @@ def undo_edit(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> Edit
     """Take back the latest edit that is still in force, and put the cut it replaced back."""
     project = owned_project(db, tenant_id, project_id, lock=True)
     _require_workflow_idle(db, tenant_id, project.id)
+    _require_native_stage_idle(db, tenant_id, project.id)
     row = db.execute(
         select(StudioEdit)
         .where(StudioEdit.project_id == project_id, StudioEdit.undone_at.is_(None))
@@ -866,18 +894,7 @@ def start_clip_workflow(
     _require_workflow_idle(db, tenant_id, project.id)
     # A previously admitted direct transcription can reset the transcript/cut.
     # Do not race it or duplicate an already admitted direct clip bundle.
-    active_native_stage = db.scalar(
-        select(Job.id)
-        .where(
-            Job.tenant_id == tenant_id,
-            Job.kind.in_(("studio_transcribe", "studio_clips")),
-            Job.status.in_((JobStatus.QUEUED, JobStatus.RUNNING)),
-            Job.options["project_id"].as_string() == str(project.id),
-        )
-        .limit(1)
-    )
-    if active_native_stage is not None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "a transcription or clip job is already active for this project")
+    _require_native_stage_idle(db, tenant_id, project.id)
     from video_studio.quotas import clip_render_seconds
     from video_studio.usage import admit, plan_for
 

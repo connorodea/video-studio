@@ -345,3 +345,64 @@ def test_direct_transcription_and_workflow_admission_are_serialized(client, make
             .select_from(Job)
             .where(Job.tenant_id == uuid.UUID(tenant), Job.kind == "studio_transcribe")
         ) == 1
+
+@pytest.mark.parametrize("stage", ["transcribe", "clips"])
+def test_direct_stages_protect_the_current_cut_and_keep_replay(client, make_tenant, monkeypatch, stage):
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda _id: None)
+    tenant, auth = make_tenant(plan="pro")
+    upload = ready_upload(tenant)
+    project = client.post(PROJECTS, json={"upload_id": upload}, headers=auth).json()["id"]
+    url = f"{PROJECTS}/{project}"
+    with session_scope() as db:
+        db.get(StudioProject, uuid.UUID(project)).transcript = {"words": [{"text": "hello"}]}
+    native_headers = {**auth, "Idempotency-Key": "first-stage"}
+    native = client.post(f"{url}/{stage}", json={}, headers=native_headers)
+    assert native.status_code == 202, native.text
+    job_id = native.json()["id"]
+    # A replay must not be mistaken for a second active job.
+    replay = client.post(f"{url}/{stage}", json={}, headers=native_headers)
+    assert replay.status_code == 202 and replay.json()["id"] == job_id
+    with session_scope() as db:
+        db.get(Job, uuid.UUID(job_id)).status = JobStatus.RUNNING
+    assert client.delete(url, headers=auth).status_code == 409
+    assert client.post(f"{url}/edits", json={"ops": [{"op": "reset"}]}, headers=auth).status_code == 409
+    assert client.post(f"{url}/edits/undo", headers=auth).status_code == 409
+    assert client.post(f"{url}/transcribe", json={}, headers=auth).status_code == 409
+    # Two clip bundles are readers of the same protected cut; quota admission
+    # remains responsible for allowing/denying additional bundles.
+    another_clip = client.post(f"{url}/clips", json={}, headers=auth)
+    assert another_clip.status_code == (202 if stage == "clips" else 409), another_clip.text
+    if stage == "clips":
+        assert client.post(f"/v1/jobs/{another_clip.json()['id']}/cancel", headers=auth).status_code == 200
+    with session_scope() as db:
+        job = db.get(Job, uuid.UUID(job_id))
+        job.status, job.finished_at = JobStatus.SUCCEEDED, utcnow()
+    assert client.delete(url, headers=auth).status_code == 200
+
+
+def test_direct_transcription_and_clips_cannot_be_admitted_together(client, make_tenant, monkeypatch):
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda _id: None)
+    tenant, auth = make_tenant(plan="pro")
+    upload = ready_upload(tenant)
+    project = client.post(PROJECTS, json={"upload_id": upload}, headers=auth).json()["id"]
+    with session_scope() as db:
+        db.get(StudioProject, uuid.UUID(project)).transcript = {"words": [{"text": "hello"}]}
+    barrier = Barrier(2)
+
+    def submit(stage):
+        barrier.wait(timeout=10)
+        return client.post(
+            f"{PROJECTS}/{project}/{stage}", json={}, headers={**auth, "Idempotency-Key": stage}
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(submit, "transcribe")
+        second = pool.submit(submit, "clips")
+        responses = [first.result(timeout=20), second.result(timeout=20)]
+    assert sorted(r.status_code for r in responses) == [202, 409], [r.text for r in responses]
+    with session_scope() as db:
+        assert db.scalar(
+            select(func.count())
+            .select_from(Job)
+            .where(Job.tenant_id == uuid.UUID(tenant), Job.kind.in_(("studio_transcribe", "studio_clips")))
+        ) == 1
