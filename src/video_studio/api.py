@@ -970,15 +970,21 @@ def analytics(tenant_id: TenantId, db: DbSession, days: Annotated[int, Query(ge=
 @app.get("/v1/account")
 def account(tenant_id: TenantId, db: DbSession) -> dict:
     """The caller's tenant, plan limits and usage in the current billing period."""
+    from video_studio.billing import dashboard_billing_mode
     from video_studio.quotas import next_period_start
     from video_studio.usage import current_usage, plan_for
 
     tenant = db.get(Tenant, tenant_id)
     plan, usage = plan_for(tenant), current_usage(db, tenant, utcnow())
+    s = get_settings()
     return {
         "tenant_id": str(tenant.id),
         "name": tenant.name,
         "plan": plan.name,
+        "billing": {
+            "mode": dashboard_billing_mode(s.stripe_secret_key, s.stripe_webhook_secret),
+            "has_customer": bool(tenant.stripe_customer_id),
+        },
         "limits": {
             "monthly_render_seconds": plan.monthly_render_seconds,
             "max_concurrent_jobs": plan.max_concurrent_jobs,
@@ -1664,6 +1670,15 @@ class CheckoutRequest(BaseModel):
         return v
 
 
+def _require_dashboard_billing_test_mode(request: Request) -> None:
+    from video_studio.billing import dashboard_billing_mode
+
+    if request.headers.get("X-VS-Billing-Test-Only") == "1":
+        s = get_settings()
+        if dashboard_billing_mode(s.stripe_secret_key, s.stripe_webhook_secret) != "test":
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "dashboard billing is limited to test mode")
+
+
 def _stripe():
     from video_studio.billing import StripeClient
 
@@ -1691,6 +1706,7 @@ def billing_checkout(
     from video_studio.billing import PLAN_LOOKUP_KEYS, BillingError
     from video_studio.checkout_receipts import checkout_with_receipt
 
+    _require_dashboard_billing_test_mode(request)
     stripe = _stripe()
     lookup = next(k for k, plan in PLAN_LOOKUP_KEYS.items() if plan == body.plan)
     s = get_settings()
@@ -1724,9 +1740,10 @@ def billing_checkout(
 
 
 @app.post("/v1/billing/portal")
-def billing_portal(tenant_id: TenantId, db: DbSession) -> dict:
+def billing_portal(tenant_id: TenantId, db: DbSession, request: Request) -> dict:
     from video_studio.billing import BillingError
 
+    _require_dashboard_billing_test_mode(request)
     stripe = _stripe()
     tenant = db.get(Tenant, tenant_id)
     if not tenant.stripe_customer_id:

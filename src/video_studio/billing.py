@@ -27,6 +27,13 @@ PLAN_LOOKUP_KEYS: dict[str, str] = {
 }
 
 
+def dashboard_billing_mode(secret_key: str, webhook_secret: str) -> str:
+    """Report dashboard availability without exposing keys or enabling live billing."""
+    if not secret_key.strip() or not webhook_secret.strip():
+        return "disabled"
+    return "test" if secret_key.strip().startswith(("sk_test_", "rk_test_")) else "held"
+
+
 class BillingError(Exception):
     """A billing failure; `status` is the HTTP status to surface to callers."""
 

@@ -220,3 +220,39 @@ def test_checkout_receipt_survives_lost_provider_response_and_new_client_key(cli
         receipt = db.get(CheckoutAttempt, (uuid.UUID(tid), key))
         assert receipt.session_id.startswith("cs_test_")
         assert db.get(Tenant, uuid.UUID(tid)).plan == "free"
+
+
+def test_dashboard_billing_requires_test_mode_and_reports_verified_plan(client, make_tenant, billing_env, monkeypatch):
+    from video_studio.config import get_settings
+
+    tid, headers = make_tenant("dashboard-billing", plan="free")
+    guarded = {**headers, "X-VS-Billing-Test-Only": "1", "Idempotency-Key": str(uuid.uuid4())}
+    initial = client.get("/v1/account", headers=headers).json()
+    assert initial["plan"] == "free"
+    assert initial["billing"] == {"mode": "test", "has_customer": False}
+    assert not billing_env
+    assert client.post("/v1/billing/checkout", json={"plan": "pro"}, headers=guarded).status_code == 200
+    assert client.post("/v1/billing/portal", headers=guarded).status_code == 200
+    before_webhook = client.get("/v1/account", headers=headers).json()
+    assert before_webhook["plan"] == "free"
+    assert before_webhook["billing"] == {"mode": "test", "has_customer": True}
+    with session_scope() as db:
+        customer = db.get(Tenant, uuid.UUID(tid)).stripe_customer_id
+    payload, signature = _signed(
+        _sub_event("customer.subscription.created", tid, sub_id="sub_dashboard", customer=customer)
+    )
+    assert _hook(client, payload, signature).json()["plan"] == "pro"
+    assert client.get("/v1/account", headers=headers).json()["plan"] == "pro"
+    count = len(billing_env)
+    with monkeypatch.context() as m:
+        m.setenv("VS_STRIPE_SECRET_KEY", "sk_live_dummy")
+        get_settings.cache_clear()
+        try:
+            held = client.get("/v1/account", headers=headers).json()
+            assert held["billing"] == {"mode": "held", "has_customer": True}
+            assert client.post("/v1/billing/checkout", json={"plan": "business"}, headers=guarded).status_code == 503
+            assert client.post("/v1/billing/portal", headers=guarded).status_code == 503
+            assert len(billing_env) == count
+        finally:
+            get_settings.cache_clear()
+    get_settings.cache_clear()

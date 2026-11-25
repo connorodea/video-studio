@@ -1,8 +1,10 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { api, apiUrl } from "@/lib/api";
+import { parseBillingAccount } from "@/lib/billing";
 import { getVoiceboxConnection } from "@/lib/server";
 import { ApiKeyField } from "../../components/ApiKeyField";
+import { BillingPanel } from "../../components/BillingPanel";
 import { Icon } from "../../components/Icon";
 import { SettingsCard } from "../../components/SettingsCard";
 import { ThemePicker } from "../../components/ThemePicker";
@@ -33,6 +35,15 @@ async function usage(): Promise<{ jobs: number; rendered: number } | null> {
   }
 }
 
+async function billingAccount() {
+  try {
+    const res = await api("/v1/account", { signal: AbortSignal.timeout(4000) });
+    return res.ok ? parseBillingAccount(await res.json()) : null;
+  } catch {
+    return null;
+  }
+}
+
 function Dot({ ok }: { ok: boolean | null }) {
   return (
     <span
@@ -58,11 +69,12 @@ function Section({ id, title, description, children }: { id: string; title: stri
 
 export default async function SettingsPage() {
   const key = (await cookies()).get("vs_key")?.value ?? "";
-  const [health, ready, use, voicebox] = await Promise.all([
+  const [health, ready, use, voicebox, billing] = await Promise.all([
     json(apiUrl("/health")),
     json(apiUrl("/ready")),
     usage(),
     getVoiceboxConnection(),
+    billingAccount(),
   ]);
 
   const healthy = health ? health.status === "ok" : false;
@@ -80,6 +92,7 @@ export default async function SettingsPage() {
         <ul className="grid grid-cols-3 gap-1 sm:flex sm:flex-wrap">
           {[
             ["api-key", "API key"],
+            ["billing", "Subscription"],
             ["usage", "Usage"],
             ["integrations", "Integrations"],
             ["server", "Server"],
@@ -110,6 +123,10 @@ export default async function SettingsPage() {
           </p>
         </Section>
 
+        <Section id="billing" title="Subscription & billing" description="Your current plan and billing-period usage.">
+          <BillingPanel key={billing?.tenant_id ?? "unknown"} initial={billing} />
+        </Section>
+
         <Section id="usage" title="Usage" description="Videos you started in the last 30 days.">
           {use ? (
             <div className="space-y-4">
@@ -124,7 +141,7 @@ export default async function SettingsPage() {
                 </div>
               </div>
               <p className="text-sm text-muted">
-                The monthly limit is not shown here. New jobs stop when the limit is reached until the next billing month.
+                Monthly limits and current billing-period usage are shown in Subscription &amp; billing.
               </p>
               <Link href="/stats" className={button.secondary}>
                 <Icon name="stats" className="size-4" />

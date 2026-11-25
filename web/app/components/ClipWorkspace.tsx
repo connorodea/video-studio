@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CaptionStyleOption } from "@/lib/captionStyles";
 import {
@@ -411,6 +412,7 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
             {account.limits.max_upload_bytes ? `${Math.floor(account.limits.max_upload_bytes / 1024 / 1024)} MB per upload; ` : ""}
             clips up to {maxSeconds} seconds.
           </p> : <p className="text-xs text-muted">Plan limits could not be loaded. The server checks your upload and clip limits.</p>}
+          <Link href="/settings#billing" className="text-sm font-medium text-ink underline underline-offset-4">View usage and subscription</Link>
           {!hasSource || file ? <label className="flex items-start gap-2 text-sm text-muted">
             <input type="checkbox" checked={rights} onChange={(event) => setRights(event.target.checked)} disabled={busy} className="mt-1" />
             I own this recording or have permission to edit and publish clips from it.
