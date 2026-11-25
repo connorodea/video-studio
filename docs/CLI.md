@@ -372,3 +372,63 @@ video-studio chart "bar chart of monthly sales" --data sales.csv --out chart.mp4
 uv run python scripts/cli_tour.py --url http://localhost:8080 --key-file KEYFILE \
     --with-batch --with-experiment --out docs/cli/screenshots
 ```
+
+## Durable clipping workflow (CLI)
+
+Use the existing account login and a recording you own or are cleared to process. This uses the native Studio workflow and workers, not a separate local renderer.
+
+```bash
+video-studio uploads add recording.mp4
+# Save the upload UUID printed above, and generate/store two distinct UUIDs once:
+python -c 'import uuid; print(uuid.uuid4()); print(uuid.uuid4())'
+video-studio clip-workflow project "$UPLOAD_ID" --name "Recording" --idempotency-key "$PROJECT_KEY"
+# Save the returned project id before starting:
+video-studio clip-workflow start "$PROJECT_ID" --idempotency-key "$WORKFLOW_KEY" --count 3 --min-seconds 20 --max-seconds 60
+# Save the returned workflow id, or rediscover it after switching devices:
+video-studio clip-workflow list --project-id "$PROJECT_ID"
+video-studio clip-workflow status "$WORKFLOW_ID"
+video-studio clip-workflow wait "$WORKFLOW_ID" --timeout 3600
+video-studio clip-workflow download "$WORKFLOW_ID" --out ./recording-clips
+```
+
+Assign the shell variables from the saved identifiers. After a lost response, repeat the identical project or start command with its original idempotency key. Do not generate a fresh key for the same uncertain request. Waiting is optional; the server owns the workflow. A wait timeout does not cancel it. Use `clip-workflow cancel "$WORKFLOW_ID"` to request cancellation, then inspect status (cancellation can be pending). For list pagination use `--before` with the last returned workflow id; `--active-only` filters to unfinished workflows. Start, list, status and cancel responses include the original customer-selected `settings` (count, minimum/maximum seconds and caption style), so a new device can restore the requested configuration even before transcription finishes. The raw stored options and creation key remain private.
+
+Successful download stages the native clip MP4s and `clips.json` privately, checks that the manifest matches the job, and publishes the directory only after all files arrive. New native clip jobs record each MP4's byte length and SHA-256 in the job result and manifest; the CLI rejects mismatched or partially specified integrity metadata before exposing the directory. The JSON result reports `integrity: sha256-verified` for verified bytes or `legacy-unverified` for older bundles without this metadata. A checksum match proves byte equality, not playable media or caption quality. Choose a new output directory for a new download; a verified existing bundle can be resumed as described below. Expired signed links are refreshed once per file on 401/403; purged files return their server error. A workflow record is not a guarantee that files still exist. JSON results are printed for scripting. The CLI does not change entitlements, post to social media, charge a payment, or replace the browser acceptance gate.
+
+Native clip downloads also acknowledge the saved bundle via the authenticated export confirmation endpoint
+after local directory finalization. The JSON result's `confirmation` is `recorded` or `unknown`;
+unknown includes older servers, lost responses or receipt storage failures and does not invalidate
+a successfully saved bundle. Repeat the same `clip-workflow download` command and destination to
+recover a lost confirmation for a checksummed bundle. The CLI verifies all files and the exact
+manifest locally, refuses incomplete, changed, legacy or symlinked destinations, and retries only
+the receipt without requesting signed links or downloading media. The JSON result includes
+`resumed: true` for this path (`false` for a new download). For legacy bundles, retry the same
+job's authenticated confirmation endpoint with `{"confirm_downloaded":true}` only after confirming
+that the complete bundle was saved.
+Link issuance is not proof of a download; the receipt is a client assertion, not a payment event.
+
+## Test-mode checkout receipt recovery
+
+Run on the authorized server where the database is reachable, with a Stripe **test** key configured:
+
+```bash
+uv run video-studio billing-reconcile-checkout TENANT_UUID
+uv run video-studio billing-reconcile-checkout TENANT_UUID --attempt-id ATTEMPT_UUID
+uv run video-studio billing-reconcile-checkout TENANT_UUID --attempt-id ATTEMPT_UUID --apply
+```
+
+The default is a read-only preview. The optional attempt ID selects a specific tenant-owned
+receipt; otherwise the active receipt is inspected. The command uses only Stripe GET requests;
+it never creates or expires a checkout, charges a card, prints a payment URL, grants entitlements,
+or clears a receipt by operator assertion. It refuses non-test keys and non-test checkout IDs.
+
+An unknown receipt scans at most ten customer-scoped pages, rejects repeated/invalid cursors and
+multiple matches, then reads the exact matched session again. A known receipt reads only its exact
+provider ID. `--apply` stores the verified session identity and retires only an expired checkout
+or a completed checkout whose linked subscription is proven terminal. Open or incomplete
+payments remain active; retry aliases stay bound. Verified webhook events still control entitlements.
+Preview `terminal` means retirement is eligible, not committed; check `retired` and `changed`
+after apply. Exit 1 indicates unresolved evidence or an error; a missing session, provider error,
+incomplete inventory, or scan limit is **not** proof that no session was created. Escalate unresolved
+aged receipts to provider support and retain the block; there is intentionally no force-release flag.
+Do not use live credentials or alter billing plans as a workaround. VS-05-002 remains test-mode only.

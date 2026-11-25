@@ -6,9 +6,12 @@ are found on local disk, or fetched from the object store first when the server 
 
 from __future__ import annotations
 
+import hashlib
+import os
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from video_studio.config import Settings
 from video_studio.db import Job, StudioProject, Upload, UploadStatus, session_scope
@@ -65,6 +68,42 @@ def _fetch(settings: Settings, key: str, dest: Path) -> None:
         from_settings(settings).get_file(key, dest)
 
 
+def _upload_matches(path: Path, size: int, sha: str | None) -> bool:
+    """Check the immutable upload receipt, including same-length corruption when a digest exists."""
+    try:
+        if not path.is_file():
+            return False
+        with path.open("rb") as stream:
+            if os.fstat(stream.fileno()).st_size != size:
+                return False
+            return sha is None or hashlib.file_digest(stream, "sha256").hexdigest() == sha
+    except FileNotFoundError:
+        return False
+
+
+def _materialize_upload(settings: Settings, key: str, path: Path, size: int, sha: str | None) -> None:
+    """Never probe an unverified cache hit or promote a corrupt object-store download."""
+    try:
+        if _upload_matches(path, size, sha):
+            return
+        if settings.storage_backend != "s3":
+            if not path.exists():
+                raise RenderError("the project's media file is missing")
+            raise RenderError("the project's uploaded media failed integrity verification; upload it again")
+        from video_studio.objectstore import from_settings
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Keep invalid downloads private; concurrent repairs may only replace the cache with verified bytes.
+        with TemporaryDirectory(prefix=".vs-source-", dir=path.parent) as directory:
+            candidate = Path(directory) / "source"
+            from_settings(settings).get_file(key, candidate)
+            if not _upload_matches(candidate, size, sha):
+                raise RenderError("the stored upload failed integrity verification; upload it again")
+            candidate.replace(path)
+    except OSError as exc:
+        raise RenderError("could not read or restore the project's uploaded media") from exc
+
+
 def locate(settings: Settings, project: StudioProject) -> Source:
     """The project's media on local disk, probed. Raises RenderError when it is gone."""
     from video_studio.objectstore import object_key, upload_key
@@ -74,11 +113,9 @@ def locate(settings: Settings, project: StudioProject) -> Source:
             upload = db.get(Upload, project.upload_id)
             if upload is None or upload.tenant_id != project.tenant_id or upload.status != UploadStatus.READY:
                 raise RenderError("the project's media is no longer available")
-            container, sha = upload.container or "mov", upload.sha256
+            container, sha, size = upload.container or "mov", upload.sha256, upload.size_bytes
         path = source_path(settings.data_dir, project.tenant_id, project.upload_id)
-        _fetch(settings, upload_key(project.tenant_id, project.upload_id), path)
-        if not path.exists():
-            raise RenderError("the project's media file is missing")
+        _materialize_upload(settings, upload_key(project.tenant_id, project.upload_id), path, size, sha)
         found = probe(path, container)
         return Source(**{**found.__dict__, "sha256": sha})
     if project.source_job_id is not None:

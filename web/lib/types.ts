@@ -39,6 +39,7 @@ export interface JobResult {
 
 export interface Job {
   id: string;
+  kind?: string;
   topic: string;
   template?: string;
   source_job_id?: string | null;

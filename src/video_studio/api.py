@@ -970,15 +970,21 @@ def analytics(tenant_id: TenantId, db: DbSession, days: Annotated[int, Query(ge=
 @app.get("/v1/account")
 def account(tenant_id: TenantId, db: DbSession) -> dict:
     """The caller's tenant, plan limits and usage in the current billing period."""
+    from video_studio.billing import dashboard_billing_mode
     from video_studio.quotas import next_period_start
     from video_studio.usage import current_usage, plan_for
 
     tenant = db.get(Tenant, tenant_id)
     plan, usage = plan_for(tenant), current_usage(db, tenant, utcnow())
+    s = get_settings()
     return {
         "tenant_id": str(tenant.id),
         "name": tenant.name,
         "plan": plan.name,
+        "billing": {
+            "mode": dashboard_billing_mode(s.stripe_secret_key, s.stripe_webhook_secret),
+            "has_customer": bool(tenant.stripe_customer_id),
+        },
         "limits": {
             "monthly_render_seconds": plan.monthly_render_seconds,
             "max_concurrent_jobs": plan.max_concurrent_jobs,
@@ -991,6 +997,7 @@ def account(tenant_id: TenantId, db: DbSession) -> dict:
             "period_start": usage.period_start.isoformat(),
             "period_end": next_period_start(usage.period_start, tenant.created_at.day).isoformat(),
             "render_seconds_used": usage.render_seconds_used,
+            "render_seconds_reserved": usage.render_seconds_reserved,
             "jobs_running": usage.jobs_running,
         },
     }
@@ -1663,6 +1670,15 @@ class CheckoutRequest(BaseModel):
         return v
 
 
+def _require_dashboard_billing_test_mode(request: Request) -> None:
+    from video_studio.billing import dashboard_billing_mode
+
+    if request.headers.get("X-VS-Billing-Test-Only") == "1":
+        s = get_settings()
+        if dashboard_billing_mode(s.stripe_secret_key, s.stripe_webhook_secret) != "test":
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "dashboard billing is limited to test mode")
+
+
 def _stripe():
     from video_studio.billing import StripeClient
 
@@ -1680,34 +1696,54 @@ def _customer_id(db: Session, tenant: Tenant, stripe) -> str:
 
 
 @app.post("/v1/billing/checkout")
-def billing_checkout(body: CheckoutRequest, tenant_id: TenantId, db: DbSession) -> dict:
+def billing_checkout(
+    body: CheckoutRequest,
+    tenant_id: TenantId,
+    db: DbSession,
+    request: Request,
+    idempotency_key: Annotated[uuid.UUID | None, Header(alias="Idempotency-Key")] = None,
+) -> dict:
     from video_studio.billing import PLAN_LOOKUP_KEYS, BillingError
+    from video_studio.checkout_receipts import checkout_with_receipt
 
+    _require_dashboard_billing_test_mode(request)
     stripe = _stripe()
-    tenant = db.get(Tenant, tenant_id)
     lookup = next(k for k, plan in PLAN_LOOKUP_KEYS.items() if plan == body.plan)
     s = get_settings()
+    # Serialize checkout admission for a tenant and revalidate the authenticating
+    # key. Creating a customer commits its durable identity before checkout;
+    # reacquire the tenant lock because that commit releases it.
+    _lock_tenant(db, tenant_id, request)
+    tenant = db.get(Tenant, tenant_id)
     try:
-        customer = _customer_id(db, tenant, stripe)
-        url = stripe.create_checkout_session(
-            customer,
-            stripe.price_for_lookup_key(lookup),
+        if not tenant.stripe_customer_id:
+            _customer_id(db, tenant, stripe)
+            _lock_tenant(db, tenant_id, request)
+            tenant = db.get(Tenant, tenant_id)
+        url, reused = checkout_with_receipt(
+            db,
+            stripe,
+            tenant_id,
+            body.plan,
+            idempotency_key,
+            lookup,
             s.billing_success_url,
             s.billing_cancel_url,
-            str(tenant_id),
-            f"checkout-{tenant_id}-{body.plan}-{uuid.uuid4().hex[:8]}",
+            lambda: _lock_tenant(db, tenant_id, request),
         )
     except BillingError as exc:
         log.warning("billing checkout refused (HTTP %s): %s", exc.status, exc)  # Stripe's text can repeat the name sent
-        raise HTTPException(exc.status, BILLING_REFUSED) from exc
-    audit("billing.checkout_started", plan=body.plan)
+        # Only the local inventory guard emits 409; provider error text remains private.
+        raise HTTPException(exc.status, str(exc) if exc.status == 409 else BILLING_REFUSED) from exc
+    audit("billing.checkout_reused" if reused else "billing.checkout_started", plan=body.plan)
     return {"url": url}
 
 
 @app.post("/v1/billing/portal")
-def billing_portal(tenant_id: TenantId, db: DbSession) -> dict:
+def billing_portal(tenant_id: TenantId, db: DbSession, request: Request) -> dict:
     from video_studio.billing import BillingError
 
+    _require_dashboard_billing_test_mode(request)
     stripe = _stripe()
     tenant = db.get(Tenant, tenant_id)
     if not tenant.stripe_customer_id:
@@ -2068,19 +2104,32 @@ def purge_job(job_id: uuid.UUID, body: PurgeRequest, tenant_id: TenantId, db: Db
 
 def _purge_source_upload(db: Session, settings, tenant_id: uuid.UUID, job: Job, upload_id: uuid.UUID) -> None:
     """Purging a job also deletes the upload it was made from (its source video or its voiceover), unless another
-    unfinished job still needs it."""
+    unfinished job or a Studio project still needs it. Inactive projects remain subject to the upload TTL."""
     from sqlalchemy import func
 
-    from video_studio.db import Upload, UploadStatus
+    from video_studio.db import StudioProject, Upload, UploadStatus
     from video_studio.ingest import delete_upload_files, uses_upload
 
+    upload = db.execute(
+        select(Upload).where(Upload.id == upload_id, Upload.tenant_id == tenant_id).with_for_update()
+    ).scalar_one_or_none()
+    if upload is None or upload.status == UploadStatus.DELETED:
+        return
+    project_uses_source = db.scalar(
+        select(StudioProject.id)
+        .where(
+            StudioProject.upload_id == upload_id,
+            StudioProject.tenant_id == tenant_id,
+            StudioProject.deleted_at.is_(None),
+        )
+        .limit(1)
+    )
     busy = db.scalar(
         select(func.count())
         .select_from(Job)
         .where(uses_upload(upload_id), Job.id != job.id, Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING]))
     )
-    upload = db.get(Upload, upload_id)
-    if busy or upload is None or upload.tenant_id != tenant_id or upload.status == UploadStatus.DELETED:
+    if busy or project_uses_source is not None:
         return
     delete_upload_files(settings, tenant_id, upload.id)
     upload.status, upload.deleted_at = UploadStatus.DELETED, utcnow()
@@ -2099,6 +2148,31 @@ def job_files(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> Download
     if job.status != JobStatus.SUCCEEDED:
         raise HTTPException(status.HTTP_409_CONFLICT, "job has not succeeded")
     s = get_settings()
+    if job.kind == "studio_clips":
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from video_studio.clip_activation import ExportReceiptError, record_links_issued
+        from video_studio.clip_downloads import ClipManifestError, ClipStorageUnavailable, clip_download_links
+
+        validated_result = job.result
+        try:
+            links = clip_download_links(s, tenant_id, job_id, validated_result)
+        except ClipManifestError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        except ClipStorageUnavailable as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+        try:
+            record_links_issued(db, tenant_id, job_id, validated_result, utcnow())
+            db.commit()
+        except ExportReceiptError as exc:
+            db.rollback()
+            raise HTTPException(exc.status_code, str(exc)) from exc
+        except SQLAlchemyError:
+            # Analytics is not an entitlement or delivery dependency. Never lose
+            # an otherwise valid export solely because its observation could not be stored.
+            db.rollback()
+            log.warning("clip export link receipt unavailable for job %s", job_id)
+        return DownloadLinks(expires_in=s.signed_url_ttl_s, files=links)
     names = available_downloads(job_dir(s.data_dir, tenant_id, job_id), only_existing=job.kind != "video")
     if s.storage_backend == "s3":
         from video_studio.objectstore import from_settings, object_key
@@ -2143,6 +2217,7 @@ from video_studio.asset_api import router as _asset_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.catalog_api import router as _catalog_router  # noqa: E402
 from video_studio.channel_api import router as _channel_router  # noqa: E402
+from video_studio.clip_activation_api import router as _clip_activation_router  # noqa: E402
 from video_studio.clips_api import router as _clips_router  # noqa: E402
 from video_studio.commissioning_api import router as _commissioning_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
@@ -2150,6 +2225,7 @@ from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E4
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
+from video_studio.studio_api import advance_clip_workflows as advance_clip_workflows  # noqa: E402
 from video_studio.studio_api import router as _studio_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402
@@ -2157,6 +2233,7 @@ from video_studio.webhook_api import router as _webhook_router  # noqa: E402
 app.include_router(_upload_router)
 app.include_router(_agent_memory_router)
 app.include_router(_caption_router)
+app.include_router(_clip_activation_router)
 app.include_router(_clips_router)
 app.include_router(_asset_router)
 app.include_router(_channel_router)

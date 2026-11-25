@@ -15,6 +15,7 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     MetaData,
@@ -93,6 +94,48 @@ class StripeSubscription(Base):
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
     last_event_created: Mapped[int] = mapped_column(BigInteger)
     terminal: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class CheckoutAttempt(Base):
+    """A frozen provider request; only a confirmed terminal session releases admission."""
+
+    __tablename__ = "checkout_attempts"
+    __table_args__ = (
+        Index(
+            "uq_checkout_attempts_active_tenant",
+            "tenant_id",
+            unique=True,
+            postgresql_where=text("retired_at_s IS NULL"),
+            sqlite_where=text("retired_at_s IS NULL"),
+        ),
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    attempt_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    customer_id: Mapped[str] = mapped_column(String(64))
+    plan: Mapped[str] = mapped_column(String(32))
+    price_id: Mapped[str] = mapped_column(String(255))
+    success_url: Mapped[str] = mapped_column(Text)
+    cancel_url: Mapped[str] = mapped_column(Text)
+    session_id: Mapped[str | None] = mapped_column(String(255))
+    created_at_s: Mapped[int] = mapped_column(BigInteger)
+    retired_at_s: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class CheckoutAttemptAlias(Base):
+    """A client retry key permanently bound to its original checkout attempt."""
+
+    __tablename__ = "checkout_attempt_aliases"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "attempt_id"],
+            ["checkout_attempts.tenant_id", "checkout_attempts.attempt_id"],
+            ondelete="CASCADE",
+        ),
+        Index("ix_checkout_attempt_aliases_attempt", "tenant_id", "attempt_id"),
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    attempt_id: Mapped[uuid.UUID] = mapped_column()
 
 
 class ApiKey(Base):
@@ -274,6 +317,15 @@ class Job(Base):
     channel_profile_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("channel_profiles.id", ondelete="SET NULL", name="fk_jobs_channel_profile_id"), index=True
     )
+
+
+class ClipExportReceipt(Base):
+    """First observed link issuance and client-confirmed download of a native bundle."""
+
+    __tablename__ = "clip_export_receipts"
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True)
+    links_issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    download_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ChannelProfile(Base):
@@ -700,7 +752,10 @@ class StudioProject(Base):
     production spec of an animated video, for reference."""
 
     __tablename__ = "studio_projects"
-    __table_args__ = (Index("ix_studio_projects_tenant", "tenant_id", "folder", "created_at"),)
+    __table_args__ = (
+        Index("ix_studio_projects_tenant", "tenant_id", "folder", "created_at"),
+        UniqueConstraint("tenant_id", "creation_key", name="uq_studio_projects_tenant_creation_key"),
+    )
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(200))
@@ -713,9 +768,37 @@ class StudioProject(Base):
     edl: Mapped[dict | None] = mapped_column(JSON)
     spec: Mapped[dict | None] = mapped_column(JSON)
     tts_voice: Mapped[str | None] = mapped_column(String(80))
+    # The immutable creation receipt survives rename, source expiry and soft deletion.
+    creation_key: Mapped[str | None] = mapped_column(String(128))
+    creation_request_hash: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ClipWorkflow(Base):
+    """Durable native clip-stage intent and its admitted jobs; no second media queue."""
+
+    __tablename__ = "clip_workflows"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "creation_key", name="uq_clip_workflows_tenant_creation_key"),
+        Index("ix_clip_workflows_due", "state", "next_check_at"),
+        Index("ix_clip_workflows_upload_state", "upload_id", "state"),
+    )
+    ACTIVE = ("transcribing", "waiting", "clipping")
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("studio_projects.id", ondelete="CASCADE"))
+    upload_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("uploads.id", ondelete="CASCADE"))
+    creation_key: Mapped[str] = mapped_column(String(128))
+    options: Mapped[dict] = mapped_column(JSON)
+    state: Mapped[str] = mapped_column(String(16))
+    transcribe_job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
+    clips_job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    next_check_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class StudioEdit(Base):

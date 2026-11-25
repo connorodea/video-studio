@@ -469,3 +469,63 @@ def test_watch_once_releases_watcher_and_profile_locks(config, monkeypatch, tmp_
     assert closed == [True]
     with probe.watching(), probe.locked():
         pass
+
+
+def test_promotion_cli_is_local_explicit_and_requires_review_mode(config, tmp_path, monkeypatch):
+    from video_studio.creator.config import Target
+
+    target = Target(name="shorts", integration_id="youtube-account", provider="youtube")
+    config_path = tmp_path / "creator.json"
+    config = CreatorConfig.model_validate({**config.model_dump(), "targets": [target.model_dump()]})
+    write_json(config_path, config.model_dump())
+    store = Store(config.root)
+    recording_id = "b" * 64
+    store.save({"id": recording_id, "status": "prepared", "prepared": True, "deliveries": {}})
+    manifest_path = store.directory(recording_id) / "manifest.json"
+    asset = {
+        "id": "clip-1",
+        "kind": "short",
+        "sha256": "a" * 64,
+        "title": "A recording",
+        "description": "Original description",
+        "short_content": "Original caption",
+        "tags": [],
+    }
+    write_json(manifest_path, {"version": 1, "recording_id": recording_id, "assets": [asset]})
+    monkeypatch.setattr(cli, "studio_client", lambda: pytest.fail("promotion must not connect to Studio"))
+    monkeypatch.setattr(cli, "publisher", lambda *args: pytest.fail("promotion must not publish"))
+    base = ["--config", str(config_path), "promotion", recording_id, "clip-1", "shorts"]
+    approve = ["--route", "profile", "--rights", "owned", "--confirm-destination"]
+    with pytest.raises(StateError, match="disable auto_publish"):
+        cli.execute(cli.parser().parse_args(base + approve))
+    assert json.loads(manifest_path.read_text())["assets"] == [asset]
+    write_json(config_path, {**config.model_dump(), "auto_publish": False})
+    with pytest.raises(StateError, match="Confirm promotional rights"):
+        cli.execute(cli.parser().parse_args(base + ["--route", "profile"]))
+    assert json.loads(manifest_path.read_text())["assets"] == [asset]
+    cli.execute(cli.parser().parse_args(base + approve))
+    revised = json.loads(manifest_path.read_text())["assets"][0]
+    assert revised["promotion"]["shorts"]["rights"] == "owned"
+    assert revised["description"] == asset["description"]
+    cli.execute(cli.parser().parse_args(base + ["--route", "off"]))
+    assert json.loads(manifest_path.read_text())["assets"] == [asset]
+
+
+def test_automatic_publisher_refuses_promotional_manifest_even_with_stale_enabled_policy(config, monkeypatch):
+    configured = config.model_copy(
+        update={
+            "targets": CreatorConfig(
+                targets=[{"name": "youtube", "provider": "youtube", "integration_id": "channel-a"}]
+            ).targets
+        }
+    )
+    store = Store(configured.root)
+    state = {"id": "d" * 64, "deliveries": {}}
+    store.save(state)
+    write_json(
+        store.directory(state["id"]) / "manifest.json",
+        {"version": 1, "recording_id": state["id"], "assets": [{"promotion": {"youtube": {}}}]},
+    )
+    monkeypatch.setattr(cli, "publisher", lambda *_args: pytest.fail("automatic promotion must not publish"))
+    with pytest.raises(StateError, match="requires explicit publish"):
+        cli._publish_if_enabled(configured, store, state)

@@ -271,3 +271,38 @@ def test_topic_title_preserves_question_and_youtube_safe_description(rig):
     manifest = json.loads((store.directory(state["id"]) / "manifest.json").read_text())
     assert manifest["assets"][0]["title"] == "Could AI experience awareness?"
     assert "Can AI understand consciousness?" in manifest["assets"][1]["text"]
+
+
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_creator_checks_native_clip_bytes_before_packaging(rig, monkeypatch, cached, corrupt):
+    config, store, _, client, _ = rig
+    state = prepare(rig)
+    job = {
+        "id": str(uuid.uuid4()),
+        "result": {
+            "clips": [
+                {
+                    "file": "clip-2.mp4",
+                    "duration_ms": 2000,
+                    "size_bytes": len(VIDEO),
+                    "sha256": hashlib.sha256(VIDEO).hexdigest(),
+                }
+            ]
+        },
+    }
+    data = b"x" * len(VIDEO) if corrupt else VIDEO
+    path = store.directory(state["id"]) / "clip-2.mp4"
+    if cached:
+        path.write_bytes(data)
+    else:
+        monkeypatch.setattr(client, "files", lambda _: {"clip-2.mp4": "https://media.example/clip-2.mp4"})
+        monkeypatch.setattr(client, "download", lambda url, dest: dest.write_bytes(data))
+    service = studio.CreatorStudio(config, store, client)
+    if corrupt:
+        with pytest.raises(StateError, match="clip integrity check failed"):
+            service._asset(state, job, "clip-2.mp4", "clip-2", "short", "One clear idea.")
+        assert not path.with_suffix(".jpg").exists()
+    else:
+        asset = service._asset(state, job, "clip-2.mp4", "clip-2", "short", "One clear idea.")
+        assert asset["sha256"] == hashlib.sha256(VIDEO).hexdigest()

@@ -29,6 +29,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from video_studio import edit_ops as eo
+from video_studio.clip_integrity import file_integrity
 from video_studio.config import Settings
 from video_studio.db import Job, StudioEdit, StudioProject, session_scope, utcnow
 from video_studio.pipeline import Cancelled
@@ -104,29 +105,66 @@ def project_edl(project: StudioProject, duration_ms: int) -> eo.Edl:
     return eo.Edl.from_json(project.edl) if project.edl else textedit.whole(duration_ms)
 
 
-def derive_project(
-    job: Job, parent: StudioProject, name: str, transcript: tr.Transcript | None, edl: eo.Edl | None, duration_ms: int
-) -> uuid.UUID:
-    """A new project whose media is this job's output, in the parent's folder."""
-    with session_scope() as db:
-        taken = set(db.scalars(select(StudioProject.name).where(StudioProject.tenant_id == job.tenant_id)))
-        from video_studio.studio.sources import new_name
+def derived_project_payload(
+    parent: StudioProject, name: str, transcript: tr.Transcript | None, edl: eo.Edl | None, duration_ms: int
+) -> dict:
+    """Describe a child project without writing it before the job's artifacts are ready."""
+    return {
+        "expected_parent": _transcript_snapshot(parent),
+        "name": name,
+        "folder": parent.folder,
+        "kind": parent.kind,
+        "duration_ms": duration_ms,
+        "transcript": transcript.to_json() if transcript else None,
+        "edl": edl.to_json() if edl else None,
+        "spec": parent.spec,
+        "tts_voice": parent.tts_voice,
+    }
 
-        child = StudioProject(
-            tenant_id=job.tenant_id,
-            name=new_name(name[:200], taken),
-            folder=parent.folder,
-            kind=parent.kind,
-            source_job_id=job.id,
-            duration_ms=duration_ms,
-            transcript=transcript.to_json() if transcript else None,
-            edl=edl.to_json() if edl else None,
-            spec=parent.spec,
-            tts_voice=parent.tts_voice,
+
+def apply_derived_project_settlement(db, job: Job, result: dict) -> None:
+    """Create an editable output only in the winning job's locked success transaction."""
+    pending = result.pop("_derived_project_settlement", None)
+    if pending is None:
+        raise RenderError("derived project result is missing its settlement")
+    if job.kind in ("studio_cleanup", "studio_revoice"):
+        parent_id = (job.options or {}).get("project_id")
+        if not parent_id or result.get("parent_project_id") != parent_id:
+            raise RenderError("derived project result has the wrong parent")
+        parent = db.scalar(
+            select(StudioProject)
+            .where(StudioProject.id == uuid.UUID(parent_id), StudioProject.tenant_id == job.tenant_id)
+            .with_for_update()
         )
-        db.add(child)
-        db.flush()
-        return child.id
+        if parent is None or parent.deleted_at is not None:
+            raise RenderError("the project was deleted")
+        if _transcript_snapshot(parent) != pending.get("expected_parent"):
+            raise RenderError("the project changed during processing; start a new job")
+    elif job.kind != "studio_animate" or pending.get("kind") != "animated":
+        raise RenderError("invalid derived project kind")
+
+    taken = set(db.scalars(select(StudioProject.name).where(StudioProject.tenant_id == job.tenant_id)))
+    base = pending["name"][:200]
+    name, n = base, 2
+    while name in taken:
+        suffix = f" ({n})"
+        name = base[: 200 - len(suffix)] + suffix
+        n += 1
+    child = StudioProject(
+        tenant_id=job.tenant_id,
+        name=name,
+        folder=pending["folder"],
+        kind=pending["kind"],
+        source_job_id=job.id,
+        duration_ms=pending["duration_ms"],
+        transcript=pending["transcript"],
+        edl=pending["edl"],
+        spec=pending["spec"],
+        tts_voice=pending["tts_voice"],
+    )
+    db.add(child)
+    db.flush()
+    result["project_id"] = str(child.id)
 
 
 # ---------- transcription ----------
@@ -164,6 +202,39 @@ def write_transcript_files(directory: Path, transcript: tr.Transcript, edl: eo.E
         (directory / f"transcript.{fmt}").write_text(text, encoding="utf-8")
 
 
+def _transcript_snapshot(project: StudioProject) -> tuple:
+    # Compare the media and edit state observed before ASR, not just the project ID.
+    return (
+        project.updated_at,
+        project.upload_id,
+        project.source_job_id,
+        project.duration_ms,
+        project.transcript,
+        project.edl,
+    )
+
+
+def apply_transcript_settlement(db, job: Job, result: dict) -> None:
+    """Apply private runner output only inside the current attempt's settlement transaction."""
+    pending = result.pop("_transcript_settlement", None)
+    project_id = (job.options or {}).get("project_id")
+    if pending is None or not project_id or result.get("project_id") != project_id:
+        raise RenderError("transcription result is missing its project settlement")
+    project = db.scalar(
+        select(StudioProject)
+        .where(StudioProject.id == uuid.UUID(project_id), StudioProject.tenant_id == job.tenant_id)
+        .with_for_update()
+    )
+    if project is None or project.deleted_at is not None:
+        raise RenderError("the project was deleted")
+    if _transcript_snapshot(project) != pending["expected"]:
+        raise RenderError("the project changed during transcription; start a new transcription")
+    # A new transcript renumbers words. A cut made from the old numbering is no longer valid.
+    if project.transcript:
+        project.edl = None
+    project.transcript, project.duration_ms = pending["transcript"], pending["duration_ms"]
+
+
 def run_transcribe(ctx: Context) -> dict:
     project = load_project(ctx.job)
     ctx.stage("read", 0.02, "finding the media")
@@ -171,14 +242,6 @@ def run_transcribe(ctx: Context) -> dict:
     transcript = transcribe_source(ctx, source, ctx.dir / "work", (0.05, 0.9))
     ctx.dir.mkdir(parents=True, exist_ok=True)
     write_transcript_files(ctx.dir, transcript)
-    with session_scope() as db:
-        row = db.get(StudioProject, project.id)
-        if row is None or row.deleted_at is not None:
-            raise RenderError("the project was deleted")
-        row.transcript, row.duration_ms = transcript.to_json(), source.duration_ms
-        # A new transcript renumbers the words, so a cut made from the old numbering no longer means anything.
-        if project.transcript:
-            row.edl = None
     return {
         "kind": "studio_transcribe",
         "project_id": str(project.id),
@@ -187,6 +250,11 @@ def run_transcribe(ctx: Context) -> dict:
         "model": transcript.model,
         "media_ms": source.duration_ms,
         "usage": [meter.charge("media_minutes", meter.minutes(source.duration_ms))],
+        "_transcript_settlement": {
+            "expected": _transcript_snapshot(project),
+            "transcript": transcript.to_json(),
+            "duration_ms": source.duration_ms,
+        },
     }
 
 
@@ -336,6 +404,22 @@ def run_clips(ctx: Context) -> dict:
     from video_studio.clips import find_clips
     from video_studio.longvideo import segments_from_words
 
+    o = ctx.options
+    try:
+        max_seconds = int(o.get("max_seconds", 60))
+        min_seconds = int(o.get("min_seconds", 20))
+        count = min(int(o.get("count", 3)), ctx.settings.studio_max_clips)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise RenderError("invalid clip count or duration bounds") from exc
+    if count < 1 or min_seconds < 1 or max_seconds <= min_seconds:
+        raise RenderError("invalid clip count or duration bounds")
+    # Recheck the current entitlement in the worker: an older queued request, or a plan downgrade,
+    # must not bypass the same per-video limit used by ordinary renders. Do not truncate the input;
+    # highlights may occur anywhere in the source, and every selected clip must fit in its entirety.
+    if ctx.max_output_ms and max_seconds * 1000 > ctx.max_output_ms:
+        raise RenderError(
+            f"max_seconds exceeds this plan's {ctx.max_output_ms / 1000:g} s per-video limit; request shorter clips"
+        )
     project = load_project(ctx.job)
     ctx.stage("read", 0.02, "finding the media")
     source = locate(ctx.settings, project)
@@ -344,12 +428,10 @@ def run_clips(ctx: Context) -> dict:
     transcript, edl, words = _edited(project, source, 0)
     if transcript is None or not words:
         raise RenderError("finding clips needs a transcript; transcribe the project first")
-    o = ctx.options
-    count = min(int(o.get("count", 3)), ctx.settings.studio_max_clips)
     found = find_clips(
         segments_from_words([(w.text, w.start_ms, w.end_ms) for w in words]),
-        min_s=int(o.get("min_seconds", 20)),
-        max_s=int(o.get("max_seconds", 60)),
+        min_s=min_seconds,
+        max_s=max_seconds,
         count=count,
     )
     if not found:
@@ -375,6 +457,14 @@ def run_clips(ctx: Context) -> dict:
             ctx.timeout,
             lambda f, n=n: ctx.on_progress(0.05 + 0.9 * (n - 1 + f) / len(found), f"clip {n} of {len(found)}"),
         )
+        # Selection is bounded in transcript time, but frame snapping and encoding can
+        # expand a clip. Do not report or deliver a bundle larger than its reserved bound.
+        if made["duration_ms"] > max_seconds * 1000:
+            raise RenderError("rendered clip exceeds the requested duration limit; request shorter clips")
+        try:
+            integrity = file_integrity(ctx.dir / name)
+        except (OSError, ValueError) as exc:
+            raise RenderError("could not verify the rendered clip bytes") from exc
         total_ms += made["duration_ms"]
         out.append(
             {
@@ -382,6 +472,7 @@ def run_clips(ctx: Context) -> dict:
                 "start_ms": clip.start_ms,
                 "end_ms": clip.end_ms,
                 "duration_ms": made["duration_ms"],
+                **integrity,
                 "score": round(clip.score, 3),
                 "reasons": list(clip.reasons),
                 "text": clip.text[:300],
@@ -503,10 +594,10 @@ def run_cleanup(ctx: Context) -> dict:
     out = _mux(source, work / "clean.wav", ctx.dir / name, ctx.timeout)
     transcript = tr.Transcript.from_json(project.transcript) if project.transcript else None
     edl = eo.Edl.from_json(project.edl) if project.edl else None
-    child = derive_project(ctx.job, project, f"{project.name} (clean sound)", transcript, edl, source.duration_ms)
+    pending = derived_project_payload(project, f"{project.name} (clean sound)", transcript, edl, source.duration_ms)
     return {
         "kind": "studio_cleanup",
-        "project_id": str(child),
+        "_derived_project_settlement": pending,
         "parent_project_id": str(project.id),
         "file": name,
         "duration_ms": audio_fx.duration_ms(out),
@@ -574,10 +665,10 @@ def run_revoice(ctx: Context) -> dict:
     old_edl = project_edl(project, source.duration_ms)
     new_duration = audio_fx.duration_ms(out)
     new_edl = textedit.remap_after_splice(old_edl, start, end, new_len, new_duration) if project.edl else None
-    child = derive_project(ctx.job, project, f"{project.name} (re-voiced)", new_transcript, new_edl, new_duration)
+    pending = derived_project_payload(project, f"{project.name} (re-voiced)", new_transcript, new_edl, new_duration)
     return {
         "kind": "studio_revoice",
-        "project_id": str(child),
+        "_derived_project_settlement": pending,
         "parent_project_id": str(project.id),
         "file": name,
         "duration_ms": new_duration,
@@ -637,33 +728,22 @@ def run_animate(ctx: Context) -> dict:
     shutil.rmtree(ctx.dir / "animation", ignore_errors=True)
     source = Source(ctx.dir / "output.mp4", "mov", True, True, result.duration_ms, 0, 0, 24.0)
     voice = ((spec or {}).get("voice") or {}).get("voice") if isinstance(spec, dict) else None
-    with session_scope() as db:
-        taken = set(db.scalars(select(StudioProject.name).where(StudioProject.tenant_id == ctx.job.tenant_id)))
-        from video_studio.studio.sources import new_name
-
-        project = StudioProject(
-            tenant_id=ctx.job.tenant_id,
-            name=new_name(str(o.get("name") or o["topic"])[:200], taken),
-            folder=o.get("folder", "/"),
-            kind="animated",
-            source_job_id=ctx.job.id,
-            duration_ms=result.duration_ms,
-            spec=spec,
-            tts_voice=str(voice)[:80] if voice else None,
-        )
-        db.add(project)
-        db.flush()
-        project_id = project.id
     ctx.stage("transcribe", 0.85, "writing the transcript")
     transcript = transcribe_source(ctx, source, ctx.dir / "work", (0.85, 0.98))
     write_transcript_files(ctx.dir, transcript)
-    with session_scope() as db:
-        row = db.get(StudioProject, project_id)
-        row.transcript = transcript.to_json()
     minutes = meter.minutes(result.duration_ms)
     return {
         "kind": "studio_animate",
-        "project_id": str(project_id),
+        "_derived_project_settlement": {
+            "name": str(o.get("name") or o["topic"]),
+            "folder": o.get("folder", "/"),
+            "kind": "animated",
+            "duration_ms": result.duration_ms,
+            "transcript": transcript.to_json(),
+            "edl": None,
+            "spec": spec,
+            "tts_voice": str(voice)[:80] if voice else None,
+        },
         "duration_ms": result.duration_ms,
         "images": result.images_generated,
         "size_bytes": (ctx.dir / "output.mp4").stat().st_size,
@@ -727,11 +807,55 @@ def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0) -> str:
     return url
 
 
+def apply_import_settlement(db, job: Job, result: dict) -> None:
+    """Create the imported project only with the current successful job attempt."""
+    from fastapi import HTTPException
+
+    from video_studio.db import Upload, UploadStatus
+    from video_studio.studio_api import ProjectCreate, make_project
+
+    pending = result.pop("_import_settlement", None)
+    if not isinstance(pending, dict) or job.kind != "studio_import":
+        raise RenderError("import result is missing its settlement")
+    try:
+        upload_id = uuid.UUID(pending["upload_id"])
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise RenderError("import result has an invalid upload") from exc
+    upload = db.scalar(
+        select(Upload)
+        .where(Upload.id == upload_id, Upload.tenant_id == job.tenant_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if (
+        upload is None
+        or upload.status != UploadStatus.READY
+        or not upload.duration_ms
+        or upload.duration_ms != result.get("media_ms")
+        or upload.size_bytes != result.get("size_bytes")
+    ):
+        raise RenderError("the imported upload is no longer available or has changed; import it again")
+    options = job.options or {}
+    try:
+        project = make_project(
+            db,
+            job.tenant_id,
+            ProjectCreate(upload_id=upload.id, name=options.get("name"), folder=options.get("folder", "/")),
+        )
+    except HTTPException as exc:
+        raise RenderError(f"the imported project could not be created: {exc.detail}") from exc
+    result["upload_id"] = str(upload.id)
+    result["project_id"] = str(project.id)
+
+
 def run_import(ctx: Context) -> dict:
+    from tempfile import TemporaryDirectory
+
+    from fastapi import HTTPException
+
     from video_studio import upload_api
     from video_studio.db import Upload, UploadStatus
     from video_studio.ingest import UploadRejected, check_extension, clean_filename, part_path
-    from video_studio.studio_api import ProjectCreate, make_project
 
     o = ctx.options
     name = clean_filename(o.get("filename") or o["url"].split("?")[0].rstrip("/").rsplit("/", 1)[-1] or "media")
@@ -743,42 +867,48 @@ def run_import(ctx: Context) -> dict:
         plan = upload_api._plan(db, ctx.job.tenant_id)
     limit = upload_api.max_bytes(plan, name)
     ctx.stage("download", 0.05, "downloading")
-    work = ctx.dir / "work"
-    work.mkdir(parents=True, exist_ok=True)
-    got = work / "download"
-    _get(o["url"], got, limit)
-    size = got.stat().st_size
-    if size == 0:
-        raise RenderError("the link gave an empty file")
-    ctx.stage("check", 0.6, "checking the file")
-    with session_scope() as db:
-        upload = Upload(
-            tenant_id=ctx.job.tenant_id,
-            filename=name,
-            size_bytes=size,
-            received_bytes=size,
-            status=UploadStatus.PENDING,
-        )
-        db.add(upload)
-        db.flush()
-        upload_id = upload.id
-    part = part_path(ctx.settings.data_dir, ctx.job.tenant_id, upload_id)
-    part.parent.mkdir(parents=True, exist_ok=True)
-    got.replace(part)
-    with session_scope() as db:
+    # A stale importer cannot overwrite the next attempt's temporary download.
+    ctx.dir.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix="import-", dir=ctx.dir) as work:
+        got = Path(work) / "download"
+        _get(o["url"], got, limit)
+        size = got.stat().st_size
+        if size == 0:
+            raise RenderError("the link gave an empty file")
+        ctx.stage("check", 0.6, "checking the file")
         try:
-            upload_api.complete_upload(upload_id, ctx.job.tenant_id, db)
-        except Exception as exc:
-            detail = getattr(exc, "detail", None) or str(exc)
-            raise RenderError(f"the file was refused: {detail}") from exc
-        project = make_project(
-            db, ctx.job.tenant_id, ProjectCreate(upload_id=upload_id, name=o.get("name"), folder=o.get("folder", "/"))
-        )
-        project_id, media_ms = project.id, project.duration_ms or 0
+            with session_scope() as db:
+                # Use ordinary upload admission, including current-plan storage and pending-count caps.
+                created = upload_api.create_upload(
+                    upload_api.UploadCreate(filename=name, size_bytes=size), ctx.job.tenant_id, db
+                )
+                upload_id = created.id
+                upload = db.scalar(
+                    select(Upload)
+                    .where(Upload.id == upload_id, Upload.tenant_id == ctx.job.tenant_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if upload is None or upload.status != UploadStatus.PENDING or upload.received_bytes != 0:
+                    raise RenderError("the import upload changed before it could be staged; import it again")
+                part = part_path(ctx.settings.data_dir, ctx.job.tenant_id, upload_id)
+                part.parent.mkdir(parents=True, exist_ok=True)
+                got.replace(part)
+                upload.received_bytes = size
+            ctx.stage("check", 0.7, "validating media")
+            with session_scope() as db:
+                completed = upload_api.complete_upload(upload_id, ctx.job.tenant_id, db)
+        except HTTPException as exc:
+            raise RenderError(f"the file was refused: {exc.detail}") from exc
+    ctx.stage("check", 0.95, "finalizing import")
+    media_ms = completed.duration_ms or 0
+    if not media_ms:
+        raise RenderError("the imported upload has no media duration")
+    # Upload completion has its own durable lifecycle. Only the winning job creates the project and usage charge.
+    # Unattached uploads from interrupted attempts remain subject to the ordinary upload retention policy.
     return {
         "kind": "studio_import",
-        "project_id": str(project_id),
-        "upload_id": str(upload_id),
+        "_import_settlement": {"upload_id": str(upload_id)},
         "size_bytes": size,
         "media_ms": media_ms,
         "usage": [meter.charge("media_minutes", meter.minutes(media_ms))],
@@ -797,19 +927,12 @@ RUNNERS = {
 
 
 def run(ctx: Context) -> dict:
-    """Run the job's kind and write its usage. Raises RenderError or ProviderError when it fails."""
+    """Run the job's kind; the worker commits usage with the winning terminal result."""
     runner = RUNNERS.get(ctx.job.kind)
     if runner is None:
         raise RenderError(f"unknown job kind {ctx.job.kind!r}")
     summary = runner(ctx)
-    charges = summary.pop("usage", [])
-    project_id = summary.get("project_id")
-    with session_scope() as db:
-        pid = uuid.UUID(project_id) if project_id else None
-        if pid is not None and db.get(StudioProject, pid) is None:
-            pid = None
-        meter.record(db, ctx.job.tenant_id, charges, ctx.job.id, pid)
-    summary["charged"] = charges
+    summary["charged"] = summary.pop("usage", [])
     ctx.on_progress(1.0, "done")
     return summary
 

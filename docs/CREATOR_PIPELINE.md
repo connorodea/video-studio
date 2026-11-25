@@ -315,3 +315,35 @@ the profile's exact channel IDs, then run the source through `run` once. Honor t
 policy, preserve his real voice and meaning, and reconcile receipts before reporting URLs. If credentials,
 eligibility or a required creator choice is missing, retain the prepared package and report the specific
 missing input. Never turn a scheduler acknowledgment into a claim that the video is live.
+
+
+### Optional AIVIDIO promotional captions (local review only)
+
+Existing assets and destinations are unbranded by default. Prepare the recording with `auto_publish`
+disabled, then explicitly select one asset and one configured target. Confirm that the recording is
+owned or its license permits the additional product promotion (including any paid-campaign terms).
+Check the actual destination before confirming its route; the CLI does not create a profile link
+or attach a related video.
+
+```bash
+video-studio-creator --config creator.json promotion RECORDING_ID clip-1 youtube-ACCOUNT \
+  --route related-demo --rights owned --confirm-destination
+video-studio-creator --config creator.json payload RECORDING_ID clip-1 youtube-ACCOUNT
+video-studio-creator --config creator.json promotion RECORDING_ID clip-1 youtube-ACCOUNT --route off
+```
+
+Use `profile` for a verified profile link, or `related-demo` for an actually attached YouTube Shorts
+demo. `site` is conservatively allowed only for LinkedIn posts and long YouTube/Facebook posts.
+The Shorts routes do not add an external description URL. The final destination-specific payload
+appends the approved CTA to the existing description, short content, or manual target override;
+it does not overwrite the base fields. A media checksum, format or target account change requires
+new approval. Over-limit captions are refused, never truncated. TikTok promotion requires explicit
+organic-brand disclosure settings and the existing consent tied to the exact final payload; story
+destinations are refused. Any other required advertising disclosures must remain in the original
+copy/settings. This is an operator attestation, not verification of ownership or platform approval.
+
+The command only edits a local prepared manifest and previews the validated payload. It does not
+upload, publish, attach links, or change old receipts; a changed payload cannot resubmit a previously
+acknowledged delivery. A running watcher may retain an older enabled policy, so any promotional manifest also refuses the\nautomatic publication path; use explicit `publish` after review and `reconcile` for receipts. To remove the added
+CTA use `--route off`; customer-supplied original copy remains untouched. Conversion telemetry and
+live platform acceptance are separate release gates.

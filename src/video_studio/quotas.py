@@ -48,6 +48,8 @@ class Usage:
     period_start: date
     render_seconds_used: int = 0
     jobs_running: int = 0
+    render_seconds_reserved: int = 0
+    clip_jobs_running: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,7 +98,26 @@ def next_period_start(period_start: date, anchor_day: int | None = None) -> date
     return date(year, month, _anchored_day(year, month, anchor_day or period_start.day))
 
 
-def check_admission(plan: Plan, usage: Usage, now: datetime, anchor_day: int | None = None) -> Decision:
+def clip_render_seconds(options: dict | None) -> int:
+    """Conservative output bound for a native clip bundle, not a separate commercial entitlement."""
+    options = options or {}
+    if not isinstance(options, dict):
+        return 0
+    try:
+        return max(0, int(options.get("count", 3))) * max(0, int(options.get("max_seconds", 60)))
+    except (TypeError, ValueError, OverflowError):
+        # A malformed legacy row cannot reach the rendering loop.
+        return 0
+
+
+def check_admission(
+    plan: Plan,
+    usage: Usage,
+    now: datetime,
+    anchor_day: int | None = None,
+    *,
+    requested_render_seconds: int = 0,
+) -> Decision:
     """Decide whether one more job may start under `plan`.
 
     Concurrency is checked before the monthly render-seconds budget. Denials
@@ -110,6 +131,22 @@ def check_admission(plan: Plan, usage: Usage, now: datetime, anchor_day: int | N
         reset = datetime.combine(next_period_start(usage.period_start, anchor_day), time.min, tzinfo=now.tzinfo)
         wait = ceil((reset - now).total_seconds())
         return Decision(allowed=False, reason="monthly render quota exceeded", retry_after_s=max(wait, 0))
+    requested = max(0, requested_render_seconds)
+    remaining = plan.monthly_render_seconds - usage.render_seconds_used
+    if requested > remaining:
+        reset = datetime.combine(next_period_start(usage.period_start, anchor_day), time.min, tzinfo=now.tzinfo)
+        return Decision(
+            allowed=False,
+            reason="requested clips exceed remaining monthly render quota; request fewer or shorter clips",
+            retry_after_s=max(ceil((reset - now).total_seconds()), 0),
+        )
+    available = remaining - usage.render_seconds_reserved
+    if requested > available or (requested == 0 and available <= 0):
+        return Decision(
+            allowed=False,
+            reason="monthly render quota is reserved by pending clip jobs; retry or request fewer or shorter clips",
+            retry_after_s=CONCURRENCY_RETRY_S,
+        )
     return Decision(allowed=True)
 
 

@@ -10,6 +10,7 @@ import { ThemeToggle } from "./ThemeToggle";
 
 const NAV: { href: string; label: string; icon: IconName }[] = [
   { href: "/", label: "Create", icon: "create" },
+  { href: "/clips", label: "Clips", icon: "film" },
   { href: "/agent", label: "Agent", icon: "spark" },
   { href: "/library", label: "Library", icon: "library" },
   { href: "/stats", label: "Stats", icon: "stats" },

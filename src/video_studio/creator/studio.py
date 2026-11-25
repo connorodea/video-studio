@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 
 from video_studio.client import Client, ClientError
+from video_studio.clip_integrity import bundle_integrity, verify_file
 from video_studio.creator.config import CreatorConfig, checked_origin
 from video_studio.creator.media import inspect_video, make_thumbnail, sha256_file
 from video_studio.creator.metadata import packaging, transcript_text, write_review
@@ -316,10 +317,20 @@ class CreatorStudio:
             if remote_name not in links:
                 raise StateError("Studio did not return the expected video artifact")
             self.client.download(links[remote_name], local)
-        qa = inspect_video(local, vertical=kind == "short")
         result = job.get("result") or {}
-        if remote_name == "output.mp4" and result.get("sha256") and sha256_file(local) != result["sha256"]:
-            raise StateError("downloaded video checksum differs from Studio's completed render")
+        if remote_name == "output.mp4":
+            if result.get("sha256") and sha256_file(local) != result["sha256"]:
+                raise StateError("downloaded video checksum differs from Studio's completed render")
+        else:
+            try:
+                integrity = bundle_integrity(result.get("clips", []))
+                if integrity:
+                    if remote_name not in integrity:
+                        raise ValueError("clip is missing from the completed render manifest")
+                    verify_file(local, integrity[remote_name])
+            except ValueError as exc:
+                raise StateError(str(exc)) from None
+        qa = inspect_video(local, vertical=kind == "short")
         expected_ms = (
             result.get("duration_ms")
             if remote_name == "output.mp4"

@@ -8,6 +8,7 @@ outside the known artifact set can be uploaded, linked or bulk-deleted.
 import re
 import uuid
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Protocol
 
 import boto3
@@ -52,6 +53,8 @@ class ObjectStore(Protocol):
     def presigned_get(self, key: str, ttl_s: int, filename: str) -> str: ...
 
     def exists(self, key: str) -> bool: ...
+
+    def object_size(self, key: str) -> int | None: ...
 
     def get_file(self, key: str, path: Path) -> None: ...
 
@@ -98,9 +101,13 @@ class S3ObjectStore(ObjectStore):
 
     def get_file(self, key: str, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(path.suffix + ".download")
-        self._client.download_file(self._bucket, key, str(tmp))
-        tmp.replace(path)
+        # Studio workers can fetch the same immutable source concurrently. Use a
+        # private staging directory on the destination filesystem so one transfer
+        # cannot overwrite or rename another transfer's temporary file.
+        with TemporaryDirectory(prefix=".vs-download-", dir=path.parent) as directory:
+            tmp = Path(directory) / "source"
+            self._client.download_file(self._bucket, key, str(tmp))
+            tmp.replace(path)
 
     def presigned_get(self, key: str, ttl_s: int, filename: str) -> str:
         if ttl_s <= 0:
@@ -120,6 +127,19 @@ class S3ObjectStore(ObjectStore):
                 return False
             raise
         return True
+
+    def object_size(self, key: str) -> int | None:
+        """Read the stored length with one HEAD; missing is distinct from an empty object."""
+        try:
+            response = self._client.head_object(Bucket=self._bucket, Key=key)
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code", "") in _NOT_FOUND:
+                return None
+            raise
+        size = response.get("ContentLength")
+        if type(size) is not int or size < 0:
+            raise ValueError("invalid object size")
+        return size
 
     def delete_prefix(self, prefix: str) -> int:
         """Delete every object under a tenants/<uuid>/ subtree and return how many were removed."""

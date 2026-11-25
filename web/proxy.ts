@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiUrl, isJobId } from "@/lib/api";
+import { billingReturnStatus } from "@/lib/billing";
 import { publicUrl } from "@/lib/publicUrl";
 
-const PUBLIC = ["/login", "/logout", "/api/auth", "/help", "/icon.svg", "/caption-styles", "/llms.txt"];
+const PUBLIC = ["/billing-return", "/login", "/logout", "/api/auth", "/help", "/icon.svg", "/caption-styles", "/llms.txt"];
 
 const JOB_PAGE = /^\/jobs\/([^/]+)$/;
 
@@ -28,9 +29,19 @@ async function missingJob(req: NextRequest, key: string): Promise<boolean> {
 
 export async function proxy(req: NextRequest): Promise<NextResponse> {
   const { pathname } = req.nextUrl;
+  const billing = pathname === "/" && req.method === "GET" ? billingReturnStatus(req.nextUrl.searchParams) : null;
+  if (billing) {
+    const destination = req.nextUrl.clone();
+    destination.pathname = "/billing-return";
+    destination.search = `?billing=${billing}`;
+    return NextResponse.rewrite(destination);
+  }
   if (PUBLIC.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return NextResponse.next();
   const key = req.cookies.get("vs_key")?.value;
   if (!key) {
+    if (pathname.startsWith("/api/billing/")) {
+      return NextResponse.json({ error: "Your session expired. Log in again and retry." }, { status: 401, headers: { "Cache-Control": "no-store" } });
+    }
     return NextResponse.redirect(publicUrl(req, "/login"));
   }
   if (await missingJob(req, key)) {

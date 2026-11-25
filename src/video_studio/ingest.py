@@ -64,6 +64,13 @@ class UploadRejected(ValueError):
     """The file is not a video we accept. The message is safe to show the user."""
 
 
+class UploadStorageConflict(ValueError):
+    """Acknowledged upload bytes are missing or inconsistent on disk."""
+
+
+_STORAGE_CONFLICT = "stored upload data does not match acknowledged bytes; delete this upload and start again"
+
+
 def upload_dir(data_dir: Path, tenant_id: uuid.UUID, upload_id: uuid.UUID) -> Path:
     return data_dir / "tenants" / str(tenant_id) / "uploads" / str(upload_id)
 
@@ -103,13 +110,31 @@ def check_extension(name: str) -> None:
 
 
 def append_chunk(path: Path, offset: int, data: bytes) -> int:
-    """Write `data` at `offset`; the caller has already checked offset == bytes received. Returns the new size."""
+    """Write at the committed offset, refusing missing prefixes instead of creating sparse files."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("r+b" if path.exists() else "wb") as f:
+    try:
+        f = path.open("r+b")
+    except FileNotFoundError:
+        if offset:
+            raise UploadStorageConflict(_STORAGE_CONFLICT) from None
+        f = path.open("x+b")
+    with f:
+        if f.seek(0, 2) < offset:
+            raise UploadStorageConflict(_STORAGE_CONFLICT)
         f.seek(offset)
         f.write(data)
         f.truncate()
         return f.tell()
+
+
+def require_complete_part(path: Path, expected: int) -> None:
+    """Refuse a missing, short or oversized file before claiming completion."""
+    try:
+        actual = path.stat().st_size
+    except FileNotFoundError:
+        raise UploadStorageConflict(_STORAGE_CONFLICT) from None
+    if actual != expected:
+        raise UploadStorageConflict(_STORAGE_CONFLICT)
 
 
 def sniff(path: Path) -> str:
@@ -369,15 +394,36 @@ def restore_part(data_dir: Path, tenant_id: uuid.UUID, upload_id: uuid.UUID) -> 
 
 
 def uses_upload(upload_id):
-    """SQL condition: a job made from this upload, as its source video or as its voiceover.
+    """SQL condition: a job using this upload directly, as a voiceover, or through its Studio project.
 
+    The project lookup also protects Studio jobs queued before source_upload_id was populated. It is tenant
+    correlated, and does not make an inactive project retain its source beyond the ordinary upload TTL.
     `upload_id` is a UUID, or a column such as Upload.id for a correlated subquery."""
-    from sqlalchemy import String, cast, or_
+    from sqlalchemy import String, cast, exists, or_, select
 
-    from video_studio.db import Job
+    from video_studio.db import Job, StudioProject
 
     ref = str(upload_id) if isinstance(upload_id, uuid.UUID) else cast(upload_id, String)
-    return or_(Job.source_upload_id == upload_id, Job.options["voiceover_upload_id"].as_string() == ref)
+    via_project = exists(
+        select(StudioProject.id)
+        .where(
+            StudioProject.upload_id == upload_id,
+            StudioProject.tenant_id == Job.tenant_id,
+            cast(StudioProject.id, String) == Job.options["project_id"].as_string(),
+            Job.kind.in_(("studio_transcribe", "studio_render", "studio_clips", "studio_cleanup", "studio_revoice")),
+        )
+        .correlate_except(StudioProject)
+    )
+    return or_(Job.source_upload_id == upload_id, Job.options["voiceover_upload_id"].as_string() == ref, via_project)
+
+
+def workflow_uses_upload(upload_id):
+    """Keep a source through the durable handoff between native jobs."""
+    from sqlalchemy import exists
+
+    from video_studio.db import ClipWorkflow
+
+    return exists().where(ClipWorkflow.upload_id == upload_id, ClipWorkflow.state.in_(ClipWorkflow.ACTIVE))
 
 
 def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
@@ -391,7 +437,10 @@ def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
     from video_studio.quotas import PENDING_UPLOAD_TTL, READY_UPLOAD_TTL
 
     now = utcnow()
-    in_use = exists().where(uses_upload(Upload.id), Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING]))
+    in_use = or_(
+        exists().where(uses_upload(Upload.id), Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])),
+        workflow_uses_upload(Upload.id),
+    )
     q = select(Upload).where(
         or_(
             and_(Upload.status == UploadStatus.PENDING, Upload.created_at < now - PENDING_UPLOAD_TTL),
@@ -405,11 +454,25 @@ def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
         restore_part(settings.data_dir, upload.tenant_id, upload.id)
         upload.status, upload.check_started_at = UploadStatus.PENDING, None
     expired = db.execute(q.with_for_update(skip_locked=True, of=Upload)).scalars().all()
+    deleted = 0
     for upload in expired:
+        # The selection's snapshot can predate a queue transaction that committed before this row
+        # was locked. Re-read dependencies in a fresh statement while holding the upload lock;
+        # new queue transactions now wait, and already committed jobs are visible.
+        if upload.status == UploadStatus.READY and db.scalar(
+            select(
+                or_(
+                    exists().where(uses_upload(upload.id), Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])),
+                    workflow_uses_upload(upload.id),
+                )
+            )
+        ):
+            continue
         delete_upload_files(settings, upload.tenant_id, upload.id)
         reason = "expired before completion" if upload.status == UploadStatus.PENDING else "expired unused"
         upload.status, upload.deleted_at, upload.error = UploadStatus.DELETED, now, reason
-    return len(expired)
+        deleted += 1
+    return deleted
 
 
 def delete_upload_files(settings, tenant_id: uuid.UUID, upload_id: uuid.UUID) -> None:

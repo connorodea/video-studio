@@ -258,6 +258,169 @@ def test_clips_are_vertical_videos_with_a_score_file(client, make_tenant, tmp_pa
 
 
 @needs_ffmpeg
+@pytest.mark.parametrize("operation", ["transcribe", "clips"])
+def test_studio_jobs_protect_their_source_until_cancelled(client, make_tenant, media_bytes, monkeypatch, operation):
+    _, h = make_tenant("source-protection")
+    project = transcribed(client, h, media_bytes)
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    response = client.post(f"/v1/studio/projects/{project['id']}/{operation}", json={}, headers=h)
+    assert response.status_code == 202, response.text
+    job = response.json()
+    assert job["status"] == "queued" and job["source_upload_id"] == project["upload_id"]
+    source_url = f"/v1/uploads/{project['upload_id']}"
+    assert client.delete(source_url, headers=h).status_code == 409
+    assert client.post(f"/v1/jobs/{job['id']}/cancel", headers=h).status_code == 200
+    assert client.delete(source_url, headers=h).json()["status"] == "deleted"
+    unavailable = client.post(f"/v1/studio/projects/{project['id']}/transcribe", json={}, headers=h)
+    assert unavailable.status_code == 409 and "source upload" in unavailable.json()["detail"]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("state", ["queued", "running"])
+def test_active_studio_jobs_survive_upload_expiry_then_release_source(
+    client, make_tenant, media_bytes, monkeypatch, data_dir, legacy, state
+):
+    from video_studio.config import get_settings
+    from video_studio.db import Job, JobStatus, Upload, session_scope, utcnow
+    from video_studio.ingest import expire_uploads, source_path
+    from video_studio.quotas import READY_UPLOAD_TTL
+
+    tenant_id, h = make_tenant("studio-ttl")
+    project = transcribed(client, h, media_bytes)
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    response = client.post(f"/v1/studio/projects/{project['id']}/clips", json={}, headers=h)
+    assert response.status_code == 202, response.text
+    job_id, upload_id = uuid.UUID(response.json()["id"]), uuid.UUID(project["upload_id"])
+    with session_scope() as db:
+        job = db.get(Job, job_id)
+        job.status = JobStatus(state)
+        if legacy:
+            job.source_upload_id = None
+        db.get(Upload, upload_id).completed_at = utcnow() - READY_UPLOAD_TTL * 2
+    with session_scope() as db:
+        assert expire_uploads(db, get_settings(), uuid.UUID(tenant_id)) == 0
+    path = source_path(data_dir, uuid.UUID(tenant_id), upload_id)
+    assert path.exists()
+    assert client.delete(f"/v1/uploads/{upload_id}", headers=h).status_code == 409
+    with session_scope() as db:
+        db.get(Job, job_id).status = JobStatus.CANCELLED
+    with session_scope() as db:
+        assert expire_uploads(db, get_settings(), uuid.UUID(tenant_id)) == 1
+    assert not path.exists()
+    assert client.get(f"/v1/uploads/{upload_id}", headers=h).json()["status"] == "deleted"
+
+
+@needs_ffmpeg
+def test_foreign_legacy_job_cannot_pin_another_tenants_upload(client, make_tenant, media_bytes):
+    from video_studio.config import get_settings
+    from video_studio.db import Job, Upload, session_scope, utcnow
+    from video_studio.ingest import expire_uploads
+    from video_studio.quotas import READY_UPLOAD_TTL
+
+    mine, h = make_tenant("mine")
+    foreign, _ = make_tenant("foreign")
+    project = project_from(client, h, media_bytes)
+    with session_scope() as db:
+        db.add(
+            Job(
+                tenant_id=uuid.UUID(foreign),
+                kind="studio_clips",
+                topic="invalid foreign reference",
+                options={"project_id": project["id"]},
+            )
+        )
+        db.get(Upload, uuid.UUID(project["upload_id"])).completed_at = utcnow() - READY_UPLOAD_TTL * 2
+    with session_scope() as db:
+        assert expire_uploads(db, get_settings(), uuid.UUID(mine)) == 1
+
+
+@needs_ffmpeg
+def test_expiry_rechecks_jobs_after_locking_candidates(client, make_tenant, media_bytes):
+    from sqlalchemy import event
+
+    from video_studio.config import get_settings
+    from video_studio.db import Job, Upload, session_scope, utcnow
+    from video_studio.ingest import expire_uploads
+    from video_studio.quotas import READY_UPLOAD_TTL
+
+    tenant_id, h = make_tenant("expiry-snapshot")
+    project = project_from(client, h, media_bytes)
+    upload_id = uuid.UUID(project["upload_id"])
+    with session_scope() as db:
+        db.get(Upload, upload_id).completed_at = utcnow() - READY_UPLOAD_TTL * 2
+    committed = []
+
+    def after_candidates(connection, cursor, statement, parameters, context, executemany):
+        if committed or "FOR UPDATE OF uploads SKIP LOCKED" not in statement:
+            return
+        # A second transaction publishes a legacy Studio dependency after the candidate snapshot.
+        # Its JSON project reference has no Upload FK, so it can commit while the sweep holds the row.
+        # The sweep must check again rather than treating its previously eligible list as final.
+        with session_scope() as writer:
+            job = Job(
+                tenant_id=uuid.UUID(tenant_id),
+                kind="studio_clips",
+                topic="committed after expiry snapshot",
+                options={"project_id": project["id"]},
+            )
+            writer.add(job)
+            writer.flush()
+            committed.append(job.id)
+
+    with session_scope() as db:
+        connection = db.connection()
+        event.listen(connection, "after_cursor_execute", after_candidates)
+        try:
+            assert expire_uploads(db, get_settings(), uuid.UUID(tenant_id)) == 0
+        finally:
+            event.remove(connection, "after_cursor_execute", after_candidates)
+    assert committed
+    assert client.get(f"/v1/uploads/{upload_id}", headers=h).json()["status"] == "ready"
+
+
+@needs_ffmpeg
+def test_purging_transcription_files_preserves_the_project_source(client, make_tenant, media_bytes):
+    _, h = make_tenant("purge-transcript")
+    project = transcribed(client, h, media_bytes)
+    job = client.get("/v1/jobs", headers=h).json()[0]
+    response = client.post(f"/v1/jobs/{job['id']}/purge", json={"confirm_downloaded": True}, headers=h)
+    assert response.status_code == 200, response.text
+    assert response.json()["purged_at"] is not None
+    assert client.get(f"/v1/uploads/{project['upload_id']}", headers=h).json()["status"] == "ready"
+    again = run(client, h, client.post(f"/v1/studio/projects/{project['id']}/transcribe", json={}, headers=h))
+    assert again["status"] == "succeeded", again["error"]
+
+
+@needs_ffmpeg
+def test_clips_require_words_and_respect_the_plan_before_queueing(client, make_tenant, media_bytes, monkeypatch):
+    _, h = make_tenant("free-clips", plan="free")
+    project = project_from(client, h, media_bytes)
+    url = f"/v1/studio/projects/{project['id']}"
+    missing = client.post(f"{url}/clips", json={}, headers=h)
+    assert missing.status_code == 409 and "transcribe" in missing.json()["detail"]
+    assert client.get("/v1/jobs", headers=h).json() == []
+    finished = run(client, h, client.post(f"{url}/transcribe", json={}, headers=h))
+    assert finished["status"] == "succeeded"
+    too_long = client.post(f"{url}/clips", json={"max_seconds": 61}, headers=h)
+    assert too_long.status_code == 422 and "60 s" in too_long.json()["detail"]
+    assert len(client.get("/v1/jobs", headers=h).json()) == 1
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    allowed = client.post(f"{url}/clips", json={"max_seconds": 60}, headers=h)
+    assert allowed.status_code == 202, allowed.text
+
+
+@needs_ffmpeg
+def test_clips_refuse_an_empty_transcript_without_spending_a_job(client, make_tenant, media_bytes, monkeypatch):
+    monkeypatch.setattr("video_studio.studio.jobs.make_transcriber", lambda *args: lambda *args: ([], "en"))
+    _, h = make_tenant("silent-source")
+    project = transcribed(client, h, media_bytes)
+    response = client.post(f"/v1/studio/projects/{project['id']}/clips", json={}, headers=h)
+    assert response.status_code == 409 and "transcript" in response.json()["detail"]
+    assert len(client.get("/v1/jobs", headers=h).json()) == 1
+
+
+@needs_ffmpeg
 @pytest.mark.render
 def test_cleanup_makes_a_new_project_with_the_same_words(client, make_tenant, media_bytes, tmp_path):
     _, h = make_tenant("studio")
@@ -370,6 +533,7 @@ def test_projects_are_private_to_their_tenant(client, make_tenant, media_bytes):
         ("post", f"{url}/transcribe", {}),
         ("post", f"{url}/edits", {"ops": [{"op": "reset"}]}),
         ("post", f"{url}/render", {}),
+        ("post", f"{url}/clips", {}),
         ("get", f"{url}/transcript", None),
         ("get", f"{url}/timeline", None),
         ("get", f"{url}/edits", None),
@@ -377,6 +541,7 @@ def test_projects_are_private_to_their_tenant(client, make_tenant, media_bytes):
         r = getattr(client, method)(path, headers=theirs, **({"json": body} if body is not None else {}))
         assert r.status_code == 404, (method, path, r.status_code)
     assert client.get("/v1/studio/projects", headers=theirs).json() == []
+    assert client.get(f"/v1/studio/projects?upload_id={p['upload_id']}", headers=theirs).json() == []
     assert client.get("/v1/studio/projects").status_code == 401
 
 
@@ -457,6 +622,107 @@ def test_idempotency_key_returns_the_first_job(client, make_tenant, media_bytes)
     b = client.post(url, json={}, headers={**h, "Idempotency-Key": "k1"}).json()
     assert a["id"] == b["id"]
     assert client.post(url, json={"language": "fr"}, headers={**h, "Idempotency-Key": "k1"}).status_code == 409
+
+
+@needs_ffmpeg
+def test_clip_replay_survives_a_plan_and_transcript_change(client, make_tenant, media_bytes, monkeypatch):
+    from video_studio.db import StudioProject, Tenant, session_scope
+
+    tenant_id, h = make_tenant("clip-replay", plan="business")
+    project = transcribed(client, h, media_bytes)
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    url = f"/v1/studio/projects/{project['id']}/clips"
+    headers, body = {**h, "Idempotency-Key": "accepted-clips"}, {"max_seconds": 90}
+    accepted = client.post(url, json=body, headers=headers)
+    assert accepted.status_code == 202, accepted.text
+    with session_scope() as db:
+        db.get(Tenant, uuid.UUID(tenant_id)).plan = "free"
+        db.get(StudioProject, uuid.UUID(project["id"])).transcript = {"words": []}
+    replay = client.post(url, json=body, headers=headers)
+    assert replay.status_code == 202 and replay.json()["id"] == accepted.json()["id"]
+    assert client.post(url, json=body, headers=h).status_code == 409
+
+
+@needs_ffmpeg
+def test_upload_project_recovery_filters_before_the_list_limit(client, make_tenant, media_bytes):
+    from datetime import timedelta
+
+    from video_studio.db import StudioProject, session_scope, utcnow
+
+    tenant_id, h = make_tenant("project-recovery")
+    wanted = project_from(client, h, media_bytes)
+    other = project_from(client, h, media_bytes)
+    with session_scope() as db:
+        db.get(StudioProject, uuid.UUID(wanted["id"])).created_at = utcnow() - timedelta(days=1)
+        db.add_all(
+            StudioProject(
+                tenant_id=uuid.UUID(tenant_id), name=f"Newer project {i}", upload_id=uuid.UUID(other["upload_id"])
+            )
+            for i in range(100)
+        )
+    recovered = client.get(f"/v1/studio/projects?upload_id={wanted['upload_id']}&limit=100", headers=h)
+    assert recovered.status_code == 200
+    assert [project["id"] for project in recovered.json()] == [wanted["id"]]
+    assert client.get("/v1/studio/projects?upload_id=invalid", headers=h).status_code == 422
+    assert client.delete(f"/v1/studio/projects/{wanted['id']}", headers=h).status_code == 200
+    assert client.get(f"/v1/studio/projects?upload_id={wanted['upload_id']}", headers=h).json() == []
+
+
+@needs_ffmpeg
+def test_simultaneous_studio_retries_share_one_job_at_the_free_plan_limit(
+    client, make_tenant, media_bytes, monkeypatch
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from video_studio import usage
+
+    _, h = make_tenant("concurrent-replay", plan="free")
+    project = project_from(client, h, media_bytes)
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    admission, started = usage.admit, Barrier(2)
+
+    def together(db, tenant_id, now):
+        started.wait(timeout=10)
+        return admission(db, tenant_id, now)
+
+    monkeypatch.setattr(usage, "admit", together)
+
+    def request():
+        return client.post(
+            f"/v1/studio/projects/{project['id']}/transcribe",
+            json={},
+            headers={**h, "Idempotency-Key": "one-attempt"},
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = list(pool.map(lambda _: request(), range(2)))
+    assert first.status_code == second.status_code == 202, (first.text, second.text)
+    assert first.json()["id"] == second.json()["id"]
+    assert len(client.get("/v1/jobs", headers=h).json()) == 1
+
+
+@needs_ffmpeg
+def test_studio_broker_failure_is_reported_and_does_not_strand_a_queued_job(
+    client, make_tenant, media_bytes, monkeypatch
+):
+    _, h = make_tenant("broker-failure")
+    project = project_from(client, h, media_bytes)
+    calls = []
+
+    def unavailable(job_id):
+        calls.append(job_id)
+        raise RuntimeError("broker unavailable")
+
+    monkeypatch.setattr("video_studio.worker.enqueue", unavailable)
+    url, headers = f"/v1/studio/projects/{project['id']}/transcribe", {**h, "Idempotency-Key": "broker-attempt"}
+    response = client.post(url, json={}, headers=headers)
+    assert response.status_code == 503 and response.json()["detail"] == "job queue unavailable"
+    replay = client.post(url, json={}, headers=headers)
+    assert replay.status_code == 202 and replay.json()["status"] == "failed"
+    assert replay.json()["error"] == "could not enqueue job"
+    assert replay.json()["finished_at"] is not None
+    assert len(calls) == len(client.get("/v1/jobs", headers=h).json()) == 1
 
 
 def test_studio_jobs_have_their_own_rate_limit_per_key(client, make_tenant, monkeypatch):
@@ -571,8 +837,10 @@ def test_audio_only_media_is_edited_and_rendered_as_audio(client, make_tenant, t
     assert client.get(f"{url}/timeline?format=edl", headers=h).status_code == 200
     no_picture = run(client, h, client.post(f"{url}/render", json={"aspect": "9:16"}, headers=h))
     assert no_picture["status"] == "failed" and "no picture" in no_picture["error"]
-    clips = run(client, h, client.post(f"{url}/clips", json={}, headers=h))
-    assert clips["status"] == "failed" and "audio only" in clips["error"]
+    previous_jobs = len(client.get("/v1/jobs", headers=h).json())
+    clips = client.post(f"{url}/clips", json={}, headers=h)
+    assert clips.status_code == 409 and "audio only" in clips.json()["detail"]
+    assert len(client.get("/v1/jobs", headers=h).json()) == previous_jobs
 
 
 def test_real_job_timeline_points_at_media_inside_the_job_so_resolve_accepts_it(tmp_path):
@@ -650,3 +918,89 @@ def test_render_reaches_resolve_when_it_is_available(client, make_tenant, media_
     [media] = plan["media_paths"]
     assert Path(media).resolve().parent == Path(plan["timeline_path"]).resolve().parent and Path(media).is_file()
     assert download(client, h, job["id"], "output.mp4", tmp_path).stat().st_size > 0
+
+
+@needs_ffmpeg
+def test_concurrent_clip_bundles_reserve_the_remaining_render_budget(client, make_tenant, media_bytes, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from video_studio.db import Job, JobStatus, session_scope, utcnow
+
+    tenant_id, h = make_tenant("clip-budget-race", plan="pro")
+    project = transcribed(client, h, media_bytes)
+    url = f"/v1/studio/projects/{project['id']}/clips"
+    with session_scope() as db:
+        db.add(
+            Job(
+                tenant_id=uuid.UUID(tenant_id),
+                topic="earlier exports",
+                status=JobStatus.SUCCEEDED,
+                result={"duration_ms": 5_800_000},
+                finished_at=utcnow(),
+            )
+        )
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    barrier = Barrier(2)
+    body = {"count": 3, "max_seconds": 60}
+
+    def submit(index):
+        barrier.wait(timeout=10)
+        return client.post(url, json=body, headers={**h, "Idempotency-Key": f"bundle-{index}"})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replies = list(pool.map(submit, range(2)))
+    assert sorted(reply.status_code for reply in replies) == [202, 429]
+    accepted_index = next(i for i, reply in enumerate(replies) if reply.status_code == 202)
+    accepted = replies[accepted_index].json()
+    usage = client.get("/v1/account", headers=h).json()["usage"]
+    assert usage["render_seconds_used"] == 5800
+    assert usage["render_seconds_reserved"] == 180
+
+    replay = client.post(url, json=body, headers={**h, "Idempotency-Key": f"bundle-{accepted_index}"})
+    assert replay.status_code == 202 and replay.json()["id"] == accepted["id"]
+    assert client.get("/v1/account", headers=h).json()["usage"]["render_seconds_reserved"] == 180
+
+    cancelled = client.post(f"/v1/jobs/{accepted['id']}/cancel", headers=h)
+    assert cancelled.status_code == 200
+    assert client.get("/v1/account", headers=h).json()["usage"]["render_seconds_reserved"] == 0
+    retry = client.post(url, json=body, headers={**h, "Idempotency-Key": f"bundle-{1 - accepted_index}"})
+    assert retry.status_code == 202, retry.text
+    # Settlement replaces the conservative reservation with measured output, not both.
+    with session_scope() as db:
+        row = db.get(Job, uuid.UUID(retry.json()["id"]))
+        row.status, row.finished_at, row.result = JobStatus.SUCCEEDED, utcnow(), {"duration_ms": 10_700}
+    usage = client.get("/v1/account", headers=h).json()["usage"]
+    assert usage["render_seconds_reserved"] == 0 and usage["render_seconds_used"] == 5811
+
+
+def test_clip_reservations_survive_billing_rollover_and_are_tenant_scoped(client, make_tenant):
+    from datetime import timedelta
+
+    from video_studio.db import Job, JobStatus, session_scope, utcnow
+
+    tenant_id, h = make_tenant("clip-old-reservation", plan="pro")
+    _, other = make_tenant("clip-other-tenant", plan="pro")
+    with session_scope() as db:
+        job = Job(
+            tenant_id=uuid.UUID(tenant_id),
+            kind="studio_clips",
+            topic="prior-period bundle",
+            status=JobStatus.QUEUED,
+            options={"count": 2, "max_seconds": 40},
+            created_at=utcnow() - timedelta(days=40),
+        )
+        db.add(job)
+        db.flush()
+        job_id = job.id
+    assert client.get("/v1/account", headers=h).json()["usage"]["render_seconds_reserved"] == 80
+    assert client.get("/v1/account", headers=other).json()["usage"]["render_seconds_reserved"] == 0
+    with session_scope() as db:
+        job = db.get(Job, job_id)
+        job.status = JobStatus.RUNNING
+    assert client.get("/v1/account", headers=h).json()["usage"]["render_seconds_reserved"] == 80
+    with session_scope() as db:
+        job = db.get(Job, job_id)
+        job.status = JobStatus.FAILED
+        job.finished_at = utcnow()
+    assert client.get("/v1/account", headers=h).json()["usage"]["render_seconds_reserved"] == 0

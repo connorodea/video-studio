@@ -13,21 +13,34 @@ that render them. Everything is tenant-scoped through the API key, long work is 
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, and_, cast, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from video_studio import edit_ops as eo
 from video_studio.api import DbSession, JobOut, TenantId, _out
 from video_studio.config import get_settings
-from video_studio.db import Job, StudioEdit, StudioProject, Upload, UploadStatus, utcnow
+from video_studio.db import (
+    ClipWorkflow,
+    Job,
+    JobStatus,
+    StudioEdit,
+    StudioProject,
+    Tenant,
+    Upload,
+    UploadStatus,
+    session_scope,
+    utcnow,
+)
 from video_studio.observability import audit
 from video_studio.studio import textedit
 from video_studio.studio import transcript as tr
@@ -120,10 +133,54 @@ def owned_project(db: Session, tenant_id: uuid.UUID, project_id: uuid.UUID, lock
     q = select(StudioProject).where(
         StudioProject.id == project_id, StudioProject.tenant_id == tenant_id, StudioProject.deleted_at.is_(None)
     )
-    project = db.execute(q.with_for_update() if lock else q).scalar_one_or_none()
+    project = db.execute(
+        q.with_for_update().execution_options(populate_existing=True) if lock else q
+    ).scalar_one_or_none()
     if project is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
     return project
+
+
+def _active_clip_workflow(db: Session, tenant_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+    return db.scalar(
+        select(ClipWorkflow.id)
+        .where(
+            ClipWorkflow.tenant_id == tenant_id,
+            ClipWorkflow.project_id == project_id,
+            ClipWorkflow.state.in_(ClipWorkflow.ACTIVE),
+        )
+        .limit(1)
+    )
+
+
+def _require_workflow_idle(db: Session, tenant_id: uuid.UUID, project_id: uuid.UUID) -> None:
+    # Call only while holding the project row lock. Workflow admission uses that same
+    # lock; no tenant lock is needed by edits/deletion, avoiding a reverse lock order.
+    if _active_clip_workflow(db, tenant_id, project_id) is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "a clipping workflow is active for this project; cancel it or wait for completion",
+        )
+
+
+def _require_native_stage_idle(
+    db: Session, tenant_id: uuid.UUID, project_id: uuid.UUID, *, allow_parallel_clips: bool = False
+) -> None:
+    # Call only under the project lock. Never lock job rows here: worker claims
+    # take Job -> Tenant. Parallel read-only clip bundles can share a stable cut.
+    kinds = ("studio_transcribe",) if allow_parallel_clips else ("studio_transcribe", "studio_clips")
+    active = db.scalar(
+        select(Job.id)
+        .where(
+            Job.tenant_id == tenant_id,
+            Job.kind.in_(kinds),
+            Job.status.in_((JobStatus.QUEUED, JobStatus.RUNNING)),
+            Job.options["project_id"].as_string() == str(project_id),
+        )
+        .limit(1)
+    )
+    if active is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "a transcription or clip job is already active for this project")
 
 
 def _unique_name(db: Session, tenant_id: uuid.UUID, base: str) -> str:
@@ -176,18 +233,9 @@ def make_project(db: Session, tenant_id: uuid.UUID, body: ProjectCreate) -> Stud
 # ---------- jobs ----------
 
 
-def queue(
-    db: Session,
-    tenant_id: uuid.UUID,
-    kind: str,
-    topic: str,
-    options: dict,
-    idempotency_key: str | None = None,
-) -> JobOut:
-    """Queue a studio job after the plan's quota says yes. A repeated idempotency key answers with the first job."""
-    from video_studio.usage import admit
-    from video_studio.worker import enqueue
-
+def _replayed_job(
+    db: Session, tenant_id: uuid.UUID, kind: str, options: dict, idempotency_key: str | None
+) -> JobOut | None:
     if idempotency_key:
         existing = db.execute(
             select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key)
@@ -196,22 +244,163 @@ def queue(
             if existing.kind != kind or (existing.options or {}) != options:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different request")
             return _out(existing)
-    decision = admit(db, tenant_id, utcnow())
+    return None
+
+
+def _prepare_job(
+    db: Session,
+    tenant_id: uuid.UUID,
+    kind: str,
+    topic: str,
+    options: dict,
+    idempotency_key: str | None = None,
+    *,
+    workflow_id: uuid.UUID | None = None,
+) -> tuple[Job, bool]:
+    """Prepare a native job inside the caller's transaction; dispatch only after commit."""
+    from video_studio.quotas import clip_render_seconds
+    from video_studio.usage import admit, plan_for
+
+    # admit() locks this tenant. Checking the key while holding that lock makes simultaneous retries
+    # replay the committed job, including when that first job has just used the last concurrency slot.
+    now = utcnow()
+    if kind == "studio_clips":
+        decision = admit(
+            db,
+            tenant_id,
+            now,
+            requested_render_seconds=clip_render_seconds(options),
+            transfer_workflow_id=workflow_id,
+        )
+    else:
+        decision = admit(db, tenant_id, now)
+    if idempotency_key:
+        existing = db.execute(
+            select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key)
+        ).scalar_one_or_none()
+        if existing is not None:
+            if existing.kind != kind or (existing.options or {}) != options:
+                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different request")
+            return existing, False
+    project = None
+    project_id = options.get("project_id")
+    if project_id and kind in ("studio_transcribe", "studio_clips"):
+        # Serialize competing direct stage submissions against workflow creation.
+        # Replays above remain valid even while another workflow owns the project.
+        project = owned_project(db, tenant_id, uuid.UUID(project_id), lock=True)
+        if workflow_id is None:
+            _require_workflow_idle(db, tenant_id, project.id)
+            _require_native_stage_idle(db, tenant_id, project.id, allow_parallel_clips=kind == "studio_clips")
+        # The initial clip validation is outside the project lock. Recheck the
+        # current transcript, which a just-completed transcription may have reset.
+        if kind == "studio_clips" and not (project.transcript or {}).get("words"):
+            raise HTTPException(status.HTTP_409_CONFLICT, "finding clips needs a transcript; transcribe the project first")
+        if kind == "studio_clips" and project.edl:
+            # Use the authoritative kept spans, not the cached duration or the
+            # original recording length. The project lock protects this check
+            # from an edit racing native admission or a durable handoff.
+            try:
+                cut_duration_ms = eo.Edl.from_json(project.edl).duration_ms
+            except (KeyError, TypeError, ValueError) as exc:
+                raise HTTPException(status.HTTP_409_CONFLICT, "the project cut is invalid; reset its edits") from exc
+            if cut_duration_ms < int(options.get("min_seconds", 20)) * 1000:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    "edited cut is shorter than min_seconds; restore more footage or request shorter clips",
+                )
+    if kind == "studio_clips":
+        # The earlier request validation may have raced an entitlement change. admit()
+        # holds the tenant lock and refreshed the plan before creating the reservation.
+        plan = plan_for(db.get(Tenant, tenant_id, populate_existing=True))
+        if int(options.get("max_seconds", 60)) > plan.max_video_seconds:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"max_seconds exceeds this plan's {plan.max_video_seconds} s per-video limit; request shorter clips",
+            )
     if not decision.allowed:
-        db.rollback()
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
             decision.reason,
             headers={"Retry-After": str(decision.retry_after_s or 60)},
         )
+    source_upload_id = None
+    if project_id:
+        if project is None:
+            project = owned_project(db, tenant_id, uuid.UUID(project_id))
+        if project.upload_id is not None:
+            # Deletion and expiry take this same lock. Hold it until the new job is committed so
+            # neither can remove a source between admission and recording the active dependency.
+            source = db.execute(
+                select(Upload)
+                .where(Upload.id == project.upload_id, Upload.tenant_id == tenant_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            ).scalar_one_or_none()
+            if source is None or source.status != UploadStatus.READY:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "the project's source upload is no longer available; upload it again"
+                )
+            source_upload_id = source.id
     job = Job(
-        tenant_id=tenant_id, topic=topic[:500] or kind, kind=kind, options=options, idempotency_key=idempotency_key
+        tenant_id=tenant_id,
+        topic=topic[:500] or kind,
+        kind=kind,
+        options=options,
+        source_upload_id=source_upload_id,
+        idempotency_key=idempotency_key,
     )
     db.add(job)
-    db.commit()
-    audit("studio.job_queued", job_id=str(job.id), kind=kind)
-    enqueue(job.id)
-    db.refresh(job)
+    db.flush()
+    return job, True
+
+
+def _dispatch_prepared_job(db: Session, job: Job) -> None:
+    from video_studio.api import _enqueue_all
+
+    audit("studio.job_queued", job_id=str(job.id), kind=job.kind)
+    _enqueue_all(db, [job])
+
+
+def _dispatch_workflow_stage(job_id: uuid.UUID, kind: str) -> None:
+    """Best-effort wakeup for an already committed native workflow job.
+
+    A broker exception does not prove non-delivery. Leave the authoritative job
+    row untouched; the existing lost-job reaper can resend its exact ID.
+    """
+    import logging
+
+    from video_studio.worker import enqueue
+
+    audit("studio.job_queued", job_id=str(job_id), kind=kind)
+    try:
+        enqueue(job_id)
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "clipping workflow dispatch uncertain for native job %s (%s); lost-job recovery will retry",
+            job_id,
+            type(exc).__name__,
+        )
+        audit("studio.workflow_dispatch_uncertain", job_id=str(job_id), kind=kind)
+
+
+def queue(
+    db: Session,
+    tenant_id: uuid.UUID,
+    kind: str,
+    topic: str,
+    options: dict,
+    idempotency_key: str | None = None,
+) -> JobOut:
+    """Queue a native Studio job, preserving existing idempotent replay and broker behavior."""
+    try:
+        job, created = _prepare_job(db, tenant_id, kind, topic, options, idempotency_key)
+    except HTTPException:
+        db.rollback()
+        raise
+    if created:
+        db.commit()
+        _dispatch_prepared_job(db, job)
+        db.refresh(job)
     return _out(job)
 
 
@@ -324,8 +513,34 @@ def import_media(
 
 
 @router.post("/v1/studio/projects", status_code=status.HTTP_201_CREATED, response_model=ProjectOut)
-def create_project(body: ProjectCreate, tenant_id: TenantId, db: DbSession) -> ProjectOut:
+def create_project(
+    body: ProjectCreate, tenant_id: TenantId, db: DbSession, idempotency_key: IdempotencyKey = None
+) -> ProjectOut:
+    """Create an editable project, or replay the original creation using a tenant-scoped key."""
+    request_hash = None
+    if idempotency_key is not None:
+        if not idempotency_key.strip():
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "idempotency key must not be empty")
+        # Hash the validated creation request, not the mutable project name or source state.
+        canonical = json.dumps(body.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        request_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        # Serialize same-tenant creation requests before reading the receipt. The DB uniqueness
+        # constraint is the durable invariant; the tenant lock avoids racing inserts.
+        db.execute(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
+        existing = db.execute(
+            select(StudioProject).where(
+                StudioProject.tenant_id == tenant_id, StudioProject.creation_key == idempotency_key
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            if existing.creation_request_hash != request_hash:
+                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different request")
+            if existing.deleted_at is not None:
+                raise HTTPException(status.HTTP_410_GONE, "the project created by this request was deleted")
+            return _out_project(db, existing)
     project = make_project(db, tenant_id, body)
+    project.creation_key = idempotency_key
+    project.creation_request_hash = request_hash
     db.commit()
     audit("studio.project_created", project_id=str(project.id), via="api")
     return _out_project(db, project)
@@ -340,8 +555,11 @@ def list_projects(
     q: Annotated[str | None, Query(max_length=200, description="words in the name or the transcript")] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     before: datetime | None = None,
+    upload_id: uuid.UUID | None = None,
 ) -> list[ProjectOut]:
     query = select(StudioProject).where(StudioProject.tenant_id == tenant_id, StudioProject.deleted_at.is_(None))
+    if upload_id is not None:
+        query = query.where(StudioProject.upload_id == upload_id)
     if folder is not None:
         try:
             folder = clean_folder(folder)
@@ -403,6 +621,8 @@ def update_project(project_id: uuid.UUID, body: ProjectUpdate, tenant_id: Tenant
 def delete_project(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> ProjectOut:
     """Remove the project, its transcript and its edit history. The media (an upload or a job's video) stays."""
     project = owned_project(db, tenant_id, project_id, lock=True)
+    _require_workflow_idle(db, tenant_id, project.id)
+    _require_native_stage_idle(db, tenant_id, project.id)
     out = _out_project(db, project)
     project.deleted_at = utcnow()
     project.transcript = project.edl = None
@@ -493,6 +713,8 @@ def apply_edit(
     from video_studio.studio.jobs import record_edit
 
     project = owned_project(db, tenant_id, project_id, lock=True)
+    _require_workflow_idle(db, tenant_id, project.id)
+    _require_native_stage_idle(db, tenant_id, project.id)
     if not project.transcript or not project.duration_ms:
         raise HTTPException(status.HTTP_409_CONFLICT, "the project has no transcript yet; POST .../transcribe")
     words = tr.Transcript.from_json(project.transcript).words
@@ -536,6 +758,8 @@ def list_edits(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> lis
 def undo_edit(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> EditApplied:
     """Take back the latest edit that is still in force, and put the cut it replaced back."""
     project = owned_project(db, tenant_id, project_id, lock=True)
+    _require_workflow_idle(db, tenant_id, project.id)
+    _require_native_stage_idle(db, tenant_id, project.id)
     row = db.execute(
         select(StudioEdit)
         .where(StudioEdit.project_id == project_id, StudioEdit.undone_at.is_(None))
@@ -598,6 +822,42 @@ class ClipsBody(BaseModel):
         return _style(v)
 
 
+def _clip_options(
+    db: Session, tenant_id: uuid.UUID, project: StudioProject, body: ClipsBody, *, require_transcript: bool = True
+) -> dict:
+    if body.max_seconds <= body.min_seconds:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "max_seconds must be more than min_seconds")
+    has_words = bool((project.transcript or {}).get("words"))
+    if require_transcript and not has_words:
+        raise HTTPException(status.HTTP_409_CONFLICT, "finding clips needs a transcript; transcribe the project first")
+    if project.upload_id is not None:
+        source = db.get(Upload, project.upload_id)
+        if source is not None and source.tenant_id == tenant_id:
+            if not source.width:
+                raise HTTPException(status.HTTP_409_CONFLICT, "clips are vertical videos; this project is audio only")
+            # A new workflow cannot produce transcript-based clips from a verified
+            # video without audio or a recording shorter than its minimum requested clip.
+            # Refuse before reserving quota or dispatching transcription. Unknown
+            # legacy metadata still needs the native worker's actual media probe.
+            if not has_words and source.status == UploadStatus.READY:
+                if source.has_audio is False:
+                    raise HTTPException(status.HTTP_409_CONFLICT, "clipping needs a recording with an audio track")
+                if source.duration_ms is not None and 0 < source.duration_ms < body.min_seconds * 1000:
+                    raise HTTPException(
+                        status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        "recording is shorter than min_seconds; request shorter clips or upload a longer recording",
+                    )
+    from video_studio.usage import plan_for
+
+    plan = plan_for(db.get(Tenant, tenant_id))
+    if body.max_seconds > plan.max_video_seconds:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"max_seconds exceeds this plan's {plan.max_video_seconds} s per-video limit; request shorter clips",
+        )
+    return {"project_id": str(project.id), **body.model_dump()}
+
+
 @router.post("/v1/studio/projects/{project_id}/clips", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
 def make_clips(
     project_id: uuid.UUID, body: ClipsBody, tenant_id: TenantId, db: DbSession, idempotency_key: IdempotencyKey = None
@@ -606,14 +866,370 @@ def make_clips(
     if body.max_seconds <= body.min_seconds:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "max_seconds must be more than min_seconds")
     project = owned_project(db, tenant_id, project_id)
+    options = {"project_id": str(project.id), **body.model_dump()}
+    if replay := _replayed_job(db, tenant_id, "studio_clips", options, idempotency_key):
+        return replay
+    options = _clip_options(db, tenant_id, project, body)
     return queue(
         db,
         tenant_id,
         "studio_clips",
         project.name,
-        {"project_id": str(project.id), **body.model_dump()},
+        options,
         idempotency_key,
     )
+
+
+# ---------- durable clip workflow ----------
+
+
+class ClipWorkflowSettingsOut(BaseModel):
+    """Only customer-selected settings, not raw stored request metadata."""
+
+    count: int
+    min_seconds: int
+    max_seconds: int
+    caption_style: str | None
+
+
+class ClipWorkflowOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    state: Literal["transcribing", "waiting", "clipping", "succeeded", "failed", "cancelled"]
+    transcribe_job_id: uuid.UUID | None
+    clips_job_id: uuid.UUID | None
+    error: str | None
+    created_at: datetime
+    settings: ClipWorkflowSettingsOut = Field(validation_alias="options")
+    cancel_pending: bool = False
+
+
+def _workflow_out(db: Session, workflow: ClipWorkflow) -> ClipWorkflowOut:
+    out = ClipWorkflowOut.model_validate(workflow, from_attributes=True)
+    if workflow.state in ClipWorkflow.ACTIVE:
+        job_id = workflow.clips_job_id or workflow.transcribe_job_id
+        if job_id is not None:
+            out.cancel_pending = bool(
+                db.scalar(
+                    select(Job.cancel_requested).where(
+                        Job.id == job_id,
+                        Job.tenant_id == workflow.tenant_id,
+                        Job.status.in_((JobStatus.QUEUED, JobStatus.RUNNING)),
+                    )
+                )
+            )
+    return out
+
+
+def _lock_workflow_tenant(db: Session, tenant_id: uuid.UUID) -> Tenant:
+    return db.execute(
+        select(Tenant).where(Tenant.id == tenant_id).with_for_update().execution_options(populate_existing=True)
+    ).scalar_one()
+
+
+@router.post(
+    "/v1/studio/projects/{project_id}/clip-workflows",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=ClipWorkflowOut,
+)
+def start_clip_workflow(
+    project_id: uuid.UUID,
+    body: ClipsBody,
+    tenant_id: TenantId,
+    db: DbSession,
+    idempotency_key: IdempotencyKey = None,
+) -> ClipWorkflowOut:
+    """Persist the first job and workflow together. The worker owns subsequent stage admission."""
+    if not idempotency_key or not idempotency_key.strip():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "an Idempotency-Key is required")
+    tenant = _lock_workflow_tenant(db, tenant_id)
+    existing = db.scalar(
+        select(ClipWorkflow).where(
+            ClipWorkflow.tenant_id == tenant_id, ClipWorkflow.creation_key == idempotency_key
+        )
+    )
+    options = body.model_dump()
+    if existing is not None:
+        if existing.project_id != project_id or existing.options != options:
+            raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different workflow request")
+        return _workflow_out(db, existing)
+    project = owned_project(db, tenant_id, project_id, lock=True)
+    if project.upload_id is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "clipping workflows require an uploaded recording")
+    _require_workflow_idle(db, tenant_id, project.id)
+    # A previously admitted direct transcription can reset the transcript/cut.
+    # Do not race it or duplicate an already admitted direct clip bundle.
+    _require_native_stage_idle(db, tenant_id, project.id)
+    from video_studio.quotas import clip_render_seconds
+    from video_studio.usage import admit, plan_for
+
+    clip_options = _clip_options(db, tenant_id, project, body, require_transcript=False)
+    # Refuse an impossible bundle before spending transcription resources. The workflow
+    # row commits its reservation with transcription, or the native clip job reserves it
+    # immediately if a transcript is already ready.
+    decision = admit(db, tenant_id, utcnow(), requested_render_seconds=clip_render_seconds(clip_options))
+    if not decision.allowed:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            decision.reason,
+            headers={"Retry-After": str(decision.retry_after_s or 60)},
+        )
+    # Bound waiting workflow work as well as native jobs, without changing commercial plan limits.
+    active_count = (
+        db.scalar(
+            select(func.count())
+            .select_from(ClipWorkflow)
+            .where(ClipWorkflow.tenant_id == tenant_id, ClipWorkflow.state.in_(ClipWorkflow.ACTIVE))
+        )
+        or 0
+    )
+    if active_count >= plan_for(tenant).max_concurrent_jobs:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "clipping workflow concurrency limit reached",
+            headers={"Retry-After": "60"},
+        )
+    ready = bool((project.transcript or {}).get("words"))
+    kind = "studio_clips" if ready else "studio_transcribe"
+    job_options = clip_options if ready else {"project_id": str(project.id)}
+    job, _ = _prepare_job(db, tenant_id, kind, project.name, job_options)
+    workflow = ClipWorkflow(
+        tenant_id=tenant_id,
+        project_id=project.id,
+        upload_id=project.upload_id,
+        creation_key=idempotency_key,
+        options=options,
+        state="clipping" if ready else "transcribing",
+        transcribe_job_id=None if ready else job.id,
+        clips_job_id=job.id if ready else None,
+    )
+    db.add(workflow)
+    db.commit()
+    _dispatch_workflow_stage(job.id, job.kind)
+    db.refresh(workflow)
+    return _workflow_out(db, workflow)
+
+
+def _workflow_view(workflow: ClipWorkflow, cancel_requested: bool | None) -> ClipWorkflowOut:
+    out = ClipWorkflowOut.model_validate(workflow, from_attributes=True)
+    out.cancel_pending = workflow.state in ClipWorkflow.ACTIVE and bool(cancel_requested)
+    return out
+
+
+def _workflow_rows(tenant_id: uuid.UUID):
+    # Keep the workflow and current native job in one read snapshot. Never join
+    # a foreign tenant's job, even if a historical pointer is inconsistent.
+    return (
+        select(ClipWorkflow, Job.cancel_requested)
+        .outerjoin(
+            Job,
+            and_(
+                Job.id == func.coalesce(ClipWorkflow.clips_job_id, ClipWorkflow.transcribe_job_id),
+                Job.tenant_id == ClipWorkflow.tenant_id,
+                Job.status.in_((JobStatus.QUEUED, JobStatus.RUNNING)),
+            ),
+        )
+        .where(ClipWorkflow.tenant_id == tenant_id)
+    )
+
+
+@router.get("/v1/studio/clip-workflows", response_model=list[ClipWorkflowOut])
+def list_clip_workflows(
+    tenant_id: TenantId,
+    db: DbSession,
+    project_id: uuid.UUID | None = None,
+    active_only: bool = False,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    before: uuid.UUID | None = None,
+) -> list[ClipWorkflowOut]:
+    """Discover saved workflows without browser storage; page newest first using the last returned ID."""
+    query = _workflow_rows(tenant_id)
+    if project_id is not None:
+        query = query.where(ClipWorkflow.project_id == project_id)
+    if active_only:
+        query = query.where(ClipWorkflow.state.in_(ClipWorkflow.ACTIVE))
+    if before is not None:
+        anchor_query = select(ClipWorkflow.created_at).where(
+            ClipWorkflow.tenant_id == tenant_id, ClipWorkflow.id == before
+        )
+        if project_id is not None:
+            anchor_query = anchor_query.where(ClipWorkflow.project_id == project_id)
+        # The cursor can become terminal between requests; it is still a valid anchor.
+        anchor = db.scalar(anchor_query)
+        if anchor is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "clipping workflow cursor not found")
+        query = query.where(
+            or_(
+                ClipWorkflow.created_at < anchor,
+                and_(ClipWorkflow.created_at == anchor, ClipWorkflow.id < before),
+            )
+        )
+    rows = db.execute(query.order_by(ClipWorkflow.created_at.desc(), ClipWorkflow.id.desc()).limit(limit))
+    return [_workflow_view(workflow, cancel_requested) for workflow, cancel_requested in rows]
+
+
+@router.get("/v1/studio/clip-workflows/{workflow_id}", response_model=ClipWorkflowOut)
+def get_clip_workflow(workflow_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> ClipWorkflowOut:
+    row = db.execute(_workflow_rows(tenant_id).where(ClipWorkflow.id == workflow_id)).one_or_none()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "clipping workflow not found")
+    return _workflow_view(*row)
+
+
+@router.post("/v1/studio/clip-workflows/{workflow_id}/cancel", response_model=ClipWorkflowOut)
+def cancel_clip_workflow(workflow_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> ClipWorkflowOut:
+    """Cancel the current native stage or the pending handoff, without a browser-side race."""
+    # The native worker claims Job -> Tenant. Lock in that order, then the workflow.
+    # A handoff can replace the stage pointer between the optimistic read and locking;
+    # roll back and re-read instead of taking a second job lock under the tenant lock.
+    for _ in range(3):
+        pointers = db.execute(
+            select(ClipWorkflow.clips_job_id, ClipWorkflow.transcribe_job_id).where(
+                ClipWorkflow.id == workflow_id, ClipWorkflow.tenant_id == tenant_id
+            )
+        ).one_or_none()
+        if pointers is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "clipping workflow not found")
+        job_id = pointers[0] or pointers[1]
+        job = None
+        if job_id is not None:
+            job = db.scalar(
+                select(Job)
+                .where(Job.id == job_id, Job.tenant_id == tenant_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        _lock_workflow_tenant(db, tenant_id)
+        workflow = db.scalar(
+            select(ClipWorkflow)
+            .where(ClipWorkflow.id == workflow_id, ClipWorkflow.tenant_id == tenant_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if workflow is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "clipping workflow not found")
+        if (workflow.clips_job_id or workflow.transcribe_job_id) != job_id:
+            db.rollback()
+            continue
+        if workflow.state not in ClipWorkflow.ACTIVE:
+            return _workflow_out(db, workflow)
+        if job is None:
+            workflow.state, workflow.error = "failed", "workflow job is missing"
+        elif job.status == JobStatus.RUNNING:
+            # Preserve active source/quota ownership until the native worker terminates.
+            job.cancel_requested = True
+        elif job.status == JobStatus.QUEUED:
+            job.cancel_requested = True
+            job.status, job.finished_at = JobStatus.CANCELLED, utcnow()
+            workflow.state, workflow.error = "cancelled", None
+        elif job.status == JobStatus.SUCCEEDED:
+            # Completed clips remain available. Completed transcription can be stopped
+            # before the next stage starts, while holding the handoff's same locks.
+            workflow.state = "succeeded" if workflow.clips_job_id else "cancelled"
+            workflow.error = None
+        elif job.status == JobStatus.CANCELLED:
+            workflow.state, workflow.error = "cancelled", job.error
+        else:
+            workflow.state, workflow.error = "failed", job.error
+        db.commit()
+        return _workflow_out(db, workflow)
+    raise HTTPException(status.HTTP_409_CONFLICT, "clipping stage changed; retry cancellation")
+
+
+def _advance_clip_workflow(db: Session, workflow_id: uuid.UUID, tenant_id: uuid.UUID) -> None:
+    # Same tenant-first order as admission. No job row locks: the native worker claims job then tenant.
+    _lock_workflow_tenant(db, tenant_id)
+    workflow = db.scalar(
+        select(ClipWorkflow)
+        .where(ClipWorkflow.id == workflow_id, ClipWorkflow.tenant_id == tenant_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    now = utcnow()
+    if workflow is None or workflow.state not in ClipWorkflow.ACTIVE or workflow.next_check_at > now:
+        return
+    workflow.next_check_at = now + timedelta(seconds=60)
+    job_id = workflow.clips_job_id or workflow.transcribe_job_id
+    job = db.get(Job, job_id) if job_id is not None else None
+    if job is None or job.tenant_id != tenant_id:
+        workflow.state, workflow.error = "failed", "workflow job is missing"
+        return
+    if job.status in (JobStatus.QUEUED, JobStatus.RUNNING):
+        return
+    if job.status != JobStatus.SUCCEEDED:
+        workflow.state = "cancelled" if job.status == JobStatus.CANCELLED else "failed"
+        workflow.error = job.error
+        return
+    if workflow.clips_job_id is not None:
+        workflow.state, workflow.error = "succeeded", None
+        return
+    # A cooperative transcription worker can finish just after cancellation was
+    # requested. Its success must never silently trigger the next paid render.
+    if job.cancel_requested:
+        workflow.state, workflow.error = "cancelled", None
+        return
+    # An unfinished handoff is retryable for one hour after transcription, not indefinitely.
+    if job.finished_at is None or now >= job.finished_at + timedelta(hours=1):
+        workflow.state, workflow.error = "failed", workflow.error or "clipping handoff expired"
+        return
+    try:
+        project = owned_project(db, tenant_id, workflow.project_id, lock=True)
+        if project.upload_id != workflow.upload_id:
+            raise HTTPException(status.HTTP_409_CONFLICT, "the project's source changed")
+        opts = _clip_options(db, tenant_id, project, ClipsBody.model_validate(workflow.options))
+        # Re-admit against current entitlements, replacing only this workflow's own
+        # reservation. The native job and stage pointer commit together below.
+        clips, _ = _prepare_job(db, tenant_id, "studio_clips", project.name, opts, workflow_id=workflow.id)
+    except HTTPException as exc:
+        if exc.status_code == 429 and int((exc.headers or {}).get("Retry-After", "60")) <= 60:
+            workflow.state, workflow.error = "waiting", str(exc.detail)
+        else:
+            workflow.state, workflow.error = "failed", str(exc.detail)
+        return
+    workflow.clips_job_id, workflow.state, workflow.error = clips.id, "clipping", None
+    # The job and pointer become visible in one commit. A crash before broker delivery is
+    # repaired by the existing lost-job reaper, not by creating another clip job.
+    db.commit()
+    _dispatch_workflow_stage(clips.id, clips.kind)
+
+
+def advance_clip_workflows() -> None:
+    """Bounded, multi-worker-safe reconciliation; no dependency on a connected browser."""
+    import logging
+
+    with session_scope() as db:
+        due = db.execute(
+            select(ClipWorkflow.id, ClipWorkflow.tenant_id, ClipWorkflow.next_check_at)
+            .where(ClipWorkflow.state.in_(ClipWorkflow.ACTIVE), ClipWorkflow.next_check_at <= utcnow())
+            .order_by(ClipWorkflow.next_check_at, ClipWorkflow.id)
+            .limit(50)
+        ).all()
+    for workflow_id, tenant_id, due_at in due:
+        try:
+            with session_scope() as db:
+                _advance_clip_workflow(db, workflow_id, tenant_id)
+        except Exception:
+            logging.getLogger(__name__).exception("clipping workflow reconciliation failed: %s", workflow_id)
+            # The failed transaction rolled back its next_check_at change. Move only
+            # the same still-due row to the back of the queue, so a batch of failing
+            # workflows cannot repeatedly starve other customers. A concurrent
+            # successful advance or cancellation must never be overwritten.
+            try:
+                with session_scope() as db:
+                    db.execute(
+                        update(ClipWorkflow)
+                        .where(
+                            ClipWorkflow.id == workflow_id,
+                            ClipWorkflow.tenant_id == tenant_id,
+                            ClipWorkflow.state.in_(ClipWorkflow.ACTIVE),
+                            ClipWorkflow.next_check_at == due_at,
+                        )
+                        .values(next_check_at=utcnow() + timedelta(seconds=60))
+                    )
+            except Exception:
+                logging.getLogger(__name__).exception("clipping workflow retry deferral failed: %s", workflow_id)
 
 
 class CleanupBody(BaseModel):

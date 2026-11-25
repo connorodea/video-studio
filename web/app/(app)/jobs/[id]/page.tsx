@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { api, isJobId } from "@/lib/api";
 import { getTemplates } from "@/lib/server";
 import type { Job } from "@/lib/types";
@@ -13,5 +13,6 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
   if (res.status === 404 || res.status === 422) notFound();
   if (!res.ok) throw new Error(`API error ${res.status}`);
   const job: Job = await res.json();
+  if (job.kind === "studio_clips" || job.result?.kind === "studio_clips") redirect(`/clips?job=${id}`);
   return <JobDetail initial={job} template={templates.find((t) => t.id === (job.template ?? "bold"))} />;
 }
