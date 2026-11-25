@@ -295,6 +295,19 @@ def _prepare_job(
         # current transcript, which a just-completed transcription may have reset.
         if kind == "studio_clips" and not (project.transcript or {}).get("words"):
             raise HTTPException(status.HTTP_409_CONFLICT, "finding clips needs a transcript; transcribe the project first")
+        if kind == "studio_clips" and project.edl:
+            # Use the authoritative kept spans, not the cached duration or the
+            # original recording length. The project lock protects this check
+            # from an edit racing native admission or a durable handoff.
+            try:
+                cut_duration_ms = eo.Edl.from_json(project.edl).duration_ms
+            except (KeyError, TypeError, ValueError) as exc:
+                raise HTTPException(status.HTTP_409_CONFLICT, "the project cut is invalid; reset its edits") from exc
+            if cut_duration_ms < int(options.get("min_seconds", 20)) * 1000:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    "edited cut is shorter than min_seconds; restore more footage or request shorter clips",
+                )
     if kind == "studio_clips":
         # The earlier request validation may have raced an entitlement change. admit()
         # holds the tenant lock and refreshed the plan before creating the reservation.

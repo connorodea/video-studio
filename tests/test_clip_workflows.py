@@ -701,3 +701,108 @@ def test_workflow_preflight_preserves_boundary_and_legacy_unknown_metadata(
     workflow = response.json()
     assert workflow["state"] == "transcribing"
     assert queued == [uuid.UUID(workflow["transcribe_job_id"])]
+
+def _edited_cut_for_clipping(duration_ms):
+    from video_studio.edit_ops import Edl, Segment
+
+    first = duration_ms // 2
+    return Edl(
+        30_000,
+        (Segment(0, first, 0), Segment(30_000 - (duration_ms - first), 30_000, first)),
+        (),
+    ).to_json()
+
+
+@pytest.mark.parametrize("route", ["clips", "clip-workflows"])
+@pytest.mark.parametrize("cut_ms", [19_999, 20_000, 25_000])
+def test_native_clip_admission_checks_actual_edited_cut(
+    client, make_tenant, monkeypatch, route, cut_ms
+):
+    queued = []
+    monkeypatch.setattr("video_studio.worker.enqueue", queued.append)
+    tenant, auth = make_tenant(plan="free")
+    upload = ready_upload(tenant)
+    project = client.post(PROJECTS, json={"upload_id": upload}, headers=auth)
+    assert project.status_code == 201, project.text
+    project_id = uuid.UUID(project.json()["id"])
+    with session_scope() as db:
+        row = db.get(StudioProject, project_id)
+        row.transcript = {"words": [{"text": "hello"}]}
+        cut = _edited_cut_for_clipping(cut_ms)
+        # The worker computes its timeline from the kept spans, not this summary.
+        cut["duration_ms"] = 30_000
+        row.edl = cut
+    url = f"{PROJECTS}/{project_id}/{route}"
+    headers = {**auth, "Idempotency-Key": "edited-cut"}
+    response = client.post(url, json={}, headers=headers)
+    if cut_ms < 20_000:
+        assert response.status_code == 422, response.text
+        assert "edited cut is shorter" in response.json()["detail"]
+        assert not queued
+    else:
+        assert response.status_code == 202, response.text
+        result = response.json()
+        job_id = uuid.UUID(result["clips_job_id"] if route == "clip-workflows" else result["id"])
+        assert queued == [job_id]
+        # Simulate a later stored cut change; an exact accepted request must
+        # still replay the original identity rather than create a new job.
+        with session_scope() as db:
+            db.get(StudioProject, project_id).edl = _edited_cut_for_clipping(10_000)
+        replay = client.post(url, json={}, headers=headers)
+        assert replay.status_code == 202 and replay.json()["id"] == result["id"]
+        assert queued == [job_id]
+    expected_jobs = int(cut_ms >= 20_000)
+    with session_scope() as db:
+        assert db.scalar(select(func.count()).select_from(Job).where(Job.tenant_id == uuid.UUID(tenant))) == expected_jobs
+        assert db.scalar(
+            select(func.count()).select_from(ClipWorkflow).where(ClipWorkflow.tenant_id == uuid.UUID(tenant))
+        ) == (expected_jobs if route == "clip-workflows" else 0)
+
+
+@pytest.mark.parametrize("route", ["clips", "clip-workflows"])
+def test_malformed_stored_clip_cut_returns_actionable_conflict(client, make_tenant, monkeypatch, route):
+    queued = []
+    monkeypatch.setattr("video_studio.worker.enqueue", queued.append)
+    tenant, auth = make_tenant(plan="free")
+    upload = ready_upload(tenant)
+    project = client.post(PROJECTS, json={"upload_id": upload}, headers=auth)
+    assert project.status_code == 201, project.text
+    project_id = uuid.UUID(project.json()["id"])
+    with session_scope() as db:
+        row = db.get(StudioProject, project_id)
+        row.transcript = {"words": [{"text": "hello"}]}
+        row.edl = {"segments": []}
+    response = client.post(
+        f"{PROJECTS}/{project_id}/{route}", json={}, headers={**auth, "Idempotency-Key": "invalid-cut"}
+    )
+    assert response.status_code == 409, response.text
+    assert "reset its edits" in response.json()["detail"]
+    assert not queued
+    with session_scope() as db:
+        assert db.scalar(select(func.count()).select_from(Job).where(Job.tenant_id == uuid.UUID(tenant))) == 0
+        assert db.scalar(
+            select(func.count()).select_from(ClipWorkflow).where(ClipWorkflow.tenant_id == uuid.UUID(tenant))
+        ) == 0
+
+
+def test_short_cut_at_handoff_fails_without_clip_job_or_remaining_reservation(client, make_tenant, monkeypatch):
+    from video_studio.db import Tenant
+    from video_studio.studio_api import advance_clip_workflows
+    from video_studio.usage import current_usage
+
+    tenant, auth, _, project, workflow = start(client, make_tenant, monkeypatch)
+    finish_transcription(workflow, project)
+    with session_scope() as db:
+        db.get(StudioProject, uuid.UUID(project)).edl = _edited_cut_for_clipping(10_000)
+    due(workflow)
+    advance_clip_workflows()
+    view = client.get(f"{WORKFLOWS}/{workflow['id']}", headers=auth)
+    assert view.status_code == 200, view.text
+    assert view.json()["state"] == "failed"
+    assert "edited cut is shorter" in view.json()["error"]
+    assert view.json()["clips_job_id"] is None
+    with session_scope() as db:
+        assert db.scalar(
+            select(func.count()).select_from(Job).where(Job.tenant_id == uuid.UUID(tenant), Job.kind == "studio_clips")
+        ) == 0
+        assert current_usage(db, db.get(Tenant, uuid.UUID(tenant)), utcnow()).render_seconds_reserved == 0
