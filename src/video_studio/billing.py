@@ -346,7 +346,26 @@ class StripeClient:
             "/billing_portal/sessions",
             data={"customer": customer_id, "return_url": return_url},
         )
-        return str(body["url"])
+        if not isinstance(body, Mapping) or body.get("customer") != customer_id:
+            raise BillingError("stripe returned an inconsistent billing portal session", status=503)
+        url = body.get("url")
+        if not isinstance(url, str) or not url.startswith("https://") or any(
+            c.isspace() or ord(c) < 32 or ord(c) == 127 or c == "\\" for c in url
+        ):
+            raise BillingError("stripe returned an invalid billing portal URL", status=503)
+        try:
+            parsed = urlsplit(url)
+            if (
+                not parsed.hostname
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.port not in (None, 443)
+                or parsed.fragment
+            ):
+                raise ValueError("invalid billing portal URL")
+        except ValueError as exc:
+            raise BillingError("stripe returned an invalid billing portal URL", status=503) from exc
+        return url
 
 
 def _checkout_inventory(body: Any, customer_id: str, *, allow_more: bool = False) -> list[Mapping[str, Any]]:

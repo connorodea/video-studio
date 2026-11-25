@@ -114,7 +114,13 @@ def billing_env(monkeypatch):
                 if session["id"] == session_id:
                     return httpx.Response(200, json=session)
         if request.url.path == "/v1/billing_portal/sessions":
-            return httpx.Response(200, json={"url": "https://portal.stripe.test/p1"})
+            return httpx.Response(
+                200,
+                json={
+                    "customer": parse_qs(request.content.decode())["customer"][0],
+                    "url": "https://portal.stripe.test/p1",
+                },
+            )
         return httpx.Response(404, json={"error": {"message": "unexpected"}})
 
     monkeypatch.setattr(

@@ -174,7 +174,7 @@ def test_portal_session():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/v1/billing_portal/sessions"
         assert "customer=cus_1" in request.content.decode()
-        return httpx.Response(200, json={"url": "https://portal.example/p1"})
+        return httpx.Response(200, json={"customer": "cus_1", "url": "https://portal.example/p1"})
 
     client, _ = make_client(handler)
     assert client.create_portal_session("cus_1", "https://ret") == "https://portal.example/p1"
