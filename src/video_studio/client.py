@@ -6,6 +6,7 @@ import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import quote
 
 import httpx
@@ -516,15 +517,23 @@ class Client:
 
     def download(self, url: str, dest: Path) -> Path:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(dest.suffix + ".part")
-        # Signed URLs carry their own auth; never send the API key to them.
-        with httpx.stream("GET", url, timeout=120) as r:
-            if not r.is_success:
-                raise ClientError(f"download failed: HTTP {r.status_code}", status=r.status_code)
-            with tmp.open("wb") as f:
-                for chunk in r.iter_bytes():
-                    f.write(chunk)
-        tmp.replace(dest)
+        # Private same-filesystem staging prevents concurrent transfers or an old
+        # .part symlink from corrupting each other. Keep the previous destination
+        # intact until a full response has been streamed and closed successfully.
+        with TemporaryDirectory(prefix=".video-studio-download-", dir=dest.parent) as directory:
+            tmp = Path(directory) / "download"
+            # Signed URLs carry their own auth; never send the API key to them.
+            with httpx.stream("GET", url, timeout=120) as r:
+                if r.status_code != 200:
+                    raise ClientError(f"download failed: HTTP {r.status_code}", status=r.status_code)
+                if "content-range" in r.headers:
+                    raise ClientError("download failed: unexpected partial response", status=r.status_code)
+                with tmp.open("wb") as f:
+                    for chunk in r.iter_bytes():
+                        f.write(chunk)
+            if dest.suffix.lower() == ".mp4" and not tmp.stat().st_size:
+                raise ClientError("download failed: empty video")
+            tmp.replace(dest)
         return dest
 
     # ---------- studio (docs/AGENT_API.md) ----------
