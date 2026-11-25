@@ -372,32 +372,62 @@ class Client:
         return dest
 
     def upload(self, path: Path, on_progress=lambda sent, total: None) -> dict:
-        """Upload a video (or a .wav/.mp3/.m4a voiceover) in chunks, resuming from the server's offset after a
-        dropped connection; then complete it."""
-        total = path.stat().st_size
-        up = self._check(self.http.post("/v1/uploads", json={"filename": path.name, "size_bytes": total}))
-        offset, failures = 0, 0
+        """Upload a video or voiceover in chunks with bounded, validated offset recovery."""
         with path.open("rb") as f:
+            initial = os.fstat(f.fileno())
+            total = initial.st_size
+            if total <= 0:
+                raise ClientError("cannot upload an empty file")
+            up = self._check(self.http.post("/v1/uploads", json={"filename": path.name, "size_bytes": total}))
+            chunk_size = up.get("chunk_size") if isinstance(up, dict) else None
+            upload_id = up.get("id") if isinstance(up, dict) else None
+            if type(chunk_size) is not int or chunk_size <= 0 or not isinstance(upload_id, str) or not upload_id:
+                raise ClientError("invalid upload session response")
+            endpoint = f"/v1/uploads/{upload_id}"
+            offset, stalls = 0, 0
             while offset < total:
+                current = os.fstat(f.fileno())
+                if (current.st_size, current.st_mtime_ns) != (initial.st_size, initial.st_mtime_ns):
+                    raise ClientError("source file changed during upload; start a new upload")
                 f.seek(offset)
-                chunk = f.read(up["chunk_size"])
+                length = min(chunk_size, total - offset)
+                chunk = f.read(length)
+                if len(chunk) != length:
+                    raise ClientError("source file changed during upload; start a new upload")
+                end = offset + length
+                recovering = False
                 try:
-                    r = self.http.patch(
-                        f"/v1/uploads/{up['id']}", content=chunk, headers={"Upload-Offset": str(offset)}, timeout=120
-                    )
+                    r = self.http.patch(endpoint, content=chunk, headers={"Upload-Offset": str(offset)}, timeout=120)
                 except httpx.TransportError:
-                    failures += 1
-                    if failures > 5:
-                        raise
-                    time.sleep(min(10, 2**failures))
-                    offset = self._check(self._get(f"/v1/uploads/{up['id']}"))["received_bytes"]
+                    recovering = True
+                    row = self._check(self._get(endpoint))
+                    next_offset = row.get("received_bytes") if isinstance(row, dict) else None
+                else:
+                    hint = r.headers.get("Upload-Offset", "")
+                    if r.status_code == 409 and hint.isascii() and hint.isdigit() and len(hint) <= 20:
+                        recovering = True
+                        next_offset = int(hint)
+                    else:
+                        row = self._check(r)
+                        next_offset = row.get("received_bytes") if isinstance(row, dict) else None
+                # A fresh session has one writer. Recovery may report the old or
+                # committed offset, but must never skip unsent bytes or rewind.
+                if type(next_offset) is not int or not offset <= next_offset <= end:
+                    raise ClientError(f"invalid upload offset for {upload_id}; inspect the upload before retrying")
+                if not recovering and next_offset != end:
+                    raise ClientError(f"incomplete chunk acknowledgement for {upload_id}; inspect the upload")
+                if next_offset == offset:
+                    stalls += 1
+                    if stalls > 5:
+                        raise ClientError(f"upload {upload_id} made no progress; inspect the upload before retrying")
+                    time.sleep(min(10, 2**stalls))
                     continue
-                if r.status_code == 409 and r.headers.get("Upload-Offset", "").isdigit():
-                    offset = int(r.headers["Upload-Offset"])
-                    continue
-                offset = self._check(r)["received_bytes"]
+                offset, stalls = next_offset, 0
                 on_progress(offset, total)
-        return self._check(self.http.post(f"/v1/uploads/{up['id']}/complete", timeout=300))
+            current = os.fstat(f.fileno())
+            if (current.st_size, current.st_mtime_ns) != (initial.st_size, initial.st_mtime_ns):
+                raise ClientError("source file changed during upload; start a new upload")
+        return self._check(self.http.post(f"{endpoint}/complete", timeout=300))
 
     def uploads(self, limit: int = 20) -> list:
         return self._check(self._get("/v1/uploads", params={"limit": limit}))
