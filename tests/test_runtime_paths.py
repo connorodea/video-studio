@@ -283,22 +283,23 @@ def test_heartbeat_thread_stamps_the_job_and_survives_a_missed_write(monkeypatch
     beats: list = []
     pending_failure = [True]
 
-    def fake_set(job_id, **values):
+    def fake_set(job_id, attempt, **values):
         if pending_failure:
             pending_failure.pop()
             raise RuntimeError("connection reset by peer")
-        beats.append((job_id, values))
+        beats.append((job_id, attempt, values))
+        return True
 
-    monkeypatch.setattr(jobs, "_set", fake_set)
+    monkeypatch.setattr(jobs, "_set_for_attempt", fake_set)
     monkeypatch.setattr(jobs, "HEARTBEAT_S", 0.02)
     job_id = uuid.uuid4()
     with caplog.at_level(logging.WARNING, logger="video_studio.jobs"):
-        with jobs._Heartbeat(job_id) as hb:
+        with jobs._Heartbeat(job_id, 3) as hb:
             deadline = time.monotonic() + 5
             while len(beats) < 3 and time.monotonic() < deadline:
                 time.sleep(0.005)
     assert len(beats) >= 3  # a failed beat is retried on the next tick
-    assert all(jid == job_id and set(values) == {"heartbeat_at"} for jid, values in beats)
+    assert all(jid == job_id and attempt == 3 and set(values) == {"heartbeat_at"} for jid, attempt, values in beats)
     assert "heartbeat failed" in caplog.text and "connection reset by peer" in caplog.text
     assert not hb._thread.is_alive()  # __exit__ stopped and joined the thread
     assert hb._thread.name == f"heartbeat-{job_id}" and hb._thread.daemon is True

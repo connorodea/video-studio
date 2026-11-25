@@ -178,16 +178,17 @@ def requeue_lost(lost_after_s: int = LOST_QUEUED_AFTER_S) -> list[uuid.UUID]:
 class _Heartbeat:
     """Background thread stamping heartbeat_at while a job runs, independent of progress callbacks."""
 
-    def __init__(self, job_id: uuid.UUID) -> None:
+    def __init__(self, job_id: uuid.UUID, attempt: int) -> None:
         import threading
 
-        self._job_id, self._stop = job_id, threading.Event()
+        self._job_id, self._attempt, self._stop = job_id, attempt, threading.Event()
         self._thread = threading.Thread(target=self._run, name=f"heartbeat-{job_id}", daemon=True)
 
     def _run(self) -> None:
         while not self._stop.wait(HEARTBEAT_S):
             try:
-                _set(self._job_id, heartbeat_at=utcnow())
+                if not _set_for_attempt(self._job_id, self._attempt, heartbeat_at=utcnow()):
+                    return
             except Exception:  # a missed beat is harmless; the next one retries
                 log.warning("heartbeat failed for %s", self._job_id, exc_info=True)
 
@@ -200,14 +201,58 @@ class _Heartbeat:
         self._thread.join(timeout=5)
 
 
-def _set(job_id: uuid.UUID, **values: object) -> None:
+def _set_for_attempt(job_id: uuid.UUID, attempt: int, **values: object) -> bool:
+    """Only the current running attempt can change job state or progress."""
     with session_scope() as db:
-        db.execute(update(Job).where(Job.id == job_id).values(**values))
+        result = db.execute(
+            update(Job).where(Job.id == job_id, Job.attempts == attempt, Job.status == JobStatus.RUNNING).values(**values)
+        )
+        return bool(result.rowcount)
 
 
-def _cancel_requested(job_id: uuid.UUID) -> bool:
+def _attempt_cancelled(job_id: uuid.UUID, attempt: int) -> bool:
+    """Treat a lost claim as cancellation of this attempt, not of the replacement job."""
     with session_scope() as db:
-        return bool(db.scalar(select(Job.cancel_requested).where(Job.id == job_id)))
+        row = db.execute(select(Job.status, Job.attempts, Job.cancel_requested).where(Job.id == job_id)).one_or_none()
+    return row is None or row.status != JobStatus.RUNNING or row.attempts != attempt or row.cancel_requested
+
+
+def _current_status(job_id: uuid.UUID) -> JobStatus:
+    with session_scope() as db:
+        return db.scalar(select(Job.status).where(Job.id == job_id)) or JobStatus.FAILED
+
+
+def _settle_success(job_id: uuid.UUID, attempt: int, summary: dict) -> JobStatus:
+    """Commit the winning result and its Studio charges together under the job row lock."""
+    with session_scope() as db:
+        row = db.execute(select(Job).where(Job.id == job_id).with_for_update()).scalar_one_or_none()
+        if row is None:
+            return JobStatus.FAILED
+        if row.status != JobStatus.RUNNING or row.attempts != attempt:
+            return row.status
+        if row.cancel_requested:
+            row.status, row.finished_at = JobStatus.CANCELLED, utcnow()
+            return JobStatus.CANCELLED
+        if row.kind != "video":
+            from video_studio.db import StudioProject
+            from video_studio.studio import usage as meter
+
+            project_id = summary.get("project_id")
+            pid = uuid.UUID(project_id) if project_id else None
+            project = db.get(StudioProject, pid) if pid is not None else None
+            if project is None or project.tenant_id != row.tenant_id:
+                pid = None
+            meter.record(db, row.tenant_id, summary.get("charged", []), row.id, pid)
+        row.status = JobStatus.SUCCEEDED
+        row.result = summary
+        row.stage = None
+        row.progress = 1.0
+        row.detail = "done"
+        row.finished_at = utcnow()
+    log.info(
+        "job succeeded", extra={"duration_ms": summary.get("duration_ms"), "size_bytes": summary.get("size_bytes")}
+    )
+    return JobStatus.SUCCEEDED
 
 
 def _max_duration_ms(tenant_id: uuid.UUID) -> int:
@@ -244,8 +289,8 @@ def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dic
         directory,
         settings,
         CaptionOptions.model_validate(job.options or {}),
-        on_stage=lambda s: _set(job.id, stage=s),
-        is_cancelled=lambda: _cancel_requested(job.id),
+        on_stage=lambda s: _set_for_attempt(job.id, job.attempts, stage=s),
+        is_cancelled=lambda: _attempt_cancelled(job.id, job.attempts),
         on_progress=on_progress,
         max_output_ms=_max_duration_ms(job.tenant_id),
         asset_dir=library_dir(settings.data_dir, job.tenant_id),
@@ -260,8 +305,8 @@ def _run_studio_job(job: Job, settings: Settings, directory, on_progress) -> dic
         job,
         settings,
         directory,
-        lambda s: _set(job.id, stage=s),
-        lambda: _cancel_requested(job.id),
+        lambda s: _set_for_attempt(job.id, job.attempts, stage=s),
+        lambda: _attempt_cancelled(job.id, job.attempts),
         on_progress,
         _max_duration_ms(job.tenant_id),
     )
@@ -390,9 +435,14 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
 def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
     job = claim(job_id)
     if job is None:
-        with session_scope() as db:
-            current = db.scalar(select(Job.status).where(Job.id == job_id))
-        return current or JobStatus.FAILED
+        return _current_status(job_id)
+    # Keep the lease heartbeat alive during storage publication and settlement too.
+    with _Heartbeat(job_id, job.attempts):
+        return _execute_claimed(job, settings, providers, final_attempt)
+
+
+def _execute_claimed(job: Job, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
+    job_id, attempt = job.id, job.attempts
     from video_studio.observability import bind
 
     bind(job_id=str(job.id), tenant_id=str(job.tenant_id))
@@ -411,101 +461,106 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
         if fraction < 1.0 and now - last["t"] < 0.5 and fraction - last["p"] < 0.02:
             return
         last.update(t=now, p=fraction)
-        _set(job_id, progress=fraction, detail=detail[:160])
+        _set_for_attempt(job_id, attempt, progress=fraction, detail=detail[:160])
 
     try:
-        with _Heartbeat(job_id):
-            directory = job_dir(settings.data_dir, job.tenant_id, job.id)
-            uploaded = job.source_upload_id is not None
-            studio = job.kind != "video"
-            voiceover = None
-            if not uploaded and not studio:
-                template = get_template(job.template)
-                opts = job.options or {}
-                look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
-                providers = providers or _job_providers(settings, template, job.tenant_id, opts)
-                if opts.get("script"):
-                    providers = _with_custom_script(providers, job.options["script"])
-            captions = None if uploaded or studio else _caption_choice(job, settings)
-            if captions is not None and providers is not None and providers.director is not None:
-                # The director renders its own captions; a job that picks its caption look runs the one-shot pipeline.
-                from dataclasses import replace
+        directory = job_dir(settings.data_dir, job.tenant_id, job.id)
+        uploaded = job.source_upload_id is not None
+        studio = job.kind != "video"
+        voiceover = None
+        if not uploaded and not studio:
+            template = get_template(job.template)
+            opts = job.options or {}
+            look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
+            providers = providers or _job_providers(settings, template, job.tenant_id, opts)
+            if opts.get("script"):
+                providers = _with_custom_script(providers, job.options["script"])
+        captions = None if uploaded or studio else _caption_choice(job, settings)
+        if captions is not None and providers is not None and providers.director is not None:
+            # The director renders its own captions; a job that picks its caption look runs the one-shot pipeline.
+            from dataclasses import replace
 
-                providers = replace(providers, director=None)
-            if not uploaded and not studio:
-                voiceover = _voiceover(job, settings)
-            if studio:
-                summary = _run_studio_job(job, settings, directory, on_progress)
-            elif uploaded:
-                summary = _run_upload_job(job, settings, directory, on_progress)
-            else:
-                summary = run_pipeline(
-                    job.topic,
-                    directory,
-                    providers,
-                    settings,
-                    on_stage=lambda s: _set(job_id, stage=s),
-                    is_cancelled=lambda: _cancel_requested(job_id),
-                    on_progress=on_progress,
-                    template=template,
-                    max_duration_ms=_max_duration_ms(job.tenant_id),
-                    look=look,
-                    voiceover=voiceover,
-                    **({"captions": captions} if captions is not None else {}),
-                )
-            if not uploaded and not studio:
-                _record_visuals(summary, job, settings)
-            if (job.options or {}).get("caption_language"):
-                summary["caption_language"] = job.options["caption_language"]
-            if not studio:
-                from video_studio.metadata import write_bundle
+            providers = replace(providers, director=None)
+        if not uploaded and not studio:
+            voiceover = _voiceover(job, settings)
+        if studio:
+            summary = _run_studio_job(job, settings, directory, on_progress)
+        elif uploaded:
+            summary = _run_upload_job(job, settings, directory, on_progress)
+        else:
+            summary = run_pipeline(
+                job.topic,
+                directory,
+                providers,
+                settings,
+                on_stage=lambda s: _set_for_attempt(job_id, attempt, stage=s),
+                is_cancelled=lambda: _attempt_cancelled(job_id, attempt),
+                on_progress=on_progress,
+                template=template,
+                max_duration_ms=_max_duration_ms(job.tenant_id),
+                look=look,
+                voiceover=voiceover,
+                **({"captions": captions} if captions is not None else {}),
+            )
+        if not uploaded and not studio:
+            _record_visuals(summary, job, settings)
+        if (job.options or {}).get("caption_language"):
+            summary["caption_language"] = job.options["caption_language"]
+        if not studio:
+            from video_studio.metadata import write_bundle
 
-                try:
-                    summary["metadata"] = write_bundle(directory, settings)
-                except Exception:  # the video is done; a missing title/cover must not fail the job
-                    log.warning("job %s metadata bundle failed", job_id, exc_info=True)
+            try:
+                summary["metadata"] = write_bundle(directory, settings)
+            except Exception:  # the video is done; a missing title/cover must not fail the job
+                log.warning("job %s metadata bundle failed", job_id, exc_info=True)
     except Cancelled:
-        _set(job_id, status=JobStatus.CANCELLED, finished_at=utcnow())
-        return JobStatus.CANCELLED
+        if _set_for_attempt(job_id, attempt, status=JobStatus.CANCELLED, finished_at=utcnow()):
+            return JobStatus.CANCELLED
+        return _current_status(job_id)
     except (ProviderError, RenderError, OSError) as exc:
         retryable = getattr(exc, "retryable", isinstance(exc, OSError))
         log.warning("job %s failed (retryable=%s): %s", job_id, retryable, exc)
         if retryable and not final_attempt:
-            _set(job_id, status=JobStatus.QUEUED, error=str(exc)[:2000])
-            raise RetryableJobError(str(exc)) from exc
+            if _set_for_attempt(job_id, attempt, status=JobStatus.QUEUED, error=str(exc)[:2000]):
+                raise RetryableJobError(str(exc)) from exc
+            return _current_status(job_id)
         partial = _partial(directory) if directory is not None and directory.is_dir() else None
-        _set(job_id, status=JobStatus.FAILED, error=str(exc)[:2000], finished_at=utcnow(), result=partial)
-        return JobStatus.FAILED
+        if _set_for_attempt(
+            job_id, attempt, status=JobStatus.FAILED, error=str(exc)[:2000], finished_at=utcnow(), result=partial
+        ):
+            return JobStatus.FAILED
+        return _current_status(job_id)
     except Exception as exc:
         log.exception("job %s crashed", job_id)
-        _set(job_id, status=JobStatus.FAILED, error=f"internal error: {type(exc).__name__}", finished_at=utcnow())
-        return JobStatus.FAILED
+        if _set_for_attempt(
+            job_id, attempt, status=JobStatus.FAILED, error=f"internal error: {type(exc).__name__}", finished_at=utcnow()
+        ):
+            return JobStatus.FAILED
+        return _current_status(job_id)
+    if _attempt_cancelled(job_id, attempt):
+        if _set_for_attempt(job_id, attempt, status=JobStatus.CANCELLED, finished_at=utcnow()):
+            return JobStatus.CANCELLED
+        return _current_status(job_id)
     if settings.storage_backend == "s3":
         from video_studio.objectstore import from_settings, object_key
 
         try:
             store = from_settings(settings)
             for name in available_downloads(directory, only_existing=studio):
+                if _attempt_cancelled(job_id, attempt):
+                    if _set_for_attempt(job_id, attempt, status=JobStatus.CANCELLED, finished_at=utcnow()):
+                        return JobStatus.CANCELLED
+                    return _current_status(job_id)
                 store.put_file(object_key(job.tenant_id, job.id, name), directory / name, DOWNLOADABLE[name])
         except Exception as exc:
             log.warning("job %s upload failed: %s", job_id, exc)
             if not final_attempt:
-                _set(job_id, status=JobStatus.QUEUED, error=f"upload failed: {type(exc).__name__}")
-                raise RetryableJobError(str(exc)) from exc
-            _set(job_id, status=JobStatus.FAILED, error="upload failed", finished_at=utcnow())
-            return JobStatus.FAILED
+                if _set_for_attempt(job_id, attempt, status=JobStatus.QUEUED, error=f"upload failed: {type(exc).__name__}"):
+                    raise RetryableJobError(str(exc)) from exc
+                return _current_status(job_id)
+            if _set_for_attempt(job_id, attempt, status=JobStatus.FAILED, error="upload failed", finished_at=utcnow()):
+                return JobStatus.FAILED
+            return _current_status(job_id)
     # Render intermediates are only needed while rendering; edits and exports reuse script, media and narration.
     shutil.rmtree(directory / "work", ignore_errors=True)
-    _set(
-        job_id,
-        status=JobStatus.SUCCEEDED,
-        result=summary,
-        stage=None,
-        progress=1.0,
-        detail="done",
-        finished_at=utcnow(),
-    )
-    log.info(
-        "job succeeded", extra={"duration_ms": summary.get("duration_ms"), "size_bytes": summary.get("size_bytes")}
-    )
-    return JobStatus.SUCCEEDED
+    return _settle_success(job_id, attempt, summary)

@@ -821,19 +821,12 @@ RUNNERS = {
 
 
 def run(ctx: Context) -> dict:
-    """Run the job's kind and write its usage. Raises RenderError or ProviderError when it fails."""
+    """Run the job's kind; the worker commits usage with the winning terminal result."""
     runner = RUNNERS.get(ctx.job.kind)
     if runner is None:
         raise RenderError(f"unknown job kind {ctx.job.kind!r}")
     summary = runner(ctx)
-    charges = summary.pop("usage", [])
-    project_id = summary.get("project_id")
-    with session_scope() as db:
-        pid = uuid.UUID(project_id) if project_id else None
-        if pid is not None and db.get(StudioProject, pid) is None:
-            pid = None
-        meter.record(db, ctx.job.tenant_id, charges, ctx.job.id, pid)
-    summary["charged"] = charges
+    summary["charged"] = summary.pop("usage", [])
     ctx.on_progress(1.0, "done")
     return summary
 
