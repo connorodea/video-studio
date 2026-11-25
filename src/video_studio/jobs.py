@@ -223,7 +223,7 @@ def _current_status(job_id: uuid.UUID) -> JobStatus:
 
 
 def _settle_success(job_id: uuid.UUID, attempt: int, summary: dict) -> JobStatus:
-    """Commit the winning result and its Studio charges together under the job row lock."""
+    """Commit the winning result, project transcript and Studio charges under the job row lock."""
     with session_scope() as db:
         row = db.execute(select(Job).where(Job.id == job_id).with_for_update()).scalar_one_or_none()
         if row is None:
@@ -233,18 +233,28 @@ def _settle_success(job_id: uuid.UUID, attempt: int, summary: dict) -> JobStatus
         if row.cancel_requested:
             row.status, row.finished_at = JobStatus.CANCELLED, utcnow()
             return JobStatus.CANCELLED
+        result = dict(summary)
         if row.kind != "video":
             from video_studio.db import StudioProject
             from video_studio.studio import usage as meter
 
-            project_id = summary.get("project_id")
+            if row.kind == "studio_transcribe":
+                from video_studio.studio.jobs import apply_transcript_settlement
+
+                try:
+                    apply_transcript_settlement(db, row, result)
+                except RenderError as exc:
+                    row.status, row.finished_at = JobStatus.FAILED, utcnow()
+                    row.error = str(exc)[:2000]
+                    return JobStatus.FAILED
+            project_id = result.get("project_id")
             pid = uuid.UUID(project_id) if project_id else None
             project = db.get(StudioProject, pid) if pid is not None else None
             if project is None or project.tenant_id != row.tenant_id:
                 pid = None
-            meter.record(db, row.tenant_id, summary.get("charged", []), row.id, pid)
+            meter.record(db, row.tenant_id, result.get("charged", []), row.id, pid)
         row.status = JobStatus.SUCCEEDED
-        row.result = summary
+        row.result = result
         row.stage = None
         row.progress = 1.0
         row.detail = "done"

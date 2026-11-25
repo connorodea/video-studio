@@ -165,6 +165,39 @@ def write_transcript_files(directory: Path, transcript: tr.Transcript, edl: eo.E
         (directory / f"transcript.{fmt}").write_text(text, encoding="utf-8")
 
 
+def _transcript_snapshot(project: StudioProject) -> tuple:
+    # Compare the media and edit state observed before ASR, not just the project ID.
+    return (
+        project.updated_at,
+        project.upload_id,
+        project.source_job_id,
+        project.duration_ms,
+        project.transcript,
+        project.edl,
+    )
+
+
+def apply_transcript_settlement(db, job: Job, result: dict) -> None:
+    """Apply private runner output only inside the current attempt's settlement transaction."""
+    pending = result.pop("_transcript_settlement", None)
+    project_id = (job.options or {}).get("project_id")
+    if pending is None or not project_id or result.get("project_id") != project_id:
+        raise RenderError("transcription result is missing its project settlement")
+    project = db.scalar(
+        select(StudioProject)
+        .where(StudioProject.id == uuid.UUID(project_id), StudioProject.tenant_id == job.tenant_id)
+        .with_for_update()
+    )
+    if project is None or project.deleted_at is not None:
+        raise RenderError("the project was deleted")
+    if _transcript_snapshot(project) != pending["expected"]:
+        raise RenderError("the project changed during transcription; start a new transcription")
+    # A new transcript renumbers words. A cut made from the old numbering is no longer valid.
+    if project.transcript:
+        project.edl = None
+    project.transcript, project.duration_ms = pending["transcript"], pending["duration_ms"]
+
+
 def run_transcribe(ctx: Context) -> dict:
     project = load_project(ctx.job)
     ctx.stage("read", 0.02, "finding the media")
@@ -172,14 +205,6 @@ def run_transcribe(ctx: Context) -> dict:
     transcript = transcribe_source(ctx, source, ctx.dir / "work", (0.05, 0.9))
     ctx.dir.mkdir(parents=True, exist_ok=True)
     write_transcript_files(ctx.dir, transcript)
-    with session_scope() as db:
-        row = db.get(StudioProject, project.id)
-        if row is None or row.deleted_at is not None:
-            raise RenderError("the project was deleted")
-        row.transcript, row.duration_ms = transcript.to_json(), source.duration_ms
-        # A new transcript renumbers the words, so a cut made from the old numbering no longer means anything.
-        if project.transcript:
-            row.edl = None
     return {
         "kind": "studio_transcribe",
         "project_id": str(project.id),
@@ -188,6 +213,11 @@ def run_transcribe(ctx: Context) -> dict:
         "model": transcript.model,
         "media_ms": source.duration_ms,
         "usage": [meter.charge("media_minutes", meter.minutes(source.duration_ms))],
+        "_transcript_settlement": {
+            "expected": _transcript_snapshot(project),
+            "transcript": transcript.to_json(),
+            "duration_ms": source.duration_ms,
+        },
     }
 
 
