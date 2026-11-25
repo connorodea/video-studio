@@ -75,6 +75,26 @@ def _provider_id(value: Any, prefix: str) -> bool:
     )
 
 
+def _checkout_url(value: Any) -> str:
+    """Validate a provider redirect without altering its opaque checkout fragment."""
+    if not isinstance(value, str) or not value.startswith("https://") or any(
+        c.isspace() or ord(c) < 32 or ord(c) == 127 or c == "\\" for c in value
+    ):
+        raise BillingError("stripe returned an invalid checkout URL", status=503)
+    try:
+        parsed = urlsplit(value)
+        if (
+            not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.port not in (None, 443)
+        ):
+            raise ValueError("invalid checkout URL")
+    except ValueError as exc:
+        raise BillingError("stripe returned an invalid checkout URL", status=503) from exc
+    return value
+
+
 def _receipt_snapshot(
     body: Any, customer_id: str, plan: str, attempt: str, *, expected_id: str | None = None
 ) -> CheckoutSessionReceipt:
@@ -93,18 +113,7 @@ def _receipt_snapshot(
         or status not in ("open", "complete", "expired")
     ):
         raise BillingError("stripe returned an inconsistent checkout receipt", status=503)
-    url = body.get("url")
-    if status == "open":
-        if not isinstance(url, str) or not url.startswith("https://") or any(c.isspace() for c in url):
-            raise BillingError("stripe returned an invalid checkout URL", status=503)
-        try:
-            parsed = urlsplit(url)
-            if not parsed.hostname or parsed.username is not None or parsed.password is not None:
-                raise ValueError("invalid checkout URL")
-        except ValueError as exc:
-            raise BillingError("stripe returned an invalid checkout URL", status=503) from exc
-    else:
-        url = None
+    url = _checkout_url(body.get("url")) if status == "open" else None
     subscription = body.get("subscription")
     if subscription is not None and not _provider_id(subscription, "sub_"):
         raise BillingError("stripe returned an invalid checkout subscription", status=503)
@@ -217,10 +226,12 @@ class StripeClient:
             return None
         if len(pending) == 1:
             session = pending[0]
-            url = session.get("url")
-            if _as_map(session.get("metadata")).get("vs_plan") == plan and isinstance(url, str):
-                if url.startswith("https://") and len(url) > len("https://"):
-                    return url
+            if _as_map(session.get("metadata")).get("vs_plan") == plan:
+                try:
+                    return _checkout_url(session.get("url"))
+                except BillingError:
+                    # An invalid existing redirect is still an open checkout conflict.
+                    pass
         raise BillingError("a subscription checkout is already open; complete it or let it expire", status=409)
 
     def _open_subscription_checkouts(self, customer_id: str) -> list[Mapping[str, Any]]:
@@ -338,7 +349,7 @@ class StripeClient:
             data=_checkout_parameters(customer_id, price_id, success_url, cancel_url, tenant_id, plan),
             idempotency_key=idempotency_key,
         )
-        return str(body["url"])
+        return _checkout_url(_as_map(body).get("url"))
 
     def create_portal_session(self, customer_id: str, return_url: str) -> str:
         body = self._request(
