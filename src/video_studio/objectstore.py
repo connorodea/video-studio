@@ -8,6 +8,7 @@ outside the known artifact set can be uploaded, linked or bulk-deleted.
 import re
 import uuid
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Protocol
 
 import boto3
@@ -100,9 +101,13 @@ class S3ObjectStore(ObjectStore):
 
     def get_file(self, key: str, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(path.suffix + ".download")
-        self._client.download_file(self._bucket, key, str(tmp))
-        tmp.replace(path)
+        # Studio workers can fetch the same immutable source concurrently. Use a
+        # private staging directory on the destination filesystem so one transfer
+        # cannot overwrite or rename another transfer's temporary file.
+        with TemporaryDirectory(prefix=".vs-download-", dir=path.parent) as directory:
+            tmp = Path(directory) / "source"
+            self._client.download_file(self._bucket, key, str(tmp))
+            tmp.replace(path)
 
     def presigned_get(self, key: str, ttl_s: int, filename: str) -> str:
         if ttl_s <= 0:
