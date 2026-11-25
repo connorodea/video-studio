@@ -64,6 +64,13 @@ class UploadRejected(ValueError):
     """The file is not a video we accept. The message is safe to show the user."""
 
 
+class UploadStorageConflict(ValueError):
+    """Acknowledged upload bytes are missing or inconsistent on disk."""
+
+
+_STORAGE_CONFLICT = "stored upload data does not match acknowledged bytes; delete this upload and start again"
+
+
 def upload_dir(data_dir: Path, tenant_id: uuid.UUID, upload_id: uuid.UUID) -> Path:
     return data_dir / "tenants" / str(tenant_id) / "uploads" / str(upload_id)
 
@@ -103,13 +110,31 @@ def check_extension(name: str) -> None:
 
 
 def append_chunk(path: Path, offset: int, data: bytes) -> int:
-    """Write `data` at `offset`; the caller has already checked offset == bytes received. Returns the new size."""
+    """Write at the committed offset, refusing missing prefixes instead of creating sparse files."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("r+b" if path.exists() else "wb") as f:
+    try:
+        f = path.open("r+b")
+    except FileNotFoundError:
+        if offset:
+            raise UploadStorageConflict(_STORAGE_CONFLICT) from None
+        f = path.open("x+b")
+    with f:
+        if f.seek(0, 2) < offset:
+            raise UploadStorageConflict(_STORAGE_CONFLICT)
         f.seek(offset)
         f.write(data)
         f.truncate()
         return f.tell()
+
+
+def require_complete_part(path: Path, expected: int) -> None:
+    """Refuse a missing, short or oversized file before claiming completion."""
+    try:
+        actual = path.stat().st_size
+    except FileNotFoundError:
+        raise UploadStorageConflict(_STORAGE_CONFLICT) from None
+    if actual != expected:
+        raise UploadStorageConflict(_STORAGE_CONFLICT)
 
 
 def sniff(path: Path) -> str:

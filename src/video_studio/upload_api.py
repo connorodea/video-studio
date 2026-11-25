@@ -27,6 +27,7 @@ from video_studio.ingest import (
     CHUNK_SIZE,
     MAX_AUDIO_BYTES,
     UploadRejected,
+    UploadStorageConflict,
     append_chunk,
     check_extension,
     clean_filename,
@@ -35,6 +36,7 @@ from video_studio.ingest import (
     finalize,
     is_audio,
     part_path,
+    require_complete_part,
     restore_part,
     source_path,
     upload_kind,
@@ -204,7 +206,11 @@ def _apply_chunk(tenant_id: uuid.UUID, upload_id: uuid.UUID, offset: int, data: 
             )
         if offset + len(data) > upload.size_bytes:
             raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "chunk goes past the declared file size")
+        try:
         upload.received_bytes = append_chunk(part_path(s.data_dir, tenant_id, upload_id), offset, data)
+    except UploadStorageConflict as exc:
+        # No offset hint: this is lost storage, not an ordinary resumable offset mismatch.
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
         db.flush()
         return _out(upload, _plan(db, tenant_id))
 
@@ -246,6 +252,10 @@ def complete_upload(upload_id: uuid.UUID, tenant_id: TenantId, db: DbSession) ->
         raise HTTPException(status.HTTP_409_CONFLICT, f"upload is {upload.status.value}")
     if upload.received_bytes != upload.size_bytes:
         raise HTTPException(status.HTTP_409_CONFLICT, f"received {upload.received_bytes} of {upload.size_bytes} bytes")
+    try:
+        require_complete_part(part_path(s.data_dir, tenant_id, upload_id), upload.size_bytes)
+    except UploadStorageConflict as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     upload.status, upload.check_started_at = UploadStatus.COMPLETING, utcnow()
     db.commit()
 
