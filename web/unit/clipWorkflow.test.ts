@@ -20,7 +20,7 @@ function row(state: ClipWorkflow["state"], extra: Partial<ClipWorkflow> = {}): C
 }
 
 function native(id: string, kind: "studio_transcribe" | "studio_clips", status: Job["status"] = "succeeded"): Job {
-  return { id, kind, status, options: { project_id: project } } as Job;
+  return { id, kind, status, options: { project_id: project } } as unknown as Job;
 }
 
 test("workflow proxy admits only native start, list, status and cancellation", () => {
@@ -61,7 +61,8 @@ test("workflow responses expose saved settings and enforce IDs, pointers and lis
   assert.deepEqual(parseClipWorkflow(saved), saved);
   assert.equal(clipWorkflowActive(saved), true);
   assert.equal(clipWorkflowActive(row("succeeded")), false);
-  assert.deepEqual(parseClipWorkflowList([saved, row("succeeded", { id: other })]), [saved, row("succeeded", { id: other })]);
+  const removed = row("succeeded", { id: other, clips_job_id: null });
+  assert.deepEqual(parseClipWorkflowList([saved, removed]), [saved, removed]);
   assert.equal(parseClipWorkflowList([saved, saved]), null);
   for (const invalid of [
     { ...saved, id: "../secret" }, { ...saved, state: "unknown" }, { ...saved, settings: null },
@@ -114,10 +115,11 @@ test("workflow following rejects substituted receipts, wrong native jobs and abo
   await assert.rejects(followClipWorkflow(row("succeeded"), { projectId: other }, base), /does not match this attempt/);
   await assert.rejects(followClipWorkflow(row("clipping"), {}, { ...base, readWorkflow: async () => row("succeeded", { id: other }) }), /does not match this attempt/);
   for (const bad of [native(other, "studio_clips"), native(clips, "studio_transcribe"),
-    { ...native(clips, "studio_clips"), options: { project_id: other } } as Job]) {
+    { ...native(clips, "studio_clips"), options: { project_id: other } } as unknown as Job]) {
     await assert.rejects(followClipWorkflow(row("succeeded"), {}, { ...base, readJob: async () => bad }), /native job does not match/);
   }
-  await assert.rejects(followClipWorkflow(row("succeeded"), {}, { ...base, readJob: async () => native(clips, "studio_clips", "running") }), /no successful clip job/);
+  await assert.rejects(followClipWorkflow(row("succeeded"), {}, { ...base, readJob: async () => native(clips, "studio_clips", "running"), onJob: (job) => assert.equal(job, null) }), /no successful clip job/);
+  await assert.rejects(followClipWorkflow(row("succeeded", { clips_job_id: null }), {}, { ...base, readJob: async () => { throw new Error("unexpected native lookup"); }, onJob: (job) => assert.equal(job, null) }), /no longer has a clip job/);
   const abort = new AbortController();
   await assert.rejects(followClipWorkflow(row("waiting"), {}, {
     ...base, signal: abort.signal, wait: async () => abort.abort(), readWorkflow: async () => { throw new Error("unexpected poll"); },

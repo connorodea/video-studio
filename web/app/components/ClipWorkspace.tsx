@@ -94,7 +94,8 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
   const mounted = useRef(true);
   const maxSeconds = Math.min(180, account?.limits.max_video_seconds ?? 180);
   const terminalFailure = workflow ? workflow.state === "failed" || workflow.state === "cancelled" : job?.status === "failed" || job?.status === "cancelled";
-  const completedBatch = workflow ? workflow.state === "succeeded" : job?.status === "succeeded" && (job.kind === "studio_clips" || job.result?.kind === "studio_clips");
+  const succeededClipJob = job?.status === "succeeded" && (job.kind === "studio_clips" || job.result?.kind === "studio_clips");
+  const completedBatch = workflow ? workflow.state === "succeeded" && succeededClipJob && job?.id === workflow.clips_job_id : succeededClipJob;
   const resuming = Boolean((saved.attempt || saved.workflow || saved.job) && !terminalFailure && !completedBatch);
   const validation = resuming ? null : validateClipSettings(settings, maxSeconds);
   const clips = workflow && workflow.state !== "succeeded" ? [] : parseClipResults(job?.result);
@@ -128,7 +129,7 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
     const controller = new AbortController();
     running.current = controller;
     const { signal } = controller;
-    setBusy(true); setError(null); setRetryAt(0); setFiles({});
+    setBusy(true); setError(null); setRetryAt(0); setFiles({}); setJob(null);
     const current = { ...start, settings: { ...start.settings } };
     const persist = () => { if (!signal.aborted) save({ ...current }); };
     const getProject = async (id: string) => {
@@ -336,10 +337,11 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
     if (busy || cancelling || validation) return;
     const previous = checkpoint.current;
     const newBatch = terminalFailure || completedBatch;
+    const existingAttempt = Boolean(previous.attempt || previous.workflow || previous.job || previous.stage || previous.createRequested || previous.createKey);
     const next: ClipCheckpoint = newBatch
       ? { project: previous.project, upload: previous.upload, name: previous.name, attempt: crypto.randomUUID(), durable: true, settings }
-      : { ...previous, durable: previous.attempt || previous.workflow || previous.job ? previous.durable : true,
-        settings: previous.attempt || previous.workflow || previous.job ? previous.settings : settings };
+      : { ...previous, durable: existingAttempt ? previous.durable : true,
+        settings: existingAttempt ? previous.settings : settings };
     if (newBatch) { setJob(null); setWorkflow(null); setCancelSubmitted(false); }
     save(next);
     void execute(next, file ?? undefined);
@@ -435,7 +437,7 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
       {validation ? <p className="mt-4 text-sm text-danger" role="alert">{validation}</p> : null}
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <button className={button.primary} type="button" onClick={start} disabled={busy || cancelling || !hasSource || Boolean(file && !rights) || Boolean(validation) || waiting || Boolean(initialError)}>
-          {busy ? "Working…" : terminalFailure ? "Retry failed batch" : completedBatch ? "Create another batch" : error && resuming ? "Resume attempt" : resuming ? "Resume attempt" : "Create clips"}
+          {busy ? "Working…" : terminalFailure ? "Retry failed batch" : completedBatch ? "Create another batch" : resuming ? "Resume attempt" : "Create clips"}
         </button>
         {workflow && clipWorkflowActive(workflow) ? <button className={button.secondary} type="button" onClick={() => void cancelWorkflow()}
           disabled={cancelling || cancelSubmitted || workflow.cancel_pending}>{cancelling || cancelSubmitted || workflow.cancel_pending ? "Cancellation requested" : "Cancel batch"}</button> : null}
@@ -448,6 +450,7 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
       <h2 className="font-semibold">{phase}</h2>
       {phase.startsWith("Uploading") ? <progress aria-label="Upload progress" max={100} value={uploadPercent} className="w-full" /> : null}
       {job && busy ? <><p className="text-sm text-muted">{job.detail || (job.status === "queued" ? "Waiting for a worker" : job.stage || "Processing")}</p><progress aria-label="Job progress" max={1} value={Math.min(1, Math.max(0, job.progress))} className="w-full" /></> : null}
+      {workflow?.state === "waiting" && workflow.error ? <p className="text-sm text-muted">{workflow.error}</p> : null}
       {workflow && clipWorkflowActive(workflow) && (cancelSubmitted || workflow.cancel_pending) ? <p className="text-sm text-muted">Cancellation is requested. Processing resources are released when the server confirms the terminal state.</p> : null}
       {job?.status === "succeeded" && clips.length ? <p className="text-sm text-muted">{clips.length} {clips.length === 1 ? "clip" : "clips"} ready. Review the framing and captions before publishing.</p> : null}
     </section> : null}

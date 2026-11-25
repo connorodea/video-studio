@@ -282,7 +282,7 @@ export function parseClipWorkflow(value: unknown): ClipWorkflow | null {
   if (row.transcribe_job_id !== null && !isStudioId(row.transcribe_job_id)) return null;
   if (row.clips_job_id !== null && !isStudioId(row.clips_job_id)) return null;
   if ((row.state === "transcribing" || row.state === "waiting") && (!row.transcribe_job_id || row.clips_job_id !== null)) return null;
-  if ((row.state === "clipping" || row.state === "succeeded") && !row.clips_job_id) return null;
+  if (row.state === "clipping" && !row.clips_job_id) return null;
   if (row.error !== null && typeof row.error !== "string") return null;
   if (typeof row.created_at !== "string" || !Number.isFinite(Date.parse(row.created_at)) || typeof row.cancel_pending !== "boolean") return null;
   if (!row.settings || typeof row.settings !== "object" || Array.isArray(row.settings)) return null;
@@ -341,6 +341,10 @@ export async function followClipWorkflow(
       io.onJob(null);
       throw new Error(row.error || `This clipping workflow was ${row.state}.`);
     }
+    if (row.state === "succeeded" && !row.clips_job_id) {
+      io.onJob(null);
+      throw new Error("The completed clipping workflow no longer has a clip job.");
+    }
     const kind = row.state === "transcribing" ? "studio_transcribe" : "studio_clips";
     const jobId = row.state === "waiting" ? null : kind === "studio_transcribe" ? row.transcribe_job_id : row.clips_job_id;
     if (jobId) {
@@ -349,11 +353,12 @@ export async function followClipWorkflow(
       if (job.id !== jobId || clipProjectId(job) !== project_id || (job.kind ?? job.result?.kind) !== kind) {
         throw new Error("The native job does not match this clipping workflow.");
       }
-      io.onJob(job);
-      if (row.state === "succeeded") {
-        if (job.status !== "succeeded") throw new Error("The completed clipping workflow has no successful clip job.");
-        return job;
+      if (row.state === "succeeded" && job.status !== "succeeded") {
+        io.onJob(null);
+        throw new Error("The completed clipping workflow has no successful clip job.");
       }
+      io.onJob(job);
+      if (row.state === "succeeded") return job;
     } else {
       io.onJob(null);
     }
