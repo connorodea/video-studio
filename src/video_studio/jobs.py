@@ -223,7 +223,7 @@ def _current_status(job_id: uuid.UUID) -> JobStatus:
 
 
 def _settle_success(job_id: uuid.UUID, attempt: int, summary: dict) -> JobStatus:
-    """Commit the winning result, project transcript and Studio charges under the job row lock."""
+    """Commit the winning result, project changes and Studio charges under the job row lock."""
     with session_scope() as db:
         row = db.execute(select(Job).where(Job.id == job_id).with_for_update()).scalar_one_or_none()
         if row is None:
@@ -238,11 +238,14 @@ def _settle_success(job_id: uuid.UUID, attempt: int, summary: dict) -> JobStatus
             from video_studio.db import StudioProject
             from video_studio.studio import usage as meter
 
-            if row.kind == "studio_transcribe":
-                from video_studio.studio.jobs import apply_transcript_settlement
+            if row.kind in ("studio_transcribe", "studio_cleanup", "studio_revoice", "studio_animate"):
+                from video_studio.studio.jobs import apply_derived_project_settlement, apply_transcript_settlement
 
                 try:
-                    apply_transcript_settlement(db, row, result)
+                    if row.kind == "studio_transcribe":
+                        apply_transcript_settlement(db, row, result)
+                    else:
+                        apply_derived_project_settlement(db, row, result)
                 except RenderError as exc:
                     row.status, row.finished_at = JobStatus.FAILED, utcnow()
                     row.error = str(exc)[:2000]

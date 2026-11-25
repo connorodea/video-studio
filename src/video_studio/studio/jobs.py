@@ -105,29 +105,66 @@ def project_edl(project: StudioProject, duration_ms: int) -> eo.Edl:
     return eo.Edl.from_json(project.edl) if project.edl else textedit.whole(duration_ms)
 
 
-def derive_project(
-    job: Job, parent: StudioProject, name: str, transcript: tr.Transcript | None, edl: eo.Edl | None, duration_ms: int
-) -> uuid.UUID:
-    """A new project whose media is this job's output, in the parent's folder."""
-    with session_scope() as db:
-        taken = set(db.scalars(select(StudioProject.name).where(StudioProject.tenant_id == job.tenant_id)))
-        from video_studio.studio.sources import new_name
+def derived_project_payload(
+    parent: StudioProject, name: str, transcript: tr.Transcript | None, edl: eo.Edl | None, duration_ms: int
+) -> dict:
+    """Describe a child project without writing it before the job's artifacts are ready."""
+    return {
+        "expected_parent": _transcript_snapshot(parent),
+        "name": name,
+        "folder": parent.folder,
+        "kind": parent.kind,
+        "duration_ms": duration_ms,
+        "transcript": transcript.to_json() if transcript else None,
+        "edl": edl.to_json() if edl else None,
+        "spec": parent.spec,
+        "tts_voice": parent.tts_voice,
+    }
 
-        child = StudioProject(
-            tenant_id=job.tenant_id,
-            name=new_name(name[:200], taken),
-            folder=parent.folder,
-            kind=parent.kind,
-            source_job_id=job.id,
-            duration_ms=duration_ms,
-            transcript=transcript.to_json() if transcript else None,
-            edl=edl.to_json() if edl else None,
-            spec=parent.spec,
-            tts_voice=parent.tts_voice,
+
+def apply_derived_project_settlement(db, job: Job, result: dict) -> None:
+    """Create an editable output only in the winning job's locked success transaction."""
+    pending = result.pop("_derived_project_settlement", None)
+    if pending is None:
+        raise RenderError("derived project result is missing its settlement")
+    if job.kind in ("studio_cleanup", "studio_revoice"):
+        parent_id = (job.options or {}).get("project_id")
+        if not parent_id or result.get("parent_project_id") != parent_id:
+            raise RenderError("derived project result has the wrong parent")
+        parent = db.scalar(
+            select(StudioProject)
+            .where(StudioProject.id == uuid.UUID(parent_id), StudioProject.tenant_id == job.tenant_id)
+            .with_for_update()
         )
-        db.add(child)
-        db.flush()
-        return child.id
+        if parent is None or parent.deleted_at is not None:
+            raise RenderError("the project was deleted")
+        if _transcript_snapshot(parent) != pending.get("expected_parent"):
+            raise RenderError("the project changed during processing; start a new job")
+    elif job.kind != "studio_animate" or pending.get("kind") != "animated":
+        raise RenderError("invalid derived project kind")
+
+    taken = set(db.scalars(select(StudioProject.name).where(StudioProject.tenant_id == job.tenant_id)))
+    base = pending["name"][:200]
+    name, n = base, 2
+    while name in taken:
+        suffix = f" ({n})"
+        name = base[: 200 - len(suffix)] + suffix
+        n += 1
+    child = StudioProject(
+        tenant_id=job.tenant_id,
+        name=name,
+        folder=pending["folder"],
+        kind=pending["kind"],
+        source_job_id=job.id,
+        duration_ms=pending["duration_ms"],
+        transcript=pending["transcript"],
+        edl=pending["edl"],
+        spec=pending["spec"],
+        tts_voice=pending["tts_voice"],
+    )
+    db.add(child)
+    db.flush()
+    result["project_id"] = str(child.id)
 
 
 # ---------- transcription ----------
@@ -557,10 +594,10 @@ def run_cleanup(ctx: Context) -> dict:
     out = _mux(source, work / "clean.wav", ctx.dir / name, ctx.timeout)
     transcript = tr.Transcript.from_json(project.transcript) if project.transcript else None
     edl = eo.Edl.from_json(project.edl) if project.edl else None
-    child = derive_project(ctx.job, project, f"{project.name} (clean sound)", transcript, edl, source.duration_ms)
+    pending = derived_project_payload(project, f"{project.name} (clean sound)", transcript, edl, source.duration_ms)
     return {
         "kind": "studio_cleanup",
-        "project_id": str(child),
+        "_derived_project_settlement": pending,
         "parent_project_id": str(project.id),
         "file": name,
         "duration_ms": audio_fx.duration_ms(out),
@@ -628,10 +665,10 @@ def run_revoice(ctx: Context) -> dict:
     old_edl = project_edl(project, source.duration_ms)
     new_duration = audio_fx.duration_ms(out)
     new_edl = textedit.remap_after_splice(old_edl, start, end, new_len, new_duration) if project.edl else None
-    child = derive_project(ctx.job, project, f"{project.name} (re-voiced)", new_transcript, new_edl, new_duration)
+    pending = derived_project_payload(project, f"{project.name} (re-voiced)", new_transcript, new_edl, new_duration)
     return {
         "kind": "studio_revoice",
-        "project_id": str(child),
+        "_derived_project_settlement": pending,
         "parent_project_id": str(project.id),
         "file": name,
         "duration_ms": new_duration,
@@ -691,33 +728,22 @@ def run_animate(ctx: Context) -> dict:
     shutil.rmtree(ctx.dir / "animation", ignore_errors=True)
     source = Source(ctx.dir / "output.mp4", "mov", True, True, result.duration_ms, 0, 0, 24.0)
     voice = ((spec or {}).get("voice") or {}).get("voice") if isinstance(spec, dict) else None
-    with session_scope() as db:
-        taken = set(db.scalars(select(StudioProject.name).where(StudioProject.tenant_id == ctx.job.tenant_id)))
-        from video_studio.studio.sources import new_name
-
-        project = StudioProject(
-            tenant_id=ctx.job.tenant_id,
-            name=new_name(str(o.get("name") or o["topic"])[:200], taken),
-            folder=o.get("folder", "/"),
-            kind="animated",
-            source_job_id=ctx.job.id,
-            duration_ms=result.duration_ms,
-            spec=spec,
-            tts_voice=str(voice)[:80] if voice else None,
-        )
-        db.add(project)
-        db.flush()
-        project_id = project.id
     ctx.stage("transcribe", 0.85, "writing the transcript")
     transcript = transcribe_source(ctx, source, ctx.dir / "work", (0.85, 0.98))
     write_transcript_files(ctx.dir, transcript)
-    with session_scope() as db:
-        row = db.get(StudioProject, project_id)
-        row.transcript = transcript.to_json()
     minutes = meter.minutes(result.duration_ms)
     return {
         "kind": "studio_animate",
-        "project_id": str(project_id),
+        "_derived_project_settlement": {
+            "name": str(o.get("name") or o["topic"]),
+            "folder": o.get("folder", "/"),
+            "kind": "animated",
+            "duration_ms": result.duration_ms,
+            "transcript": transcript.to_json(),
+            "edl": None,
+            "spec": spec,
+            "tts_voice": str(voice)[:80] if voice else None,
+        },
         "duration_ms": result.duration_ms,
         "images": result.images_generated,
         "size_bytes": (ctx.dir / "output.mp4").stat().st_size,
