@@ -5,7 +5,7 @@ const STYLE = /^[a-z0-9-]{1,32}$/;
 
 export const isStudioId = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 
-export function isClippingAttemptKey(value: string | null, stage: "create" | "transcribe" | "render"): value is string {
+export function isClippingAttemptKey(value: string | null, stage: "create" | "transcribe" | "render" | "workflow"): value is string {
   const prefix = `clips-${stage}-`;
   return value !== null && value.startsWith(prefix) && isStudioId(value.slice(prefix.length));
 }
@@ -43,6 +43,9 @@ export interface ClipCheckpoint {
   job?: string;
   attempt?: string;
   stage?: "transcribe" | "clips";
+  /** New attempts are server-owned; old unmarked attempts retain their native job keys. */
+  durable?: boolean;
+  workflow?: string;
   /** Stable UUID persisted before a new project POST; independent of render retries. */
   createKey?: string;
   /** Legacy links from before the server supported project-creation idempotency. */
@@ -64,6 +67,33 @@ export function validateClipSettings(value: ClipSettings, maxVideoSeconds = 180)
 
 /** Only the JSON routes needed by the clipping workspace can reach the authenticated API. */
 export function studioProxyPath(method: string, segments: string[], query = new URLSearchParams()): string | null {
+  if (segments[0] === "clip-workflows") {
+    if (segments.length === 1 && method === "GET") {
+      for (const key of query.keys()) {
+        if (!["limit", "project_id", "active_only", "before"].includes(key) || query.getAll(key).length !== 1) return null;
+      }
+      const limit = query.get("limit") ?? "20";
+      if (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 100) return null;
+      const forwarded = new URLSearchParams({ limit: String(Number(limit)) });
+      for (const key of ["project_id", "before"]) {
+        const value = query.get(key);
+        if (value !== null) {
+          if (!isStudioId(value)) return null;
+          forwarded.set(key, value);
+        }
+      }
+      const active = query.get("active_only");
+      if (active !== null) {
+        if (active !== "true" && active !== "false") return null;
+        forwarded.set("active_only", active);
+      }
+      return `/v1/studio/clip-workflows?${forwarded}`;
+    }
+    if (query.size || !isStudioId(segments[1])) return null;
+    if (segments.length === 2 && method === "GET") return `/v1/studio/clip-workflows/${segments[1]}`;
+    if (segments.length === 3 && method === "POST" && segments[2] === "cancel") return `/v1/studio/clip-workflows/${segments[1]}/cancel`;
+    return null;
+  }
   if (segments[0] !== "projects") return null;
   if (segments.length === 1 && method === "POST" && !query.size) return "/v1/studio/projects";
   if (segments.length === 1 && method === "GET") {
@@ -76,7 +106,7 @@ export function studioProxyPath(method: string, segments: string[], query = new 
   }
   if (query.size || !isStudioId(segments[1])) return null;
   if (segments.length === 2 && method === "GET") return `/v1/studio/projects/${segments[1]}`;
-  if (segments.length === 3 && method === "POST" && ["transcribe", "clips"].includes(segments[2])) {
+  if (segments.length === 3 && method === "POST" && ["transcribe", "clips", "clip-workflows"].includes(segments[2])) {
     return `/v1/studio/projects/${segments[1]}/${segments[2]}`;
   }
   return null;
@@ -163,6 +193,16 @@ export function clipMediaTarget(files: unknown, filename: string): { kind: "api"
 
 export function readClipCheckpoint(query: URLSearchParams): ClipCheckpoint {
   const settings = { ...DEFAULT_CLIP_SETTINGS };
+  const workflow = query.get("workflow");
+  if (workflow !== null) {
+    if (!isStudioId(workflow) || query.getAll("workflow").length !== 1) throw new Error("This clipping link has an invalid workflow ID.");
+    for (const key of ["upload", "project", "job", "attempt", "stage", "createKey", "create", "flow", "name", "count", "min", "max", "style"]) {
+      if (query.has(key)) throw new Error("This clipping link mixes a workflow with an unfinished attempt.");
+    }
+    return { workflow, durable: true, settings };
+  }
+  const flow = query.get("flow");
+  if (flow !== null && (flow !== "1" || query.getAll("flow").length !== 1)) throw new Error("This clipping link has an invalid workflow mode.");
   for (const [key, param] of [["count", "count"], ["min_seconds", "min"], ["max_seconds", "max"]] as const) {
     if (query.has(param)) settings[key] = Number(query.get(param));
   }
@@ -181,6 +221,10 @@ export function readClipCheckpoint(query: URLSearchParams): ClipCheckpoint {
   if (stage === "transcribe" || stage === "clips") out.stage = stage;
   else if (stage !== null) throw new Error("This clipping link has an invalid stage.");
   if (query.get("create") === "1") out.createRequested = true;
+  if (flow === "1") {
+    if (out.job || out.stage || out.createRequested) throw new Error("This clipping link mixes native and durable attempts.");
+    out.durable = true;
+  }
   if (out.createKey && (!out.upload || !out.attempt || out.createRequested)) throw new Error("This clipping link has an invalid project creation checkpoint.");
   if (query.get("name")) out.name = query.get("name")!.slice(0, 200);
   return out;
@@ -188,6 +232,13 @@ export function readClipCheckpoint(query: URLSearchParams): ClipCheckpoint {
 
 export function clipCheckpointUrl(checkpoint: ClipCheckpoint): string {
   const query = new URLSearchParams();
+  // Once accepted, the tenant-scoped workflow is the only recovery authority.
+  // Settings (including retired styles), project and native pointers come from the API.
+  if (checkpoint.workflow) {
+    query.set("workflow", checkpoint.workflow);
+    return `/clips?${query}`;
+  }
+  if (checkpoint.durable) query.set("flow", "1");
   for (const key of ["upload", "project", "job", "attempt", "stage", "name", "createKey"] as const) {
     if (checkpoint[key]) query.set(key, checkpoint[key]!);
   }
@@ -203,4 +254,111 @@ export function retryAfterSeconds(value: string | null, now = Date.now()): numbe
   if (!value) return null;
   const seconds = /^\d+$/.test(value) ? Number(value) : Math.ceil((Date.parse(value) - now) / 1000);
   return Number.isFinite(seconds) ? Math.max(0, seconds) : null;
+}
+
+const WORKFLOW_STATES = ["transcribing", "waiting", "clipping", "succeeded", "failed", "cancelled"] as const;
+export type ClipWorkflowState = typeof WORKFLOW_STATES[number];
+
+export interface ClipWorkflow {
+  id: string;
+  project_id: string;
+  state: ClipWorkflowState;
+  transcribe_job_id: string | null;
+  clips_job_id: string | null;
+  error: string | null;
+  created_at: string;
+  settings: ClipSettings;
+  cancel_pending: boolean;
+}
+
+export function clipWorkflowActive(workflow: ClipWorkflow): boolean {
+  return workflow.state === "transcribing" || workflow.state === "waiting" || workflow.state === "clipping";
+}
+
+export function parseClipWorkflow(value: unknown): ClipWorkflow | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (!isStudioId(row.id) || !isStudioId(row.project_id) || !WORKFLOW_STATES.includes(row.state as ClipWorkflowState)) return null;
+  if (row.transcribe_job_id !== null && !isStudioId(row.transcribe_job_id)) return null;
+  if (row.clips_job_id !== null && !isStudioId(row.clips_job_id)) return null;
+  if ((row.state === "transcribing" || row.state === "waiting") && (!row.transcribe_job_id || row.clips_job_id !== null)) return null;
+  if ((row.state === "clipping" || row.state === "succeeded") && !row.clips_job_id) return null;
+  if (row.error !== null && typeof row.error !== "string") return null;
+  if (typeof row.created_at !== "string" || !Number.isFinite(Date.parse(row.created_at)) || typeof row.cancel_pending !== "boolean") return null;
+  if (!row.settings || typeof row.settings !== "object" || Array.isArray(row.settings)) return null;
+  const saved = row.settings as Record<string, unknown>;
+  if (saved.caption_style !== null && typeof saved.caption_style !== "string") return null;
+  const settings = { count: saved.count as number, min_seconds: saved.min_seconds as number,
+    max_seconds: saved.max_seconds as number, caption_style: saved.caption_style };
+  // Historical settings are a display/recovery contract, not a new admission request.
+  // In particular a retired caption style must not prevent a completed export.
+  if (validateClipSettings({ ...settings, caption_style: null })) return null;
+  return { id: row.id, project_id: row.project_id, state: row.state as ClipWorkflowState,
+    transcribe_job_id: row.transcribe_job_id, clips_job_id: row.clips_job_id, error: row.error,
+    created_at: row.created_at, settings, cancel_pending: row.cancel_pending };
+}
+
+export function parseClipWorkflowList(value: unknown): ClipWorkflow[] | null {
+  if (!Array.isArray(value) || value.length > 100) return null;
+  const rows: ClipWorkflow[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    const row = parseClipWorkflow(item);
+    if (!row || seen.has(row.id)) return null;
+    seen.add(row.id);
+    rows.push(row);
+  }
+  return rows;
+}
+
+interface WorkflowFollower {
+  signal: AbortSignal;
+  readWorkflow: (id: string) => Promise<unknown>;
+  readJob: (id: string) => Promise<Job>;
+  wait: () => Promise<void>;
+  onWorkflow: (workflow: ClipWorkflow) => void;
+  onJob: (job: Job | null) => void;
+}
+
+/** Follow authoritative server stages; never submit a second transcription or clip job from the browser. */
+export async function followClipWorkflow(
+  first: unknown, expected: { id?: string; projectId?: string }, io: WorkflowFollower,
+): Promise<Job> {
+  const requireWorkflow = (value: unknown, id?: string, projectId?: string): ClipWorkflow => {
+    const row = parseClipWorkflow(value);
+    if (!row) throw new Error("The server returned an invalid clipping workflow.");
+    if ((id && row.id !== id) || (projectId && row.project_id !== projectId)) {
+      throw new Error("The clipping workflow does not match this attempt.");
+    }
+    return row;
+  };
+  let row = requireWorkflow(first, expected.id, expected.projectId);
+  const { id, project_id } = row;
+  for (;;) {
+    io.signal.throwIfAborted();
+    io.onWorkflow(row);
+    if (row.state === "failed" || row.state === "cancelled") {
+      io.onJob(null);
+      throw new Error(row.error || `This clipping workflow was ${row.state}.`);
+    }
+    const kind = row.state === "transcribing" ? "studio_transcribe" : "studio_clips";
+    const jobId = row.state === "waiting" ? null : kind === "studio_transcribe" ? row.transcribe_job_id : row.clips_job_id;
+    if (jobId) {
+      const job = await io.readJob(jobId);
+      io.signal.throwIfAborted();
+      if (job.id !== jobId || clipProjectId(job) !== project_id || (job.kind ?? job.result?.kind) !== kind) {
+        throw new Error("The native job does not match this clipping workflow.");
+      }
+      io.onJob(job);
+      if (row.state === "succeeded") {
+        if (job.status !== "succeeded") throw new Error("The completed clipping workflow has no successful clip job.");
+        return job;
+      }
+    } else {
+      io.onJob(null);
+    }
+    await io.wait();
+    io.signal.throwIfAborted();
+    row = requireWorkflow(await io.readWorkflow(id), id, project_id);
+  }
 }

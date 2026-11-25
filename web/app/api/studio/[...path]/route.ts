@@ -29,18 +29,22 @@ async function forward(req: NextRequest, ctx: Context): Promise<NextResponse> {
       return NextResponse.json({ error: "Invalid JSON request." }, { status: 400 });
     }
     const key = req.headers.get("idempotency-key");
-    const stage = path.length === 1 ? "create" : path[2] === "transcribe" ? "transcribe" : "render";
-    if (!isClippingAttemptKey(key, stage)) {
-      return NextResponse.json({ error: "A valid clipping attempt key is required." }, { status: 400 });
-    }
-    headers.set("Idempotency-Key", key);
-    if (path.length === 1) {
-      if (!isStudioId(value.upload_id) || typeof value.name !== "string" || !value.name.trim() || value.name.length > 200) {
-        return NextResponse.json({ error: "A valid upload and project name are required." }, { status: 400 });
-      }
-      body = JSON.stringify({ upload_id: value.upload_id, name: value.name.trim() });
+    if (path[0] === "clip-workflows") {
+      // Cancel is idempotent on the native workflow ID, not a new admission.
+      if (Object.keys(value).length) return NextResponse.json({ error: "Cancellation takes no options." }, { status: 400 });
+      body = "{}";
     } else {
-      if (path[2] === "transcribe") {
+      const stage = path.length === 1 ? "create" : path[2] === "transcribe" ? "transcribe" : path[2] === "clip-workflows" ? "workflow" : "render";
+      if (!isClippingAttemptKey(key, stage)) {
+        return NextResponse.json({ error: "A valid clipping attempt key is required." }, { status: 400 });
+      }
+      headers.set("Idempotency-Key", key);
+      if (path.length === 1) {
+        if (!isStudioId(value.upload_id) || typeof value.name !== "string" || !value.name.trim() || value.name.length > 200) {
+          return NextResponse.json({ error: "A valid upload and project name are required." }, { status: 400 });
+        }
+        body = JSON.stringify({ upload_id: value.upload_id, name: value.name.trim() });
+      } else if (path[2] === "transcribe") {
         body = "{}";
       } else {
         const settings: ClipSettings = {

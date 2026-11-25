@@ -5,7 +5,8 @@ import type { CaptionStyleOption } from "@/lib/captionStyles";
 import {
   clipCheckpointUrl, clipProjectId, clipSettingsFromJob, isStudioId, parseClipResults, parseProject,
   recoverLegacyClipProject, retryAfterSeconds, safeClipUrl, validateClipSettings,
-  type ClipCheckpoint, type ClipSettings, type StudioProject,
+  clipWorkflowActive, followClipWorkflow, parseClipWorkflow, parseClipWorkflowList,
+  type ClipCheckpoint, type ClipSettings, type StudioProject, type ClipWorkflow,
 } from "@/lib/clips";
 import type { Account, Job } from "@/lib/types";
 import { uploadFile } from "@/lib/upload";
@@ -68,6 +69,13 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
   const [rights, setRights] = useState(false);
   const [project, setProject] = useState<StudioProject | null>(null);
   const [job, setJob] = useState<Job | null>(null);
+  const [workflow, setWorkflow] = useState<ClipWorkflow | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelSubmitted, setCancelSubmitted] = useState(false);
+  const [recent, setRecent] = useState<ClipWorkflow[]>([]);
+  const [recentLoading, setRecentLoading] = useState(false);
+  const [recentMore, setRecentMore] = useState(false);
+  const [recentError, setRecentError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState("Choose a recording");
   const [uploadPercent, setUploadPercent] = useState(0);
@@ -80,13 +88,16 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
   const checkpoint = useRef(initial);
   const running = useRef<AbortController | null>(null);
   const refreshingRequest = useRef<AbortController | null>(null);
+  const cancellationRequest = useRef<AbortController | null>(null);
+  const recentRequest = useRef<AbortController | null>(null);
   const generation = useRef(0);
   const mounted = useRef(true);
   const maxSeconds = Math.min(180, account?.limits.max_video_seconds ?? 180);
-  const validation = validateClipSettings(settings, maxSeconds);
-  const clips = parseClipResults(job?.result);
-  const terminalFailure = job?.status === "failed" || job?.status === "cancelled";
-  const completedBatch = job?.status === "succeeded" && (job.kind === "studio_clips" || job.result?.kind === "studio_clips");
+  const terminalFailure = workflow ? workflow.state === "failed" || workflow.state === "cancelled" : job?.status === "failed" || job?.status === "cancelled";
+  const completedBatch = workflow ? workflow.state === "succeeded" : job?.status === "succeeded" && (job.kind === "studio_clips" || job.result?.kind === "studio_clips");
+  const resuming = Boolean((saved.attempt || saved.workflow || saved.job) && !terminalFailure && !completedBatch);
+  const validation = resuming ? null : validateClipSettings(settings, maxSeconds);
+  const clips = workflow && workflow.state !== "succeeded" ? [] : parseClipResults(job?.result);
 
   const save = useCallback((next: ClipCheckpoint) => {
     checkpoint.current = next;
@@ -156,7 +167,45 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
       await loadFiles(completed.id, signal);
       if (!signal.aborted) setPhase("Your clips are ready");
     };
+    const waitForWorkflow = async (first: unknown) => {
+      let recorded = false;
+      const completed = await followClipWorkflow(first, { id: current.workflow, projectId: current.project }, {
+        signal,
+        readWorkflow: (id) => request(`/api/studio/clip-workflows/${id}`, signal),
+        readJob: async (id) => parseJob(await request(`/api/jobs/${id}`, signal)),
+        wait: () => delay(signal),
+        onWorkflow: (row) => {
+          if (!recorded) {
+            // Save the server receipt before reading the first native job. Reload or
+            // another device needs only the workflow ID, not the browser's old options.
+            current.workflow = row.id;
+            current.project = row.project_id;
+            current.durable = true;
+            current.settings = row.settings;
+            delete current.job;
+            delete current.stage;
+            delete current.createKey;
+            delete current.createRequested;
+            persist();
+            setSettings(row.settings);
+            recorded = true;
+          }
+          setWorkflow(row);
+          setPhase(row.cancel_pending ? "Cancelling your batch" : ({
+            transcribing: "Transcribing your recording", waiting: "Waiting for clip capacity",
+            clipping: "Rendering your clips", succeeded: "Loading your clips",
+            failed: "Clipping failed", cancelled: "Clipping cancelled",
+          })[row.state]);
+        },
+        onJob: setJob,
+      });
+      await finish(completed);
+    };
     try {
+      if (current.workflow) {
+        await waitForWorkflow(await request(`/api/studio/clip-workflows/${current.workflow}`, signal));
+        return;
+      }
       if (current.job) {
         const recovered = await waitForJob(await request(`/api/jobs/${current.job}`, signal));
         if (current.stage === "clips") { await finish(recovered); return; }
@@ -164,7 +213,9 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
         current.stage = "clips";
         persist();
       }
-      const badSettings = validateClipSettings(current.settings, maxSeconds);
+      // The server checks current entitlements after idempotency replay. A downgraded
+      // plan must not prevent recovering a previously accepted durable request.
+      const badSettings = validateClipSettings(current.settings, current.durable ? 180 : maxSeconds);
       if (badSettings) throw new ClipRequestError(badSettings);
       if (!current.attempt) { current.attempt = crypto.randomUUID(); persist(); }
       if (!current.project) {
@@ -197,10 +248,17 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
         }
         if (!prepared || prepared.upload_id !== upload) throw new ClipRequestError("The server returned a project that does not match this recording.");
         current.project = prepared.id;
+        if (!signal.aborted) setProject(prepared);
         delete current.createKey;
         delete current.createRequested;
         persist();
       }
+      if (current.durable) {
+        const accepted = await request(`/api/studio/projects/${current.project}/clip-workflows`, signal, current.settings, `clips-workflow-${current.attempt}`);
+        await waitForWorkflow(accepted);
+        return;
+      }
+      // Unmarked historical checkpoints must finish using their original native keys.
       let prepared = await getProject(current.project);
       if (prepared.status !== "ready") {
         current.stage = "transcribe"; persist();
@@ -230,9 +288,9 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
   useEffect(() => {
     mounted.current = true;
     const timer = setTimeout(() => {
-      if (!initialError && (initial.job || initial.attempt)) void execute(initial);
+      if (!initialError && (initial.job || initial.attempt || initial.workflow)) void execute(initial);
     }, 0);
-    return () => { clearTimeout(timer); mounted.current = false; running.current?.abort(); refreshingRequest.current?.abort(); running.current = null; };
+    return () => { clearTimeout(timer); mounted.current = false; running.current?.abort(); refreshingRequest.current?.abort(); cancellationRequest.current?.abort(); running.current = null; };
   }, [execute, initial, initialError]);
 
   useEffect(() => {
@@ -241,16 +299,76 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
     return () => clearInterval(timer);
   }, [retryAt, expiresAt]);
 
+  const loadRecent = useCallback(async (before?: string) => {
+    if (recentRequest.current) return;
+    const controller = new AbortController();
+    recentRequest.current = controller;
+    setRecentLoading(true); setRecentError(null);
+    try {
+      const rows = parseClipWorkflowList(await request(`/api/studio/clip-workflows?limit=20${before ? `&before=${before}` : ""}`, controller.signal));
+      if (!rows) throw new ClipRequestError("The server returned an invalid clipping history.");
+      if (controller.signal.aborted) return;
+      setRecent((previous) => before ? [...previous, ...rows.filter((row) => !previous.some((old) => old.id === row.id))] : rows);
+      setRecentMore(rows.length === 20);
+    } catch (failure) {
+      if (!controller.signal.aborted) setRecentError(failure instanceof Error ? failure.message : "Could not load clipping history.");
+    } finally {
+      if (recentRequest.current === controller) {
+        recentRequest.current = null;
+        setRecentLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!initialError && !initial.job && !initial.attempt && !initial.workflow) {
+      const timer = setTimeout(() => void loadRecent(), 0);
+      return () => {
+        clearTimeout(timer);
+        const active = recentRequest.current;
+        recentRequest.current = null;
+        active?.abort();
+      };
+    }
+  }, [initial, initialError, loadRecent]);
+
   const start = () => {
-    if (busy || validation) return;
+    if (busy || cancelling || validation) return;
     const previous = checkpoint.current;
     const newBatch = terminalFailure || completedBatch;
-    const next = newBatch
-      ? { ...previous, job: undefined, attempt: crypto.randomUUID(), stage: undefined, settings }
-      : { ...previous, settings: previous.attempt ? previous.settings : settings };
-    if (newBatch) setJob(null);
+    const next: ClipCheckpoint = newBatch
+      ? { project: previous.project, upload: previous.upload, name: previous.name, attempt: crypto.randomUUID(), durable: true, settings }
+      : { ...previous, durable: previous.attempt || previous.workflow || previous.job ? previous.durable : true,
+        settings: previous.attempt || previous.workflow || previous.job ? previous.settings : settings };
+    if (newBatch) { setJob(null); setWorkflow(null); setCancelSubmitted(false); }
     save(next);
     void execute(next, file ?? undefined);
+  };
+
+  const cancelWorkflow = async () => {
+    if (!workflow || !clipWorkflowActive(workflow) || workflow.cancel_pending || cancelling || cancelSubmitted || cancellationRequest.current) return;
+    const controller = new AbortController();
+    const requestedGeneration = generation.current;
+    cancellationRequest.current = controller;
+    setCancelling(true);
+    try {
+      const result = parseClipWorkflow(await request(`/api/studio/clip-workflows/${workflow.id}/cancel`, controller.signal, {}));
+      if (!result || result.id !== workflow.id || result.project_id !== workflow.project_id) throw new ClipRequestError("The cancellation response does not match this workflow.");
+      if (controller.signal.aborted || requestedGeneration !== generation.current || !mounted.current) return;
+      setCancelSubmitted(true);
+      // The ongoing status poll remains authoritative, including a concurrent
+      // successful completion. If polling had stopped, resume it from the receipt.
+      if (!running.current) void execute(checkpoint.current);
+    } catch (failure) {
+      if (!controller.signal.aborted && requestedGeneration === generation.current && mounted.current) {
+        setError(failure instanceof Error ? failure.message : "Could not cancel this workflow.");
+      }
+    } finally {
+      if (cancellationRequest.current === controller) {
+        cancellationRequest.current = null;
+        if (mounted.current) setCancelling(false);
+      }
+    }
   };
 
   const refresh = async () => {
@@ -269,8 +387,9 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
   };
 
   const changeSetting = (value: Partial<ClipSettings>) => setSettings((old) => ({ ...old, ...value }));
-  const hasSource = Boolean(file || saved.upload || saved.project);
-  const lockedSettings = busy || Boolean(saved.attempt && !terminalFailure && !completedBatch);
+  const hasSource = Boolean(file || saved.upload || saved.project || saved.workflow);
+  const lockedSettings = busy || resuming;
+  const showRecent = !initialError && !saved.attempt && !saved.workflow && !saved.job;
   const waiting = retryAt > now;
   const expired = expiresAt > 0 && now >= expiresAt;
 
@@ -282,7 +401,7 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
         <div className="space-y-4">
           <label className="block text-sm font-medium" htmlFor="clip-source">Video recording</label>
           <input id="clip-source" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mkv,.mov,.mp4,.webm" className={input}
-            disabled={busy || Boolean(saved.upload || saved.project || initialError)}
+            disabled={busy || Boolean(saved.upload || saved.project || saved.workflow || initialError)}
             onChange={(event) => { setFile(event.target.files?.[0] ?? null); setError(null); setUploadPercent(0); }} />
           {project ? <p className="text-sm text-muted">Project: {project.name}</p> : null}
           {account ? <p className="text-xs text-muted" data-testid="clip-plan-limits">
@@ -294,13 +413,17 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
             <input type="checkbox" checked={rights} onChange={(event) => setRights(event.target.checked)} disabled={busy} className="mt-1" />
             I own this recording or have permission to edit and publish clips from it.
           </label> : null}
-          <p className="text-xs text-muted">Keep this page open through transcription and clip submission. Submitted jobs keep running; reopen this link to resume and retrieve their files.</p>
+          <p className="text-xs text-muted">{saved.attempt && !saved.durable
+            ? "This older attempt needs the page open until clip submission. Reopen its link to resume."
+            : "After the batch is accepted, transcription and clipping continue on the server. Return to Recent batches or reopen its link to review the clips."}</p>
         </div>
         <fieldset className="grid grid-cols-2 gap-4" disabled={lockedSettings || Boolean(initialError)}>
           <legend className="sr-only">Clip preferences</legend>
           <label className="space-y-1 text-sm">Number of clips<input aria-label="Number of clips" type="number" min={1} max={10} step={1} value={settings.count} onChange={(e) => changeSetting({ count: Number(e.target.value) })} className={input} /></label>
           <label className="space-y-1 text-sm">Caption style<select aria-label="Caption style" value={settings.caption_style ?? "none"} onChange={(e) => changeSetting({ caption_style: e.target.value === "none" ? null : e.target.value })} className={input}>
             {!styles.some((style) => style.id === "pop") ? <option value="pop">Pop</option> : null}
+            {settings.caption_style && settings.caption_style !== "pop" && !styles.some((style) => style.id === settings.caption_style)
+              ? <option value={settings.caption_style}>{settings.caption_style} (saved style)</option> : null}
             {styles.map((style) => <option key={style.id} value={style.id}>{style.name}</option>)}
             <option value="none">No captions</option>
           </select></label>
@@ -311,19 +434,34 @@ export function ClipWorkspace({ initial, initialError, account, styles }: {
       </div>
       {validation ? <p className="mt-4 text-sm text-danger" role="alert">{validation}</p> : null}
       <div className="mt-6 flex flex-wrap items-center gap-3">
-        <button className={button.primary} type="button" onClick={start} disabled={busy || !hasSource || Boolean(file && !rights) || Boolean(validation) || waiting || Boolean(initialError)}>
-          {busy ? "Working…" : terminalFailure ? "Retry failed batch" : completedBatch ? "Create another batch" : error && saved.attempt ? "Resume attempt" : "Create clips"}
+        <button className={button.primary} type="button" onClick={start} disabled={busy || cancelling || !hasSource || Boolean(file && !rights) || Boolean(validation) || waiting || Boolean(initialError)}>
+          {busy ? "Working…" : terminalFailure ? "Retry failed batch" : completedBatch ? "Create another batch" : error && resuming ? "Resume attempt" : resuming ? "Resume attempt" : "Create clips"}
         </button>
-        {(saved.upload || saved.project || initialError) && !busy ? <a href="/clips" className={button.secondary}>New recording</a> : null}
+        {workflow && clipWorkflowActive(workflow) ? <button className={button.secondary} type="button" onClick={() => void cancelWorkflow()}
+          disabled={cancelling || cancelSubmitted || workflow.cancel_pending}>{cancelling || cancelSubmitted || workflow.cancel_pending ? "Cancellation requested" : "Cancel batch"}</button> : null}
+        {(saved.upload || saved.project || saved.workflow || initialError) && !busy ? <a href="/clips" className={button.secondary}>New recording</a> : null}
         {waiting ? <span className="text-sm text-muted">Retry in {Math.max(1, Math.ceil((retryAt - now) / 1000))} seconds.</span> : null}
       </div>
     </section>
     {error && error !== initialError ? <Notice title="Clipping needs attention">{error}</Notice> : null}
-    {(busy || job) ? <section className={`${card} space-y-3 p-5`} aria-label="Clipping progress" aria-live="polite">
+    {(busy || job || workflow) ? <section className={`${card} space-y-3 p-5`} aria-label="Clipping progress" aria-live="polite">
       <h2 className="font-semibold">{phase}</h2>
       {phase.startsWith("Uploading") ? <progress aria-label="Upload progress" max={100} value={uploadPercent} className="w-full" /> : null}
       {job && busy ? <><p className="text-sm text-muted">{job.detail || (job.status === "queued" ? "Waiting for a worker" : job.stage || "Processing")}</p><progress aria-label="Job progress" max={1} value={Math.min(1, Math.max(0, job.progress))} className="w-full" /></> : null}
+      {workflow && clipWorkflowActive(workflow) && (cancelSubmitted || workflow.cancel_pending) ? <p className="text-sm text-muted">Cancellation is requested. Processing resources are released when the server confirms the terminal state.</p> : null}
       {job?.status === "succeeded" && clips.length ? <p className="text-sm text-muted">{clips.length} {clips.length === 1 ? "clip" : "clips"} ready. Review the framing and captions before publishing.</p> : null}
+    </section> : null}
+    {showRecent ? <section className={`${card} space-y-3 p-5`} aria-label="Recent clipping batches">
+      <h2 className="font-semibold">Recent batches</h2>
+      {recentError ? <p role="status" className="text-sm text-muted">{recentError} <button type="button" className="underline" onClick={() => void loadRecent()}>Retry history</button></p> : null}
+      {!recent.length && !recentLoading && !recentError ? <p className="text-sm text-muted">Accepted clipping batches will appear here.</p> : null}
+      {recent.length ? <ul className="space-y-2">{recent.map((row) => <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-line py-2">
+        <div className="text-sm"><time dateTime={row.created_at}>{new Date(row.created_at).toLocaleString()}</time>
+          <p className="text-xs text-muted">{row.settings.count} requested · {row.cancel_pending ? "Cancellation requested" : row.state} · {row.id.slice(0, 8)}</p></div>
+        <a href={`/clips?workflow=${row.id}`} className={button.secondary} aria-label={`Open batch ${row.id.slice(0, 8)}`}>Open batch</a>
+      </li>)}</ul> : null}
+      {recentMore ? <button type="button" className={button.secondary} disabled={recentLoading} onClick={() => void loadRecent(recent.at(-1)?.id)}>Load older batches</button> : null}
+      {recentLoading ? <p role="status" className="text-sm text-muted">Loading batches…</p> : null}
     </section> : null}
     {clips.length ? <section className="space-y-4" aria-label="Your clips">
       <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">Your clips</h2><button type="button" className={button.secondary} onClick={() => void refresh()} disabled={refreshing || busy}>{refreshing ? "Refreshing…" : "Refresh downloads"}</button></div>

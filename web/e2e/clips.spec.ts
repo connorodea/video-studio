@@ -9,6 +9,7 @@ const uploadId = "10000000-0000-4000-8000-000000000001";
 const projectId = "20000000-0000-4000-8000-000000000002";
 const transcribeId = "30000000-0000-4000-8000-000000000003";
 const clipId = "40000000-0000-4000-8000-000000000004";
+const firstWorkflow = "50000000-0000-4000-8000-000000000001";
 let media: Buffer;
 
 test.beforeAll(() => {
@@ -39,8 +40,13 @@ function job(kind: "studio_transcribe" | "studio_clips", status = "succeeded") {
   };
 }
 
-async function mockClipping(page: Page, options: { rateLimit?: boolean; lostCreate?: "before" | "after"; legacyProject?: boolean; failTranscription?: boolean; lostClipResponse?: boolean } = {}) {
-  const state = { transcribed: false, projectCreated: options.legacyProject ?? false, creates: 0, createPosts: 0, createKeys: [] as string[], createBodies: [] as unknown[], transcriptions: 0, renders: 0, keys: [] as string[], settings: [] as unknown[], limited: options.rateLimit ?? false, lostClipResponse: options.lostClipResponse ?? false, lostCreate: options.lostCreate };
+async function mockClipping(page: Page, options: { rateLimit?: boolean; lostCreate?: "before" | "after"; legacyProject?: boolean; failTranscription?: boolean; lostClipResponse?: boolean; holdHandoff?: boolean } = {}) {
+  const state = { transcribed: false, projectCreated: options.legacyProject ?? false, creates: 0, createPosts: 0, createKeys: [] as string[], createBodies: [] as unknown[], transcriptions: 0, renders: 0, keys: [] as string[], settings: [] as unknown[], limited: options.rateLimit ?? false, lostClipResponse: options.lostClipResponse ?? false, lostCreate: options.lostCreate, workflowPosts: 0, holdHandoff: options.holdHandoff ?? false, cancellations: 0 };
+  type MockWorkflow = {
+    id: string; project_id: string; state: string; transcribe_job_id: string | null; clips_job_id: string | null;
+    error: string | null; cancel_pending: boolean; created_at: string; settings: unknown;
+  };
+  const workflows = new Map<string, MockWorkflow>();
   const project = () => ({ id: projectId, name: "interview.mp4", status: state.transcribed ? "ready" : "needs_transcript", words: state.transcribed ? 120 : 0, upload_id: uploadId, duration_ms: 60000 });
   await page.route("**/api/**", async (route) => {
     const req = route.request();
@@ -65,6 +71,43 @@ async function mockClipping(page: Page, options: { rateLimit?: boolean; lostCrea
     }
     if (path === "/api/studio/projects" && req.method() === "GET") return json(state.projectCreated ? [project()] : []);
     if (path === `/api/studio/projects/${projectId}`) return json(project());
+    if (path === `/api/studio/projects/${projectId}/clip-workflows` && req.method() === "POST") {
+      state.workflowPosts += 1;
+      const key = req.headers()["idempotency-key"];
+      state.keys.push(key);
+      if (!/^clips-workflow-[0-9a-f-]{36}$/.test(key ?? "")) return json({ error: "Missing workflow key" }, 400);
+      if (state.limited) { state.limited = false; return json({ detail: "Concurrent job limit reached." }, 429, { "Retry-After": "1" }); }
+      const existing = workflows.get(key);
+      if (existing) return json(existing, 202);
+      const id = workflows.size ? `50000000-0000-4000-8000-${String(workflows.size + 1).padStart(12, "0")}` : firstWorkflow;
+      const row: MockWorkflow = { id, project_id: projectId, state: state.transcribed ? "clipping" : "transcribing",
+        transcribe_job_id: state.transcribed ? null : transcribeId, clips_job_id: state.transcribed ? clipId : null,
+        error: null, cancel_pending: false, created_at: "2026-11-25T12:00:00Z", settings: req.postDataJSON() };
+      workflows.set(key, row);
+      state.settings.push(row.settings);
+      if (state.transcribed) state.renders += 1;
+      else state.transcriptions += 1;
+      if (state.lostClipResponse) { state.lostClipResponse = false; return json({ error: "Workflow response was lost after acceptance." }, 502); }
+      return json(row, 202);
+    }
+    if (path === "/api/studio/clip-workflows" && req.method() === "GET") return json([...workflows.values()].reverse());
+    if (path.startsWith("/api/studio/clip-workflows/")) {
+      const id = path.split("/")[4];
+      const row = [...workflows.values()].find((item) => item.id === id);
+      if (!row) return json({ detail: "clipping workflow not found" }, 404);
+      if (path.endsWith("/cancel") && req.method() === "POST") {
+        state.cancellations += 1;
+        if (["transcribing", "waiting", "clipping"].includes(row.state)) row.state = "cancelled";
+        return json(row);
+      }
+      if (req.method() !== "GET") return json({ detail: "Unexpected method" }, 405);
+      if (row.state === "transcribing" || row.state === "waiting") {
+        if (options.failTranscription) { row.state = "failed"; row.error = "No audible speech was found."; }
+        else if (state.holdHandoff) { state.transcribed = true; row.state = "waiting"; }
+        else { state.transcribed = true; row.state = "clipping"; row.clips_job_id = clipId; state.renders += 1; }
+      } else if (row.state === "clipping") row.state = "succeeded";
+      return json(row);
+    }
     if (path === `/api/studio/projects/${projectId}/transcribe`) {
       state.transcriptions += 1; state.keys.push(req.headers()["idempotency-key"]);
       return json(job("studio_transcribe", "queued"), 202);
@@ -162,7 +205,7 @@ test("a quota response preserves the source and retries the same clip attempt", 
   await expect(page.getByRole("heading", { name: "Your clips are ready" })).toBeVisible();
   expect(state.transcriptions).toBe(1);
   expect(state.creates).toBe(1);
-  expect(state.keys.filter((key) => key.startsWith("clips-render-"))).toEqual([state.keys[1], state.keys[1]]);
+  expect(state.keys.filter((key) => key.startsWith("clips-workflow-"))).toEqual([state.keys[0], state.keys[0]]);
 });
 
 test("failed transcription never submits a clip job and gives a recoverable error", async ({ page }) => {
@@ -173,13 +216,14 @@ test("failed transcription never submits a clip job and gives a recoverable erro
   expect(state.renders).toBe(0);
 });
 
-test("a lost clip enqueue response retries with the same key after transcription succeeded", async ({ page }) => {
+test("a lost workflow acceptance response retries with the same key", async ({ page }) => {
   const state = await mockClipping(page, { lostClipResponse: true });
   await begin(page);
-  await expect(page.getByRole("alert")).toContainText("Clip response was lost after acceptance");
+  await expect(page.getByRole("alert")).toContainText("Workflow response was lost after acceptance");
+  expect(new URL(page.url()).searchParams.get("flow")).toBe("1");
   await page.getByRole("button", { name: "Resume attempt" }).click();
   await expect(page.getByRole("heading", { name: "Your clips are ready" })).toBeVisible();
-  const keys = state.keys.filter((key) => key.startsWith("clips-render-"));
+  const keys = state.keys.filter((key) => key.startsWith("clips-workflow-"));
   expect(keys).toHaveLength(2);
   expect(new Set(keys).size).toBe(1);
   expect(state.transcriptions).toBe(1);
@@ -219,4 +263,33 @@ test("malformed clipping links cannot start a request", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("invalid project ID");
   await expect(page.getByRole("button", { name: "Create clips" })).toBeDisabled();
   expect(state.creates).toBe(0); expect(state.renders).toBe(0);
+});
+
+
+test("accepted batches can be reopened from server history after leaving the page", async ({ page }) => {
+  const state = await mockClipping(page, { holdHandoff: true });
+  await begin(page, { count: "5", min: "10", max: "45", style: "none" });
+  await expect(page.getByRole("heading", { name: "Waiting for clip capacity" })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("workflow")).toBe(firstWorkflow);
+  await page.goto("/clips");
+  await page.getByRole("link", { name: "Open batch 50000000" }).click();
+  await expect(page.getByRole("heading", { name: "Waiting for clip capacity" })).toBeVisible();
+  await expect(page.getByLabel("Number of clips", { exact: true })).toHaveValue("5");
+  state.holdHandoff = false;
+  await expect(page.getByRole("heading", { name: "Your clips are ready" })).toBeVisible();
+  expect(state.workflowPosts).toBe(1);
+  expect(state.transcriptions).toBe(1);
+  expect(state.renders).toBe(1);
+});
+
+test("cancelling the handoff stops the native workflow without submitting clips", async ({ page }) => {
+  const state = await mockClipping(page, { holdHandoff: true });
+  await begin(page);
+  await expect(page.getByRole("heading", { name: "Waiting for clip capacity" })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel batch" }).click();
+  await expect(page.getByRole("heading", { name: "Clipping cancelled" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry failed batch" })).toBeEnabled();
+  expect(state.cancellations).toBe(1);
+  expect(state.workflowPosts).toBe(1);
+  expect(state.renders).toBe(0);
 });
