@@ -158,7 +158,35 @@ def _download_bundle(client: Client, workflow_id: str, output: Path) -> dict:
         raise ClientError(str(exc)) from None
     output = output.expanduser().absolute()
     if output.exists() or output.is_symlink():
-        raise ClientError(f"output directory already exists: {output}; choose a new directory")
+        # A prior command may have saved every byte but lost its acknowledgement.
+        # Only a complete, checksummed native bundle can be resumed; never modify
+        # an existing destination, follow its symlinks or trust a legacy manifest.
+        try:
+            if not expected or output.is_symlink() or not output.is_dir():
+                raise ValueError("not a verified bundle directory")
+            if {entry.name for entry in output.iterdir()} != set(names):
+                raise ValueError("bundle files do not match")
+            for name in names:
+                path = output / name
+                if path.is_symlink() or not path.is_file():
+                    raise ValueError("not a regular bundle file")
+                if name in expected:
+                    verify_file(path, expected[name])
+            if json.loads((output / "clips.json").read_text(encoding="utf-8")) != clips:
+                raise ValueError("bundle manifest does not match")
+        except (OSError, ValueError) as exc:
+            raise ClientError(
+                f"output directory already exists: {output}; cannot verify it as this bundle; choose a new directory"
+            ) from exc
+        return {
+            "workflow_id": workflow_id,
+            "job_id": job_id,
+            "directory": str(output),
+            "files": names,
+            "integrity": "sha256-verified",
+            "confirmation": _confirm_export(client, job_id),
+            "resumed": True,
+        }
     links = client.files(job_id)
     for name in names:
         _signed_link(links, name)
@@ -204,6 +232,7 @@ def _download_bundle(client: Client, workflow_id: str, output: Path) -> dict:
         "files": names,
         "integrity": "sha256-verified" if expected else "legacy-unverified",
         "confirmation": _confirm_export(client, job_id),
+        "resumed": False,
     }
 
 

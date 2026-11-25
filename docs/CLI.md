@@ -393,13 +393,18 @@ video-studio clip-workflow download "$WORKFLOW_ID" --out ./recording-clips
 
 Assign the shell variables from the saved identifiers. After a lost response, repeat the identical project or start command with its original idempotency key. Do not generate a fresh key for the same uncertain request. Waiting is optional; the server owns the workflow. A wait timeout does not cancel it. Use `clip-workflow cancel "$WORKFLOW_ID"` to request cancellation, then inspect status (cancellation can be pending). For list pagination use `--before` with the last returned workflow id; `--active-only` filters to unfinished workflows.
 
-Successful download stages the native clip MP4s and `clips.json` privately, checks that the manifest matches the job, and publishes the directory only after all files arrive. New native clip jobs record each MP4's byte length and SHA-256 in the job result and manifest; the CLI rejects mismatched or partially specified integrity metadata before exposing the directory. The JSON result reports `integrity: sha256-verified` for verified bytes or `legacy-unverified` for older bundles without this metadata. A checksum match proves byte equality, not playable media or caption quality. Choose a new output directory. Expired signed links are refreshed once per file on 401/403; purged files return their server error. A workflow record is not a guarantee that files still exist. JSON results are printed for scripting. The CLI does not change entitlements, post to social media, charge a payment, or replace the browser acceptance gate.
+Successful download stages the native clip MP4s and `clips.json` privately, checks that the manifest matches the job, and publishes the directory only after all files arrive. New native clip jobs record each MP4's byte length and SHA-256 in the job result and manifest; the CLI rejects mismatched or partially specified integrity metadata before exposing the directory. The JSON result reports `integrity: sha256-verified` for verified bytes or `legacy-unverified` for older bundles without this metadata. A checksum match proves byte equality, not playable media or caption quality. Choose a new output directory for a new download; a verified existing bundle can be resumed as described below. Expired signed links are refreshed once per file on 401/403; purged files return their server error. A workflow record is not a guarantee that files still exist. JSON results are printed for scripting. The CLI does not change entitlements, post to social media, charge a payment, or replace the browser acceptance gate.
 
 Native clip downloads also acknowledge the saved bundle via the authenticated export confirmation endpoint
 after local directory finalization. The JSON result's `confirmation` is `recorded` or `unknown`;
 unknown includes older servers, lost responses or receipt storage failures and does not invalidate
-a successfully saved bundle. Retry the same job's `POST /v1/jobs/{job_id}/clip-export-confirmation`
-with `{"confirm_downloaded":true}` only after confirming that the complete bundle was saved.
+a successfully saved bundle. Repeat the same `clip-workflow download` command and destination to
+recover a lost confirmation for a checksummed bundle. The CLI verifies all files and the exact
+manifest locally, refuses incomplete, changed, legacy or symlinked destinations, and retries only
+the receipt without requesting signed links or downloading media. The JSON result includes
+`resumed: true` for this path (`false` for a new download). For legacy bundles, retry the same
+job's authenticated confirmation endpoint with `{"confirm_downloaded":true}` only after confirming
+that the complete bundle was saved.
 Link issuance is not proof of a download; the receipt is a client assertion, not a payment event.
 
 ## Test-mode checkout receipt recovery
