@@ -642,3 +642,62 @@ def test_reconcile_error_after_commit_preserves_newer_workflow_state(client, mak
     with session_scope() as db:
         row = db.get(ClipWorkflow, workflow_id)
         assert row.state == settled_state and row.next_check_at == expected_due
+
+
+@pytest.mark.parametrize(
+    ("duration_ms", "has_audio", "status_code", "detail"),
+    [
+        (30_000, False, 409, "audio track"),
+        (19_999, True, 422, "shorter than min_seconds"),
+    ],
+)
+def test_impossible_source_rejected_without_workflow_or_job(
+    client, make_tenant, monkeypatch, duration_ms, has_audio, status_code, detail
+):
+    queued = []
+    monkeypatch.setattr("video_studio.worker.enqueue", queued.append)
+    tenant, auth = make_tenant(plan="free")
+    upload_id = ready_upload(tenant)
+    with session_scope() as db:
+        upload = db.get(Upload, uuid.UUID(upload_id))
+        upload.duration_ms, upload.has_audio = duration_ms, has_audio
+    project = client.post(PROJECTS, json={"upload_id": upload_id}, headers=auth)
+    assert project.status_code == 201, project.text
+    response = client.post(
+        f"{PROJECTS}/{project.json()['id']}/clip-workflows",
+        json={},
+        headers={**auth, "Idempotency-Key": "preflight-1"},
+    )
+    assert response.status_code == status_code, response.text
+    assert detail in response.json()["detail"]
+    assert not queued
+    with session_scope() as db:
+        assert db.scalar(select(func.count()).select_from(Job).where(Job.tenant_id == uuid.UUID(tenant))) == 0
+        assert (
+            db.scalar(select(func.count()).select_from(ClipWorkflow).where(ClipWorkflow.tenant_id == uuid.UUID(tenant)))
+            == 0
+        )
+
+
+@pytest.mark.parametrize(("duration_ms", "has_audio"), [(20_000, True), (None, None)])
+def test_workflow_preflight_preserves_boundary_and_legacy_unknown_metadata(
+    client, make_tenant, monkeypatch, duration_ms, has_audio
+):
+    queued = []
+    monkeypatch.setattr("video_studio.worker.enqueue", queued.append)
+    tenant, auth = make_tenant(plan="free")
+    upload_id = ready_upload(tenant)
+    with session_scope() as db:
+        upload = db.get(Upload, uuid.UUID(upload_id))
+        upload.duration_ms, upload.has_audio = duration_ms, has_audio
+    project = client.post(PROJECTS, json={"upload_id": upload_id}, headers=auth)
+    assert project.status_code == 201, project.text
+    response = client.post(
+        f"{PROJECTS}/{project.json()['id']}/clip-workflows",
+        json={},
+        headers={**auth, "Idempotency-Key": "preflight-2"},
+    )
+    assert response.status_code == 202, response.text
+    workflow = response.json()
+    assert workflow["state"] == "transcribing"
+    assert queued == [uuid.UUID(workflow["transcribe_job_id"])]

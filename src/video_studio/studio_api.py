@@ -814,12 +814,26 @@ def _clip_options(
 ) -> dict:
     if body.max_seconds <= body.min_seconds:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "max_seconds must be more than min_seconds")
-    if require_transcript and not (project.transcript or {}).get("words"):
+    has_words = bool((project.transcript or {}).get("words"))
+    if require_transcript and not has_words:
         raise HTTPException(status.HTTP_409_CONFLICT, "finding clips needs a transcript; transcribe the project first")
     if project.upload_id is not None:
         source = db.get(Upload, project.upload_id)
-        if source is not None and source.tenant_id == tenant_id and not source.width:
-            raise HTTPException(status.HTTP_409_CONFLICT, "clips are vertical videos; this project is audio only")
+        if source is not None and source.tenant_id == tenant_id:
+            if not source.width:
+                raise HTTPException(status.HTTP_409_CONFLICT, "clips are vertical videos; this project is audio only")
+            # A new workflow cannot produce transcript-based clips from a verified
+            # video without audio or a recording shorter than its minimum requested clip.
+            # Refuse before reserving quota or dispatching transcription. Unknown
+            # legacy metadata still needs the native worker's actual media probe.
+            if not has_words and source.status == UploadStatus.READY:
+                if source.has_audio is False:
+                    raise HTTPException(status.HTTP_409_CONFLICT, "clipping needs a recording with an audio track")
+                if source.duration_ms is not None and 0 < source.duration_ms < body.min_seconds * 1000:
+                    raise HTTPException(
+                        status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        "recording is shorter than min_seconds; request shorter clips or upload a longer recording",
+                    )
     from video_studio.usage import plan_for
 
     plan = plan_for(db.get(Tenant, tenant_id))
