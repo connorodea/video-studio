@@ -807,11 +807,55 @@ def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0) -> str:
     return url
 
 
+def apply_import_settlement(db, job: Job, result: dict) -> None:
+    """Create the imported project only with the current successful job attempt."""
+    from fastapi import HTTPException
+
+    from video_studio.db import Upload, UploadStatus
+    from video_studio.studio_api import ProjectCreate, make_project
+
+    pending = result.pop("_import_settlement", None)
+    if not isinstance(pending, dict) or job.kind != "studio_import":
+        raise RenderError("import result is missing its settlement")
+    try:
+        upload_id = uuid.UUID(pending["upload_id"])
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise RenderError("import result has an invalid upload") from exc
+    upload = db.scalar(
+        select(Upload)
+        .where(Upload.id == upload_id, Upload.tenant_id == job.tenant_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if (
+        upload is None
+        or upload.status != UploadStatus.READY
+        or not upload.duration_ms
+        or upload.duration_ms != result.get("media_ms")
+        or upload.size_bytes != result.get("size_bytes")
+    ):
+        raise RenderError("the imported upload is no longer available or has changed; import it again")
+    options = job.options or {}
+    try:
+        project = make_project(
+            db,
+            job.tenant_id,
+            ProjectCreate(upload_id=upload.id, name=options.get("name"), folder=options.get("folder", "/")),
+        )
+    except HTTPException as exc:
+        raise RenderError(f"the imported project could not be created: {exc.detail}") from exc
+    result["upload_id"] = str(upload.id)
+    result["project_id"] = str(project.id)
+
+
 def run_import(ctx: Context) -> dict:
+    from tempfile import TemporaryDirectory
+
+    from fastapi import HTTPException
+
     from video_studio import upload_api
     from video_studio.db import Upload, UploadStatus
     from video_studio.ingest import UploadRejected, check_extension, clean_filename, part_path
-    from video_studio.studio_api import ProjectCreate, make_project
 
     o = ctx.options
     name = clean_filename(o.get("filename") or o["url"].split("?")[0].rstrip("/").rsplit("/", 1)[-1] or "media")
@@ -823,42 +867,48 @@ def run_import(ctx: Context) -> dict:
         plan = upload_api._plan(db, ctx.job.tenant_id)
     limit = upload_api.max_bytes(plan, name)
     ctx.stage("download", 0.05, "downloading")
-    work = ctx.dir / "work"
-    work.mkdir(parents=True, exist_ok=True)
-    got = work / "download"
-    _get(o["url"], got, limit)
-    size = got.stat().st_size
-    if size == 0:
-        raise RenderError("the link gave an empty file")
-    ctx.stage("check", 0.6, "checking the file")
-    with session_scope() as db:
-        upload = Upload(
-            tenant_id=ctx.job.tenant_id,
-            filename=name,
-            size_bytes=size,
-            received_bytes=size,
-            status=UploadStatus.PENDING,
-        )
-        db.add(upload)
-        db.flush()
-        upload_id = upload.id
-    part = part_path(ctx.settings.data_dir, ctx.job.tenant_id, upload_id)
-    part.parent.mkdir(parents=True, exist_ok=True)
-    got.replace(part)
-    with session_scope() as db:
+    # A stale importer cannot overwrite the next attempt's temporary download.
+    ctx.dir.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix="import-", dir=ctx.dir) as work:
+        got = Path(work) / "download"
+        _get(o["url"], got, limit)
+        size = got.stat().st_size
+        if size == 0:
+            raise RenderError("the link gave an empty file")
+        ctx.stage("check", 0.6, "checking the file")
         try:
-            upload_api.complete_upload(upload_id, ctx.job.tenant_id, db)
-        except Exception as exc:
-            detail = getattr(exc, "detail", None) or str(exc)
-            raise RenderError(f"the file was refused: {detail}") from exc
-        project = make_project(
-            db, ctx.job.tenant_id, ProjectCreate(upload_id=upload_id, name=o.get("name"), folder=o.get("folder", "/"))
-        )
-        project_id, media_ms = project.id, project.duration_ms or 0
+            with session_scope() as db:
+                # Use ordinary upload admission, including current-plan storage and pending-count caps.
+                created = upload_api.create_upload(
+                    upload_api.UploadCreate(filename=name, size_bytes=size), ctx.job.tenant_id, db
+                )
+                upload_id = created.id
+                upload = db.scalar(
+                    select(Upload)
+                    .where(Upload.id == upload_id, Upload.tenant_id == ctx.job.tenant_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if upload is None or upload.status != UploadStatus.PENDING or upload.received_bytes != 0:
+                    raise RenderError("the import upload changed before it could be staged; import it again")
+                part = part_path(ctx.settings.data_dir, ctx.job.tenant_id, upload_id)
+                part.parent.mkdir(parents=True, exist_ok=True)
+                got.replace(part)
+                upload.received_bytes = size
+            ctx.stage("check", 0.7, "validating media")
+            with session_scope() as db:
+                completed = upload_api.complete_upload(upload_id, ctx.job.tenant_id, db)
+        except HTTPException as exc:
+            raise RenderError(f"the file was refused: {exc.detail}") from exc
+    ctx.stage("check", 0.95, "finalizing import")
+    media_ms = completed.duration_ms or 0
+    if not media_ms:
+        raise RenderError("the imported upload has no media duration")
+    # Upload completion has its own durable lifecycle. Only the winning job creates the project and usage charge.
+    # Unattached uploads from interrupted attempts remain subject to the ordinary upload retention policy.
     return {
         "kind": "studio_import",
-        "project_id": str(project_id),
-        "upload_id": str(upload_id),
+        "_import_settlement": {"upload_id": str(upload_id)},
         "size_bytes": size,
         "media_ms": media_ms,
         "usage": [meter.charge("media_minutes", meter.minutes(media_ms))],

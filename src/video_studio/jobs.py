@@ -238,7 +238,16 @@ def _settle_success(job_id: uuid.UUID, attempt: int, summary: dict) -> JobStatus
             from video_studio.db import StudioProject
             from video_studio.studio import usage as meter
 
-            if row.kind in ("studio_transcribe", "studio_cleanup", "studio_revoice", "studio_animate"):
+            if row.kind == "studio_import":
+                from video_studio.studio.jobs import apply_import_settlement
+
+                try:
+                    apply_import_settlement(db, row, result)
+                except RenderError as exc:
+                    row.status, row.finished_at = JobStatus.FAILED, utcnow()
+                    row.error = str(exc)[:2000]
+                    return JobStatus.FAILED
+            elif row.kind in ("studio_transcribe", "studio_cleanup", "studio_revoice", "studio_animate"):
                 from video_studio.studio.jobs import apply_derived_project_settlement, apply_transcript_settlement
 
                 try:
