@@ -883,7 +883,18 @@ def make_clips(
 # ---------- durable clip workflow ----------
 
 
+class ClipWorkflowSettingsOut(BaseModel):
+    """Only customer-selected settings, not raw stored request metadata."""
+
+    count: int
+    min_seconds: int
+    max_seconds: int
+    caption_style: str | None
+
+
 class ClipWorkflowOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     id: uuid.UUID
     project_id: uuid.UUID
     state: Literal["transcribing", "waiting", "clipping", "succeeded", "failed", "cancelled"]
@@ -891,6 +902,7 @@ class ClipWorkflowOut(BaseModel):
     clips_job_id: uuid.UUID | None
     error: str | None
     created_at: datetime
+    settings: ClipWorkflowSettingsOut = Field(validation_alias="options")
     cancel_pending: bool = False
 
 

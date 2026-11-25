@@ -411,11 +411,13 @@ def test_direct_transcription_and_clips_cannot_be_admitted_together(client, make
 def test_workflow_discovery_without_saved_browser_state(client, make_tenant, monkeypatch):
     tenant, auth, _, project, first = start(client, make_tenant, monkeypatch)
     assert client.post(f"{WORKFLOWS}/{first['id']}/cancel", headers=auth).status_code == 200
+    settings = {"count": 2, "min_seconds": 11, "max_seconds": 37, "caption_style": None}
     second = client.post(
-        f"{PROJECTS}/{project}/clip-workflows", json={}, headers={**auth, "Idempotency-Key": "workflow-2"}
+        f"{PROJECTS}/{project}/clip-workflows", json=settings, headers={**auth, "Idempotency-Key": "workflow-2"}
     )
     assert second.status_code == 202, second.text
     second = second.json()
+    assert second["settings"] == settings
     _, foreign_auth, _, _, foreign = start(client, make_tenant, monkeypatch)
     with session_scope() as db:
         # Exact timestamp ties must not omit a workflow from subsequent pages.
@@ -436,6 +438,8 @@ def test_workflow_discovery_without_saved_browser_state(client, make_tenant, mon
     active = client.get(WORKFLOWS, params={"active_only": True}, headers=auth)
     assert [item["id"] for item in active.json()] == [second["id"]]
     assert "creation_key" not in active.json()[0] and "options" not in active.json()[0]
+    assert active.json()[0]["settings"] == settings
+    assert client.get(f"{WORKFLOWS}/{second['id']}", headers=auth).json()["settings"] == settings
     assert client.get(WORKFLOWS, params={"before": foreign["id"]}, headers=auth).status_code == 404
     assert client.get(WORKFLOWS, params={"project_id": project}, headers=foreign_auth).json() == []
     assert client.get(WORKFLOWS, params={"limit": 101}, headers=auth).status_code == 422
