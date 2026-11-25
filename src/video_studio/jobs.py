@@ -54,7 +54,11 @@ def claim(job_id: uuid.UUID) -> Job | None:
     try:
         return _claim(job_id)
     except JobDeferred:
-        _set(job_id, heartbeat_at=utcnow())  # its broker message is alive: requeue_lost must leave it alone
+        # Its broker message is alive: requeue_lost must leave it alone while it stays QUEUED.
+        with session_scope() as db:
+            db.execute(
+                update(Job).where(Job.id == job_id, Job.status == JobStatus.QUEUED).values(heartbeat_at=utcnow())
+            )
         raise
 
 
