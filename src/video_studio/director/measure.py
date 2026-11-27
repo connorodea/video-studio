@@ -4,6 +4,7 @@ These are the numbers the final QA gate checks; docs/pipeline/DIAGNOSIS.md uses 
 legacy pipeline's output so before/after scores are comparable.
 """
 
+import json
 import math
 import re
 import shutil
@@ -18,6 +19,8 @@ LOUDNESS_RANGE_LUFS = (-26.0, -14.0)
 # Longest stretch of black or frozen picture the final QA accepts. Slow zooms are not frozen (pixels change).
 MAX_BLACK_S = 0.5
 MAX_FROZEN_S = 2.5
+# Match the renderer's 150 ms duration tolerance, allowing normal encoder padding.
+MAX_AV_SKEW_S = 0.15
 
 
 class MeasureError(ProviderError):
@@ -90,6 +93,46 @@ def media_duration_s(path: Path) -> float:
     return float(out.stdout.decode().strip() or 0)
 
 
+def stream_spans(path: Path) -> tuple[Stretch, Stretch]:
+    """Probe the actual video/audio stream intervals, not just the container duration."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        raise MeasureError("ffprobe is not installed")
+    out = _run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,start_time,duration",
+            "-of",
+            "json",
+            str(path),
+        ],
+        60,
+    )
+    if out.returncode != 0:
+        raise MeasureError(f"ffprobe could not read streams: {out.stderr.decode(errors='replace')[-300:]}")
+    try:
+        streams = json.loads(out.stdout)["streams"]
+        spans: dict[str, list[Stretch]] = {"video": [], "audio": []}
+        for stream in streams:
+            kind = stream["codec_type"]
+            if kind not in spans:
+                continue
+            start = float(stream["start_time"])
+            duration = float(stream["duration"])
+            end = start + duration
+            if not all(math.isfinite(v) for v in (start, duration, end)) or duration <= 0:
+                raise ValueError("invalid stream timing")
+            spans[kind].append(Stretch(start, end))
+        if len(spans["video"]) != 1 or len(spans["audio"]) != 1:
+            raise ValueError("expected exactly one video and one audio stream")
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise MeasureError(f"Cannot verify audio/video stream timing: {exc}") from exc
+    return spans["video"][0], spans["audio"][0]
+
+
 def sample_frames(path: Path, times_s: list[float], out_dir: Path, width: int = 360) -> list[Path]:
     """One JPEG per timestamp, scaled to `width` (enough for a vision model, cheap in tokens)."""
     if any(not math.isfinite(t) or t < 0 for t in times_s):
@@ -154,6 +197,8 @@ class MediaReport:
     loudness_lufs: float
     black: list[Stretch] = field(default_factory=list)
     frozen: list[Stretch] = field(default_factory=list)
+    video_span: Stretch | None = None
+    audio_span: Stretch | None = None
 
     def problems(self) -> list[str]:
         lo, hi = LOUDNESS_RANGE_LUFS
@@ -162,6 +207,13 @@ class MediaReport:
             out.append(f"loudness {self.loudness_lufs:.1f} LUFS is outside {lo:.0f}..{hi:.0f} LUFS")
         out += [f"black picture {b.seconds:.1f}s at {b.start_s:.1f}s" for b in self.black if b.seconds > MAX_BLACK_S]
         out += [f"frozen picture {f.seconds:.1f}s at {f.start_s:.1f}s" for f in self.frozen if f.seconds > MAX_FROZEN_S]
+        if self.video_span is not None and self.audio_span is not None:
+            start_delta = abs(self.video_span.start_s - self.audio_span.start_s)
+            end_delta = abs(self.video_span.end_s - self.audio_span.end_s)
+            if start_delta > MAX_AV_SKEW_S:
+                out.append(f"audio/video stream start mismatch ({start_delta:.3f}s)")
+            if end_delta > MAX_AV_SKEW_S:
+                out.append(f"audio/video stream end mismatch ({end_delta:.3f}s)")
         return out
 
     def to_dict(self) -> dict:
@@ -171,9 +223,12 @@ class MediaReport:
 
 
 def measure(path: Path) -> MediaReport:
+    video_span, audio_span = stream_spans(path)
     return MediaReport(
         duration_s=round(media_duration_s(path), 3),
         loudness_lufs=round(integrated_loudness(path), 2),
         black=black_stretches(path),
         frozen=frozen_stretches(path),
+        video_span=video_span,
+        audio_span=audio_span,
     )
