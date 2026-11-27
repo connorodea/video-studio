@@ -21,7 +21,7 @@ in `docs/ARCHITECTURE.md` (timeline records sha256 + provenance for every asset)
 
 Users may **not** upload or request:
 
-- Third-party copyrighted video/music (YouTube rips, film/TV clips, commercial music).
+- Third-party copyrighted video/music (YouTube rips, film/TV clips, commercial music) **as render input**. Analysing a reference video's structure and style is covered separately under *Reference analysis* below; its media never enters a render.
 - Content scraped without a license that permits redistribution and commercial use.
 - Content presenting someone else's work as their own (plagiarism).
 - Trademarks, logos, or personalities used to imply endorsement.
@@ -77,6 +77,29 @@ provenance record. This makes a finished `output.mp4` auditable: for any frame w
 5. **Record.** Keep the report, decision, and timeline snapshot for at least a year.
 
 Operators should treat unclear calls as "pull first, litigate later" — rendering is cheap, disputes are not.
+
+## Reference analysis (added 2026-11-26)
+
+Every channel and video is built from reference videos (docs/agent/SHOWRUNNER.md, principle 6). To measure a
+reference's pace and extract its format, the server may **download a reference video from a public URL
+(including YouTube, TikTok and Instagram) for analysis only**, under these rules:
+
+- **Off unless the operator turns it on**: `VS_REFERENCE_DOWNLOADS=true`. When off, page URLs are refused and only
+  uploads, direct media URLs and pasted transcripts can be analysed.
+- **Analysis only, never footage.** Downloaded media feeds only the reference profile (duration, cuts, shot lengths,
+  wpm, chapters) and the format profile (script formula, visual recipes). It is never placed in a timeline, rendered,
+  published, served to the tenant, or used to train models. A render that references downloaded-reference media fails.
+- **Transient.** Media and frames are deleted as soon as profiling finishes, and in any case within 24 hours (the worker
+  sweeps). Only the derived profiles, the transcript text, and the URL, title, channel and time of the download are kept.
+- **Bounded.** One video per request, a duration cap (default 60 minutes) and a size cap, a per-tenant daily limit
+  (default 20 downloads), lowest usable quality (audio + at most 480p video), run as a separate process (`yt-dlp`, Unlicense).
+- **Audited.** Every download writes an audit-log entry (tenant, URL, bytes, started/finished, deleted-at).
+- **Respect takedowns.** A rights holder's request to stop analysing their content adds their channel or URLs to a
+  blocklist that the downloader checks first; existing derived profiles for it are deleted on request.
+
+Risk accepted by Connor O'Dea (2026-11-26): this is outside YouTube's Terms of Service, which prohibit downloading
+except through YouTube's own features. Platforms may block the server or revoke API access for the Google Cloud project
+that also holds publishing credentials. Keep the reference downloader's network egress separate from publishing where possible.
 
 ## Publishing
 
