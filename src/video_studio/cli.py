@@ -47,6 +47,33 @@ MAIN_EPILOG = """talk to the agent (docs/CLI.md, "Talk to the agent"):
 # ---------- server-side admin commands (run where the database is reachable) ----------
 
 
+def _reference_blocklist(args: argparse.Namespace) -> int:
+    from video_studio.config import get_settings
+    from video_studio.intel.reference_download import ReferenceDownloadError, blocklist, blocklist_entry
+
+    settings = get_settings()
+    try:
+        if args.action == "list":
+            with blocklist(settings) as entries:
+                for entry in sorted(entries):
+                    print(entry)
+            return 0
+        entry = blocklist_entry(args.entry)
+        with blocklist(settings, shared=False) as entries:
+            if args.action == "add":
+                entries.add(entry)
+            else:
+                entries.discard(entry)
+        if getattr(args, "purge", False):
+            from video_studio.reference_service import purge_blocked
+
+            print(f"Deleted {purge_blocked(settings, entry)} matching reference profiles and their evidence")
+    except ReferenceDownloadError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
 def _render(args: argparse.Namespace) -> int:
     from video_studio.config import get_settings
     from video_studio.pipeline import build_providers, run_pipeline
@@ -1828,6 +1855,18 @@ def build_parser() -> argparse.ArgumentParser:
     outliers.add_argument("--offline", action="store_true", help="use deterministic synthetic results")
     outliers.add_argument("--json", action="store_true", help="emit the report as JSON")
     outliers.set_defaults(func=_intel_outliers)
+
+    p = sub.add_parser("reference", help="Manage analysis-only reference downloads")
+    ref_sub = p.add_subparsers(dest="reference_cmd", required=True)
+    blocklist_parser = ref_sub.add_parser("blocklist", help="Manage the server-wide reference takedown blocklist")
+    actions = blocklist_parser.add_subparsers(dest="action", required=True)
+    add = actions.add_parser("add", help="Block a channel ID or video URL")
+    add.add_argument("entry")
+    add.add_argument("--purge", action="store_true", help="Also delete existing matching derived profiles")
+    actions.add_parser("list", help="List blocked channels and URLs")
+    remove = actions.add_parser("remove", help="Remove a channel ID or video URL from the blocklist")
+    remove.add_argument("entry")
+    blocklist_parser.set_defaults(func=_reference_blocklist)
 
     p = sub.add_parser("youtube", help="YouTube account commands")
     ysub = p.add_subparsers(dest="ycmd", required=True)

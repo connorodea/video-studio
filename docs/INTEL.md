@@ -192,11 +192,10 @@ units in advance, including any failed attempts. An unavailable provider or allo
 ### Showrunner reference jobs and format profiles
 
 The showrunner and REST API use the existing job queue for ready uploads and public direct media. The worker streams
-at most 250 MiB per HTTP fetch and measures at most 3,600 seconds per video. It checks ownership when admitting an
-upload and again when opening it. For HTTP fetches it connects to a verified public address and refuses redirects
-and platform pages. It deletes downloaded media and temporary decodes after analysis. The worker sweeps abandoned
-scratch files and private format evidence after 24 hours. Reference outputs carry `reference-analysis-only`
-provenance, which the timeline and renderer reject for render assets.
+at most 250 MiB per direct HTTP fetch and measures at most 3,600 seconds per upload or direct media video. It checks
+ownership when admitting an upload and again when opening it. For direct HTTP fetches it connects to a verified
+public address and refuses redirects. Reference and format profiles carry `reference-analysis-only` provenance.
+The timeline and renderer reject assets with that provenance.
 
 Measurements live at `tenants/<tenant_id>/intel/profiles/<job_id>/profile.json`. Embedded chapters supply
 chapter lengths, and a transcript or available Whisper transcription supplies WPM. The worker samples up to four
@@ -204,3 +203,37 @@ private frames for format analysis. The format extractor sends bounded evidence 
 (Haiku by default), reserves the model charge, and validates the returned JSON. It writes `format.json` beside
 the measured profile or under a new UUID for a transcript-only format. A pasted transcript can stand in for
 missing speech recognition and can be supplemented by YouTube metadata. API and worker processes share `VS_DATA_DIR`.
+
+### Public platform pages
+
+Install the `reference` extra on the worker and set `VS_REFERENCE_DOWNLOADS=true` on both API and worker to analyze
+public YouTube, TikTok, and Instagram video pages. The downloader accepts `youtube.com`, `youtu.be`,
+`m.youtube.com`, `tiktok.com`, and `instagram.com`, with `www` aliases for the main platform domains. Each request
+targets one recorded video. The worker checks metadata before reserving a download and starts yt-dlp in a separate
+process without browser cookies or user configuration. Use separate network egress from publishing where possible.
+See [Media rights](MEDIA_RIGHTS.md#reference-analysis-added-2026-11-26).
+
+| Setting | Default | Limit |
+| --- | ---: | --- |
+| `VS_REFERENCE_DOWNLOADS` | `false` | Enables downloads from supported pages |
+| `VS_REFERENCE_MAX_SECONDS` | `3600` | Duration per platform video |
+| `VS_REFERENCE_DAILY_DOWNLOADS` | `20` | Download attempts per tenant per UTC day |
+| `VS_REFERENCE_MAX_BYTES` | `262144000` | Bytes per platform download |
+
+Every download attempt that passes preflight counts toward the limit, including a failed attempt. Network failures
+and upstream throttling can be retried. The worker deletes downloaded media and temporary decodes when profiling
+ends. Up to four private samples are available for format extraction and are deleted when the format is saved or
+when the samples expire after 24 hours. The maintenance sweep deletes abandoned scratch and expired samples. The
+derived profiles, transcript text, and public source metadata are retained. The audit event `reference.download`
+records the tenant, public URL, bytes, start, finish, deletion time and outcome.
+
+Run the takedown commands on the server with access to the same `VS_DATA_DIR` as the worker. Pass a channel ID or an
+allowed video page URL. Use `--purge` on a rights-holder's deletion request to remove existing matching profiles,
+format profiles, and evidence across tenants.
+
+```sh
+video-studio reference blocklist add CHANNEL_ID
+video-studio reference blocklist add CHANNEL_ID --purge
+video-studio reference blocklist list
+video-studio reference blocklist remove CHANNEL_ID
+```

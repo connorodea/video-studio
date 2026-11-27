@@ -17,6 +17,7 @@ from video_studio.db import utcnow
 from video_studio.intel.format_profile import FORMAT_SCHEMA, FormatProfile
 from video_studio.intel.profile import write_json
 from video_studio.intel.providers import tenant_intel_dir
+from video_studio.timeline import REFERENCE_ANALYSIS_ONLY
 
 FORMAT_SYSTEM = (
     "Extract a reusable video format from the supplied reference evidence. Describe structure and style concisely. "
@@ -55,6 +56,7 @@ class FormatOut(BaseModel):
     reference_profile_id: UUID | None
     created_at: datetime
     profile: FormatProfile
+    provenance: str = REFERENCE_ANALYSIS_ONLY
 
 
 class MissingTranscript(Exception):
@@ -139,7 +141,8 @@ def _messages(
             "No transcript is available for this reference. Paste a transcript to analyse its format."
         )
 
-    metadata = None
+    source = evidence.get("source", {})
+    metadata = {key: source[key] for key in ("title", "channel") if key in source} or None
     if request.url_or_id is not None:
         inspected = intel_service.inspect_reference_video(db, settings, tenant_id, request.url_or_id)
         metadata = {
@@ -181,6 +184,7 @@ def analyze(
     target = _path(settings, tenant_id, reference.id)
     with _format_lock(target):
         if existing := _read(target):
+            reference_service.discard_samples(settings, tenant_id, reference.id)
             return existing
         return _analyze(db, settings, tenant_id, request, reference, run_id, deadline)
 
@@ -244,6 +248,8 @@ def _analyze(
         if reference is not None:
             reference_service.get_profile(db, settings, tenant_id, reference.id, lock=True)
         write_json(_path(settings, tenant_id, result.id), result.model_dump(mode="json"))
+        if reference is not None:
+            reference_service.discard_samples(settings, tenant_id, reference.id)
     except (OSError, ValueError):
         raise intel_service.ResearchUnavailable("Format profile storage is unavailable") from None
     return result

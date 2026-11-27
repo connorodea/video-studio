@@ -447,10 +447,14 @@ input returns `422`. An unavailable signing secret returns `503`. Use the quota 
 ### `POST /v1/intel/reference-profiles`
 
 Queue a `reference_profile` job with exactly one of `upload_id` (this tenant's ready video) or `media_url`
-(a public HTTP(S) URL serving an MP4, MOV, WebM or MKV file directly). An optional `transcript` up to 16,000
+(a public HTTP(S) URL serving an MP4, MOV, WebM or MKV file directly, or a supported public platform page).
+An optional `transcript` up to 16,000
 characters supplies the words for WPM. The worker can transcribe audio when the ASR extra is available.
-Direct media is capped at 250 MiB, redirects are refused, and profiling is capped at 3,600 seconds of video.
-YouTube, TikTok and Instagram pages return `422`. Use the metadata route for YouTube or provide media or a pasted transcript.
+Direct media is capped at 250 MiB and refuses redirects. Upload and direct media profiling is capped at 3,600 seconds.
+Public YouTube, TikTok and Instagram video pages are accepted when the operator enables `VS_REFERENCE_DOWNLOADS`.
+Page downloads have operator-configured duration, size and per-tenant daily limits. The worker deletes downloaded
+media after profiling, and the job has no downloadable files. With the setting off, platform page requests return
+`422`. Use the metadata route for YouTube or provide a ready upload, direct file URL, or pasted transcript.
 
 `202` returns the job. Use `GET /v1/jobs/{job_id}` to poll and `POST /v1/jobs/{job_id}/cancel` to cancel.
 The job consumes a concurrent slot. Its `result.media_ms` is measured source duration and carries no render-seconds charge.
@@ -474,7 +478,8 @@ other tenants' profiles return `404`.
 Provide `reference_profile_id` or a pasted `transcript` up to 16,000 characters. A profiled source's available
 transcript and sampled frames take precedence. An optional `url_or_id` adds public YouTube metadata. A
 reference with no available transcript needs pasted text. The server makes one budgeted model call and validates its
-output before saving it. `201` returns `id`, `reference_profile_id`, `created_at` and the `profile`.
+output before saving it. `201` returns `id`, `reference_profile_id`, `created_at`, `profile` and the
+`reference-analysis-only` provenance.
 A saved format associated with the same reference job is returned on repeat. Missing references return `404`,
 missing transcripts return `422`, budget refusal returns `429`, and an unavailable model or invalid output returns `503`.
 

@@ -11,6 +11,7 @@ regenerated from `origin/main` by `python scripts/update_changelog.py`, which th
 
 ### Added
 
+- intel: support opt-in, analysis-only downloads from public YouTube, TikTok and Instagram pages, with per-tenant limits, takedowns, scratch cleanup and auditing (VS-16-001 slice B)
 - intel: queue tenant-scoped reference measurements, extract and store format profiles, and expose budgeted topic demand and niche research (VS-16-001 slice B)
 - intel: add tenant-scoped YouTube outlier discovery, saved reports, reference metadata and quota tools to the showrunner and API (VS-16-001 slice A)
 

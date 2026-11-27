@@ -5,7 +5,6 @@ import hashlib
 import json
 import logging
 import math
-import shutil
 import tempfile
 import time
 from collections.abc import Callable
@@ -20,9 +19,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from video_studio.config import Settings
-from video_studio.db import Job, JobStatus, Upload, UploadStatus, session_scope
+from video_studio.db import Job, JobStatus, Upload, UploadStatus, session_scope, utcnow
 from video_studio.ingest import FAMILY_DEMUXERS, UploadRejected, is_audio, sniff, source_path
-from video_studio.intel import profile
+from video_studio.intel import profile, reference_download
 from video_studio.intel.providers import tenant_intel_dir
 from video_studio.intel_service import ResearchNotFound, ResearchUnavailable
 from video_studio.render import RenderError
@@ -37,18 +36,7 @@ MAX_TRANSCRIPT_CHARS = 16_000
 FRAME_COUNT = 4
 FRAME_MAX_BYTES = 96 * 1024
 MAX_ASR_SECONDS = 600
-_PLATFORM_DOMAINS = (
-    "youtube.com",
-    "youtube-nocookie.com",
-    "youtu.be",
-    "googlevideo.com",
-    "tiktok.com",
-    "tiktokcdn.com",
-    "instagram.com",
-    "instagr.am",
-    "cdninstagram.com",
-)
-
+SOURCE_EVIDENCE = "source.json"
 TranscriptText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TRANSCRIPT_CHARS)]
 
 
@@ -57,13 +45,16 @@ class ProfileRequest(BaseModel):
 
     upload_id: UUID | None = Field(default=None, description="A ready video upload belonging to the user")
     media_url: str | None = Field(
-        default=None, max_length=2048, repr=False, description="A direct public video file URL supplied by the user"
+        default=None,
+        max_length=2048,
+        repr=False,
+        description="A public direct video URL or an enabled platform reference page supplied by the user",
     )
     transcript: TranscriptText | None = Field(default=None, description="Optional pasted transcript for measured WPM")
 
     @field_validator("media_url")
     @classmethod
-    def _direct_media(cls, value: str | None) -> str | None:
+    def _media_url(cls, value: str | None) -> str | None:
         if value is None:
             return None
         clean = value.strip()
@@ -75,11 +66,6 @@ class ProfileRequest(BaseModel):
             raise ValueError("provide a direct HTTP(S) video file URL") from None
         if url.scheme not in ("https", "http") or not host or "@" in url.netloc or any(c.isspace() for c in clean):
             raise ValueError("provide a direct HTTP(S) video file URL without embedded credentials")
-        if any(host == domain or host.endswith("." + domain) for domain in _PLATFORM_DOMAINS):
-            raise ValueError(
-                "Platform page downloads are unavailable. Use inspect_reference_video for YouTube metadata, "
-                "a ready upload, a direct media URL, or paste a transcript for analyze_reference_format."
-            )
         return url._replace(fragment="").geturl()
 
     @model_validator(mode="after")
@@ -126,8 +112,11 @@ def make_job(
             raise ProfileConflict("Reference profiling needs a video upload")
     options = {"_request_fingerprint": request_fingerprint(request), "_transcript": request.transcript}
     if request.media_url:
+        url = request.media_url
+        if reference_download.is_platform_url(url):
+            url = reference_download.validate_page(settings, url)
         try:
-            options["_sealed_media_url"] = seal(settings.signing_secret, tenant_id, request.media_url)
+            options["_sealed_media_url"] = seal(settings.signing_secret, tenant_id, url)
         except SecretError:
             raise ResearchUnavailable("Direct reference media is not configured on this server") from None
     return Job(
@@ -170,6 +159,10 @@ def _download(job: Job, settings: Settings, work: Path, checkpoint: Callable[[],
         ProfileRequest(media_url=url)
     except (KeyError, ValueError, SecretError):
         raise RenderError("The stored reference media URL is unavailable or invalid") from None
+    if reference_download.is_platform_url(url):
+        return reference_download.YtDlpReferenceMediaProvider(
+            tenant_id=job.tenant_id, settings=settings, checkpoint=checkpoint
+        ).fetch_profile_media(url, work)
     return profile.HttpProfileMediaProvider(
         tenant_id=job.tenant_id, allow_network=True, public_only=True, checkpoint=checkpoint
     ).fetch_profile_media(url, work)
@@ -243,8 +236,11 @@ def _measure(
     stage("measure", 0.2)
     try:
         stream = profile.probe_video_stream(source, demuxer=demuxer, checkpoint=checkpoint)
-        if not math.isfinite(stream.duration_s) or not 0 < stream.duration_s <= MAX_SECONDS:
-            raise RenderError(f"Reference videos must be no longer than {MAX_SECONDS} seconds")
+        max_seconds = settings.reference_max_seconds if fetched.source else MAX_SECONDS
+        if not math.isfinite(stream.duration_s) or not 0 < stream.duration_s <= max_seconds:
+            raise RenderError(f"Reference videos must be no longer than {max_seconds} seconds")
+        if fetched.source and stream.height > 480:
+            raise RenderError("Downloaded reference video exceeds the 480p limit")
         if max(stream.width, stream.height) > 4096 or not math.isfinite(stream.fps):
             raise RenderError("Reference video geometry is outside supported bounds")
         cuts = profile.detect_hard_cuts(source, demuxer=demuxer, max_seconds=stream.duration_s, checkpoint=checkpoint)
@@ -271,11 +267,13 @@ def _measure(
         cut_times_s=cuts,
         captions_text=transcript,
         chapters=fetched.chapters or stream.chapters or None,
+        provenance=REFERENCE_ANALYSIS_ONLY,
     )
     return measured, {
         "provenance": REFERENCE_ANALYSIS_ONLY,
         "transcript": (transcript or "")[:MAX_TRANSCRIPT_CHARS],
         "frames": frames,
+        **({"source": fetched.source} if fetched.source else {}),
     }
 
 
@@ -284,13 +282,31 @@ def measure_job(
 ) -> tuple[profile.ReferenceProfile, dict]:
     root = tenant_intel_dir(settings.data_dir, job.tenant_id, "reference-work")
     root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=f"{job.id}-", dir=root) as scratch:
-        return _measure(job, settings, Path(scratch), stage, checkpoint)
+    work = Path(tempfile.mkdtemp(prefix=f"{job.id}-", dir=root))
+    analysis_ok = False
+    try:
+        result = _measure(job, settings, work, stage, checkpoint)
+        analysis_ok = True
+        return result
+    finally:
+        reference_download.cleanup_work(work, analysis_ok=analysis_ok)
 
 
 def persist(job: Job, settings: Settings, measured: profile.ReferenceProfile, evidence: dict) -> dict:
-    path = profile.save_profile(settings.data_dir, job.tenant_id, measured, profile_id=str(job.id))
-    profile.write_json(path.with_name("analysis.json"), evidence)
+    path = profile.profile_path(settings.data_dir, job.tenant_id, str(job.id))
+    if source := evidence.get("source"):
+        # Serialize publication of derived evidence with takedown edits.
+        with reference_download.blocklist(settings) as entries:
+            reference_download.check_blocklist(entries, source)
+            if evidence["frames"]:
+                profile.write_json(path.with_name("frames.json"), {"frames": evidence["frames"]})
+            else:
+                discard_samples(settings, job.tenant_id, job.id)
+            profile.write_json(path, measured.to_dict())
+            profile.write_json(path.with_name(SOURCE_EVIDENCE), {k: v for k, v in evidence.items() if k != "frames"})
+    else:
+        profile.write_json(path, measured.to_dict())
+        profile.write_json(path.with_name("analysis.json"), evidence)
     return {
         "kind": KIND,
         "profile_id": str(job.id),
@@ -331,9 +347,19 @@ def _evidence_path(settings: Settings, tenant_id: UUID, profile_id: UUID) -> Pat
 def read_evidence(settings: Settings, tenant_id: UUID, profile_id: UUID) -> dict:
     path = _evidence_path(settings, tenant_id, profile_id)
     try:
-        if path.stat().st_mtime < time.time() - EVIDENCE_TTL_S:
-            return {}
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            evidence = json.loads(path.with_name(SOURCE_EVIDENCE).read_bytes())
+        except FileNotFoundError:
+            if path.stat().st_mtime < time.time() - EVIDENCE_TTL_S:
+                return {}
+            return json.loads(path.read_bytes())
+        samples = path.with_name("frames.json")
+        try:
+            if samples.stat().st_mtime >= time.time() - EVIDENCE_TTL_S:
+                evidence.update(json.loads(samples.read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            pass
+        return evidence
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):
@@ -342,8 +368,40 @@ def read_evidence(settings: Settings, tenant_id: UUID, profile_id: UUID) -> dict
 
 def purge(settings: Settings, tenant_id: UUID, profile_id: UUID) -> None:
     folder = profile.profile_path(settings.data_dir, tenant_id, str(profile_id)).parent
-    for name in ("analysis.json", "profile.json", "format.json"):
+    # Keep source metadata available for a takedown retry until all other files are gone.
+    for name in ("frames.json", "profile.json", "format.json", "analysis.json", SOURCE_EVIDENCE):
         (folder / name).unlink(missing_ok=True)
+
+
+def discard_samples(settings: Settings, tenant_id: UUID, profile_id: UUID) -> None:
+    _evidence_path(settings, tenant_id, profile_id).with_name("frames.json").unlink(missing_ok=True)
+
+
+def purge_blocked(settings: Settings, entry: str) -> int:
+    """Delete measured and format profiles matched by an operator's takedown request."""
+    removed = 0
+    for path in (settings.data_dir / "tenants").glob(f"*/intel/profiles/*/{SOURCE_EVIDENCE}"):
+        try:
+            tenant_id = UUID(path.parents[3].name)
+            job_id = UUID(path.parent.name)
+        except ValueError:
+            continue
+        with session_scope() as db:
+            job = db.scalar(
+                select(Job).where(Job.id == job_id, Job.tenant_id == tenant_id, Job.kind == KIND).with_for_update()
+            )
+            try:
+                source = json.loads(path.read_bytes()).get("source")
+            except FileNotFoundError:
+                continue
+            if not source or not reference_download.matches_blocklist({entry}, source):
+                continue
+            if job is not None:
+                job.purged_at = job.purged_at or utcnow()
+                job.result = None
+        purge(settings, tenant_id, job_id)
+        removed += 1
+    return removed
 
 
 def sweep(settings: Settings) -> int:
@@ -354,6 +412,9 @@ def sweep(settings: Settings) -> int:
         *root.glob("*/intel/reference-work/*"),
         *root.glob("*/intel/profiles/*/analysis.json"),
         *root.glob("*/intel/profiles/*/.analysis.json.*"),
+        *root.glob("*/intel/profiles/*/frames.json"),
+        *root.glob("*/intel/profiles/*/.frames.json.*"),
+        *root.glob(f"*/intel/profiles/*/.{SOURCE_EVIDENCE}.*"),
     ]
     removed = 0
     for path in paths:
@@ -361,7 +422,7 @@ def sweep(settings: Settings) -> int:
             if path.is_symlink() or path.stat().st_mtime >= cutoff:
                 continue
             if path.is_dir():
-                shutil.rmtree(path)
+                reference_download.cleanup_work(path, abandoned=True)
             else:
                 path.unlink()
             removed += 1

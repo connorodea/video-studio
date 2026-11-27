@@ -62,7 +62,7 @@ FORMAT_JSON = {
 }
 
 
-def _evidence_video(folder):
+def _evidence_video(folder, size="360x640"):
     captions = folder / "reference.srt"
     captions.write_text("1\n00:00:00,000 --> 00:00:03,950\nLook at these five words.\n")
     chapters = folder / "chapters.txt"
@@ -72,8 +72,8 @@ def _evidence_video(folder):
     )
     path = folder / "reference.mp4"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:size=360x640:rate=30:duration=1.5",
-         "-f", "lavfi", "-i", "color=white:size=360x640:rate=30:duration=2.5",
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=black:size={size}:rate=30:duration=1.5",
+         "-f", "lavfi", "-i", f"color=white:size={size}:rate=30:duration=2.5",
          "-f", "lavfi", "-i", "sine=frequency=330:duration=4", "-i", str(captions), "-i", str(chapters),
          "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[picture]", "-map", "[picture]", "-map", "2:a", "-map",
          "3:s", "-map_chapters", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-c:s", "mov_text",

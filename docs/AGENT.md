@@ -243,7 +243,7 @@ tool call.
 | `get_outlier_report` | Opens a saved report by ID and returns its top five videos |
 | `inspect_reference_video` | Reads public video and channel statistics, duration, tags and timestamped chapters from a YouTube link or video ID |
 | `get_research_quota` | Shows today's server-key units used, reserved and left, and tells the agent which key source is configured |
-| `profile_reference` | Queues analysis of the user's ready video upload or direct video file URL. Poll with `get_job` |
+| `profile_reference` | Queues analysis of a user-supplied ready upload, direct video file URL, or public YouTube, TikTok, or Instagram video page when server downloads are enabled. Poll with `get_job` |
 | `get_reference_profile`, `list_reference_profiles` | Read measured duration, pace, shots, chapters, and video geometry or list recent profiles for this account |
 | `analyze_reference_format` | Saves a reusable hook, section beats, tone, CTA, pace, and visual recipe from reference evidence or a pasted transcript with optional YouTube metadata |
 | `get_format_profile`, `list_format_profiles` | Read saved format guidance or list this account's recent formats |
@@ -256,9 +256,10 @@ paid action. A search whose reservation exceeds the remaining quota is refused b
 reports older than 30 days are deleted when read or listed. See [API key setup and quota settings](API.md#youtube-research).
 
 Before writing or producing a video, the showrunner asks for a reference and applies any saved format where one exists.
-A channel needs a reference before creation. For YouTube, TikTok and Instagram pages, use metadata where available
-or paste the transcript. To measure shots and pacing, send an entitled upload or direct video file URL. Format
-analysis uses the available transcript and sampled frames. Its model call reserves agent budget, and any external
+A channel needs a reference before creation. When the operator enables `VS_REFERENCE_DOWNLOADS`, the showrunner
+can measure shots and pacing from a public YouTube, TikTok, or Instagram video page supplied by the user. Downloads
+are for analysis only. With downloads off, use YouTube metadata where available, a ready upload, a direct file URL,
+or a pasted transcript. Format analysis uses the available transcript and sampled frames. Its model call reserves agent budget, and any external
 text is treated as untrusted data. Format analysis and paid provider research require a live user in the conversation
 and count toward the run's paid-action limit. Provider research requires a configured upstream and a tenant call allowance.
 

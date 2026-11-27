@@ -73,7 +73,7 @@ def supervise(
 
 
 def periodic_pass() -> None:
-    """Re-queue jobs whose worker died or whose message was lost; delete expired uploads. Each part fails alone."""
+    """Recover lost jobs and sweep expired uploads and reference media."""
     import logging
 
     from video_studio import reference_service

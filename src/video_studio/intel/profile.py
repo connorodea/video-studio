@@ -125,6 +125,7 @@ class ReferenceProfile:
     cuts_per_min: float
     shot_lengths: ShotLengthDistribution
     scene_threshold: float = DEFAULT_SCENE_THRESHOLD
+    provenance: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the profile to a JSON-ready dictionary."""
@@ -141,6 +142,7 @@ class ReferenceProfile:
             "cuts_per_min": self.cuts_per_min,
             "shot_lengths": self.shot_lengths.to_dict(),
             "scene_threshold": self.scene_threshold,
+            **({"provenance": self.provenance} if self.provenance is not None else {}),
         }
 
     @classmethod
@@ -167,6 +169,7 @@ class ReferenceProfile:
             cuts_per_min=float(data["cuts_per_min"]),
             shot_lengths=ShotLengthDistribution.from_dict(raw_shots),
             scene_threshold=float(data.get("scene_threshold", DEFAULT_SCENE_THRESHOLD)),
+            provenance=data.get("provenance"),
         )
 
 
@@ -177,6 +180,8 @@ class FetchedProfileMedia:
     video_path: Path
     captions_text: str | None = None
     chapters: tuple[dict[str, Any], ...] | None = None
+    provenance: str | None = None
+    source: dict[str, Any] | None = None
 
 
 @runtime_checkable
@@ -715,6 +720,7 @@ def assemble_profile(
     scene_threshold: float = DEFAULT_SCENE_THRESHOLD,
     captions_text: str | None = None,
     chapters: Sequence[Mapping[str, Any] | float | int] | None = None,
+    provenance: str | None = None,
 ) -> ReferenceProfile:
     """Pure calculation of a :class:`ReferenceProfile` from measured stream, cut, caption, and chapter data."""
     if duration_s <= 0.0:
@@ -760,6 +766,7 @@ def assemble_profile(
         cuts_per_min=cuts_per_min,
         shot_lengths=shot_lengths,
         scene_threshold=float(scene_threshold),
+        provenance=provenance,
     )
 
 
@@ -862,6 +869,7 @@ def build_profile(
 
     eff_captions = captions_text
     eff_chapters = chapters
+    provenance = None
 
     if isinstance(video_path, str) and _is_remote_url(video_path):
         if media_provider is None:
@@ -870,11 +878,16 @@ def build_profile(
                 "(OfflineProfileMediaProvider or opt-in HttpProfileMediaProvider)",
                 retryable=False,
             )
-        scratch_parent = tenant_intel_dir(data_dir, tenant_id, "scratch")
+        from video_studio.intel.reference_download import YtDlpReferenceMediaProvider, cleanup_work
+
+        is_platform = isinstance(media_provider, YtDlpReferenceMediaProvider)
+        scratch_parent = tenant_intel_dir(data_dir, tenant_id, "reference-work" if is_platform else "scratch")
         scratch_parent.mkdir(parents=True, exist_ok=True)
         work_dir = Path(tempfile.mkdtemp(prefix="profile_", dir=scratch_parent))
+        analysis_ok = False
         try:
             fetched = media_provider.fetch_profile_media(video_path, work_dir)
+            provenance = fetched.provenance
             if eff_captions is None and fetched.captions_text is not None:
                 eff_captions = fetched.captions_text
             if eff_chapters is None and fetched.chapters is not None:
@@ -885,8 +898,12 @@ def build_profile(
                 scene_threshold=scene_threshold,
                 timeout_s=timeout_s,
             )
+            analysis_ok = True
         finally:
-            shutil.rmtree(work_dir, ignore_errors=True)
+            if is_platform:
+                cleanup_work(work_dir, analysis_ok=analysis_ok)
+            else:
+                shutil.rmtree(work_dir, ignore_errors=True)
     else:
         probed = probe_video_stream(video_path, timeout_s=timeout_s)
         cuts = detect_hard_cuts(
@@ -904,6 +921,7 @@ def build_profile(
         scene_threshold=scene_threshold,
         captions_text=eff_captions,
         chapters=eff_chapters,
+        provenance=provenance,
     )
     save_profile(data_dir, tenant_id, profile, profile_id=profile_id)
     return profile

@@ -38,6 +38,7 @@ from video_studio.db import (
 )
 from video_studio.edits import EditRequest
 from video_studio.intel.outliers import OutlierCandidate
+from video_studio.intel.reference_download import ReferenceDownloadError
 from video_studio.observability import RequestContextMiddleware, audit, bind, configure_logging, render_prometheus
 from video_studio.storage import (
     DOWNLOADABLE,
@@ -985,6 +986,8 @@ def _research_errors() -> Iterator[None]:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from None
     except reference_service.ProfileConflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    except ReferenceDownloadError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     except format_service.MissingTranscript as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
 

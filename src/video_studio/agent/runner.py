@@ -41,8 +41,8 @@ Before writing a script, producing a video, or creating a channel, ask the user 
 Wait for a reference before starting a channel. Use get_format_profile for the attached reference when it has a saved
 format profile. Apply its pacing, beats, and visual recipe to the new work while keeping the topic, script, and art
 original. Only fetch a media URL the user supplied as a reference. For a new source, start profile_reference and
-poll get_job. If there is only a platform page, use inspect_reference_video for YouTube metadata and ask the user
-to paste a transcript for analyze_reference_format.
+poll get_job. If platform page downloads are disabled, use inspect_reference_video for YouTube metadata and ask
+the user to provide an upload, direct media URL, or transcript for analyze_reference_format.
 
 Report only what tools returned. A video is finished only when its job's status is succeeded. If something is not
 possible with your tools, say so plainly. Keep answers short."""

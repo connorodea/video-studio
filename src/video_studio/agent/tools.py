@@ -1054,8 +1054,8 @@ _TOOLS = (
     ),
     Tool(
         "profile_reference",
-        "Queue analysis of a ready video upload or a direct HTTP(S) video file the user may use. "
-        "Poll get_job, then use get_reference_profile. Platform pages are refused.",
+        "Queue analysis of a user-supplied ready upload, public direct video URL, or public YouTube, TikTok, "
+        "or Instagram video page when enabled. Poll get_job, then use get_reference_profile. Analysis only.",
         reference_service.ProfileRequest,
         _profile_reference,
     ),
