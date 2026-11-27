@@ -167,6 +167,23 @@ class State:
         )
 
 
+class CheckpointError(ProviderError):
+    """A passed stage cannot be resumed without its persisted artifact."""
+
+    def __init__(self, stage: str) -> None:
+        super().__init__(f"Saved {stage} artifact is missing; create a new job.", retryable=False)
+        self.stage = stage
+
+
+def _require_passed_artifacts(job_dir: Path, state: State) -> None:
+    # Check all stages before any provider call or retry group can mutate artifacts.
+    # A failed group may otherwise bypass passed(), and downstream passed stages
+    # could be reused against a different upstream artifact.
+    for stage, record in state.records.items():
+        if record.status == "passed" and not artifact_path(job_dir, stage).is_file():
+            raise CheckpointError(stage)
+
+
 def stage_summary(state: State, director: Director) -> dict:
     return {
         "pipeline": "director",
@@ -316,6 +333,7 @@ def run_director(
         return gate
 
     try:
+        _require_passed_artifacts(job_dir, state)
         for group in GROUPS:
             start = 0
             # Failed groups bypass passed(); do not rerun timing while an old
