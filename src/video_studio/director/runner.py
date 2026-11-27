@@ -44,6 +44,7 @@ from video_studio.director.models import (
     Voice,
 )
 from video_studio.providers.base import ProviderError
+from video_studio.research import FactSheet
 from video_studio.research.llm import Budget, Usage
 from video_studio.templates import DEFAULT_TEMPLATE, Template, get_template
 
@@ -168,11 +169,40 @@ class State:
 
 
 class CheckpointError(ProviderError):
-    """A passed stage cannot be resumed without its persisted artifact."""
+    """A passed stage cannot be resumed without its valid persisted artifact."""
 
-    def __init__(self, stage: str) -> None:
-        super().__init__(f"Saved {stage} artifact is missing; create a new job.", retryable=False)
+    def __init__(self, stage: str, reason: str = "artifact is missing") -> None:
+        super().__init__(f"Saved {stage} {reason}; create a new job.", retryable=False)
         self.stage = stage
+
+
+def _read_passed_artifact(job_dir: Path, stage: str, record: StageRecord) -> BaseModel | None:
+    path = artifact_path(job_dir, stage)
+    if not path.is_file():
+        raise CheckpointError(stage)
+    try:
+        raw = json.loads(path.read_text())
+        # A skipped critic is the only stage allowed to persist JSON null.
+        if raw is None and stage == "critic" and record.gates and record.gates[-1].degraded:
+            return None
+        return STAGES[stage][1].model_validate(raw)
+    except (OSError, ValueError, TypeError) as exc:
+        raise CheckpointError(stage, "artifact is invalid") from exc
+
+
+def _read_saved_fact_sheet(job_dir: Path, artifact: ResearchArtifact) -> FactSheet | None:
+    if not artifact.active:
+        return None
+    path = job_dir / "research.json"
+    if not path.is_file():
+        raise CheckpointError("research", "fact sheet is missing")
+    try:
+        sheet = FactSheet.model_validate_json(path.read_text())
+    except (OSError, ValueError, TypeError) as exc:
+        raise CheckpointError("research", "fact sheet is invalid") from exc
+    if len(sheet.claims) != artifact.claims or len(sheet.sources) != artifact.sources:
+        raise CheckpointError("research", "fact sheet counts do not match the checkpoint")
+    return sheet
 
 
 def _require_passed_artifacts(job_dir: Path, state: State) -> None:
@@ -180,8 +210,10 @@ def _require_passed_artifacts(job_dir: Path, state: State) -> None:
     # A failed group may otherwise bypass passed(), and downstream passed stages
     # could be reused against a different upstream artifact.
     for stage, record in state.records.items():
-        if record.status == "passed" and not artifact_path(job_dir, stage).is_file():
-            raise CheckpointError(stage)
+        if record.status == "passed":
+            artifact = _read_passed_artifact(job_dir, stage, record)
+            if isinstance(artifact, ResearchArtifact):
+                _read_saved_fact_sheet(job_dir, artifact)
 
 
 def stage_summary(state: State, director: Director) -> dict:
@@ -253,12 +285,10 @@ def run_director(
     )
 
     def load(stage: str) -> None:
-        raw = json.loads(artifact_path(job_dir, stage).read_text())
-        ctx.artifacts[stage] = None if raw is None else STAGES[stage][1].model_validate(raw)  # type: ignore[assignment]
-        if stage == "research" and raw and raw.get("active") and (job_dir / "research.json").exists():
-            from video_studio.research import FactSheet
-
-            ctx.sheet = FactSheet.model_validate_json((job_dir / "research.json").read_text())
+        artifact = _read_passed_artifact(job_dir, stage, state.records[stage])
+        ctx.artifacts[stage] = artifact  # type: ignore[assignment]
+        if isinstance(artifact, ResearchArtifact):
+            ctx.sheet = _read_saved_fact_sheet(job_dir, artifact)
 
     def passed(stage: str) -> bool:
         saved = state.records[stage].status == "passed" and artifact_path(job_dir, stage).exists()
