@@ -152,3 +152,61 @@ def test_final_qa_only_retries_repairable_defects(with_review, lufs, problems, u
     gate = assemble.gate_final_qa(ctx, qa)
     assert gate.passed == passed
     assert gate.final == terminal
+
+
+@pytest.mark.parametrize("researched", [False, True])
+@pytest.mark.parametrize("defect", ["none", "missing", "empty", "omitted", "duplicate", "unexpected"])
+def test_publish_requires_complete_nonempty_manifest(tmp_path, researched, defect):
+    from video_studio.director.models import Published
+
+    ctx = SimpleNamespace(job_dir=tmp_path, sheet=object() if researched else None)
+    files = assemble._publish_files(ctx)
+    for name in files:
+        (tmp_path / name).write_text("fixture")
+    if researched:
+        import json
+
+        (tmp_path / "script.json").write_text(json.dumps({"title": "T", "sentences": ["A"], "claims": [["c1"]]}))
+        (tmp_path / "verification.json").write_text(
+            json.dumps({"passed": True, "final": {"title": "T", "sentences": [{"text": "A", "claims": ["c1"]}]}})
+        )
+    target = "research.json" if researched else "captions.srt"
+    if defect == "missing":
+        (tmp_path / target).unlink()
+    elif defect == "empty":
+        (tmp_path / target).write_bytes(b"")
+    elif defect == "omitted":
+        files.remove(target)
+    elif defect == "duplicate":
+        files.append(target)
+    elif defect == "unexpected":
+        files.append("../outside.json")
+    gate = assemble.gate_publish(ctx, Published(files=files))
+    assert gate.passed == (defect == "none")
+    assert gate.final == (defect != "none")
+
+
+@pytest.mark.parametrize("defect", ["rejected", "wrong_title", "wrong_text", "wrong_claims", "malformed"])
+def test_publish_requires_research_audit_for_exact_script(tmp_path, defect):
+    import json
+
+    from video_studio.director.models import Published
+
+    ctx = SimpleNamespace(job_dir=tmp_path, sheet=object())
+    files = assemble._publish_files(ctx)
+    for name in files:
+        (tmp_path / name).write_text("fixture")
+    (tmp_path / "script.json").write_text(json.dumps({"title": "T", "sentences": ["A"], "claims": [["c1"]]}))
+    audit = {"passed": True, "final": {"title": "T", "sentences": [{"text": "A", "claims": ["c1"]}]}}
+    if defect == "rejected":
+        audit["passed"] = False
+    elif defect == "wrong_title":
+        audit["final"]["title"] = "Other"
+    elif defect == "wrong_text":
+        audit["final"]["sentences"][0]["text"] = "B"
+    elif defect == "wrong_claims":
+        audit["final"]["sentences"][0]["claims"] = ["c2"]
+    (tmp_path / "verification.json").write_text("{" if defect == "malformed" else json.dumps(audit))
+    gate = assemble.gate_publish(ctx, Published(files=files))
+    assert not gate.passed and gate.final
+    assert any("Research verification" in p for p in gate.problems)

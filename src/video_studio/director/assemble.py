@@ -514,10 +514,46 @@ def run_publish(ctx: Ctx, feedback: str) -> Published:
     cues = [Cue(c.text, c.start_ms, c.duration_ms) for c in tl.captions()]
     cues += [Cue(c.srt_text(), c.start_ms, c.duration_ms) for c in tl.cards() if c.role == "sources"]
     (ctx.job_dir / "captions.srt").write_text(to_srt(cues))
+    return Published(files=_publish_files(ctx))
+
+
+def _publish_files(ctx: Ctx) -> list[str]:
     files = ["output.mp4", "captions.srt", "timeline.json", "script.json", "media.json", "narration.json"]
-    files += [n for n in ("research.json", "verification.json", "description.txt") if (ctx.job_dir / n).exists()]
-    return Published(files=files)
+    # A researched episode must ship its evidence even if a file disappeared
+    # between verification and publication. Never silently omit a required file.
+    if ctx.sheet is not None:
+        files += ["research.json", "verification.json", "description.txt"]
+    return files
 
 
 def gate_publish(ctx: Ctx, p: Published) -> GateResult:
-    return checked([f"{n} is missing" for n in p.files if not (ctx.job_dir / n).is_file()])
+    expected = _publish_files(ctx)
+    problems = [f"{name} is missing from the publish manifest" for name in expected if name not in p.files]
+    if len(p.files) != len(set(p.files)) or set(p.files) - set(expected):
+        problems.append("Unexpected or duplicate file in publish manifest")
+    for name in expected:
+        path = ctx.job_dir / name
+        try:
+            if not path.is_file() or path.stat().st_size == 0:
+                problems.append(f"{name} is missing or empty")
+        except OSError:
+            problems.append(f"{name} could not be read")
+    if ctx.sheet is not None and not problems:
+        try:
+            audit = json.loads((ctx.job_dir / "verification.json").read_text())
+            script = json.loads((ctx.job_dir / "script.json").read_text())
+            final = audit["final"]
+            lines = final["sentences"]
+            if (
+                audit["passed"] is not True
+                or final["title"] != script["title"]
+                or [line["text"] for line in lines] != script["sentences"]
+                or [line["claims"] for line in lines] != script["claims"]
+            ):
+                problems.append("Research verification does not approve the published script")
+        except (OSError, ValueError, KeyError, TypeError):
+            problems.append("Research verification cannot be read or is invalid")
+    gate = checked(problems)
+    # Publication can rewrite the manifest but cannot recreate upstream evidence.
+    gate.final = not gate.passed
+    return gate
