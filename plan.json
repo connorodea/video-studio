@@ -2862,7 +2862,7 @@
         "VS-15-001",
         "VS-14-004"
       ],
-      "todoist_id": "",
+      "todoist_id": "6j5MqX5xxjXV23VC",
       "linear_id": "",
       "needs_decision": false,
       "evidence": [],
@@ -2873,7 +2873,8 @@
         "Fixed palette/typography come from a style profile, so other topics reuse the template",
         "Offline mode renders with procedural illustrations for tests; paid image providers stay opt-in",
         "ffprobe verifies 1920x1080 h264 yuv420p, duration within 150 ms of narration, chapters present in metadata.json"
-      ]
+      ],
+      "notes": "PR 1 of 7 (kit + sanitiser) is in progress."
     },
     {
       "priority": "P1",
