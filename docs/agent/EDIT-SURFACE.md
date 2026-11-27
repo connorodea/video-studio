@@ -47,6 +47,14 @@ the model to send that caption's present words.
 | `GET /v1/intel/reference` | `inspect_reference_video` | |
 | `GET /v1/intel/quota` | `get_research_quota` | |
 | `PUT /v1/intel/youtube-key` | none | only the user sets or clears a YouTube credential |
+| `POST /v1/intel/reference-profiles` | `profile_reference` | |
+| `GET /v1/intel/reference-profiles` | `list_reference_profiles` | |
+| `GET /v1/intel/reference-profiles/{profile_id}` | `get_reference_profile` | |
+| `POST /v1/intel/format-profiles` | `analyze_reference_format` | |
+| `GET /v1/intel/format-profiles` | `list_format_profiles` | |
+| `GET /v1/intel/format-profiles/{profile_id}` | `get_format_profile` | |
+| `POST /v1/intel/topic-demand` | `topic_demand` | |
+| `POST /v1/intel/niche` | `research_niche` | |
 | `POST /v1/drafts` | `create_draft` | |
 | `GET /v1/drafts` | `list_drafts` | |
 | `GET /v1/drafts/{draft_id}` | `get_draft` | |

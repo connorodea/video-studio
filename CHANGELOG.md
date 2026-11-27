@@ -11,6 +11,7 @@ regenerated from `origin/main` by `python scripts/update_changelog.py`, which th
 
 ### Added
 
+- intel: queue tenant-scoped reference measurements, extract and store format profiles, and expose budgeted topic demand and niche research (VS-16-001 slice B)
 - intel: add tenant-scoped YouTube outlier discovery, saved reports, reference metadata and quota tools to the showrunner and API (VS-16-001 slice A)
 
 - intel: discover YouTube videos that outperform their channel's recent uploads, with official API and offline modes (VS-09-012)

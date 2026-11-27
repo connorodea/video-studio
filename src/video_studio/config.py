@@ -81,6 +81,9 @@ class Settings(BaseSettings):
     youtube_daily_quota_free: int = Field(default=300, ge=0)
     youtube_daily_quota_pro: int = Field(default=3000, ge=0)
     youtube_daily_quota_business: int = Field(default=8000, ge=0)
+    intel_provider: Literal["off", "http"] = "off"
+    intel_api_base_url: str = ""
+    intel_api_key: str = Field(default="", repr=False)
     # Every worker text role runs on Haiku 5.5 (UPS-686). The orchestrator role below is the one exception.
     openrouter_model: str = "anthropic/claude-haiku-5.5"
     # Research guardrails (docs/research/README.md): auto = on for medical topics when scripts come from OpenRouter.

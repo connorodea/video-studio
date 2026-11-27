@@ -180,7 +180,9 @@ _EXPORT_PATHS = (
     re.compile(r"^/v1/drafts/[^/]+/render$"),
     re.compile(r"^/v1/batches$"),
 )
-_LLM_PATHS = frozenset({"/v1/scripts", "/v1/research"})
+_LLM_PATHS = frozenset(
+    {"/v1/scripts", "/v1/research", "/v1/intel/format-profiles", "/v1/intel/topic-demand", "/v1/intel/niche"}
+)
 _STUDIO_JOB_ACTIONS = frozenset(
     {"transcribe", "render", "clips", "cleanup", "revoice", "animations", "animate", "instructions", "import"}
 )

@@ -106,7 +106,7 @@ class ApiKey(Base):
 
 
 class LlmCall(Base):
-    """One paid LLM call made for a tenant by POST /v1/scripts or POST /v1/research (UPS-694).
+    """One unit of the tenant's paid call allowance for scripts, research or intel.
 
     Written before the call and never removed, so a call that fails still counts against the plan's monthly budget."""
 
@@ -114,7 +114,7 @@ class LlmCall(Base):
     __table_args__ = (Index("ix_llm_calls_tenant_created", "tenant_id", "created_at"),)
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
-    kind: Mapped[str] = mapped_column(String(16))  # "script" or "research"
+    kind: Mapped[str] = mapped_column(String(16))  # "script", "research" or "intel"
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -242,7 +242,7 @@ class Job(Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
     topic: Mapped[str] = mapped_column(String(500))
     template: Mapped[str] = mapped_column(String(32), default="bold", server_default="bold")
-    # "video" is a topic or caption job; the other kinds are studio jobs (video_studio.studio.jobs), named there.
+    # "video" is a topic or caption job. Studio and reference jobs dispatch separately.
     kind: Mapped[str] = mapped_column(String(24), default="video", server_default="video")
     batch_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("batches.id", ondelete="SET NULL"), index=True)
     source_job_id: Mapped[uuid.UUID | None] = mapped_column(

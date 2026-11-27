@@ -3022,7 +3022,7 @@
       "owner": "",
       "linear_id": "",
       "needs_decision": false,
-      "evidence": "",
+      "evidence": "docs/agent/VS-16-001-PR-NOTES.md",
       "evidence_required": "scripts/gate.sh green on the PR head; docs/AGENT.md + docs/API.md updated; every new tool tenant-isolated, budget-reserved and covered by prompt-injection tests; agent stays off by default",
       "id": "VS-16-001",
       "title": "Showrunner research tools: discover_outliers, profile_reference, research_niche, topic_demand",
@@ -3035,7 +3035,7 @@
         "profile_reference runs as a job and the agent polls it; outlier and profile results are stored per tenant",
         "YouTube Data API quota use is metered and shown in get_costs"
       ],
-      "notes": "slice A (outliers + reference metadata) done; slice B (profile job, topic demand, niche) next"
+      "notes": "slices A+B implemented"
     },
     {
       "status": "Backlog",

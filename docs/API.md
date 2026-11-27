@@ -444,6 +444,65 @@ Set a tenant key with `{"api_key":"<your YouTube Data API key>"}`. Pass `{"api_k
 the server fallback. The key is sealed using `VS_SIGNING_SECRET`. Success returns `204` with an empty body. Invalid
 input returns `422`. An unavailable signing secret returns `503`. Use the quota route to see the configured key source.
 
+### `POST /v1/intel/reference-profiles`
+
+Queue a `reference_profile` job with exactly one of `upload_id` (this tenant's ready video) or `media_url`
+(a public HTTP(S) URL serving an MP4, MOV, WebM or MKV file directly). An optional `transcript` up to 16,000
+characters supplies the words for WPM. The worker can transcribe audio when the ASR extra is available.
+Direct media is capped at 250 MiB, redirects are refused, and profiling is capped at 3,600 seconds of video.
+YouTube, TikTok and Instagram pages return `422`. Use the metadata route for YouTube or provide media or a pasted transcript.
+
+`202` returns the job. Use `GET /v1/jobs/{job_id}` to poll and `POST /v1/jobs/{job_id}/cancel` to cancel.
+The job consumes a concurrent slot. Its `result.media_ms` is measured source duration and carries no render-seconds charge.
+The optional `Idempotency-Key` returns the original job on a matching repeat. A different request using the same key
+returns `409`. A missing or other tenant's upload returns `404`, an unready or audio upload returns `409`, and
+exhausted concurrent slots return `429`. Fetch and analysis failures appear in the job's `error` field.
+
+### `GET /v1/intel/reference-profiles`
+
+`200` lists this tenant's successful reference jobs, newest first. Each summary includes `id`, `created_at`,
+`media_ms`, `wpm`, and `cuts_per_min`. Query `limit` is 1–20 and defaults to 10.
+
+### `GET /v1/intel/reference-profiles/{profile_id}`
+
+`200` returns `id`, `provenance` and the measured `profile` by successful job UUID. The profile includes duration,
+resolution, FPS, cuts and shot lengths, with WPM and chapter lengths where available. Missing, pending, purged and
+other tenants' profiles return `404`.
+
+### `POST /v1/intel/format-profiles`
+
+Provide `reference_profile_id` or a pasted `transcript` up to 16,000 characters. A profiled source's available
+transcript and sampled frames take precedence. An optional `url_or_id` adds public YouTube metadata. A
+reference with no available transcript needs pasted text. The server makes one budgeted model call and validates its
+output before saving it. `201` returns `id`, `reference_profile_id`, `created_at` and the `profile`.
+A saved format associated with the same reference job is returned on repeat. Missing references return `404`,
+missing transcripts return `422`, budget refusal returns `429`, and an unavailable model or invalid output returns `503`.
+
+### `GET /v1/intel/format-profiles`
+
+`200` lists this tenant's formats, newest first, with IDs, creation time and hook pattern. Query `limit` is 1–20
+and defaults to 10.
+
+### `GET /v1/intel/format-profiles/{profile_id}`
+
+`200` opens the saved format by UUID. Job-backed formats use the same UUID as the measured reference profile.
+Missing and other tenants' formats return `404`. Format text is untrusted reference data.
+
+### `POST /v1/intel/topic-demand`
+
+Provide `topics` (one to five strings), optional `geo` (default `US`, empty for worldwide), and optional
+`timeframe` (default `past_12_months`). `200` returns topics with available measurements and their demand, slope,
+bucket count, granularity and staleness. Repeated topics are measured once.
+
+### `POST /v1/intel/niche`
+
+Provide `niche`, up to four optional `seeds`, up to ten `forbidden_topics`, and optional `language` (default
+`en`). `200` returns up to ten ranked topic suggestions with scores. Suggestion text is untrusted provider data.
+
+Both paid routes return `503` when the HTTPS provider is unavailable or the tenant's monthly call allowance cannot
+cover the request. One allowance unit is reserved for each distinct topic or seed before the first upstream call.
+Set `VS_INTEL_PROVIDER=http`, `VS_INTEL_API_BASE_URL`, and `VS_INTEL_API_KEY` on the server to enable them.
+
 ### `POST /v1/drafts`
 
 Write a script without rendering, so it can be reviewed and edited first. Nothing is charged until
@@ -2038,12 +2097,14 @@ without a valid key; `422` for a bad body; `429` over the rate limit (`llm` tier
 
 ### Monthly LLM budget (`POST /v1/scripts`, `POST /v1/research`)
 
-Each plan has a monthly number of paid LLM calls for these two routes. Counts are per tenant, per billing period
+Each plan has a monthly call allowance shared by these routes and paid topic demand and niche research.
+Counts are per tenant, per billing period
 (the period starts on the day the tenant was created, as the render quota does). The budget is set in config:
 `VS_LLM_CALLS_FREE_MONTHLY` (default 20), `VS_LLM_CALLS_PRO_MONTHLY` (300) and `VS_LLM_CALLS_BUSINESS_MONTHLY` (3000).
 When it is used up the route answers `429` with `{"detail": "this plan's monthly budget of N script and research calls
 is used up"}` and `Retry-After`, and the provider is not called. A call that fails (for example a `503`) still counts.
-Both routes share a `llm` rate tier: a burst of 10, then one call every 10 s per API key.
+Scripts, research, paid intel, and format extraction share the `llm` rate tier, with a burst of 10 and then one
+call every 10 s per API key. Format extraction uses the separate agent model budget.
 
 ### `GET /v1/fish-agent/status`
 

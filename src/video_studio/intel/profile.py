@@ -15,22 +15,25 @@ set appropriately.
 
 import itertools
 import json
+import math
 import re
 import shutil
 import statistics
 import subprocess
 import tempfile
+import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import httpx
 
 from video_studio.config import Settings
 from video_studio.intel.providers import open_tenant_api_key, safe_slug, tenant_intel_dir
+from video_studio.providers import netguard
 from video_studio.providers.base import ProviderError
 
 FFMPEG = "ffmpeg"
@@ -97,6 +100,8 @@ class VideoStreamProbe:
     width: int
     height: int
     fps: float
+    has_audio: bool = False
+    chapters: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -241,6 +246,8 @@ class HttpProfileMediaProvider:
         client: httpx.Client | None = None,
         timeout_s: float = 30.0,
         max_bytes: int = DEFAULT_MAX_DOWNLOAD_BYTES,
+        public_only: bool = False,
+        checkpoint: Callable[[], None] | None = None,
     ) -> None:
         self.tenant_id = uuid.UUID(str(tenant_id))
         self.allow_network = allow_network
@@ -249,6 +256,8 @@ class HttpProfileMediaProvider:
         self._client = client
         self.timeout_s = timeout_s
         self.max_bytes = max_bytes
+        self.public_only = public_only
+        self.checkpoint = checkpoint
 
     def _headers(self) -> dict[str, str]:
         if not self.allow_network:
@@ -264,42 +273,78 @@ class HttpProfileMediaProvider:
 
     def fetch_profile_media(self, url: str, work_dir: Path) -> FetchedProfileMedia:
         cleaned = (url or "").strip()
-        parsed = urlparse(cleaned)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise ProviderError(f"invalid HTTP(S) reference media URL: {url!r}", retryable=False)
-        headers = self._headers()
-
         try:
-            if self._client is not None:
-                resp = self._client.get(cleaned, headers=headers, timeout=self.timeout_s)
-            else:
-                with httpx.Client(timeout=self.timeout_s) as client:
-                    resp = client.get(cleaned, headers=headers)
-        except httpx.TimeoutException as exc:
-            raise ProviderError(f"reference media download timed out: {exc}", retryable=True) from exc
-        except httpx.HTTPError as exc:
-            raise ProviderError(f"reference media transport error: {exc}", retryable=True) from exc
+            parsed = urlsplit(cleaned)
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except ValueError:
+            raise ProviderError("invalid HTTP(S) reference media URL", retryable=False) from None
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or "@" in parsed.netloc:
+            raise ProviderError("provide an HTTP(S) reference media URL without embedded credentials", retryable=False)
+        headers = self._headers()
+        extensions = {}
+        if self.public_only:
+            addresses = netguard.public_addresses(parsed.hostname, port)
+            ip = addresses[0]
+            address = f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
+            cleaned = urlunsplit((parsed.scheme, address, parsed.path or "/", parsed.query, ""))
+            headers["Host"] = parsed.netloc
+            extensions["sni_hostname"] = parsed.hostname
+        headers["Accept-Encoding"] = "identity"
 
-        status = resp.status_code
-        if status == 429 or status >= 500:
-            raise ProviderError(f"reference media upstream returned HTTP {status}", retryable=True)
-        if status >= 400:
-            raise ProviderError(f"reference media upstream rejected request with HTTP {status}", retryable=False)
-
-        payload = resp.content
-        if not payload:
-            raise ProviderError("reference media upstream returned empty body", retryable=False)
-        if len(payload) > self.max_bytes:
-            raise ProviderError(
-                f"reference media exceeds max_bytes ({len(payload)} > {self.max_bytes})",
-                retryable=False,
-            )
-
-        dest_dir = Path(work_dir)
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = dest_dir / "reference.mp4"
-        dest.write_bytes(payload)
+        dest = Path(work_dir) / "reference.mp4"
+        deadline = time.monotonic() + self.timeout_s
+        try:
+            with httpx.Client(trust_env=False) as default_client:
+                client = self._client or default_client
+                with client.stream(
+                    "GET",
+                    cleaned,
+                    headers=headers,
+                    extensions=extensions,
+                    timeout=self.timeout_s,
+                    follow_redirects=False,
+                ) as resp:
+                    self._save_response(resp, dest, deadline)
+        except httpx.TimeoutException:
+            raise ProviderError("reference media download timed out", retryable=True) from None
+        except (httpx.HTTPError, httpx.InvalidURL):
+            raise ProviderError("reference media transport error", retryable=True) from None
         return FetchedProfileMedia(video_path=dest)
+
+    def _save_response(self, resp: httpx.Response, dest: Path, deadline: float) -> None:
+        status = resp.status_code
+        if status != 200:
+            raise ProviderError(
+                f"reference media upstream returned HTTP {status}", retryable=status == 429 or status >= 500
+            )
+        content_type = resp.headers.get("content-type", "").split(";", 1)[0].lower()
+        if content_type in {"text/html", "application/xhtml+xml"}:
+            raise ProviderError("provide a direct media file URL", retryable=False)
+        length = resp.headers.get("content-length", "")
+        if length.isascii() and length.isdecimal() and (len(length) > 20 or int(length) > self.max_bytes):
+            raise ProviderError("reference media exceeds max_bytes", retryable=False)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        written = 0
+        try:
+            # No content decoding. A small compressed response must not allocate an unbounded decoded block.
+            if resp.headers.get("content-encoding", "identity").lower() != "identity":
+                raise ProviderError("reference media must be served without content encoding", retryable=False)
+            chunks = (resp.content,) if resp.is_stream_consumed else resp.iter_raw()
+            with dest.open("wb") as stream:
+                for chunk in chunks:
+                    if self.checkpoint is not None:
+                        self.checkpoint()
+                    if time.monotonic() >= deadline:
+                        raise ProviderError("reference media download timed out", retryable=True)
+                    written += len(chunk)
+                    if written > self.max_bytes:
+                        raise ProviderError("reference media exceeds max_bytes", retryable=False)
+                    stream.write(chunk)
+            if written == 0:
+                raise ProviderError("reference media upstream returned empty body", retryable=False)
+        except BaseException:
+            dest.unlink(missing_ok=True)
+            raise
 
 
 def _quantile_at(sorted_values: Sequence[float], q: float) -> float:
@@ -328,6 +373,7 @@ def _run_media_cmd(
     args: Sequence[str],
     *,
     timeout_s: float,
+    checkpoint: Callable[[], None] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     if timeout_s <= 0:
         raise ValueError("timeout_s must be positive")
@@ -336,7 +382,26 @@ def _run_media_cmd(
         raise ProfileMediaError(f"{executable_name} not found on PATH")
     cmd = [exe, *args]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s, check=False)
+        if checkpoint is None:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s, check=False)
+        else:
+            deadline = time.monotonic() + timeout_s
+            checkpoint()
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+                try:
+                    while True:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise subprocess.TimeoutExpired(cmd, timeout_s)
+                        try:
+                            stdout, stderr = child.communicate(timeout=min(remaining, 1.0))
+                            break
+                        except subprocess.TimeoutExpired:
+                            checkpoint()
+                    proc = subprocess.CompletedProcess(cmd, child.returncode, stdout, stderr)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
     except subprocess.TimeoutExpired as exc:
         raise ProfileMediaError(f"{executable_name} timed out after {timeout_s}s") from exc
     if proc.returncode != 0:
@@ -411,6 +476,8 @@ def probe_video_stream(
     video_path: str | Path,
     *,
     timeout_s: float = DEFAULT_FFMPEG_TIMEOUT_S,
+    demuxer: str | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> VideoStreamProbe:
     """Measure ``duration_s``, ``width``, ``height``, and ``fps`` of a local video via ``ffprobe``."""
     resolved = _require_local_video_file(video_path)
@@ -425,9 +492,12 @@ def probe_video_stream(
             "json",
             "-show_streams",
             "-show_format",
+            "-show_chapters",
+            *(["-f", demuxer] if demuxer else []),
             str(resolved),
         ],
         timeout_s=timeout_s,
+        checkpoint=checkpoint,
     )
     try:
         payload = json.loads(proc.stdout)
@@ -462,7 +532,16 @@ def probe_video_stream(
     fmt = payload.get("format") if isinstance(payload.get("format"), Mapping) else {}
     duration_s = _extract_duration_s(video_stream, fmt)
     fps = _extract_fps(video_stream, duration_s)
-    return VideoStreamProbe(duration_s=duration_s, width=width, height=height, fps=fps)
+    chapters = []
+    for chapter in payload.get("chapters", ()):
+        try:
+            start = float(chapter["start_time"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if math.isfinite(start) and 0 <= start < duration_s:
+            chapters.append(start)
+    has_audio = any(isinstance(s, Mapping) and s.get("codec_type") == "audio" for s in streams)
+    return VideoStreamProbe(duration_s, width, height, fps, has_audio, tuple(chapters))
 
 
 def parse_showinfo_cut_times(stderr_text: str) -> tuple[float, ...]:
@@ -482,6 +561,9 @@ def detect_hard_cuts(
     *,
     scene_threshold: float = DEFAULT_SCENE_THRESHOLD,
     timeout_s: float = DEFAULT_FFMPEG_TIMEOUT_S,
+    demuxer: str | None = None,
+    max_seconds: float | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> tuple[float, ...]:
     """Detect hard-cut timestamps (seconds) using ``ffmpeg`` ``select=gt(scene,T),showinfo``."""
     if not (0.0 < scene_threshold <= 1.0):
@@ -497,6 +579,8 @@ def detect_hard_cuts(
             "info",
             "-protocol_whitelist",
             "file,pipe",
+            *(["-f", demuxer] if demuxer else []),
+            *(["-t", str(max_seconds)] if max_seconds is not None else []),
             "-i",
             str(resolved),
             "-vf",
@@ -509,6 +593,7 @@ def detect_hard_cuts(
             "-",
         ],
         timeout_s=timeout_s,
+        checkpoint=checkpoint,
     )
     return parse_showinfo_cut_times(proc.stderr)
 
@@ -701,9 +786,18 @@ def save_profile(
 ) -> Path:
     """Persist ``profile`` as ``profile.json`` under the tenant's intel directory."""
     target = profile_path(data_dir, tenant_id, profile_id)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(profile.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+    write_json(target, profile.to_dict())
     return target
+
+
+def write_json(target: Path, payload: Mapping[str, Any]) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=target.parent, prefix=f".{target.name}.", delete_on_close=False
+    ) as stream:
+        json.dump(payload, stream, ensure_ascii=False, allow_nan=False)
+        stream.close()
+        Path(stream.name).replace(target)
 
 
 def load_profile(

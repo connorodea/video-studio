@@ -464,6 +464,10 @@ def render(
     """
     from video_studio import effects as fxmod
 
+    try:
+        tl.require_renderable()
+    except ValueError as exc:
+        raise RenderError(str(exc)) from None
     work_dir.mkdir(parents=True, exist_ok=True)
     fx = fxmod.usable_effects(tl.effects, effects_root)
     tl = fxmod.beat_snapped_timeline(tl, fx, effects_root)

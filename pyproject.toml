@@ -41,6 +41,9 @@ publish = [
     "google-auth>=2.62.0",
     "google-auth-oauthlib>=1.5.0",
 ]
+reference = [
+    "yt-dlp>=2026.11.23",
+]
 
 [dependency-groups]
 dev = [

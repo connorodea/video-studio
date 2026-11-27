@@ -243,17 +243,29 @@ tool call.
 | `get_outlier_report` | Opens a saved report by ID and returns its top five videos |
 | `inspect_reference_video` | Reads public video and channel statistics, duration, tags and timestamped chapters from a YouTube link or video ID |
 | `get_research_quota` | Shows today's server-key units used, reserved and left, and tells the agent which key source is configured |
+| `profile_reference` | Queues analysis of the user's ready video upload or direct video file URL. Poll with `get_job` |
+| `get_reference_profile`, `list_reference_profiles` | Read measured duration, pace, shots, chapters, and video geometry or list recent profiles for this account |
+| `analyze_reference_format` | Saves a reusable hook, section beats, tone, CTA, pace, and visual recipe from reference evidence or a pasted transcript with optional YouTube metadata |
+| `get_format_profile`, `list_format_profiles` | Read saved format guidance or list this account's recent formats |
+| `topic_demand`, `research_niche` | Measure search demand or rank topic ideas through the configured paid provider |
 
-Research uses only the official YouTube Data API v3 for metadata. Video titles and chapters from descriptions reach
-the model as untrusted data. The agent gets shortened titles and a subset of tags and chapters. Research tools
-require no grant and use YouTube quota units, so they work on unattended runs in `auto` mode without consuming a
+YouTube metadata comes from the official YouTube Data API v3. Video titles and chapters from descriptions reach
+the model as untrusted data. The agent gets shortened titles and a subset of tags and chapters. Metadata tools
+use YouTube quota units and work on unattended runs in `auto` mode without consuming a
 paid action. A search whose reservation exceeds the remaining quota is refused before it reaches YouTube. Saved
 reports older than 30 days are deleted when read or listed. See [API key setup and quota settings](API.md#youtube-research).
 
+Before writing or producing a video, the showrunner asks for a reference and applies any saved format where one exists.
+A channel needs a reference before creation. For YouTube, TikTok and Instagram pages, use metadata where available
+or paste the transcript. To measure shots and pacing, send an entitled upload or direct video file URL. Format
+analysis uses the available transcript and sampled frames. Its model call reserves agent budget, and any external
+text is treated as untrusted data. Format analysis and paid provider research require a live user in the conversation
+and count toward the run's paid-action limit. Provider research requires a configured upstream and a tenant call allowance.
+
 ## What it cannot do
 
-- It has no shell, no raw HTTP client and no API key of any kind. No tool has a tenant, key or URL parameter, and
-  unknown arguments are refused. A job's `webhook_url` is not offered, so stored text cannot make the server call out.
+- It has no shell, raw HTTP client or API key. The server validates direct reference media and YouTube metadata
+  inputs. Tools take their tenant from the run and refuse unknown arguments. A job's `webhook_url` stays outside tool schemas.
 - [Edit surface](agent/EDIT-SURFACE.md) lists every route with its tool, why a route has none, and the edits the API
   itself cannot do yet. A test fails if a new route or job option is in neither list.
 - It cannot upload a file: only the user can send one, from the dashboard or the API.

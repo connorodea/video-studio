@@ -76,6 +76,7 @@ def periodic_pass() -> None:
     """Re-queue jobs whose worker died or whose message was lost; delete expired uploads. Each part fails alone."""
     import logging
 
+    from video_studio import reference_service
     from video_studio.db import session_scope
     from video_studio.ingest import expire_uploads
     from video_studio.jobs import reap_stale, requeue_lost
@@ -98,6 +99,10 @@ def periodic_pass() -> None:
             log.info("deleted %d expired upload(s)", expired)
     except Exception:
         log.warning("upload expiry pass failed", exc_info=True)
+    try:
+        reference_service.sweep(get_settings())
+    except Exception:
+        log.warning("reference media expiry pass failed", exc_info=True)
     try:
         publication_pass()
     except Exception:

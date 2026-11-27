@@ -20,7 +20,7 @@ from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
 
-from video_studio import __version__, intel_service, openapi_doc
+from video_studio import __version__, format_service, intel_service, openapi_doc, reference_service
 from video_studio.backpressure import RETRY_AFTER_S, InflightLimitMiddleware
 from video_studio.caption_pipeline import CaptionOptions
 from video_studio.config import get_settings
@@ -605,6 +605,8 @@ def create_job(
             select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key)
         ).scalar_one_or_none()
         if existing:
+            if existing.kind != "video":
+                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different job kind")
             from video_studio.webhooks import url_of
 
             if url_of(db, existing.id) != body.webhook_url:
@@ -981,6 +983,10 @@ def _research_errors() -> Iterator[None]:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
     except intel_service.ResearchUnavailable as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from None
+    except reference_service.ProfileConflict as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    except format_service.MissingTranscript as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
 
 
 @app.post("/v1/intel/outliers", status_code=status.HTTP_201_CREATED, response_model=OutlierReportOut)
@@ -1020,6 +1026,94 @@ def put_research_youtube_key(body: YouTubeKeySettings, tenant_id: TenantId, db: 
     with _research_errors():
         api_key = body.api_key.get_secret_value() if body.api_key is not None else None
         intel_service.set_youtube_key(db, get_settings(), tenant_id, api_key)
+
+
+@app.post("/v1/intel/reference-profiles", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
+def profile_reference(
+    body: reference_service.ProfileRequest,
+    tenant_id: TenantId,
+    db: DbSession,
+    idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
+) -> JobOut:
+    from video_studio.usage import admit
+
+    _require_storage()
+    # This also serializes repeated submissions before their idempotency key is written.
+    decision = admit(db, tenant_id, utcnow(), renders=False)
+    if idempotency_key:
+        existing = db.scalar(select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key))
+        if existing is not None:
+            if existing.kind != reference_service.KIND or (existing.options or {}).get(
+                "_request_fingerprint"
+            ) != reference_service.request_fingerprint(body):
+                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different request")
+            return _out(existing)
+    with _research_errors():
+        job = reference_service.make_job(db, get_settings(), tenant_id, body, idempotency_key)
+    if not decision.allowed:
+        raise HTTPException(429, decision.reason, headers={"Retry-After": str(decision.retry_after_s or 30)})
+    db.add(job)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused by another job") from None
+    _enqueue_all(db, [job])
+    db.refresh(job)
+    return _out(job)
+
+
+@app.get("/v1/intel/reference-profiles")
+def list_reference_profiles(
+    tenant_id: TenantId, db: DbSession, limit: Annotated[int, Query(ge=1, le=20)] = 10
+) -> list[reference_service.ProfileSummary]:
+    return reference_service.list_profiles(db, tenant_id, limit)
+
+
+@app.get("/v1/intel/reference-profiles/{profile_id}")
+def get_reference_profile(
+    profile_id: uuid.UUID, tenant_id: TenantId, db: DbSession
+) -> reference_service.ReferenceProfileOut:
+    with _research_errors():
+        return reference_service.get_profile(db, get_settings(), tenant_id, profile_id)
+
+
+@app.post("/v1/intel/format-profiles", status_code=status.HTTP_201_CREATED)
+def analyze_reference_format(
+    body: format_service.FormatRequest, tenant_id: TenantId, db: DbSession
+) -> format_service.FormatOut:
+    with _research_errors():
+        return format_service.analyze(db, get_settings(), tenant_id, body)
+
+
+@app.get("/v1/intel/format-profiles")
+def list_format_profiles(
+    tenant_id: TenantId, limit: Annotated[int, Query(ge=1, le=20)] = 10
+) -> list[format_service.FormatSummary]:
+    with _research_errors():
+        return format_service.list_profiles(get_settings(), tenant_id, limit)
+
+
+@app.get("/v1/intel/format-profiles/{profile_id}")
+def get_format_profile(profile_id: uuid.UUID, tenant_id: TenantId) -> format_service.FormatOut:
+    with _research_errors():
+        return format_service.get_profile(get_settings(), tenant_id, profile_id)
+
+
+@app.post("/v1/intel/topic-demand")
+def topic_demand(
+    body: intel_service.TopicDemandRequest, tenant_id: TenantId, db: DbSession
+) -> list[intel_service.TopicMeasurement]:
+    with _research_errors():
+        return intel_service.measure_topic_demand(db, get_settings(), tenant_id, body)
+
+
+@app.post("/v1/intel/niche")
+def research_niche(
+    body: intel_service.NicheRequest, tenant_id: TenantId, db: DbSession
+) -> list[intel_service.NicheCandidate]:
+    with _research_errors():
+        return intel_service.research_niche(db, get_settings(), tenant_id, body)
 
 
 @app.get("/v1/analytics")
@@ -2122,6 +2216,8 @@ def purge_job(job_id: uuid.UUID, body: PurgeRequest, tenant_id: TenantId, db: Db
     job = _owned_job(db, tenant_id, job_id)
     if job.status not in TERMINAL:
         raise HTTPException(status.HTTP_409_CONFLICT, "job is still running; cancel it or wait until it finishes")
+    if job.kind == reference_service.KIND:
+        db.refresh(job, with_for_update=True)
     from video_studio.db import StudioProject
 
     if db.scalar(
@@ -2138,7 +2234,9 @@ def purge_job(job_id: uuid.UUID, body: PurgeRequest, tenant_id: TenantId, db: Db
         s = get_settings()
         purge_job_files(s, tenant_id, job_id)
         job.purged_at = utcnow()
-        if job.source_upload_id is not None:
+        if job.kind == reference_service.KIND:
+            reference_service.purge(s, tenant_id, job_id)
+        elif job.source_upload_id is not None:
             _purge_source_upload(db, s, tenant_id, job, job.source_upload_id)
         if (voiceover := (job.options or {}).get("voiceover_upload_id")) and job.source_upload_id is None:
             _purge_source_upload(db, s, tenant_id, job, uuid.UUID(voiceover))

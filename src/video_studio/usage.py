@@ -37,10 +37,12 @@ def current_usage(db: Session, tenant: Tenant, now: datetime) -> Usage:
     return usage
 
 
-def admit(db: Session, tenant_id: uuid.UUID, now: datetime) -> Decision:
+def admit(db: Session, tenant_id: uuid.UUID, now: datetime, *, renders: bool = True) -> Decision:
     """Lock the tenant row so concurrent requests are admitted one at a time, then decide."""
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
-    return check_admission(plan_for(tenant), current_usage(db, tenant, now), now, anchor_day=tenant.created_at.day)
+    return check_admission(
+        plan_for(tenant), current_usage(db, tenant, now), now, anchor_day=tenant.created_at.day, renders=renders
+    )
 
 
 # Bulk creation (batches, experiments) queues many jobs at once, so it is checked against what the jobs would

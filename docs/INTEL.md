@@ -159,6 +159,13 @@ best_topic = pick_best_topic(
 
 If `allow_paid=False`, the credential belongs to a different `tenant_id`, or the upstream endpoint fails, `HttpIntelProvider` raises `video_studio.providers.base.ProviderError` with `retryable=True` (transient 429/5xx/network timeout) or `retryable=False` (configuration, auth, or validation error).
 
+The authenticated showrunner and REST API use `VS_INTEL_PROVIDER=http` with an HTTPS
+`VS_INTEL_API_BASE_URL` and the operator's `VS_INTEL_API_KEY`. The service opens a tenant-bound sealed credential
+only for the provider request. Demand uses `GET /v1/trend` (`keyword`, `geo`, `timeframe`). Niche uses
+`GET /v1/suggest` (`seed`, `language`) and expects an object with a `suggestions` array. The tenant's
+`VS_LLM_CALLS_<PLAN>_MONTHLY` allowance covers one call per distinct topic or seed. The service reserves all
+units in advance, including any failed attempts. An unavailable provider or allowance returns a service error.
+
 ---
 
 ## Reference profile
@@ -181,3 +188,19 @@ If `allow_paid=False`, the credential belongs to a different `tenant_id`, or the
   - Default: `<data_dir>/tenants/<tenant_id>/intel/profiles/profile.json`
   - Named (`profile_id`): `<data_dir>/tenants/<tenant_id>/intel/profiles/<slug>/profile.json`
   - URL staging scratch (cleaned up after extraction): `<data_dir>/tenants/<tenant_id>/intel/scratch/profile_*/`
+
+### Showrunner reference jobs and format profiles
+
+The showrunner and REST API use the existing job queue for ready uploads and public direct media. The worker streams
+at most 250 MiB per HTTP fetch and measures at most 3,600 seconds per video. It checks ownership when admitting an
+upload and again when opening it. For HTTP fetches it connects to a verified public address and refuses redirects
+and platform pages. It deletes downloaded media and temporary decodes after analysis. The worker sweeps abandoned
+scratch files and private format evidence after 24 hours. Reference outputs carry `reference-analysis-only`
+provenance, which the timeline and renderer reject for render assets.
+
+Measurements live at `tenants/<tenant_id>/intel/profiles/<job_id>/profile.json`. Embedded chapters supply
+chapter lengths, and a transcript or available Whisper transcription supplies WPM. The worker samples up to four
+private frames for format analysis. The format extractor sends bounded evidence to the configured agent model
+(Haiku by default), reserves the model charge, and validates the returned JSON. It writes `format.json` beside
+the measured profile or under a new UUID for a transcript-only format. A pasted transcript can stand in for
+missing speech recognition and can be supplemented by YouTube metadata. API and worker processes share `VS_DATA_DIR`.

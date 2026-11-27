@@ -96,7 +96,9 @@ def next_period_start(period_start: date, anchor_day: int | None = None) -> date
     return date(year, month, _anchored_day(year, month, anchor_day or period_start.day))
 
 
-def check_admission(plan: Plan, usage: Usage, now: datetime, anchor_day: int | None = None) -> Decision:
+def check_admission(
+    plan: Plan, usage: Usage, now: datetime, anchor_day: int | None = None, *, renders: bool = True
+) -> Decision:
     """Decide whether one more job may start under `plan`.
 
     Concurrency is checked before the monthly render-seconds budget. Denials
@@ -106,7 +108,7 @@ def check_admission(plan: Plan, usage: Usage, now: datetime, anchor_day: int | N
     _require_aware(now)
     if usage.jobs_running >= plan.max_concurrent_jobs:
         return Decision(allowed=False, reason="concurrency limit reached", retry_after_s=CONCURRENCY_RETRY_S)
-    if usage.render_seconds_used >= plan.monthly_render_seconds:
+    if renders and usage.render_seconds_used >= plan.monthly_render_seconds:
         reset = datetime.combine(next_period_start(usage.period_start, anchor_day), time.min, tzinfo=now.tzinfo)
         wait = ceil((reset - now).total_seconds())
         return Decision(allowed=False, reason="monthly render quota exceeded", retry_after_s=max(wait, 0))
