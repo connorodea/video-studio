@@ -561,11 +561,65 @@ def test_interrupted_group_rewrite_can_resume_without_stale_critic(tmp_path, mon
 
     monkeypatch.undo()
     replies = [r for r in fx.scripted() if r["step"] in {"script", "critic", "verify:facts"}]
+    next(r for r in replies if r["step"] == "script")["step"] = "script:rewrite"
     summary, chat, _ = _run(tmp_path, replies, until="verify")
-    assert chat.calls == ["script", "critic", "verify:facts"]
+    assert chat.calls == ["script:rewrite", "critic", "verify:facts"]
+    assert "rewrite" in chat.last_user["script:rewrite"]
     assert summary["failed"] is None
     after = json.loads(state_path.read_text())
     assert after["usage"][: len(before["usage"])] == before["usage"]
     for stage in ("script", "critic", "verify"):
         assert after["stages"][stage]["status"] == "passed"
         assert after["stages"][stage]["attempts"] == before["stages"][stage]["attempts"] + 1
+
+
+@pytest.mark.parametrize(
+    ("cap", "terminal", "expected"),
+    [(0, False, None), (1, False, None), (2, False, (2, "latest")), (3, False, (2, "latest")), (3, True, None)],
+)
+def test_repair_limit_and_feedback_survive_checkpoint(tmp_path, cap, terminal, expected):
+    from video_studio.director.models import GateResult
+    from video_studio.director.runner import State, _retry_context
+
+    (tmp_path / "director").mkdir()
+    state = State(tmp_path)
+    group = ("script", "critic", "verify")
+    state.records["critic"].gates = [GateResult(passed=False, feedback="older", final=terminal)]
+    state.records["script"].gates = [GateResult(passed=False, problems=["latest"])]
+    state.records["script"].status = "running"
+    state.retry_stage["script"] = "script"
+    state.save([])
+    saved = State(tmp_path)
+    if expected is None:
+        with pytest.raises(GateFailed) as exc:
+            _retry_context(saved, group, cap)
+        assert not exc.value.retryable
+        assert exc.value.stage == ("critic" if terminal else "script")
+    else:
+        assert _retry_context(saved, group, cap) == expected
+
+
+def test_legacy_failed_checkpoint_preserves_retry_budget(tmp_path):
+    from video_studio.director.models import GateResult
+    from video_studio.director.runner import State, _retry_context
+
+    state = State(tmp_path)
+    group = ("script", "critic", "verify")
+    assert _retry_context(state, group, 2) == (0, "")
+    state.records["critic"].status = "failed"
+    state.records["critic"].gates = [GateResult(passed=False, feedback="repair")]
+    assert _retry_context(state, group, 2) == (1, "repair")
+
+
+def test_exhausted_gate_cannot_restart_on_worker_replay(tmp_path, fast_render):
+    with pytest.raises(GateFailed):
+        _run(tmp_path, fx.scripted(critic_totals=(5.0, 5.5, 6.0)))
+    state_path = tmp_path / "job" / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    seen = []
+    with pytest.raises(GateFailed, match="failed after 3 attempt") as exc:
+        _run(tmp_path, [], on_stage=seen.append)
+    assert exc.value.stage == "critic" and not exc.value.retryable
+    assert seen == []
+    after = json.loads(state_path.read_text())
+    assert after["stages"] == before["stages"] and after["usage"] == before["usage"]

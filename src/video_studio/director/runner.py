@@ -155,6 +155,7 @@ class State:
         self.records = {s: StageRecord.model_validate(raw.get("stages", {}).get(s, {"stage": s})) for s in ORDER}
         self.usage = [Usage(**u) for u in raw.get("usage", [])]
         self.failed: dict | None = raw.get("failed")
+        self.retry_stage: dict[str, str] = raw.get("retry_stage", {})
 
     def save(self, usage: list[Usage]) -> None:
         _write(
@@ -164,6 +165,7 @@ class State:
                 "stages": {s: r.model_dump(mode="json") for s, r in self.records.items()},
                 "usage": [u.__dict__ for u in usage],
                 "failed": self.failed,
+                "retry_stage": self.retry_stage,
             },
         )
 
@@ -243,6 +245,27 @@ def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list
     rec.status, rec.attempts = "running", rec.attempts + 1
     state.save(usage)
     return rec
+
+
+def _retry_context(state: State, group: tuple[str, ...], max_retries: int) -> tuple[int, str]:
+    """Count persisted gate failures, not worker invocations, and restore the last repair feedback."""
+    failed = [(stage, gate) for stage in group for gate in state.records[stage].gates if not gate.passed]
+    if not failed:
+        return 0, ""
+    # New checkpoints remember the failure order across stages. For legacy checkpoints,
+    # only a currently failed stage unambiguously identifies the latest failure.
+    latest = state.retry_stage.get(group[0])
+    if latest is None:
+        latest = next((stage for stage in group if state.records[stage].status == "failed"), None)
+    last = next(((stage, gate) for stage, gate in reversed(failed) if stage == latest), None)
+    terminal = next(((stage, gate) for stage, gate in reversed(failed) if gate.final), None)
+    if terminal is not None or len(failed) > max_retries:
+        stage, gate = terminal or last or failed[-1]
+        raise GateFailed(stage, gate, len(failed))
+    if last is None:
+        return len(failed), ""
+    gate = last[1]
+    return len(failed), gate.feedback or "\n".join(gate.problems)
 
 
 def stage_summary(state: State, director: Director) -> dict:
@@ -371,6 +394,8 @@ def run_director(
             rec.seconds = round(rec.seconds + time.monotonic() - t0, 2)
             state.save(budget.usage)
         rec.gates.append(gate)
+        if not gate.passed:
+            state.retry_stage[group[0]] = stage
         rec.status = "passed" if gate.passed else "failed"
         rec.artifact = artifact_path(job_dir, stage).name
         state.save(budget.usage)
@@ -411,9 +436,8 @@ def run_director(
                 if until in group:
                     break
                 continue
-            feedback, tries = "", 0
+            failures, feedback = _retry_context(state, group, config.max_retries)
             while True:
-                tries += 1
                 failure: tuple[str, GateResult] | None = None
                 for stage in group[start:]:
                     gate = attempt(group, stage, feedback)
@@ -423,10 +447,11 @@ def run_director(
                 if failure is None:
                     break
                 stage, gate = failure
-                if tries > config.max_retries or gate.final:
-                    raise GateFailed(stage, gate, tries)
+                failures += 1
+                if failures > config.max_retries or gate.final:
+                    raise GateFailed(stage, gate, failures)
                 feedback, start = gate.feedback or "\n".join(gate.problems), 0
-                log.info("director retry", extra={"stage": stage, "group": group[0], "try": tries + 1})
+                log.info("director retry", extra={"stage": stage, "group": group[0], "try": failures + 1})
             if until in group:
                 break
     except (ProviderError, Cancelled) as exc:
