@@ -623,3 +623,100 @@ def test_exhausted_gate_cannot_restart_on_worker_replay(tmp_path, fast_render):
     assert seen == []
     after = json.loads(state_path.read_text())
     assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
+
+
+@pytest.mark.parametrize("changed", ["topic", "template", "duration", "seed", "voice", None])
+def test_new_checkpoint_binds_request_inputs(tmp_path, changed):
+    from types import SimpleNamespace
+
+    from pydantic import BaseModel
+
+    from video_studio.director.runner import CheckpointError, State, _require_same_request
+
+    class Preset(BaseModel):
+        id: str
+        pacing: int
+
+    (tmp_path / "director").mkdir()
+    ctx = SimpleNamespace(
+        topic="Original topic",
+        template=Preset(id="calm", pacing=150),
+        max_duration_ms=15_000,
+        seed="episode-1",
+        deps=SimpleNamespace(voice="af_sky"),
+    )
+    state = State(tmp_path)
+    _require_same_request(state, ctx)
+    state.save([])
+    before = state.path.read_bytes()
+    saved = State(tmp_path)
+    if changed == "topic":
+        ctx.topic = "Unrelated topic"
+    elif changed == "template":
+        ctx.template = Preset(id="calm", pacing=160)
+    elif changed == "duration":
+        ctx.max_duration_ms = 30_000
+    elif changed == "seed":
+        ctx.seed = "episode-2"
+    elif changed == "voice":
+        ctx.deps.voice = "af_heart"
+    if changed is None:
+        _require_same_request(saved, ctx)
+    else:
+        with pytest.raises(CheckpointError, match="Saved brief request inputs changed") as exc:
+            _require_same_request(saved, ctx)
+        assert not exc.value.retryable and exc.value.stage == "brief"
+    assert saved.path.read_bytes() == before
+
+
+def test_legacy_checkpoint_is_not_retroactively_bound(tmp_path):
+    from types import SimpleNamespace
+
+    from pydantic import BaseModel
+
+    from video_studio.director.runner import State, _require_same_request
+
+    class Preset(BaseModel):
+        id: str
+
+    (tmp_path / "director").mkdir()
+    state = State(tmp_path)
+    state.path.write_text(json.dumps({"stages": {"brief": {"stage": "brief", "status": "passed"}}}))
+    saved = State(tmp_path)
+    ctx = SimpleNamespace(
+        topic="Unverified original topic",
+        template=Preset(id="calm"),
+        max_duration_ms=None,
+        seed="old-job",
+        deps=SimpleNamespace(voice=None),
+    )
+    _require_same_request(saved, ctx)
+    saved.save([])
+    assert State(tmp_path).request is None
+
+
+def test_resume_with_different_topic_never_reuses_approved_brief(tmp_path):
+    _, _, job = _run(tmp_path, fx.scripted(), until="brief")
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    deps, chat = fx.deps([])
+    seen = []
+
+    with pytest.raises(ProviderError, match="Saved brief request inputs changed") as exc:
+        run_director(
+            "A completely different topic",
+            job,
+            deps,
+            fx.settings(tmp_path),
+            template=get_template("calm"),
+            max_duration_ms=15_000,
+            config=fx.config(),
+            until="brief",
+            on_stage=seen.append,
+        )
+
+    assert not exc.value.retryable and chat.calls == [] and seen == []
+    after = json.loads(state_path.read_text())
+    assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
+    assert after["request"] == before["request"]
+    assert after["failed"]["stage"] == "brief"

@@ -5,6 +5,12 @@ never looked at the pictures, never measured the voice and timed captions by cha
 irrelevant visuals (an "octopus" video with no octopus in it), 6-17 s scenes, no hook, captions up to 3 s off.
 [DIAGNOSIS.md](DIAGNOSIS.md) has the evidence; [RESULTS.md](RESULTS.md) has the before/after.
 
+New director checkpoints bind the topic, complete template preset, requested duration, seed and explicit voice
+selection to the job before the first stage executes. Reusing a bound job directory with changed request
+inputs fails without generating new content; create a new job instead. Legacy checkpoints without this
+binding retain their previous resume behavior and are not retroactively certified. Provider configuration
+and credentials are not included in the binding.
+
 The director pipeline makes each decision a separate stage with a typed artifact and a quality gate. A gate is a
 set of deterministic checks plus, where judgement is needed, an LLM judge scoring a fixed rubric. A failed gate
 sends its feedback back to the stage (at most 2 retries); a stage that still fails ends the job with the gate's

@@ -156,6 +156,7 @@ class State:
         self.usage = [Usage(**u) for u in raw.get("usage", [])]
         self.failed: dict | None = raw.get("failed")
         self.retry_stage: dict[str, str] = raw.get("retry_stage", {})
+        self.request: dict | None = raw.get("request")
 
     def save(self, usage: list[Usage]) -> None:
         _write(
@@ -166,6 +167,7 @@ class State:
                 "usage": [u.__dict__ for u in usage],
                 "failed": self.failed,
                 "retry_stage": self.retry_stage,
+                "request": self.request,
             },
         )
 
@@ -176,6 +178,23 @@ class CheckpointError(ProviderError):
     def __init__(self, stage: str, reason: str = "artifact is missing") -> None:
         super().__init__(f"Saved {stage} {reason}; create a new job.", retryable=False)
         self.stage = stage
+
+
+def _require_same_request(state: State, ctx: Ctx) -> None:
+    """Bind newly created checkpoints to the immutable inputs of the requested video."""
+    request = {
+        "topic": ctx.topic,
+        "template": ctx.template.model_dump(mode="json"),
+        "max_duration_ms": ctx.max_duration_ms,
+        "seed": ctx.seed,
+        "voice": ctx.deps.voice,
+    }
+    if state.request is not None:
+        if state.request != request:
+            raise CheckpointError("brief", "request inputs changed")
+    elif not state.path.exists():
+        # Do not retroactively attest to inputs of legacy checkpoints.
+        state.request = request
 
 
 def _read_passed_artifact(job_dir: Path, stage: str, record: StageRecord) -> BaseModel | None:
@@ -415,6 +434,7 @@ def run_director(
         return gate
 
     try:
+        _require_same_request(state, ctx)
         _require_ordered_checkpoint(state)
         _require_passed_artifacts(job_dir, state)
         for group in GROUPS:
