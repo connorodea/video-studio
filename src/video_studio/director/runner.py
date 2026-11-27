@@ -119,6 +119,17 @@ class GateFailed(ProviderError):
         self.stage = stage
 
 
+def _check_cached_publish(ctx: Ctx, attempts: int) -> None:
+    """Revalidate saved publication without rerendering, rewriting exports or calling providers."""
+    published = ctx.artifacts.get("publish")
+    if not isinstance(published, Published):
+        gate = GateResult(passed=False, problems=["Saved publish artifact is invalid"], final=True)
+    else:
+        gate = assemble.gate_publish(ctx, published)
+    if not gate.passed:
+        raise GateFailed("publish", gate, attempts)
+
+
 def config_from(settings: Settings) -> DirectorConfig:
     return DirectorConfig(
         models={
@@ -332,6 +343,8 @@ def run_director(
                     load(group[start])
                     start += 1
             if start == len(group):
+                if group == ("publish",):
+                    _check_cached_publish(ctx, state.records["publish"].attempts)
                 if until in group:
                     break
                 continue
