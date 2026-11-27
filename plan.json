@@ -2888,14 +2888,14 @@
       ],
       "todoist_id": "",
       "linear_id": "",
-      "needs_decision": true,
+      "needs_decision": false,
       "evidence": [],
       "acceptance": [
         "Timeline and render accept 16:9 and long durations for templates that declare them; 9:16 shorts are unchanged",
         "The plan's max_video_seconds and quotas apply to long-form; the numbers are set by a plan decision recorded in docs/DECISIONS.md, not chosen in code",
         "Resume, cancel, tenant isolation and verify.json hold for a multi-minute render"
       ],
-      "notes": "Needs Connor: which plans may produce long-form, and the limits (reference video is 13:24 / 15:37; business cap today is 600 s)."
+      "notes": "Decided 2026-11-26 (docs/DECISIONS.md): Pro+Business only; max 720 s Pro / 1200 s Business; 1x render seconds; per-job cost cap $2 default / $8 with paid images (Business); template duration 60-1200 s; timeout min(3600, 900+2x)."
     },
     {
       "priority": "P1",
