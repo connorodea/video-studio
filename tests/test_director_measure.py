@@ -327,3 +327,80 @@ def test_short_closed_blackout_does_not_trigger_eof_probe(tmp_path, monkeypatch)
 
     monkeypatch.setattr(measure, "_run", unexpected)
     assert measure.black_stretches(tmp_path / "video.mp4") == []
+
+
+@pytest.mark.render
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="needs ffmpeg and ffprobe")
+@pytest.mark.parametrize(("frozen_frames", "tail"), [(74, True), (75, True), (76, True), (74, False)])
+def test_frozen_span_excludes_encoder_audio_tail(tmp_path, frozen_frames, tail):
+    video = tmp_path / "freeze.mp4"
+    sources = [
+        "testsrc2=size=160x288:rate=30:duration=1",
+        f"color=c=red:size=160x288:rate=30:duration={frozen_frames / 30}",
+    ]
+    if not tail:
+        sources.append("testsrc2=size=160x288:rate=30:duration=1")
+    duration = 1 + frozen_frames / 30 + (0 if tail else 1)
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+    for source in sources:
+        cmd += ["-f", "lavfi", "-i", source]
+    cmd += ["-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={duration + 0.1}"]
+    cmd += [
+        "-filter_complex",
+        "".join(f"[{i}:v]" for i in range(len(sources))) + f"concat=n={len(sources)}:v=1:a=0[v]",
+        "-map",
+        "[v]",
+        "-map",
+        f"{len(sources)}:a",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        str(video),
+    ]
+    subprocess.run(cmd, check=True, capture_output=True, timeout=30)
+    assert measure.media_duration_s(video) == pytest.approx(duration + 0.1, abs=0.002)
+    spans = measure.frozen_stretches(video)
+    assert len(spans) == 1
+    assert spans[0].start_s == pytest.approx(1)
+    assert spans[0].seconds == pytest.approx(frozen_frames / 30, abs=0.001)
+    assert (spans[0].seconds > 2.5) == (frozen_frames > 75)
+
+
+@pytest.mark.parametrize("duration", [b"N/A", b"nan", b"inf", b"0", b"0.5"])
+def test_unverifiable_terminal_freeze_fails_closed(tmp_path, monkeypatch, duration):
+    monkeypatch.setattr(measure, "_stderr", lambda args: "lavfi.freezedetect.freeze_start: 1")
+    monkeypatch.setattr(measure.shutil, "which", lambda _: "ffprobe")
+    monkeypatch.setattr(measure, "_run", lambda *args: subprocess.CompletedProcess([], 0, stdout=duration))
+    with pytest.raises(measure.MeasureError, match="Cannot verify terminal frozen stretch"):
+        measure.frozen_stretches(tmp_path / "fixture.mp4")
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        "freeze_start: nan",
+        "freeze_start: -1",
+        "freeze_end: 2",
+        "freeze_start: 2\nfreeze_end: 1",
+        "freeze_start: 1\nfreeze_start: 2",
+    ],
+)
+def test_invalid_freeze_transition_fails_closed(tmp_path, monkeypatch, events):
+    monkeypatch.setattr(measure, "_stderr", lambda args: events)
+    with pytest.raises(measure.MeasureError, match="Invalid freeze transition"):
+        measure.frozen_stretches(tmp_path / "fixture.mp4")
+
+
+def test_closed_freeze_does_not_probe_container_duration(tmp_path, monkeypatch):
+    monkeypatch.setattr(measure, "_stderr", lambda args: "freeze_start: 1\nfreeze_end: 3")
+
+    def unexpected(*args):
+        pytest.fail("closed freeze reached ffprobe")
+
+    monkeypatch.setattr(measure, "_run", unexpected)
+    assert measure.frozen_stretches(tmp_path / "fixture.mp4") == [measure.Stretch(1, 3)]
