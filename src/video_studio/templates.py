@@ -5,10 +5,48 @@ be overridden per render. Pacing fields drive segmentation: a caption holds for
 (word_count / tts_words_per_minute * 60s) + tail_ms.
 """
 
+from typing import Annotated, Literal
+
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from video_studio.effects import EffectsSpec, OverlayLayer
 from video_studio.timeline import VERTICAL_CANVAS, XFADE_TRANSITIONS, Canvas, CaptionStyle, Motion, Xfade
+
+ILLUSTRATED_EXPLAINER = "illustrated-explainer"
+
+
+class IllustrationStyle(BaseModel, frozen=True):
+    backgrounds: tuple[str, ...] = Field(min_length=2)
+    accents: tuple[str, ...]
+    ink: str
+    line_weight: int
+    font_family: str
+
+    @field_validator("backgrounds")
+    @classmethod
+    def _distinct_backgrounds(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(map(str.lower, values))) != len(values):
+            raise ValueError("illustration background colours must be distinct")
+        return values
+
+
+DOODLE_STYLE = IllustrationStyle(
+    backgrounds=(
+        "#f4c19c",
+        "#a8dcc4",
+        "#b9a6dc",
+        "#f4f1ea",
+        "#d49a5a",
+        "#9fbf9a",
+        "#c98d92",
+        "#a3a3a3",
+        "#e0857a",
+    ),
+    accents=("#7fa7e0", "#f08a9b", "#ffd95a", "#8fc79a", "#e0525e"),
+    ink="#1d1d1d",
+    line_weight=7,
+    font_family="Patrick Hand, Comic Neue, cursive",
+)
 
 
 class Template(BaseModel, frozen=True):
@@ -19,10 +57,16 @@ class Template(BaseModel, frozen=True):
     description: str = Field(min_length=1, max_length=280)
     caption_style: CaptionStyle
     canvas: Canvas = VERTICAL_CANVAS
+    duration_range_seconds: tuple[int, int] | None = Field(
+        default=None, description="Intended format duration range in seconds"
+    )
+    illustration_style: IllustrationStyle | None = None
     motion_pattern: list[Motion] = Field(min_length=1, max_length=4, description="Cycled across visual scenes")
     words_per_caption: int = Field(ge=2, le=6)
     tts_words_per_minute: int = Field(ge=130, le=200, description="Narration speed used to time captions")
-    tail_ms: int = Field(ge=300, le=1500, description="Extra hold time appended to each caption")
+    tail_ms: Literal[0] | Annotated[int, Field(ge=300, le=1500)] = Field(
+        description="Extra hold time, or zero to end with narration"
+    )
     effects: EffectsSpec | None = Field(
         default=None,
         description="FilmFusion effects (transitions, textures, grade, font, SFX, music); need VS_EFFECTS_DIR",
@@ -299,6 +343,22 @@ TEMPLATES: dict[str, Template] = {
                 music_gain_db=-18.0,
             ),
             transition="fadeblack",
+        ),
+        Template(
+            id=ILLUSTRATED_EXPLAINER,
+            name="Illustrated Explainer",
+            description=(
+                "Landscape doodle illustrations with a recurring character, "
+                "hand-lettered chapter cards and slow camera moves."
+            ),
+            canvas=(1920, 1080),
+            duration_range_seconds=(60, 1200),
+            illustration_style=DOODLE_STYLE,
+            caption_style=CaptionStyle(font_size=48, stroke_width=3, y_ratio=0.91, box_color="#000000A0"),
+            motion_pattern=["push_in", "pull_out", "parallax"],
+            words_per_caption=5,
+            tts_words_per_minute=150,
+            tail_ms=0,
         ),
     )
 }

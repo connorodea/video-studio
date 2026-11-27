@@ -16,6 +16,7 @@ from video_studio.templates import Template
 from video_studio.timeline import VERTICAL_CANVAS, Canvas
 
 if TYPE_CHECKING:
+    from video_studio.illustrate.scene_writer import SceneWriter
     from video_studio.research import FactSheet, Researcher
 
 
@@ -73,6 +74,8 @@ class DirectorDeps:
     fallback_media: MediaProvider | None = None
     # The job's chosen Kokoro voice (POST /v1/jobs `voice`); None uses the template's voice.
     voice: str | None = None
+    # The factory receives the running job's budgeted Director. None uses the offline scene writer.
+    scene_writer: Callable[[Director], "SceneWriter"] | None = None
 
 
 @dataclass

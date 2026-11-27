@@ -19,7 +19,7 @@ from video_studio.templates import (
 )
 from video_studio.timeline import CaptionStyle
 
-EXPECTED_IDS = ("bold", "minimal", "karaoke", "calm", "vintage-film", "vhs", "cinematic")
+EXPECTED_IDS = ("bold", "minimal", "karaoke", "calm", "vintage-film", "vhs", "cinematic", "illustrated-explainer")
 ALLOWED_MOTIONS = frozenset({"zoom_in", "zoom_out", "none"})
 SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")  # lowercase words joined by single hyphens
 
@@ -59,12 +59,13 @@ def test_every_template_revalidates_from_its_dump():
 
 def test_every_template_field_respects_the_specified_ranges():
     for template in TEMPLATES.values():
-        assert template.canvas == (1080, 1920)
+        illustrated = template.id == "illustrated-explainer"
+        assert template.canvas == ((1920, 1080) if illustrated else (1080, 1920))
         assert 2 <= template.words_per_caption <= 6
         assert 130 <= template.tts_words_per_minute <= 200
-        assert 300 <= template.tail_ms <= 1500
+        assert template.tail_ms == 0 if illustrated else 300 <= template.tail_ms <= 1500
         assert 1 <= len(template.motion_pattern) <= 4
-        assert set(template.motion_pattern) <= ALLOWED_MOTIONS
+        assert set(template.motion_pattern) <= ({"push_in", "pull_out", "parallax"} if illustrated else ALLOWED_MOTIONS)
         assert isinstance(template.caption_style, CaptionStyle)
         style = template.caption_style
         assert 16 <= style.font_size <= 200
@@ -204,3 +205,16 @@ def test_catalog_round_trips_through_json():
     entries = catalog()
     # fails if any value is not a JSON-native type
     assert json.loads(json.dumps(entries)) == entries
+
+
+def test_illustrated_explainer_catalog_entry_uses_landscape_style_and_duration():
+    entry = next(e for e in catalog() if e["id"] == "illustrated-explainer")
+    template = get_template(entry["id"])
+    assert template.canvas == (1920, 1080)
+    assert template.duration_range_seconds == (60, 1200)
+    style = template.illustration_style
+    assert style is not None
+    assert style.font_family == "Patrick Hand, Comic Neue, cursive"
+    assert style.ink == "#1d1d1d" and 6 <= style.line_weight <= 8
+    assert len(style.backgrounds) == len(set(style.backgrounds)) >= 6
+    assert [template.motion_for(i) for i in range(6)] == ["push_in", "pull_out", "parallax"] * 2

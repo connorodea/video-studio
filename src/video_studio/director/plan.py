@@ -15,6 +15,8 @@ from video_studio.director.models import (
     Outline,
     ResearchArtifact,
 )
+from video_studio.illustrate.compose_offline import section_title
+from video_studio.templates import ILLUSTRATED_EXPLAINER
 
 DEFAULT_MAX_S = 75
 MIN_S = 25
@@ -174,7 +176,15 @@ def run_outline(ctx: Ctx, feedback: str) -> Outline:
     )
     if feedback:
         user += revision(ctx, "outline", feedback, "outline")
-    outline = ctx.director.ask("outline", "writer", prompts.OUTLINE, user, Outline, temperature=0.5)
+    system = prompts.OUTLINE
+    if ctx.template.id == ILLUSTRATED_EXPLAINER:
+        system = system.replace("vertical short-form", "landscape illustrated")
+        system += (
+            " Group the beats into chapters. Add chapter_title to the first beat of each chapter, starting with "
+            "the hook, and leave it blank on other beats. Each title is at most four words and names the topic "
+            "of the chapter without adding a claim."
+        )
+    outline = ctx.director.ask("outline", "writer", system, user, Outline, temperature=0.5)
     # start_s is recomputed from the durations: the model's arithmetic is not trusted.
     cursor = 0.0
     beats = []
@@ -195,6 +205,8 @@ def outline_problems(ctx: Ctx, outline: Outline) -> list[str]:
         problems.append(f"the first beat must be the hook and at most 3.5 s (got {first.role}, {first.duration_s} s)")
     if last.role != "close":
         problems.append(f"the last beat must be the close (got {last.role})")
+    if ctx.template.id == ILLUSTRATED_EXPLAINER and not section_title(first.chapter_title):
+        problems.append("the first illustrated beat needs a chapter title")
     if abs(outline.total_s - brief.length_s) > 0.1 * brief.length_s:
         problems.append(f"beats sum to {outline.total_s} s; target is {brief.length_s} s ±10 %")
     problems += [

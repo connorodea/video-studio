@@ -65,6 +65,7 @@ class Beat(BaseModel):
     purpose: str = Field(min_length=3, max_length=400)
     start_s: float = Field(ge=0)
     duration_s: float = Field(gt=0, le=60)
+    chapter_title: str = Field(default="", max_length=80, description="Illustrated chapter title on its first beat")
 
 
 class Outline(BaseModel):
@@ -116,7 +117,7 @@ class Shot(BaseModel):
     beat: BeatId
     line: int = Field(default=0, ge=0, description="Index of the script line the shot illustrates")
     intent: str = Field(min_length=3, max_length=400, description="What the viewer must see, literally")
-    source: Literal["stock_video", "stock_photo", "ai_image"]
+    source: Literal["stock_video", "stock_photo", "ai_image", "doodle"]
     subject: str = Field(default="", max_length=60, description="The one thing that must be visible (1-2 words)")
     exclude: list[str] = Field(
         default_factory=list, max_length=10, description="Words a matching picture must not have"

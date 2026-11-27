@@ -10,3 +10,4 @@
 | 2026-10-22 | YouTube OAuth client lives in existing GCP project `ai-youtube-441617` | New project blocked by the 25-project quota |
 | 2026-10-22 | YouTube tokens stay on the user's machine (`~/.config/video-studio/youtube_token.json`, 0600); publishing runs from the CLI | No Google tokens stored server-side |
 | 2026-10-22 | Plan prices (Stripe test mode): **Pro $29/month, Business $99/month** (`scripts/stripe_setup.sh --pro-cents 2900 --business-cents 9900`) | Connor chose the recommended entry/team spread; changeable by creating new prices under the same lookup keys |
+| 2026-11-26 | The illustrated explainer declares 1920 × 1080 and a 60–1,200 second duration range | VS-15-002 defines the format. VS-15-003 handles long-form plan limits and quotas. |

@@ -649,19 +649,23 @@ def write_bundle(job_dir: Path, settings: Settings, client: httpx.Client | None 
     tl = Timeline.model_validate_json((job_dir / "timeline.json").read_text())
     src = source_for(job_dir, tl)
     meta_path, cover_path = job_dir / "metadata.json", job_dir / "cover.jpg"
+    chapters_path = job_dir / "director" / "chapters.json"
+    chapters = json.loads(chapters_path.read_text()) if chapters_path.is_file() else None
     if meta_path.is_file():
         meta = json.loads(meta_path.read_text())
         units = [t for _, _, t in src.segments]
         refreshed = {
             **meta,
             "tags": transcript_tags(units, src.title, src.medical) if units else [],
-            "chapters": chapters_from(src.segments, src.duration_ms, src.medical),
+            "chapters": chapters if chapters is not None else chapters_from(src.segments, src.duration_ms, src.medical),
         }
         if refreshed != meta:
             meta = refreshed
             _write_json(meta_path, meta)
     else:
         meta = build_metadata(src, settings, client)
+        if chapters is not None:
+            meta["chapters"] = chapters
         _write_json(meta_path, meta)
     if not cover_path.is_file() or "cover" not in meta:
         background, frame = cover_frame(job_dir, tl)

@@ -41,9 +41,13 @@ from video_studio.director.models import (
     ShotList,
     VisionVerdict,
 )
-from video_studio.illustrate.provider import DOODLE_SOURCE
+from video_studio.illustrate.character import default_sheet
+from video_studio.illustrate.compose_offline import SceneBeat
+from video_studio.illustrate.provider import DOODLE_SOURCE, SvgKitMediaProvider
+from video_studio.illustrate.scene_writer import OfflineSceneWriter
 from video_studio.providers import netguard
-from video_studio.providers.base import ProviderError
+from video_studio.providers.base import MediaProvider, ProviderError
+from video_studio.templates import DOODLE_STYLE, ILLUSTRATED_EXPLAINER
 from video_studio.timeline import VERTICAL_CANVAS, Canvas
 
 log = logging.getLogger(__name__)
@@ -630,26 +634,51 @@ def candidates_for(
     if ctx.deps.stock is not None:
         return [c.model_copy(update={"thumb": _rel(ctx, c.thumb)}) for c in _stock(ctx, shot, query, page, exclude, n)]
     if ctx.deps.fallback_media is not None:  # offline: one image per shot
-        provider = ctx.deps.fallback_media
-        r = provider.fetch(query, int(shot.id[1:]) + 97 * page, work, *canvas)
-        prefix = "proc" if provider.name == "procedural" else provider.name
-        candidate_id = f"{prefix}-{shot.id}-{page}"
-        thumb = save_thumb(r.path.read_bytes(), work / "thumbs" / f"{candidate_id}.jpg", canvas)
-        return [
-            Candidate(
-                id=candidate_id,
-                source=r.provenance.source,
-                kind=r.kind,
-                thumb=_rel(ctx, thumb),
-                path=_rel(ctx, r.path),
-                license=r.provenance.license,
-            )
-        ]
+        return [_provider_candidate(ctx, ctx.deps.fallback_media, shot, query, page)]
     return []
+
+
+def _provider_candidate(ctx: Ctx, provider: MediaProvider, shot: Shot, query: str, page: int) -> Candidate:
+    work = ctx.dir / "candidates"
+    canvas = ctx.template.canvas
+    result = provider.fetch(query, int(shot.id[1:]) + 97 * page, work, *canvas)
+    prefix = "proc" if provider.name == "procedural" else provider.name
+    candidate_id = f"{prefix}-{shot.id}-{page}"
+    thumb = save_thumb(result.path.read_bytes(), work / "thumbs" / f"{candidate_id}.jpg", canvas)
+    return Candidate(
+        id=candidate_id,
+        source=result.provenance.source,
+        kind=result.kind,
+        thumb=_rel(ctx, thumb),
+        path=_rel(ctx, result.path),
+        license=result.provenance.license,
+    )
+
+
+def _illustrated_assets(ctx: Ctx, shots: ShotList) -> CandidatePool:
+    from video_studio.director.shots import final_script, illustrated_titles
+
+    style = ctx.template.illustration_style or DOODLE_STYLE
+    sheet = default_sheet().model_copy(update={"shirt_fills": ("#e0857a",)})
+    writer = ctx.deps.scene_writer(ctx.director) if ctx.deps.scene_writer else OfflineSceneWriter()
+    titles = illustrated_titles(ctx)
+    lines = final_script(ctx).lines
+    fragments: dict[str, str] = {}
+    provider = SvgKitMediaProvider(fragments, sheet=sheet)
+    candidates = {}
+    for i, shot in enumerate(shots.shots):
+        end = shots.shots[i + 1].line if i + 1 < len(shots.shots) else len(lines)
+        beat = SceneBeat(" ".join(line.text for line in lines[shot.line : end]), i, titles.get(shot.beat, ""))
+        ctx.note("assets", i / len(shots.shots), f"drawing beat {shot.beat}")
+        fragments[shot.query] = writer.write(beat, sheet, style)
+        candidates[shot.id] = [_provider_candidate(ctx, provider, shot, shot.query, 1)]
+    return CandidatePool(shots=candidates)
 
 
 def run_assets(ctx: Ctx, feedback: str) -> CandidatePool:
     shots: ShotList = ctx.artifacts["shots"]  # type: ignore[assignment]
+    if ctx.template.id == ILLUSTRATED_EXPLAINER:
+        return _illustrated_assets(ctx, shots)
     previous: CandidatePool | None = ctx.artifacts.get("assets")  # type: ignore[assignment]
     failed: set[str] = set()
     prior = ctx.artifacts.get("vision")

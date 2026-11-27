@@ -521,6 +521,9 @@ template's tone (`bold`: `null`, the server voice; `minimal`: `af_sky`; `karaoke
 `voice` narrates with it on a Kokoro server; when that voice is not in the server's voices file the server voice
 (`VS_KOKORO_VOICE`) is used instead, so the job never fails for it.
 
+The `illustrated-explainer` template renders 1920 × 1080 doodle scenes on Director deployments.
+The tenant's plan maximum still applies. [Illustrated Explainer setup](illustrate.md#illustrated-explainer-pr-5)
+
 Parameters: `Authorization` header.
 
 Responses: `200` — array of template objects; `422` — validation error.

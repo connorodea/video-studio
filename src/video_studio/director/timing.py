@@ -17,6 +17,7 @@ from pathlib import Path
 from video_studio.director.context import Ctx, checked
 from video_studio.director.models import AssetSet, CaptionCue, GateResult, ShotList, TimedShot, Timing, Voice
 from video_studio.providers.base import ProviderError
+from video_studio.templates import ILLUSTRATED_EXPLAINER
 
 FUNCTION_WORDS = frozenset(
     "a an the of to in on at for and or but nor is are was were be been with from by as that than its it's their "
@@ -169,6 +170,8 @@ def timing_binding(ctx: Ctx, artifact: Path) -> dict | None:
         "tail_ms": ctx.template.tail_ms,
         "aligner": identity,
     }
+    if ctx.template.id == ILLUSTRATED_EXPLAINER:
+        inputs["template"] = ctx.template.id
     raw = json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()
     return {"version": 1, "inputs_sha256": hashlib.sha256(raw).hexdigest(), "timing_sha256": artifact_sha}
 
@@ -259,8 +262,23 @@ def run_timing(ctx: Ctx, feedback: str) -> Timing:
 
     narration_end = voice.lines[-1].start_ms + voice.lines[-1].duration_ms
     duration = narration_end + ctx.template.tail_ms
+    if ctx.template.id == ILLUSTRATED_EXPLAINER:
+        boundaries = [0, *(voice.lines[s.line].start_ms for s in shots.shots[1:]), duration]
+        timed = [
+            TimedShot(shot=shot.id, start_ms=start, duration_ms=end - start)
+            for shot, start, end in zip(shots.shots, boundaries[:-1], boundaries[1:], strict=True)
+        ]
+    else:
+        timed = _time_shots(voice, shots, assets, [w.start_ms for w in words], duration)
+    drift = None
+    if method == "whisper" and words:
+        starts = [w.start_ms for w in words]
+        drift = max((min((abs(c.start_ms - s) for s in starts), default=0) for c in captions), default=0)
+    return Timing(method=method, shots=timed, captions=captions, duration_ms=duration, max_drift_ms=drift)
+
+
+def _time_shots(voice: Voice, shots: ShotList, assets: AssetSet, starts: list[int], duration: int) -> list[TimedShot]:
     usable = {c.shot for c in assets.choices if c.candidate is not None}
-    starts = [w.start_ms for w in words]
     timed: list[TimedShot] = []
     for i, vl in enumerate(voice.lines):
         line_start = 0 if i == 0 else vl.start_ms
@@ -296,11 +314,7 @@ def run_timing(ctx: Ctx, feedback: str) -> Timing:
             t = prev.model_copy(update={"duration_ms": prev.duration_ms + t.duration_ms})
         folded.append(t)
     clip = {c.shot: c.candidate.id for c in assets.choices if c.candidate is not None}
-    folded = split_long(folded, [s.id for s in shots.shots if s.id in usable], starts, clip)
-    drift = None
-    if method == "whisper" and words:
-        drift = max((min((abs(c.start_ms - s) for s in starts), default=0) for c in captions), default=0)
-    return Timing(method=method, shots=folded, captions=captions, duration_ms=duration, max_drift_ms=drift)
+    return split_long(folded, [s.id for s in shots.shots if s.id in usable], starts, clip)
 
 
 def split_long(
@@ -341,7 +355,7 @@ def timing_problems(ctx: Ctx, t: Timing) -> list[str]:
         if s.start_ms != cursor:
             problems.append(f"shot {s.shot} starts at {s.start_ms} ms, expected {cursor} ms (gap or overlap)")
         cursor = s.start_ms + s.duration_ms
-        if s.duration_ms > MAX_SHOT_MS:
+        if s.duration_ms > MAX_SHOT_MS and ctx.template.id != ILLUSTRATED_EXPLAINER:
             problems.append(f"shot {s.shot} lasts {s.duration_ms / 1000:.1f} s; at most {MAX_SHOT_MS / 1000:.0f} s")
     if cursor != t.duration_ms:
         problems.append(f"shots end at {cursor} ms, the video at {t.duration_ms} ms")

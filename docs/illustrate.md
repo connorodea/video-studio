@@ -46,7 +46,7 @@ PR 3 adds the `doodle` provider for pre-written scenes. Set `VS_MEDIA_PROVIDER=d
 The default provider is `procedural`. With doodle enabled, use the scene ID as a visual note such as
 `[intro]` in an own-script job, or as the shot's exact `query` in a Director plan with pre-written scenes.
 Write each fragment for the job's canvas. Python callers can inject a mapping or a callable that takes
-the scene ID into `SvgKitMediaProvider`. Later PRs will add scene writing and the illustrated-explainer template.
+the scene ID into `SvgKitMediaProvider`.
 
 Install the graphics renderer's Playwright Chromium headless shell. If Playwright is installed outside
 `web/node_modules`, set `VS_PLAYWRIGHT_MODULE` to its `@playwright/test/index.mjs`. Still capture uses the
@@ -97,3 +97,27 @@ structural checks. All three committed scenes pass. Of the 103 local prototype s
 `OfflineSameCharacterScorer` returns `None` to record that vision scoring was skipped. Reference
 images in beat prompts and paid vision scoring are later work. VS-15-007 will use reference frames
 to calibrate the same-character threshold and apply it in the scorecard.
+
+## Illustrated Explainer (PR 5)
+
+Select `illustrated-explainer` on a Director deployment (`VS_PIPELINE=director`). It renders
+at 1920 × 1080 with push-ins, pull-outs and parallax. The template declares a 60–1,200 second
+format. The Director still applies its current planning bounds and the tenant's plan maximum.
+
+The Director uses one illustration per verified script beat, even when narration for a beat
+spans several lines. An outline beat with a `chapter_title` opens with a section card. The same
+titles and their measured start times carry through to `metadata.json`. For general explainers,
+the timeline ends with the narration. The Director's caption and voice stages run as usual.
+
+The default scene writer works offline. It cycles the pastel backgrounds, draws props and
+expressions from the words in the beat, stamps numbers or years, and uses the brief's close-up
+recipe every fourth beat when that beat has no section card. It uses a single narrator sheet
+with a salmon shirt for the episode. The scene typography uses locally installed Patrick Hand
+or Comic Neue (SIL OFL), with a generic cursive fallback. The PNGs stay in the job directory.
+Use the Chromium setup above. The template generates its own fragments and works with the
+default `procedural` media setting.
+
+For an opt-in LLM scene writer, set `DirectorDeps.scene_writer=LLMSceneWriter` in Python.
+The writer receives the job's Director and shares its model routing and cost cap. It sends the
+bundled brief, character sheet and beat with each request. An unsafe scene, character mismatch,
+or failed or over-budget call uses the offline scene for that beat.

@@ -30,6 +30,7 @@ from video_studio.director.models import (
 from video_studio.effects import EffectsSpec, load_library, plan_effects
 from video_studio.providers.base import ProviderError
 from video_studio.render import RenderError, render, verify_output
+from video_studio.templates import ILLUSTRATED_EXPLAINER
 from video_studio.timeline import Asset, AudioClip, Caption, Card, Provenance, Timeline, VisualClip
 
 log = logging.getLogger(__name__)
@@ -141,26 +142,27 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[st
             )
         )
     items += [Caption(text=c.text, start_ms=c.start_ms, duration_ms=c.duration_ms) for c in timing.captions]
-    plan = ctx.artifacts["angle"]
-    hook_claims = [c for line in script.lines if line.beat == script.lines[0].beat for c in line.claims]
-    hook_text = _overlay(ctx, "on-screen hook", plan.hook.on_screen.strip(), hook_claims, dropped)  # type: ignore[attr-defined]
-    if hook_text:
-        items.append(
-            Card(
-                role="text",
-                heading=hook_text[:80],
-                start_ms=0,
-                duration_ms=min(HOOK_TEXT_MS, timing.shots[0].duration_ms),
+    if ctx.template.id != ILLUSTRATED_EXPLAINER:
+        plan = ctx.artifacts["angle"]
+        hook_claims = [c for line in script.lines if line.beat == script.lines[0].beat for c in line.claims]
+        hook_text = _overlay(ctx, "on-screen hook", plan.hook.on_screen.strip(), hook_claims, dropped)  # type: ignore[attr-defined]
+        if hook_text:
+            items.append(
+                Card(
+                    role="text",
+                    heading=hook_text[:80],
+                    start_ms=0,
+                    duration_ms=min(HOOK_TEXT_MS, timing.shots[0].duration_ms),
+                )
             )
-        )
-    shown = {timing.shots[0].shot}
-    for t in timing.shots[1:]:
-        shot = by_shot[t.shot]
-        text = shot.on_screen.strip() if t.shot not in shown else ""
-        text = _overlay(ctx, f"{shot.id} on-screen text", text, script.lines[shot.line].claims, dropped)
-        if text:  # a shot that appears again (a split hold) does not repeat its overlay
-            items.append(Card(role="text", heading=text[:80], start_ms=t.start_ms, duration_ms=t.duration_ms))
-        shown.add(t.shot)
+        shown = {timing.shots[0].shot}
+        for t in timing.shots[1:]:
+            shot = by_shot[t.shot]
+            text = shot.on_screen.strip() if t.shot not in shown else ""
+            text = _overlay(ctx, f"{shot.id} on-screen text", text, script.lines[shot.line].claims, dropped)
+            if text:  # a shot that appears again (a split hold) does not repeat its overlay
+                items.append(Card(role="text", heading=text[:80], start_ms=t.start_ms, duration_ms=t.duration_ms))
+            shown.add(t.shot)
     style = ctx.template.caption_style
     if caption_box and not style.box_color:
         style = style.model_copy(update={"box_color": "#000000A0"})
@@ -425,7 +427,7 @@ def gate_final_qa(ctx: Ctx, qa: FinalQA) -> GateResult:
 def run_publish(ctx: Ctx, feedback: str) -> Published:
     """Write the files the rest of the product reads (downloads, edits, exports) in the legacy layout."""
     from video_studio.captions import Cue, to_srt
-    from video_studio.director.shots import final_script
+    from video_studio.director.shots import final_script, illustrated_titles
 
     script = final_script(ctx)
     voice: Voice = ctx.artifacts["voice"]  # type: ignore[assignment]
@@ -472,6 +474,17 @@ def run_publish(ctx: Ctx, feedback: str) -> Published:
     cues += [Cue(c.srt_text(), c.start_ms, c.duration_ms) for c in tl.cards() if c.role == "sources"]
     (ctx.job_dir / "captions.srt").write_text(to_srt(cues))
     files = ["output.mp4", "captions.srt", "timeline.json", "script.json", "media.json", "narration.json"]
+    if ctx.template.id == ILLUSTRATED_EXPLAINER:
+        timing: Timing = ctx.artifacts["timing"]  # type: ignore[assignment]
+        titles = illustrated_titles(ctx)
+        beats = {shot.id: shot.beat for shot in shots.shots}
+        chapters = [
+            {"start_ms": shot.start_ms, "title": titles[beats[shot.shot]]}
+            for shot in timing.shots
+            if beats[shot.shot] in titles
+        ]
+        write("director/chapters.json", chapters)
+        files.append("director/chapters.json")
     files += [n for n in ("research.json", "verification.json", "description.txt") if (ctx.job_dir / n).exists()]
     return Published(files=files)
 

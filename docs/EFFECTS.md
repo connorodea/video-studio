@@ -80,6 +80,7 @@ cuts are stored in `timeline.json` (`cuts`).
 | `minimal` (light) | Cinematic grade at 50 %, fine grain, soft film flashes at 50 % |
 | `bold` (light, default) | Cinematic grade at 40 %, fine grain, film-flash cuts with a whoosh |
 | `karaoke` (light) | Retro grade at 40 %, light scratch texture, glitch cuts with a whoosh |
+| `illustrated-explainer` (Director) | 1920 × 1080 pastel doodles, hand-lettered chapters, and slow push, pull and parallax motion |
 
 Plain fallback transitions: `bold` smoothup, `minimal` fade, `karaoke` pixelize, `calm` fade, `vintage-film`
 fadewhite, `vhs` hblur, `cinematic` fadeblack.

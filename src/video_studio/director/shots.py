@@ -2,10 +2,23 @@
 text, all under one style bible. Estimated shot lengths keep the picture changing every 1.2-5 s."""
 
 import re
+from itertools import groupby
 
 from video_studio.director import prompts
 from video_studio.director.context import Ctx, checked, judged, revision
-from video_studio.director.models import Brief, Critique, DirectorScript, GateResult, Shot, ShotList, Verification
+from video_studio.director.models import (
+    Brief,
+    Critique,
+    DirectorScript,
+    GateResult,
+    Outline,
+    Shot,
+    ShotList,
+    StyleBible,
+    Verification,
+)
+from video_studio.illustrate.compose_offline import section_title
+from video_studio.templates import DOODLE_STYLE, ILLUSTRATED_EXPLAINER
 
 SPOKEN_WPS = 2.5  # 150 wpm
 MIN_SHOT_S, MAX_SHOT_S = 1.2, 5.0
@@ -27,8 +40,45 @@ def line_seconds(text: str) -> float:
     return max(len(text.split()) / SPOKEN_WPS, 1.0)
 
 
+def _illustrated_shots(ctx: Ctx, script: DirectorScript) -> ShotList:
+    style = ctx.template.illustration_style or DOODLE_STYLE
+    planned = []
+    lines = groupby(enumerate(script.lines), key=lambda item: item[1].beat)
+    for index, (beat, group) in enumerate(lines, start=1):
+        first_line, _ = next(group)
+        planned.append(
+            Shot(id=f"s{index}", beat=beat, line=first_line, source="doodle", query=beat, intent="Illustrate the beat")
+        )
+    return ShotList(
+        style=StyleBible(
+            look=ctx.template.description,
+            palette=", ".join(style.backgrounds),
+            lighting="Flat pastel fills",
+            lens="Slow push, pull and parallax",
+        ),
+        shots=planned,
+    )
+
+
+def illustrated_titles(ctx: Ctx) -> dict[str, str]:
+    """Safe display titles shared by chapter cards and the upload metadata."""
+    from video_studio.director.script import shown_text_problems
+
+    outline: Outline = ctx.artifacts["outline"]  # type: ignore[assignment]
+    script = final_script(ctx)
+    titles = {}
+    for beat in outline.beats:
+        if title := section_title(beat.chapter_title):
+            claims = [claim for line in script.lines if line.beat == beat.id for claim in line.claims]
+            if not shown_text_problems(ctx, f"{beat.id} chapter title", title, claims):
+                titles[beat.id] = title
+    return titles
+
+
 def run_shots(ctx: Ctx, feedback: str) -> ShotList:
     script = final_script(ctx)
+    if ctx.template.id == ILLUSTRATED_EXPLAINER:
+        return _illustrated_shots(ctx, script)
     brief: Brief = ctx.artifacts["brief"]  # type: ignore[assignment]
     lines = "\n".join(
         f"{i}. [{line.beat}] ({line_seconds(line.text):.1f}s) {line.text}" for i, line in enumerate(script.lines)
@@ -97,6 +147,8 @@ def shot_problems(ctx: Ctx, shots: ShotList) -> list[str]:
         problems.append("shots must follow the script order")
     secs = shot_seconds(shots.shots, script)
     for s in shots.shots:
+        if s.source == "doodle":
+            problems.append(f"{s.id} uses doodle media outside the illustrated explainer template")
         d = secs.get(s.id, 0)
         if d > MAX_SHOT_S:
             problems.append(f"{s.id} would last {d:.1f}s; split line {s.line} into more shots (max {MAX_SHOT_S}s)")
@@ -125,6 +177,9 @@ def shot_problems(ctx: Ctx, shots: ShotList) -> list[str]:
 
 
 def gate_shots(ctx: Ctx, shots: ShotList) -> GateResult:
+    if ctx.template.id == ILLUSTRATED_EXPLAINER:
+        expected = _illustrated_shots(ctx, final_script(ctx)).shots
+        return checked([] if shots.shots == expected else ["illustrated shots must match the script's beat order"])
     deterministic = shot_problems(ctx, shots)
     threshold = ctx.director.config.threshold("shots", 7.0)
     if deterministic:
