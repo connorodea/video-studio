@@ -57,3 +57,43 @@ and a 32 MiB PNG size cap.
 The provider stores PNGs by `scene_digest` within the job's media work directory, with provenance
 `{"source": "doodle-kit", "license": "generated"}`. A missing or unsafe fragment fails permanently.
 Capture timeouts are retryable. Bundling an OFL font file remains a follow-up.
+
+## Character lock
+
+PR 4 adds one optional `doodle_sheet` to the episode's cast. Calling the cast stage with
+`template="doodle"` creates the narrator sheet from `default_sheet()`. It allows all kit heads and
+bodies, a salmon shirt (`#e0857a`), a blue accent (`#7fa7e0`), and near-black strokes
+(`#1d1d1d`) with widths from 6 through 8. Sheet colors for shirts and accents come from the
+illustrator brief, and each allowed component ID must exist in the bundled kit.
+
+Pass the cast's sheet to `SvgKitMediaProvider(fragments, sheet=episode_cast.doodle_sheet)` to enforce
+the lock before rasterization or cache lookup. A mismatch raises a non-retryable provider error
+with the scene ID and first violation. `check_fragment(fragment, sheet)` returns all structural
+violations for a sanitized scene. `lock_episode(fragments, sheet)` returns a report keyed by scene ID
+and records unsafe SVGs as scene failures alongside structural mismatches.
+
+- Every expanded kit head and body reference is checked, including references reached through
+  local aliases or reused groups. The check uses the scene's stroke color and width declarations,
+  including inheritance and inline style precedence, with the kit's nominal outline as the default.
+  Widths on kit references are measured in local units. The kit owns the face details.
+- The brief's close-up uses an untransformed head at the local origin and a preceding closed sibling
+  path. The checker selects the last such path in the preceding run of paths whose absolute
+  moveto starts within 160 units horizontally of the origin and up to 320 units below it.
+  Open paths can supply trim. The checker compares the shirt fill and stroke to the sheet.
+  It applies uniform translate/rotate/scale group transforms to the width where it can compute a
+  uniform scale. For unsupported transforms and non-scaling strokes it uses the declared width.
+  The brief's 3-unit stroke at scale 2.6 measures 7.8 units.
+- A fragment circle with an opaque white fill and a declared radius of 60 through 80 is flagged
+  as a possible hand-drawn head. This heuristic can also flag an unrelated white circle in that
+  range. Other freely drawn art falls outside the lock. If the sheet has a `props` list, only those
+  kit props may be referenced. An empty list disallows all kit props.
+
+The lock operates on SVG structure and a limited set of paint values. The sheet's accent and
+glasses fields are reference metadata. Layout, full CSS and rendered appearance are outside the
+structural checks. All three committed scenes pass. Of the 103 local prototype scenes, `s059` and
+`s092` use lavender and sage shirts respectively, so the default salmon sheet flags them.
+
+`SameCharacterScorer` is the hook for comparing scene frames against a reference image.
+`OfflineSameCharacterScorer` returns `None` to record that vision scoring was skipped. Reference
+images in beat prompts and paid vision scoring are later work. VS-15-007 will use reference frames
+to calibrate the same-character threshold and apply it in the scorecard.

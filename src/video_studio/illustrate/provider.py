@@ -6,6 +6,7 @@ from pathlib import Path
 
 from video_studio.graphics.render import GraphicsRenderError
 from video_studio.illustrate.build import compose_scene, scene_digest
+from video_studio.illustrate.character import CharacterSheet, check_fragment
 from video_studio.illustrate.raster import MAX_PNG_BYTES, rasterize_svg, valid_png
 from video_studio.illustrate.sanitize import UnsafeSvgError
 from video_studio.providers.base import MediaResult, ProviderError
@@ -20,9 +21,10 @@ class SvgKitMediaProvider:
 
     name = "doodle"
 
-    def __init__(self, source: SceneSource, *, timeout_s: float = 30) -> None:
+    def __init__(self, source: SceneSource, *, timeout_s: float = 30, sheet: CharacterSheet | None = None) -> None:
         self._source = source
         self._timeout_s = timeout_s
+        self._sheet = sheet
 
     def fetch(self, query: str, index: int, out_dir: Path, width: int, height: int) -> MediaResult:
         try:
@@ -36,6 +38,10 @@ class SvgKitMediaProvider:
         if not isinstance(fragment, str):
             raise ProviderError("doodle scene source must return an SVG fragment string", retryable=False)
         try:
+            if self._sheet is not None:
+                report = check_fragment(fragment, self._sheet)
+                if not report.passed:
+                    raise ProviderError(f"character lock: scene {query!r}: {report.violations[0]}", retryable=False)
             svg = compose_scene(fragment, canvas=(width, height))
             path = out_dir / "doodle" / f"{scene_digest(svg)}.png"
             path.parent.mkdir(parents=True, exist_ok=True)

@@ -241,8 +241,8 @@ def _expanded_costs(
     return costs
 
 
-def sanitize_fragment(fragment: str, *, kit: Mapping[str, ExpansionCost], max_bytes: int = 200_000) -> str:
-    """Return safe, re-serialized SVG markup or raise UnsafeSvgError."""
+def parse_fragment(fragment: str, *, kit: Mapping[str, ExpansionCost], max_bytes: int = 200_000) -> ET.Element:
+    """Return a validated, normalized SVG tree or raise UnsafeSvgError."""
     if len(fragment) > max_bytes:
         raise UnsafeSvgError("SVG fragment exceeds byte limit")
     try:
@@ -273,5 +273,11 @@ def sanitize_fragment(fragment: str, *, kit: Mapping[str, ExpansionCost], max_by
     ):
         if count > limit:
             raise UnsafeSvgError(f"SVG scene exceeds {label} limit")
+    return root
+
+
+def sanitize_fragment(fragment: str, *, kit: Mapping[str, ExpansionCost], max_bytes: int = 200_000) -> str:
+    """Return safe, re-serialized SVG markup or raise UnsafeSvgError."""
+    root = parse_fragment(fragment, kit=kit, max_bytes=max_bytes)
     svg = ET.tostring(root, encoding="unicode", short_empty_elements=False)
     return svg.removeprefix("<svg>").removesuffix("</svg>")

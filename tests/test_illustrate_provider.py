@@ -29,6 +29,7 @@ from video_studio.director.models import (
 )
 from video_studio.illustrate import provider as doodle
 from video_studio.illustrate.build import compose_scene, scene_digest
+from video_studio.illustrate.character import default_sheet
 from video_studio.pipeline import build_providers
 from video_studio.providers.base import ProviderError
 from video_studio.render import verify_output
@@ -53,6 +54,21 @@ def test_unsafe_and_missing_fragments_are_non_retryable(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_character_lock_rejects_a_scene_before_cache_lookup(tmp_path, monkeypatch):
+    monkeypatch.setattr(doodle, "rasterize_svg", _no_browser)
+    fragment = '<use href="#body-stand" stroke-width="12"/><use href="#head-happy" stroke="#fff"/>'
+    digest = scene_digest(compose_scene(fragment, canvas=(64, 96)))
+    cached = tmp_path / "doodle" / f"{digest}.png"
+    cached.parent.mkdir()
+    Image.new("RGB", (64, 96), "green").save(cached)
+    source = {"intro": fragment}
+    assert doodle.SvgKitMediaProvider(source).fetch("intro", 0, tmp_path, 64, 96).path == cached
+    with pytest.raises(ProviderError, match=r"^character lock: scene 'intro': body-stand stroke-width 12") as error:
+        doodle.SvgKitMediaProvider(source, sheet=default_sheet()).fetch("intro", 0, tmp_path, 64, 96)
+    assert not error.value.retryable
+    assert "head-happy" not in str(error.value)
+
+
 def test_concurrent_cache_is_digest_keyed_and_job_local(tmp_path, monkeypatch):
     calls = []
 
@@ -61,7 +77,7 @@ def test_concurrent_cache_is_digest_keyed_and_job_local(tmp_path, monkeypatch):
         Image.new("RGB", (width, height), "green").save(path)
 
     monkeypatch.setattr(doodle, "rasterize_svg", fake_raster)
-    provider = doodle.SvgKitMediaProvider(lambda _scene_id: FRAGMENT)
+    provider = doodle.SvgKitMediaProvider(lambda _scene_id: FRAGMENT, sheet=default_sheet())
     job = tmp_path / "tenant-a" / "job" / "media"
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(provider.fetch, scene, i, job, 64, 96) for i, scene in enumerate(("one", "two"))]

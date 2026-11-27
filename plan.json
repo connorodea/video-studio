@@ -2874,7 +2874,7 @@
         "Offline mode renders with procedural illustrations for tests; paid image providers stay opt-in",
         "ffprobe verifies 1920x1080 h264 yuv420p, duration within 150 ms of narration, chapters present in metadata.json"
       ],
-      "notes": "PR 1 (kit + sanitiser, #334) and PR 2 (motion + canvas, #336) done. PR 3 adds opt-in doodle media from pre-written scenes, bounded Chromium PNG capture, and a job-local digest cache. Chromium fixture and Director MP4 tests are pending a run outside the macOS sandbox."
+      "notes": "PR 1 (kit + sanitiser, #334) and PR 2 (motion + canvas, #336) done. PR 3 adds opt-in doodle media from pre-written scenes, bounded Chromium PNG capture, and a job-local digest cache. Chromium fixture and Director MP4 tests are pending a run outside the macOS sandbox. PR 4 adds one doodle character sheet in the cast, offline structural checks, and opt-in enforcement in the media provider. All 3 committed fixtures and 101 of 103 local prototype scenes pass the default sheet. The shirts in s059 and s092 differ from its salmon fill. Reference images for beat prompts are pending. Same-character vision scoring is skipped offline and threshold calibration belongs to the VS-15-007 scorecard."
     },
     {
       "priority": "P1",
