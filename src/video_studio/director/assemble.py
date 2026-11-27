@@ -330,6 +330,25 @@ def _transcript(ctx: Ctx, out: Path) -> str | None:
     return " ".join(w.text for w in aligner.words(wav))
 
 
+def _qa_sample_times(visuals: list[VisualClip]) -> list[float]:
+    """Sample at most QA_FRAMES shot midpoints, including the opening and closing shots."""
+    count = len(visuals)
+    if not count:
+        raise ProviderError("Final QA has no visual shots to review", retryable=False)
+    if count <= QA_FRAMES:
+        picks = visuals
+    else:
+        # The old fixed stride could omit the entire ending (e.g. 15 shots -> only shots 1-8).
+        picks = [visuals[i * (count - 1) // (QA_FRAMES - 1)] for i in range(QA_FRAMES)]
+    return [(v.start_ms + v.duration_ms / 2) / 1000 for v in picks]
+
+
+def _validate_frame_review(review: FinalReview, count: int) -> None:
+    """A total score is not sufficient if the reviewer omits or duplicates sampled frames."""
+    if sorted(f.index for f in review.frames) != list(range(count)):
+        raise ProviderError("Final QA must score every sampled frame exactly once", retryable=False)
+
+
 def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
     from video_studio.director.shots import final_script
 
@@ -359,10 +378,7 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
     ]
     review = None
     if ctx.director.can_afford("vision"):  # about a cent: kept in saver mode, dropped only at the cap
-        visuals = tl.visuals()
-        step = max(1, len(visuals) // QA_FRAMES)
-        picks = visuals[::step][:QA_FRAMES]
-        times = [(v.start_ms + v.duration_ms / 2) / 1000 for v in picks]
+        times = _qa_sample_times(tl.visuals())
         frames = sample_frames(out, times, ctx.job_dir / "work" / "qa")
         caps = tl.captions()
         listing = []
@@ -376,13 +392,15 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
                 "final_qa",
                 "vision",
                 prompts.FINAL,
-                f"Video topic: {ctx.topic}\nFrames:\n" + "\n".join(listing),
+                f"Video topic: {ctx.topic}\nScore each numbered frame exactly once.\nFrames:\n" + "\n".join(listing),
                 FinalReview,
                 0.0,
                 [f.read_bytes() for f in frames],
             )
         except CapReached:  # at the cap the media checks still run; the frame review is skipped (degraded)
             review = None
+        if review is not None:
+            _validate_frame_review(review, len(times))
     return FinalQA(
         media=report.to_dict(),
         review=review,
