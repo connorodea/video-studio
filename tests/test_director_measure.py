@@ -1,5 +1,6 @@
 """Fresh director QA frames, including a real offline FFmpeg fixture."""
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -99,3 +100,91 @@ def test_fresh_frames_from_real_video_replace_prior_attempt(tmp_path):
             assert image.size == (360, 640)
             image.verify()
     assert not list(out.glob(".sample-*"))
+
+
+@pytest.mark.parametrize(
+    "audio",
+    [
+        {"codec_type": "audio", "start_time": "0.0"},
+        {"codec_type": "audio", "start_time": "N/A", "duration": "3.0"},
+        {"codec_type": "audio", "start_time": "0.0", "duration": "nan"},
+        {"codec_type": "audio", "start_time": "0.0", "duration": "0"},
+        None,
+    ],
+)
+def test_missing_or_invalid_stream_timing_is_not_accepted(monkeypatch, tmp_path, audio):
+    streams = [{"codec_type": "video", "start_time": "0.0", "duration": "3.0"}]
+    if audio is not None:
+        streams.append(audio)
+    monkeypatch.setattr(measure.shutil, "which", lambda _: "ffprobe")
+    monkeypatch.setattr(
+        measure,
+        "_run",
+        lambda *args: subprocess.CompletedProcess([], 0, stdout=json.dumps({"streams": streams}).encode()),
+    )
+    with pytest.raises(measure.MeasureError, match="Cannot verify audio/video stream timing"):
+        measure.stream_spans(tmp_path / "fixture.mp4")
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [(0.02, 3.02, None), (0.5, 3.0, "start mismatch"), (0.0, 1.0, "end mismatch"), (0.0, 4.0, "end mismatch")],
+)
+def test_stream_alignment_problems(start, end, expected):
+    report = measure.MediaReport(
+        duration_s=3,
+        loudness_lufs=-16,
+        video_span=measure.Stretch(0, 3),
+        audio_span=measure.Stretch(start, end),
+    )
+    problems = report.problems()
+    if expected is None:
+        assert problems == []
+    else:
+        assert len(problems) == 1 and expected in problems[0]
+
+
+@pytest.mark.render
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="needs ffmpeg and ffprobe")
+@pytest.mark.parametrize("audio_seconds", [1, 3])
+def test_real_mp4_detects_truncated_audio_despite_valid_container_duration(tmp_path, audio_seconds):
+    video = tmp_path / "fixture.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x288:rate=30:duration=3",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=440:sample_rate=48000:duration={audio_seconds}",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "1",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(video),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    report = measure.measure(video)
+    assert report.duration_s == pytest.approx(3, abs=0.05)
+    assert report.video_span is not None and report.audio_span is not None
+    assert report.video_span.seconds == pytest.approx(3, abs=0.05)
+    assert report.audio_span.seconds == pytest.approx(audio_seconds, abs=0.05)
+    assert -26 <= report.loudness_lufs <= -14
+    assert report.black == report.frozen == []
+    if audio_seconds == 1:
+        assert any("stream end mismatch" in p for p in report.problems())
+    else:
+        assert report.problems() == []
