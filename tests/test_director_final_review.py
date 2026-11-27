@@ -59,7 +59,10 @@ def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkey
         duration_ms=30_000,
         assets=[
             Asset(
-                id="v", kind="image", path="fixture.jpg", sha256="0" * 64,
+                id="v",
+                kind="image",
+                path="fixture.jpg",
+                sha256="0" * 64,
                 provenance=Provenance(source="test", license="generated"),
             )
         ],
