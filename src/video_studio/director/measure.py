@@ -4,9 +4,11 @@ These are the numbers the final QA gate checks; docs/pipeline/DIAGNOSIS.md uses 
 legacy pipeline's output so before/after scores are comparable.
 """
 
+import math
 import re
 import shutil
 import subprocess
+import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -90,12 +92,40 @@ def media_duration_s(path: Path) -> float:
 
 def sample_frames(path: Path, times_s: list[float], out_dir: Path, width: int = 360) -> list[Path]:
     """One JPEG per timestamp, scaled to `width` (enough for a vision model, cheap in tokens)."""
+    if any(not math.isfinite(t) or t < 0 for t in times_s):
+        raise MeasureError("Frame sample timestamps must be finite and non-negative")
     out_dir.mkdir(parents=True, exist_ok=True)
-    frames = []
-    for i, t in enumerate(times_s):
-        dest = out_dir / f"frame_{i:02d}.jpg"
-        _stderr(["-y", "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1", "-vf", f"scale={width}:-2", str(dest)])
-        frames.append(dest)
+    # FFmpeg can exit successfully without writing a frame (for example, at EOF).
+    # Extract into a fresh directory so a previous QA attempt cannot supply a stale
+    # frame. Do not expose the new set until every requested frame was produced.
+    with tempfile.TemporaryDirectory(prefix=".sample-", dir=out_dir) as tmp:
+        staged = []
+        for i, t in enumerate(times_s):
+            dest = Path(tmp) / f"frame_{i:02d}.jpg"
+            _stderr(
+                [
+                    "-y",
+                    "-ss",
+                    f"{t:.3f}",
+                    "-i",
+                    str(path),
+                    "-map",
+                    "0:v:0",
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    f"scale={width}:-2",
+                    str(dest),
+                ]
+            )
+            if not dest.is_file() or dest.stat().st_size == 0:
+                raise MeasureError(f"No video frame produced at {t:.3f} s")
+            staged.append(dest)
+        frames = []
+        for source in staged:
+            dest = out_dir / source.name
+            source.replace(dest)
+            frames.append(dest)
     return frames
 
 
