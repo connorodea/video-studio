@@ -188,3 +188,69 @@ def test_real_mp4_detects_truncated_audio_despite_valid_container_duration(tmp_p
         assert any("stream end mismatch" in p for p in report.problems())
     else:
         assert report.problems() == []
+
+
+@pytest.mark.render
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="needs ffmpeg and ffprobe")
+def test_real_mp4_rejects_decoder_errors_even_with_valid_metadata(tmp_path):
+    video = tmp_path / "fixture.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x288:rate=30:duration=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=3",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "1",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(video),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert measure.measure(video).problems() == []
+    spans = measure.stream_spans(video)
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_packets",
+            "-show_entries",
+            "packet=pos,size",
+            "-of",
+            "json",
+            str(video),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    packets = json.loads(probe.stdout)["packets"]
+    packet = packets[len(packets) // 2]
+    pos, size = int(packet["pos"]), int(packet["size"])
+    data = bytearray(video.read_bytes())
+    assert 0 < pos < pos + size <= len(data)
+    # Break a length-prefixed H.264 packet, leaving the MP4 index and stream durations intact.
+    data[pos : pos + size] = b"\xff" * size
+    video.write_bytes(data)
+    assert measure.stream_spans(video) == spans
+    with pytest.raises(measure.MeasureError) as exc:
+        measure.measure(video)
+    assert not exc.value.retryable
