@@ -102,6 +102,10 @@ The report ranks videos by views divided by the median views from the channel’
 
 Python callers can run `discover_outliers` with either provider and optionally use `save_outlier_report` and `load_outlier_report` under `<data_dir>/tenants/<tenant_id>/intel/outliers/<slug>/outliers.json`.
 
+The showrunner and tenant API share `video_studio.intel_service` for YouTube outliers and reference metadata. The
+service reserves server-key quota before calling YouTube and deletes stored reports older than 30 days on read or
+list. See [agent research tools](AGENT.md#research) and [YouTube research endpoints](API.md#youtube-research).
+
 ---
 
 ## Enabling Paid / Networked Stages

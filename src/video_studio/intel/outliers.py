@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from itertools import batched
@@ -69,14 +70,19 @@ class OutlierReport:
     generated_at: str
     candidates: tuple[OutlierCandidate, ...]
     quota_units_used: int
+    id: UUID | None = None
+    created_at: datetime | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data = {
             "queries": list(self.queries),
             "generated_at": self.generated_at,
             "candidates": [candidate.to_dict() for candidate in self.candidates],
             "quota_units_used": self.quota_units_used,
         }
+        if self.id is not None and self.created_at is not None:
+            data.update(id=str(self.id), created_at=self.created_at.isoformat())
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Self:
@@ -85,6 +91,8 @@ class OutlierReport:
             generated_at=data["generated_at"],
             candidates=tuple(OutlierCandidate.from_dict(item) for item in data["candidates"]),
             quota_units_used=data["quota_units_used"],
+            id=UUID(data["id"]) if "id" in data else None,
+            created_at=datetime.fromisoformat(data["created_at"]) if "created_at" in data else None,
         )
 
 
@@ -208,12 +216,20 @@ def _count(value: Any) -> int | None:
 class YouTubeDataApiOutlierProvider:
     """Fetch public metadata from the official YouTube Data API v3."""
 
-    def __init__(self, api_key: str, *, client: httpx.Client | None = None, timeout_s: float = 15.0) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        client: httpx.Client | None = None,
+        timeout_s: float = 15.0,
+        single_page: bool = False,
+    ) -> None:
         self._api_key = api_key.strip()
         if not re.fullmatch(r"[A-Za-z0-9_-]+", self._api_key):
             raise YouTubeInvalidKeyError("YouTube Data API key is missing or invalid", retryable=False)
         self._client = client
         self._timeout_s = timeout_s
+        self._single_page = single_page
         self.quota_units_used = 0
 
     def _get(self, resource: str, params: Mapping[str, str | int]) -> dict[str, Any]:
@@ -275,7 +291,7 @@ class YouTubeDataApiOutlierProvider:
                 if isinstance(item_id, str) and item_id:
                     ids[item_id] = None
             token = page.get("nextPageToken")
-            if not isinstance(token, str) or not token or token in seen_tokens:
+            if self._single_page or not isinstance(token, str) or not token or token in seen_tokens:
                 break
             seen_tokens.add(token)
             params["pageToken"] = token
@@ -283,10 +299,25 @@ class YouTubeDataApiOutlierProvider:
 
     def _by_ids(self, resource: str, part: str, ids: Sequence[str]) -> Iterator[dict[str, Any]]:
         for batch in batched(dict.fromkeys(ids), _PAGE_SIZE, strict=False):
+            remaining = set(batch)
             page = self._get(resource, {"part": part, "id": ",".join(batch)})
             for item in page.get("items", []):
-                if isinstance(item, dict) and isinstance(item.get("id"), str):
+                if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"] in remaining:
+                    remaining.remove(item["id"])
                     yield item
+
+    def reference_items(self, video_id: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """Read the requested video's metadata and, if available, its channel statistics."""
+        video = next(self._by_ids("videos", "contentDetails,statistics,snippet", [video_id]), None)
+        if video is None:
+            return None
+        channel_id = _object(video.get("snippet")).get("channelId")
+        channel = (
+            next(self._by_ids("channels", "statistics", [channel_id]), {})
+            if isinstance(channel_id, str) and channel_id
+            else {}
+        )
+        return video, channel
 
     def search_videos(self, query: str, *, max_results: int, order: str) -> list[str]:
         return self._paged_ids(
@@ -417,3 +448,10 @@ def load_outlier_report(data_dir: Path, tenant_id: UUID, slug: str) -> OutlierRe
         return OutlierReport.from_dict(json.loads(path.read_text(encoding="utf-8")))
     except (FileNotFoundError, ValueError, KeyError, TypeError):
         return None
+
+
+def delete_outlier_report(data_dir: Path, tenant_id: UUID, slug: str) -> None:
+    path = _report_path(data_dir, tenant_id, slug)
+    path.unlink(missing_ok=True)
+    with suppress(OSError):
+        path.parent.rmdir()  # Keep other files in the directory, if present.

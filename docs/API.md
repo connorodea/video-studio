@@ -383,6 +383,67 @@ curl -s -X POST "$BASE/v1/scripts" -H "Authorization: Bearer $KEY" -H "Content-T
 # {"title": "How tides work", "text": "...", "sentences": ["...", "..."], "provider": "openrouter"}
 ```
 
+**YouTube research.**
+
+These routes use the caller's bearer-authenticated tenant. A stored tenant YouTube Data API key takes precedence over
+the server's `VS_YOUTUBE_DATA_API_KEY`. Research uses the official YouTube Data API v3 for public metadata. The full
+reports returned here contain third-party text, including titles and chapter names.
+
+### `POST /v1/intel/outliers`
+
+Send a JSON object with `queries` (one to five non-blank strings up to 200 characters each), `per_query` (1–50,
+default 25), `min_views` (non-negative, default 100000), and `shorts` (`include`, `exclude`, or `only`, default
+`include`). Only `queries` is required. Equal queries are searched once. Shorts filtering uses a duration of up to
+180 seconds. The service reads one search page per query, up to the requested number of results, and uses up to 30
+recent uploads per channel for the median view count.
+
+`201` returns the saved report with `id`, `created_at`, `generated_at`, `queries`, `quota_units_used` and ranked
+`candidates`. Candidates include the video and channel identifiers and titles, views, duration, publication time,
+matching query, Shorts flag, subscriber count, channel median views, outlier score and views per subscriber. Ratios
+are null if their baselines are unavailable or zero. Invalid options return `422`.
+
+### `GET /v1/intel/outliers`
+
+`200` returns this tenant's report summaries, newest first. Each has `id`, `created_at`, `queries`, `candidate_count`
+and `quota_units_used`. Listing deletes reports older than 30 days under the YouTube API data retention policy.
+
+### `GET /v1/intel/outliers/{report_id}`
+
+`200` returns a full report by UUID. A report older than 30 days is deleted when read. A missing, expired or other
+tenant's report returns `404`. A malformed UUID returns `422`.
+
+### `GET /v1/intel/reference`
+
+Query: `url` (watch, youtu.be or /shorts/ URL, or a bare video id).
+
+Accepts a URL-encoded YouTube watch, `youtu.be` or Shorts URL, or a bare video ID. `200` returns `video_id`, `title`,
+`channel_id`, `channel_title`, `duration_s`, `views`, `likes`, `comments`, `published_at`, `tags`, `category_id`,
+`chapters` (`start_s` and `title`), `channel_subscribers`, `channel_video_count`, and `quota_units_used`. Unavailable
+counts are null. Chapters come from timestamped description lines. Invalid inputs return `422` and unavailable videos
+return `404`. The service looks up metadata without downloading media or storing the reference response as a report.
+
+### `GET /v1/intel/quota`
+
+`200` returns `utc_day`, `key_source` (`server`, `tenant` or null), `units_used`, `units_reserved`, `units_left`, and
+`daily_limit`. Usage fields account for calls made with the server key, on the UTC day the request was admitted. A
+tenant key uses its own upstream quota, so `units_left` and `daily_limit` are null in that mode.
+
+Server-key use is limited to 300 units per tenant per UTC day on Free, 3,000 on Pro and 8,000 on Business.
+Operators can set `VS_YOUTUBE_DAILY_QUOTA_FREE`, `VS_YOUTUBE_DAILY_QUOTA_PRO` and `VS_YOUTUBE_DAILY_QUOTA_BUSINESS`.
+The service reserves up to 100 units per search plus one unit per list call, or two for a reference lookup. After
+the request it charges units for the calls attempted and releases the remainder. All API and agent workers must share
+the same `VS_DATA_DIR` on storage that supports file locking and atomic replacement.
+
+A search or reference lookup returns `429` if its full reservation will not fit, with `Retry-After` until midnight
+UTC. A `429` can also mean the YouTube API project itself is out of quota. A missing or unusable YouTube key, or an
+upstream failure other than quota, returns `503`.
+
+### `PUT /v1/intel/youtube-key`
+
+Set a tenant key with `{"api_key":"<your YouTube Data API key>"}`. Pass `{"api_key":null}` to clear it and restore
+the server fallback. The key is sealed using `VS_SIGNING_SECRET`. Success returns `204` with an empty body. Invalid
+input returns `422`. An unavailable signing secret returns `503`. Use the quota route to see the configured key source.
+
 ### `POST /v1/drafts`
 
 Write a script without rendering, so it can be reviewed and edited first. Nothing is charged until

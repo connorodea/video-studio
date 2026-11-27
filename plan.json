@@ -3012,7 +3012,7 @@
       ]
     },
     {
-      "status": "Backlog",
+      "status": "in_progress",
       "priority": "P1",
       "points": 5,
       "effort": "M",
@@ -3035,7 +3035,7 @@
         "profile_reference runs as a job and the agent polls it; outlier and profile results are stored per tenant",
         "YouTube Data API quota use is metered and shown in get_costs"
       ],
-      "notes": "Design: docs/agent/SHOWRUNNER.md"
+      "notes": "slice A (outliers + reference metadata) done; slice B (profile job, topic demand, niche) next"
     },
     {
       "status": "Backlog",
