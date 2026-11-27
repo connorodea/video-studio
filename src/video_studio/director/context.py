@@ -13,6 +13,7 @@ from video_studio.director.llm import Chat, Director
 from video_studio.director.models import Candidate, GateResult
 from video_studio.providers.base import MediaProvider, TTSProvider
 from video_studio.templates import Template
+from video_studio.timeline import VERTICAL_CANVAS, Canvas
 
 if TYPE_CHECKING:
     from video_studio.research import FactSheet, Researcher
@@ -35,6 +36,8 @@ class StockSource(Protocol):
         avoid: list[str] | None = None,
         rank: str = "",
         per_page: int = 20,
+        *,
+        canvas: Canvas = VERTICAL_CANVAS,
     ) -> list[Candidate]: ...
 
     def fetch(self, candidate: Candidate, dest_dir: Path) -> Path: ...
@@ -47,7 +50,9 @@ class ImageSource(Protocol):
 
     def available(self) -> bool: ...
 
-    def generate(self, prompt: str, n: int, dest_dir: Path, tag: str) -> tuple[list[Candidate], float]: ...
+    def generate(
+        self, prompt: str, n: int, dest_dir: Path, tag: str, *, canvas: Canvas = VERTICAL_CANVAS
+    ) -> tuple[list[Candidate], float]: ...
 
 
 class Aligner(Protocol):

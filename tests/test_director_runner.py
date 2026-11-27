@@ -5,13 +5,16 @@ import json
 import shutil
 
 import pytest
+from PIL import Image
 
 from tests import director_fixtures as fx
 from video_studio.director import assemble
 from video_studio.director.measure import MediaReport
 from video_studio.director.runner import GateFailed, run_director
 from video_studio.providers.base import ProviderError
-from video_studio.templates import get_template
+from video_studio.providers.offline import ProceduralMediaProvider
+from video_studio.templates import Template, get_template
+from video_studio.timeline import Timeline
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 
@@ -88,6 +91,30 @@ def test_full_offline_run_renders_a_verified_vertical_video(tmp_path):
     assert 140 <= voice["wpm"] <= 160 and abs(voice["loudness_lufs"] + 16) <= 1.5
     qa = json.loads((job / "director" / "14_final_qa.json").read_text())
     assert -26 <= qa["media"]["loudness_lufs"] <= -14 and qa["media"]["problems"] == []
+
+
+def test_landscape_canvas_reaches_offline_media_and_director_timeline(tmp_path, fast_render):
+    template = Template(**{**get_template("calm").model_dump(), "canvas": (1920, 1080)})
+    deps, _ = fx.deps(fx.scripted())
+    deps.stock = None
+    deps.fallback_media = ProceduralMediaProvider()
+    job = tmp_path / "job"
+    run_director(
+        "Why octopuses are so intelligent",
+        job,
+        deps,
+        fx.settings(tmp_path),
+        template=template,
+        max_duration_ms=15_000,
+        config=fx.config(),
+        until="assembly",
+    )
+    timeline = Timeline.model_validate_json((job / "timeline.json").read_text())
+    assert (timeline.width, timeline.height) == (1920, 1080)
+    assert timeline.visuals()
+    for clip in timeline.visuals():
+        with Image.open(job / timeline.asset(clip.asset_id).path) as image:
+            assert image.size == (2304, 1296)  # procedural stills are rendered 20% larger than requested
 
 
 def test_critic_feedback_reaches_the_rewrite(tmp_path, fast_render):
