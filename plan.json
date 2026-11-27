@@ -2828,6 +2828,31 @@
       "evidence_required": "uv run pytest tests/intel -q --cov=src/video_studio/intel --cov-report=term-missing (>=90% coverage) and uv run ruff check src/video_studio/intel tests/intel"
     },
     {
+      "id": "VS-09-012",
+      "phase": "P8",
+      "title": "YouTube outlier discovery via the official YouTube Data API",
+      "status": "in_progress",
+      "priority": "P1",
+      "owner": "intel-core",
+      "dependencies": [
+        "VS-09-011"
+      ],
+      "points": 5,
+      "effort": "M",
+      "linear_id": "",
+      "todoist_id": "6j5M7Fwg47f2rM4C",
+      "needs_decision": false,
+      "evidence": ".venv/bin/python -m pytest -q tests/intel (124 passed, 42 new in tests/intel/test_outliers.py); live 2026-11-26: `video-studio intel outliers \"do animals know\" --per-query 15` against the YouTube Data API returned ranked outliers (top 2950x, 13.0M views)",
+      "acceptance": [
+        "Frozen candidate and report models round-trip as JSON. Pure scoring handles missing or zero baselines, duplicate IDs, minimum views, and duration-based Shorts filtering",
+        "Deterministic offline and official YouTube Data API v3 providers implement the same protocol. Live discovery pages and batches by 50, accounts for quota, and reports typed quota and key errors without exposing credentials",
+        "video-studio intel outliers accepts multiple queries and per-query, min-views, shorts, offline, and JSON options. Live mode uses VS_YOUTUBE_DATA_API_KEY and table output ranks results by the channel-relative score",
+        "Optional reports persist to tenant-scoped outlier directories. Offline scoring, recorded API responses, and CLI tests cover positive and negative cases and cross-tenant isolation",
+        "docs/INTEL.md and CHANGELOG.md document the feature. Ruff lint and format verification and the intel and CLI pytest suites pass"
+      ],
+      "evidence_required": ".venv/bin/python -m pytest -q tests/intel tests/test_cli*.py and .venv/bin/python -m ruff check src tests && .venv/bin/python -m ruff format --check src tests"
+    },
+    {
       "priority": "P1",
       "effort": "M",
       "points": 5,

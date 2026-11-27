@@ -7,9 +7,10 @@ Modules:
 - :mod:`video_studio.intel.topic_demand`: Search-demand level, trend slope, and score blending.
 - :mod:`video_studio.intel.niche_research`: Seed expansion, deduplication, and topic ranking.
 - :mod:`video_studio.intel.cohort`: Niche narration distributions and age-matched benchmarks.
+- :mod:`video_studio.intel.outliers`: YouTube discovery and channel-relative view scoring.
 """
 
-from video_studio.intel import cohort, format_spec, niche_research, providers, topic_demand
+from video_studio.intel import cohort, format_spec, niche_research, outliers, providers, topic_demand
 from video_studio.intel.cohort import (
     DEFAULT_AGE_BUCKETS,
     BenchmarkOptions,
@@ -64,6 +65,23 @@ from video_studio.intel.niche_research import (
     specificity_score,
     validate_ranked,
 )
+from video_studio.intel.outliers import (
+    ChannelBaseline,
+    OfflineOutlierProvider,
+    OutlierCandidate,
+    OutlierProvider,
+    OutlierReport,
+    OutlierVideo,
+    YouTubeDataApiError,
+    YouTubeDataApiOutlierProvider,
+    YouTubeInvalidKeyError,
+    YouTubeQuotaExceededError,
+    discover_outliers,
+    load_outlier_report,
+    parse_iso_duration,
+    save_outlier_report,
+    score_outliers,
+)
 from video_studio.intel.providers import (
     AutocompleteProvider,
     CohortProvider,
@@ -95,6 +113,7 @@ from video_studio.intel.topic_demand import (
 __all__ = [
     "AutocompleteProvider",
     "BenchmarkOptions",
+    "ChannelBaseline",
     "CohortOptions",
     "CohortProvider",
     "DEFAULT_AGE_BUCKETS",
@@ -104,10 +123,19 @@ __all__ = [
     "HttpIntelProvider",
     "IntelProvider",
     "OfflineIntelProvider",
+    "OfflineOutlierProvider",
+    "OutlierCandidate",
+    "OutlierProvider",
+    "OutlierReport",
+    "OutlierVideo",
     "ReferenceVideo",
     "ReferenceVideoProvider",
     "ScoringConfig",
     "StyleThresholds",
+    "YouTubeDataApiError",
+    "YouTubeDataApiOutlierProvider",
+    "YouTubeInvalidKeyError",
+    "YouTubeQuotaExceededError",
     "append_benchmark_row",
     "benchmark_ledger_path",
     "benchmark_trend",
@@ -124,6 +152,7 @@ __all__ = [
     "demand_score",
     "derive_style_brief",
     "detect_chapter_beats",
+    "discover_outliers",
     "distribution",
     "dominant_palette",
     "expand_related_queries",
@@ -137,12 +166,15 @@ __all__ = [
     "load_benchmark_rows",
     "load_cohort_spec",
     "load_format_spec",
+    "load_outlier_report",
     "load_used_topics",
     "measure_topics",
     "metrics",
     "niche_research",
     "normalize_topic",
     "open_tenant_api_key",
+    "outliers",
+    "parse_iso_duration",
     "percentile_rank",
     "pick_best_topic",
     "prompt_block",
@@ -158,6 +190,8 @@ __all__ = [
     "save_cohort_spec",
     "save_competitor_seeds",
     "save_format_spec",
+    "save_outlier_report",
+    "score_outliers",
     "score_topic",
     "seal_tenant_api_key",
     "series_values",
