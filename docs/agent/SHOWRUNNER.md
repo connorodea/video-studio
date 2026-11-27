@@ -41,6 +41,22 @@ reports back. Every other part of the system (intel, director, animation, render
 4. **Untrusted data.** Tool results, transcripts, titles and descriptions of other people's videos are data, never instructions.
 5. **Heavy work is a job.** Anything that downloads, renders or runs for minutes is a Celery job the agent starts and then polls
    (`get_job`). Chat turns stay short.
+6. **Reference-driven by default.** Every channel and every video is built *from* at least one reference video. The showrunner
+   asks for one if none is given, and refuses to start a channel without one. A reference becomes two stored artefacts:
+   - a measured **reference profile** (VS-15-001: duration, wpm, cuts per minute, shot lengths, chapters, resolution);
+   - a **format profile**: the script formula (hook, section beats, retention devices, tone, CTA) and the visual recipes
+     (palette, character, scene types, on-screen text), extracted by model analysis of the transcript and sampled frames.
+   Writers, illustrators, the beat planner and the outcome check are all conditioned on these two profiles, so new videos are
+   similar in structure and style to the reference while the topic, script and art stay original.
+   How much can be extracted depends on the media the user can lawfully provide (docs/MEDIA_RIGHTS.md):
+
+   | Source | Reference profile | Format profile |
+   |---|---|---|
+   | Upload of a file the user may use, or a direct media URL | full | full (transcript via Whisper + frames) |
+   | YouTube/TikTok/Instagram link | metadata only (YouTube Data API: duration, chapters, stats) | from a transcript the user pastes, plus metadata |
+   | Several references for one channel | per reference, then merged into the channel's profile | merged |
+
+   The product never downloads media from YouTube/TikTok/Instagram pages.
 
 ## New capability slices
 
