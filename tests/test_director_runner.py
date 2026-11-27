@@ -504,3 +504,68 @@ def test_noncontiguous_resume_stops_before_provider_calls(tmp_path, fast_render,
         assert output.read_bytes() == original
     else:
         assert not output.exists()
+
+
+@pytest.mark.parametrize("group", [("script", "critic", "verify"), ("assets", "vision"), ("assembly", "final_qa")])
+def test_group_replay_invalidates_later_approvals_atomically(tmp_path, group):
+    from video_studio.director.models import GateResult
+    from video_studio.director.runner import ORDER, State, _begin_attempt, _require_ordered_checkpoint
+
+    (tmp_path / "director").mkdir()
+    state = State(tmp_path)
+    for stage in ORDER[: ORDER.index(group[-1]) + 1]:
+        record = state.records[stage]
+        record.status = "passed"
+        record.attempts = 1
+        record.cost_usd = 0.01
+        record.gates = [GateResult(passed=True)]
+        record.artifact = f"{stage}.json"
+    state.records[group[-1]].status = "failed"
+    state.records[group[-1]].gates = [GateResult(passed=False)]
+    _begin_attempt(state, group, group[0], [])
+
+    saved = State(tmp_path)
+    _require_ordered_checkpoint(saved)
+    assert saved.records[group[0]].status == "running"
+    assert saved.records[group[0]].attempts == 2
+    for stage in group[1:]:
+        record = saved.records[stage]
+        assert record.status == "pending" and record.artifact is None
+        assert record.attempts == 1 and record.cost_usd == 0.01
+        assert len(record.gates) == 1
+    assert saved.records[ORDER[ORDER.index(group[0]) - 1]].status == "passed"
+
+
+def test_interrupted_group_rewrite_can_resume_without_stale_critic(tmp_path, monkeypatch):
+    from video_studio.director.models import GateResult
+    from video_studio.director.runner import STAGES
+
+    label, model, run, gate = STAGES["verify"]
+    monkeypatch.setitem(
+        STAGES, "verify", (label, model, run, lambda *_: GateResult(passed=False, feedback="rewrite"))
+    )
+    label, model, run_script, gate_script = STAGES["script"]
+
+    def interrupted_rewrite(ctx, feedback):
+        if feedback:
+            raise ProviderError("rewrite interrupted", retryable=True)
+        return run_script(ctx, feedback)
+
+    monkeypatch.setitem(STAGES, "script", (label, model, interrupted_rewrite, gate_script))
+    with pytest.raises(ProviderError, match="rewrite interrupted"):
+        _run(tmp_path, fx.scripted(), until="verify")
+    state_path = tmp_path / "job" / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    assert before["stages"]["script"]["status"] == "running"
+    assert before["stages"]["critic"]["status"] == before["stages"]["verify"]["status"] == "pending"
+
+    monkeypatch.undo()
+    replies = [r for r in fx.scripted() if r["step"] in {"script", "critic", "verify:facts"}]
+    summary, chat, _ = _run(tmp_path, replies, until="verify")
+    assert chat.calls == ["script", "critic", "verify:facts"]
+    assert summary["failed"] is None
+    after = json.loads(state_path.read_text())
+    assert after["usage"][: len(before["usage"])] == before["usage"]
+    for stage in ("script", "critic", "verify"):
+        assert after["stages"][stage]["status"] == "passed"
+        assert after["stages"][stage]["attempts"] == before["stages"][stage]["attempts"] + 1

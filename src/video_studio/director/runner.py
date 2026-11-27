@@ -232,6 +232,19 @@ def _require_passed_artifacts(job_dir: Path, state: State) -> None:
                 _read_saved_fact_sheet(job_dir, artifact)
 
 
+def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list[Usage]) -> StageRecord:
+    # A group replay invalidates downstream approvals before its first stage can
+    # make a provider call. Keep attempt/cost/gate history and old files for repair.
+    if stage == group[0]:
+        for later in group[1:]:
+            state.records[later].status = "pending"
+            state.records[later].artifact = None
+    rec = state.records[stage]
+    rec.status, rec.attempts = "running", rec.attempts + 1
+    state.save(usage)
+    return rec
+
+
 def stage_summary(state: State, director: Director) -> dict:
     return {
         "pipeline": "director",
@@ -330,7 +343,7 @@ def run_director(
             )
         return True
 
-    def attempt(stage: str, feedback: str) -> GateResult:
+    def attempt(group: tuple[str, ...], stage: str, feedback: str) -> GateResult:
         if stage in {"timing", "assembly"} and existing_output:
             raise ProviderError(
                 "Existing video output prevents rerunning timing or assembly; create a new job.", retryable=False
@@ -339,9 +352,7 @@ def run_director(
             raise Cancelled(stage)
         on_stage(stage)
         progress(stage, 0.0, "started")
-        rec = state.records[stage]
-        rec.status, rec.attempts = "running", rec.attempts + 1
-        state.save(budget.usage)
+        rec = _begin_attempt(state, group, stage, budget.usage)
         mark, t0 = len(budget.usage), time.monotonic()
         try:
             _, _, run, gate_fn = STAGES[stage]
@@ -405,7 +416,7 @@ def run_director(
                 tries += 1
                 failure: tuple[str, GateResult] | None = None
                 for stage in group[start:]:
-                    gate = attempt(stage, feedback)
+                    gate = attempt(group, stage, feedback)
                     if not gate.passed:
                         failure = (stage, gate)
                         break
