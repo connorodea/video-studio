@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 
 import httpx
+import pytest
 from PIL import Image
 
 from video_studio.director.media import PexelsStock
@@ -185,6 +186,15 @@ def test_landscape_previews_are_cropped_and_sharp_files_chosen(tmp_path):
     ]
     assert PexelsStock._video_file({"video_files": files})["link"] == "https://v/uhd.mp4"
     assert PexelsStock._video_file({"video_files": files[:1]})["link"] == "https://v/hd.mp4"
+    assert PexelsStock._video_file({"video_files": files}, (1920, 1080))["link"] == "https://v/hd.mp4"
+
+
+def test_pexels_photo_preview_and_download_follow_landscape_canvas(tmp_path):
+    stock = PexelsStock("key", client=_client([]))
+    photos = stock.search("octopus", "image", 1, 1, tmp_path, set(), canvas=(1920, 1080))
+    assert photos[0].url.endswith("h=1080&w=1920")
+    with Image.open(photos[0].thumb) as im:
+        assert im.size == (320, 180)
 
 
 def test_fal_refusal_marks_ai_images_unavailable(tmp_path):
@@ -216,13 +226,15 @@ def test_one_clip_fetched_by_two_shots_at_once_downloads_once(tmp_path):
     assert sum(u.endswith(".mp4") for u in seen) == 1
 
 
-def test_openrouter_images_decode_one_vertical_image_and_report_cost(tmp_path):
+@pytest.mark.parametrize("canvas, ratio", [((1080, 1920), "9:16"), ((1920, 1080), "16:9")])
+def test_openrouter_images_follow_canvas_and_report_cost(tmp_path, canvas, ratio):
     import base64
 
     from video_studio.director.media import OpenRouterImages
 
     buf = io.BytesIO()
-    Image.new("RGB", (768, 1376), (5, 60, 90)).save(buf, format="PNG")
+    size = tuple(d * 2 // 3 for d in canvas)
+    Image.new("RGB", size, (5, 60, 90)).save(buf, format="PNG")
     sent: list[dict] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -235,7 +247,8 @@ def test_openrouter_images_decode_one_vertical_image_and_report_cost(tmp_path):
         )
 
     src = OpenRouterImages("key", "google/x-image", client=httpx.Client(transport=httpx.MockTransport(handler)))
-    found, cost = src.generate("an octopus arm on coral", 1, tmp_path, "s1-p1")
-    assert cost == 0.0333 and len(found) == 1 and found[0].kind == "image" and found[0].height == 1376
-    assert sent[0]["image_config"] == {"aspect_ratio": "9:16"} and sent[0]["modalities"] == ["image", "text"]
+    found, cost = src.generate("an octopus arm on coral", 1, tmp_path, "s1-p1", canvas=canvas)
+    assert cost == 0.0333 and len(found) == 1 and found[0].kind == "image"
+    assert (found[0].width, found[0].height) == size
+    assert sent[0]["image_config"] == {"aspect_ratio": ratio} and sent[0]["modalities"] == ["image", "text"]
     assert Path(found[0].path).exists() and Path(found[0].thumb).exists()
