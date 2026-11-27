@@ -6,10 +6,10 @@ import pytest
 
 from video_studio.director import assemble, shots
 from video_studio.director.llm import CapReached
-from video_studio.director.measure import MediaReport
+from video_studio.director.measure import MediaReport, Stretch
 from video_studio.director.models import FinalReview
 from video_studio.providers.base import ProviderError
-from video_studio.timeline import Asset, Provenance, Timeline, VisualClip
+from video_studio.timeline import Asset, AudioClip, Provenance, Timeline, VisualClip
 
 
 def _clips(count):
@@ -53,7 +53,7 @@ def test_complete_review_is_order_independent(indices):
     assemble._validate_frame_review(_review(indices), 3)
 
 
-@pytest.mark.parametrize("mode", ["complete", "incomplete", "cap"])
+@pytest.mark.parametrize("mode", ["complete", "incomplete", "cap", "silence"])
 def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkeypatch, mode):
     tl = Timeline(
         duration_ms=30_000,
@@ -64,9 +64,16 @@ def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkey
                 path="fixture.jpg",
                 sha256="0" * 64,
                 provenance=Provenance(source="test", license="generated"),
-            )
+            ),
+            Asset(
+                id="narration",
+                kind="audio",
+                path="fixture.wav",
+                sha256="0" * 64,
+                provenance=Provenance(source="test", license="generated"),
+            ),
         ],
-        items=_clips(15),
+        items=[*_clips(15), AudioClip(asset_id="narration", start_ms=0, duration_ms=28_000)],
     )
     (tmp_path / "timeline.json").write_text(tl.model_dump_json())
     seen = []
@@ -95,7 +102,8 @@ def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkey
         note=lambda *_: None,
         director=SimpleNamespace(can_afford=lambda _: True, ask=ask),
     )
-    monkeypatch.setattr(assemble, "measure", lambda _: MediaReport(duration_s=30, loudness_lufs=-16))
+    silence = [Stretch(10, 14)] if mode == "silence" else []
+    monkeypatch.setattr(assemble, "measure", lambda _: MediaReport(duration_s=30, loudness_lufs=-16, silent=silence))
     monkeypatch.setattr(assemble, "_transcript", lambda *_: None)
     monkeypatch.setattr(assemble, "sample_frames", sample)
     monkeypatch.setattr(shots, "final_script", lambda _: SimpleNamespace(lines=[]))
@@ -105,4 +113,5 @@ def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkey
     else:
         qa = assemble.run_final_qa(ctx, "")
         assert (qa.review is None) == (mode == "cap")
+        assert qa.media["problems"] == (["silent mix during narration (4.000s at 10.000s)"] if silence else [])
     assert len(seen) == 8 and seen[0] == 1 and seen[-1] == 29

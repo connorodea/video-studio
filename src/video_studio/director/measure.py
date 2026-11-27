@@ -21,6 +21,8 @@ MAX_BLACK_S = 0.5
 MAX_FROZEN_S = 2.5
 # Match the renderer's 150 ms duration tolerance, allowing normal encoder padding.
 MAX_AV_SKEW_S = 0.15
+# A continuous near-silent mix during planned narration is a dropped-audio defect.
+NARRATION_SILENCE_S = 2.0
 
 
 class MeasureError(ProviderError):
@@ -212,6 +214,33 @@ def stream_spans(path: Path) -> tuple[Stretch, Stretch]:
     return spans["video"][0], spans["audio"][0]
 
 
+def silent_stretches(path: Path, audio_span: Stretch) -> list[Stretch]:
+    """Near-silent intervals in output time, including a terminal silence."""
+    filters = f"asetpts=PTS-STARTPTS,silencedetect=n=-50dB:d={NARRATION_SILENCE_S}"
+    err = _stderr(["-i", str(path), "-map", "0:a:0", "-af", filters, "-f", "null", "-"])
+    spans = []
+    start = None
+    for kind, raw in re.findall(r"\bsilence_(start|end):\s+(\S+)", err):
+        try:
+            t = float(raw)
+        except ValueError as exc:
+            raise MeasureError("Invalid silence transition timestamp") from exc
+        if not math.isfinite(t) or t < 0:
+            raise MeasureError("Invalid silence transition timestamp")
+        if kind == "start" and start is None:
+            start = t
+        elif kind == "end" and start is not None and t >= start:
+            spans.append(Stretch(audio_span.start_s + start, audio_span.start_s + t))
+            start = None
+        else:
+            raise MeasureError("Invalid silence transition sequence")
+    if start is not None:
+        if audio_span.start_s + start >= audio_span.end_s:
+            raise MeasureError("Cannot verify terminal silence: invalid end time")
+        spans.append(Stretch(audio_span.start_s + start, audio_span.end_s))
+    return spans
+
+
 def sample_frames(path: Path, times_s: list[float], out_dir: Path, width: int = 360) -> list[Path]:
     """One JPEG per timestamp, scaled to `width` (enough for a vision model, cheap in tokens)."""
     if any(not math.isfinite(t) or t < 0 for t in times_s):
@@ -278,8 +307,9 @@ class MediaReport:
     frozen: list[Stretch] = field(default_factory=list)
     video_span: Stretch | None = None
     audio_span: Stretch | None = None
+    silent: list[Stretch] = field(default_factory=list)
 
-    def problems(self) -> list[str]:
+    def problems(self, *, narration_spans: list[Stretch] | None = None) -> list[str]:
         lo, hi = LOUDNESS_RANGE_LUFS
         out = []
         if not lo <= self.loudness_lufs <= hi:
@@ -293,11 +323,18 @@ class MediaReport:
                 out.append(f"audio/video stream start mismatch ({start_delta:.3f}s)")
             if end_delta > MAX_AV_SKEW_S:
                 out.append(f"audio/video stream end mismatch ({end_delta:.3f}s)")
+        # Only flag silence overlapping planned narration; a closing sources card may be silent.
+        for silence in self.silent:
+            for narration in narration_spans or []:
+                start = max(silence.start_s, narration.start_s)
+                end = min(silence.end_s, narration.end_s)
+                if round(end - start, 3) >= NARRATION_SILENCE_S:
+                    out.append(f"silent mix during narration ({end - start:.3f}s at {start:.3f}s)")
         return out
 
-    def to_dict(self) -> dict:
+    def to_dict(self, *, narration_spans: list[Stretch] | None = None) -> dict:
         d = asdict(self)
-        d["problems"] = self.problems()
+        d["problems"] = self.problems(narration_spans=narration_spans)
         return d
 
 
@@ -310,4 +347,5 @@ def measure(path: Path) -> MediaReport:
         frozen=frozen_stretches(path),
         video_span=video_span,
         audio_span=audio_span,
+        silent=silent_stretches(path, audio_span),
     )

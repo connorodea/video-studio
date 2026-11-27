@@ -404,3 +404,84 @@ def test_closed_freeze_does_not_probe_container_duration(tmp_path, monkeypatch):
 
     monkeypatch.setattr(measure, "_run", unexpected)
     assert measure.frozen_stretches(tmp_path / "fixture.mp4") == [measure.Stretch(1, 3)]
+
+
+@pytest.mark.parametrize(
+    ("events", "expected"),
+    [
+        ("silence_start: 1\nsilence_end: 4", [measure.Stretch(1.25, 4.25)]),
+        ("silence_start: 3", [measure.Stretch(3.25, 6.25)]),
+        ("", []),
+    ],
+)
+def test_silence_transitions_use_output_time(monkeypatch, tmp_path, events, expected):
+    monkeypatch.setattr(measure, "_stderr", lambda args: events)
+    assert measure.silent_stretches(tmp_path / "fixture.mp4", measure.Stretch(0.25, 6.25)) == expected
+
+
+@pytest.mark.parametrize("events", ["silence_end: 3", "silence_start: nan", "silence_start: 2\nsilence_end: 1"])
+def test_invalid_silence_transitions_fail_closed(monkeypatch, tmp_path, events):
+    monkeypatch.setattr(measure, "_stderr", lambda args: events)
+    with pytest.raises(measure.MeasureError, match="Invalid silence transition"):
+        measure.silent_stretches(tmp_path / "fixture.mp4", measure.Stretch(0, 6))
+
+
+@pytest.mark.parametrize(
+    ("narration", "expected"),
+    [
+        (measure.Stretch(0, 6), True),
+        (measure.Stretch(0, 3), False),
+        (measure.Stretch(0, 4), False),
+        (measure.Stretch(0, 5), True),
+    ],
+)
+def test_silence_only_counts_during_narration(narration, expected):
+    report = measure.MediaReport(duration_s=6, loudness_lufs=-20, silent=[measure.Stretch(3, 6)])
+    assert report.problems() == []
+    problems = report.to_dict(narration_spans=[narration])["problems"]
+    assert bool(problems) == expected
+    if expected:
+        assert "silent mix during narration" in problems[0]
+
+
+@pytest.mark.render
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="needs ffmpeg and ffprobe")
+@pytest.mark.parametrize(
+    ("mute", "narration_end", "expected"),
+    [("0", 6, False), ("between(t,1,4.5)", 6, True), ("gte(t,3)", 3, False)],
+)
+def test_real_media_silence_inside_narration_not_intentional_tail(tmp_path, mute, narration_end, expected):
+    video = tmp_path / "fixture.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x90:rate=30:duration=6",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=6",
+            "-af",
+            f"volume=0:enable='{mute}'",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "1",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(video),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    report = measure.measure(video)
+    assert report.problems() == []  # Duration, integrated loudness, and picture alone cannot identify the gap.
+    assert bool(report.to_dict(narration_spans=[measure.Stretch(0, narration_end)])["problems"]) == expected

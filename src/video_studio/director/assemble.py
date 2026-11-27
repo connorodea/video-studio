@@ -15,7 +15,7 @@ from pathlib import Path
 from video_studio.director import prompts
 from video_studio.director.context import Ctx, checked, judged
 from video_studio.director.llm import CapReached
-from video_studio.director.measure import measure, sample_frames
+from video_studio.director.measure import Stretch, measure, sample_frames
 from video_studio.director.models import (
     Assembly,
     AssetSet,
@@ -401,8 +401,13 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
             review = None
         if review is not None:
             _validate_frame_review(review, len(times))
+    narration_spans = [
+        Stretch(c.start_ms / 1000, (c.start_ms + c.duration_ms) / 1000)
+        for c in tl.audio()
+        if c.asset_id == "narration"
+    ]
     return FinalQA(
-        media=report.to_dict(),
+        media=report.to_dict(narration_spans=narration_spans),
         review=review,
         transcript_wer=error_rate,
         unheard_lines=unheard,
