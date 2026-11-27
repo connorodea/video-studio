@@ -360,3 +360,78 @@ def test_missing_passed_artifact_in_failed_retry_group_is_not_replayed(tmp_path,
     assert after["usage"] == before["usage"]
     assert after["stages"] == before["stages"]
     assert after["failed"]["stage"] == "script"
+
+
+@pytest.mark.parametrize("payload", ["{", "null", "{}"])
+def test_invalid_passed_artifact_fails_before_provider_calls(tmp_path, payload):
+    _, _, job = _run(tmp_path, fx.scripted(), until="verify")
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    (job / "director" / "04_outline.json").write_text(payload)
+    stages_seen = []
+
+    with pytest.raises(ProviderError, match="Saved outline artifact is invalid") as exc:
+        _run(tmp_path, [], on_stage=stages_seen.append, until="verify")
+
+    assert not exc.value.retryable
+    assert stages_seen == []
+    after = json.loads(state_path.read_text())
+    assert after["usage"] == before["usage"]
+    assert after["stages"] == before["stages"]
+    assert after["failed"]["stage"] == "outline"
+
+
+@pytest.mark.parametrize(
+    ("payload", "reason"),
+    [
+        (None, "fact sheet is missing"),
+        ("{", "fact sheet is invalid"),
+        ("{}", "fact sheet is invalid"),
+        (
+            json.dumps(
+                {
+                    "topic": "octopus",
+                    "generated_at": "2026-01-01T00:00:00Z",
+                    "models": {},
+                    "subjects": [],
+                    "focus_terms": [],
+                    "regulatory": [],
+                    "claims": [],
+                    "sources": {},
+                }
+            ),
+            "fact sheet counts do not match",
+        ),
+    ],
+)
+def test_active_research_checkpoint_requires_fact_sheet(tmp_path, payload, reason):
+    _, _, job = _run(tmp_path, fx.scripted(), until="research")
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    # Simulate a passed research checkpoint with a lost or damaged evidence sidecar.
+    (job / "director" / "02_research.json").write_text(
+        json.dumps({"active": True, "claims": 3, "sources": 2})
+    )
+    if payload is not None:
+        (job / "research.json").write_text(payload)
+    stages_seen = []
+
+    with pytest.raises(ProviderError, match=f"Saved research {reason}") as exc:
+        _run(tmp_path, [], on_stage=stages_seen.append, until="verify")
+
+    assert not exc.value.retryable
+    assert stages_seen == []
+    after = json.loads(state_path.read_text())
+    assert after["usage"] == before["usage"]
+    assert after["stages"] == before["stages"]
+    assert after["failed"]["stage"] == "research"
+
+
+def test_skipped_critic_null_checkpoint_can_resume(tmp_path, fast_render):
+    config = fx.config(max_usd=1.0, degrade_at=0.5)
+    _run(tmp_path, fx.scripted(), cost=0.12, config=config, until="verify")
+    job = tmp_path / "job"
+    assert json.loads((job / "director" / "06_critic.json").read_text()) is None
+    summary, chat, _ = _run(tmp_path, [], config=config, until="verify")
+    assert chat.calls == []
+    assert summary["failed"] is None
