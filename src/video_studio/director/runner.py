@@ -205,6 +205,22 @@ def _read_saved_fact_sheet(job_dir: Path, artifact: ResearchArtifact) -> FactShe
     return sheet
 
 
+def _require_ordered_checkpoint(state: State) -> None:
+    """A saved run can only have a contiguous prefix of passed stages."""
+    unfinished = None
+    for stage, record in state.records.items():
+        if record.status != "passed":
+            if unfinished is None:
+                unfinished = stage
+        elif unfinished is not None:
+            if unfinished == "timing":
+                # Preserve the existing timing-specific diagnostic.
+                raise ProviderError(
+                    "Timing state is inconsistent with saved output; create a new job.", retryable=False
+                )
+            raise CheckpointError(unfinished, f"checkpoint is not passed before passed {stage}")
+
+
 def _require_passed_artifacts(job_dir: Path, state: State) -> None:
     # Check all stages before any provider call or retry group can mutate artifacts.
     # A failed group may otherwise bypass passed(), and downstream passed stages
@@ -363,6 +379,7 @@ def run_director(
         return gate
 
     try:
+        _require_ordered_checkpoint(state)
         _require_passed_artifacts(job_dir, state)
         for group in GROUPS:
             start = 0

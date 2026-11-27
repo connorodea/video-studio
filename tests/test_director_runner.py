@@ -435,3 +435,72 @@ def test_skipped_critic_null_checkpoint_can_resume(tmp_path, fast_render):
     summary, chat, _ = _run(tmp_path, [], config=config, until="verify")
     assert chat.calls == []
     assert summary["failed"] is None
+
+
+@pytest.mark.parametrize("status", ["pending", "running", "failed"])
+@pytest.mark.parametrize("stage", ["brief", "outline", "critic", "assembly"])
+def test_checkpoint_rejects_passed_stage_after_unfinished_stage(tmp_path, stage, status):
+    from video_studio.director.runner import ORDER, CheckpointError, State, _require_ordered_checkpoint
+
+    state = State(tmp_path)
+    for record in state.records.values():
+        record.status = "passed"
+    state.records[stage].status = status
+
+    with pytest.raises(CheckpointError, match=f"Saved {stage} checkpoint is not passed") as exc:
+        _require_ordered_checkpoint(state)
+
+    assert exc.value.stage == stage and not exc.value.retryable
+    assert state.records[ORDER[ORDER.index(stage) + 1]].status == "passed"
+
+
+@pytest.mark.parametrize("count", [0, 1, 4, 5, 12, 15])
+def test_checkpoint_accepts_contiguous_passed_prefix(tmp_path, count):
+    from video_studio.director.runner import ORDER, State, _require_ordered_checkpoint
+
+    state = State(tmp_path)
+    for stage in ORDER[:count]:
+        state.records[stage].status = "passed"
+    if count < len(ORDER):
+        state.records[ORDER[count]].status = "running"
+    _require_ordered_checkpoint(state)
+
+
+@pytest.mark.parametrize("status", ["pending", "running", "failed"])
+def test_checkpoint_preserves_timing_diagnostic(tmp_path, status):
+    from video_studio.director.runner import State, _require_ordered_checkpoint
+
+    state = State(tmp_path)
+    for record in state.records.values():
+        record.status = "passed"
+    state.records["timing"].status = status
+    with pytest.raises(ProviderError, match="Timing state is inconsistent with saved output") as exc:
+        _require_ordered_checkpoint(state)
+    assert not exc.value.retryable
+
+
+@pytest.mark.parametrize(
+    ("stage", "status", "until"),
+    [("outline", "pending", "verify"), ("critic", "running", "verify"), ("brief", "failed", None)],
+)
+def test_noncontiguous_resume_stops_before_provider_calls(tmp_path, fast_render, stage, status, until):
+    _, _, job = _run(tmp_path, fx.scripted(), until=until)
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    before["stages"][stage]["status"] = status
+    state_path.write_text(json.dumps(before))
+    output = job / "output.mp4"
+    original = output.read_bytes() if output.exists() else None
+    seen = []
+
+    with pytest.raises(ProviderError, match=f"Saved {stage} checkpoint is not passed") as exc:
+        _run(tmp_path, [], until=until, on_stage=seen.append)
+
+    assert not exc.value.retryable and seen == []
+    after = json.loads(state_path.read_text())
+    assert after["failed"]["stage"] == stage
+    assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
+    if original is not None:
+        assert output.read_bytes() == original
+    else:
+        assert not output.exists()
