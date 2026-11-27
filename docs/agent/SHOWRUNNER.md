@@ -53,10 +53,11 @@ reports back. Every other part of the system (intel, director, animation, render
    | Source | Reference profile | Format profile |
    |---|---|---|
    | Upload of a file the user may use, or a direct media URL | full | full (transcript via Whisper + frames) |
-   | YouTube/TikTok/Instagram link | metadata only (YouTube Data API: duration, chapters, stats) | from a transcript the user pastes, plus metadata |
+   | YouTube/TikTok/Instagram link, `VS_REFERENCE_DOWNLOADS=true` | full, from a transient analysis-only download | full |
+   | YouTube/TikTok/Instagram link, downloads off | metadata only (YouTube Data API: duration, chapters, stats) | from a transcript the user pastes, plus metadata |
    | Several references for one channel | per reference, then merged into the channel's profile | merged |
 
-   The product never downloads media from YouTube/TikTok/Instagram pages.
+   Reference downloads are analysis-only and transient; see docs/MEDIA_RIGHTS.md#reference-analysis-added-2026-11-26.
 
 ## New capability slices
 
