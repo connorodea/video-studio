@@ -311,3 +311,52 @@ def test_only_the_brief_runs_on_the_orchestrator_model(tmp_path, fast_render):
             continue
         expected = config.models["vision"] if step.startswith("vision") or step == "final_qa" else HAIKU
         assert models == {expected}, f"{step} ran on {models}"
+
+
+@pytest.mark.parametrize("until", ["verify", None])
+def test_missing_passed_artifact_fails_before_replaying(tmp_path, fast_render, until):
+    _, _, job = _run(tmp_path, fx.scripted(), until=until)
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    output = job / "output.mp4"
+    original = output.read_bytes() if output.exists() else None
+    missing = job / "director" / "04_outline.json"
+    missing.unlink()
+    stages_seen = []
+
+    with pytest.raises(ProviderError, match="Saved outline artifact is missing") as exc:
+        _run(tmp_path, [], on_stage=stages_seen.append, until=until)
+
+    assert not exc.value.retryable
+    assert stages_seen == []
+    after = json.loads(state_path.read_text())
+    assert after["usage"] == before["usage"]
+    assert after["stages"] == before["stages"]
+    assert after["failed"]["stage"] == "outline"
+    assert not missing.exists()
+    if original is not None:
+        assert output.read_bytes() == original
+    else:
+        assert not output.exists()
+
+
+def test_missing_passed_artifact_in_failed_retry_group_is_not_replayed(tmp_path, fast_render):
+    with pytest.raises(GateFailed):
+        _run(tmp_path, fx.scripted(critic_totals=(5.0, 5.0, 5.0)))
+    job = tmp_path / "job"
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    assert before["stages"]["script"]["status"] == "passed"
+    assert before["stages"]["critic"]["status"] == "failed"
+    (job / "director" / "05_script.json").unlink()
+    stages_seen = []
+
+    with pytest.raises(ProviderError, match="Saved script artifact is missing") as exc:
+        _run(tmp_path, [], on_stage=stages_seen.append)
+
+    assert not exc.value.retryable
+    assert stages_seen == []
+    after = json.loads(state_path.read_text())
+    assert after["usage"] == before["usage"]
+    assert after["stages"] == before["stages"]
+    assert after["failed"]["stage"] == "script"
