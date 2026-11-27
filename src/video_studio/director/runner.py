@@ -157,6 +157,7 @@ class State:
         self.failed: dict | None = raw.get("failed")
         self.retry_stage: dict[str, str] = raw.get("retry_stage", {})
         self.request: dict | None = raw.get("request")
+        self.script_artifact_hashes: dict[str, str] = raw.get("script_artifact_hashes", {})
 
     def save(self, usage: list[Usage]) -> None:
         _write(
@@ -168,6 +169,7 @@ class State:
                 "failed": self.failed,
                 "retry_stage": self.retry_stage,
                 "request": self.request,
+                "script_artifact_hashes": self.script_artifact_hashes,
             },
         )
 
@@ -197,18 +199,25 @@ def _require_same_request(state: State, ctx: Ctx) -> None:
         state.request = request
 
 
-def _read_passed_artifact(job_dir: Path, stage: str, record: StageRecord) -> BaseModel | None:
+def _read_passed_artifact(
+    job_dir: Path, stage: str, record: StageRecord, digest: str | None = None
+) -> BaseModel | None:
     path = artifact_path(job_dir, stage)
     if not path.is_file():
         raise CheckpointError(stage)
     try:
-        raw = json.loads(path.read_text())
+        payload = path.read_bytes()
+        raw = json.loads(payload)
         # A skipped critic is the only stage allowed to persist JSON null.
         if raw is None and stage == "critic" and record.gates and record.gates[-1].degraded:
-            return None
-        return STAGES[stage][1].model_validate(raw)
+            artifact = None
+        else:
+            artifact = STAGES[stage][1].model_validate(raw)
     except (OSError, ValueError, TypeError) as exc:
         raise CheckpointError(stage, "artifact is invalid") from exc
+    if digest is not None and hashlib.sha256(payload).hexdigest() != digest:
+        raise CheckpointError(stage, "artifact differs from its approved checkpoint")
+    return artifact
 
 
 def _read_saved_fact_sheet(job_dir: Path, artifact: ResearchArtifact) -> FactSheet | None:
@@ -248,7 +257,7 @@ def _require_passed_artifacts(job_dir: Path, state: State) -> None:
     # could be reused against a different upstream artifact.
     for stage, record in state.records.items():
         if record.status == "passed":
-            artifact = _read_passed_artifact(job_dir, stage, record)
+            artifact = _read_passed_artifact(job_dir, stage, record, state.script_artifact_hashes.get(stage))
             if isinstance(artifact, ResearchArtifact):
                 _read_saved_fact_sheet(job_dir, artifact)
 
@@ -260,6 +269,8 @@ def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list
         for later in group[1:]:
             state.records[later].status = "pending"
             state.records[later].artifact = None
+            state.script_artifact_hashes.pop(later, None)
+    state.script_artifact_hashes.pop(stage, None)
     rec = state.records[stage]
     rec.status, rec.attempts = "running", rec.attempts + 1
     state.save(usage)
@@ -356,7 +367,7 @@ def run_director(
     )
 
     def load(stage: str) -> None:
-        artifact = _read_passed_artifact(job_dir, stage, state.records[stage])
+        artifact = _read_passed_artifact(job_dir, stage, state.records[stage], state.script_artifact_hashes.get(stage))
         ctx.artifacts[stage] = artifact  # type: ignore[assignment]
         if isinstance(artifact, ResearchArtifact):
             ctx.sheet = _read_saved_fact_sheet(job_dir, artifact)
@@ -400,7 +411,9 @@ def run_director(
             _, _, run, gate_fn = STAGES[stage]
             art = run(ctx, feedback)
             ctx.artifacts[stage] = art  # type: ignore[assignment]
-            _write(artifact_path(job_dir, stage), None if art is None else art.model_dump(mode="json"))
+            path = artifact_path(job_dir, stage)
+            _write(path, None if art is None else art.model_dump(mode="json"))
+            digest = hashlib.sha256(path.read_bytes()).hexdigest() if stage in {"script", "critic", "verify"} else None
             gate = gate_fn(ctx, art)
             if stage == "timing" and gate.passed:
                 binding = timing.timing_binding(ctx, artifact_path(job_dir, stage))
@@ -416,6 +429,8 @@ def run_director(
         if not gate.passed:
             state.retry_stage[group[0]] = stage
         rec.status = "passed" if gate.passed else "failed"
+        if gate.passed and digest is not None:
+            state.script_artifact_hashes[stage] = digest
         rec.artifact = artifact_path(job_dir, stage).name
         state.save(budget.usage)
         log.info(

@@ -720,3 +720,82 @@ def test_resume_with_different_topic_never_reuses_approved_brief(tmp_path):
     assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
     assert after["request"] == before["request"]
     assert after["failed"]["stage"] == "brief"
+
+
+@pytest.mark.parametrize("stage", ["script", "critic", "verify"])
+@pytest.mark.parametrize("changed", [False, True])
+def test_bound_script_checkpoint_detects_valid_substitution(tmp_path, stage, changed):
+    import hashlib
+
+    from video_studio.director.runner import CheckpointError, State, _read_passed_artifact, artifact_path
+
+    (tmp_path / "director").mkdir()
+    script = {"title": "Original title", "lines": [{"beat": f"b{i}", "text": f"Line {i}."} for i in range(1, 4)]}
+    payloads = {
+        "script": script,
+        "critic": {"scores": {}, "total": 8.0, "feedback": "original"},
+        "verify": {"method": "factcheck", "script": script},
+    }
+    path = artifact_path(tmp_path, stage)
+    path.write_text(json.dumps(payloads[stage]))
+    state = State(tmp_path)
+    state.records[stage].status = "passed"
+    state.script_artifact_hashes[stage] = hashlib.sha256(path.read_bytes()).hexdigest()
+    state.save([])
+    saved = State(tmp_path)
+    if changed:
+        payload = json.loads(path.read_text())
+        if stage == "script":
+            payload["title"] = "Substitute title"
+        elif stage == "critic":
+            payload["total"] = 9.0
+        else:
+            payload["script"]["title"] = "Substitute title"
+        path.write_text(json.dumps(payload))
+        assert _read_passed_artifact(tmp_path, stage, saved.records[stage]) is not None
+        with pytest.raises(CheckpointError, match="artifact differs from its approved checkpoint") as exc:
+            _read_passed_artifact(tmp_path, stage, saved.records[stage], saved.script_artifact_hashes[stage])
+        assert not exc.value.retryable and exc.value.stage == stage
+    else:
+        assert _read_passed_artifact(
+            tmp_path, stage, saved.records[stage], saved.script_artifact_hashes[stage]
+        ) is not None
+
+
+def test_script_rewrite_clears_only_restarted_group_hashes(tmp_path):
+    from video_studio.director.runner import State, _begin_attempt
+
+    (tmp_path / "director").mkdir()
+    state = State(tmp_path)
+    state.script_artifact_hashes = {"script": "a", "critic": "b", "verify": "c"}
+    _begin_attempt(state, ("script", "critic", "verify"), "critic", [])
+    assert State(tmp_path).script_artifact_hashes == {"script": "a", "verify": "c"}
+    _begin_attempt(state, ("script", "critic", "verify"), "script", [])
+    assert State(tmp_path).script_artifact_hashes == {}
+
+
+@pytest.mark.parametrize("stage", ["script", "critic", "verify"])
+def test_script_group_substitution_stops_full_resume(tmp_path, stage):
+    from video_studio.director.runner import artifact_path
+
+    _, _, job = _run(tmp_path, fx.scripted(), until="verify")
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    assert set(before["script_artifact_hashes"]) == {"script", "critic", "verify"}
+    path = artifact_path(job, stage)
+    payload = json.loads(path.read_text())
+    if stage == "script":
+        payload["title"] = "Substitute title"
+    elif stage == "critic":
+        payload["total"] = 9.0
+    else:
+        payload["script"]["title"] = "Substitute title"
+    path.write_text(json.dumps(payload))
+    seen = []
+
+    with pytest.raises(ProviderError, match=f"Saved {stage} artifact differs from its approved checkpoint") as exc:
+        _run(tmp_path, [], until="verify", on_stage=seen.append)
+    assert not exc.value.retryable and seen == []
+    after = json.loads(state_path.read_text())
+    assert after["usage"] == before["usage"] and after["stages"] == before["stages"]
+    assert after["script_artifact_hashes"] == before["script_artifact_hashes"]

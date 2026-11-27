@@ -163,7 +163,10 @@ not set one). The GLM 5.3 orchestrator price is not in the repo; its one brief c
 
 Every stage writes its artifact and record before the next starts. When the worker retries a job (a transient
 error, a crash, a lost worker), the runner loads every passed stage's artifact and continues at the first stage
-that has not passed; spend so far is kept, so the cap covers all attempts. Edit and export jobs carry a finished
+that has not passed; spend so far is kept, so the cap covers all attempts. Newly passed script, critic and verify
+artifacts are bound to their exact JSON bytes by SHA-256 in state.json; a changed bound artifact stops resume
+before further generation. Older unbound artifacts retain schema validation only. This detects artifact replacement,
+not deliberate modification of both the artifact and its state record. Edit and export jobs carry a finished
 timeline and no director state: they re-render through the one-shot path unchanged.
 
 ## Dashboard
