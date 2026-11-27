@@ -71,7 +71,7 @@ class Stretch:
         return round(self.end_s - self.start_s, 3)
 
 
-def _video_duration_s(path: Path) -> float:
+def _video_duration_s(path: Path, *, terminal_kind: str = "black") -> float:
     """Duration of the first video stream, excluding any audio-only tail."""
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
@@ -96,7 +96,7 @@ def _video_duration_s(path: Path) -> float:
         if out.returncode or not math.isfinite(duration) or duration <= 0:
             raise ValueError("invalid video duration")
     except ValueError as exc:
-        raise MeasureError("Cannot verify terminal black stretch: invalid video duration") from exc
+        raise MeasureError(f"Cannot verify terminal {terminal_kind} stretch: invalid video duration") from exc
     return duration
 
 
@@ -132,12 +132,34 @@ def black_stretches(path: Path, min_s: float = 0.1) -> list[Stretch]:
         spans.append(Stretch(start, end))
     return [span for span in spans if span.seconds >= min_s]
 
+
 def frozen_stretches(path: Path, min_s: float = 1.0) -> list[Stretch]:
-    err = _stderr(["-i", str(path), "-map", "0:v:0", "-vf", f"freezedetect=n=0.001:d={min_s}", "-f", "null", "-"])
-    starts = [float(x) for x in re.findall(r"freeze_start: ([\d.]+)", err)]
-    ends = [float(x) for x in re.findall(r"freeze_end: ([\d.]+)", err)]
-    duration = media_duration_s(path)
-    return [Stretch(s, ends[i] if i < len(ends) else duration) for i, s in enumerate(starts)]
+    # A terminal freeze ends with the picture, not with a possibly longer audio stream.
+    # Normalize timestamps to the first video frame, just as black_stretches does.
+    filters = f"setpts=PTS-STARTPTS,freezedetect=n=0.001:d={min_s}"
+    err = _stderr(["-i", str(path), "-map", "0:v:0", "-vf", filters, "-f", "null", "-"])
+    spans = []
+    start = None
+    for kind, raw in re.findall(r"\bfreeze_(start|end):\s+(\S+)", err):
+        try:
+            t = float(raw)
+        except ValueError as exc:
+            raise MeasureError("Invalid freeze transition timestamp") from exc
+        if not math.isfinite(t) or t < 0:
+            raise MeasureError("Invalid freeze transition timestamp")
+        if kind == "start" and start is None:
+            start = t
+        elif kind == "end" and start is not None and t >= start:
+            spans.append(Stretch(start, t))
+            start = None
+        else:
+            raise MeasureError("Invalid freeze transition sequence")
+    if start is not None:
+        end = _video_duration_s(path, terminal_kind="frozen")
+        if end <= start:
+            raise MeasureError("Cannot verify terminal frozen stretch: invalid end time")
+        spans.append(Stretch(start, end))
+    return spans
 
 
 def media_duration_s(path: Path) -> float:
