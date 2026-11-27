@@ -45,7 +45,8 @@ def _ffmpeg() -> str:
 
 
 def _stderr(args: list[str], timeout: int = 600) -> str:
-    proc = _run([_ffmpeg(), "-hide_banner", "-nostats", *args], timeout)
+    # FFmpeg normally conceals some decoder errors and still exits zero. QA must reject damaged media.
+    proc = _run([_ffmpeg(), "-hide_banner", "-nostats", "-xerror", *args], timeout)
     if proc.returncode != 0:
         raise MeasureError(proc.stderr.decode(errors="replace")[-800:])
     return proc.stderr.decode(errors="replace")
