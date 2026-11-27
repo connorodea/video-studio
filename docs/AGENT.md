@@ -7,6 +7,8 @@ call is made.
 Built so far (VS-13-001 to VS-13-007): the API below, the budget, all the tools below, grants, the audit log, the dashboard
 screens, schedules, continuous mode, alerts, the cost view and traces.
 The design is in [agent/AGENT-CONTROL-DESIGN.md](agent/AGENT-CONTROL-DESIGN.md).
+Where it is going next (one agent that runs whole faceless channels: research, channels, publishing, fan-out, autopilot):
+[agent/SHOWRUNNER.md](agent/SHOWRUNNER.md).
 
 ## Turn it on (operator)
 
