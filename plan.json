@@ -2874,7 +2874,7 @@
         "Offline mode renders with procedural illustrations for tests; paid image providers stay opt-in",
         "ffprobe verifies 1920x1080 h264 yuv420p, duration within 150 ms of narration, chapters present in metadata.json"
       ],
-      "notes": "PR 1 (kit + sanitiser, #334) and PR 2 (motion + canvas, #336) done; PR 3 (SVG media provider) in progress"
+      "notes": "PR 1 (kit + sanitiser, #334) and PR 2 (motion + canvas, #336) done. PR 3 adds opt-in doodle media from pre-written scenes, bounded Chromium PNG capture, and a job-local digest cache. Chromium fixture and Director MP4 tests are pending a run outside the macOS sandbox."
     },
     {
       "priority": "P1",

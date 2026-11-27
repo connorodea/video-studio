@@ -1,0 +1,196 @@
+"""Doodle provider selection, job-local caching and offline director assembly."""
+
+import hashlib
+import json
+import shutil
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from tests import director_fixtures as fx
+from video_studio.audio import wav_duration_ms
+from video_studio.config import Settings
+from video_studio.director import assemble, media
+from video_studio.director.context import Ctx
+from video_studio.director.llm import Director
+from video_studio.director.models import (
+    Angle,
+    AnglePlan,
+    CaptionCue,
+    DirectorScript,
+    ShotList,
+    TimedShot,
+    Timing,
+    Verification,
+    Voice,
+    VoiceLine,
+)
+from video_studio.illustrate import provider as doodle
+from video_studio.illustrate.build import compose_scene, scene_digest
+from video_studio.pipeline import build_providers
+from video_studio.providers.base import ProviderError
+from video_studio.render import verify_output
+from video_studio.templates import get_template
+from video_studio.timeline import Timeline
+
+FIXTURES = Path(__file__).parent / "fixtures" / "illustrate"
+FRAGMENT = '<rect width="1920" height="1080" fill="#a3a3a3"/><use href="#head-happy" x="250" y="180"/>'
+
+
+def _no_browser(*args, **kwargs):
+    pytest.fail("unexpected rasterization")
+
+
+def test_unsafe_and_missing_fragments_are_non_retryable(tmp_path, monkeypatch):
+    provider = doodle.SvgKitMediaProvider({"unsafe": '<use href="https://example.invalid/remote.svg#scene"/>'})
+    monkeypatch.setattr(doodle, "rasterize_svg", _no_browser)
+    for name, error in [("unsafe", "local ID"), ("missing", "no doodle fragment")]:
+        with pytest.raises(ProviderError, match=error) as exc:
+            provider.fetch(name, 0, tmp_path, 1920, 1080)
+        assert not exc.value.retryable
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_concurrent_cache_is_digest_keyed_and_job_local(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_raster(svg, path, *, width, height, timeout_s):
+        calls.append(path)
+        Image.new("RGB", (width, height), "green").save(path)
+
+    monkeypatch.setattr(doodle, "rasterize_svg", fake_raster)
+    provider = doodle.SvgKitMediaProvider(lambda _scene_id: FRAGMENT)
+    job = tmp_path / "tenant-a" / "job" / "media"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(provider.fetch, scene, i, job, 64, 96) for i, scene in enumerate(("one", "two"))]
+        results = [future.result() for future in futures]
+    digest = scene_digest(compose_scene(FRAGMENT, canvas=(64, 96)))
+    assert calls == [job / "doodle" / f"{digest}.png"]
+    assert results[0].path == results[1].path == calls[0]
+    assert provider.fetch("one", 0, job, 96, 64).path != calls[0]
+    other = tmp_path / "tenant-b" / "job" / "media"
+    assert provider.fetch("one", 0, other, 64, 96).path == other / "doodle" / f"{digest}.png"
+    calls[0].write_bytes(b"partial")
+    assert provider.fetch("two", 1, job, 64, 96).path == calls[0]
+    assert len(calls) == 4
+
+
+def test_doodle_is_opt_in_and_requires_manifest(tmp_path, monkeypatch):
+    assert build_providers(Settings(pipeline="legacy")).media.name == "procedural"
+    monkeypatch.setenv("VS_MEDIA_PROVIDER", "doodle")
+    with pytest.raises(ProviderError, match="VS_DOODLE_SCENES_FILE is required") as exc:
+        build_providers(Settings(pipeline="legacy", doodle_scenes_file=None))
+    assert not exc.value.retryable
+    manifest = tmp_path / "scenes.json"
+    manifest.write_text('{"one": 1}', encoding="utf-8")
+    monkeypatch.setenv("VS_DOODLE_SCENES_FILE", str(manifest))
+    with pytest.raises(ProviderError, match="SVG fragment strings"):
+        build_providers(Settings(pipeline="legacy"))
+    manifest.write_text(json.dumps({"one": FRAGMENT}), encoding="utf-8")
+    assert isinstance(build_providers(Settings(pipeline="legacy")).media, doodle.SvgKitMediaProvider)
+    deps = build_providers(Settings(pipeline="director", openrouter_api_key="unused", pexels_api_key="unused"))
+    assert deps.director is not None and deps.director.fallback_media is deps.media and deps.director.stock is None
+
+
+@pytest.mark.render
+def test_fetch_returns_png_with_provenance_and_reuses_it(tmp_path, chromium, monkeypatch):
+    provider = doodle.SvgKitMediaProvider({"scene": FRAGMENT, "alias": FRAGMENT})
+    asset = provider.fetch("scene", 0, tmp_path, 640, 360)
+    assert asset.kind == "image"
+    assert asset.provenance.model_dump(exclude_none=True) == {"source": "doodle-kit", "license": "generated"}
+    with Image.open(asset.path) as image:
+        assert (image.format, image.size) == ("PNG", (640, 360))
+        assert image.getpixel((10, 10))[:3] == (163, 163, 163)
+        assert image.getpixel((250, 180))[:3] == (255, 255, 255)
+    monkeypatch.setattr(doodle, "rasterize_svg", _no_browser)
+    assert provider.fetch("alias", 1, tmp_path, 640, 360) == asset
+
+
+@pytest.mark.render
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg/ffprobe")
+def test_director_doodle_renders_two_scene_landscape_mp4(tmp_path, chromium):
+    replies = {row["step"]: row["reply"] for row in fx.scripted()}
+    shot_plan = ShotList.model_validate(replies["shots"])
+    # Begin after planning, with two pre-written scenes and their timing supplied offline.
+    shots = shot_plan.model_copy(update={"shots": shot_plan.shots[:2]})
+    manifest = tmp_path / "scenes.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                shot.query: (FIXTURES / filename).read_text(encoding="utf-8")
+                for shot, filename in zip(shots.shots, ("s004.svgfrag", "s011.svgfrag"), strict=True)
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = fx.settings(
+        tmp_path,
+        media_provider="doodle",
+        doodle_scenes_file=manifest,
+        openrouter_api_key="unused",
+        pexels_api_key="unused",
+    )
+    providers = build_providers(settings)
+    deps = providers.director
+    assert deps is not None and deps.fallback_media is providers.media and deps.stock is None
+    offline, chat = fx.deps([])
+    deps.chat = offline.chat
+    ctx = Ctx(
+        topic="Why octopuses are so intelligent",
+        job_dir=tmp_path / "job",
+        settings=settings,
+        template=get_template("calm").model_copy(update={"canvas": (1920, 1080)}),
+        director=Director(deps.chat, fx.config()),
+        deps=deps,
+    )
+    script = DirectorScript.model_validate(replies["script"])
+    captions = [line.text for line in script.lines[:2]]
+    wav = fx.ToneTTS(speed=1).synthesize(" ".join(captions), ctx.job_dir / "audio" / "narration.wav")
+    duration = wav_duration_ms(wav)
+    cut = duration // 2
+    times = [(0, cut), (cut, duration - cut)]
+    ctx.artifacts.update(
+        shots=shots,
+        verify=Verification(method="skipped", script=script),
+        angle=AnglePlan(angle=Angle.model_validate(replies["angle"])),
+        voice=Voice(
+            voice=None,
+            speed=1,
+            wpm=172,
+            loudness_lufs=-16,
+            file="audio/narration.wav",
+            sha256=hashlib.sha256(wav.read_bytes()).hexdigest(),
+            lines=[
+                VoiceLine(beat=shot.beat, file="audio/narration.wav", start_ms=start, duration_ms=length, words=7)
+                for shot, (start, length) in zip(shots.shots, times, strict=True)
+            ],
+        ),
+        timing=Timing(
+            method="estimate",
+            shots=[
+                TimedShot(shot=shot.id, start_ms=start, duration_ms=length)
+                for shot, (start, length) in zip(shots.shots, times, strict=True)
+            ],
+            captions=[
+                CaptionCue(text=text, start_ms=start, duration_ms=length)
+                for text, (start, length) in zip(captions, times, strict=True)
+            ],
+            duration_ms=duration,
+        ),
+    )
+    ctx.artifacts["assets"] = media.run_assets(ctx, "")
+    ctx.artifacts["vision"] = media.run_vision(ctx, "")
+    assembly = assemble.run_assembly(ctx, "")
+    timeline = Timeline.model_validate_json((ctx.job_dir / assembly.timeline).read_text())
+    assert len(timeline.visuals()) == 2
+    assert [cap.text for cap in timeline.captions()] == captions
+    assert chat.calls == []
+    for clip in timeline.visuals():
+        asset = timeline.asset(clip.asset_id)
+        assert asset.provenance.model_dump(exclude_none=True) == {"source": "doodle-kit", "license": "generated"}
+        with Image.open(ctx.job_dir / asset.path) as image:
+            assert image.size == (1920, 1080)
+    info = verify_output(ctx.job_dir / assembly.output, timeline)  # ffprobe, including yuv420p and duration
+    assert (info["width"], info["height"], info["video_codec"], info["audio_codec"]) == (1920, 1080, "h264", "aac")

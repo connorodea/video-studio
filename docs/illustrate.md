@@ -32,7 +32,28 @@ element instance, including filters in inline styles and on elements inside kit 
 The drawing limits are roughly four times the measured peaks across all 103 scenes. The prototypes
 contain no `points` lists, so that limit allows up to 256 coordinate pairs for polylines and polygons.
 
-The next PR will rasterize scenes through the sandboxed Chromium renderer. Rasterization must also run
-with a wall-clock timeout and a memory limit, because static accounting cannot fully bound renderer
-cost. Later PRs will connect the media provider and illustrated-explainer template. Bundling an OFL font
-file remains a follow-up.
+## Opt in to doodle media
+
+PR 3 adds the `doodle` provider for pre-written scenes. Set `VS_MEDIA_PROVIDER=doodle` and point
+`VS_DOODLE_SCENES_FILE` at a deployment-owned UTF-8 JSON object mapping scene IDs to SVG fragments.
+
+```json
+{
+  "intro": "<rect width=\"1080\" height=\"1920\" fill=\"#f4c19c\"/><use href=\"#head-happy\" x=\"540\" y=\"800\"/>"
+}
+```
+
+The default provider is `procedural`. With doodle enabled, use the scene ID as a visual note such as
+`[intro]` in an own-script job, or as the shot's exact `query` in a Director plan with pre-written scenes.
+Write each fragment for the job's canvas. Python callers can inject a mapping or a callable that takes
+the scene ID into `SvgKitMediaProvider`. Later PRs will add scene writing and the illustrated-explainer template.
+
+Install the graphics renderer's Playwright Chromium headless shell. If Playwright is installed outside
+`web/node_modules`, set `VS_PLAYWRIGHT_MODULE` to its `@playwright/test/index.mjs`. Still capture uses the
+shared headless Chromium runner with a CSP that blocks external resources and data URLs, plus its
+network and WebRTC controls. Capture has a 30-second wall-clock deadline, a 128 MiB V8 old-space limit,
+and a 32 MiB PNG size cap.
+
+The provider stores PNGs by `scene_digest` within the job's media work directory, with provenance
+`{"source": "doodle-kit", "license": "generated"}`. A missing or unsafe fragment fails permanently.
+Capture timeouts are retryable. Bundling an OFL font file remains a follow-up.

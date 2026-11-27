@@ -19,15 +19,19 @@ def _doodle_kit() -> tuple[str, Mapping[str, ExpansionCost]]:
     return defs, kit_expansions(defs)
 
 
+def validate_canvas(width: int, height: int) -> None:
+    if any(type(dimension) is not int or dimension <= 0 for dimension in (width, height)):
+        raise ValueError("canvas dimensions must be positive integers")
+    if max(width, height) > _MAX_CANVAS_DIMENSION or width * height > _MAX_CANVAS_PIXELS:
+        raise ValueError("canvas exceeds 3840 pixels per side or 8.3 megapixels")
+
+
 def compose_scene(fragment: str, *, canvas: tuple[int, int] = (1920, 1080), kit: str = "doodle") -> str:
     """Compose a standalone SVG on a canvas measured in pixels."""
     if kit != "doodle":
         raise ValueError("unknown illustration kit")
     width, height = canvas
-    if any(type(dimension) is not int or dimension <= 0 for dimension in (width, height)):
-        raise ValueError("canvas dimensions must be positive integers")
-    if max(width, height) > _MAX_CANVAS_DIMENSION or width * height > _MAX_CANVAS_PIXELS:
-        raise ValueError("canvas exceeds 3840 pixels per side or 8.3 megapixels")
+    validate_canvas(width, height)
     defs, expansions = _doodle_kit()
     safe_fragment = sanitize_fragment(fragment, kit=expansions)
     return (
