@@ -254,3 +254,76 @@ def test_real_mp4_rejects_decoder_errors_even_with_valid_metadata(tmp_path):
     with pytest.raises(measure.MeasureError) as exc:
         measure.measure(video)
     assert not exc.value.retryable
+
+
+@pytest.mark.render
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="needs ffmpeg and ffprobe")
+@pytest.mark.parametrize(("black_frames", "tail"), [(15, True), (16, True), (15, False), (16, False)])
+def test_blackout_duration_includes_the_last_displayed_frame(tmp_path, black_frames, tail):
+    video = tmp_path / "blackout.mp4"
+    sources = [
+        "testsrc2=size=160x288:rate=30:duration=2",
+        f"color=c=black:size=160x288:rate=30:duration={black_frames / 30}",
+    ]
+    if not tail:
+        sources.append("testsrc2=size=160x288:rate=30:duration=1")
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+    for source in sources:
+        cmd += ["-f", "lavfi", "-i", source]
+    duration = 2 + black_frames / 30 + (0 if tail else 1)
+    cmd += ["-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={duration}"]
+    cmd += [
+        "-filter_complex",
+        "".join(f"[{i}:v]" for i in range(len(sources))) + f"concat=n={len(sources)}:v=1:a=0[v]",
+        "-map",
+        "[v]",
+        "-map",
+        f"{len(sources)}:a",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        str(video),
+    ]
+    subprocess.run(cmd, check=True, capture_output=True, timeout=30)
+    report = measure.measure(video)
+    assert report.duration_s == pytest.approx(duration, abs=0.002)
+    assert len(report.black) == 1
+    assert report.black[0].start_s == pytest.approx(2)
+    assert report.black[0].seconds == pytest.approx(black_frames / 30, abs=0.001)
+    assert bool(report.problems()) == (black_frames > 15)
+
+
+def test_terminal_blackout_excludes_audio_only_tail(tmp_path, monkeypatch):
+    monkeypatch.setattr(measure, "_stderr", lambda args: "lavfi.black_start=2\nblack_start:2 black_end:2.5")
+    monkeypatch.setattr(measure.shutil, "which", lambda _: "ffprobe")
+
+    def probe(cmd, timeout):
+        assert "v:0" in cmd and "stream=duration" in cmd
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"2.533333\n")
+
+    monkeypatch.setattr(measure, "_run", probe)
+    assert measure.black_stretches(tmp_path / "video.mp4") == [measure.Stretch(2, 2.533333)]
+
+
+@pytest.mark.parametrize("duration", [b"N/A", b"nan", b"inf", b"0", b"1.9"])
+def test_unverifiable_terminal_blackout_fails_closed(tmp_path, monkeypatch, duration):
+    monkeypatch.setattr(measure, "_stderr", lambda args: "lavfi.black_start=2\nblack_start:2 black_end:2.5")
+    monkeypatch.setattr(measure.shutil, "which", lambda _: "ffprobe")
+    monkeypatch.setattr(measure, "_run", lambda *args: subprocess.CompletedProcess([], 0, stdout=duration))
+    with pytest.raises(measure.MeasureError, match="Cannot verify terminal black stretch"):
+        measure.black_stretches(tmp_path / "video.mp4")
+
+
+def test_short_closed_blackout_does_not_trigger_eof_probe(tmp_path, monkeypatch):
+    monkeypatch.setattr(measure, "_stderr", lambda args: "lavfi.black_start=1\nlavfi.black_end=1.033333")
+
+    def unexpected(*args):
+        pytest.fail("closed blackout reached ffprobe")
+
+    monkeypatch.setattr(measure, "_run", unexpected)
+    assert measure.black_stretches(tmp_path / "video.mp4") == []
