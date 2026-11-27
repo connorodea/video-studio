@@ -351,6 +351,9 @@ def run_director(
 
     try:
         for group in GROUPS:
+            # Cached groups must observe cancellation too; they never call attempt().
+            if is_cancelled():
+                raise Cancelled(group[0])
             start = 0
             # Failed groups bypass passed(); do not rerun timing while an old
             # downstream artifact remains marked passed and could be reused.
@@ -389,8 +392,13 @@ def run_director(
                 log.info("director retry", extra={"stage": stage, "group": group[0], "try": tries + 1})
             if until in group:
                 break
+        # A cancellation during the final stage (or plan-only group) must not return success.
+        if is_cancelled():
+            raise Cancelled(group[-1])
         if until is None:
             summary = _verify_published_output(ctx, state.records["publish"].attempts)
+            if is_cancelled():
+                raise Cancelled("publish")
     except (ProviderError, Cancelled) as exc:
         if not isinstance(exc, Cancelled) and not getattr(exc, "retryable", False):
             stage = getattr(exc, "stage", None) or next((s for s in ORDER if state.records[s].status != "passed"), "")
