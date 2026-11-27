@@ -7,7 +7,7 @@ import pytest
 from video_studio.director import assemble, shots
 from video_studio.director.llm import CapReached
 from video_studio.director.measure import MediaReport, Stretch
-from video_studio.director.models import FinalReview
+from video_studio.director.models import FinalQA, FinalReview
 from video_studio.providers.base import ProviderError
 from video_studio.timeline import Asset, AudioClip, Provenance, Timeline, VisualClip
 
@@ -100,7 +100,11 @@ def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkey
         topic="fixture",
         artifacts={"assembly": SimpleNamespace(output="output.mp4", timeline="timeline.json")},
         note=lambda *_: None,
-        director=SimpleNamespace(can_afford=lambda _: True, ask=ask),
+        director=SimpleNamespace(
+            can_afford=lambda _: True,
+            ask=ask,
+            config=SimpleNamespace(threshold=lambda _, default: default),
+        ),
     )
     silence = [Stretch(10, 14)] if mode == "silence" else []
     monkeypatch.setattr(assemble, "measure", lambda _: MediaReport(duration_s=30, loudness_lufs=-16, silent=silence))
@@ -112,6 +116,39 @@ def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkey
             assemble.run_final_qa(ctx, "")
     else:
         qa = assemble.run_final_qa(ctx, "")
-        assert (qa.review is None) == (mode == "cap")
+        assert (qa.review is None) == (mode in {"cap", "silence"})
         assert qa.media["problems"] == (["silent mix during narration (4.000s at 10.000s)"] if silence else [])
-    assert len(seen) == 8 and seen[0] == 1 and seen[-1] == 29
+        gate = assemble.gate_final_qa(ctx, qa)
+        assert gate.passed == (mode != "silence")
+        assert gate.final == (mode == "silence")
+    if mode == "silence":
+        assert seen == []
+    else:
+        assert len(seen) == 8 and seen[0] == 1 and seen[-1] == 29
+
+@pytest.mark.parametrize("with_review", [False, True])
+@pytest.mark.parametrize(
+    ("lufs", "problems", "unheard", "overlaps", "wer", "passed", "terminal"),
+    [
+        (-16.0, [], [], 0, None, True, False),
+        (-30.0, ["loudness -30.0 LUFS is outside -26..-14 LUFS"], [], 0, None, False, False),
+        (float("-inf"), ["loudness -inf LUFS is outside -26..-14 LUFS"], [], 0, None, False, True),
+        (-16.0, ["silent mix during narration (4.000s at 10.000s)"], [], 0, None, False, True),
+        (-30.0, ["loudness -30.0 LUFS", "black picture 1.0s at 0.0s"], [], 0, None, False, True),
+        (-16.0, [], [1], 0, None, False, True),
+        (-16.0, [], [], 1, None, False, True),
+        (-16.0, [], [], 0, 0.5, False, True),
+    ],
+)
+def test_final_qa_only_retries_repairable_defects(with_review, lufs, problems, unheard, overlaps, wer, passed, terminal):
+    ctx = SimpleNamespace(director=SimpleNamespace(config=SimpleNamespace(threshold=lambda _, default: default)))
+    qa = FinalQA(
+        media={"loudness_lufs": lufs, "problems": problems},
+        review=_review([0]) if with_review else None,
+        unheard_lines=unheard,
+        caption_overlaps=overlaps,
+        transcript_wer=wer,
+    )
+    gate = assemble.gate_final_qa(ctx, qa)
+    assert gate.passed == passed
+    assert gate.final == terminal

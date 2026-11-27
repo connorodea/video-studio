@@ -7,6 +7,7 @@ failed final QA re-runs assembly once with the fixes it can make (narration gain
 
 import json
 import logging
+import math
 import re
 import shutil
 import subprocess
@@ -218,7 +219,7 @@ def run_assembly(ctx: Ctx, feedback: str) -> Assembly:
         gain, box = prior_asm.narration_gain_db, prior_asm.caption_box
         lufs = previous.media.get("loudness_lufs")
         lo, hi = -26.0, -14.0
-        if isinstance(lufs, (int, float)) and not lo <= lufs <= hi:
+        if isinstance(lufs, (int, float)) and math.isfinite(lufs) and not lo <= lufs <= hi:
             gain = round(gain + (-16.0 - lufs), 1)
         if previous.review and sum(not f.caption_legible for f in previous.review.frames) > 0:
             box = True
@@ -349,6 +350,24 @@ def _validate_frame_review(review: FinalReview, count: int) -> None:
         raise ProviderError("Final QA must score every sampled frame exactly once", retryable=False)
 
 
+def _deterministic_problems(qa: FinalQA) -> list[str]:
+    problems = list(qa.media.get("problems", []))
+    if qa.caption_overlaps:
+        problems.append(f"{qa.caption_overlaps} caption overlap(s)")
+    problems += [f"script line {i} is missing from the audio" for i in qa.unheard_lines]
+    if qa.transcript_wer is not None and qa.transcript_wer > MAX_WER:
+        problems.append(f"transcript differs from the script (word error rate {qa.transcript_wer:.0%})")
+    return problems
+
+
+def _terminal_qa_failure(qa: FinalQA, problems: list[str]) -> bool:
+    # Assembly can change gain and caption contrast, but cannot recover missing
+    # speech, broken timing, or invalid pictures. Silence has no finite gain fix.
+    lufs = qa.media.get("loudness_lufs")
+    finite = isinstance(lufs, (int, float)) and math.isfinite(lufs)
+    return any(not (p.startswith("loudness ") and finite) for p in problems)
+
+
 def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
     from video_studio.director.shots import final_script
 
@@ -376,6 +395,19 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
         for i, line in enumerate(script.lines)
         if heard is not None and not (was_heard(line.text, heard) or was_heard(line.spoken, heard))
     ]
+    narration_spans = [
+        Stretch(c.start_ms / 1000, (c.start_ms + c.duration_ms) / 1000)
+        for c in tl.audio()
+        if c.asset_id == "narration"
+    ]
+    qa = FinalQA(
+        media=report.to_dict(narration_spans=narration_spans),
+        transcript_wer=error_rate,
+        unheard_lines=unheard,
+        caption_overlaps=_caption_overlaps(tl),
+    )
+    if _terminal_qa_failure(qa, _deterministic_problems(qa)):
+        return qa  # Do not spend on vision when a deterministic failure is terminal.
     review = None
     if ctx.director.can_afford("vision"):  # about a cent: kept in saver mode, dropped only at the cap
         times = _qa_sample_times(tl.visuals())
@@ -401,27 +433,16 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
             review = None
         if review is not None:
             _validate_frame_review(review, len(times))
-    narration_spans = [
-        Stretch(c.start_ms / 1000, (c.start_ms + c.duration_ms) / 1000)
-        for c in tl.audio()
-        if c.asset_id == "narration"
-    ]
-    return FinalQA(
-        media=report.to_dict(narration_spans=narration_spans),
-        review=review,
-        transcript_wer=error_rate,
-        unheard_lines=unheard,
-        caption_overlaps=_caption_overlaps(tl),
-    )
+    qa.review = review
+    return qa
 
 
 def gate_final_qa(ctx: Ctx, qa: FinalQA) -> GateResult:
-    deterministic = list(qa.media.get("problems", []))
-    if qa.caption_overlaps:
-        deterministic.append(f"{qa.caption_overlaps} caption overlap(s)")
-    deterministic += [f"script line {i} is missing from the audio" for i in qa.unheard_lines]
-    if qa.transcript_wer is not None and qa.transcript_wer > MAX_WER:
-        deterministic.append(f"transcript differs from the script (word error rate {qa.transcript_wer:.0%})")
+    deterministic = _deterministic_problems(qa)
+    if _terminal_qa_failure(qa, deterministic):
+        gate = checked(deterministic)
+        gate.final = True
+        return gate
     threshold = ctx.director.config.threshold("final_qa", FINAL_THRESHOLD)
     if qa.review is None:
         return judged(None, threshold, [], deterministic=deterministic)
