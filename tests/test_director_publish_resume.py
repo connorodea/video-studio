@@ -9,7 +9,7 @@ from tests import director_fixtures as fx
 from tests.test_director_runner import _run, fast_render as fast_render
 from video_studio.director import assemble
 from video_studio.director.models import FinalQA, Published
-from video_studio.director.runner import GateFailed, _check_cached_publish
+from video_studio.director.runner import GateFailed, _check_cached_publish, _verify_published_output
 
 
 @pytest.mark.parametrize("defect", ["none", "output", "timeline", "captions", "old_qa", "null_publish"])
@@ -114,3 +114,66 @@ def test_cached_publish_rejects_changed_nonempty_sidecars(tmp_path, defect):
         with pytest.raises(GateFailed, match="sidecars differ") as exc:
             _check_cached_publish(ctx, 1)
         assert exc.value.stage == "publish" and not exc.value.retryable
+
+
+@pytest.mark.parametrize("defect", ["none", "output", "timeline", "missing", "probe", "no_qa"])
+def test_final_verification_binds_summary_to_reviewed_bytes(tmp_path, monkeypatch, defect):
+    from video_studio import render, timeline
+
+    ctx = SimpleNamespace(job_dir=tmp_path, artifacts={})
+    for name in ("output.mp4", "timeline.json"):
+        (tmp_path / name).write_text("reviewed")
+    hashes = assemble._qa_artifact_hashes(tmp_path)
+    if defect != "no_qa":
+        ctx.artifacts["final_qa"] = FinalQA(media={"artifact_sha256": hashes})
+    tl = SimpleNamespace(captions=lambda: [1, 2], visuals=lambda: [1])
+    monkeypatch.setattr(timeline.Timeline, "model_validate_json", lambda _: tl)
+
+    def probe(path, parsed):
+        assert parsed is tl
+        if defect == "output":
+            path.write_text("replacement")
+        elif defect == "timeline":
+            (tmp_path / "timeline.json").write_text("replacement")
+        elif defect == "missing":
+            path.unlink()
+        elif defect == "probe":
+            raise render.RenderError("invalid export")
+        return {"width": 1080}
+
+    monkeypatch.setattr(render, "verify_output", probe)
+
+    def forbid_buffering(path):
+        pytest.fail(f"Final verification buffered {path.name}")
+
+    monkeypatch.setattr(type(tmp_path), "read_bytes", forbid_buffering)
+    if defect == "none":
+        assert _verify_published_output(ctx, 1) == {
+            "width": 1080,
+            "sha256": hashes["output.mp4"],
+            "captions": 2,
+            "scenes": 1,
+        }
+    else:
+        with pytest.raises(GateFailed) as exc:
+            _verify_published_output(ctx, 1)
+        assert exc.value.stage == "publish" and not exc.value.retryable
+
+
+@pytest.mark.parametrize("name", ["output.mp4", "timeline.json"])
+def test_final_verification_failure_is_persisted_by_runner(tmp_path, fast_render, monkeypatch, name):
+    from video_studio import render
+
+    def probe(path, tl):
+        (path.parent / name).write_text("replacement")
+        return {"width": tl.width}
+
+    monkeypatch.setattr(render, "verify_output", probe)
+    with pytest.raises(GateFailed, match="changed before final verification") as exc:
+        _run(tmp_path, fx.scripted())
+    assert exc.value.stage == "publish" and not exc.value.retryable
+    job = tmp_path / "job"
+    state = json.loads((job / "director" / "state.json").read_text())
+    summary = json.loads((job / "director" / "summary.json").read_text())
+    assert state["failed"]["stage"] == summary["failed"]["stage"] == "publish"
+    assert not (job / "verify.json").exists()
