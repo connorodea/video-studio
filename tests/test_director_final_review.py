@@ -1,11 +1,15 @@
 """Final visual review covers the timeline and cannot silently omit a sampled frame."""
 
+from types import SimpleNamespace
+
 import pytest
 
-from video_studio.director import assemble
+from video_studio.director import assemble, shots
+from video_studio.director.llm import CapReached
+from video_studio.director.measure import MediaReport
 from video_studio.director.models import FinalReview
 from video_studio.providers.base import ProviderError
-from video_studio.timeline import VisualClip
+from video_studio.timeline import Asset, Provenance, Timeline, VisualClip
 
 
 def _clips(count):
@@ -31,10 +35,7 @@ def test_no_visuals_fails_before_the_judge():
 def _review(indices):
     return FinalReview.model_validate(
         {
-            "frames": [
-                {"index": i, "visual": 8, "caption_legible": True, "matches_narration": 8}
-                for i in indices
-            ],
+            "frames": [{"index": i, "visual": 8, "caption_legible": True, "matches_narration": 8} for i in indices],
             "total": 9,
         }
     )
@@ -50,3 +51,55 @@ def test_incomplete_duplicate_or_unknown_review_indices_fail(indices):
 @pytest.mark.parametrize("indices", [[0, 1, 2], [2, 0, 1]])
 def test_complete_review_is_order_independent(indices):
     assemble._validate_frame_review(_review(indices), 3)
+
+
+@pytest.mark.parametrize("mode", ["complete", "incomplete", "cap"])
+def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkeypatch, mode):
+    tl = Timeline(
+        duration_ms=30_000,
+        assets=[
+            Asset(
+                id="v", kind="image", path="fixture.jpg", sha256="0" * 64,
+                provenance=Provenance(source="test", license="generated"),
+            )
+        ],
+        items=_clips(15),
+    )
+    (tmp_path / "timeline.json").write_text(tl.model_dump_json())
+    seen = []
+
+    def sample(_out, times, dest):
+        seen.extend(times)
+        dest.mkdir(parents=True)
+        frames = []
+        for i in range(len(times)):
+            frame = dest / f"frame_{i}.jpg"
+            frame.write_bytes(b"fixture")
+            frames.append(frame)
+        return frames
+
+    def ask(_step, _role, _system, user, _schema, _temperature, images):
+        assert len(images) == 8
+        assert "at 29.0s" in user
+        if mode == "cap":
+            raise CapReached("fixture cap")
+        return _review(list(range(8 if mode == "complete" else 7)))
+
+    ctx = SimpleNamespace(
+        job_dir=tmp_path,
+        topic="fixture",
+        artifacts={"assembly": SimpleNamespace(output="output.mp4", timeline="timeline.json")},
+        note=lambda *_: None,
+        director=SimpleNamespace(can_afford=lambda _: True, ask=ask),
+    )
+    monkeypatch.setattr(assemble, "measure", lambda _: MediaReport(duration_s=30, loudness_lufs=-16))
+    monkeypatch.setattr(assemble, "_transcript", lambda *_: None)
+    monkeypatch.setattr(assemble, "sample_frames", sample)
+    monkeypatch.setattr(shots, "final_script", lambda _: SimpleNamespace(lines=[]))
+    if mode == "incomplete":
+        with pytest.raises(ProviderError, match="every sampled frame exactly once"):
+            assemble.run_final_qa(ctx, "")
+    else:
+        qa = assemble.run_final_qa(ctx, "")
+        assert (qa.review is None) == (mode == "cap")
+    assert len(seen) == 8 and seen[0] == 1 and seen[-1] == 29
