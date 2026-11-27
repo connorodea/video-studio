@@ -18,7 +18,7 @@ def test_cached_publish_rechecks_manifest_and_binding(tmp_path, defect):
     files = assemble._publish_files(ctx)
     for name in files:
         (tmp_path / name).write_text("fixture")
-    ctx.artifacts["publish"] = Published(files=files)
+    ctx.artifacts["publish"] = Published(files=files, sidecar_sha256=assemble._publish_sidecar_hashes(tmp_path, files))
     ctx.artifacts["final_qa"] = FinalQA(media={"artifact_sha256": assemble._qa_artifact_hashes(tmp_path)})
     if defect in {"output", "timeline"}:
         name = "output.mp4" if defect == "output" else "timeline.json"
@@ -68,3 +68,49 @@ def test_completed_director_resume_revalidates_publication(tmp_path, fast_render
         assert (job / "output.mp4").read_bytes() == b"different nonempty video"
     elif defect == "captions":
         assert not (job / "captions.srt").exists()
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "none",
+        "captions.srt",
+        "media.json",
+        "script.json",
+        "narration.json",
+        "research.json",
+        "verification.json",
+        "description.txt",
+        "missing_binding",
+        "partial_binding",
+        "extra_binding",
+    ],
+)
+def test_cached_publish_rejects_changed_nonempty_sidecars(tmp_path, defect):
+    ctx = SimpleNamespace(job_dir=tmp_path, sheet=object(), artifacts={})
+    files = assemble._publish_files(ctx)
+    for name in files:
+        (tmp_path / name).write_text("fixture")
+    (tmp_path / "script.json").write_text(json.dumps({"title": "T", "sentences": ["A"], "claims": [["c1"]]}))
+    (tmp_path / "verification.json").write_text(
+        json.dumps({"passed": True, "final": {"title": "T", "sentences": [{"text": "A", "claims": ["c1"]}]}})
+    )
+    binding = assemble._publish_sidecar_hashes(tmp_path, files)
+    ctx.artifacts["final_qa"] = FinalQA(media={"artifact_sha256": assemble._qa_artifact_hashes(tmp_path)})
+    if defect == "missing_binding":
+        binding.clear()
+    elif defect == "partial_binding":
+        binding.pop("media.json")
+    elif defect == "extra_binding":
+        binding["unexpected.json"] = "abc"
+    elif defect != "none":
+        # Even a still-valid research/script JSON with unchanged approved claims must match the export.
+        with (tmp_path / defect).open("a") as f:
+            f.write(" ")
+    ctx.artifacts["publish"] = Published(files=files, sidecar_sha256=binding)
+    if defect == "none":
+        _check_cached_publish(ctx, 1)
+    else:
+        with pytest.raises(GateFailed, match="sidecars differ") as exc:
+            _check_cached_publish(ctx, 1)
+        assert exc.value.stage == "publish" and not exc.value.retryable

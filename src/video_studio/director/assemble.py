@@ -530,7 +530,8 @@ def run_publish(ctx: Ctx, feedback: str) -> Published:
     cues = [Cue(c.text, c.start_ms, c.duration_ms) for c in tl.captions()]
     cues += [Cue(c.srt_text(), c.start_ms, c.duration_ms) for c in tl.cards() if c.role == "sources"]
     (ctx.job_dir / "captions.srt").write_text(to_srt(cues))
-    return Published(files=_publish_files(ctx))
+    files = _publish_files(ctx)
+    return Published(files=files, sidecar_sha256=_publish_sidecar_hashes(ctx.job_dir, files))
 
 
 def _publish_files(ctx: Ctx) -> list[str]:
@@ -540,6 +541,20 @@ def _publish_files(ctx: Ctx) -> list[str]:
     if ctx.sheet is not None:
         files += ["research.json", "verification.json", "description.txt"]
     return files
+
+
+def _publish_sidecar_hashes(job_dir: Path, files: list[str]) -> dict[str, str]:
+    """Bind exported metadata and captions; final QA already binds the video and timeline."""
+    hashes = {}
+    for name in files:
+        if name in {"output.mp4", "timeline.json"}:
+            continue
+        try:
+            with (job_dir / name).open("rb") as artifact:
+                hashes[name] = hashlib.file_digest(artifact, "sha256").hexdigest()
+        except OSError as exc:
+            raise ProviderError(f"Publication cannot read {name}", retryable=False) from exc
+    return hashes
 
 
 def gate_publish(ctx: Ctx, p: Published) -> GateResult:
@@ -580,6 +595,12 @@ def gate_publish(ctx: Ctx, p: Published) -> GateResult:
                 problems.append("Research verification does not approve the published script")
         except (OSError, ValueError, KeyError, TypeError):
             problems.append("Research verification cannot be read or is invalid")
+    if not problems:
+        try:
+            if _publish_sidecar_hashes(ctx.job_dir, expected) != p.sidecar_sha256:
+                problems.append("Published sidecars differ from the saved export binding")
+        except ProviderError as exc:
+            problems.append(str(exc))
     gate = checked(problems)
     # Publication can rewrite the manifest but cannot recreate upstream evidence.
     gate.final = not gate.passed

@@ -179,6 +179,7 @@ def test_publish_requires_complete_nonempty_manifest(tmp_path, researched, defec
             json.dumps({"passed": True, "final": {"title": "T", "sentences": [{"text": "A", "claims": ["c1"]}]}})
         )
     ctx.artifacts = {"final_qa": FinalQA(media={"artifact_sha256": assemble._qa_artifact_hashes(tmp_path)})}
+    binding = assemble._publish_sidecar_hashes(tmp_path, files)
     target = "research.json" if researched else "captions.srt"
     if defect == "missing":
         (tmp_path / target).unlink()
@@ -190,7 +191,7 @@ def test_publish_requires_complete_nonempty_manifest(tmp_path, researched, defec
         files.append(target)
     elif defect == "unexpected":
         files.append("../outside.json")
-    gate = assemble.gate_publish(ctx, Published(files=files))
+    gate = assemble.gate_publish(ctx, Published(files=files, sidecar_sha256=binding))
     assert gate.passed == (defect == "none")
     assert gate.final == (defect != "none")
 
@@ -243,7 +244,8 @@ def test_publish_requires_exact_reviewed_artifact_bytes(tmp_path, defect):
         hashes.pop("timeline.json")
     elif defect == "no_qa":
         ctx.artifacts.clear()
-    gate = assemble.gate_publish(ctx, Published(files=files))
+    binding = assemble._publish_sidecar_hashes(tmp_path, files)
+    gate = assemble.gate_publish(ctx, Published(files=files, sidecar_sha256=binding))
     assert gate.passed == (defect == "none")
     assert gate.final == (defect != "none")
     if defect != "none":
