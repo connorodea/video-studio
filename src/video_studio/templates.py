@@ -359,6 +359,16 @@ TEMPLATES: dict[str, Template] = {
             words_per_caption=5,
             tts_words_per_minute=150,
             tail_ms=0,
+            # Deliberately light so the flat doodle palette stays true: no colour grade (a LUT would shift the
+            # palette), a faint grain, soft pack flashes and a quiet ducked bed. Without the pack: plain fades.
+            effects=EffectsSpec(
+                transitions=_FILM_FLASHES,
+                transition_opacity=0.25,
+                overlays=[OverlayLayer(choices=["overlay-16mm-film-grain"], opacity=0.12)],
+                music=_MUSIC,
+                music_gain_db=-26.0,
+            ),
+            transition="fade",
         ),
     )
 }
