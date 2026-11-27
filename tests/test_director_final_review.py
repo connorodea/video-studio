@@ -53,7 +53,7 @@ def test_complete_review_is_order_independent(indices):
     assemble._validate_frame_review(_review(indices), 3)
 
 
-@pytest.mark.parametrize("mode", ["complete", "incomplete", "cap", "silence"])
+@pytest.mark.parametrize("mode", ["complete", "incomplete", "cap", "silence", "changed"])
 def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkeypatch, mode):
     tl = Timeline(
         duration_ms=30_000,
@@ -76,6 +76,7 @@ def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkey
         items=[*_clips(15), AudioClip(asset_id="narration", start_ms=0, duration_ms=28_000)],
     )
     (tmp_path / "timeline.json").write_text(tl.model_dump_json())
+    (tmp_path / "output.mp4").write_bytes(b"reviewed video")
     seen = []
 
     def sample(_out, times, dest):
@@ -93,7 +94,9 @@ def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkey
         assert "at 29.0s" in user
         if mode == "cap":
             raise CapReached("fixture cap")
-        return _review(list(range(8 if mode == "complete" else 7)))
+        if mode == "changed":
+            (tmp_path / "output.mp4").write_bytes(b"replacement video")
+        return _review(list(range(8 if mode in {"complete", "changed"} else 7)))
 
     ctx = SimpleNamespace(
         job_dir=tmp_path,
@@ -114,8 +117,13 @@ def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkey
     if mode == "incomplete":
         with pytest.raises(ProviderError, match="every sampled frame exactly once"):
             assemble.run_final_qa(ctx, "")
+    elif mode == "changed":
+        with pytest.raises(ProviderError, match="artifacts changed during review") as exc:
+            assemble.run_final_qa(ctx, "")
+        assert not exc.value.retryable
     else:
         qa = assemble.run_final_qa(ctx, "")
+        assert qa.media["artifact_sha256"] == assemble._qa_artifact_hashes(tmp_path)
         assert (qa.review is None) == (mode in {"cap", "silence"})
         assert qa.media["problems"] == (["silent mix during narration (4.000s at 10.000s)"] if silence else [])
         gate = assemble.gate_final_qa(ctx, qa)
@@ -170,6 +178,7 @@ def test_publish_requires_complete_nonempty_manifest(tmp_path, researched, defec
         (tmp_path / "verification.json").write_text(
             json.dumps({"passed": True, "final": {"title": "T", "sentences": [{"text": "A", "claims": ["c1"]}]}})
         )
+    ctx.artifacts = {"final_qa": FinalQA(media={"artifact_sha256": assemble._qa_artifact_hashes(tmp_path)})}
     target = "research.json" if researched else "captions.srt"
     if defect == "missing":
         (tmp_path / target).unlink()
@@ -207,6 +216,35 @@ def test_publish_requires_research_audit_for_exact_script(tmp_path, defect):
     elif defect == "wrong_claims":
         audit["final"]["sentences"][0]["claims"] = ["c2"]
     (tmp_path / "verification.json").write_text("{" if defect == "malformed" else json.dumps(audit))
+    ctx.artifacts = {"final_qa": FinalQA(media={"artifact_sha256": assemble._qa_artifact_hashes(tmp_path)})}
     gate = assemble.gate_publish(ctx, Published(files=files))
     assert not gate.passed and gate.final
     assert any("Research verification" in p for p in gate.problems)
+
+
+@pytest.mark.parametrize("defect", ["none", "output", "timeline", "no_binding", "partial_binding", "no_qa"])
+def test_publish_requires_exact_reviewed_artifact_bytes(tmp_path, defect):
+    from video_studio.director.models import Published
+
+    ctx = SimpleNamespace(job_dir=tmp_path, sheet=None)
+    files = assemble._publish_files(ctx)
+    for name in files:
+        (tmp_path / name).write_text("reviewed fixture")
+    hashes = assemble._qa_artifact_hashes(tmp_path)
+    qa = FinalQA(media={"artifact_sha256": hashes})
+    ctx.artifacts = {"final_qa": qa}
+    if defect == "output":
+        (tmp_path / "output.mp4").write_text("other nonempty video")
+    elif defect == "timeline":
+        (tmp_path / "timeline.json").write_text("other nonempty timeline")
+    elif defect == "no_binding":
+        qa.media.clear()
+    elif defect == "partial_binding":
+        hashes.pop("timeline.json")
+    elif defect == "no_qa":
+        ctx.artifacts.clear()
+    gate = assemble.gate_publish(ctx, Published(files=files))
+    assert gate.passed == (defect == "none")
+    assert gate.final == (defect != "none")
+    if defect != "none":
+        assert any("Final QA" in p or "final QA" in p for p in gate.problems)
