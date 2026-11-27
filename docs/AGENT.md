@@ -7,6 +7,8 @@ call is made.
 Built so far (VS-13-001 to VS-13-007): the API below, the budget, all the tools below, grants, the audit log, the dashboard
 screens, schedules, continuous mode, alerts, the cost view and traces.
 The design is in [agent/AGENT-CONTROL-DESIGN.md](agent/AGENT-CONTROL-DESIGN.md).
+Where it is going next (one agent that runs whole faceless channels: research, channels, publishing, fan-out, autopilot):
+[agent/SHOWRUNNER.md](agent/SHOWRUNNER.md).
 
 ## Turn it on (operator)
 
@@ -231,6 +233,22 @@ These need a [grant](#grants) and do nothing without one:
 Each tool calls the same function as the HTTP route, so tenant checks, plan quotas, the medical research guardrails and
 idempotency apply unchanged. A retried tool call is one job, because its idempotency key comes from the run and the
 tool call.
+
+## Research
+
+| Tool | What it returns |
+|---|---|
+| `discover_outliers` | Saves a tenant report for one to five YouTube queries and returns up to five videos ranked by views relative to their channel's typical upload |
+| `list_outlier_reports` | Summarizes the ten newest reports for this account |
+| `get_outlier_report` | Opens a saved report by ID and returns its top five videos |
+| `inspect_reference_video` | Reads public video and channel statistics, duration, tags and timestamped chapters from a YouTube link or video ID |
+| `get_research_quota` | Shows today's server-key units used, reserved and left, and tells the agent which key source is configured |
+
+Research uses only the official YouTube Data API v3 for metadata. Video titles and chapters from descriptions reach
+the model as untrusted data. The agent gets shortened titles and a subset of tags and chapters. Research tools
+require no grant and use YouTube quota units, so they work on unattended runs in `auto` mode without consuming a
+paid action. A search whose reservation exceeds the remaining quota is refused before it reaches YouTube. Saved
+reports older than 30 days are deleted when read or listed. See [API key setup and quota settings](API.md#youtube-research).
 
 ## What it cannot do
 

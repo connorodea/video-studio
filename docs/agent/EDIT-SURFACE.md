@@ -41,6 +41,12 @@ the model to send that caption's present words.
 | `GET /v1/jobs/{job_id}/webhook` | none | webhook set-up stays with the user |
 | `GET /v1/media/{token}` | none | a download link works for anyone who holds it |
 | `POST /v1/scripts` | `write_script` | |
+| `POST /v1/intel/outliers` | `discover_outliers` | |
+| `GET /v1/intel/outliers` | `list_outlier_reports` | |
+| `GET /v1/intel/outliers/{report_id}` | `get_outlier_report` | |
+| `GET /v1/intel/reference` | `inspect_reference_video` | |
+| `GET /v1/intel/quota` | `get_research_quota` | |
+| `PUT /v1/intel/youtube-key` | none | only the user sets or clears a YouTube credential |
 | `POST /v1/drafts` | `create_draft` | |
 | `GET /v1/drafts` | `list_drafts` | |
 | `GET /v1/drafts/{draft_id}` | `get_draft` | |

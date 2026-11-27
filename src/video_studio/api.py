@@ -4,6 +4,8 @@ import math
 import threading
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -12,13 +14,13 @@ from fastapi import Path as PathParam
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
 
-from video_studio import __version__, openapi_doc
+from video_studio import __version__, intel_service, openapi_doc
 from video_studio.backpressure import RETRY_AFTER_S, InflightLimitMiddleware
 from video_studio.caption_pipeline import CaptionOptions
 from video_studio.config import get_settings
@@ -35,6 +37,7 @@ from video_studio.db import (
     utcnow,
 )
 from video_studio.edits import EditRequest
+from video_studio.intel.outliers import OutlierCandidate
 from video_studio.observability import RequestContextMiddleware, audit, bind, configure_logging, render_prometheus
 from video_studio.storage import (
     DOWNLOADABLE,
@@ -938,6 +941,85 @@ def write_script(body: ScriptCreate, tenant_id: TenantId, db: DbSession) -> Scri
     refuse_medical([result.title, *sentences])
     audit("script.written", provider=provider.name, sentences=len(sentences))
     return ScriptOut(title=result.title, text=" ".join(sentences), sentences=sentences, provider=provider.name)
+
+
+class OutlierReportOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    created_at: datetime
+    generated_at: str
+    queries: tuple[str, ...]
+    candidates: tuple[OutlierCandidate, ...]
+    quota_units_used: int
+
+
+class YouTubeKeySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    api_key: SecretStr | None
+
+    @field_validator("api_key")
+    @classmethod
+    def _validate_key(cls, key: SecretStr | None) -> SecretStr | None:
+        if key is None:
+            return None
+        raw = key.get_secret_value().strip()
+        if not (0 < len(raw) <= 256 and raw.isascii() and raw.replace("-", "").replace("_", "").isalnum()):
+            raise ValueError("provide a YouTube Data API key or null to clear it")
+        return SecretStr(raw)
+
+
+@contextmanager
+def _research_errors() -> Iterator[None]:
+    try:
+        yield
+    except intel_service.ResearchQuotaExceeded as exc:
+        headers = {"Retry-After": str(exc.retry_after_s)} if exc.retry_after_s is not None else None
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc), headers=headers) from None
+    except intel_service.ResearchNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+    except intel_service.ResearchUnavailable as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from None
+
+
+@app.post("/v1/intel/outliers", status_code=status.HTTP_201_CREATED, response_model=OutlierReportOut)
+def run_outlier_report(body: intel_service.OutlierRequest, tenant_id: TenantId, db: DbSession) -> OutlierReportOut:
+    with _research_errors():
+        return OutlierReportOut.model_validate(intel_service.run_outlier_report(db, get_settings(), tenant_id, body))
+
+
+@app.get("/v1/intel/outliers", response_model=list[intel_service.ReportSummary])
+def list_outlier_reports(tenant_id: TenantId) -> list[intel_service.ReportSummary]:
+    with _research_errors():
+        return intel_service.list_outlier_reports(get_settings(), tenant_id)
+
+
+@app.get("/v1/intel/outliers/{report_id}", response_model=OutlierReportOut)
+def get_outlier_report(report_id: uuid.UUID, tenant_id: TenantId) -> OutlierReportOut:
+    with _research_errors():
+        return OutlierReportOut.model_validate(intel_service.get_outlier_report(get_settings(), tenant_id, report_id))
+
+
+@app.get("/v1/intel/reference", response_model=intel_service.ReferenceMetadata)
+def inspect_reference_video(
+    url: Annotated[intel_service.YouTubeVideoRef, Query()], tenant_id: TenantId, db: DbSession
+) -> intel_service.ReferenceMetadata:
+    with _research_errors():
+        return intel_service.inspect_reference_video(db, get_settings(), tenant_id, url)
+
+
+@app.get("/v1/intel/quota", response_model=intel_service.ResearchQuota)
+def get_research_quota(tenant_id: TenantId, db: DbSession) -> intel_service.ResearchQuota:
+    with _research_errors():
+        return intel_service.get_research_quota(db, get_settings(), tenant_id)
+
+
+@app.put("/v1/intel/youtube-key", status_code=status.HTTP_204_NO_CONTENT)
+def put_research_youtube_key(body: YouTubeKeySettings, tenant_id: TenantId, db: DbSession) -> None:
+    with _research_errors():
+        api_key = body.api_key.get_secret_value() if body.api_key is not None else None
+        intel_service.set_youtube_key(db, get_settings(), tenant_id, api_key)
 
 
 @app.get("/v1/analytics")

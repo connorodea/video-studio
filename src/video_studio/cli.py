@@ -796,6 +796,62 @@ def _scout(args: argparse.Namespace) -> int:
     return 0
 
 
+def _intel_outliers(args: argparse.Namespace) -> int:
+    from contextlib import nullcontext
+
+    import httpx
+    from rich.table import Table
+    from rich.text import Text
+
+    from video_studio.config import get_settings
+    from video_studio.intel import (
+        OfflineOutlierProvider,
+        OutlierProvider,
+        YouTubeDataApiOutlierProvider,
+        discover_outliers,
+    )
+    from video_studio.providers.base import ProviderError
+
+    api_key = "" if args.offline else get_settings().youtube_data_api_key
+    if not args.offline and not api_key.strip():
+        print("error: Set VS_YOUTUBE_DATA_API_KEY to search YouTube, or use --offline.", file=sys.stderr)
+        return 1
+    try:
+        with nullcontext() if args.offline else httpx.Client() as client:
+            provider: OutlierProvider
+            if args.offline:
+                provider = OfflineOutlierProvider()
+            else:
+                provider = YouTubeDataApiOutlierProvider(api_key, client=client)
+            report = discover_outliers(
+                provider, args.queries, per_query=args.per_query, min_views=args.min_views, shorts=args.shorts
+            )
+    except (ProviderError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        title = "YouTube outliers" if report.candidates else "No videos matched"
+        table = Table(title=f"{title} (offline sample)" if args.offline else title)
+        table.add_column("Outlier ×", justify="right")
+        table.add_column("Views", justify="right")
+        table.add_column("Short?")
+        table.add_column("Channel", overflow="fold")
+        table.add_column("Title", overflow="fold")
+        for candidate in report.candidates:
+            table.add_row(
+                f"{candidate.outlier_score:.2f}×" if candidate.outlier_score is not None else "—",
+                f"{candidate.views:,}",
+                "Yes" if candidate.is_short else "No",
+                Text(candidate.channel_title),
+                Text(candidate.title),
+            )
+        _console().print(table)
+    return 0
+
+
 def _clips(args: argparse.Namespace) -> int:
     from rich.table import Table
 
@@ -1761,6 +1817,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--evidence", metavar="FILE", help="JSON list of sources {id, title, url, text} to back the ideas")
     p.add_argument("--limit", type=int, default=5, help="how many ideas to print (default 5)")
     p.set_defaults(func=_scout)
+
+    p = sub.add_parser("intel", help="Research video formats and topics")
+    intel_sub = p.add_subparsers(dest="intel_cmd", required=True)
+    outliers = intel_sub.add_parser("outliers", help="Find YouTube videos that outperform their channel baseline")
+    outliers.add_argument("queries", nargs="+", metavar="query")
+    outliers.add_argument("--per-query", type=int, default=25, help="search results per query (default 25)")
+    outliers.add_argument("--min-views", type=int, default=100_000, help="minimum views (default 100000)")
+    outliers.add_argument("--shorts", choices=("include", "exclude", "only"), default="include")
+    outliers.add_argument("--offline", action="store_true", help="use deterministic synthetic results")
+    outliers.add_argument("--json", action="store_true", help="emit the report as JSON")
+    outliers.set_defaults(func=_intel_outliers)
 
     p = sub.add_parser("youtube", help="YouTube account commands")
     ysub = p.add_subparsers(dest="ycmd", required=True)

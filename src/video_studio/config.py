@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     assets_per_tenant: int = Field(default=200, ge=1, le=5000)
 
     openrouter_api_key: str = Field(default="", repr=False)
+    youtube_data_api_key: str = Field(default="", repr=False)
+    youtube_daily_quota_free: int = Field(default=300, ge=0)
+    youtube_daily_quota_pro: int = Field(default=3000, ge=0)
+    youtube_daily_quota_business: int = Field(default=8000, ge=0)
     # Every worker text role runs on Haiku 5.5 (UPS-686). The orchestrator role below is the one exception.
     openrouter_model: str = "anthropic/claude-haiku-5.5"
     # Research guardrails (docs/research/README.md): auto = on for medical topics when scripts come from OpenRouter.

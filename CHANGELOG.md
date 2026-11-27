@@ -11,6 +11,9 @@ regenerated from `origin/main` by `python scripts/update_changelog.py`, which th
 
 ### Added
 
+- intel: add tenant-scoped YouTube outlier discovery, saved reports, reference metadata and quota tools to the showrunner and API (VS-16-001 slice A)
+
+- intel: discover YouTube videos that outperform their channel's recent uploads, with official API and offline modes (VS-09-012)
 - tts: Deepgram voice as the backup when Fish Audio fails (#224)
 - scout: faceless niche scout, slice 1 (UPS-692) (#223)
 - record: record yourself with Cap and send it to FilmFusion (no Cap code copied) (#222)

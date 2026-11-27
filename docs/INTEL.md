@@ -1,8 +1,6 @@
 # Channel & Topic Intelligence (`video_studio.intel`)
 
-`src/video_studio/intel/` provides pure, typed, tenant-scoped library modules for reference-video format extraction, search-demand measurement, long-tail niche research, cohort narration norms, and age-matched channel benchmarking.
-
-> HTTP API routes and CLI commands are not wired in this slice; callers invoke `video_studio.intel` directly in Python.
+`src/video_studio/intel/` provides typed, tenant-scoped library modules for reference-video format extraction, search-demand measurement, long-tail niche research, cohort narration norms, age-matched channel benchmarking, and YouTube outlier discovery. Outlier discovery is also available in the CLI.
 
 ## Design Invariants
 
@@ -88,6 +86,25 @@ Builds niche-wide narration distributions (`median`, `p25`, `p75`, `n`, `strictn
 - **Tenant paths:**
   - `<data_dir>/tenants/<tenant_id>/intel/cohorts/cohort_<slug>.json`
   - `<data_dir>/tenants/<tenant_id>/intel/channels/<slug>/benchmarks.jsonl`
+
+### 6. `video_studio.intel.outliers`
+
+```sh
+video-studio intel outliers "small workshop storage" "hand tool joinery" --offline --json
+video-studio intel outliers "small workshop storage" --min-views 100000 --shorts exclude
+```
+
+Live discovery uses `VS_YOUTUBE_DATA_API_KEY` from local settings and queries the official YouTube Data API v3 for public metadata. Tenant-aware applications can seal tenant keys with `seal_tenant_api_key` and pass the result of `open_tenant_api_key` to `YouTubeDataApiOutlierProvider`. For live deployments, see [YouTube's analytics approval and data retention policies](https://developers.google.com/youtube/terms/derived-metrics-policy).
+
+The report ranks videos by views divided by the median views from the channel’s latest 30 uploads, skipping unavailable view counts. It also reports views per subscriber. Missing or zero denominators yield null ratios, and unavailable outlier scores sort last. `--shorts only` keeps videos up to and including 180 seconds. `--per-query` defaults to 25 search results ordered by view count.
+
+`quota_units_used` counts 100 units per search page and one per other API request for Video Studio reports. Google currently meters search calls in their own quota bucket. [YouTube quota reference](https://developers.google.com/youtube/data/determine_quota_cost)
+
+Python callers can run `discover_outliers` with either provider and optionally use `save_outlier_report` and `load_outlier_report` under `<data_dir>/tenants/<tenant_id>/intel/outliers/<slug>/outliers.json`.
+
+The showrunner and tenant API share `video_studio.intel_service` for YouTube outliers and reference metadata. The
+service reserves server-key quota before calling YouTube and deletes stored reports older than 30 days on read or
+list. See [agent research tools](AGENT.md#research) and [YouTube research endpoints](API.md#youtube-research).
 
 ---
 
