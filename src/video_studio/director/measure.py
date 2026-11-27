@@ -71,10 +71,66 @@ class Stretch:
         return round(self.end_s - self.start_s, 3)
 
 
-def black_stretches(path: Path, min_s: float = 0.1) -> list[Stretch]:
-    err = _stderr(["-i", str(path), "-map", "0:v:0", "-vf", f"blackdetect=d={min_s}:pix_th=0.10", "-f", "null", "-"])
-    return [Stretch(float(a), float(b)) for a, b in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", err)]
+def _video_duration_s(path: Path) -> float:
+    """Duration of the first video stream, excluding any audio-only tail."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        raise MeasureError("ffprobe is not installed")
+    out = _run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=duration",
+            "-of",
+            "csv=p=0",
+            str(path),
+        ],
+        60,
+    )
+    try:
+        duration = float(out.stdout.decode().strip())
+        if out.returncode or not math.isfinite(duration) or duration <= 0:
+            raise ValueError("invalid video duration")
+    except ValueError as exc:
+        raise MeasureError("Cannot verify terminal black stretch: invalid video duration") from exc
+    return duration
 
+
+def black_stretches(path: Path, min_s: float = 0.1) -> list[Stretch]:
+    # blackdetect's EOF summary ends at the last frame's PTS, not the end of
+    # that frame. Use transition metadata and close a trailing black stretch
+    # at the video stream's actual end, relative to its first frame.
+    filters = (
+        f"setpts=PTS-STARTPTS,blackdetect=d={min_s}:pix_th=0.10,"
+        "metadata=mode=print:key=lavfi.black_start,metadata=mode=print:key=lavfi.black_end"
+    )
+    err = _stderr(["-i", str(path), "-map", "0:v:0", "-vf", filters, "-f", "null", "-"])
+    spans = []
+    start = None
+    for kind, raw in re.findall(r"lavfi\.black_(start|end)=([^\s]+)", err):
+        try:
+            t = float(raw)
+        except ValueError as exc:
+            raise MeasureError("Invalid black transition timestamp") from exc
+        if not math.isfinite(t) or t < 0:
+            raise MeasureError("Invalid black transition timestamp")
+        if kind == "start" and start is None:
+            start = t
+        elif kind == "end" and start is not None and t >= start:
+            spans.append(Stretch(start, t))
+            start = None
+        else:
+            raise MeasureError("Invalid black transition sequence")
+    if start is not None:
+        end = _video_duration_s(path)
+        if end <= start:
+            raise MeasureError("Cannot verify terminal black stretch: invalid end time")
+        spans.append(Stretch(start, end))
+    return [span for span in spans if span.seconds >= min_s]
 
 def frozen_stretches(path: Path, min_s: float = 1.0) -> list[Stretch]:
     err = _stderr(["-i", str(path), "-map", "0:v:0", "-vf", f"freezedetect=n=0.001:d={min_s}", "-f", "null", "-"])
