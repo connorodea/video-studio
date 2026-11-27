@@ -9,7 +9,7 @@ from tests import director_fixtures as fx
 from tests.test_director_runner import _run, fast_render as fast_render
 from video_studio.director import assemble
 from video_studio.director.models import FinalQA, Published
-from video_studio.director.runner import GateFailed, _check_cached_publish, _verify_published_output
+from video_studio.director.runner import Cancelled, GateFailed, _check_cached_publish, _verify_published_output
 
 
 @pytest.mark.parametrize("defect", ["none", "output", "timeline", "captions", "old_qa", "null_publish"])
@@ -176,4 +176,61 @@ def test_final_verification_failure_is_persisted_by_runner(tmp_path, fast_render
     state = json.loads((job / "director" / "state.json").read_text())
     summary = json.loads((job / "director" / "summary.json").read_text())
     assert state["failed"]["stage"] == summary["failed"]["stage"] == "publish"
+    assert not (job / "verify.json").exists()
+
+
+def test_cancelled_completed_resume_does_not_report_success(tmp_path, fast_render):
+    _, _, job = _run(tmp_path, fx.scripted())
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    verified = (job / "verify.json").read_bytes()
+    seen = []
+    with pytest.raises(Cancelled, match="brief"):
+        _run(tmp_path, [], is_cancelled=lambda: True, on_stage=seen.append)
+    after = json.loads(state_path.read_text())
+    assert seen == []
+    assert after["stages"] == before["stages"]
+    assert after["usage"] == before["usage"]
+    assert after["failed"] is None
+    assert (job / "verify.json").read_bytes() == verified
+
+
+@pytest.mark.parametrize(("stage", "until"), [("publish", None), ("brief", "brief")])
+def test_cancelled_during_last_stage_does_not_return_success(tmp_path, fast_render, stage, until):
+    cancelled = False
+    seen = []
+
+    def on_stage(name):
+        nonlocal cancelled
+        seen.append(name)
+        if name == stage:
+            cancelled = True
+
+    with pytest.raises(Cancelled, match=stage):
+        _run(tmp_path, fx.scripted(), on_stage=on_stage, is_cancelled=lambda: cancelled, until=until)
+    job = tmp_path / "job"
+    state = json.loads((job / "director" / "state.json").read_text())
+    assert seen[-1] == stage
+    assert state["stages"][stage]["status"] == "passed"
+    assert state["failed"] is None
+    assert not (job / "verify.json").exists()
+
+
+def test_cancelled_during_final_probe_does_not_report_success(tmp_path, fast_render, monkeypatch):
+    from video_studio import render
+
+    cancelled = False
+
+    def probe(_path, tl):
+        nonlocal cancelled
+        cancelled = True
+        return {"width": tl.width}
+
+    monkeypatch.setattr(render, "verify_output", probe)
+    with pytest.raises(Cancelled, match="publish"):
+        _run(tmp_path, fx.scripted(), is_cancelled=lambda: cancelled)
+    job = tmp_path / "job"
+    state = json.loads((job / "director" / "state.json").read_text())
+    assert state["stages"]["publish"]["status"] == "passed"
+    assert state["failed"] is None
     assert not (job / "verify.json").exists()
