@@ -5,6 +5,7 @@ of the finished audio with the script (when Whisper is installed) and has a visi
 failed final QA re-runs assembly once with the fixes it can make (narration gain, caption box).
 """
 
+import hashlib
 import json
 import logging
 import math
@@ -368,11 +369,24 @@ def _terminal_qa_failure(qa: FinalQA, problems: list[str]) -> bool:
     return any(not (p.startswith("loudness ") and finite) for p in problems)
 
 
+def _qa_artifact_hashes(job_dir: Path) -> dict[str, str]:
+    """Bind the QA result to the exact rendered bytes and the timeline that was reviewed."""
+    hashes = {}
+    for name in ("output.mp4", "timeline.json"):
+        try:
+            with (job_dir / name).open("rb") as artifact:
+                hashes[name] = hashlib.file_digest(artifact, "sha256").hexdigest()
+        except OSError as exc:
+            raise ProviderError(f"Final QA cannot read {name}", retryable=False) from exc
+    return hashes
+
+
 def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
     from video_studio.director.shots import final_script
 
     a: Assembly = ctx.artifacts["assembly"]  # type: ignore[assignment]
     out = ctx.job_dir / a.output
+    hashes = _qa_artifact_hashes(ctx.job_dir)
     tl = Timeline.model_validate_json((ctx.job_dir / a.timeline).read_text())
     ctx.note("final_qa", 0.1, "measuring")
     report = measure(out)
@@ -401,7 +415,7 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
         if c.asset_id == "narration"
     ]
     qa = FinalQA(
-        media=report.to_dict(narration_spans=narration_spans),
+        media={**report.to_dict(narration_spans=narration_spans), "artifact_sha256": hashes},
         transcript_wer=error_rate,
         unheard_lines=unheard,
         caption_overlaps=_caption_overlaps(tl),
@@ -433,6 +447,8 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
             review = None
         if review is not None:
             _validate_frame_review(review, len(times))
+    if _qa_artifact_hashes(ctx.job_dir) != hashes:
+        raise ProviderError("Final QA artifacts changed during review", retryable=False)
     qa.review = review
     return qa
 
@@ -538,6 +554,17 @@ def gate_publish(ctx: Ctx, p: Published) -> GateResult:
                 problems.append(f"{name} is missing or empty")
         except OSError:
             problems.append(f"{name} could not be read")
+    if not problems:
+        qa = ctx.artifacts.get("final_qa")
+        reviewed = qa.media.get("artifact_sha256") if isinstance(qa, FinalQA) else None
+        if not reviewed:
+            problems.append("Final QA has no artifact binding; review the rendered video again")
+        else:
+            try:
+                if _qa_artifact_hashes(ctx.job_dir) != reviewed:
+                    problems.append("Published video or timeline differs from final QA")
+            except ProviderError as exc:
+                problems.append(str(exc))
     if ctx.sheet is not None and not problems:
         try:
             audit = json.loads((ctx.job_dir / "verification.json").read_text())
