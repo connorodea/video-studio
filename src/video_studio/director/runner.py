@@ -298,6 +298,8 @@ def _require_saved_visuals(job_dir: Path, assets: AssetSet) -> None:
                     raise CheckpointError("vision", "selected media is missing")
                 with path.open("rb") as stream:
                     checked[path] = hashlib.file_digest(stream, "sha256").hexdigest()
+        except CheckpointError:
+            raise
         except (OSError, RuntimeError, ValueError) as exc:
             raise CheckpointError("vision", "selected media cannot be read") from exc
         if checked[path] != choice.sha256:
