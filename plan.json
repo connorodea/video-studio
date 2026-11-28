@@ -1635,7 +1635,7 @@
       "points": 13,
       "linear_id": "",
       "todoist_id": "6hqvhJjHJw5q9hHj",
-      "evidence": "docs/pipeline/DIAGNOSIS.md, docs/pipeline/RESULTS.md (5 topics before/after, scores, cost per stage); MP4s in agent-runs/director-pipeline/samples; merged PR #75 (d407b9d), shipped in 0.5.0; off in production by DEC-0006 (VS_PIPELINE=legacy)",
+      "evidence": "docs/pipeline/DIAGNOSIS.md, docs/pipeline/RESULTS.md (5 topics before/after, scores, cost per stage); MP4s in agent-runs/director-pipeline/samples; merged PR #75 (d407b9d), shipped in 0.5.0; off in production by DEC-0006 (VS_PIPELINE=legacy); draft PR #332 hardens final QA and cached publication (3dd5074, six isolated resume-gate tests; full exact-head director render and local-gate pending, not released); c790990 adds export-sidecar SHA-256 binding (11 isolated tests passed, full repository suite unrun); d1a9f28 streams final summary digest and rejects post-gate media/timeline replacement (6 isolated tests passed, 2 runner regressions unrun); 70b245f honors cancellation on cached groups and final verification (7 isolated control-flow cases passed; four repository cases unrun)",
       "acceptance": [
         "15 stages (brief to publish), each writing a typed artifact and passing a gate: deterministic checks plus an LLM judge with a rubric where judgement is needed",
         "A failed gate retries its group at most twice with the judge's feedback, else the job fails with the gate's reason",

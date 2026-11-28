@@ -10,7 +10,6 @@ script -> critic -> verify (critic/verifier feedback goes to the writer), assets
 searched again), assembly -> final QA (QA fixes are applied on the re-render). Every other stage is its own group.
 """
 
-import hashlib
 import json
 import logging
 import os
@@ -117,6 +116,41 @@ class GateFailed(ProviderError):
             f"Quality gate '{STAGES[stage][0]}' failed after {attempts} attempt(s): {reasons}", retryable=False
         )
         self.stage = stage
+
+
+def _check_cached_publish(ctx: Ctx, attempts: int) -> None:
+    """Revalidate saved publication without rerendering, rewriting exports or calling providers."""
+    published = ctx.artifacts.get("publish")
+    if not isinstance(published, Published):
+        gate = GateResult(passed=False, problems=["Saved publish artifact is invalid"], final=True)
+    else:
+        gate = assemble.gate_publish(ctx, published)
+    if not gate.passed:
+        raise GateFailed("publish", gate, attempts)
+
+
+def _verify_published_output(ctx: Ctx, attempts: int) -> dict:
+    """Probe the export and bind the returned summary to the exact reviewed bytes."""
+    from video_studio.render import RenderError, verify_output
+    from video_studio.timeline import Timeline
+
+    try:
+        tl = Timeline.model_validate_json((ctx.job_dir / "timeline.json").read_text())
+        summary = verify_output(ctx.job_dir / "output.mp4", tl)
+        hashes = assemble._qa_artifact_hashes(ctx.job_dir)
+        qa = ctx.artifacts.get("final_qa")
+        if not isinstance(qa, FinalQA) or hashes != qa.media.get("artifact_sha256"):
+            raise ProviderError("Published video or timeline changed before final verification", retryable=False)
+    except (OSError, ValueError, RenderError, ProviderError) as exc:
+        raise GateFailed("publish", GateResult(passed=False, problems=[str(exc)], final=True), attempts) from exc
+    summary.update(
+        {
+            "sha256": hashes["output.mp4"],
+            "captions": len(tl.captions()),
+            "scenes": len(tl.visuals()),
+        }
+    )
+    return summary
 
 
 def config_from(settings: Settings) -> DirectorConfig:
@@ -317,6 +351,9 @@ def run_director(
 
     try:
         for group in GROUPS:
+            # Cached groups must observe cancellation too; they never call attempt().
+            if is_cancelled():
+                raise Cancelled(group[0])
             start = 0
             # Failed groups bypass passed(); do not rerun timing while an old
             # downstream artifact remains marked passed and could be reused.
@@ -332,6 +369,8 @@ def run_director(
                     load(group[start])
                     start += 1
             if start == len(group):
+                if group == ("publish",):
+                    _check_cached_publish(ctx, state.records["publish"].attempts)
                 if until in group:
                     break
                 continue
@@ -353,6 +392,13 @@ def run_director(
                 log.info("director retry", extra={"stage": stage, "group": group[0], "try": tries + 1})
             if until in group:
                 break
+        # A cancellation during the final stage (or plan-only group) must not return success.
+        if is_cancelled():
+            raise Cancelled(group[-1])
+        if until is None:
+            summary = _verify_published_output(ctx, state.records["publish"].attempts)
+            if is_cancelled():
+                raise Cancelled("publish")
     except (ProviderError, Cancelled) as exc:
         if not isinstance(exc, Cancelled) and not getattr(exc, "retryable", False):
             stage = getattr(exc, "stage", None) or next((s for s in ORDER if state.records[s].status != "passed"), "")
@@ -366,18 +412,9 @@ def run_director(
         _write(job_dir / "director" / "summary.json", partial)
         return partial
 
-    from video_studio.render import verify_output
-    from video_studio.timeline import Timeline
-
-    tl = Timeline.model_validate_json((job_dir / "timeline.json").read_text())
-    out = job_dir / "output.mp4"
-    summary = verify_output(out, tl)
     final_script = shots.final_script(ctx)
     summary.update(
         {
-            "sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
-            "captions": len(tl.captions()),
-            "scenes": len(tl.visuals()),
             "title": final_script.title,
             "director": stage_summary(state, director),
         }
