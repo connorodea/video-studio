@@ -17,8 +17,8 @@ from video_studio.director.models import (
     Outline,
     ResearchArtifact,
 )
-
 from video_studio.providers.base import ProviderError
+
 HOOK_MAX_WORDS = 14
 ON_SCREEN_MAX_WORDS = 6
 CLICKBAIT = re.compile(r"you won'?t believe|blow your mind|doctors hate|this one trick|shocking|insane", re.I)
