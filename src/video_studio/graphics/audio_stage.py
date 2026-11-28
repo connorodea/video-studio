@@ -1,7 +1,7 @@
 """Stage content-pinned, tenant-owned audio uploads for the creative motion adapter.
 
-This local-storage worker seam reuses the existing READY upload validation and
-canonical source path. It does not admit jobs, change quotas, or fetch S3 objects.
+This worker seam reuses the existing READY upload validation and canonical
+local/S3 source identity. It does not admit jobs or change quotas.
 The caller must supply a private job directory and an authenticated tenant ID.
 """
 
@@ -15,13 +15,16 @@ import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
 
+from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from video_studio.db import Upload, UploadStatus
 from video_studio.graphics.motion_audio import MAX_AUDIO_TRACKS, AudioCue, StagedAudio
 from video_studio.ingest import MAX_AUDIO_BYTES, is_audio, source_path
+from video_studio.objectstore import S3ObjectStore
 from video_studio.timeline import Asset, Provenance
 
 # Bound the total private snapshot as well as each upload. Not a billing limit.
@@ -34,12 +37,42 @@ class AudioStageError(ValueError):
     """A safe failure reason for an unavailable or invalid audio snapshot."""
 
 
-def _copy_pinned(source: Path, dest: Path, size: int, digest: str) -> None:
-    """Copy and verify in one pass; never trust a hash of a different file read."""
+def _copy_stream(src: BinaryIO, dest: Path, size: int, digest: str) -> None:
+    """Bound bytes written, checking the exact stream consumed by the renderer."""
     if type(size) is not int or not 0 < size <= MAX_AUDIO_BYTES:
         raise AudioStageError("invalid audio upload size")
     hasher = hashlib.sha256()
     written = 0
+    with dest.open("xb") as out:
+        while chunk := src.read(min(_BLOCK, size - written + 1)):
+            written += len(chunk)
+            if written > size:
+                raise AudioStageError("audio upload size changed")
+            hasher.update(chunk)
+            out.write(chunk)
+        if written != size or hasher.hexdigest() != digest:
+            raise AudioStageError("audio upload content changed")
+    dest.chmod(0o400)
+
+
+def _copy_s3_pinned(
+    store: S3ObjectStore, tenant_id: uuid.UUID, upload_id: uuid.UUID, dest: Path, size: int, digest: str,
+) -> None:
+    if type(size) is not int or not 0 < size <= MAX_AUDIO_BYTES:
+        raise AudioStageError("invalid audio upload size")
+    try:
+        with store.open_upload(tenant_id, upload_id, expected_size=size) as src:
+            _copy_stream(src, dest, size, digest)
+    except AudioStageError:
+        raise
+    except (BotoCoreError, ClientError, OSError, ValueError) as exc:
+        raise AudioStageError("audio upload unavailable in object storage") from exc
+
+
+def _copy_pinned(source: Path, dest: Path, size: int, digest: str) -> None:
+    """Copy and verify in one pass; never trust a hash of a different file read."""
+    if type(size) is not int or not 0 < size <= MAX_AUDIO_BYTES:
+        raise AudioStageError("invalid audio upload size")
     try:
         # Refuse final-component symlinks and nonregular files without blocking
         # on a FIFO. Ancestors are server-controlled upload/job directories.
@@ -48,16 +81,7 @@ def _copy_pinned(source: Path, dest: Path, size: int, digest: str) -> None:
             info = os.fstat(src.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_size != size:
                 raise AudioStageError("audio upload size or file type changed")
-            with dest.open("xb") as out:
-                while chunk := src.read(_BLOCK):
-                    written += len(chunk)
-                    if written > size:
-                        raise AudioStageError("audio upload size changed")
-                    hasher.update(chunk)
-                    out.write(chunk)
-                if written != size or hasher.hexdigest() != digest:
-                    raise AudioStageError("audio upload content changed")
-            dest.chmod(0o400)
+            _copy_stream(src, dest, size, digest)
     except OSError as exc:
         raise AudioStageError("audio upload unavailable locally") from exc
 
@@ -69,13 +93,17 @@ def stage_motion_audio(
     data_dir: Path,
     job_dir: Path,
     cues: Sequence[AudioCue],
+    *,
+    object_store: S3ObjectStore | None = None,
 ) -> Iterator[dict[str, StagedAudio]]:
     """Yield a private snapshot for build_motion_timeline and render.
 
     The existing ingest path has already probed READY uploads. Matching its
     exact size and digest binds that measured duration to the staged bytes.
     The snapshot exists only inside this context; never persist its temporary
-    paths as a durable job input. Reauthorize and restage on retry.
+    paths as a durable job input. Reauthorize and restage on retry. An explicit
+    server-configured S3 store selects S3 exclusively; never fall back to local
+    bytes after an S3 error.
     """
     if len(cues) > MAX_AUDIO_TRACKS:
         raise AudioStageError("too many audio tracks")
@@ -130,7 +158,10 @@ def stage_motion_audio(
         for row in rows:
             asset_id = str(row.id)
             dest = root / (asset_id + _SUFFIX[row.container])
-            _copy_pinned(source_path(data_dir, tenant_id, row.id), dest, row.size_bytes, expected[row.id])
+            if object_store is None:
+                _copy_pinned(source_path(data_dir, tenant_id, row.id), dest, row.size_bytes, expected[row.id])
+            else:
+                _copy_s3_pinned(object_store, tenant_id, row.id, dest, row.size_bytes, expected[row.id])
             staged[asset_id] = StagedAudio(
                 Asset(
                     id=asset_id,

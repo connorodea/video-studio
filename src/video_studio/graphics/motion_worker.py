@@ -21,6 +21,7 @@ from video_studio.graphics.creative_spec import CreativeSpec, compile_scene
 from video_studio.graphics.motion_audio import AudioCue, build_motion_timeline
 from video_studio.graphics.render import render_scene
 from video_studio.graphics.scene import SceneSpec
+from video_studio.objectstore import S3ObjectStore
 from video_studio.render import RenderError, _ffmpeg, _run, probe, render, verify_output
 from video_studio.timeline import Asset, Provenance
 
@@ -90,13 +91,15 @@ def render_creative_motion(
     *,
     variables: Mapping[str, str] | None = None,
     resolved_images: Mapping[str, bytes] | None = None,
+    object_store: S3ObjectStore | None = None,
     timeout_s: int = 300,
 ) -> Path:
     """Compile, stage, render and verify before replacing a server-owned MP4.
 
     The timeout is per existing renderer subprocess, not a total job deadline.
     The DB session and outer job admission/cancellation are caller-owned.
-    Local storage only; temporary asset paths are never durable job inputs.
+    The server selects local or S3 audio storage; temporary asset paths are
+    never durable job inputs.
     """
     out = Path(out_path)
     if out.suffix != ".mp4":
@@ -117,7 +120,7 @@ def render_creative_motion(
             sha256="0" * 64,
             provenance=Provenance(source="render", license="generated"),
         )
-        with stage_motion_audio(db, tenant_id, data_dir, root, cues) as audio:
+        with stage_motion_audio(db, tenant_id, data_dir, root, cues, object_store=object_store) as audio:
             # Validate the cue bounds and source durations before expensive capture.
             build_motion_timeline(scene, visual, cues, resolved_audio=audio)
             render_scene(scene, motion, timeout_s=timeout_s)
