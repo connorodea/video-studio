@@ -22,6 +22,7 @@ from video_studio.graphics.creative_spec import CreativeSpec, compile_scene
 from video_studio.graphics.motion_audio import AudioCue, build_motion_timeline
 from video_studio.graphics.render import render_scene
 from video_studio.graphics.scene import SceneSpec
+from video_studio.graphics.video_clock import FrameClockError, verify_video_cadence
 from video_studio.objectstore import S3ObjectStore
 from video_studio.render import RenderError, _ffmpeg, _run, cpu_limits, probe, render, verify_output
 from video_studio.timeline import Asset, Provenance
@@ -65,6 +66,13 @@ def _check_motion_stream(info: dict, scene: SceneSpec, *, with_audio: bool) -> N
             _check_stream_clock(a, expected, Fraction(1024, 44100) + Fraction(1, 1000))
     except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
         raise RenderError("motion output does not match the scene stream contract") from exc
+
+
+def _check_video_cadence(path: Path, scene: SceneSpec, *, timeout_s: int) -> None:
+    try:
+        verify_video_cadence(path, scene.frame_count, scene.fps, timeout_s=timeout_s)
+    except FrameClockError as exc:
+        raise RenderError("motion output does not match the scene frame cadence") from exc
 
 
 def _verify_decodable(path: Path, *, timeout_s: int) -> None:
@@ -159,6 +167,7 @@ def render_creative_motion(
                 _verify_audio_prefix(root / audio[asset_id].asset.path, duration_ms, timeout_s=timeout_s)
             render_scene(scene, motion, timeout_s=timeout_s)
             _check_motion_stream(probe(motion), scene, with_audio=False)
+            _check_video_cadence(motion, scene, timeout_s=timeout_s)
             with motion.open("rb") as source:
                 digest = hashlib.file_digest(source, "sha256").hexdigest()
             visual = visual.model_copy(update={"sha256": digest})
@@ -167,6 +176,7 @@ def render_creative_motion(
             render(timeline, root, root / "work", candidate, timeout_s=timeout_s)
             verify_output(candidate, timeline)
             _check_motion_stream(probe(candidate), scene, with_audio=True)
+            _check_video_cadence(candidate, scene, timeout_s=timeout_s)
             _verify_decodable(candidate, timeout_s=timeout_s)
             candidate.replace(out)
     return out
