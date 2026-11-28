@@ -1,0 +1,144 @@
+"""Stage content-pinned, tenant-owned audio uploads for the creative motion adapter.
+
+This local-storage worker seam reuses the existing READY upload validation and
+canonical source path. It does not admit jobs, change quotas, or fetch S3 objects.
+The caller must supply a private job directory and an authenticated tenant ID.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import stat
+import tempfile
+import uuid
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from video_studio.db import Upload, UploadStatus
+from video_studio.graphics.motion_audio import MAX_AUDIO_TRACKS, AudioCue, StagedAudio
+from video_studio.ingest import MAX_AUDIO_BYTES, is_audio, source_path
+from video_studio.timeline import Asset, Provenance
+
+# Bound the total private snapshot as well as each upload. Not a billing limit.
+MAX_STAGED_AUDIO_BYTES = MAX_AUDIO_BYTES
+_SUFFIX = {"wav": ".wav", "mp3": ".mp3", "mov": ".m4a"}
+_BLOCK = 1 << 20
+
+
+class AudioStageError(ValueError):
+    """A safe failure reason for an unavailable or invalid audio snapshot."""
+
+
+def _copy_pinned(source: Path, dest: Path, size: int, digest: str) -> None:
+    """Copy and verify in one pass; never trust a hash of a different file read."""
+    if type(size) is not int or not 0 < size <= MAX_AUDIO_BYTES:
+        raise AudioStageError("invalid audio upload size")
+    hasher = hashlib.sha256()
+    written = 0
+    try:
+        # Refuse final-component symlinks and nonregular files without blocking
+        # on a FIFO. Ancestors are server-controlled upload/job directories.
+        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as src:
+            info = os.fstat(src.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+                raise AudioStageError("audio upload size or file type changed")
+            with dest.open("xb") as out:
+                while chunk := src.read(_BLOCK):
+                    written += len(chunk)
+                    if written > size:
+                        raise AudioStageError("audio upload size changed")
+                    hasher.update(chunk)
+                    out.write(chunk)
+                if written != size or hasher.hexdigest() != digest:
+                    raise AudioStageError("audio upload content changed")
+            dest.chmod(0o400)
+    except OSError as exc:
+        raise AudioStageError("audio upload unavailable locally") from exc
+
+
+@contextmanager
+def stage_motion_audio(
+    db: Session,
+    tenant_id: uuid.UUID,
+    data_dir: Path,
+    job_dir: Path,
+    cues: Sequence[AudioCue],
+) -> Iterator[dict[str, StagedAudio]]:
+    """Yield a private snapshot for build_motion_timeline and render.
+
+    The existing ingest path has already probed READY uploads. Matching its
+    exact size and digest binds that measured duration to the staged bytes.
+    The snapshot exists only inside this context; never persist its temporary
+    paths as a durable job input. Reauthorize and restage on retry.
+    """
+    if len(cues) > MAX_AUDIO_TRACKS:
+        raise AudioStageError("too many audio tracks")
+    expected: dict[uuid.UUID, str] = {}
+    for cue in cues:
+        if not isinstance(cue, AudioCue):
+            raise AudioStageError("invalid audio cue")
+        try:
+            asset_id = uuid.UUID(cue.asset_id)
+        except ValueError as exc:
+            raise AudioStageError("audio asset must be a canonical upload id") from exc
+        if str(asset_id) != cue.asset_id:
+            raise AudioStageError("audio asset must be a canonical upload id")
+        if expected.setdefault(asset_id, cue.asset_sha256) != cue.asset_sha256:
+            raise AudioStageError("conflicting audio digests")
+    if not expected:
+        yield {}
+        return
+
+    rows = db.execute(
+        select(Upload).where(
+            Upload.tenant_id == tenant_id,
+            Upload.id.in_(expected),
+            Upload.status == UploadStatus.READY,
+        )
+    ).scalars().all()
+    if {row.id for row in rows} != set(expected):
+        raise AudioStageError("audio upload unavailable")
+    total = 0
+    for row in rows:
+        if (
+            not is_audio(row.filename)
+            or row.container not in _SUFFIX
+            or row.has_audio is not True
+            or row.width is not None
+            or row.height is not None
+            or row.sha256 != expected[row.id]
+            or type(row.duration_ms) is not int
+            or row.duration_ms <= 0
+            or type(row.size_bytes) is not int
+            or not 0 < row.size_bytes <= MAX_AUDIO_BYTES
+            or row.received_bytes != row.size_bytes
+        ):
+            raise AudioStageError("audio upload metadata does not match the pinned asset")
+        total += row.size_bytes
+        if total > MAX_STAGED_AUDIO_BYTES:
+            raise AudioStageError("audio snapshot exceeds storage bound")
+
+    with tempfile.TemporaryDirectory(prefix="creative-audio-", dir=job_dir) as directory:
+        root = Path(directory)
+        staged: dict[str, StagedAudio] = {}
+        for row in rows:
+            asset_id = str(row.id)
+            dest = root / (asset_id + _SUFFIX[row.container])
+            _copy_pinned(source_path(data_dir, tenant_id, row.id), dest, row.size_bytes, expected[row.id])
+            staged[asset_id] = StagedAudio(
+                Asset(
+                    id=asset_id,
+                    kind="audio",
+                    path=dest.relative_to(job_dir).as_posix(),
+                    sha256=expected[row.id],
+                    provenance=Provenance(source="upload", license="user", upload_id=asset_id),
+                ),
+                row.duration_ms,
+            )
+        yield staged
