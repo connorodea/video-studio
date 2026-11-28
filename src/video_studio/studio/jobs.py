@@ -24,6 +24,7 @@ import subprocess
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from sqlalchemy import select
@@ -277,6 +278,42 @@ def _finish(ctx: Context, source: Source, summary: dict, name: str) -> dict:
     return finish_render(ctx.settings, ctx.dir, ctx.dir / "edit.fcpxml", ctx.dir / name, check=check, preset=preset)
 
 
+def _render_cut_with_broll(
+    ctx: Context, source: Source, edl, words, options: RenderOptions, name: str
+) -> tuple[dict, list]:
+    def render(selected: RenderOptions) -> dict:
+        return render_cut(
+            source,
+            edl,
+            words,
+            ctx.dir / name,
+            ctx.dir / "work",
+            selected,
+            ctx.timeout,
+            lambda f: ctx.on_progress(0.05 + 0.85 * f, f"rendering {f:.0%}"),
+        )
+
+    if not ctx.options.get("broll"):
+        return render(options), []
+    if not source.has_video:
+        raise RenderError("B-roll needs a video project")
+    from tempfile import TemporaryDirectory
+
+    from video_studio.studio.visuals import BrollPlacement, prepare, verify_snapshot
+
+    with TemporaryDirectory(prefix="broll-snapshot-", dir=ctx.dir) as directory:
+        slots, records = prepare(
+            ctx.settings,
+            ctx.job.tenant_id,
+            [BrollPlacement.model_validate(item) for item in ctx.options["broll"]],
+            edl.duration_ms,
+            Path(directory),
+        )
+        summary = render(replace(options, broll_slots=tuple(slots)))
+        verify_snapshot(slots, records)
+        return summary, records
+
+
 def run_render(ctx: Context) -> dict:
     project = load_project(ctx.job)
     ctx.stage("read", 0.02, "finding the media")
@@ -309,16 +346,7 @@ def run_render(ctx: Context) -> dict:
     ctx.stage("render", 0.05, "rendering")
     name = "output.mp4" if source.has_video else "output.m4a"
     ctx.dir.mkdir(parents=True, exist_ok=True)
-    summary = render_cut(
-        source,
-        edl,
-        words,
-        ctx.dir / name,
-        ctx.dir / "work",
-        options,
-        ctx.timeout,
-        lambda f: ctx.on_progress(0.05 + 0.85 * f, f"rendering {f:.0%}"),
-    )
+    summary, broll_records = _render_cut_with_broll(ctx, source, edl, words, options, name)
     if cleanup_source_sha and _sha256(source.path) != cleanup_source_sha:
         raise RenderError("the cleaned audio source changed during the render")
     ctx.on_progress(0.95, "writing the edit files")
@@ -327,9 +355,9 @@ def run_render(ctx: Context) -> dict:
         _caption_file(ctx.dir, words)
     media = _stage_source(ctx.dir, source)
     _timeline_files(ctx.dir, edl, source, words, project.name, media)
-    if options.caption_style_spec:
-        # The Resolve timeline contains caption markers, not the approved rasterized profile.
-        finish = {"finisher": "ffmpeg", "finisher_reason": "preserving the approved caption profile"}
+    if options.caption_style_spec or broll_records:
+        # The Resolve timeline omits the approved caption raster and B-roll composition.
+        finish = {"finisher": "ffmpeg", "finisher_reason": "preserving the approved caption and B-roll composition"}
     else:
         finish = _finish(ctx, source, summary, name)
     soundtrack_result = None
@@ -369,6 +397,7 @@ def run_render(ctx: Context) -> dict:
             ),
             "cleanup_source_sha256": cleanup_source_sha,
             "audio_effects": soundtrack_result,
+            "broll": broll_records,
             "usage": [meter.charge("media_minutes", meter.minutes(edl.duration_ms)), meter.charge("renders", 1)],
         }
     )

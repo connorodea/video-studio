@@ -34,6 +34,7 @@ from video_studio.studio import transcript as tr
 from video_studio.studio import usage as meter
 from video_studio.studio.jobs import WHISPER_MODELS
 from video_studio.studio.soundtrack import Soundtrack
+from video_studio.studio.visuals import BrollPlacement
 
 router = APIRouter()
 FOLDER_RE = re.compile(r"^/([A-Za-z0-9 _.\-]{1,60}(/[A-Za-z0-9 _.\-]{1,60}){0,5})?$")
@@ -566,6 +567,7 @@ class RenderBody(BaseModel):
     )
     normalize: bool = True
     soundtrack: Soundtrack | None = None
+    broll: list[BrollPlacement] = Field(default_factory=list, max_length=8)
     editing_look_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     editing_workflow_project_id: uuid.UUID | None = None
 
@@ -595,15 +597,19 @@ def render(
         project = owned_project(db, tenant_id, project_id)
     options = {
         "project_id": str(project.id),
-        **body.model_dump(exclude={"editing_look_sha256", "editing_workflow_project_id", "soundtrack"}),
+        **body.model_dump(exclude={"editing_look_sha256", "editing_workflow_project_id", "soundtrack", "broll"}),
     }
     if body.soundtrack:
         options["soundtrack"] = body.soundtrack.model_dump(mode="json")
+    if body.broll:
+        options["broll"] = [item.model_dump(mode="json") for item in body.broll]
     if body.editing_look_sha256:
         from video_studio import studio_workflow_api
 
         # Serialize retries with look changes before deciding whether to enqueue a new render.
-        public_request = {"project_id": str(project.id), **body.model_dump(mode="json")}
+        public_request = {"project_id": str(project.id), **body.model_dump(mode="json", exclude={"broll"})}
+        if body.broll:
+            public_request["broll"] = [item.model_dump(mode="json") for item in body.broll]
         if idempotency_key:
             existing = db.scalar(select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key))
             if existing is not None:
@@ -615,6 +621,9 @@ def render(
                 return _out(existing)
         approved = studio_workflow_api.approved_caption_spec(
             db, tenant_id, project, workflow_project_id, body.editing_look_sha256
+        )
+        studio_workflow_api.validate_broll_plan(
+            [item.model_dump(mode="json") for item in body.broll], approved["beats"]
         )
         spec = approved["spec"]
         if body.caption_style and body.caption_style != spec["id"]:

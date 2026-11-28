@@ -26,7 +26,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 
-from video_studio import api, caption_api, draft_api, studio_api, upload_api
+from video_studio import api, asset_api, caption_api, draft_api, studio_api, upload_api
 from video_studio.agent import costs
 from video_studio.agent.grader import Brief
 from video_studio.caption_pipeline import CaptionOptions, ManualBroll
@@ -41,6 +41,7 @@ from video_studio.studio import transcript as studio_transcript
 from video_studio.studio import usage as studio_usage
 from video_studio.studio.jobs import WHISPER_MODELS
 from video_studio.studio.soundtrack import Soundtrack
+from video_studio.studio.visuals import BrollPlacement
 from video_studio.timeline import CaptionStyle
 
 log = logging.getLogger(__name__)
@@ -298,6 +299,7 @@ class RenderProject(_Params):
     )
     normalize: bool = True
     soundtrack: Soundtrack | None = None
+    broll: list[BrollPlacement] = Field(default_factory=list, max_length=8)
     editing_look_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     editing_workflow_project_id: uuid.UUID | None = None
 
@@ -712,6 +714,7 @@ def _render_project(c: Context, p: RenderProject) -> api.JobOut:
         caption_style=p.caption_style,
         normalize=p.normalize,
         soundtrack=p.soundtrack,
+        broll=p.broll,
         editing_look_sha256=p.editing_look_sha256,
         editing_workflow_project_id=p.editing_workflow_project_id,
     )
@@ -720,6 +723,10 @@ def _render_project(c: Context, p: RenderProject) -> api.JobOut:
 
 def _list_audio_effects(c: Context, p: AudioEffectsQuery) -> list[dict]:
     return studio_api.audio_effects(c.tenant_id, p.kind, p.limit)
+
+
+def _list_broll_assets(c: Context, _p: Nothing) -> list:
+    return asset_api.list_assets(c.tenant_id)
 
 
 def _make_clips(c: Context, p: MakeClips) -> api.JobOut:
@@ -854,6 +861,7 @@ _TOOLS = (
         AudioEffectsQuery,
         _list_audio_effects,
     ),
+    Tool("list_broll_assets", "Video clips uploaded to this account's B-roll library.", Nothing, _list_broll_assets),
     Tool("list_caption_fonts", "The caption fonts this account uploaded.", Nothing, _list_caption_fonts),
     Tool("list_transitions", "The scene transitions this server offers.", Nothing, _list_transitions),
     Tool("list_visuals", "The visuals choices for a video, the default, and what each costs.", Nothing, _list_visuals),

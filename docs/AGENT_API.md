@@ -108,9 +108,15 @@ supplies fresh frames. Render, approval and publication authority remain separat
 checks each file against its manifest, mixes it into the render and records its hash and license. Missing or changed
 files fail the job. Audio listening remains a separate check.
 
-Current scope is caption-style motion on an existing Studio render. The structured caption profile is applied; the
+`list_broll_assets` lists clips uploaded to the account. `render_project` can place them with output times and a layout;
+the existing B-roll compositor places them beneath captions and keeps the original audio. In a workflow, each placement
+must fit a beat with a graphic reason. Results retain the asset hashes and user-supplied license and author. The desktop
+timeline exports do not yet contain these cutaways.
+New uploads bind their sidecar to the clip name and hash; older unbound license and author fields remain unverified.
+
+Current scope is caption-style motion and registered B-roll on an existing Studio render. The structured caption profile is applied; the
 broader style description is a plan, not a general-purpose graphics system. Reference uploads are checked for tenant ownership, not visually interpreted by this
-stage. Visual asset insertion, generated graphics, visual/audio listening, perceptual lip sync and full
+stage. Generated graphics, visual/audio listening, perceptual lip sync and full
 decode are not established by recording the stages. The `unverified` field lists these limits. Use existing Studio
 tools for edits and jobs; this workflow does not add a new model provider or authorize paid media.
 

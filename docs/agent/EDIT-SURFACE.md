@@ -88,7 +88,7 @@ the model to send that caption's present words.
 | `POST /v1/clips/suggest` | none | not yet: clip scoring has no agent tool yet |
 | `POST /v1/research` | none | not yet: standalone web research is not exposed to the chat model |
 | `POST /v1/assets` | none | only the user sends a file |
-| `GET /v1/assets` | none | not yet: asset library browsing stays on the dashboard |
+| `GET /v1/assets` | `list_broll_assets` | |
 | `DELETE /v1/assets/{name}` | none | not yet: asset library deletion stays on the dashboard |
 | `POST /v1/presets` | none | not yet: presets and brand kits are managed on the dashboard; `create_job` accepts their ids |
 | `GET /v1/presets` | none | not yet: presets and brand kits are managed on the dashboard |

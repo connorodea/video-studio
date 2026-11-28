@@ -113,6 +113,121 @@ def test_worker_retry_refuses_a_superseded_artifact(monkeypatch):
     assert error.value.status_code == 409
 
 
+def test_requested_render_effects_require_matching_receipts():
+    from fastapi import HTTPException
+
+    from video_studio.studio_workflow_api import _validate_render_effects
+
+    requested = {
+        "broll": [{"asset_name": "red.mp4", "start_ms": 500, "end_ms": 1500, "layout": "full"}],
+        "soundtrack": {
+            "music_id": "bed",
+            "music_gain_db": -22,
+            "duck": True,
+            "cues": [{"asset_id": "hit", "start_ms": 500, "gain_db": -12}],
+        },
+    }
+    actual = {
+        "broll": [
+            {
+                "name": "red.mp4",
+                "start_ms": 500,
+                "end_ms": 1500,
+                "layout": "full",
+                "sha256": "a" * 64,
+                "metadata_binding": "asset-sha256",
+                "metadata_sha256": "d" * 64,
+            }
+        ],
+        "audio_effects": {
+            "music": {"asset_id": "bed", "gain_db": -22, "duck": True},
+            "cues": [{"asset_id": "hit", "start_ms": 500, "gain_db": -12}],
+            "assets": {"bed": {"sha256": "b" * 64}, "hit": {"sha256": "c" * 64}},
+        },
+    }
+    _validate_render_effects(requested, actual)
+    with pytest.raises(HTTPException, match="effects"):
+        _validate_render_effects(requested, {})
+    with pytest.raises(HTTPException, match="effects"):
+        _validate_render_effects(requested, {**actual, "broll": []})
+    with pytest.raises(HTTPException, match="effects"):
+        _validate_render_effects(requested, {**actual, "audio_effects": None})
+    with pytest.raises(HTTPException, match="effects"):
+        _validate_render_effects(requested, {**actual, "broll": [{**actual["broll"][0], "metadata_binding": "old"}]})
+
+
+def test_asset_delete_waits_for_library_snapshot(tmp_path):
+    import threading
+
+    from video_studio.asset_library import library_lock, remove_clip
+
+    directory = tmp_path / "assets"
+    directory.mkdir()
+    (directory / "clip.mp4").write_bytes(b"test")
+    started, finished = threading.Event(), threading.Event()
+
+    def remove():
+        started.set()
+        remove_clip(directory, "clip.mp4")
+        finished.set()
+
+    with library_lock(directory):
+        worker = threading.Thread(target=remove)
+        worker.start()
+        assert started.wait(2) and not finished.wait(0.1)
+    worker.join(2)
+    assert finished.is_set() and not (directory / "clip.mp4").exists()
+
+
+@needs_ffmpeg
+def test_broll_snapshots_metadata_and_rejects_shared_sidecars(tmp_path, media_bytes):
+    import json
+    import shutil
+    import uuid
+
+    from video_studio import asset_library
+    from video_studio.config import get_settings
+    from video_studio.render import RenderError
+    from video_studio.studio.visuals import BrollPlacement, prepare, verify_snapshot
+
+    settings = get_settings().model_copy(update={"data_dir": tmp_path})
+    tenant = uuid.uuid4()
+    directory = asset_library.library_dir(tmp_path, tenant)
+    asset_library.add_clip(directory, "clip.mp4", media_bytes, license="license-a")
+    placement = BrollPlacement(asset_name="clip.mp4", start_ms=0, end_ms=1000)
+    slots, records = prepare(settings, tenant, [placement], 4000, tmp_path / "snapshot")
+    asset_library.remove_clip(directory, "clip.mp4")
+    asset_library.add_clip(directory, "clip.mp4", media_bytes, license="license-b")
+    verify_snapshot(slots, records)
+    assert records[0]["license"] == "license-a" and asset_library.list_clips(directory)[0].license == "license-b"
+    assert records[0]["metadata_binding"] == "asset-sha256"
+    with pytest.raises(asset_library.AssetExists):
+        asset_library.add_clip(directory, "clip.mov", media_bytes, license="other-license")
+    # Older libraries could contain two files sharing one sidecar.
+    shutil.copyfile(directory / "clip.mp4", directory / "clip.mov")
+    sidecar = directory / "clip.json"
+    old_metadata = json.loads(sidecar.read_text())
+    sidecar.write_text(json.dumps({**old_metadata, "asset_name": "clip.mov", "license": "other-license"}))
+    with pytest.raises(RenderError, match="ambiguous"):
+        prepare(settings, tenant, [placement], 4000, tmp_path / "ambiguous")
+    # Simulate a delete interrupted after removing the video but before its shared sidecar.
+    (directory / "clip.mov").unlink()
+    with pytest.raises(RenderError, match="invalid"):
+        prepare(settings, tenant, [placement], 4000, tmp_path / "interrupted-delete")
+
+    legacy_tenant = uuid.uuid4()
+    legacy_dir = asset_library.library_dir(tmp_path, legacy_tenant)
+    asset_library.add_clip(legacy_dir, "clip.mp4", media_bytes, license="legacy-claim", author="old-author")
+    sidecar = legacy_dir / "clip.json"
+    metadata = json.loads(sidecar.read_text())
+    metadata.pop("asset_name")
+    metadata.pop("asset_sha256")
+    sidecar.write_text(json.dumps(metadata))
+    _, legacy = prepare(settings, legacy_tenant, [placement], 4000, tmp_path / "legacy")
+    assert legacy[0]["metadata_binding"] == "legacy-unverified"
+    assert legacy[0]["license"] is None and legacy[0]["author"] is None
+
+
 @needs_ffmpeg
 def test_soundtrack_rejects_missing_pack_assets(effects_pack, monkeypatch, tmp_path):
     import json
@@ -209,8 +324,10 @@ def test_cleanup_review_locks_and_refreshes_the_child(database, make_tenant):
 @pytest.mark.db
 @needs_ffmpeg
 def test_six_stages_use_actual_render_and_invalidate_old_approvals(
-    client, make_tenant, media_bytes, monkeypatch, effects_pack
+    client, make_tenant, media_bytes, monkeypatch, effects_pack, tmp_path
 ):
+    import subprocess
+    import uuid
     from io import BytesIO
 
     from PIL import Image
@@ -229,7 +346,40 @@ def test_six_stages_use_actual_render_and_invalidate_old_approvals(
 
     monkeypatch.setattr("video_studio.studio.jobs._finish", finish_without_profile)
     tenant_id, headers = make_tenant("editing-workflow")
-    _, other = make_tenant("other-editing-workflow")
+    other_id, other = make_tenant("other-editing-workflow")
+    clip = tmp_path / "red.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=320x180:r=30:d=4",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(clip),
+        ],
+        check=True,
+    )
+    asset = client.post(
+        "/v1/assets",
+        params={"filename": "red.mp4", "license": "test-license", "author": "test-author"},
+        content=clip.read_bytes(),
+        headers=headers,
+    )
+    assert asset.status_code == 201, asset.text
+    assert client.get("/v1/assets", headers=other).json() == []
+    from video_studio.render import RenderError
+    from video_studio.studio.visuals import BrollPlacement, prepare
+
+    placement = {"asset_name": "red.mp4", "start_ms": 500, "end_ms": 1500, "layout": "full"}
+    with pytest.raises(RenderError, match="missing"):
+        prepare(get_settings(), uuid.UUID(other_id), [BrollPlacement(**placement)], 3000, tmp_path / "other-snapshot")
     project = transcribed(client, headers, media_bytes)
     project_url = f"/v1/studio/projects/{project['id']}"
     base = f"{project_url}/editing-workflow"
@@ -359,12 +509,22 @@ def test_six_stages_use_actual_render_and_invalidate_old_approvals(
     cleaned = client.get(f"/v1/jobs/{cleanup.json()['id']}", headers=headers).json()
     assert cleaned["status"] == "succeeded", cleaned.get("error")
     child_url = f"/v1/studio/projects/{cleaned['result']['project_id']}"
+    outside = {**placement, "start_ms": 10000, "end_ms": 11000}
+    assert (
+        client.post(
+            f"{child_url}/render",
+            json={"editing_look_sha256": look_hash, "editing_workflow_project_id": project["id"], "broll": [outside]},
+            headers=headers,
+        ).status_code
+        == 409
+    )
     final_render = client.post(
         f"{child_url}/render",
         json={
             "aspect": "9:16",
             "editing_look_sha256": look_hash,
             "editing_workflow_project_id": project["id"],
+            "broll": [placement],
             "soundtrack": {
                 "music_id": music_asset["id"],
                 "music_gain_db": -10,
@@ -379,20 +539,41 @@ def test_six_stages_use_actual_render_and_invalidate_old_approvals(
     final_job = client.get(f"/v1/jobs/{final_job_id}", headers=headers).json()
     assert final_job["status"] == "succeeded", final_job.get("error")
     assert final_job["result"]["cleanup_source_sha256"] == cleaned["result"]["sha256"]
+    assert final_job["result"]["broll"][0]["name"] == "red.mp4"
+    assert final_job["result"]["broll"][0]["license"] == "test-license"
     soundtrack = final_job["result"]["audio_effects"]
     assert soundtrack["music"]["asset_id"] == music_asset["id"]
     assert soundtrack["cues"][0]["asset_id"] == sound_asset["id"]
     assert soundtrack["assets"][music_asset["id"]]["sha256"] == music_asset["sha256"]
     # The synthetic bed is 220 Hz and the source is 330 Hz. Check the added sound in the encoded output.
-    import subprocess
-    import uuid
-
     import numpy as np
 
     from video_studio.storage import job_dir
 
     video = job_dir(get_settings().data_dir, uuid.UUID(tenant_id), uuid.UUID(final_job_id)) / "output.mp4"
     assert final_job["result"]["size_bytes"] == video.stat().st_size
+    frame = subprocess.check_output(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-ss",
+            "1",
+            "-i",
+            str(video),
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=64:64",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "pipe:1",
+        ]
+    )
+    mean_rgb = np.frombuffer(frame, dtype=np.uint8).reshape(64, 64, 3).mean(axis=(0, 1))
+    assert mean_rgb[0] > 180 and mean_rgb[1] < 50 and mean_rgb[2] < 50
     pcm = subprocess.check_output(
         [
             "ffmpeg",
@@ -457,6 +638,7 @@ def test_six_stages_use_actual_render_and_invalidate_old_approvals(
     )
     assert "cleaned_audio_source_verified" in media["stages"][4]["record"]["artifact"]["checks"]
     assert "music_and_sound_effects_mixed" in media["stages"][4]["record"]["artifact"]["checks"]
+    assert "tenant_broll_composited_and_hashed" in media["stages"][4]["record"]["artifact"]["checks"]
     _, q = save_stage({"stage": "qa", "render_job_id": final_job_id, "expected_revision": media["revision"]})
     qa_stage = q["stages"][5]
     assert qa_stage["state"] == "needs_review" and len(qa_stage["previews"]) == 3

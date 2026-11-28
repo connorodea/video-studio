@@ -1103,7 +1103,12 @@ on the project. `{conversation_id, run_id, status, reply, edits, diff, jobs}`: t
 
 ### `POST /v1/studio/projects/{project_id}/render`
 
-Body `{aspect: source|9:16, caption_style?, normalize, soundtrack?}`. A soundtrack can name a configured `music_id`,
+Body `{aspect: source|9:16, caption_style?, normalize, soundtrack?, broll?}`. B-roll placements name an uploaded
+`asset_name`, `start_ms`, `end_ms` and `layout`. A workflow render requires each placement to fit a beat with a
+graphic reason. The worker validates and hashes each tenant-owned clip, composes it below captions, and records the
+clip and its supplied license. The exported desktop timelines do not include these placements.
+
+A soundtrack can name a configured `music_id`,
 `music_gain_db`, `duck`, and up to eight `cues` with `asset_id`, `start_ms`, and `gain_db`. It requires video with audio.
 The job fails if an asset is missing or changed; its result records the asset hashes and licenses. Queues a job that renders the current cut. Files: `output.mp4`
 (or `output.m4a` for audio), `captions.srt`, `transcript.{txt,srt,vtt,json}`, `edit.otio`, `edit.fcpxml`, `edit.edl`,

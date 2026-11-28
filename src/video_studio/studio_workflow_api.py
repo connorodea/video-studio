@@ -6,6 +6,7 @@ import copy
 import hashlib
 import io
 import json
+import re
 import tempfile
 import uuid
 from collections.abc import Callable
@@ -259,6 +260,58 @@ def _cleanup_evidence(
         raise HTTPException(status.HTTP_409_CONFLICT, "a finished audio cleanup of this project is required") from exc
 
 
+def _validate_render_effects(options: dict, result: dict) -> None:
+    """Do not treat a render from an older worker that ignored requested effects as complete."""
+    try:
+        requested = options.get("broll") or []
+        rendered = result.get("broll") or []
+        expected_clips = sorted(
+            (item["asset_name"], item["start_ms"], item["end_ms"], item["layout"]) for item in requested
+        )
+        actual_clips = sorted((item["name"], item["start_ms"], item["end_ms"], item["layout"]) for item in rendered)
+        if expected_clips != actual_clips or any(
+            not re.fullmatch(r"[0-9a-f]{64}", item["sha256"]) for item in rendered
+        ):
+            raise ValueError("B-roll receipt differs")
+        for item in rendered:
+            binding = item["metadata_binding"]
+            if binding == "asset-sha256":
+                if not re.fullmatch(r"[0-9a-f]{64}", item["metadata_sha256"]):
+                    raise ValueError("missing bound metadata")
+            elif binding != "legacy-unverified" or item.get("license") is not None or item.get("author") is not None:
+                raise ValueError("unverified metadata attributed to clip")
+        soundtrack = options.get("soundtrack")
+        mixed = result.get("audio_effects")
+        if soundtrack:
+            if not isinstance(mixed, dict):
+                raise ValueError("missing soundtrack receipt")
+            music = mixed.get("music")
+            if soundtrack.get("music_id"):
+                if not music or (
+                    music["asset_id"] != soundtrack["music_id"]
+                    or music["gain_db"] != soundtrack["music_gain_db"]
+                    or music["duck"] != soundtrack["duck"]
+                ):
+                    raise ValueError("music receipt differs")
+            elif music:
+                raise ValueError("unexpected music")
+            cues = mixed.get("cues") or []
+            expected_cues = [(item["asset_id"], item["start_ms"], item["gain_db"]) for item in soundtrack["cues"]]
+            actual_cues = [(item["asset_id"], item["start_ms"], item["gain_db"]) for item in cues]
+            asset_ids = {item[0] for item in expected_cues} | ({soundtrack["music_id"]} if music else set())
+            assets = mixed["assets"]
+            if (
+                expected_cues != actual_cues
+                or set(assets) != asset_ids
+                or any(not re.fullmatch(r"[0-9a-f]{64}", assets[asset_id]["sha256"]) for asset_id in asset_ids)
+            ):
+                raise ValueError("sound-effect receipt differs")
+        elif mixed:
+            raise ValueError("unexpected soundtrack")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, "the render's effects do not match its request") from exc
+
+
 def _render_evidence(db: Session, tenant_id: uuid.UUID, project, job_id: uuid.UUID) -> tuple[dict, Path]:
     """Bind a finished render to this project's present transcript, cut and actual output bytes."""
     job = db.get(Job, job_id)
@@ -275,6 +328,7 @@ def _render_evidence(db: Session, tenant_id: uuid.UUID, project, job_id: uuid.UU
         raise HTTPException(status.HTTP_409_CONFLICT, "a finished render of this project is required")
     if not project.transcript or not project.duration_ms:
         raise HTTPException(status.HTTP_409_CONFLICT, "the project needs a transcript")
+    _validate_render_effects(job.options or {}, job.result or {})
     edl = edit_ops.Edl.from_json(project.edl) if project.edl else textedit.whole(project.duration_ms)
     settings = get_settings()
     saved_cut = _json_file(_file(settings, tenant_id, job.id, "cut.json"))
@@ -299,6 +353,7 @@ def _render_evidence(db: Session, tenant_id: uuid.UUID, project, job_id: uuid.UU
         "normalize": bool((job.options or {}).get("normalize", True)),
         "cleanup_source_sha256": (job.result or {}).get("cleanup_source_sha256"),
         "audio_effects": (job.result or {}).get("audio_effects"),
+        "broll": (job.result or {}).get("broll") or [],
     }, path
 
 
@@ -368,9 +423,24 @@ def approved_caption_spec(
         spec = caption_styles.CaptionStyleSpec.model_validate(evidence["caption_style_spec"])
         if wf.digest(spec.model_dump(mode="json")) != evidence["caption_style_spec_sha256"]:
             raise ValueError("profile changed")
-        return {"spec": spec.model_dump(mode="json"), "sha256": evidence["caption_style_spec_sha256"]}
+        beats = _states(row, parent, db)[1]["record"]["artifact"]["payload"]["beats"]
+        return {"spec": spec.model_dump(mode="json"), "sha256": evidence["caption_style_spec_sha256"], "beats": beats}
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, "the approved caption profile is invalid") from exc
+
+
+def validate_broll_plan(placements: list[dict], beats: list[dict]) -> None:
+    """Every cutaway must fit a beat that explains why an image belongs there."""
+    try:
+        for clip in placements:
+            if not any(
+                beat["start_ms"] <= clip["start_ms"] < clip["end_ms"] <= beat["end_ms"]
+                and beat.get("graphic_reason", "").strip()
+                for beat in beats
+            ):
+                raise ValueError("missing beat rationale")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, "each B-roll placement needs a matching beat rationale") from exc
 
 
 def _stage_artifact(db: Session, tenant_id: uuid.UUID, project, states: list[dict], body: wf.StageInput):
@@ -418,6 +488,7 @@ def _stage_artifact(db: Session, tenant_id: uuid.UUID, project, states: list[dic
             unverified.append("existing_caption_layer_in_preview")
     elif isinstance(body, wf.MotionStage):
         evidence, _ = _render_evidence(db, tenant_id, project, body.sample_job_id)
+        validate_broll_plan(evidence["broll"], states[1]["record"]["artifact"]["payload"]["beats"])
         look = states[2]["record"]["artifact"]["payload"]
         look_record = states[2]["record"]
         if (
@@ -434,6 +505,7 @@ def _stage_artifact(db: Session, tenant_id: uuid.UUID, project, states: list[dic
         cleanup = _cleanup_evidence(db, tenant_id, project, body.cleanup_job_id) if body.cleanup_job_id else None
         render_project = _media_project(db, tenant_id, project, cleanup, lock=True) if cleanup else project
         evidence, _ = _render_evidence(db, tenant_id, render_project, body.render_job_id)
+        validate_broll_plan(evidence["broll"], states[1]["record"]["artifact"]["payload"]["beats"])
         if cleanup:
             if evidence["cleanup_source_sha256"] != cleanup["cleanup_sha256"]:
                 raise HTTPException(status.HTTP_409_CONFLICT, "the render did not use the verified audio cleanup")
@@ -452,6 +524,9 @@ def _stage_artifact(db: Session, tenant_id: uuid.UUID, project, states: list[dic
         if evidence["audio_effects"]:
             checks.append("music_and_sound_effects_mixed")
         unverified = ["sound_design_judgment", "audio_listening"]
+        if evidence["broll"]:
+            checks.append("tenant_broll_composited_and_hashed")
+            unverified.extend(["broll_visual_relevance", "broll_license_attestation", "broll_in_timeline_exports"])
     else:
         assert isinstance(body, wf.QAStage)
         media = states[4]["record"]["artifact"]["evidence"]
