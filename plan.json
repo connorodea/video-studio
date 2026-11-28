@@ -2889,7 +2889,9 @@
       "todoist_id": "",
       "linear_id": "",
       "needs_decision": true,
-      "evidence": [],
+      "evidence": [
+        "2026-11-28 PR #341: optional template narration ceiling (75–180 s, explicit existing total budget required; no commercial limit changes), strict tail and source reserve arithmetic, feasible extended outline beat counts, default short request identity preserved. Standalone exact-readback duration tests 15 passed in 0.06 s at code 5710d0ff; repository seam/runner tests, full gate, opt-in illustrated template and actual multi-minute render remain unexecuted. See docs/pipeline/OFFLINE_PILOT.md. Partial only; existing acceptance and decision gate unchanged."
+      ],
       "acceptance": [
         "Timeline and render accept 16:9 and long durations for templates that declare them; 9:16 shorts are unchanged",
         "The plan's max_video_seconds and quotas apply to long-form; the numbers are set by a plan decision recorded in docs/DECISIONS.md, not chosen in code",
