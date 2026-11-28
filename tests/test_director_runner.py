@@ -408,6 +408,9 @@ def test_active_research_checkpoint_requires_fact_sheet(tmp_path, payload, reaso
     _, _, job = _run(tmp_path, fx.scripted(), until="research")
     state_path = job / "director" / "state.json"
     before = json.loads(state_path.read_text())
+    # Exercise the legacy (unbound) checkpoint validation independently of the new digest.
+    before.pop("research_hashes", None)
+    state_path.write_text(json.dumps(before))
     # Simulate a passed research checkpoint with a lost or damaged evidence sidecar.
     (job / "director" / "02_research.json").write_text(
         json.dumps({"active": True, "claims": 3, "sources": 2})
@@ -799,3 +802,72 @@ def test_script_group_substitution_stops_full_resume(tmp_path, stage):
     after = json.loads(state_path.read_text())
     assert after["usage"] == before["usage"] and after["stages"] == before["stages"]
     assert after["script_artifact_hashes"] == before["script_artifact_hashes"]
+
+
+@pytest.mark.parametrize("changed", [None, "sheet", "decision", "missing"])
+def test_research_approval_binds_evidence(tmp_path, changed):
+    from video_studio.director.models import ResearchArtifact
+    from video_studio.director.runner import (
+        CheckpointError,
+        State,
+        _require_passed_artifacts,
+        _research_hashes,
+        artifact_path,
+    )
+
+    (tmp_path / "director").mkdir()
+    decision = ResearchArtifact(active=True, claims=0, sources=0)
+    path = artifact_path(tmp_path, "research")
+    path.write_text(decision.model_dump_json())
+    sheet = tmp_path / "research.json"
+    payload = {
+        "topic": "original topic",
+        "generated_at": "2026-01-01T00:00:00Z",
+        "models": {},
+        "subjects": [],
+        "focus_terms": [],
+        "regulatory": [],
+        "claims": [],
+        "sources": {},
+    }
+    sheet.write_text(json.dumps(payload))
+    state = State(tmp_path)
+    state.records["research"].status = "passed"
+    state.research_hashes = _research_hashes(tmp_path, decision)
+    state.save([])
+    saved = State(tmp_path)
+    if changed == "sheet":
+        payload["topic"] = "substituted topic"
+        sheet.write_text(json.dumps(payload))
+        reason = "fact sheet differs from its approved checkpoint"
+    elif changed == "decision":
+        path.write_text(ResearchArtifact(active=False).model_dump_json())
+        reason = "artifact differs from its approved checkpoint"
+    elif changed == "missing":
+        sheet.unlink()
+        reason = "fact sheet is missing"
+    else:
+        _require_passed_artifacts(tmp_path, saved)
+        return
+    with pytest.raises(CheckpointError, match=f"Saved research {reason}") as exc:
+        _require_passed_artifacts(tmp_path, saved)
+    assert exc.value.stage == "research" and not exc.value.retryable
+    assert State(tmp_path).research_hashes == state.research_hashes
+
+
+def test_inactive_research_decision_cannot_change_on_resume(tmp_path):
+    _, _, job = _run(tmp_path, fx.scripted(), until="research")
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    assert set(before["research_hashes"]) == {"artifact"}
+    path = job / "director" / "02_research.json"
+    payload = json.loads(path.read_text())
+    payload["reason"] = "substituted decision"
+    path.write_text(json.dumps(payload))
+    seen = []
+    with pytest.raises(ProviderError, match="Saved research artifact differs from its approved checkpoint"):
+        _run(tmp_path, [], until="research", on_stage=seen.append)
+    assert seen == []
+    after = json.loads(state_path.read_text())
+    assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
+    assert after["research_hashes"] == before["research_hashes"]
