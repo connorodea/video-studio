@@ -374,3 +374,19 @@ VS_GATE_REMOTE=0 scripts/gate.sh
 Direct GitHub checkout still fails DNS resolution; Docker and Ruff unavailable. No local-gate status
 posted and no production readiness claim. Generated scene writing, full original multi-minute
 pilot and independent verification remain outstanding.
+
+## Bound illustration vision approval
+
+Code `d9a90749d93a9e84255cc77221d466f23e8bb669` removes the unconditional doodle vision bypass. Each fixed-manifest shot requires exactly one local doodle candidate and exactly one passing score at index zero. Missing budget, missing/duplicate score, low relevance, text in image, missing asset and wrong source fail closed. The director does not substitute another query, borrow another shot or retry a terminal fixed-manifest rejection. Transient provider errors still propagate through the normal error path. Procedural and stock behavior are otherwise unchanged. The existing two-scene render regression now supplies recorded vision verdicts and asserts the real vision gate passed before assembly; it does not call a paid provider.
+
+Actual isolated Python 3.13.5 pytest: **11 passed in 0.05 s**. Exact GitHub-readback `_doodle_mode` / `_judge_doodle` and doodle branch of `gate_vision` matched FNV-1a 2351703026 and 1137554590. The harness exercised these excerpts and the assignment helper with simplified Pydantic model, context, budget and judge doubles; the judge was not a live model. The ten parameterized scenarios and one incomplete/borrowed/empty coverage test passed. Full-module and revised two-scene renderer tests were not executed. This is not evidence of character appearance, source accuracy, generation/repair of scenes, or a real integrated render.
+
+Reproduce on a dependency-installed checkout:
+
+```bash
+uv run --offline pytest tests/test_director_media.py -k bound_doodle -q
+uv run --offline pytest tests/test_illustrate_provider.py::test_director_doodle_renders_two_scene_landscape_mp4 -q
+VS_GATE_REMOTE=0 scripts/gate.sh
+```
+
+Direct GitHub checkout continues to fail DNS resolution, and Docker/Ruff are unavailable here; no local-gate status, new video, paid calls or release approval. Next: generated scene writing and its bounded repair policy, actual application capture, complete director fixture and original multi-minute pilot. The fixed manifest intentionally cannot repair by mutating its identity.
