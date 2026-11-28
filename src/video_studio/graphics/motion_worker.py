@@ -21,7 +21,7 @@ from video_studio.graphics.creative_spec import CreativeSpec, compile_scene
 from video_studio.graphics.motion_audio import AudioCue, build_motion_timeline
 from video_studio.graphics.render import render_scene
 from video_studio.graphics.scene import SceneSpec
-from video_studio.render import RenderError, probe, render, verify_output
+from video_studio.render import RenderError, _ffmpeg, _run, probe, render, verify_output
 from video_studio.timeline import Asset, Provenance
 
 
@@ -63,6 +63,21 @@ def _check_motion_stream(info: dict, scene: SceneSpec, *, with_audio: bool) -> N
             _check_stream_clock(a, expected, Fraction(1024, 44100) + Fraction(1, 1000))
     except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
         raise RenderError("motion output does not match the scene stream contract") from exc
+
+
+def _verify_decodable(path: Path, *, timeout_s: int) -> None:
+    """Decode both streams; intact MP4 metadata does not prove playable samples."""
+    try:
+        _run(
+            [
+                _ffmpeg(), "-v", "error", "-nostdin", "-xerror", "-threads", "1",
+                "-err_detect", "explode", "-protocol_whitelist", "file", "-i", str(path),
+                "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-",
+            ],
+            timeout_s,
+        )
+    except (RenderError, OSError) as exc:
+        raise RenderError("creative motion output failed strict A/V decode") from exc
 
 
 def render_creative_motion(
@@ -115,5 +130,6 @@ def render_creative_motion(
             render(timeline, root, root / "work", candidate, timeout_s=timeout_s)
             verify_output(candidate, timeline)
             _check_motion_stream(probe(candidate), scene, with_audio=True)
+            _verify_decodable(candidate, timeout_s=timeout_s)
             candidate.replace(out)
     return out

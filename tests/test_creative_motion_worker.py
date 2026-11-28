@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import shutil
 import struct
@@ -14,6 +15,7 @@ from array import array
 import pytest
 
 from video_studio.db import Upload, UploadStatus, session_scope
+from video_studio.graphics import motion_worker
 from video_studio.graphics.creative_spec import CreativeSpec, compile_scene
 from video_studio.graphics.motion_audio import AudioCue
 from video_studio.graphics.motion_worker import _check_motion_stream, render_creative_motion
@@ -182,3 +184,76 @@ def test_real_creative_motion_two_pinned_cues(make_tenant, data_dir, tmp_path):
     assert max(_rms(pcm, 0.05, 0.15), _rms(pcm, 0.9, 1.1), _rms(pcm, 1.85, 1.95)) < 100
     assert 0.4 < _rms(pcm, 1.35, 1.65) / _rms(pcm, 0.35, 0.65) < 0.6
     assert list(tmp_path.iterdir()) == [out]
+
+
+@pytest.mark.render
+@pytest.mark.parametrize("corrupt_stream", [None, "v:0", "a:0"])
+def test_worker_rejects_corrupt_samples_before_atomic_publication(tmp_path, monkeypatch, corrupt_stream):
+    """Real samples and metadata; substitute only the two expensive encoding stages."""
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("ffmpeg/ffprobe unavailable")
+    valid = tmp_path / "valid.mp4"
+    silent = tmp_path / "silent.mp4"
+    subprocess.run(
+        [
+            ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=12:d=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "1",
+            "-c:a", "aac", "-movflags", "+faststart", str(valid),
+        ],
+        capture_output=True, check=True, timeout=30,
+    )
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-y", "-i", str(valid), "-map", "0:v:0", "-c:v", "copy", "-an", str(silent)],
+        capture_output=True, check=True, timeout=30,
+    )
+    fixture = valid
+    if corrupt_stream:
+        # Damage only the last encoded packet, leaving the MP4 sample table and clocks intact.
+        packets = json.loads(subprocess.run(
+            [
+                ffprobe, "-v", "error", "-select_streams", corrupt_stream,
+                "-show_packets", "-of", "json", str(valid),
+            ],
+            capture_output=True, check=True, timeout=30,
+        ).stdout)["packets"]
+        pos, size = int(packets[-1]["pos"]), int(packets[-1]["size"])
+        payload = bytearray(valid.read_bytes())
+        assert 0 < pos < pos + size <= len(payload)
+        payload[pos:pos + size] = b"\xff" * size
+        fixture = tmp_path / "corrupt.mp4"
+        fixture.write_bytes(payload)
+    scene = compile_scene(_spec(), {"title": "Frame clock"})
+    _check_motion_stream(probe(fixture), scene, with_audio=True)
+
+    def fake_graphics(_scene, destination, **_kwargs):
+        shutil.copyfile(silent, destination)
+
+    def fake_render(_timeline, _root, _work, destination, **_kwargs):
+        shutil.copyfile(fixture, destination)
+
+    monkeypatch.setattr(motion_worker, "render_scene", fake_graphics)
+    monkeypatch.setattr(motion_worker, "render", fake_render)
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    out = output_dir / "motion.mp4"
+    previous = b"previous artifact must survive a failed retry"
+    out.write_bytes(previous)
+
+    def run():
+        # No audio upload references: staging does not access the DB in this case.
+        return render_creative_motion(
+            None, uuid.uuid4(), tmp_path, out, _spec(),
+            variables={"title": "Frame clock"}, timeout_s=30,
+        )
+
+    if corrupt_stream:
+        with pytest.raises(RenderError, match="strict A/V decode"):
+            run()
+        assert out.read_bytes() == previous
+    else:
+        assert run() == out
+        assert out.read_bytes() == valid.read_bytes()
+    assert list(output_dir.iterdir()) == [out]
