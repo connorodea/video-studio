@@ -369,6 +369,27 @@ def _require_saved_assembly(job_dir: Path, artifact: Assembly, state: State) -> 
         raise CheckpointError("assembly", "artifact differs from its approved checkpoint")
 
 
+def _require_saved_publication(job_dir: Path, artifact: Published) -> None:
+    """A successful director job must still have its downloadable deliverables."""
+    required = {"output.mp4", "captions.srt", "timeline.json", "script.json", "media.json", "narration.json"}
+    allowed = required | {"research.json", "verification.json", "description.txt"}
+    names = set(artifact.files)
+    if not required <= names or not names <= allowed or len(names) != len(artifact.files):
+        raise CheckpointError("publish", "file manifest is invalid")
+    root = job_dir.resolve()
+    for name in artifact.files:
+        try:
+            path = (root / name).resolve()
+            if not path.is_relative_to(root):
+                raise CheckpointError("publish", f"{name} is outside the job directory")
+            if not path.is_file() or path.stat().st_size == 0:
+                raise CheckpointError("publish", f"{name} is missing or empty")
+        except CheckpointError:
+            raise
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise CheckpointError("publish", f"{name} cannot be read") from exc
+
+
 def _require_passed_artifacts(job_dir: Path, state: State) -> None:
     # Check all stages before any provider call or retry group can mutate artifacts.
     # A failed group may otherwise bypass passed(), and downstream passed stages
@@ -384,6 +405,8 @@ def _require_passed_artifacts(job_dir: Path, state: State) -> None:
                 _require_saved_narration(job_dir, artifact)
             if isinstance(artifact, Assembly):
                 _require_saved_assembly(job_dir, artifact, state)
+            if isinstance(artifact, Published):
+                _require_saved_publication(job_dir, artifact)
 
 
 def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list[Usage]) -> StageRecord:
@@ -568,6 +591,8 @@ def run_director(
             )
             research_hashes = _research_hashes(job_dir, art) if isinstance(art, ResearchArtifact) else None
             gate = gate_fn(ctx, art)
+            if gate.passed and isinstance(art, Published):
+                _require_saved_publication(job_dir, art)
             assembly_hashes = (
                 _assembly_hashes(job_dir, art) if gate.passed and isinstance(art, Assembly) else None
             )
