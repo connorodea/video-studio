@@ -2,13 +2,20 @@
 
 Run on an isolated, dependency-installed checkout with test PostgreSQL and
 Chromium: uv run --offline python scripts/creative_render_gate.py
-This is a targeted prerequisite, not a replacement for scripts/gate.sh.
+The database fixture drops/recreates its target. Only the checkout-specific
+database on an isolated local PostgreSQL instance (port 55432) is allowed.
+Do not use a forwarded port or a production server. This is a targeted
+prerequisite, not a replacement for scripts/gate.sh.
 """
 
+import hashlib
+import os
 from collections import Counter
 from pathlib import Path
 
 import pytest
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 REQUIRED = (
     "tests/test_creative_exports.py::test_real_creative_png_and_jpeg_selected_frame",
@@ -19,6 +26,44 @@ REQUIRED = (
     "tests/test_motion_audio_prefix.py::test_worker_rejects_mp3_padding_before_capture",
 )
 PHASES = ("setup", "call", "teardown")
+
+
+class UnsafeTestDatabase(ValueError):
+    """The gate cannot safely hand this database target to pytest."""
+
+
+def validate_test_database(root: Path, override: str | None) -> None:
+    # Keep the name in sync with tests/conftest.py, which drops and recreates it.
+    checkout = hashlib.sha1(str(root.resolve()).encode(), usedforsecurity=False).hexdigest()[:8]
+    expected = f"video_studio_test_{checkout}"
+    if override is None:
+        return  # conftest supplies the checkout-specific local default.
+    message = (
+        f"Creative render gate refuses VS_TEST_DATABASE_URL: use the disposable database {expected} "
+        "on local PostgreSQL port 55432, without URL query parameters."
+    )
+    try:
+        url = make_url(override)
+        safe = (
+            url.drivername == "postgresql+psycopg"
+            and url.host in {"localhost", "127.0.0.1", "::1"}
+            and url.port == 55432
+            and url.database == expected
+            and bool(url.username)
+            and not url.query
+        )
+    except (ArgumentError, ValueError, TypeError):
+        # Never print the input URL or chain a parser error containing credentials.
+        raise UnsafeTestDatabase(message) from None
+    if not safe:
+        raise UnsafeTestDatabase(message)
+
+
+def validate_database_environment(root: Path) -> None:
+    # libpq can use a service or numeric host address instead of the URL host.
+    if any(os.environ.get(key) for key in ("PGHOSTADDR", "PGSERVICE")):
+        raise UnsafeTestDatabase("Creative render gate refuses PGHOSTADDR or PGSERVICE; unset both.")
+    validate_test_database(root, os.environ.get("VS_TEST_DATABASE_URL"))
 
 
 class RequiredExecution:
@@ -68,4 +113,8 @@ if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
     if Path.cwd() != root:
         raise SystemExit("Run from the repository root.")
+    try:
+        validate_database_environment(root)
+    except UnsafeTestDatabase as exc:
+        raise SystemExit(str(exc)) from None
     raise SystemExit(run_required(REQUIRED, root))
