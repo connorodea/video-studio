@@ -454,6 +454,21 @@ def _read_exact(stream, size: int) -> bytes:
     return b"".join(chunks)
 
 
+def _pipe_frames(capture_stream, encoder_stream, frames: int) -> None:
+    """Forward exactly the promised frames; reject any trailing capture bytes.
+
+    The caller's watchdog bounds the final EOF read as well as frame reads.
+    Reading before waiting for the capture child avoids a full-pipe deadlock.
+    """
+    for _ in range(frames):
+        (size,) = struct.unpack(">I", _read_exact(capture_stream, 4))
+        if not 0 < size <= MAX_FRAME_BYTES:
+            raise GraphicsRenderError(f"invalid frame size {size}")
+        encoder_stream.write(_read_exact(capture_stream, size))
+    if capture_stream.read(1):
+        raise GraphicsRenderError("capture emitted trailing bytes after expected frames")
+
+
 def _drain(stream, sink: list[bytes], *, max_bytes: int = MAX_STDERR_BYTES) -> threading.Thread:
     def reader() -> None:
         tail = bytearray()
@@ -588,16 +603,12 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
         frame_err: GraphicsRenderError | None = None
         try:
             assert capture.stdout is not None and encoder.stdin is not None
-            for _ in range(frames):
-                (size,) = struct.unpack(">I", _read_exact(capture.stdout, 4))
-                if not 0 < size <= MAX_FRAME_BYTES:
-                    frame_err = GraphicsRenderError(f"invalid frame size {size}")
-                    break
-                encoder.stdin.write(_read_exact(capture.stdout, size))
-            if frame_err is None:
-                encoder.stdin.close()
-                capture.wait()
-                encoder.wait()
+            _pipe_frames(capture.stdout, encoder.stdin, frames)
+            encoder.stdin.close()
+            capture.wait()
+            encoder.wait()
+        except GraphicsRenderError as exc:
+            frame_err = exc
         except (OSError, EOFError, struct.error) as exc:
             stream_exc = exc
         finally:
