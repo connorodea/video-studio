@@ -117,3 +117,30 @@ uv run --offline pytest tests/test_director_caption_schedule.py tests/test_direc
 uv run --offline python scripts/director_offline_pilot.py var/director-pilot-01
 VS_GATE_REMOTE=0 scripts/gate.sh
 ```
+
+
+## Bounded narration-aligned shot cuts
+
+At code head `abde2f29ccc1e3cfef8fcb685a711f56ab829e5e`, the weighted timing allocator reserves a positive interval for every
+remaining shot before snapping to a word boundary. The existing short-shot folding remains
+in place. The timing gate additionally rejects zero or negative shot lengths even if the
+total duration and adjacent boundaries appear consistent.
+
+Standalone Python 3.13.5 pytest (no repository conftest): 14 passed in 0.02 s,
+including 648 dense/sparse word-boundary and weight combinations. Exact GitHub-readback
+helper and test files matched `git hash-object`:
+`2caed87695411fe14e6d496690ba2f41ac32af66` and
+`8462088b74c41daead8536bcf9cc00b02753ccb6`.
+The prior raw scheduling algorithm reproduced boundaries [0, 1300, 1100, 3000]
+(a -200 ms interval); the new allocator returns [0, 1300, 1301, 3000] before folding.
+This is a timing-unit proof, not a complete timeline/render proof.
+
+Two new repository timing-gate cases remain unexecuted. Git checkout still fails DNS
+resolution; Celery is absent. No new video was rendered, no provider calls were made,
+and the full pilot and gate remain unexecuted.
+
+```bash
+uv run --offline pytest tests/test_director_shot_schedule.py tests/test_director_gates.py -q
+uv run --offline python scripts/director_offline_pilot.py var/director-pilot-01
+VS_GATE_REMOTE=0 scripts/gate.sh
+```
