@@ -93,3 +93,27 @@ without repository conftest. The tests compare 6,000 word/shot-count combination
 check a feasible 450-word, nominal 180-second script budget. No director job or media
 was rendered. The three added repository seam tests and full gate remain unexecuted:
 direct GitHub checkout again failed DNS; Docker and Celery are not installed here.
+
+## Sparse ASR caption boundary regression
+
+Code head `ee24e5e58bbcf1514a25d7aceec2190c23639e94` preserves all display
+phrases and their order when rounded word indices produce the same timestamp or
+insufficient display time. The estimated-caption path is unchanged; the existing
+timing gate still rejects genuinely too-short cues. This prevents a false overlap
+at a collapsed boundary but does not prove the recognized words, caption
+legibility, or narration quality.
+
+Standalone pytest (Python 3.13.5, no repository conftest): 8 passed in 0.06 s,
+including 2,002 ordered timestamp combinations. The two exact GitHub-readback
+blobs matched `git hash-object`:
+`a135b61d590c3f6b6f9bd276fd5ec7b4e6a6b3d1` (helper) and
+`2611d30a222b472391ef9e3b2a22458c9110e7f1` (tests).
+The new actual timing-module seam regression has not run. No new render was
+produced. Checkout remains blocked by GitHub DNS resolution; Celery, Docker and
+Ruff are unavailable. On the full dependency-installed candidate:
+
+```bash
+uv run --offline pytest tests/test_director_caption_schedule.py tests/test_director_gates.py -q
+uv run --offline python scripts/director_offline_pilot.py var/director-pilot-01
+VS_GATE_REMOTE=0 scripts/gate.sh
+```
