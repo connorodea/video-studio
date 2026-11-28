@@ -214,3 +214,52 @@ truncated: `1b173554a3c83ce2ccf726f91fef13516c266eaa3c1c74971cefba29104afb7a`.
 Reproduce both renders with `uv run --offline pytest tests/test_director_offline_pilot.py -k real_fixture_stream_coverage -q`.
 Existing collector regressions and the full director fixture were not run in this iteration.
 Direct checkout still fails DNS; no local-gate attestation, provider calls or production readiness.
+
+
+## Combined landscape canvas/motion integration
+
+Code candidate `5f8fbdf8887f9a1ddb424d2d26d9f35066b0316f` integrates the exact
+motion/canvas snapshot of #336 (`fd8545e87edcfe67df8428b13a60b32196e3406b`) with #341.
+Nine non-overlapping blobs were copied byte-for-byte; four overlapping code/test files
+were reconciled. The default portrait canvas is omitted from the saved request fingerprint
+for backward compatibility. Non-default canvas and explicit narration ceiling stay bound.
+No existing template defaults or commercial duration limits changed.
+
+Reproduce the new repository-level tests on the dependency-installed candidate:
+
+```bash
+uv run --offline pytest tests/test_director_runner.py -k 'landscape or canvas_checkpoint' -q
+uv run --offline pytest tests/test_director_media.py tests/test_templates.py tests/test_render.py -q
+uv run --offline python scripts/director_offline_pilot.py var/director-pilot-01
+VS_GATE_REMOTE=0 scripts/gate.sh
+```
+
+These repository commands are **not yet executed** on the combined candidate. An isolated
+Python 3.13.5 harness executed the exact GitHub-readback `_segment_cmd`,
+`_require_same_request` and `Template` class excerpts (FNV-1a 5871684, 2196856871,
+2111041866), with timeline/context/settings and effect/style dependencies replaced by
+small test doubles. Eleven pytest cases passed in 4.75 s, including four invalid canvas
+cases, legacy portrait and landscape/duration request binding, and five actual FFmpeg
+2-second 1920x1080 segments for push-in, pull-out, pan-left, pan-right and parallax.
+Each segment measured H.264/yuv420p, 30 fps, 60 frames, 2.000 s. The segments were
+concatenated and muxed with synthetic 440 Hz tone using FFmpeg 7.1.5:
+
+```bash
+printf "file '%s'\\n" push_in.mp4 pull_out.mp4 pan_left.mp4 pan_right.mp4 parallax.mp4 > segments.txt
+ffmpeg -hide_banner -loglevel error -y -f concat -safe 1 -i segments.txt \\
+  -f lavfi -i sine=frequency=440:sample_rate=48000:duration=10 \\
+  -c:v copy -c:a aac -t 10 fixture-landscape.mp4
+ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,nb_frames,start_time,duration:format=duration \\
+  -of json fixture-landscape.mp4
+ffmpeg -v error -xerror -i fixture-landscape.mp4 -map 0:v:0 -map 0:a:0 -f null -
+```
+
+Measured concatenated fixture: 1920x1080, H.264/yuv420p, AAC, 30 fps, 300 frames,
+video/audio/container duration 10.000 s, both streams start 0.000 s; strict decode passed.
+SHA-256 `d6e15d01fb11b08ba34111ad15e75cb9bc7c2fd2d1ce169f4543cf8b038fe2e1`.
+This is a synthetic geometric still and tone, not a director execution or an original
+narrated video. #336's reported full gate is not proof of #341. The full checkout remains
+blocked by GitHub DNS resolution; Docker/Ruff are absent. The portrait collector is still
+portrait-specific. Doodle sanitisation, Chromium capture reconciliation and character lock
+(#334/#337/#338/#339), template/scene writing, sourced claims, human review and multi-minute
+render are still open. No local-gate status was posted.
