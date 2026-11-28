@@ -103,6 +103,7 @@ def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkey
         topic="fixture",
         artifacts={"assembly": SimpleNamespace(output="output.mp4", timeline="timeline.json")},
         note=lambda *_: None,
+        check_cancelled=lambda _: None,
         director=SimpleNamespace(
             can_afford=lambda _: True,
             ask=ask,
@@ -252,7 +253,7 @@ def test_publish_requires_exact_reviewed_artifact_bytes(tmp_path, defect):
         assert any("Final QA" in p or "final QA" in p for p in gate.problems)
 
 
-@pytest.mark.parametrize("mode", ["complete", "cap", "weak"])
+@pytest.mark.parametrize("mode", ["complete", "cap", "weak", "cancel_extract", "cancel_batch", "cancel_last"])
 def test_extended_final_qa_reviews_every_clip_in_bounded_batches(tmp_path, monkeypatch, mode):
     from video_studio.director.models import Brief
 
@@ -273,8 +274,16 @@ def test_extended_final_qa_reviews_every_clip_in_bounded_batches(tmp_path, monke
     (tmp_path / "output.mp4").write_bytes(b"fixture")
     seen = []
     batch_sizes = []
+    cancelled = False
+
+    from video_studio.director.runner import Cancelled
+
+    def check_cancelled(stage):
+        if cancelled:
+            raise Cancelled(stage)
 
     def sample(_out, times, dest):
+        nonlocal cancelled
         seen.extend(times)
         dest.mkdir(parents=True)
         frames = []
@@ -282,11 +291,16 @@ def test_extended_final_qa_reviews_every_clip_in_bounded_batches(tmp_path, monke
             frame = dest / f"frame_{i}.jpg"
             frame.write_bytes(b"fixture")
             frames.append(frame)
+        if mode == "cancel_extract":
+            cancelled = True
         return frames
 
     def ask(_step, _role, system, _user, _schema, _temperature, images):
+        nonlocal cancelled
         assert "educational video segment" in system
         batch_sizes.append(len(images))
+        if (mode == "cancel_batch" and len(batch_sizes) == 1) or (mode == "cancel_last" and len(batch_sizes) == 7):
+            cancelled = True
         if mode == "cap" and len(batch_sizes) == 2:
             raise CapReached("fixture cap")
         result = _review(list(range(len(images))))
@@ -308,6 +322,7 @@ def test_extended_final_qa_reviews_every_clip_in_bounded_batches(tmp_path, monke
             ),
         },
         note=lambda *_: None,
+        check_cancelled=lambda _: None,
         director=SimpleNamespace(
             can_afford=lambda _: True,
             ask=ask,
@@ -318,7 +333,14 @@ def test_extended_final_qa_reviews_every_clip_in_bounded_batches(tmp_path, monke
     monkeypatch.setattr(assemble, "_transcript", lambda *_: None)
     monkeypatch.setattr(assemble, "sample_frames", sample)
     monkeypatch.setattr(shots, "final_script", lambda _: SimpleNamespace(lines=[]))
-    if mode == "cap":
+    ctx.check_cancelled = check_cancelled
+    if mode.startswith("cancel_"):
+        with pytest.raises(Cancelled, match="final_qa"):
+            assemble.run_final_qa(ctx, "")
+        expected = {"cancel_extract": [], "cancel_batch": [8], "cancel_last": [8] * 6 + [2]}
+        assert batch_sizes == expected[mode]
+        assert len(seen) == (8 if mode == "cancel_extract" else sum(batch_sizes))
+    elif mode == "cap":
         with pytest.raises(ProviderError, match="budget exhausted after 8/50"):
             assemble.run_final_qa(ctx, "")
         assert batch_sizes == [8, 8]

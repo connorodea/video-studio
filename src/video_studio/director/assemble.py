@@ -387,12 +387,14 @@ def _qa_artifact_hashes(job_dir: Path) -> dict[str, str]:
 def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
     from video_studio.director.shots import final_script
 
+    ctx.check_cancelled("final_qa")
     a: Assembly = ctx.artifacts["assembly"]  # type: ignore[assignment]
     out = ctx.job_dir / a.output
     hashes = _qa_artifact_hashes(ctx.job_dir)
     tl = Timeline.model_validate_json((ctx.job_dir / a.timeline).read_text())
     ctx.note("final_qa", 0.1, "measuring")
     report = measure(out)
+    ctx.check_cancelled("final_qa")
     # The closing sources card is a still panel by design; a frozen stretch inside it is not a defect.
     cards = [
         (c.start_ms / 1000 - 0.3, (c.start_ms + c.duration_ms) / 1000 + 0.3) for c in tl.cards() if c.role == "sources"
@@ -400,6 +402,7 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
     report.frozen = [f for f in report.frozen if not any(a <= f.start_s and f.end_s <= b for a, b in cards)]
     script = final_script(ctx)
     heard = _transcript(ctx, out)
+    ctx.check_cancelled("final_qa")
     # Whisper writes numbers as digits ("17.3%") while `say` spells them out: compare with both forms.
     error_rate = None
     if heard is not None:
@@ -430,12 +433,14 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
     caps = tl.captions()
 
     def review_batch(offset: int, times: list[float]) -> FinalReview | None:
+        ctx.check_cancelled("final_qa")
         if not ctx.director.can_afford("vision"):
             return None
         dest = ctx.job_dir / "work" / "qa"
         if extended:
             dest /= f"batch_{offset:03d}"
         frames = sample_frames(out, times, dest)
+        ctx.check_cancelled("final_qa")
         listing = []
         for i, t in enumerate(times):
             ms = t * 1000
@@ -458,7 +463,9 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
                 [f.read_bytes() for f in frames],
             )
         except CapReached:
+            ctx.check_cancelled("final_qa")
             return None
+        ctx.check_cancelled("final_qa")
         _validate_frame_review(review, len(times))
         return review
 
@@ -470,6 +477,7 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
         review = review_scene_batches(times, review_batch)
     else:
         review = review_batch(0, _qa_sample_times(visuals)) if ctx.director.can_afford("vision") else None
+    ctx.check_cancelled("final_qa")
     if _qa_artifact_hashes(ctx.job_dir) != hashes:
         raise ProviderError("Final QA artifacts changed during review", retryable=False)
     qa.review = review

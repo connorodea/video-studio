@@ -85,6 +85,7 @@ class Ctx:
     sheet: "FactSheet | None" = None
     ai_rescues: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    check_cancelled: Callable[[str], None] = lambda _stage: None
 
     def take_ai_shot(self) -> bool:
         """Reserve one AI image for a stock shot nothing matched; planned AI shots and rescues share the limit."""

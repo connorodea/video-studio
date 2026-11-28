@@ -577,6 +577,10 @@ def run_director(
     def progress(stage: str, fraction: float, detail: str) -> None:
         on_progress(round(done_before[stage] + WEIGHTS[stage] * min(max(fraction, 0.0), 1.0), 4), f"{stage}: {detail}")
 
+    def check_cancelled(stage: str) -> None:
+        if is_cancelled():
+            raise Cancelled(stage)
+
     ctx = Ctx(
         topic=topic,
         job_dir=job_dir,
@@ -587,6 +591,7 @@ def run_director(
         max_duration_ms=max_duration_ms,
         seed=seed or job_dir.name,
         progress=progress,
+        check_cancelled=check_cancelled,
     )
 
     def load(stage: str) -> None:
