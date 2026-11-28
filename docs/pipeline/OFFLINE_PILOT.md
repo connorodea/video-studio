@@ -17,8 +17,12 @@ remote gate or publication are needed. The test uses synthetic media, not spoken
 
 This is a short portrait director integration proof, not a multi-minute 16:9 VS-15
 benchmark, actual fact verification, human quality approval, or production readiness.
-The current director caps narration at 75 seconds; long-form template support and the
-illustrated director integration must land before a multi-minute pilot is credible.
+The default short templates still cap narration at 75 seconds. The candidate now supports
+an opt-in `Template.director_max_narration_s` (75–180 seconds) at the brief/outline stages,
+only when an explicit existing plan budget is supplied. The tail and potential four-second
+sources card are reserved before planning. No built-in template opts in yet. This is not
+full long-form support: script/shot prompts, illustrated media integration, render evidence,
+plan entitlement and quota verification remain required before a multi-minute pilot is credible.
 Do not post a local-gate status on the strength of this command alone.
 
 ## Verification of the collector (not the director)
@@ -44,3 +48,24 @@ Measured: 1080×1920, H.264/AAC, 30 fps, both streams and container 10.000 s;
 SHA-256 `c8570f467b8658419a68eb34b25a4fe654188029978e933289f7299833f73440`.
 This is not a passing full fixture report. The complete test and local gate are still
 unexecuted because the isolated environment cannot resolve github.com for checkout.
+
+
+## Duration planning verification (not an extended video render)
+
+At candidate code head `5710d0ff82e50d00258085d9122bad63a0f4bb3b`, standalone pytest of the exact
+GitHub-readback `duration.py` and `test_director_duration.py` passed 15 tests in 0.06 s
+(blob SHAs `915a6203d9cf6f700ad0e64b1680c05920cdfb46` and
+`749278dd7ebf55760857ce2c3f7362911c6e8a0d`). The tests include 5,310
+budget/template combinations (including infeasible budgets), short prompt preservation,
+and feasible extended beat counts. No provider calls or render were made in this iteration.
+The two added repository gate tests and updated ten-second runner fixture remain unexecuted.
+
+Reproduce on the checkout with installed dependencies:
+
+```bash
+uv run --offline pytest tests/test_director_duration.py tests/test_director_gates.py tests/test_director_runner.py -q
+```
+
+The full repository gate and offline director pilot remain blocked in the isolated
+environment. The extended ceiling is a bounded planning capability, not a commercial
+plan change or permission to run a longer production job.
