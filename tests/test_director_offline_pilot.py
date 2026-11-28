@@ -1,6 +1,7 @@
 """Evidence collector regressions; no paid or live providers."""
 
 import json
+import shutil
 import subprocess
 
 import pytest
@@ -68,8 +69,18 @@ def job(tmp_path):
 def valid_probe(_path):
     return {
         "streams": [
-            {"codec_type": "video", "codec_name": "h264", "width": 1080, "height": 1920},
-            {"codec_type": "audio", "codec_name": "aac"},
+            {
+                "codec_type": "video",
+                "codec_name": "h264",
+                "width": 1080,
+                "height": 1920,
+                "pix_fmt": "yuv420p",
+                "start_time": "0.0",
+                "duration": "10.0",
+                "avg_frame_rate": "30/1",
+                "r_frame_rate": "30/1",
+            },
+            {"codec_type": "audio", "codec_name": "aac", "start_time": "0.0", "duration": "10.0"},
         ],
         "format": {"duration": "10.0"},
     }
@@ -139,3 +150,64 @@ def test_find_job_ignores_pytest_current_symlink(tmp_path):
     (other / "verify.json").write_text("{}")
     with pytest.raises(ValueError, match="exactly one"):
         pilot.find_job(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("index", "field", "value"),
+    [
+        (0, "duration", "2.0"),
+        (1, "duration", "2.0"),
+        (1, "start_time", "1.0"),
+        (1, "duration", "nan"),
+        (0, "avg_frame_rate", "24/1"),
+        (0, "r_frame_rate", "0/0"),
+        (0, "pix_fmt", "yuv444p"),
+    ],
+)
+def test_independent_stream_verification_refuses_incomplete_metadata(index, field, value):
+    measured = valid_probe(None)
+    measured["streams"][index][field] = value
+    with pytest.raises(ValueError):
+        pilot.verify_streams(measured, 10_000)
+
+
+@pytest.mark.parametrize("audio_seconds", [10, 2])
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg required")
+def test_real_fixture_stream_coverage(tmp_path, audio_seconds):
+    path = tmp_path / "fixture.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:size=1080x1920:rate=30:duration=10",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=440:sample_rate=48000:duration={audio_seconds}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-threads",
+            "2",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac", str(path),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=120,
+    )
+    measured = pilot.probe(path)
+    if audio_seconds == 10:
+        pilot.verify_streams(measured, 10_000)
+    else:
+        with pytest.raises(ValueError, match="audio stream does not cover"):
+            pilot.verify_streams(measured, 10_000)

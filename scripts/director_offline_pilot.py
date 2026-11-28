@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from fractions import Fraction
 from pathlib import Path
 
 TEST = "tests/test_director_runner.py::test_full_offline_run_renders_a_verified_vertical_video"
@@ -60,7 +61,7 @@ def probe(path: Path) -> dict:
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type,codec_name,width,height,duration,r_frame_rate:format=duration",
+            "stream=codec_type,codec_name,width,height,pix_fmt,start_time,duration,r_frame_rate,avg_frame_rate:format=duration",
             "-of",
             "json",
             str(path),
@@ -71,6 +72,40 @@ def probe(path: Path) -> dict:
         timeout=60,
     )
     return json.loads(result.stdout)
+
+
+def verify_streams(measured: dict, expected_ms: int) -> None:
+    """Independently verify the portrait fixture's complete picture and audio coverage."""
+    try:
+        video = [s for s in measured["streams"] if s["codec_type"] == "video"]
+        audio = [s for s in measured["streams"] if s["codec_type"] == "audio"]
+        duration = float(measured["format"]["duration"])
+        if (
+            len(video) != 1
+            or len(audio) != 1
+            or (video[0]["width"], video[0]["height"], video[0]["codec_name"], video[0]["pix_fmt"])
+            != (1080, 1920, "h264", "yuv420p")
+            or audio[0]["codec_name"] != "aac"
+            or not math.isfinite(duration)
+            or not 9 < duration < 15
+            or abs(duration * 1000 - expected_ms) > 150
+            or Fraction(video[0]["avg_frame_rate"]) != 30
+            or Fraction(video[0]["r_frame_rate"]) != 30
+        ):
+            raise ValueError("Unexpected fixture dimensions, codecs, frame rate or duration")
+        for stream in (video[0], audio[0]):
+            start = float(stream["start_time"])
+            length = float(stream["duration"])
+            end = start + length
+            if (
+                not all(math.isfinite(v) for v in (start, length, end))
+                or length <= 0
+                or abs(start) > 0.15
+                or abs(end - duration) > 0.15
+            ):
+                raise ValueError(f"Fixture {stream['codec_type']} stream does not cover the video duration")
+    except (KeyError, TypeError, ZeroDivisionError, OverflowError) as exc:
+        raise ValueError("Missing or invalid fixture stream metadata") from exc
 
 
 def collect(job: Path) -> dict:
@@ -105,19 +140,7 @@ def collect(job: Path) -> dict:
         raise ValueError("Export, assembly and final QA attestations disagree")
     mp4 = job / "output.mp4"
     measured = probe(mp4)
-    video = [s for s in measured["streams"] if s["codec_type"] == "video"]
-    audio = [s for s in measured["streams"] if s["codec_type"] == "audio"]
-    duration = float(measured["format"]["duration"])
-    if (
-        len(video) != 1
-        or len(audio) != 1
-        or (video[0]["width"], video[0]["height"], video[0]["codec_name"]) != (1080, 1920, "h264")
-        or audio[0]["codec_name"] != "aac"
-        or not math.isfinite(duration)
-        or not 9 < duration < 15
-        or abs(duration * 1000 - verify["duration_ms"]) > 150
-    ):
-        raise ValueError("Unexpected fixture dimensions, codecs or duration")
+    verify_streams(measured, verify["duration_ms"])
     # Metadata alone is insufficient: require the full video and audio streams to decode.
     subprocess.run(
         [
