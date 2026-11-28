@@ -409,6 +409,7 @@ def _openai_compatible_script(settings: Settings) -> ScriptProvider:
 
 
 def _doodle_media(settings: Settings) -> MediaProvider:
+    from video_studio.illustrate.character import default_sheet, lock_episode
     from video_studio.illustrate.provider import SvgKitMediaProvider
 
     path = settings.doodle_scenes_file
@@ -420,7 +421,14 @@ def _doodle_media(settings: Settings) -> MediaProvider:
         raise ProviderError("VS_DOODLE_SCENES_FILE must be a readable JSON file", retryable=False) from exc
     if not isinstance(scenes, dict) or not scenes or not all(isinstance(fragment, str) for fragment in scenes.values()):
         raise ProviderError("VS_DOODLE_SCENES_FILE must map scene IDs to SVG fragment strings", retryable=False)
-    return SvgKitMediaProvider(scenes)
+    # One structural character sheet for the entire pre-written episode. Reject
+    # inconsistent or unsafe scenes before the director can spend on writing or TTS.
+    sheet = default_sheet()
+    report = lock_episode(scenes, sheet)
+    for scene_id, result in report.scenes.items():
+        if not result.passed:
+            raise ProviderError(f"character lock: scene {scene_id!r}: {result.violations[0]}", retryable=False)
+    return SvgKitMediaProvider(scenes, sheet=sheet)
 
 
 def _pixabay_media(settings: Settings) -> MediaProvider:

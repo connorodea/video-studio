@@ -62,9 +62,14 @@ Capture timeouts are retryable. Bundling an OFL font file remains a follow-up.
 
 PR 4 adds one optional `doodle_sheet` to the episode's cast. Calling the cast stage with
 `template="doodle"` creates the narrator sheet from `default_sheet()`. It allows all kit heads and
-bodies, a salmon shirt (`#e0857a`), a blue accent (`#7fa7e0`), and near-black strokes
+bodies, all kit palette shirt colors, a blue accent (`#7fa7e0`), and near-black strokes
 (`#1d1d1d`) with widths from 6 through 8. Sheet colors for shirts and accents come from the
 illustrator brief, and each allowed component ID must exist in the bundled kit.
+
+The configured pre-written manifest path now creates one default sheet per provider construction,
+preflights every scene before director execution, and reuses that same sheet on every fetch (including cache hits).
+This is a structural lock, not a generated episode cast or a rendered same-character vision score.
+Unsafe or inconsistent scenes fail with a non-retryable error before the director starts.
 
 Pass the cast's sheet to `SvgKitMediaProvider(fragments, sheet=episode_cast.doodle_sheet)` to enforce
 the lock before rasterization or cache lookup. A mismatch raises a non-retryable provider error
@@ -91,7 +96,7 @@ and records unsafe SVGs as scene failures alongside structural mismatches.
 The lock operates on SVG structure and a limited set of paint values. The sheet's accent and
 glasses fields are reference metadata. Layout, full CSS and rendered appearance are outside the
 structural checks. All three committed scenes pass. Of the 103 local prototype scenes, `s059` and
-`s092` use lavender and sage shirts respectively, so the default salmon sheet flags them.
+`s092` use lavender and sage shirts respectively, so a custom salmon-only sheet flags them.
 
 `SameCharacterScorer` is the hook for comparing scene frames against a reference image.
 `OfflineSameCharacterScorer` returns `None` to record that vision scoring was skipped. Reference

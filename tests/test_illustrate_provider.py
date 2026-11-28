@@ -123,6 +123,61 @@ def test_doodle_is_opt_in_and_requires_manifest(tmp_path, monkeypatch, visuals):
     assert direct.images is None and direct.images_backup is None and direct.images_fallback is None
 
 
+@pytest.mark.parametrize("pipeline", ["legacy", "director"])
+@pytest.mark.parametrize(
+    ("fragment", "error"),
+    [
+        ('<use href="#body-stand" stroke-width="12"/>', "stroke-width 12"),
+        ('<use href="https://example.invalid/remote.svg#scene"/>', "unsafe SVG"),
+    ],
+)
+def test_configured_doodle_preflights_every_scene(tmp_path, monkeypatch, pipeline, fragment, error):
+    monkeypatch.setattr(doodle, "rasterize_svg", _no_browser)
+    manifest = tmp_path / "scenes.json"
+    manifest.write_text(json.dumps({"intro": FRAGMENT, "late": fragment}), encoding="utf-8")
+    settings = Settings(
+        pipeline=pipeline,
+        media_provider="doodle",
+        doodle_scenes_file=manifest,
+        openrouter_api_key="unused",
+    )
+    with pytest.raises(ProviderError, match=error) as exc:
+        build_providers(settings)
+    assert "scene 'late'" in str(exc.value) and not exc.value.retryable
+    assert not (tmp_path / "doodle").exists()
+    if pipeline == "director":
+        with pytest.raises(ProviderError, match=error):
+            build_director(settings, None)
+
+
+def test_configured_doodle_retains_the_preflight_sheet(tmp_path, monkeypatch):
+    manifest = tmp_path / "scenes.json"
+    manifest.write_text(json.dumps({"intro": FRAGMENT, "outro": FRAGMENT}), encoding="utf-8")
+    settings = Settings(
+        pipeline="director",
+        media_provider="doodle",
+        doodle_scenes_file=manifest,
+        openrouter_api_key="unused",
+    )
+    checked = []
+    original_check = doodle.check_fragment
+
+    def record_check(fragment, sheet):
+        checked.append(sheet)
+        return original_check(fragment, sheet)
+
+    def fake_raster(svg, path, *, width, height, timeout_s):
+        Image.new("RGB", (width, height), "green").save(path)
+
+    monkeypatch.setattr(doodle, "check_fragment", record_check)
+    monkeypatch.setattr(doodle, "rasterize_svg", fake_raster)
+    providers = build_providers(settings)
+    assert providers.director is not None and providers.director.fallback_media is providers.media
+    for index, scene in enumerate(("intro", "outro")):
+        providers.media.fetch(scene, index, tmp_path / "media", 640, 360)
+    assert len(checked) == 2 and checked[0] is checked[1] and checked[0] == default_sheet()
+
+
 @pytest.mark.render
 def test_fetch_returns_png_with_provenance_and_reuses_it(tmp_path, chromium, monkeypatch):
     provider = doodle.SvgKitMediaProvider({"scene": FRAGMENT, "alias": FRAGMENT})
