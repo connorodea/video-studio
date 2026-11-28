@@ -348,3 +348,29 @@ Docker/Ruff are absent. No new media render or local-gate status. This is the de
 operator-authored manifest, not automatically generated cast/scene writing. Manifest identity across
 resume, generated episode-specific art, rendered same-character scoring and a multi-minute pilot
 remain open. No paid provider calls or commercial plan changes.
+
+## Doodle manifest identity across resume
+
+Code `73b5302d8073b215fd55ab8a9b585b50d29be46f` binds the configured scene mapping, kit definitions and character sheet
+by a canonical SHA-256 digest in new director request checkpoints. The provider snapshots the mapping;
+reordered keys preserve identity. Changed scenes/sheet, removing the provider, an unbound old request,
+and a callable source without a stable manifest are refused before stage replay. Non-doodle request
+fingerprints are unchanged.
+
+Isolated Python 3.13.5 pytest: 8 passed in 0.18 s. The exact GitHub-readback provider class header,
+constructor/digest, request-binding helper and regression test excerpts matched FNV-1a
+1717635563, 1772392009 and 934635374. The harness used State, CharacterSheet, kit, template and
+CheckpointError doubles; real SHA-256 and temporary file I/O. This is not a full runner execution,
+actual kit rendering or an end-to-end resume test. No new media generated or paid API calls.
+
+Repository reproduction (not executed here):
+
+```bash
+uv run --offline pytest tests/test_illustrate_provider.py -k 'manifest_digest or checkpoint_binds_manifest' -q
+uv run --offline pytest tests/test_director_runner.py tests/test_illustrate_provider.py -q
+VS_GATE_REMOTE=0 scripts/gate.sh
+```
+
+Direct GitHub checkout still fails DNS resolution; Docker and Ruff unavailable. No local-gate status
+posted and no production readiness claim. Generated scene writing, full original multi-minute
+pilot and independent verification remain outstanding.
