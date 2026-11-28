@@ -10,9 +10,10 @@ import struct
 import subprocess
 import uuid
 import wave
-from array import array
 
 import pytest
+
+from tests._creative_motion_evidence import assert_creative_motion_samples
 
 from video_studio.db import Upload, UploadStatus, session_scope
 from video_studio.graphics import motion_worker
@@ -143,11 +144,6 @@ def _upload_tone(db, data_dir, tenant, frequency):
     return str(upload_id), digest
 
 
-def _rms(pcm, start, end):
-    samples = pcm[round(start * 44100):round(end * 44100)]
-    return math.sqrt(sum(s * s for s in samples) / len(samples))
-
-
 @pytest.mark.db
 @pytest.mark.render
 def test_real_creative_motion_two_pinned_cues(make_tenant, data_dir, tmp_path):
@@ -172,17 +168,7 @@ def test_real_creative_motion_two_pinned_cues(make_tenant, data_dir, tmp_path):
     info = probe(out)
     _check_motion_stream(info, compile_scene(_spec(), {"title": "Frame clock"}), with_audio=True)
     assert abs(float(info["format"]["duration"]) - 2) <= 1 / 12
-    raw = subprocess.run(
-        [ffmpeg, "-v", "error", "-i", str(out), "-map", "0:a:0", "-ac", "1", "-ar", "44100",
-         "-f", "s16le", "pipe:1"],
-        capture_output=True, check=True, timeout=30,
-    ).stdout
-    pcm = array("h")
-    pcm.frombytes(raw)
-    # Exclude AAC boundary transients; check silence and the gain-adjusted cues.
-    assert min(_rms(pcm, 0.35, 0.65), _rms(pcm, 1.35, 1.65)) > 500
-    assert max(_rms(pcm, 0.05, 0.15), _rms(pcm, 0.9, 1.1), _rms(pcm, 1.85, 1.95)) < 100
-    assert 0.4 < _rms(pcm, 1.35, 1.65) / _rms(pcm, 0.35, 0.65) < 0.6
+    assert_creative_motion_samples(ffmpeg, out)
     assert list(tmp_path.iterdir()) == [out]
 
 
