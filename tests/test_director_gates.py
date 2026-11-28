@@ -75,6 +75,30 @@ def test_brief_length_follows_the_plan_limit(tmp_path):
     assert plan.gate_brief(c, BRIEF.model_copy(update={"length_s": hi})).passed
 
 
+
+def test_extended_brief_needs_template_opt_in_and_explicit_plan(tmp_path):
+    c = ctx(tmp_path)
+    c.max_duration_ms = 125_000
+    assert not plan.gate_brief(c, BRIEF.model_copy(update={"length_s": 120})).passed
+    c.template = c.template.model_copy(update={"director_max_narration_s": 180})
+    assert plan.gate_brief(c, BRIEF.model_copy(update={"length_s": 120})).passed
+    assert not plan.gate_brief(c, BRIEF.model_copy(update={"length_s": 121})).passed
+    c.max_duration_ms = None
+    assert not plan.gate_brief(c, BRIEF.model_copy(update={"length_s": 120})).passed
+
+
+def test_impossible_brief_budget_fails_before_provider_call(tmp_path):
+    from video_studio.providers.base import ProviderError
+
+    c = ctx(tmp_path)
+    c.max_duration_ms = 8000
+    assert not plan.gate_brief(c, BRIEF.model_copy(update={"length_s": 10})).passed
+    with pytest.raises(ProviderError, match="Plan duration cannot fit") as exc:
+        plan.run_brief(c, "")
+    assert not exc.value.retryable
+    assert c.deps.chat.calls == []
+
+
 def _plan(texts, chosen=0, on_screen="Arms think"):
     hooks = [Hook(text=t, on_screen=on_screen) for t in texts]
     decision = AngleDecision(hooks=[HookScore(index=i, scores={}, total=8) for i in range(3)], chosen=chosen)
