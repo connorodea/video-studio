@@ -14,6 +14,7 @@ import tempfile
 import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from fractions import Fraction
 from pathlib import Path
 from typing import BinaryIO
 
@@ -23,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from video_studio.db import Upload, UploadStatus
 from video_studio.graphics.motion_audio import MAX_AUDIO_TRACKS, AudioCue, StagedAudio
-from video_studio.ingest import MAX_AUDIO_BYTES, is_audio, source_path
+from video_studio.ingest import MAX_AUDIO_BYTES, ffprobe, is_audio, source_path
 from video_studio.objectstore import S3ObjectStore
 from video_studio.timeline import Asset, Provenance
 
@@ -86,6 +87,34 @@ def _copy_pinned(source: Path, dest: Path, size: int, digest: str) -> None:
         raise AudioStageError("audio upload unavailable locally") from exc
 
 
+def _validate_m4a_clock(path: Path, duration_ms: int) -> None:
+    """Refuse ambiguous M4A tracks before handing them to the canonical mixer.
+
+    Ingest records the container duration and accepts the first audio stream.
+    The mixer selects an audio stream without a user-specified track index, so
+    require one stream with a zero-based clock and matching measured duration.
+    WAV/MP3 do not use MOV edit lists or multiple audio tracks.
+    """
+    try:
+        info = ffprobe(path, demuxer="mov")
+        audio = [stream for stream in info["streams"] if stream["codec_type"] == "audio"]
+        if len(audio) != 1:
+            raise ValueError("ambiguous audio stream")
+        stream = audio[0]
+        time_base = Fraction(stream["time_base"])
+        start = int(stream["start_pts"]) * time_base
+        duration = int(stream["duration_ts"]) * time_base
+        if (
+            time_base <= 0
+            or abs(start) > time_base
+            or duration <= 0
+            or abs(round(duration * 1000) - duration_ms) > 1
+        ):
+            raise ValueError("inconsistent audio clock")
+    except (KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError, OSError, RuntimeError) as exc:
+        raise AudioStageError("M4A requires one zero-based audio stream matching the upload duration") from exc
+
+
 @contextmanager
 def stage_motion_audio(
     db: Session,
@@ -100,6 +129,8 @@ def stage_motion_audio(
 
     The existing ingest path has already probed READY uploads. Matching its
     exact size and digest binds that measured duration to the staged bytes.
+    M4A additionally requires an unambiguous stream clock because its container
+    duration may represent a different track or a nonzero edit-list start.
     The snapshot exists only inside this context; never persist its temporary
     paths as a durable job input. Reauthorize and restage on retry. An explicit
     server-configured S3 store selects S3 exclusively; never fall back to local
@@ -162,6 +193,8 @@ def stage_motion_audio(
                 _copy_pinned(source_path(data_dir, tenant_id, row.id), dest, row.size_bytes, expected[row.id])
             else:
                 _copy_s3_pinned(object_store, tenant_id, row.id, dest, row.size_bytes, expected[row.id])
+            if row.container == "mov":
+                _validate_m4a_clock(dest, row.duration_ms)
             staged[asset_id] = StagedAudio(
                 Asset(
                     id=asset_id,
