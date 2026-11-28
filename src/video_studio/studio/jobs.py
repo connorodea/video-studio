@@ -50,6 +50,7 @@ KINDS = (
     "studio_cleanup",
     "studio_revoice",
     "studio_animate",
+    "studio_editing_stage",
 )
 WHISPER_MODELS = ("tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en")
 ProgressFn = Callable[[float, str], None]
@@ -242,10 +243,15 @@ def _edited(project: StudioProject, source: Source, max_ms: int) -> tuple[tr.Tra
 
 
 def _options(ctx: Context, source: Source) -> RenderOptions:
+    from video_studio.caption_styles import CaptionStyleSpec
+
     o = ctx.options
     return RenderOptions(
         aspect=o.get("aspect", "source"),
         caption_style=o.get("caption_style"),
+        caption_style_spec=(
+            CaptionStyleSpec.model_validate(o["caption_style_spec"]) if o.get("caption_style_spec") else None
+        ),
         normalize=o.get("normalize", True),
         center_x=0.5,
     )
@@ -275,6 +281,16 @@ def run_render(ctx: Context) -> dict:
     project = load_project(ctx.job)
     ctx.stage("read", 0.02, "finding the media")
     source = locate(ctx.settings, project)
+    if ctx.options.get("soundtrack") and (not source.has_video or not source.has_audio):
+        raise RenderError("a soundtrack needs a video with an audio track")
+    cleanup_source_sha = None
+    if project.source_job_id:
+        with session_scope() as db:
+            source_job = db.get(Job, project.source_job_id)
+            if source_job and source_job.kind == "studio_cleanup":
+                cleanup_source_sha = (source_job.result or {}).get("sha256")
+        if cleanup_source_sha and _sha256(source.path) != cleanup_source_sha:
+            raise RenderError("the cleaned audio source changed before the render")
     transcript, edl, words = _edited(project, source, ctx.max_output_ms)
     options = _options(ctx, source)
     if options.caption_style and transcript is None:
@@ -303,14 +319,38 @@ def run_render(ctx: Context) -> dict:
         ctx.timeout,
         lambda f: ctx.on_progress(0.05 + 0.85 * f, f"rendering {f:.0%}"),
     )
+    if cleanup_source_sha and _sha256(source.path) != cleanup_source_sha:
+        raise RenderError("the cleaned audio source changed during the render")
     ctx.on_progress(0.95, "writing the edit files")
     if transcript is not None:
         write_transcript_files(ctx.dir, transcript, edl)
         _caption_file(ctx.dir, words)
     media = _stage_source(ctx.dir, source)
     _timeline_files(ctx.dir, edl, source, words, project.name, media)
-    finish = _finish(ctx, source, summary, name)
+    if options.caption_style_spec:
+        # The Resolve timeline contains caption markers, not the approved rasterized profile.
+        finish = {"finisher": "ffmpeg", "finisher_reason": "preserving the approved caption profile"}
+    else:
+        finish = _finish(ctx, source, summary, name)
+    soundtrack_result = None
+    soundtrack_facts = None
+    if ctx.options.get("soundtrack"):
+        from video_studio.studio.soundtrack import Soundtrack, mix
+
+        ctx.stage("soundtrack", 0.95, "mixing the selected music and sound cues")
+        soundtrack_result, soundtrack_facts = mix(
+            ctx.dir / name,
+            ctx.settings,
+            Soundtrack.model_validate(ctx.options["soundtrack"]),
+            summary["duration_ms"],
+            summary["width"],
+            summary["height"],
+            ctx.timeout,
+        )
+        ctx.stage("soundtrack", 0.97, "checking the mixed soundtrack")
     (ctx.dir / "cut.json").write_text(json.dumps(edl.to_json(), indent=2), encoding="utf-8")
+    from video_studio.studio.editing_workflow import digest
+
     summary.update(
         {
             **finish,
@@ -323,9 +363,17 @@ def run_render(ctx: Context) -> dict:
             "removed_ms": edl.removed_ms,
             "aspect": options.aspect,
             "captions": options.caption_style,
+            "editing_look_sha256": ctx.options.get("editing_look_sha256"),
+            "caption_style_spec_sha256": (
+                digest(options.caption_style_spec.model_dump(mode="json")) if options.caption_style_spec else None
+            ),
+            "cleanup_source_sha256": cleanup_source_sha,
+            "audio_effects": soundtrack_result,
             "usage": [meter.charge("media_minutes", meter.minutes(edl.duration_ms)), meter.charge("renders", 1)],
         }
     )
+    if soundtrack_facts:
+        summary.update(soundtrack_facts)
     return summary
 
 
@@ -509,6 +557,7 @@ def run_cleanup(ctx: Context) -> dict:
         "project_id": str(child),
         "parent_project_id": str(project.id),
         "file": name,
+        "sha256": _sha256(out),
         "duration_ms": audio_fx.duration_ms(out),
         "size_bytes": out.stat().st_size,
         "loudness_before": report.before.__dict__,
@@ -785,6 +834,38 @@ def run_import(ctx: Context) -> dict:
     }
 
 
+def run_editing_stage(ctx: Context) -> dict:
+    """Execute an editing stage using the same retry and cancellation machinery as Studio jobs."""
+    from fastapi import HTTPException
+    from pydantic import TypeAdapter, ValidationError
+
+    from video_studio import studio_workflow_api
+    from video_studio.studio.editing_workflow import StageInput
+
+    ctx.stage("editing_stage", 0.02, "checking the project's editing stage")
+    try:
+        body = TypeAdapter(StageInput).validate_python(ctx.options.get("stage"))
+        project_id = uuid.UUID(ctx.options["project_id"])
+        with session_scope() as db:
+            result = studio_workflow_api.record_stage(
+                project_id, body, ctx.job.tenant_id, db, f"job:{ctx.job.id}", ctx.is_cancelled
+            )
+    except (HTTPException, ValidationError, ValueError, KeyError) as exc:
+        detail = exc.detail if isinstance(exc, HTTPException) else "invalid editing-stage request"
+        raise RenderError(str(detail)) from exc
+    stage = next(item for item in result.stages if item.stage == body.stage)
+    return {
+        "kind": "studio_editing_stage",
+        "project_id": str(project_id),
+        "workflow_id": str(result.id),
+        "workflow_revision": result.revision,
+        "stage": body.stage,
+        "artifact_sha256": stage.record["sha256"] if stage.record else None,
+        "state": stage.state,
+        "usage": [],
+    }
+
+
 RUNNERS = {
     "studio_import": run_import,
     "studio_transcribe": run_transcribe,
@@ -793,6 +874,7 @@ RUNNERS = {
     "studio_cleanup": run_cleanup,
     "studio_revoice": run_revoice,
     "studio_animate": run_animate,
+    "studio_editing_stage": run_editing_stage,
 }
 
 

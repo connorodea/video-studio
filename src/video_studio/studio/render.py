@@ -28,6 +28,7 @@ Progress = Callable[[float], None]
 class RenderOptions:
     aspect: str = "source"  # "source" keeps the media's own shape; "9:16" crops to a vertical video
     caption_style: str | None = None  # a caption style id; None draws no captions
+    caption_style_spec: cs.CaptionStyleSpec | None = None  # exact approved settings, when supplied
     normalize: bool = True  # bring the loudness to -16 LUFS
     center_x: float = 0.5  # where the 9:16 crop is centred, 0 to 1 across the frame
 
@@ -166,7 +167,7 @@ def render_cut(
         base, edl = _assemble(base, edl, work / "assemble", timeout, lambda f: progress(0.4 * f))
     concat = None
     if captions:
-        spec = cs.get_style(options.caption_style)
+        spec = options.caption_style_spec or cs.get_style(options.caption_style)
         pages = cs.group_pages(list(words), spec.words_per_page)
         concat = cs.rasterize(pages, spec, total_ms, work / "captions", size[0], size[1]).concat_file
     graph = work / "filters.txt"
