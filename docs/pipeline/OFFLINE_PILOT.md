@@ -85,3 +85,11 @@ uv run --offline pytest tests/test_director_pacing.py tests/test_director_gates.
 
 The actual timing stage still checks measured voice and shot timings. VS-15 illustration
 integration, reference-profile-driven pacing and end-to-end render verification remain open.
+
+Standalone verification at code head `df4c2883044751ebf25ecf83890d7fd8bce77d00`:
+12 tests passed in 0.07 s on Python 3.13.5, using exact GitHub-readback blobs
+`cc11d3e788054e59cd0e19996cb187637ef67c26` and `61c949b9316034c25a1fb3df96686cb5ec844862`
+without repository conftest. The tests compare 6,000 word/shot-count combinations and
+check a feasible 450-word, nominal 180-second script budget. No director job or media
+was rendered. The three added repository seam tests and full gate remain unexecuted:
+direct GitHub checkout again failed DNS; Docker and Celery are not installed here.

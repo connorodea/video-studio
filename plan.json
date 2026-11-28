@@ -2890,7 +2890,8 @@
       "linear_id": "",
       "needs_decision": true,
       "evidence": [
-        "2026-11-28 PR #341: optional template narration ceiling (75–180 s, explicit existing total budget required; no commercial limit changes), strict tail and source reserve arithmetic, feasible extended outline beat counts, default short request identity preserved. Standalone exact-readback duration tests 15 passed in 0.06 s at code 5710d0ff; repository seam/runner tests, full gate, opt-in illustrated template and actual multi-minute render remain unexecuted. See docs/pipeline/OFFLINE_PILOT.md. Partial only; existing acceptance and decision gate unchanged."
+        "2026-11-28 PR #341: optional template narration ceiling (75–180 s, explicit existing total budget required; no commercial limit changes), strict tail and source reserve arithmetic, feasible extended outline beat counts, default short request identity preserved. Standalone exact-readback duration tests 15 passed in 0.06 s at code 5710d0ff; repository seam/runner tests, full gate, opt-in illustrated template and actual multi-minute render remain unexecuted. See docs/pipeline/OFFLINE_PILOT.md. Partial only; existing acceptance and decision gate unchanged.",
+        "2026-11-28 PR #341 code df4c2883044751ebf25ecf83890d7fd8bce77d00: extended script/verified-script gate and shot preflight share existing 1.2–5 s shot duration bounds and 60-shot cap; estimate from spoken words, per-line/total count guidance. Exact-readback pure pacing tests 12/12 passed (0.07 s, 6,000 count/duration combinations), feasible 450-word/180 s arithmetic example, not a video render. Three repository seam tests, full pilot/gate and VS-15 landscape integration remain unexecuted; checkout DNS failure. No entitlement or acceptance/status change."
       ],
       "acceptance": [
         "Timeline and render accept 16:9 and long durations for templates that declare them; 9:16 shorts are unchanged",
