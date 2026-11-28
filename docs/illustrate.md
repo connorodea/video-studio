@@ -54,6 +54,11 @@ shared headless Chromium runner with a CSP that blocks external resources and da
 network and WebRTC controls. Capture has a 30-second wall-clock deadline, a 128 MiB V8 old-space limit,
 and a 32 MiB PNG size cap.
 
+The operator-only `VS_CHROMIUM_EXECUTABLE` override applies to both graphics and SVG capture.
+It must name an absolute executable file and is resolved before the SVG capture process starts.
+When unset, both paths use Playwright's pinned browser. SVG still capture writes only its bounded
+PNG file; it does not initialize the animation runtime or advance the frame clock.
+
 The provider stores PNGs by `scene_digest` within the job's media work directory, with provenance
 `{"source": "doodle-kit", "license": "generated"}`. A missing or unsafe fragment fails permanently.
 Capture timeouts are retryable. Bundling an OFL font file remains a follow-up.

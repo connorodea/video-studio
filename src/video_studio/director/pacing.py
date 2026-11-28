@@ -34,10 +34,7 @@ def shot_budget_text(word_counts: list[int]) -> str:
     lo = max(3, sum(a for a, _ in bounds))
     hi = min(MAX_SHOTS, sum(b for _, b in bounds))
     rows = ", ".join(f"{i}: {a}-{b}" for i, (a, b) in enumerate(bounds))
-    return (
-        f"Total shots: {lo}-{hi}; never exceed {MAX_SHOTS}. "
-        f"Required shot counts per line (index: min-max): {rows}."
-    )
+    return f"Total shots: {lo}-{hi}; never exceed {MAX_SHOTS}. Required shot counts per line (index: min-max): {rows}."
 
 
 def extended_script_prompt(prompt: str) -> str:

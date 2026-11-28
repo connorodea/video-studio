@@ -22,6 +22,50 @@ from video_studio.providers.base import ProviderError
 FIXTURES = Path(__file__).parent / "fixtures" / "illustrate"
 
 
+@pytest.mark.parametrize("override", [False, True])
+def test_raster_propagates_validated_operator_browser(tmp_path, monkeypatch, override):
+    entry = tmp_path / "playwright.mjs"
+    entry.write_text("// fixture")
+    monkeypatch.setenv(graphics.PLAYWRIGHT_ENV, str(entry))
+    if override:
+        executable = tmp_path / "browser"
+        executable.write_text("fixture")
+        executable.chmod(0o700)
+        alias = tmp_path / "browser-link"
+        alias.symlink_to(executable)
+        monkeypatch.setenv(graphics.CHROMIUM_ENV, str(alias))
+    else:
+        executable = None
+        monkeypatch.delenv(graphics.CHROMIUM_ENV, raising=False)
+
+    def capture(_node, config, _home, _deadline, _timeout):
+        cfg = json.loads(config.read_text())
+        assert cfg["chromiumExecutable"] == (str(executable.resolve()) if executable else None)
+        Image.new("RGB", (64, 64), "green").save(cfg["still"]["path"])
+
+    monkeypatch.setattr("video_studio.illustrate.raster._capture_still", capture)
+    out = tmp_path / "result.png"
+    assert rasterize_svg(compose_scene("<g/>", canvas=(64, 64)), out, width=64, height=64) == out
+    assert out.is_file()
+
+
+def test_invalid_operator_browser_refused_before_raster_spawn(tmp_path, monkeypatch):
+    entry = tmp_path / "playwright.mjs"
+    entry.write_text("// fixture")
+    monkeypatch.setenv(graphics.PLAYWRIGHT_ENV, str(entry))
+    monkeypatch.setenv(graphics.CHROMIUM_ENV, "relative/browser")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid operator executable reached capture")
+
+    monkeypatch.setattr("video_studio.illustrate.raster._capture_still", unexpected)
+    out = tmp_path / "result.png"
+    out.write_bytes(b"previous artifact")
+    with pytest.raises(ValueError, match="VS_CHROMIUM_EXECUTABLE"):
+        rasterize_svg(compose_scene("<g/>", canvas=(64, 64)), out, width=64, height=64)
+    assert out.read_bytes() == b"previous artifact"
+
+
 @pytest.mark.render
 @pytest.mark.parametrize("filename", ["s004.svgfrag", "s008.svgfrag", "s011.svgfrag"])
 @pytest.mark.parametrize("canvas", [(1920, 1080), (1080, 1920)])

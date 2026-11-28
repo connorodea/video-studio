@@ -27,7 +27,9 @@ class Template(BaseModel, frozen=True):
         default=None,
         ge=75,
         le=180,
-        description="Opt-in director narration ceiling; still bounded by the existing plan. None keeps the short default.",
+        description=(
+            "Opt-in director narration ceiling; still bounded by the existing plan. None keeps the short default."
+        ),
     )
     effects: EffectsSpec | None = Field(
         default=None,

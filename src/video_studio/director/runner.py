@@ -284,9 +284,7 @@ def _read_passed_artifact(
     return artifact
 
 
-def _read_saved_fact_sheet(
-    job_dir: Path, artifact: ResearchArtifact, digest: str | None = None
-) -> FactSheet | None:
+def _read_saved_fact_sheet(job_dir: Path, artifact: ResearchArtifact, digest: str | None = None) -> FactSheet | None:
     if not artifact.active:
         return None
     path = job_dir / "research.json"
@@ -665,9 +663,7 @@ def run_director(
                 _require_saved_publication(job_dir, art, bind=True) if isinstance(art, Published) else None
             )
             gate = gate_fn(ctx, art)
-            assembly_hashes = (
-                _assembly_hashes(job_dir, art) if gate.passed and isinstance(art, Assembly) else None
-            )
+            assembly_hashes = _assembly_hashes(job_dir, art) if gate.passed and isinstance(art, Assembly) else None
             if stage == "timing" and gate.passed:
                 binding = timing.timing_binding(ctx, artifact_path(job_dir, stage))
                 if binding is not None:

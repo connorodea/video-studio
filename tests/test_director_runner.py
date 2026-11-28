@@ -316,7 +316,8 @@ def test_failed_director_job_keeps_its_stage_summary(client, make_tenant, monkey
     from video_studio.pipeline import Providers
 
     monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
-    monkeypatch.setattr(jobs, "_max_duration_ms", lambda _tenant: 16_000)  # 10 s narration + 1.2 s tail + 4 s sources reserve
+    # 10 s narration + 1.2 s tail + 4 s sources reserve.
+    monkeypatch.setattr(jobs, "_max_duration_ms", lambda _tenant: 16_000)
     tenant_id, h = make_tenant("director-fail")
     job_id = client.post("/v1/jobs", json={"topic": "Why octopuses are so intelligent"}, headers=h).json()["id"]
     deps, _ = fx.deps(fx.scripted(critic_totals=(5.0, 5.0, 5.0)))
@@ -500,9 +501,7 @@ def test_active_research_checkpoint_requires_fact_sheet(tmp_path, payload, reaso
     before.pop("research_hashes", None)
     state_path.write_text(json.dumps(before))
     # Simulate a passed research checkpoint with a lost or damaged evidence sidecar.
-    (job / "director" / "02_research.json").write_text(
-        json.dumps({"active": True, "claims": 3, "sources": 2})
-    )
+    (job / "director" / "02_research.json").write_text(json.dumps({"active": True, "claims": 3, "sources": 2}))
     if payload is not None:
         (job / "research.json").write_text(payload)
     stages_seen = []
@@ -632,9 +631,7 @@ def test_interrupted_group_rewrite_can_resume_without_stale_critic(tmp_path, mon
     from video_studio.director.runner import STAGES
 
     label, model, run, gate = STAGES["verify"]
-    monkeypatch.setitem(
-        STAGES, "verify", (label, model, run, lambda *_: GateResult(passed=False, feedback="rewrite"))
-    )
+    monkeypatch.setitem(STAGES, "verify", (label, model, run, lambda *_: GateResult(passed=False, feedback="rewrite")))
     label, model, run_script, gate_script = STAGES["script"]
 
     def interrupted_rewrite(ctx, feedback):
@@ -850,9 +847,10 @@ def test_bound_script_checkpoint_detects_valid_substitution(tmp_path, stage, cha
             _read_passed_artifact(tmp_path, stage, saved.records[stage], saved.script_artifact_hashes[stage])
         assert not exc.value.retryable and exc.value.stage == stage
     else:
-        assert _read_passed_artifact(
-            tmp_path, stage, saved.records[stage], saved.script_artifact_hashes[stage]
-        ) is not None
+        assert (
+            _read_passed_artifact(tmp_path, stage, saved.records[stage], saved.script_artifact_hashes[stage])
+            is not None
+        )
 
 
 def test_script_rewrite_clears_only_restarted_group_hashes(tmp_path):
@@ -1244,6 +1242,7 @@ def test_resumed_outline_respects_observed_writer_cost(tmp_path):
     after = json.loads(state_path.read_text())
     assert after["usage"] == before["usage"]
     assert after["cost_high_water"] == before["cost_high_water"]
+
 
 @pytest.mark.parametrize(
     ("changed", "reason"),

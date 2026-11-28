@@ -336,8 +336,7 @@ def test_bound_doodle_gate_rejects_borrowed_or_incomplete_choices():
     score = CandidateScore(index=0, relevance=8, quality=8, style=8)
     candidate = Candidate(id="local", source=media.DOODLE_SOURCE, kind="image", thumb="t", license="generated")
     choices = [
-        ShotChoice(shot=s.id, attempts=1, candidate=candidate, score=score.total, scores=[score])
-        for s in shots.shots
+        ShotChoice(shot=s.id, attempts=1, candidate=candidate, score=score.total, scores=[score]) for s in shots.shots
     ]
     assert media.gate_vision(ctx, AssetSet(choices=choices)).passed
     incomplete = media.gate_vision(ctx, AssetSet(choices=choices[:-1]))

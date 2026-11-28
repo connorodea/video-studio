@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from tests import director_fixtures as fx
-from tests.test_director_runner import _run, fast_render as fast_render
+from tests.test_director_runner import _run
+from tests.test_director_runner import fast_render as fast_render
 from video_studio.director import assemble
 from video_studio.director.models import FinalQA, Published
 from video_studio.director.runner import (

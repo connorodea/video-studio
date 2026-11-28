@@ -75,7 +75,6 @@ def test_brief_length_follows_the_plan_limit(tmp_path):
     assert plan.gate_brief(c, BRIEF.model_copy(update={"length_s": hi})).passed
 
 
-
 def test_extended_brief_needs_template_opt_in_and_explicit_plan(tmp_path):
     c = ctx(tmp_path)
     c.max_duration_ms = 126_000
@@ -769,6 +768,7 @@ def test_timing_with_no_usable_visual_fails_with_a_clear_reason(tmp_path):
     with pytest.raises(ProviderError, match="No usable visual was found for any shot") as exc:
         timing.run_timing(c, "")
     assert not exc.value.retryable
+
 
 def test_extended_script_and_verify_reject_infeasible_shot_budget(tmp_path):
     brief = BRIEF.model_copy(update={"length_s": 180})

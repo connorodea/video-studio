@@ -87,6 +87,7 @@ def rasterize_svg(
     entry = graphics._playwright_entry().resolve()
     if node is None or not entry.is_file():
         raise graphics.GraphicsRenderError(f"Chromium capture requires node and Playwright at {entry}")
+    executable = graphics._chromium_executable()
 
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
@@ -110,6 +111,7 @@ def rasterize_svg(
                         # Python owns the wall-clock deadline, including browser startup and shutdown.
                         "timeoutMs": math.ceil(timeout_s * 1000) + 1000,
                         "playwright": str(entry),
+                        "chromiumExecutable": str(executable) if executable is not None else None,
                         "workDir": str(work),
                         "still": {"path": str(staging), "maxBytes": max_bytes},
                     }

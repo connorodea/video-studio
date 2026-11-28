@@ -34,8 +34,7 @@ def test_every_feasible_limit_leaves_room_for_tail_and_sources():
 
 
 SHORT_OUTLINE = (
-    "You structure vertical short-form explainers. Use 5-9 beats; ids "
-    "b1, b2, ... in order. Most beats are 4-9 s."
+    "You structure vertical short-form explainers. Use 5-9 beats; ids b1, b2, ... in order. Most beats are 4-9 s."
 )
 
 

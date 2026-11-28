@@ -135,6 +135,7 @@ def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkey
     else:
         assert len(seen) == 8 and seen[0] == 1 and seen[-1] == 29
 
+
 @pytest.mark.parametrize("with_review", [False, True])
 @pytest.mark.parametrize(
     ("lufs", "problems", "unheard", "overlaps", "wer", "passed", "terminal"),
@@ -149,7 +150,9 @@ def test_final_qa_checks_coverage_at_the_actual_review_boundary(tmp_path, monkey
         (-16.0, [], [], 0, 0.5, False, True),
     ],
 )
-def test_final_qa_only_retries_repairable_defects(with_review, lufs, problems, unheard, overlaps, wer, passed, terminal):
+def test_final_qa_only_retries_repairable_defects(
+    with_review, lufs, problems, unheard, overlaps, wer, passed, terminal
+):
     ctx = SimpleNamespace(director=SimpleNamespace(config=SimpleNamespace(threshold=lambda _, default: default)))
     qa = FinalQA(
         media={"loudness_lufs": lufs, "problems": problems},

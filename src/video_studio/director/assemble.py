@@ -417,9 +417,7 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
         if heard is not None and not (was_heard(line.text, heard) or was_heard(line.spoken, heard))
     ]
     narration_spans = [
-        Stretch(c.start_ms / 1000, (c.start_ms + c.duration_ms) / 1000)
-        for c in tl.audio()
-        if c.asset_id == "narration"
+        Stretch(c.start_ms / 1000, (c.start_ms + c.duration_ms) / 1000) for c in tl.audio() if c.asset_id == "narration"
     ]
     qa = FinalQA(
         media={**report.to_dict(narration_spans=narration_spans), "artifact_sha256": hashes},

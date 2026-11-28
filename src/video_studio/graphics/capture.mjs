@@ -78,9 +78,9 @@ function withTimeout(promise, ms, label) {
   ]);
 }
 
-const [, , first, second] = process.argv;
+const [, , first, second, executable] = process.argv;
 if (!first) {
-  fail("usage: capture.mjs <config.json> | --probe <playwright entry>", 2);
+  fail("usage: capture.mjs <config.json> | --probe <playwright entry> [chromium executable]", 2);
 }
 
 if (first === "--probe") {
@@ -88,7 +88,10 @@ if (first === "--probe") {
   let browser = null;
   try {
     const chromium = await loadChromium(second);
-    browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS, timeout: 15_000 });
+    browser = await chromium.launch({
+      headless: true, args: CHROMIUM_ARGS, timeout: 15_000,
+      ...(executable ? { executablePath: executable } : {}),
+    });
     activeBrowser = browser;
     browser.on("disconnected", () => {
       if (!closing) {
@@ -148,6 +151,7 @@ const browser = await chromium.launch({
   args: launchArgs,
   timeout: cfg.timeoutMs,
   handleSIGTERM: !cfg.still,
+  ...(cfg.chromiumExecutable ? { executablePath: cfg.chromiumExecutable } : {}),
 });
 activeBrowser = browser;
 browser.on("disconnected", () => {

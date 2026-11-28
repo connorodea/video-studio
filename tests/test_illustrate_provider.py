@@ -286,13 +286,13 @@ def test_director_doodle_renders_two_scene_landscape_mp4(tmp_path, chromium):
 
 
 def test_doodle_manifest_digest_is_order_independent_and_snapshots_source():
-    source = {"intro": FRAGMENT, "outro": FRAGMENT + "<circle r=\"1\"/>"}
+    source = {"intro": FRAGMENT, "outro": FRAGMENT + '<circle r="1"/>'}
     provider = doodle.SvgKitMediaProvider(source, sheet=default_sheet())
     digest = provider.manifest_digest()
     assert digest is not None and len(digest) == 64
     reordered = doodle.SvgKitMediaProvider(dict(reversed(list(source.items()))), sheet=default_sheet())
     assert digest == reordered.manifest_digest()
-    source["intro"] += "<rect width=\"1\"/>"
+    source["intro"] += '<rect width="1"/>'
     assert provider.manifest_digest() == digest
     assert doodle.SvgKitMediaProvider(source, sheet=default_sheet()).manifest_digest() != digest
     assert doodle.SvgKitMediaProvider(source).manifest_digest() != digest
@@ -326,7 +326,7 @@ def test_doodle_checkpoint_binds_manifest_before_resume(tmp_path, change):
     saved = State(tmp_path)
     if change == "scene":
         ctx.deps.fallback_media = doodle.SvgKitMediaProvider(
-            {"intro": FRAGMENT + "<circle r=\"1\"/>"}, sheet=default_sheet()
+            {"intro": FRAGMENT + '<circle r="1"/>'}, sheet=default_sheet()
         )
     elif change == "sheet":
         ctx.deps.fallback_media = doodle.SvgKitMediaProvider({"intro": FRAGMENT})
