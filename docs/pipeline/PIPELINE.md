@@ -78,6 +78,11 @@ is the same summary the job result carries (`result.director`), also written whe
 
 ## Retry groups and feedback
 
+A resumed script repair recovers the last available schema-valid draft from its own job directory, when a
+previous attempt recorded one. The writer receives that draft and the saved feedback, just as in a same-process
+retry. The draft is only revision input: it does not restore an approval or skip any gate. A missing, invalid or
+out-of-job draft falls back to feedback-only regeneration for an unapproved stage.
+
 A failed gate restarts its retry group from the group's first stage, with the gate's problems and the judge's
 feedback, and the previous draft: retries revise, they do not start over (a fresh draft fixed the old problems
 and brought new ones in early runs). Groups: script → critic → verify; assets → vision; assembly → final QA. Every

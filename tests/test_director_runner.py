@@ -568,6 +568,8 @@ def test_interrupted_group_rewrite_can_resume_without_stale_critic(tmp_path, mon
     summary, chat, _ = _run(tmp_path, replies, until="verify")
     assert chat.calls == ["script:rewrite", "critic", "verify:facts"]
     assert "rewrite" in chat.last_user["script:rewrite"]
+    assert "Previous script:" in chat.last_user["script:rewrite"]
+    assert "Arms That Think" in chat.last_user["script:rewrite"]
     assert summary["failed"] is None
     after = json.loads(state_path.read_text())
     assert after["usage"][: len(before["usage"])] == before["usage"]
@@ -1258,3 +1260,64 @@ def test_substituted_assembly_stops_runner_before_final_qa(tmp_path, fast_render
     after = json.loads(state_path.read_text())
     assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
     assert after["assembly_hashes"] == before["assembly_hashes"]
+
+@pytest.mark.parametrize(
+    ("status", "change", "restored"),
+    [
+        ("passed", "none", True),
+        ("failed", "none", True),
+        ("running", "none", True),
+        ("running", "missing", False),
+        ("running", "invalid", False),
+        ("running", "external", False),
+        ("running", "no_record", False),
+        ("running", "no_gate", False),
+    ],
+)
+def test_saved_repair_script_is_only_a_revision_hint(tmp_path, status, change, restored):
+    from types import SimpleNamespace
+
+    from video_studio.director.context import revision
+    from video_studio.director.models import DirectorScript, GateResult
+    from video_studio.director.runner import State, _read_repair_script, artifact_path
+
+    job = tmp_path / "job"
+    (job / "director").mkdir(parents=True)
+    state = State(job)
+    path = artifact_path(job, "script")
+    draft = DirectorScript(
+        title="Prior draft",
+        lines=[{"beat": i, "text": f"Original line {i}."} for i in range(1, 4)],
+    )
+    path.write_text(draft.model_dump_json())
+    record = state.records["script"]
+    record.status = status
+    record.attempts = 1
+    record.artifact = path.name
+    record.gates = [GateResult(passed=status != "failed")]
+    if change == "missing":
+        path.unlink()
+    elif change == "invalid":
+        path.write_text("{}")
+    elif change == "external":
+        outside = tmp_path / "outside.json"
+        path.rename(outside)
+        path.symlink_to(outside)
+    elif change == "no_record":
+        record.artifact = None
+    elif change == "no_gate":
+        record.gates = []
+    state.save([])
+    original_state = state.path.read_bytes()
+    saved = State(job)
+
+    result = _read_repair_script(job, saved)
+    ctx = SimpleNamespace(artifacts={"script": result} if result is not None else {})
+    prompt = revision(ctx, "script", "Repair the middle line.", "script")
+    assert "Repair the middle line." in prompt
+    assert ("Previous script:" in prompt) == restored
+    assert ("Prior draft" in prompt) == restored
+    assert result == (draft if restored else None)
+    assert saved.records["script"].status == status
+    assert state.path.read_bytes() == original_state
+

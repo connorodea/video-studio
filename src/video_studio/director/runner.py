@@ -409,6 +409,22 @@ def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list
     return rec
 
 
+def _read_repair_script(job_dir: Path, state: State) -> DirectorScript | None:
+    """Recover a prior draft as revision input, never as a passed script."""
+    record = state.records["script"]
+    path = artifact_path(job_dir, "script")
+    if not record.gates or record.artifact != path.name:
+        return None
+    try:
+        if not path.resolve().is_relative_to(job_dir.resolve()):
+            return None
+        return DirectorScript.model_validate_json(path.read_bytes())
+    except (OSError, RuntimeError, ValueError, TypeError):
+        # A failed/running stage's draft is optional; it must be re-generated
+        # and pass every gate even when no usable previous draft survives.
+        return None
+
+
 def _retry_context(state: State, group: tuple[str, ...], max_retries: int) -> tuple[int, str]:
     """Count persisted gate failures, not worker invocations, and restore the last repair feedback."""
     failed = [(stage, gate) for stage in group for gate in state.records[stage].gates if not gate.passed]
@@ -622,6 +638,12 @@ def run_director(
                     break
                 continue
             failures, feedback = _retry_context(state, group, config.max_retries)
+            if group[0] == "script" and start == 0 and feedback:
+                # Unlike a same-process retry, a resumed group has no prior
+                # draft in memory. Restore it only as a hint for the writer.
+                draft = _read_repair_script(job_dir, state)
+                if draft is not None:
+                    ctx.artifacts.setdefault("script", draft)
             while True:
                 failure: tuple[str, GateResult] | None = None
                 for stage in group[start:]:
