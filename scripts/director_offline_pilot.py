@@ -16,8 +16,21 @@ from pathlib import Path
 
 TEST = "tests/test_director_runner.py::test_full_offline_run_renders_a_verified_vertical_video"
 STAGES = (
-    "brief", "research", "angle", "outline", "script", "critic", "verify", "shots",
-    "assets", "vision", "voice", "timing", "assembly", "final_qa", "publish",
+    "brief",
+    "research",
+    "angle",
+    "outline",
+    "script",
+    "critic",
+    "verify",
+    "shots",
+    "assets",
+    "vision",
+    "voice",
+    "timing",
+    "assembly",
+    "final_qa",
+    "publish",
 )
 EXPORTS = ("output.mp4", "captions.srt", "timeline.json", "script.json", "media.json", "narration.json")
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,9 +56,14 @@ def require_passed_test(report: Path) -> None:
 def probe(path: Path) -> dict:
     result = subprocess.run(
         [
-            "ffprobe", "-v", "error", "-show_entries",
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
             "stream=codec_type,codec_name,width,height,duration,r_frame_rate:format=duration",
-            "-of", "json", str(path),
+            "-of",
+            "json",
+            str(path),
         ],
         capture_output=True,
         text=True,
@@ -103,8 +121,19 @@ def collect(job: Path) -> dict:
     # Metadata alone is insufficient: require the full video and audio streams to decode.
     subprocess.run(
         [
-            "ffmpeg", "-v", "error", "-xerror", "-i", str(mp4),
-            "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-",
+            "ffmpeg",
+            "-v",
+            "error",
+            "-xerror",
+            "-i",
+            str(mp4),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0",
+            "-f",
+            "null",
+            "-",
         ],
         capture_output=True,
         check=True,
@@ -126,6 +155,14 @@ def collect(job: Path) -> dict:
     }
 
 
+def find_job(work: Path) -> Path:
+    # pytest also creates a "current" symlink to its actual test directory.
+    jobs = [p.parent for p in work.glob("*/job/verify.json") if not p.parent.parent.is_symlink()]
+    if len(jobs) != 1:
+        raise ValueError("Expected exactly one rendered fixture job")
+    return jobs[0]
+
+
 def run(out: Path) -> dict:
     # Never pass an existing directory as pytest's --basetemp (pytest removes its contents).
     out = out.resolve()
@@ -136,20 +173,29 @@ def run(out: Path) -> dict:
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     subprocess.run(
         [
-            sys.executable, "-m", "pytest", "-o", "addopts=", "-m", "not live",
-            TEST, "--basetemp", str(work), "--junitxml", str(report), "-q",
+            sys.executable,
+            "-m",
+            "pytest",
+            "-o",
+            "addopts=",
+            "-m",
+            "not live",
+            TEST,
+            "--basetemp",
+            str(work),
+            "--junitxml",
+            str(report),
+            "-q",
         ],
         cwd=ROOT,
         env=env,
         check=True,
     )
     require_passed_test(report)
-    jobs = list(work.glob("*/job/verify.json"))
-    if len(jobs) != 1:
-        raise ValueError("Expected exactly one rendered fixture job")
-    evidence = collect(jobs[0].parent)
+    job = find_job(work)
+    evidence = collect(job)
     evidence["test"] = TEST
-    evidence["job"] = str(jobs[0].parent.relative_to(out))
+    evidence["job"] = str(job.relative_to(out))
     (out / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     return evidence
 

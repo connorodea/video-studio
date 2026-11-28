@@ -40,10 +40,12 @@ def job(tmp_path):
         "publication_hashes": hashes,
         "assembly_hashes": {"output": hashes["output.mp4"], "timeline": hashes["timeline.json"]},
     }
-    qa = {"media": {
-        "artifact_sha256": {name: hashes[name] for name in ("output.mp4", "timeline.json")},
-        "problems": [],
-    }}
+    qa = {
+        "media": {
+            "artifact_sha256": {name: hashes[name] for name in ("output.mp4", "timeline.json")},
+            "problems": [],
+        }
+    }
     verify = {
         "sha256": hashes["output.mp4"],
         "duration_ms": 10000,
@@ -55,7 +57,9 @@ def job(tmp_path):
         },
     }
     for name, value in (
-        ("director/state.json", state), ("director/14_final_qa.json", qa), ("verify.json", verify)
+        ("director/state.json", state),
+        ("director/14_final_qa.json", qa),
+        ("verify.json", verify),
     ):
         (tmp_path / name).write_text(json.dumps(value))
     return tmp_path
@@ -119,8 +123,19 @@ def test_collect_rejects_decode_failure(job, monkeypatch):
 
 def test_collect_rejects_mutation_during_decode(job, monkeypatch):
     monkeypatch.setattr(pilot, "probe", valid_probe)
-    monkeypatch.setattr(
-        pilot.subprocess, "run", lambda *a, **kw: (job / "media.json").write_text("substituted")
-    )
+    monkeypatch.setattr(pilot.subprocess, "run", lambda *a, **kw: (job / "media.json").write_text("substituted"))
     with pytest.raises(ValueError, match="changed during measurement"):
         pilot.collect(job)
+
+
+def test_find_job_ignores_pytest_current_symlink(tmp_path):
+    job = tmp_path / "test_actual0" / "job"
+    job.mkdir(parents=True)
+    (job / "verify.json").write_text("{}")
+    (tmp_path / "test_actualcurrent").symlink_to(job.parent, target_is_directory=True)
+    assert pilot.find_job(tmp_path) == job
+    other = tmp_path / "test_other0" / "job"
+    other.mkdir(parents=True)
+    (other / "verify.json").write_text("{}")
+    with pytest.raises(ValueError, match="exactly one"):
+        pilot.find_job(tmp_path)
