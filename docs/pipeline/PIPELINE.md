@@ -65,7 +65,7 @@ topic
 
 | # | Stage | Artifact (`<job>/director/`) | What it decides | Gate | Model role |
 |---|---|---|---|---|---|
-| 1 | brief | `01_brief.json` | audience, goal, tone, `length_s`, key message | `length_s` within 25 s .. plan limit (max 75 s; a researched video keeps 4 s for its sources card) | orchestrator |
+| 1 | brief | `01_brief.json` | audience, goal, tone, `length_s`, key message | `length_s` within the feasible narration budget (default 25–75 s; shorter plans may allow 5–24 s). Reserve tail + 4 s sources card; an opted-in template may allow up to 180 s only with an explicit plan limit | orchestrator |
 | 2 | research | `02_research.json` + `research.json` | PR #70: medical or not; PubMed / ClinicalTrials.gov / openFDA fact sheet | PR #70's own (fails on fewer than 3 claims); research spend counts against the job cap | research models |
 | 3 | angle | `03_angle.json` | the take, 3 hooks with different devices, the judge's pick | chosen hook judge total ≥ 7; hook ≤ 14 words, on-screen text ≤ 6 words, 3 different hooks, no clickbait phrases, PR #70 sentence rules on health hooks | writer + judge |
 | 4 | outline | `04_outline.json` | beats b1..bn (hook, setup, point, turn, payoff, close) with durations | first beat is the hook and ≤ 3.5 s, last is the close, beats sum to the brief's length ±10 %, each 1.5-15 s; judge ≥ 7 | writer + judge |
