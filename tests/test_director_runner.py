@@ -871,3 +871,105 @@ def test_inactive_research_decision_cannot_change_on_resume(tmp_path):
     after = json.loads(state_path.read_text())
     assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
     assert after["research_hashes"] == before["research_hashes"]
+
+
+@pytest.mark.parametrize(
+    "changed, reason",
+    [
+        ("none", None),
+        ("bytes", "selected media differs"),
+        ("missing", "selected media is missing"),
+        ("outside", "selected media is outside"),
+        ("symlink", "selected media is outside"),
+        ("no_hash", "selected media has no integrity record"),
+        ("choice", "artifact differs"),
+        ("legacy_bytes", "selected media differs"),
+    ],
+)
+def test_vision_checkpoint_binds_selected_media(tmp_path, changed, reason):
+    import hashlib
+
+    from video_studio.director.models import AssetSet, Candidate, ShotChoice
+    from video_studio.director.runner import CheckpointError, State, _require_passed_artifacts, artifact_path
+
+    job = tmp_path / "job"
+    (job / "director").mkdir(parents=True)
+    media = job / "visual.png"
+    media.write_bytes(b"approved visual")
+    digest = hashlib.sha256(media.read_bytes()).hexdigest()
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(media.read_bytes())
+    choice = ShotChoice(
+        shot="s1",
+        attempts=1,
+        candidate=Candidate(id="c1", source="procedural", kind="image", thumb="thumb.jpg"),
+        file=media.name,
+        sha256=digest,
+    )
+    if changed == "outside":
+        choice.file = "../outside.png"
+    elif changed == "symlink":
+        media.unlink()
+        media.symlink_to(outside)
+    elif changed == "no_hash":
+        choice.sha256 = None
+    artifact = artifact_path(job, "vision")
+    # A borrowed visual may be selected by multiple shots, and dropped shots have no media.
+    assets = AssetSet(
+        choices=[
+            choice,
+            choice.model_copy(update={"shot": "s2"}),
+            ShotChoice(shot="s3", attempts=1, candidate=None, dropped=True),
+        ]
+    )
+    artifact.write_text(assets.model_dump_json())
+    state = State(job)
+    state.records["vision"].status = "passed"
+    if changed != "legacy_bytes":
+        state.vision_hash = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    state.save([])
+    if changed in {"bytes", "legacy_bytes"}:
+        media.write_bytes(b"substituted visual")
+    elif changed == "missing":
+        media.unlink()
+    elif changed == "choice":
+        choice.score = 9.0
+        artifact.write_text(assets.model_dump_json())
+    saved = State(job)
+    if reason is None:
+        _require_passed_artifacts(job, saved)
+    else:
+        with pytest.raises(CheckpointError, match=f"Saved vision {reason}") as exc:
+            _require_passed_artifacts(job, saved)
+        assert exc.value.stage == "vision" and not exc.value.retryable
+
+
+@pytest.mark.parametrize("stage", ["assets", "vision"])
+def test_visual_retry_invalidates_saved_approval(tmp_path, stage):
+    from video_studio.director.runner import State, _begin_attempt
+
+    (tmp_path / "director").mkdir()
+    state = State(tmp_path)
+    state.vision_hash = "previous"
+    state.records["vision"].status = "passed"
+    _begin_attempt(state, ("assets", "vision"), stage, [])
+    assert State(tmp_path).vision_hash is None
+
+
+def test_substituted_visual_stops_runner_before_voice(tmp_path):
+    from video_studio.director.runner import artifact_path
+
+    _, _, job = _run(tmp_path, fx.scripted(), until="vision")
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    assert before["vision_hash"]
+    payload = json.loads(artifact_path(job, "vision").read_text())
+    chosen = next(c for c in payload["choices"] if c["file"])
+    (job / chosen["file"]).write_bytes(b"substituted media")
+    seen = []
+    with pytest.raises(ProviderError, match="Saved vision selected media differs"):
+        _run(tmp_path, [], on_stage=seen.append)
+    assert seen == []
+    after = json.loads(state_path.read_text())
+    assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
+    assert after["vision_hash"] == before["vision_hash"]
