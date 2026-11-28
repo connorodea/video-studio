@@ -20,6 +20,12 @@ New assembly approvals bind the exact render, timeline and assembly JSON by SHA-
 changed or missing bound artifacts fail before any provider call. Assembly retries clear the old binding before
 rendering; legacy checkpoints without an assembly binding are not retroactively certified.
 
+Before recording a passed local publication, and again on resume, the director requires the six canonical
+export files (MP4, captions, timeline, script, media and narration) to be listed exactly once and present as
+nonempty files inside the job directory. Listed optional research exports must also be present. A malformed
+manifest or a missing/empty export fails the job without replaying earlier generation. This checks export
+availability, not the semantic correctness of every sidecar or authorization for external publication.
+
 The per-role observed call-cost estimates are saved alongside usage at each stage checkpoint (including
 handled failures), so a resumed job cannot forget a previously expensive call and revert to a lower
 default estimate. Older checkpoints without estimates use the configured defaults. This remains an
