@@ -400,7 +400,7 @@ def _document(spec: SceneSpec) -> str:
 
 def _init_script(spec: SceneSpec) -> str:
     replacements = {
-        "__VS_PARAMS__": json.dumps(spec.params, sort_keys=True).replace("</script", "<\\/script"),
+        "__VS_PARAMS__": json.dumps(spec.params, sort_keys=True).replace("<", "\\u003c"),
         "__VS_TRANSPARENT__": "true" if spec.transparent else "false",
     }
     return _INIT_PLACEHOLDERS.sub(lambda m: replacements[m.group(0)], RUNTIME_JS.read_text(encoding="utf-8"))
