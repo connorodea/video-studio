@@ -263,3 +263,62 @@ blocked by GitHub DNS resolution; Docker/Ruff are absent. The portrait collector
 portrait-specific. Doodle sanitisation, Chromium capture reconciliation and character lock
 (#334/#337/#338/#339), template/scene writing, sourced claims, human review and multi-minute
 render are still open. No local-gate status was posted.
+
+## Combined doodle asset/provider integration
+
+Code candidate `b6edc726d643cdd302f7431e06d0c4a4ecf2a0e3` brings the remaining #334/#337/#338 stack
+(`bc9c116f11c68f0d64ee55609779f7a726f310ea`) into #341. The 35 changed files include 29
+byte-identical source blobs. Reconciled the dependency/lockfile entries without removing
+main dependencies, the two director model/context comments, plan evidence and provider
+regression. Doodle remains opt-in. The regression now covers explicit AI/stock/default
+requests with remote image providers configured and checks that no remote visual provider
+is selected. The upstream provider still requires pre-written scene IDs; automatic episode
+character-sheet binding, generated scenes and #339's Chromium executable override are not
+established by this integration.
+
+Actual isolated Python 3.13.5 pytest: 8 passed in 0.19 s, running the GitHub-readback
+`build_director` excerpt (FNV-1a 586240858) with dependency doubles; six doodle cases
+(AI/stock/default, supplied/fresh provider), procedural default and missing writer key.
+The expanded repository regression was added but not run.
+
+Direct asset-only smoke: Chromium 144.0.7559.96 (Python Playwright, system executable,
+network disabled) rendered exact GitHub scene fixtures `s004.svgfrag` and `s011.svgfrag`
+(blob SHAs `110228f7c886eed74296184d3870960df07d0488` and
+`043a5e18755e785ce02c6cd1fe3124da8c8af9e8`). Seven exact kit definition excerpts
+(ink, head-base, head-happy, body-stand, prop-arrow, prop-mirror, prop-heart; combined
+FNV-1a 2303129050) were inserted into a local SVG wrapper. Both PNGs were 1920x1080
+and nonblank. This direct browser smoke bypassed the repository sanitizer/capture/provider;
+it is not a director run or evidence of the security boundary. Two stills, two seconds each,
+were encoded and muxed with a synthetic 440 Hz tone using FFmpeg 7.1.5:
+
+```bash
+for scene in s004 s011; do
+  ffmpeg -hide_banner -loglevel error -y -loop 1 -framerate 30 -i "$scene.png" \\
+    -t 2 -c:v libx264 -threads 2 -pix_fmt yuv420p "$scene.mp4"
+done
+printf "file '%s'\\n" s004.mp4 s011.mp4 > segments.txt
+ffmpeg -hide_banner -loglevel error -y -f concat -safe 1 -i segments.txt \\
+  -f lavfi -i sine=frequency=440:sample_rate=48000:duration=4 \\
+  -c:v copy -c:a aac -t 4 illustrated-fixture.mp4
+ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,nb_frames,start_time,duration:format=duration \\
+  -of json illustrated-fixture.mp4
+ffmpeg -v error -xerror -i illustrated-fixture.mp4 -map 0:v:0 -map 0:a:0 -f null -
+```
+
+Measured: H.264/yuv420p, AAC, 1920x1080, 30 fps, 120 frames, both streams start
+0.000 s and video/audio/container each last 4.000 s. Strict decode passed. SHA-256
+`f892c6ba30dda4dbecf1c019878e029106111873af1cab81083e74d54fe214bb`.
+These are pre-existing illustration fixtures and a tone, not original generated or narrated content.
+
+Reproduce the actual repository path on a dependency-installed checkout with Chromium:
+
+```bash
+uv run --offline pytest tests/test_illustrate_sanitize.py tests/test_illustrate_build.py tests/test_illustrate_character.py -q
+uv run --offline pytest tests/test_illustrate_raster.py tests/test_illustrate_provider.py tests/test_graphics_render.py -q
+uv run --offline pytest tests/test_director_runner.py tests/test_director_media.py -q
+VS_GATE_REMOTE=0 scripts/gate.sh
+```
+
+These repository commands remain unexecuted on the combined head; direct GitHub checkout
+fails DNS, Docker/Ruff absent. No local-gate status or paid provider calls. Source PR gates
+apply to their own heads only. No production-ready claim.
