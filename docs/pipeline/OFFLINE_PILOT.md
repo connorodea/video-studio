@@ -322,3 +322,29 @@ VS_GATE_REMOTE=0 scripts/gate.sh
 These repository commands remain unexecuted on the combined head; direct GitHub checkout
 fails DNS, Docker/Ruff absent. No local-gate status or paid provider calls. Source PR gates
 apply to their own heads only. No production-ready claim.
+
+## Configured doodle character preflight
+
+Code `280339e8828956664b07c8a70e3259d4e1138cac` binds the default structural character sheet to every
+configured pre-written scene, preflights the entire manifest before the director starts, and retains the
+same sheet on the provider for every fetch, including cache hits. Non-doodle paths are unchanged.
+
+Isolated Python 3.13.5 pytest: 10 passed in 0.09 s using the exact GitHub-readback `_doodle_media`
+excerpt (FNV-1a 2403653133) and doubles for the sheet, lock report and provider. Seven malformed or
+missing manifests were refused before sheet creation, two later-scene violations prevented provider
+construction, and the valid case retained the exact preflight sheet. This verifies factory control flow,
+not actual SVG parsing, character appearance, cache behavior or a complete director run.
+
+Reproduce the five new full-module regression cases with installed dependencies:
+
+```bash
+uv run --offline pytest tests/test_illustrate_provider.py -k configured_doodle -q
+uv run --offline pytest tests/test_illustrate_character.py tests/test_illustrate_provider.py -q
+VS_GATE_REMOTE=0 scripts/gate.sh
+```
+
+These repository commands were not executed: `git ls-remote` to GitHub still fails DNS resolution;
+Docker/Ruff are absent. No new media render or local-gate status. This is the default sheet for an
+operator-authored manifest, not automatically generated cast/scene writing. Manifest identity across
+resume, generated episode-specific art, rendered same-character scoring and a multi-minute pilot
+remain open. No paid provider calls or commercial plan changes.
