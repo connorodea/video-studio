@@ -328,3 +328,4 @@ class FinalQA(BaseModel):
 
 class Published(BaseModel):
     files: list[str]
+    sidecar_sha256: dict[str, str] = Field(default_factory=dict)
