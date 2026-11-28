@@ -308,12 +308,15 @@ def compile_scene(
     *,
     still_frame: int | None = None,
     resolved_images: Mapping[str, bytes] | None = None,
+    transparent: bool = False,
 ) -> SceneSpec:
     """Bind variables and previously authorized images to the existing SceneSpec.
 
     The caller must perform tenant authorization before supplying resolved_images.
     The compiler verifies content hashes and safe raster formats, not ownership.
-    No files are written; still export and public job orchestration are separate.
+    No files are written. For PNG alpha, choose a still_frame and transparent=True
+    with an alpha-bearing background; the default opaque capture composites onto
+    the browser's white background. JPEG output must use the opaque capture.
     """
     expected = {
         layer.variable for layer in spec.layers if isinstance(layer, TextLayer) and layer.variable is not None
@@ -325,6 +328,9 @@ def compile_scene(
         raise ValueError("each text variable must be a bounded string")
     if still_frame is not None and (type(still_frame) is not int or not 0 <= still_frame < spec.frame_count):
         raise ValueError("still_frame is outside the composition")
+
+    if type(transparent) is not bool or (transparent and still_frame is None):
+        raise ValueError("transparent creative capture requires a selected still frame")
 
     data = spec.model_dump(mode="json")
     for layer in data["layers"]:
@@ -352,4 +358,5 @@ def compile_scene(
         height=spec.height,
         fps=spec.fps,
         duration_s=frame_count / spec.fps,
+        transparent=transparent,
     )

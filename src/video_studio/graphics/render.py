@@ -29,6 +29,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from PIL import Image
+
 from video_studio.graphics.scene import TEMPLATE_NAMES, SceneSpec
 
 GRAPHICS_DIR = Path(__file__).resolve().parent
@@ -41,6 +43,7 @@ PLAYWRIGHT_ENV = "VS_PLAYWRIGHT_MODULE"
 DEFAULT_TIMEOUT_S = 300.0
 MAX_TIMEOUT_S = 3600.0
 MAX_FRAME_BYTES = 64 * 1024 * 1024
+STILL_FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG"}
 MAX_STDERR_BYTES = 32 * 1024
 _VENDOR_SCRIPT = re.compile(r'<script src="vendor/([A-Za-z0-9._-]+\.js)"></script>')
 _INIT_PLACEHOLDERS = re.compile(r"__VS_PARAMS__|__VS_TRANSPARENT__")
@@ -219,13 +222,20 @@ browser_status.cache_clear = _probe_browser.cache_clear  # type: ignore[attr-def
 
 
 def _output_format(spec: SceneSpec, out: Path) -> str:
+    suffix = out.suffix
+    if suffix in STILL_FORMATS:
+        if spec.frame_count != 1:
+            raise ValueError("still output requires exactly one frame")
+        if spec.transparent and suffix != ".png":
+            raise ValueError("transparent still output requires .png")
+        return suffix
     if spec.transparent:
-        # VP9 alpha is not usable with the local ffmpeg libvpx build (alpha is dropped), so only ProRes 4444 is offered.
-        if out.suffix != ".mov":
-            raise ValueError("transparent output must be .mov (ProRes 4444)")
-    elif out.suffix != ".mp4":
-        raise ValueError("opaque output must be .mp4 (H.264)")
-    return out.suffix
+        # VP9 alpha is not usable with the local ffmpeg libvpx build (alpha is dropped).
+        if suffix != ".mov":
+            raise ValueError("transparent video output must be .mov (ProRes 4444); still output .png")
+    elif suffix != ".mp4":
+        raise ValueError("opaque video output must be .mp4 (H.264); still output .png or .jpg/.jpeg")
+    return suffix
 
 
 def _ffmpeg_command(ffmpeg: str, spec: SceneSpec, target: Path) -> list[str]:
@@ -244,11 +254,39 @@ def _ffmpeg_command(ffmpeg: str, spec: SceneSpec, target: Path) -> list[str]:
         "-i",
         "pipe:0",
     ]
+    if target.suffix in STILL_FORMATS:
+        # The browser already emits PNG. Stream-copy preserves its exact bytes and alpha;
+        # JPEG is encoded directly from that frame, never via a lossy video intermediate.
+        codec = (
+            ["-c:v", "copy"]
+            if target.suffix == ".png"
+            else ["-c:v", "mjpeg", "-q:v", "2", "-pix_fmt", "yuvj444p", "-threads", "1"]
+        )
+        # image2 update mode treats the staging name literally (including any '%' in it).
+        return [*head, *codec, "-frames:v", "1", "-f", "image2", "-update", "1", str(target)]
     if spec.transparent:
         codec = ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"]
     else:
         codec = ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
     return [*head, *codec, "-r", str(spec.fps), str(target)]
+
+
+def _verify_still(spec: SceneSpec, path: Path) -> None:
+    """Refuse corrupt, empty or wrong-sized still artifacts before atomic publication."""
+    expected = STILL_FORMATS[path.suffix]
+    try:
+        if not 0 < path.stat().st_size <= MAX_FRAME_BYTES:
+            raise ValueError("invalid still file size")
+        with Image.open(path, formats=[expected]) as image:
+            if image.format != expected or image.size != (spec.width, spec.height):
+                raise ValueError("still format or dimensions do not match scene")
+            if getattr(image, "n_frames", 1) != 1:
+                raise ValueError("still output contains multiple frames")
+            image.verify()
+        with Image.open(path, formats=[expected]) as image:
+            image.load()
+    except (OSError, SyntaxError, EOFError, ValueError, Image.DecompressionBombError) as exc:
+        raise GraphicsRenderError("invalid encoded still artifact") from exc
 
 
 def _inline_vendor(html: str) -> str:
@@ -404,9 +442,13 @@ def _drain(stream, sink: list[bytes], *, max_bytes: int = MAX_STDERR_BYTES) -> t
 
 
 def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_TIMEOUT_S) -> RenderResult:
-    """Render ``spec`` to ``out_path``. Output is written atomically (unique temp file, then rename)."""
+    """Render a scene to video, or a one-frame scene to PNG/JPEG, atomically.
+
+    PNG preserves the captured bytes; JPEG requires an opaque capture. All
+    formats use the same virtual-time capture loop and process cleanup.
+    """
     out = Path(out_path)
-    _output_format(spec, out)
+    output_format = _output_format(spec, out)
     if not 0 < timeout_s <= MAX_TIMEOUT_S:
         raise ValueError(f"timeout_s must be in (0, {MAX_TIMEOUT_S:g}]")
     ok, reason = browser_status()
@@ -522,6 +564,8 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
             detail = b"".join(encoder_err).decode(errors="replace")[-500:].strip()
             raise GraphicsRenderError(f"ffmpeg exited {encoder.returncode}: {detail}")
 
+        if output_format in STILL_FORMATS:
+            _verify_still(spec, staging)
         os.replace(staging, out)
     finally:
         shutil.rmtree(work, ignore_errors=True)
