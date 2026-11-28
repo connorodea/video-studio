@@ -722,7 +722,7 @@ class _Judged:
 
 
 def _doodle_mode(ctx: Ctx) -> bool:
-    return getattr(ctx.deps.fallback_media, "name", None) == "doodle"
+    return getattr(getattr(ctx.deps, "fallback_media", None), "name", None) == "doodle"
 
 
 def _judge_doodle(ctx: Ctx, shot: Shot, line: str, style, pool: list[Candidate]) -> _Judged:
@@ -930,8 +930,10 @@ def gate_vision(ctx: Ctx, assets: AssetSet) -> GateResult:
     if _doodle_mode(ctx):
         # No degraded, borrowed, dropped, or subject-only approval for a fixed illustration manifest.
         expected = [s.id for s in shots.shots]
-        if [c.shot for c in assets.choices] != expected:
-            return checked(["doodle vision must cover every planned shot in order"])
+        if not expected or [c.shot for c in assets.choices] != expected:
+            gate = checked(["doodle vision must cover every planned shot in order"])
+            gate.final = True
+            return gate
         problems = [
             f"{c.shot}: bound illustration did not pass vision QA"
             for c in assets.choices
@@ -946,6 +948,7 @@ def gate_vision(ctx: Ctx, assets: AssetSet) -> GateResult:
         ]
         gate = checked(problems)
         gate.threshold = PASS_RELEVANCE
+        gate.final = bool(problems)  # The same bound manifest cannot be repaired by regenerating assets.
         if not problems:
             gate.score = round(sum(c.score for c in assets.choices if c.score is not None) / len(expected), 2)
         return gate

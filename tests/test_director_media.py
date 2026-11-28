@@ -287,12 +287,18 @@ def test_bound_doodle_requires_exact_vision_review(monkeypatch, case, expected_c
         artifacts={"shots": shots},
     )
     candidate = Candidate(
-        id="local", source="procedural" if case == "wrong_source" else media.DOODLE_SOURCE,
-        kind="image", thumb="thumb.jpg", path="scene.png", license="generated",
+        id="local",
+        source="procedural" if case == "wrong_source" else media.DOODLE_SOURCE,
+        kind="image",
+        thumb="thumb.jpg",
+        path="scene.png",
+        license="generated",
     )
     score = CandidateScore(
         index=1 if case == "wrong_index" else 0,
-        relevance=4 if case == "low" else 8, quality=8, style=8,
+        relevance=4 if case == "low" else 8,
+        quality=8,
+        style=8,
         text_in_image=case == "text",
     )
     calls = []
@@ -310,6 +316,7 @@ def test_bound_doodle_requires_exact_vision_review(monkeypatch, case, expected_c
     gate = media.gate_vision(ctx, AssetSet(choices=media._assign([judged])))
     assert gate.passed is passed
     assert not gate.degraded
+    assert gate.final is (not passed)
     assert len(calls) == expected_calls
     assert judged.attempts == 1
 
@@ -333,6 +340,11 @@ def test_bound_doodle_gate_rejects_borrowed_or_incomplete_choices():
         for s in shots.shots
     ]
     assert media.gate_vision(ctx, AssetSet(choices=choices)).passed
-    assert not media.gate_vision(ctx, AssetSet(choices=choices[:-1])).passed
+    incomplete = media.gate_vision(ctx, AssetSet(choices=choices[:-1]))
+    assert not incomplete.passed and incomplete.final
     choices[1] = choices[1].model_copy(update={"reason": "borrowed from s1"})
-    assert not media.gate_vision(ctx, AssetSet(choices=choices)).passed
+    borrowed = media.gate_vision(ctx, AssetSet(choices=choices))
+    assert not borrowed.passed and borrowed.final
+    ctx.artifacts["shots"] = shots.model_copy(update={"shots": []})
+    empty = media.gate_vision(ctx, AssetSet(choices=[]))
+    assert not empty.passed and empty.final
