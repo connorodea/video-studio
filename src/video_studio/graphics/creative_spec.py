@@ -1,15 +1,20 @@
 """Trusted declarative creative adapter to the existing graphics SceneSpec.
 
 No user-provided markup, script, file path or URL crosses this boundary. This
-first slice supports text and rectangles; asset/audio binding belongs to the
-tenant-scoped job adapter, not this compiler.
+first slice supports text, rectangles and content-pinned raster images. Only
+trusted, already tenant-authorized bytes may be supplied by the job adapter.
+Video and audio asset binding remain outside this compiler.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+import io
 import json
 from collections.abc import Mapping
 from typing import Annotated, Literal
 
+from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from video_studio.graphics.scene import (
@@ -24,6 +29,14 @@ MAX_LAYERS = 64
 MAX_KEYFRAMES = 64
 MAX_TEXT = 2048
 MAX_SPEC_BYTES = 128 * 1024
+MAX_IMAGE_ASSETS = 8
+MAX_IMAGE_SOURCE_BYTES = 512 * 1024
+MAX_TOTAL_IMAGE_SOURCE_BYTES = 1024 * 1024
+MAX_TOTAL_EMBEDDED_PNG_BYTES = 512 * 1024
+MAX_IMAGE_DIMENSION = 2048
+MAX_IMAGE_PIXELS = 4_000_000
+# Bound the entire generated HTML separately from the unbound composition.
+MAX_BOUND_JSON_BYTES = 768 * 1024
 # Initial internal admission ceiling; not a subscription limit.
 MAX_PIXEL_FRAMES = 2_000_000_000
 
@@ -31,6 +44,8 @@ Identifier = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z][A-Za-z0-9_-]{
 Color = Annotated[str, Field(strict=True, pattern=r"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")]
 Text = Annotated[str, Field(strict=True, max_length=MAX_TEXT)]
 Frame = Annotated[int, Field(strict=True, ge=0)]
+AssetId = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")]
+Sha256 = Annotated[str, Field(strict=True, pattern=r"^[a-f0-9]{64}$")]
 
 
 class _StrictModel(BaseModel):
@@ -89,7 +104,16 @@ class TextLayer(_Layer):
         return self
 
 
-Layer = Annotated[RectangleLayer | TextLayer, Field(discriminator="kind")]
+class ImageLayer(_Layer):
+    """An immutable reference, never a caller-supplied URL or filesystem path."""
+
+    kind: Literal["image"]
+    asset_id: AssetId
+    asset_sha256: Sha256
+    fit: Literal["contain", "cover", "fill"] = "contain"
+
+
+Layer = Annotated[RectangleLayer | TextLayer | ImageLayer, Field(discriminator="kind")]
 
 
 class CreativeSpec(_StrictModel):
@@ -119,9 +143,72 @@ class CreativeSpec(_StrictModel):
             raise ValueError("duplicate layer id")
         if any(layer.end_frame > self.frame_count for layer in self.layers):
             raise ValueError("layer ends after composition")
+        _image_refs(self)
         if len(self.model_dump_json().encode("utf-8")) > MAX_SPEC_BYTES:
             raise ValueError("composition exceeds encoded size budget")
         return self
+
+
+def _image_refs(spec: CreativeSpec) -> dict[str, str]:
+    refs: dict[str, str] = {}
+    for layer in spec.layers:
+        if isinstance(layer, ImageLayer):
+            prior = refs.setdefault(layer.asset_id, layer.asset_sha256)
+            if prior != layer.asset_sha256:
+                raise ValueError("conflicting digests for one image asset")
+    if len(refs) > MAX_IMAGE_ASSETS:
+        raise ValueError("composition exceeds image asset count budget")
+    return refs
+
+
+def _canonical_png(source: bytes) -> bytes:
+    """Decode only bounded, single-frame PNG/JPEG; discard metadata and trailing data."""
+    try:
+        with Image.open(io.BytesIO(source), formats=["PNG", "JPEG"]) as image:
+            if (
+                not 1 <= image.width <= MAX_IMAGE_DIMENSION
+                or not 1 <= image.height <= MAX_IMAGE_DIMENSION
+                or image.width * image.height > MAX_IMAGE_PIXELS
+                or getattr(image, "n_frames", 1) != 1
+            ):
+                raise ValueError("image dimensions or frame count exceed budget")
+            image.verify()
+        with Image.open(io.BytesIO(source), formats=["PNG", "JPEG"]) as image:
+            image.load()
+            rgba = ImageOps.exif_transpose(image).convert("RGBA")
+            # A fresh image prevents EXIF, ICC, textual and other source metadata
+            # from surviving re-encoding. Pixel alpha is preserved.
+            clean = Image.frombytes("RGBA", rgba.size, rgba.tobytes())
+            out = io.BytesIO()
+            clean.save(out, format="PNG", compress_level=6)
+            return out.getvalue()
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError("invalid raster image") from exc
+
+
+def _bind_images(spec: CreativeSpec, resolved_images: Mapping[str, bytes] | None) -> dict[str, str]:
+    refs = _image_refs(spec)
+    supplied = {} if resolved_images is None else dict(resolved_images)
+    if set(supplied) != set(refs):
+        raise ValueError("resolved images must match referenced asset ids exactly")
+    total_source = 0
+    for asset_id, source in supplied.items():
+        if type(source) is not bytes or not 0 < len(source) <= MAX_IMAGE_SOURCE_BYTES:
+            raise ValueError("resolved image must be bounded bytes")
+        total_source += len(source)
+        if total_source > MAX_TOTAL_IMAGE_SOURCE_BYTES:
+            raise ValueError("composition exceeds total source image budget")
+        if hashlib.sha256(source).hexdigest() != refs[asset_id]:
+            raise ValueError("image content digest mismatch")
+    total_png = 0
+    result: dict[str, str] = {}
+    for asset_id in sorted(refs):
+        png = _canonical_png(supplied[asset_id])
+        total_png += len(png)
+        if total_png > MAX_TOTAL_EMBEDDED_PNG_BYTES:
+            raise ValueError("composition exceeds embedded PNG budget")
+        result[asset_id] = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+    return result
 
 
 # Application-owned script. All caller data is read from an inert JSON element,
@@ -143,6 +230,7 @@ _DOCUMENT_END = """
   stage.style.width = data.width + "px";
   stage.style.height = data.height + "px";
   stage.style.backgroundColor = data.background;
+  const images = [];
   const nodes = data.layers.map(layer => {
     const node = document.createElement("div");
     node.className = "layer";
@@ -150,6 +238,16 @@ _DOCUMENT_END = """
     node.style.height = layer.height + "px";
     if (layer.kind === "rectangle") {
       node.style.backgroundColor = layer.color;
+    } else if (layer.kind === "image") {
+      const image = document.createElement("img");
+      image.alt = "";
+      image.style.width = "100%";
+      image.style.height = "100%";
+      image.style.display = "block";
+      image.style.objectFit = layer.fit;
+      image.src = data.images[layer.asset_id];
+      node.appendChild(image);
+      images.push(image);
     } else {
       node.style.color = layer.color;
       node.style.fontSize = layer.font_size + "px";
@@ -193,8 +291,13 @@ _DOCUMENT_END = """
     });
   }
 
-  window.__vsSeek = t => paint(data.still_frame === null ? Math.round(t * data.fps) : data.still_frame);
-  window.__vsSeek(0);
+  let decoded;
+  window.__vsSeek = async t => {
+    decoded ??= Promise.all(images.map(image => image.decode()));
+    await decoded;
+    paint(data.still_frame === null ? Math.round(t * data.fps) : data.still_frame);
+  };
+  paint(data.still_frame === null ? 0 : data.still_frame);
 })();
 </script></body></html>"""
 
@@ -204,11 +307,13 @@ def compile_scene(
     variables: Mapping[str, str] | None = None,
     *,
     still_frame: int | None = None,
+    resolved_images: Mapping[str, bytes] | None = None,
 ) -> SceneSpec:
-    """Bind text variables and emit an existing SceneSpec using trusted markup.
+    """Bind variables and previously authorized images to the existing SceneSpec.
 
-    A selected frame compiles to a one-frame scene. PNG extraction and public
-    job orchestration are separate integration steps; this does not write files.
+    The caller must perform tenant authorization before supplying resolved_images.
+    The compiler verifies content hashes and safe raster formats, not ownership.
+    No files are written; still export and public job orchestration are separate.
     """
     expected = {
         layer.variable for layer in spec.layers if isinstance(layer, TextLayer) and layer.variable is not None
@@ -233,6 +338,12 @@ def compile_scene(
     encoded = encoded.replace("<", "\\u003c")
     if len(encoded.encode("utf-8")) > MAX_SPEC_BYTES:
         raise ValueError("bound composition exceeds encoded size budget")
+
+    data["images"] = _bind_images(spec, resolved_images)
+    encoded = json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    encoded = encoded.replace("<", "\\u003c")
+    if len(encoded.encode("utf-8")) > MAX_BOUND_JSON_BYTES:
+        raise ValueError("bound composition exceeds total embedded data budget")
 
     frame_count = 1 if still_frame is not None else spec.frame_count
     return SceneSpec(

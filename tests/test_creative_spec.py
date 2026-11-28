@@ -1,12 +1,16 @@
 """Contract and optional real-render checks for the creative SceneSpec adapter."""
 from __future__ import annotations
 
+import base64
+import hashlib
+import io
 import json
 import re
 import shutil
 import subprocess
 
 import pytest
+from PIL import Image, PngImagePlugin
 from pydantic import ValidationError
 
 from video_studio.graphics.creative_spec import CreativeSpec, compile_scene
@@ -154,3 +158,137 @@ def test_real_motion_frames(tmp_path):
         offset = index * frame_bytes + (15 * 64 + x) * 3
         r, g, b = decoded[offset:offset + 3]
         assert r > 180 and g < 70 and b < 70
+
+
+
+def _image_bytes(color=(0, 255, 0, 255), *, size=(12, 12), metadata=False):
+    out = io.BytesIO()
+    image = Image.new("RGBA", size, color)
+    info = PngImagePlugin.PngInfo()
+    if metadata:
+        info.add_text("private", "source-only-metadata")
+    image.save(out, format="PNG", pnginfo=info)
+    return out.getvalue()
+
+
+def _image_payload(source):
+    data = _payload()
+    data["layers"].append(
+        {
+            "kind": "image",
+            "id": "logo",
+            "asset_id": "logo-asset",
+            "asset_sha256": hashlib.sha256(source).hexdigest(),
+            "width": 12,
+            "height": 12,
+            "end_frame": 12,
+            "keyframes": [{"frame": 0, "y": 10}, {"frame": 11, "x": 48, "y": 10}],
+        }
+    )
+    return data
+
+
+def _bound_data(scene):
+    match = re.search(r'<script id="creative-data" type="application/json">(.*?)</script>', scene.html, re.S)
+    assert match is not None
+    return json.loads(match.group(1))
+
+
+def test_image_binding_deduplicates_and_strips_metadata():
+    source = _image_bytes(metadata=True)
+    payload = _image_payload(source)
+    payload["layers"].append({**payload["layers"][-1], "id": "duplicate-logo"})
+    spec = CreativeSpec.model_validate(payload)
+    scene = compile_scene(spec, resolved_images={"logo-asset": source})
+    data = _bound_data(scene)
+    assert list(data["images"]) == ["logo-asset"]
+    prefix = "data:image/png;base64,"
+    assert data["images"]["logo-asset"].startswith(prefix)
+    png = base64.b64decode(data["images"]["logo-asset"][len(prefix):], validate=True)
+    with Image.open(io.BytesIO(png)) as image:
+        assert image.size == (12, 12)
+        assert image.getpixel((0, 0)) == (0, 255, 0, 255)
+        assert "private" not in image.info
+    assert compile_scene(spec, resolved_images={"logo-asset": source}).html == scene.html
+
+
+def test_image_binding_requires_exact_refs_and_digest():
+    source = _image_bytes()
+    spec = CreativeSpec.model_validate(_image_payload(source))
+    for supplied in (
+        {},
+        {"logo-asset": source, "extra": source},
+        {"logo-asset": b"wrong digest"},
+        {"logo-asset": "https://example.invalid/logo.png"},
+        {"logo-asset": bytearray(source)},
+    ):
+        with pytest.raises(ValueError):
+            compile_scene(spec, resolved_images=supplied)
+
+
+@pytest.mark.parametrize("source", [b"<svg/>", b"not an image", b""])
+def test_image_binding_refuses_non_raster_even_with_correct_digest(source):
+    spec = CreativeSpec.model_validate(_image_payload(source))
+    with pytest.raises(ValueError):
+        compile_scene(spec, resolved_images={"logo-asset": source})
+
+
+def test_image_binding_refuses_oversized_dimensions_and_animation():
+    wide = _image_bytes(size=(2049, 1))
+    animated = io.BytesIO()
+    first = Image.new("RGBA", (8, 8), (255, 0, 0, 255))
+    first.save(
+        animated, format="PNG", save_all=True,
+        append_images=[Image.new("RGBA", (8, 8), (0, 255, 0, 255))], duration=100,
+    )
+    for source in (wide, animated.getvalue(), b"x" * (512 * 1024 + 1)):
+        spec = CreativeSpec.model_validate(_image_payload(source))
+        with pytest.raises(ValueError):
+            compile_scene(spec, resolved_images={"logo-asset": source})
+
+
+def test_image_references_reject_paths_and_conflicting_hashes():
+    payload = _image_payload(_image_bytes())
+    payload["layers"][-1]["asset_id"] = "../private/logo"
+    with pytest.raises(ValidationError):
+        CreativeSpec.model_validate(payload)
+    payload = _image_payload(_image_bytes())
+    payload["layers"].append(
+        {**payload["layers"][-1], "id": "other-logo", "asset_sha256": "0" * 64}
+    )
+    with pytest.raises(ValidationError):
+        CreativeSpec.model_validate(payload)
+
+
+@pytest.mark.render
+def test_real_image_layer_matches_selected_motion_frame(tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        pytest.skip("ffmpeg unavailable")
+    ok, reason = browser_status()
+    if not ok:
+        pytest.skip(f"Chromium unavailable: {reason}")
+    source = _image_bytes()
+    spec = CreativeSpec.model_validate(_image_payload(source))
+    resolved = {"logo-asset": source}
+    motion = tmp_path / "logo-motion.mp4"
+    still = tmp_path / "logo-frame.mp4"
+    assert render_scene(compile_scene(spec, resolved_images=resolved), motion, timeout_s=60).frames == 12
+    assert render_scene(
+        compile_scene(spec, resolved_images=resolved, still_frame=6), still, timeout_s=60
+    ).frames == 1
+
+    def pixels(path, frame):
+        return subprocess.run(
+            [
+                ffmpeg, "-v", "error", "-i", str(path), "-vf", f"select=eq(n\\,{frame})",
+                "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+            ],
+            check=True, capture_output=True, timeout=30,
+        ).stdout
+
+    for frame in (pixels(motion, 6), pixels(still, 0)):
+        assert len(frame) == 64 * 64 * 3
+        offset = (15 * 64 + 31) * 3
+        r, g, b = frame[offset:offset + 3]
+        assert g > 180 and r < 70 and b < 70
