@@ -250,3 +250,75 @@ def test_publish_requires_exact_reviewed_artifact_bytes(tmp_path, defect):
     assert gate.final == (defect != "none")
     if defect != "none":
         assert any("Final QA" in p or "final QA" in p for p in gate.problems)
+
+
+@pytest.mark.parametrize("mode", ["complete", "cap", "weak"])
+def test_extended_final_qa_reviews_every_clip_in_bounded_batches(tmp_path, monkeypatch, mode):
+    from video_studio.director.models import Brief
+
+    tl = Timeline(
+        duration_ms=100_000,
+        assets=[
+            Asset(
+                id="v",
+                kind="image",
+                path="fixture.jpg",
+                sha256="0" * 64,
+                provenance=Provenance(source="test", license="generated"),
+            ),
+        ],
+        items=_clips(50),
+    )
+    (tmp_path / "timeline.json").write_text(tl.model_dump_json())
+    (tmp_path / "output.mp4").write_bytes(b"fixture")
+    seen = []
+    batch_sizes = []
+
+    def sample(_out, times, dest):
+        seen.extend(times)
+        dest.mkdir(parents=True)
+        frames = []
+        for i in range(len(times)):
+            frame = dest / f"frame_{i}.jpg"
+            frame.write_bytes(b"fixture")
+            frames.append(frame)
+        return frames
+
+    def ask(_step, _role, system, _user, _schema, _temperature, images):
+        assert "educational video segment" in system
+        batch_sizes.append(len(images))
+        if mode == "cap" and len(batch_sizes) == 2:
+            raise CapReached("fixture cap")
+        result = _review(list(range(len(images))))
+        if mode == "weak" and len(batch_sizes) == 2:
+            result.total = 2
+        return result
+
+    ctx = SimpleNamespace(
+        job_dir=tmp_path,
+        topic="fixture",
+        artifacts={
+            "assembly": SimpleNamespace(output="output.mp4", timeline="timeline.json"),
+            "brief": Brief(audience="all viewers", goal="explain the topic", tone="clear", length_s=90, key_message="test"),
+        },
+        note=lambda *_: None,
+        director=SimpleNamespace(
+            can_afford=lambda _: True,
+            ask=ask,
+            config=SimpleNamespace(threshold=lambda _, default: default),
+        ),
+    )
+    monkeypatch.setattr(assemble, "measure", lambda _: MediaReport(duration_s=100, loudness_lufs=-16))
+    monkeypatch.setattr(assemble, "_transcript", lambda *_: None)
+    monkeypatch.setattr(assemble, "sample_frames", sample)
+    monkeypatch.setattr(shots, "final_script", lambda _: SimpleNamespace(lines=[]))
+    if mode == "cap":
+        with pytest.raises(ProviderError, match="budget exhausted after 8/50"):
+            assemble.run_final_qa(ctx, "")
+        assert batch_sizes == [8, 8]
+    else:
+        qa = assemble.run_final_qa(ctx, "")
+        assert seen == list(range(1, 100, 2))
+        assert batch_sizes == [8] * 6 + [2]
+        assert [frame.index for frame in qa.review.frames] == list(range(50))
+        assert assemble.gate_final_qa(ctx, qa).passed == (mode == "complete")

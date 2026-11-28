@@ -16,11 +16,13 @@ from pathlib import Path
 
 from video_studio.director import prompts
 from video_studio.director.context import Ctx, checked, judged
+from video_studio.director.duration import DEFAULT_MAX_S
 from video_studio.director.llm import CapReached
 from video_studio.director.measure import Stretch, measure, sample_frames
 from video_studio.director.models import (
     Assembly,
     AssetSet,
+    Brief,
     FinalQA,
     FinalReview,
     GateResult,
@@ -29,6 +31,7 @@ from video_studio.director.models import (
     Timing,
     Voice,
 )
+from video_studio.director.review_batches import review_scene_batches
 from video_studio.effects import EffectsSpec, load_library, plan_effects
 from video_studio.providers.base import ProviderError
 from video_studio.render import RenderError, render, verify_output
@@ -422,31 +425,51 @@ def run_final_qa(ctx: Ctx, feedback: str) -> FinalQA:
     )
     if _terminal_qa_failure(qa, _deterministic_problems(qa)):
         return qa  # Do not spend on vision when a deterministic failure is terminal.
-    review = None
-    if ctx.director.can_afford("vision"):  # about a cent: kept in saver mode, dropped only at the cap
-        times = _qa_sample_times(tl.visuals())
-        frames = sample_frames(out, times, ctx.job_dir / "work" / "qa")
-        caps = tl.captions()
+    brief = ctx.artifacts.get("brief")
+    extended = isinstance(brief, Brief) and brief.length_s > DEFAULT_MAX_S
+    caps = tl.captions()
+
+    def review_batch(offset: int, times: list[float]) -> FinalReview | None:
+        if not ctx.director.can_afford("vision"):
+            return None
+        dest = ctx.job_dir / "work" / "qa"
+        if extended:
+            dest /= f"batch_{offset:03d}"
+        frames = sample_frames(out, times, dest)
         listing = []
         for i, t in enumerate(times):
             ms = t * 1000
             said = next((c.text for c in caps if c.start_ms <= ms < c.start_ms + c.duration_ms), "(no caption)")
             listing.append(f"{i}. at {t:.1f}s, caption: {said!r}")
         ctx.note("final_qa", 0.6, "reviewing frames")
+        system = prompts.FINAL
+        if extended:
+            system = system.replace("vertical short-form video", "educational video segment").replace(
+                "video as a whole", "segment as a whole"
+            )
         try:
             review = ctx.director.ask(
                 "final_qa",
                 "vision",
-                prompts.FINAL,
+                system,
                 f"Video topic: {ctx.topic}\nScore each numbered frame exactly once.\nFrames:\n" + "\n".join(listing),
                 FinalReview,
                 0.0,
                 [f.read_bytes() for f in frames],
             )
-        except CapReached:  # at the cap the media checks still run; the frame review is skipped (degraded)
-            review = None
-        if review is not None:
-            _validate_frame_review(review, len(times))
+        except CapReached:
+            return None
+        _validate_frame_review(review, len(times))
+        return review
+
+    visuals = tl.visuals()
+    if extended:
+        # The ordinary short-form sample can omit dozens of scenes in a long episode.
+        # Check each rendered clip, in bounded requests under the existing director cap.
+        times = [(v.start_ms + v.duration_ms / 2) / 1000 for v in visuals]
+        review = review_scene_batches(times, review_batch)
+    else:
+        review = review_batch(0, _qa_sample_times(visuals)) if ctx.director.can_afford("vision") else None
     if _qa_artifact_hashes(ctx.job_dir) != hashes:
         raise ProviderError("Final QA artifacts changed during review", retryable=False)
     qa.review = review
