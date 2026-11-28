@@ -102,3 +102,14 @@ structural checks. All three committed scenes pass. Of the 103 local prototype s
 `OfflineSameCharacterScorer` returns `None` to record that vision scoring was skipped. Reference
 images in beat prompts and paid vision scoring are later work. VS-15-007 will use reference frames
 to calibrate the same-character threshold and apply it in the scorecard.
+
+## Resume identity
+
+New director jobs using a configured doodle manifest bind a SHA-256 digest of its exact scene
+strings, bundled kit definitions and structural character sheet to the request checkpoint.
+JSON key ordering does not affect identity. The provider snapshots the mapping on construction.
+A changed manifest, character sheet, or removal of the doodle provider fails before any stage
+or provider call on resume. Pre-existing checkpoints without a doodle binding cannot be resumed
+with doodle enabled; create a new job. Callable scene sources remain supported for direct media
+fetches, but are not eligible for director checkpoints until they provide a stable manifest.
+Non-doodle checkpoint identities are unchanged.

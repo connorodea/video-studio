@@ -278,3 +278,61 @@ def test_director_doodle_renders_two_scene_landscape_mp4(tmp_path, chromium):
             assert image.size == (1920, 1080)
     info = verify_output(ctx.job_dir / assembly.output, timeline)  # ffprobe, including yuv420p and duration
     assert (info["width"], info["height"], info["video_codec"], info["audio_codec"]) == (1920, 1080, "h264", "aac")
+
+
+def test_doodle_manifest_digest_is_order_independent_and_snapshots_source():
+    source = {"intro": FRAGMENT, "outro": FRAGMENT + "<circle r=\"1\"/>"}
+    provider = doodle.SvgKitMediaProvider(source, sheet=default_sheet())
+    digest = provider.manifest_digest()
+    assert digest is not None and len(digest) == 64
+    reordered = doodle.SvgKitMediaProvider(dict(reversed(list(source.items()))), sheet=default_sheet())
+    assert digest == reordered.manifest_digest()
+    source["intro"] += "<rect width=\"1\"/>"
+    assert provider.manifest_digest() == digest
+    assert doodle.SvgKitMediaProvider(source, sheet=default_sheet()).manifest_digest() != digest
+    assert doodle.SvgKitMediaProvider(source).manifest_digest() != digest
+    assert doodle.SvgKitMediaProvider(lambda _: FRAGMENT).manifest_digest() is None
+
+
+@pytest.mark.parametrize("change", ["none", "scene", "sheet", "provider", "callable", "unbound", "legacy"])
+def test_doodle_checkpoint_binds_manifest_before_resume(tmp_path, change):
+    from types import SimpleNamespace
+
+    from video_studio.director.runner import CheckpointError, State, _require_same_request
+
+    (tmp_path / "director").mkdir()
+    provider = doodle.SvgKitMediaProvider({"intro": FRAGMENT}, sheet=default_sheet())
+    ctx = SimpleNamespace(
+        topic="Original topic",
+        template=get_template("calm"),
+        max_duration_ms=None,
+        seed="episode",
+        deps=SimpleNamespace(voice=None, fallback_media=provider),
+    )
+    state = State(tmp_path)
+    _require_same_request(state, ctx)
+    assert state.request["doodle_manifest_sha256"] == provider.manifest_digest()
+    if change == "unbound":
+        state.request.pop("doodle_manifest_sha256")
+    elif change == "legacy":
+        state.request = None
+    state.save([])
+    before = state.path.read_bytes()
+    saved = State(tmp_path)
+    if change == "scene":
+        ctx.deps.fallback_media = doodle.SvgKitMediaProvider(
+            {"intro": FRAGMENT + "<circle r=\"1\"/>"}, sheet=default_sheet()
+        )
+    elif change == "sheet":
+        ctx.deps.fallback_media = doodle.SvgKitMediaProvider({"intro": FRAGMENT})
+    elif change == "provider":
+        ctx.deps.fallback_media = None
+    elif change == "callable":
+        ctx.deps.fallback_media = doodle.SvgKitMediaProvider(lambda _: FRAGMENT)
+    if change == "none":
+        _require_same_request(saved, ctx)
+    else:
+        with pytest.raises(CheckpointError, match="Saved brief") as error:
+            _require_same_request(saved, ctx)
+        assert error.value.stage == "brief" and not error.value.retryable
+    assert saved.path.read_bytes() == before

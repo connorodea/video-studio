@@ -43,6 +43,7 @@ from video_studio.director.models import (
     Verification,
     Voice,
 )
+from video_studio.illustrate.provider import SvgKitMediaProvider
 from video_studio.providers.base import ProviderError
 from video_studio.research import FactSheet
 from video_studio.research.llm import Budget, Usage
@@ -246,6 +247,14 @@ def _require_same_request(state: State, ctx: Ctx) -> None:
         "seed": ctx.seed,
         "voice": ctx.deps.voice,
     }
+    fallback = getattr(ctx.deps, "fallback_media", None)
+    if isinstance(fallback, SvgKitMediaProvider):
+        digest = fallback.manifest_digest()
+        if digest is None:
+            raise CheckpointError("brief", "doodle scene source has no stable manifest")
+        request["doodle_manifest_sha256"] = digest
+        if state.path.exists() and (state.request is None or "doodle_manifest_sha256" not in state.request):
+            raise CheckpointError("brief", "doodle manifest was not bound to the original request")
     if state.request is not None:
         if state.request != request:
             raise CheckpointError("brief", "request inputs changed")

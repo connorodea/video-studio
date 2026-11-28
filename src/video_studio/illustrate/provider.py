@@ -1,11 +1,12 @@
 """Job-local PNGs rendered from pre-written doodle scenes."""
 
 import fcntl
+import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from video_studio.graphics.render import GraphicsRenderError
-from video_studio.illustrate.build import compose_scene, scene_digest
+from video_studio.illustrate.build import _doodle_kit, compose_scene, scene_digest
 from video_studio.illustrate.character import CharacterSheet, check_fragment
 from video_studio.illustrate.raster import MAX_PNG_BYTES, rasterize_svg, valid_png
 from video_studio.illustrate.sanitize import UnsafeSvgError
@@ -22,9 +23,21 @@ class SvgKitMediaProvider:
     name = "doodle"
 
     def __init__(self, source: SceneSource, *, timeout_s: float = 30, sheet: CharacterSheet | None = None) -> None:
-        self._source = source
+        # Snapshot the manifest: a caller must not mutate a bound job's scene source.
+        self._source = dict(source) if isinstance(source, Mapping) else source
         self._timeout_s = timeout_s
         self._sheet = sheet
+
+    def manifest_digest(self) -> str | None:
+        """Identify the exact configured scene bytes, kit and character sheet for resume."""
+        if not isinstance(self._source, Mapping):
+            return None  # A callable has no stable manifest to attest.
+        payload = {
+            "scenes": dict(self._source),
+            "kit": scene_digest(_doodle_kit()[0]),
+            "sheet": self._sheet.model_dump(mode="json") if self._sheet is not None else None,
+        }
+        return scene_digest(json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":")))
 
     def fetch(self, query: str, index: int, out_dir: Path, width: int, height: int) -> MediaResult:
         try:
