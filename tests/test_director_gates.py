@@ -798,3 +798,12 @@ def test_extended_estimate_counts_narrated_words_not_caption_words():
     shot = Shot(id="s1", beat="b1", line=0, intent="chart", source="stock_photo", query="chart")
     assert shots.shot_seconds([shot], lines) == {"s1": 1.0}
     assert shots.shot_seconds([shot], lines, use_spoken=True) == {"s1": 1.6}
+
+
+def test_sparse_asr_captions_preserve_every_phrase_without_overlap():
+    text = "Octopus arms can think. Their neurons control movement. Each arm explores."
+    cues = timing.line_captions(text, 1000, 5000, [Word("Octopus", 1200, 1600)], 3)
+    assert " ".join(c.text for c in cues) == text
+    assert cues[0].start_ms == 1200
+    assert cues[-1].start_ms + cues[-1].duration_ms == 5000
+    assert all(a.start_ms + a.duration_ms <= b.start_ms for a, b in zip(cues, cues[1:], strict=False))
