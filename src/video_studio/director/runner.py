@@ -162,6 +162,7 @@ class State:
         self.vision_hash: str | None = raw.get("vision_hash")
         self.voice_hash: str | None = raw.get("voice_hash")
         self.assembly_hashes: dict[str, str] | None = raw.get("assembly_hashes")
+        self.publication_hashes: dict[str, str] | None = raw.get("publication_hashes")
         self.cost_high_water: dict[str, float] = raw.get("cost_high_water", {})
 
     def save(self, usage: list[Usage]) -> None:
@@ -179,6 +180,7 @@ class State:
                 "vision_hash": self.vision_hash,
                 "voice_hash": self.voice_hash,
                 "assembly_hashes": self.assembly_hashes,
+                "publication_hashes": self.publication_hashes,
                 "cost_high_water": self.cost_high_water,
             },
         )
@@ -369,14 +371,17 @@ def _require_saved_assembly(job_dir: Path, artifact: Assembly, state: State) -> 
         raise CheckpointError("assembly", "artifact differs from its approved checkpoint")
 
 
-def _require_saved_publication(job_dir: Path, artifact: Published) -> None:
-    """A successful director job must still have its downloadable deliverables."""
+def _require_saved_publication(
+    job_dir: Path, artifact: Published, expected: dict[str, str] | None = None, *, bind: bool = False
+) -> dict[str, str] | None:
+    """Validate exports and bind their contents for new publication approvals."""
     required = {"output.mp4", "captions.srt", "timeline.json", "script.json", "media.json", "narration.json"}
     allowed = required | {"research.json", "verification.json", "description.txt"}
     names = set(artifact.files)
     if not required <= names or not names <= allowed or len(names) != len(artifact.files):
         raise CheckpointError("publish", "file manifest is invalid")
     root = job_dir.resolve()
+    hashes: dict[str, str] = {}
     for name in artifact.files:
         try:
             path = (root / name).resolve()
@@ -384,10 +389,16 @@ def _require_saved_publication(job_dir: Path, artifact: Published) -> None:
                 raise CheckpointError("publish", f"{name} is outside the job directory")
             if not path.is_file() or path.stat().st_size == 0:
                 raise CheckpointError("publish", f"{name} is missing or empty")
+            if bind or expected is not None:
+                with path.open("rb") as stream:
+                    hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
         except CheckpointError:
             raise
         except (OSError, RuntimeError, ValueError) as exc:
             raise CheckpointError("publish", f"{name} cannot be read") from exc
+    if expected is not None and hashes != expected:
+        raise CheckpointError("publish", "exports differ from their approved checkpoint")
+    return hashes if bind or expected is not None else None
 
 
 def _require_passed_artifacts(job_dir: Path, state: State) -> None:
@@ -406,7 +417,7 @@ def _require_passed_artifacts(job_dir: Path, state: State) -> None:
             if isinstance(artifact, Assembly):
                 _require_saved_assembly(job_dir, artifact, state)
             if isinstance(artifact, Published):
-                _require_saved_publication(job_dir, artifact)
+                _require_saved_publication(job_dir, artifact, state.publication_hashes)
 
 
 def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list[Usage]) -> StageRecord:
@@ -426,6 +437,8 @@ def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list
         state.research_hashes.clear()
     if stage == "assembly":
         state.assembly_hashes = None
+    if stage == "publish":
+        state.publication_hashes = None
     rec = state.records[stage]
     rec.status, rec.attempts = "running", rec.attempts + 1
     state.save(usage)
@@ -591,8 +604,9 @@ def run_director(
             )
             research_hashes = _research_hashes(job_dir, art) if isinstance(art, ResearchArtifact) else None
             gate = gate_fn(ctx, art)
-            if gate.passed and isinstance(art, Published):
-                _require_saved_publication(job_dir, art)
+            publication_hashes = (
+                _require_saved_publication(job_dir, art, bind=True) if gate.passed and isinstance(art, Published) else None
+            )
             assembly_hashes = (
                 _assembly_hashes(job_dir, art) if gate.passed and isinstance(art, Assembly) else None
             )
@@ -622,6 +636,8 @@ def run_director(
             state.research_hashes = research_hashes
         if assembly_hashes is not None:
             state.assembly_hashes = assembly_hashes
+        if publication_hashes is not None:
+            state.publication_hashes = publication_hashes
         rec.artifact = artifact_path(job_dir, stage).name
         state.save(budget.usage)
         log.info(
@@ -705,10 +721,12 @@ def run_director(
     tl = Timeline.model_validate_json((job_dir / "timeline.json").read_text())
     out = job_dir / "output.mp4"
     summary = verify_output(out, tl)
+    with out.open("rb") as stream:
+        output_hash = hashlib.file_digest(stream, "sha256").hexdigest()
     final_script = shots.final_script(ctx)
     summary.update(
         {
-            "sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
+            "sha256": output_hash,
             "captions": len(tl.captions()),
             "scenes": len(tl.visuals()),
             "title": final_script.title,
