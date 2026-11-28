@@ -25,8 +25,19 @@ from video_studio.render import RenderError, probe, render, verify_output
 from video_studio.timeline import Asset, Provenance
 
 
+def _check_stream_clock(stream: dict, expected: Fraction, tolerance: Fraction) -> None:
+    """Check the stream itself, not the longest stream's container duration."""
+    time_base = Fraction(stream["time_base"])
+    if time_base <= 0:
+        raise ValueError("invalid stream time base")
+    start = int(stream["start_pts"]) * time_base
+    duration = int(stream["duration_ts"]) * time_base
+    if abs(start) > time_base or duration <= 0 or abs(duration - expected) > tolerance + time_base:
+        raise ValueError("stream clock mismatch")
+
+
 def _check_motion_stream(info: dict, scene: SceneSpec, *, with_audio: bool) -> None:
-    """Require exact MP4 video stream metadata; no implicit resampling or padding."""
+    """Require exact video frames and bounded audio/video stream clocks."""
     try:
         streams = info["streams"]
         video = [s for s in streams if s["codec_type"] == "video"]
@@ -40,9 +51,16 @@ def _check_motion_stream(info: dict, scene: SceneSpec, *, with_audio: bool) -> N
             or (v["width"], v["height"]) != (scene.width, scene.height)
             or Fraction(v["avg_frame_rate"]) != scene.fps
             or int(v["nb_frames"]) != scene.frame_count
-            or (with_audio and audio[0]["codec_name"] != "aac")
         ):
             raise ValueError("stream metadata")
+        expected = Fraction(scene.frame_count, scene.fps)
+        _check_stream_clock(v, expected, Fraction(0))
+        if with_audio:
+            a = audio[0]
+            if a["codec_name"] != "aac" or int(a["sample_rate"]) != 44100:
+                raise ValueError("audio stream metadata")
+            # Canonical Timeline rounds to milliseconds; AAC-LC encodes 1024-sample blocks.
+            _check_stream_clock(a, expected, Fraction(1024, 44100) + Fraction(1, 1000))
     except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
         raise RenderError("motion output does not match the scene stream contract") from exc
 

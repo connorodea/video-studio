@@ -41,10 +41,12 @@ def _metadata():
     return {"streams": [{
         "codec_type": "video", "codec_name": "h264", "pix_fmt": "yuv420p",
         "width": 320, "height": 240, "avg_frame_rate": "12/1", "nb_frames": "24",
+        "time_base": "1/12288", "start_pts": 0, "duration_ts": 24576,
     }]}
 
 
 @pytest.mark.parametrize("change", [
+    {"duration_ts": "N/A"}, {"duration_ts": 0}, {"time_base": "0/1"}, {"start_pts": 20},
     {"nb_frames": "23"}, {"nb_frames": "N/A"}, {"avg_frame_rate": "11/1"},
     {"avg_frame_rate": "0/0"}, {"width": 640}, {"codec_name": "vp9"}, {"pix_fmt": "yuv444p"},
 ])
@@ -62,10 +64,59 @@ def test_motion_metadata_audio_contract():
     _check_motion_stream(info, scene, with_audio=False)
     with pytest.raises(RenderError, match="stream contract"):
         _check_motion_stream(info, scene, with_audio=True)
-    info["streams"].append({"codec_type": "audio", "codec_name": "aac"})
+    info["streams"].append({
+        "codec_type": "audio", "codec_name": "aac", "sample_rate": "44100",
+        "time_base": "1/44100", "start_pts": 0, "duration_ts": 88200,
+    })
     _check_motion_stream(info, scene, with_audio=True)
     with pytest.raises(RenderError, match="stream contract"):
         _check_motion_stream(info, scene, with_audio=False)
+
+
+@pytest.mark.parametrize("change", [
+    {"duration_ts": 22050}, {"start_pts": 20992}, {"sample_rate": "48000"},
+    {"duration_ts": "N/A"}, {"time_base": "0/1"},
+])
+def test_motion_audio_clock_refuses_mismatch(change):
+    scene = compile_scene(_spec(), {"title": "Frame clock"})
+    info = _metadata()
+    audio = {
+        "codec_type": "audio", "codec_name": "aac", "sample_rate": "44100",
+        "time_base": "1/44100", "start_pts": 0, "duration_ts": 88200,
+    }
+    audio.update(change)
+    info["streams"].append(audio)
+    with pytest.raises(RenderError, match="stream contract"):
+        _check_motion_stream(info, scene, with_audio=True)
+
+
+@pytest.mark.render
+@pytest.mark.parametrize(("name", "audio_args", "valid"), [
+    ("silent", [], True),
+    ("full", ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=2", "-c:a", "aac"], True),
+    ("short", ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.5", "-c:a", "aac"], False),
+    ("delayed", ["-itsoffset", "0.5", "-f", "lavfi", "-i",
+                 "sine=frequency=440:sample_rate=44100:duration=1.5", "-c:a", "aac"], False),
+])
+def test_motion_stream_clock_real_mp4(tmp_path, name, audio_args, valid):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg/ffprobe unavailable")
+    out = tmp_path / f"{name}.mp4"
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=320x240:r=12:d=2",
+         *audio_args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "1", str(out)],
+        capture_output=True, check=True, timeout=30,
+    )
+    info = probe(out)
+    # Container duration alone cannot distinguish the two malformed audio streams.
+    assert float(info["format"]["duration"]) == pytest.approx(2, abs=0.01)
+    scene = compile_scene(_spec(), {"title": "Frame clock"})
+    if valid:
+        _check_motion_stream(info, scene, with_audio=bool(audio_args))
+    else:
+        with pytest.raises(RenderError, match="stream contract"):
+            _check_motion_stream(info, scene, with_audio=True)
 
 
 def _upload_tone(db, data_dir, tenant, frequency):
