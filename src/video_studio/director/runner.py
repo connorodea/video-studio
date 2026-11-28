@@ -161,6 +161,7 @@ class State:
         self.research_hashes: dict[str, str] = raw.get("research_hashes", {})
         self.vision_hash: str | None = raw.get("vision_hash")
         self.voice_hash: str | None = raw.get("voice_hash")
+        self.cost_high_water: dict[str, float] = raw.get("cost_high_water", {})
 
     def save(self, usage: list[Usage]) -> None:
         _write(
@@ -176,6 +177,7 @@ class State:
                 "research_hashes": self.research_hashes,
                 "vision_hash": self.vision_hash,
                 "voice_hash": self.voice_hash,
+                "cost_high_water": self.cost_high_water,
             },
         )
 
@@ -439,7 +441,7 @@ def run_director(
     config = config or config_from(settings)
     budget = Budget(config.max_usd, config.max_seconds)
     budget.usage = list(state.usage)  # a resumed job keeps what it already spent
-    director = Director(deps.chat, config, budget)
+    director = Director(deps.chat, config, budget, cost_high_water=state.cost_high_water)
     done_before = {s: sum(WEIGHTS[x] for x in ORDER[: ORDER.index(s)]) for s in ORDER}
 
     def progress(stage: str, fraction: float, detail: str) -> None:
@@ -520,6 +522,7 @@ def run_director(
             rec.cost_usd = round(rec.cost_usd + sum(u.cost_usd for u in spent), 6)
             rec.tokens += sum(u.prompt_tokens + u.completion_tokens for u in spent)
             rec.seconds = round(rec.seconds + time.monotonic() - t0, 2)
+            state.cost_high_water = director.cost_high_water
             state.save(budget.usage)
         rec.gates.append(gate)
         if not gate.passed:

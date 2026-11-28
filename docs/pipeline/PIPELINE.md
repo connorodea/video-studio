@@ -16,6 +16,12 @@ before timing or other downstream stages run. New voice approvals also bind the 
 line spans) to the checkpoint; legacy voice artifacts retain the audio hash check without retroactive JSON
 attestation. This is not a worker lock or protection against concurrent changes after preflight.
 
+The per-role observed call-cost estimates are saved alongside usage at each stage checkpoint (including
+handled failures), so a resumed job cannot forget a previously expensive call and revert to a lower
+default estimate. Older checkpoints without estimates use the configured defaults. This remains an
+estimated cap, not a provider-enforced spending limit; an unexpectedly expensive call or a hard worker
+crash before a checkpoint can still exceed the estimate or lose uncommitted usage.
+
 The director pipeline makes each decision a separate stage with a typed artifact and a quality gate. A gate is a
 set of deterministic checks plus, where judgement is needed, an LLM judge scoring a fixed rubric. A failed gate
 sends its feedback back to the stage (at most 2 retries); a stage that still fails ends the job with the gate's

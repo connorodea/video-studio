@@ -1081,3 +1081,76 @@ def test_substituted_narration_stops_runner_before_timing(tmp_path, changed):
     after = json.loads(state_path.read_text())
     assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
     assert after["voice_hash"] == before["voice_hash"]
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_observed_call_cost_survives_checkpoint(tmp_path, interrupted):
+    from video_studio.director.llm import CapReached, Director, DirectorConfig
+    from video_studio.director.models import Critique
+    from video_studio.director.runner import State
+    from video_studio.research.llm import Budget, Usage
+
+    (tmp_path / "director").mkdir()
+    state = State(tmp_path)
+    config = DirectorConfig(models={"writer": "test", "judge": "test"}, max_usd=0.5)
+
+    class Chat:
+        calls = 0
+
+        def structured(self, step, model, system, user, schema, budget, temperature, images=None):
+            self.calls += 1
+            # A single structured call can incur multiple provider requests.
+            budget.usage.extend([Usage(step, model, 10, 10, 0.16, 0.1)] * 2)
+            if interrupted:
+                raise ProviderError("interrupted", retryable=True)
+            return schema(scores={}, total=8)
+
+    first = Director(Chat(), config)
+    if interrupted:
+        with pytest.raises(ProviderError, match="interrupted"):
+            first.ask("script", "writer", "", "", Critique)
+    else:
+        first.ask("script", "writer", "", "", Critique)
+    state.cost_high_water = first.cost_high_water
+    state.save(first.budget.usage)
+
+    saved = State(tmp_path)
+    budget = Budget(config.max_usd, config.max_seconds, usage=saved.usage)
+    chat = Chat()
+    resumed = Director(chat, config, budget, cost_high_water=saved.cost_high_water)
+    assert resumed.spent == pytest.approx(0.32)
+    assert resumed.expected("writer") == pytest.approx(0.32)
+    assert resumed.can_afford("judge")  # Same model, distinct cost estimates.
+    with pytest.raises(CapReached):
+        resumed.ask("outline", "writer", "", "", Critique)
+    assert chat.calls == 0
+    assert resumed.spent == pytest.approx(0.32)
+    snapshot = resumed.cost_high_water
+    snapshot.clear()
+    assert not resumed.can_afford("writer")
+
+
+def test_legacy_cost_checkpoint_defaults_to_configured_reserve(tmp_path):
+    from video_studio.director.llm import ROLE_COST, Director, DirectorConfig
+    from video_studio.director.runner import State
+
+    (tmp_path / "director").mkdir()
+    (tmp_path / "director" / "state.json").write_text("{}")
+    state = State(tmp_path)
+    director = Director(None, DirectorConfig(models={}), cost_high_water=state.cost_high_water)
+    assert director.expected("writer") == ROLE_COST["writer"]
+    assert director.cost_high_water == {}
+
+
+def test_resumed_outline_respects_observed_writer_cost(tmp_path):
+    config = fx.config(max_usd=0.70, degrade_at=1.0)
+    _, _, job = _run(tmp_path, fx.scripted(), until="angle", cost=0.18, config=config)
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    assert before["cost_high_water"]["writer"] == pytest.approx(0.18)
+    assert sum(u["cost_usd"] for u in before["usage"]) == pytest.approx(0.54)
+    with pytest.raises(ProviderError, match="per-job cost cap"):
+        _run(tmp_path, [], until="outline", config=config)
+    after = json.loads(state_path.read_text())
+    assert after["usage"] == before["usage"]
+    assert after["cost_high_water"] == before["cost_high_water"]
