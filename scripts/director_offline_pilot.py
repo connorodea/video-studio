@@ -61,7 +61,8 @@ def probe(path: Path) -> dict:
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type,codec_name,width,height,pix_fmt,start_time,duration,r_frame_rate,avg_frame_rate:format=duration",
+            "stream=codec_type,codec_name,width,height,pix_fmt,start_time,duration,"
+            "r_frame_rate,avg_frame_rate:format=duration",
             "-of",
             "json",
             str(path),

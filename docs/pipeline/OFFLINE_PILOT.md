@@ -192,3 +192,25 @@ Reproduce on the exact candidate with installed dependencies:
 uv run --offline pytest tests/test_director_final_review.py tests/test_director_runner.py -q
 VS_GATE_REMOTE=0 scripts/gate.sh
 ```
+
+
+## Independent stream coverage evidence (not a director run)
+
+Code commit `5b9c62af251fdcc68388ceafd0a1b63007a65219`: the evidence collector now requires H.264/yuv420p,
+30 fps and independently measured audio and video start/end coverage within 150 ms of
+container duration. Strict decoding alone does not establish that both streams cover the video.
+The nine new regressions passed in 1.57 s on Python 3.13.5 using GitHub-readback
+`probe`, `verify_streams`, probe fixture and new tests (FNV-1a 4209875264, 1842289668,
+583064964 before formatting-only line wraps). Two cases invoked actual FFmpeg 7.1.5:
+
+| Synthetic fixture | Video | AAC audio | Container | Strict decode | Coverage check |
+|---|---:|---:|---:|---|---|
+| Complete | 10.000 s | 10.000 s | 10.000 s | passed | passed |
+| Truncated | 10.000 s | 2.000 s | 10.000 s | passed | rejected |
+
+Both are 1080×1920 H.264/yuv420p at 30 fps, blue picture and sine tone.
+SHA-256 complete: `c8570f467b8658419a68eb34b25a4fe654188029978e933289f7299833f73440`;
+truncated: `1b173554a3c83ce2ccf726f91fef13516c266eaa3c1c74971cefba29104afb7a`.
+Reproduce both renders with `uv run --offline pytest tests/test_director_offline_pilot.py -k real_fixture_stream_coverage -q`.
+Existing collector regressions and the full director fixture were not run in this iteration.
+Direct checkout still fails DNS; no local-gate attestation, provider calls or production readiness.
