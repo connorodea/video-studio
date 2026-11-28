@@ -56,6 +56,7 @@ and a 32 MiB PNG size cap.
 
 The operator-only `VS_CHROMIUM_EXECUTABLE` override applies to both graphics and SVG capture.
 It must name an absolute executable file and is resolved before the SVG capture process starts.
+On POSIX hosts, it must have an execute permission bit and pass the process's access check.
 When unset, both paths use Playwright's pinned browser. SVG still capture writes only its bounded
 PNG file; it does not initialize the animation runtime or advance the frame clock.
 

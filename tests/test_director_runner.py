@@ -108,7 +108,7 @@ def test_landscape_canvas_reaches_offline_media_and_director_timeline(tmp_path, 
         deps,
         fx.settings(tmp_path),
         template=template,
-        max_duration_ms=15_000,
+        max_duration_ms=16_000,
         config=fx.config(),
         until="assembly",
     )
@@ -319,7 +319,9 @@ def test_failed_director_job_keeps_its_stage_summary(client, make_tenant, monkey
     # 10 s narration + 1.2 s tail + 4 s sources reserve.
     monkeypatch.setattr(jobs, "_max_duration_ms", lambda _tenant: 16_000)
     tenant_id, h = make_tenant("director-fail")
-    job_id = client.post("/v1/jobs", json={"topic": "Why octopuses are so intelligent"}, headers=h).json()["id"]
+    job_id = client.post(
+        "/v1/jobs", json={"topic": "Why octopuses are so intelligent", "template": "calm"}, headers=h
+    ).json()["id"]
     deps, _ = fx.deps(fx.scripted(critic_totals=(5.0, 5.0, 5.0)))
     providers = Providers(script=None, media=None, tts=None, director=deps)  # type: ignore[arg-type]
     from video_studio.observability import bind

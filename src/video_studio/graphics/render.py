@@ -88,7 +88,13 @@ def _chromium_executable() -> Path | None:
         if not path.is_absolute():
             raise ValueError("relative executable path")
         resolved = path.resolve(strict=True)
-        if not resolved.is_file() or not os.access(resolved, os.X_OK):
+        # Some shared filesystems report X_OK even when execve rejects a mode-0600 file.
+        # Require POSIX execute bits as well as effective access before starting a probe.
+        if (
+            not resolved.is_file()
+            or (os.name == "posix" and not resolved.stat().st_mode & 0o111)
+            or not os.access(resolved, os.X_OK)
+        ):
             raise ValueError("not an executable file")
         return resolved
     except (OSError, ValueError, RuntimeError) as exc:

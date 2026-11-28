@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -117,6 +118,27 @@ def test_operator_override_validates_absolute_executable(tmp_path, monkeypatch):
     executable.chmod(0o700)
     monkeypatch.setenv("VS_CHROMIUM_EXECUTABLE", str(executable))
     assert graphics._chromium_executable() == executable.resolve()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX execute-bit contract")
+@pytest.mark.parametrize(("mode", "effective_access"), [(0o600, True), (0o700, False)])
+def test_operator_override_requires_mode_bits_and_effective_access(tmp_path, monkeypatch, mode, effective_access):
+    from video_studio.graphics import render as graphics
+
+    executable = tmp_path / "browser"
+    executable.write_text("fixture", encoding="utf-8")
+    executable.chmod(mode)
+    monkeypatch.setenv("VS_CHROMIUM_EXECUTABLE", str(executable))
+    actual_access = os.access
+
+    def access(path, mode):
+        return effective_access if os.fspath(path) == str(executable) else actual_access(path, mode)
+
+    monkeypatch.setattr(graphics.os, "access", access)
+    with pytest.raises(ValueError, match="VS_CHROMIUM_EXECUTABLE"):
+        graphics._chromium_executable()
+    ok, reason = graphics.browser_status()
+    assert not ok and "VS_CHROMIUM_EXECUTABLE" in reason
 
 
 def test_browser_probe_cache_distinguishes_operator_binary(tmp_path, monkeypatch):
