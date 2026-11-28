@@ -769,3 +769,32 @@ def test_timing_with_no_usable_visual_fails_with_a_clear_reason(tmp_path):
     with pytest.raises(ProviderError, match="No usable visual was found for any shot") as exc:
         timing.run_timing(c, "")
     assert not exc.value.retryable
+
+def test_extended_script_and_verify_reject_infeasible_shot_budget(tmp_path):
+    brief = BRIEF.model_copy(update={"length_s": 180})
+    c = ctx(tmp_path, brief=brief, outline=OUTLINE)
+    lines = _script(*[("b1", "word " * 13, "")] * 31)
+    assert "script requires at least 62 shots" in " ".join(script.script_problems(c, lines))
+    v = Verification(method="factcheck", script=lines)
+    assert "script requires at least 62 shots" in " ".join(script.gate_verify(c, v).problems)
+    c.artifacts["brief"] = BRIEF
+    assert script.extended_pacing_problems(c, lines) == []
+
+
+def test_extended_shot_preflight_stops_before_provider_call(tmp_path):
+    from video_studio.providers.base import ProviderError
+
+    brief = BRIEF.model_copy(update={"length_s": 180})
+    lines = _script(*[("b1", "word " * 13, "")] * 31)
+    c = ctx(tmp_path, brief=brief, verify=Verification(method="factcheck", script=lines))
+    with pytest.raises(ProviderError, match="at least 62 shots") as exc:
+        shots.run_shots(c, "")
+    assert not exc.value.retryable
+    assert c.deps.chat.calls == []
+
+
+def test_extended_estimate_counts_narrated_words_not_caption_words():
+    lines = _script(("b1", "GDP grows.", "gross domestic product grows"), ("b2", "a b c", ""), ("b3", "d e f", ""))
+    shot = Shot(id="s1", beat="b1", line=0, intent="chart", source="stock_photo", query="chart")
+    assert shots.shot_seconds([shot], lines) == {"s1": 1.0}
+    assert shots.shot_seconds([shot], lines, use_spoken=True) == {"s1": 1.6}

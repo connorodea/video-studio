@@ -69,3 +69,19 @@ uv run --offline pytest tests/test_director_duration.py tests/test_director_gate
 The full repository gate and offline director pilot remain blocked in the isolated
 environment. The extended ceiling is a bounded planning capability, not a commercial
 plan change or permission to run a longer production job.
+
+## Extended narration-to-shot feasibility
+
+For an opt-in brief over 75 seconds, the script and verified-script gates reject a line
+that cannot fit the existing 1.2–5 second estimated shot limits, or a script requiring
+more than the existing 60-shot schema. The shot writer receives the feasible per-line
+count ranges and total cap; estimated durations use spoken rather than caption words.
+The default short prompts and estimate path are unchanged. This is a planning constraint,
+not a reference-profile pace target, an entitlement change, or evidence of a long-form render.
+
+```bash
+uv run --offline pytest tests/test_director_pacing.py tests/test_director_gates.py -q
+```
+
+The actual timing stage still checks measured voice and shot timings. VS-15 illustration
+integration, reference-profile-driven pacing and end-to-end render verification remain open.
