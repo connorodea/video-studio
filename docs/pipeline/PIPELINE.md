@@ -22,9 +22,11 @@ rendering; legacy checkpoints without an assembly binding are not retroactively 
 
 Before recording a passed local publication, and again on resume, the director requires the six canonical
 export files (MP4, captions, timeline, script, media and narration) to be listed exactly once and present as
-nonempty files inside the job directory. Listed optional research exports must also be present. A malformed
-manifest or a missing/empty export fails the job without replaying earlier generation. This checks export
-availability, not the semantic correctness of every sidecar or authorization for external publication.
+nonempty files inside the job directory. Listed optional research exports must also be present. New publication
+approvals persist streaming SHA-256 digests for all listed exports; changes to their bytes or manifest membership
+are rejected on resume without replaying generation. Legacy approvals retain availability-only validation and are
+not retroactively attested. This is a local integrity check, not semantic validation, a concurrent-writer lock,
+or authorization for external publication.
 
 The per-role observed call-cost estimates are saved alongside usage at each stage checkpoint (including
 handled failures), so a resumed job cannot forget a previously expensive call and revert to a lower
