@@ -144,3 +144,29 @@ uv run --offline pytest tests/test_director_shot_schedule.py tests/test_director
 uv run --offline python scripts/director_offline_pilot.py var/director-pilot-01
 VS_GATE_REMOTE=0 scripts/gate.sh
 ```
+
+
+## Extended final visual review
+
+Extended briefs (over 75 seconds) now review each rendered visual clip's midpoint, not
+just eight positions across the episode. Requests use at most eight frames each and
+at most 180 frames in total. Local response indices must be complete and unique;
+the aggregate preserves global frame indices and the lowest batch score. A budget
+refusal stops the stage instead of accepting a partially reviewed extended video.
+The existing short-form sample and degraded-pass behavior are retained. This is
+midpoint coverage, not a continuous visual inspection or reference-derived scorecard.
+
+```bash
+uv run --offline pytest tests/test_director_review_batches.py tests/test_director_final_review.py -q
+````
+
+Isolated verification on code `41d640debe0473cd46c22ca28b5dd6e655667df4`: 17 tests
+passed in 0.13 s (Python 3.13.5), using GitHub-readback helper and test files whose
+Git blob hashes were independently matched (`f663573149a1cb1e0a1373ca918fd8c321a54af4`
+and `248162a1b19695ca099aa1e3cbbbcc19ed8c7a80`). The harness used the existing
+FrameScore, FinalReview and ProviderError class definitions extracted from GitHub;
+the vision responses were test doubles. A max-score negative control reproduced
+the weak-batch failure. The three new full-module boundary tests, full pilot and
+local gate remain unexecuted; direct GitHub checkout failed DNS and Docker/Celery
+are unavailable. No new media render or paid provider call. Actual cost and
+visual quality of extended production remain unverified.

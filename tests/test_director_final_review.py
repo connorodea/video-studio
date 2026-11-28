@@ -299,7 +299,13 @@ def test_extended_final_qa_reviews_every_clip_in_bounded_batches(tmp_path, monke
         topic="fixture",
         artifacts={
             "assembly": SimpleNamespace(output="output.mp4", timeline="timeline.json"),
-            "brief": Brief(audience="all viewers", goal="explain the topic", tone="clear", length_s=90, key_message="test"),
+            "brief": Brief(
+                audience="all viewers",
+                goal="explain the topic",
+                tone="clear",
+                length_s=90,
+                key_message="test",
+            ),
         },
         note=lambda *_: None,
         director=SimpleNamespace(

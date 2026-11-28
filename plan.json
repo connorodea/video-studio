@@ -2983,7 +2983,9 @@
       "todoist_id": "",
       "linear_id": "",
       "needs_decision": false,
-      "evidence": [],
+      "evidence": [
+        "2026-11-28 PR #341 code 41d640debe0473cd46c22ca28b5dd6e655667df4: extended briefs (>75 s) review every rendered clip midpoint in batches of up to 8, at most 180 clips, with exact per-batch coverage and minimum batch score; budget refusal is terminal rather than a partial approval. Existing short-form sample behavior retained. Isolated exact GitHub-readback helper/tests: 17 passed in 0.13 s using extracted existing Pydantic FinalReview/FrameScore and ProviderError definitions; replacing minimum with maximum reproduced the weak-batch test failure. Three repository final-QA boundary cases added but unexecuted. Full checkout DNS failure; no full gate, rendered video, live calls, reference-derived scorecard, or human approval. Partial evidence only; acceptance/status unchanged."
+      ],
       "acceptance": [
         "Every finished video gets scorecard.json: its measured profile vs the template's reference profile (pace, cuts per minute, chapters, wpm, resolution), script rubric scores, claim-verification result, character or numeric check result",
         "A video below the bar is marked needs_review and cannot be published; the bar is derived from the profile and the director gates, not a constant",
