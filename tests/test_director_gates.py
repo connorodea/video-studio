@@ -807,3 +807,20 @@ def test_sparse_asr_captions_preserve_every_phrase_without_overlap():
     assert cues[0].start_ms == 1200
     assert cues[-1].start_ms + cues[-1].duration_ms == 5000
     assert all(a.start_ms + a.duration_ms <= b.start_ms for a, b in zip(cues, cues[1:], strict=False))
+
+
+@pytest.mark.parametrize("duration", [0, -100])
+def test_timing_gate_rejects_nonpositive_shots_even_when_total_matches(tmp_path, duration):
+    c = ctx(tmp_path)
+    t = Timing(
+        method="estimate",
+        duration_ms=3000,
+        captions=[],
+        shots=[
+            {"shot": "s1", "start_ms": 0, "duration_ms": 1000},
+            {"shot": "s2", "start_ms": 1000, "duration_ms": duration},
+            {"shot": "s3", "start_ms": 1000 + duration, "duration_ms": 2000 - duration},
+        ],
+    )
+    assert any("nonpositive duration" in problem for problem in timing.timing_problems(c, t))
+    assert not timing.gate_timing(c, t).passed

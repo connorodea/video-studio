@@ -17,6 +17,7 @@ from pathlib import Path
 from video_studio.director.caption_schedule import aligned_caption_intervals
 from video_studio.director.context import Ctx, checked
 from video_studio.director.models import AssetSet, CaptionCue, GateResult, ShotList, TimedShot, Timing, Voice
+from video_studio.director.shot_schedule import weighted_shot_bounds
 from video_studio.providers.base import ProviderError
 
 FUNCTION_WORDS = frozenset(
@@ -280,17 +281,12 @@ def run_timing(ctx: Ctx, feedback: str) -> Timing:
                     "No usable visual was found for any shot, so there is nothing to show.", retryable=False
                 )
             mine = [first]
-        total_w = sum(s.weight for s in mine)
-        cursor, acc = line_start, 0.0
+        try:
+            bounds = weighted_shot_bounds(line_start, line_end, [s.weight for s in mine], starts, SNAP_MS)
+        except ValueError as exc:
+            raise ProviderError(f"Cannot schedule shots for narration line {i}: {exc}", retryable=False) from exc
         for j, s in enumerate(mine):
-            acc += s.weight
-            end = (
-                line_end
-                if j == len(mine) - 1
-                else _snap(round(line_start + (line_end - line_start) * acc / total_w), starts, cursor, line_end)
-            )
-            timed.append(TimedShot(shot=s.id, start_ms=cursor, duration_ms=end - cursor))
-            cursor = end
+            timed.append(TimedShot(shot=s.id, start_ms=bounds[j], duration_ms=bounds[j + 1] - bounds[j]))
     # Fold shots too short to register into their predecessor.
     folded: list[TimedShot] = []
     for t in timed:
@@ -344,6 +340,8 @@ def timing_problems(ctx: Ctx, t: Timing) -> list[str]:
         if s.start_ms != cursor:
             problems.append(f"shot {s.shot} starts at {s.start_ms} ms, expected {cursor} ms (gap or overlap)")
         cursor = s.start_ms + s.duration_ms
+        if s.duration_ms <= 0:
+            problems.append(f"shot {s.shot} has nonpositive duration ({s.duration_ms} ms)")
         if s.duration_ms > MAX_SHOT_MS:
             problems.append(f"shot {s.shot} lasts {s.duration_ms / 1000:.1f} s; at most {MAX_SHOT_MS / 1000:.0f} s")
     if cursor != t.duration_ms:
