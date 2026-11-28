@@ -477,6 +477,44 @@ def _drain(stream, sink: list[bytes], *, max_bytes: int = MAX_STDERR_BYTES) -> t
     return thread
 
 
+def _start_render_processes(
+    encoder_cmd: list[str], capture_cmd: list[str], child_env: dict[str, str]
+) -> tuple[subprocess.Popen, subprocess.Popen]:
+    """Start the render pair, reaping the encoder if capture cannot start."""
+    try:
+        encoder = subprocess.Popen(
+            encoder_cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        raise GraphicsRenderError(f"could not start ffmpeg: {exc}") from exc
+    try:
+        capture = subprocess.Popen(
+            capture_cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=child_env,
+            start_new_session=True,
+        )
+    except BaseException as exc:
+        _kill_proc_group(encoder)
+        try:
+            encoder.wait()
+        finally:
+            for pipe in (encoder.stdin, encoder.stderr):
+                if pipe is not None:
+                    with contextlib.suppress(OSError, ValueError):
+                        pipe.close()
+        if isinstance(exc, OSError):
+            raise GraphicsRenderError(f"could not start capture: {exc}") from exc
+        raise
+    return encoder, capture
+
+
 def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_TIMEOUT_S) -> RenderResult:
     """Render a scene to video, or a one-frame scene to PNG/JPEG, atomically.
 
@@ -526,20 +564,10 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
             ),
             encoding="utf-8",
         )
-        encoder = subprocess.Popen(
+        encoder, capture = _start_render_processes(
             _ffmpeg_command(ffmpeg, spec, staging),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-        capture = subprocess.Popen(
             [node, str(CAPTURE_JS), str(config)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=_child_env(child_home),
-            start_new_session=True,
+            _child_env(child_home),
         )
         capture_err: list[bytes] = []
         encoder_err: list[bytes] = []
