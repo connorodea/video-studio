@@ -1321,3 +1321,108 @@ def test_saved_repair_script_is_only_a_revision_hint(tmp_path, status, change, r
     assert saved.records["script"].status == status
     assert state.path.read_bytes() == original_state
 
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("none", None),
+        ("optional", None),
+        ("omitted", "manifest is invalid"),
+        ("duplicate", "manifest is invalid"),
+        ("unexpected", "manifest is invalid"),
+        ("traversal", "manifest is invalid"),
+        ("missing", "captions.srt is missing or empty"),
+        ("empty", "captions.srt is missing or empty"),
+        ("directory", "captions.srt is missing or empty"),
+        ("external", "captions.srt is outside"),
+        ("missing_optional", "description.txt is missing or empty"),
+    ],
+)
+def test_publication_checkpoint_requires_deliverables(tmp_path, change, reason):
+    from video_studio.director.models import Published
+    from video_studio.director.runner import CheckpointError, _require_saved_publication
+
+    job = tmp_path / "job"
+    job.mkdir()
+    files = ["output.mp4", "captions.srt", "timeline.json", "script.json", "media.json", "narration.json"]
+    for name in files:
+        (job / name).write_text("fixture")
+    captions = job / "captions.srt"
+    if change == "optional":
+        files += ["research.json", "verification.json", "description.txt"]
+        for name in files[-3:]:
+            (job / name).write_text("fixture")
+    elif change == "omitted":
+        files.remove("captions.srt")
+    elif change == "duplicate":
+        files.append("captions.srt")
+    elif change == "unexpected":
+        files.append("state.json")
+    elif change == "traversal":
+        files.append("../outside.txt")
+    elif change == "missing":
+        captions.unlink()
+    elif change == "empty":
+        captions.write_text("")
+    elif change == "directory":
+        captions.unlink()
+        captions.mkdir()
+    elif change == "external":
+        outside = tmp_path / "outside.srt"
+        captions.rename(outside)
+        captions.symlink_to(outside)
+    elif change == "missing_optional":
+        files.append("description.txt")
+
+    if reason is None:
+        _require_saved_publication(job, Published(files=files))
+    else:
+        with pytest.raises(CheckpointError, match=reason) as exc:
+            _require_saved_publication(job, Published(files=files))
+        assert exc.value.stage == "publish" and not exc.value.retryable
+
+
+@pytest.mark.parametrize("change", ["missing", "empty", "omitted"])
+def test_completed_director_cannot_report_missing_exports_as_success(tmp_path, fast_render, change):
+    _, _, job = _run(tmp_path, fx.scripted())
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    original = (job / "output.mp4").read_bytes()
+    captions = job / "captions.srt"
+    if change == "missing":
+        captions.unlink()
+    elif change == "empty":
+        captions.write_text("")
+    else:
+        manifest = job / "director" / "15_publish.json"
+        data = json.loads(manifest.read_text())
+        data["files"].remove("captions.srt")
+        manifest.write_text(json.dumps(data))
+
+    seen = []
+    with pytest.raises(ProviderError, match="Saved publish") as exc:
+        _run(tmp_path, [], on_stage=seen.append)
+    assert not exc.value.retryable and not seen
+    after = json.loads(state_path.read_text())
+    assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
+    assert after["failed"]["stage"] == "publish"
+    assert (job / "output.mp4").read_bytes() == original
+
+
+def test_director_never_approves_empty_export_on_first_run(tmp_path, fast_render, monkeypatch):
+    from video_studio.director.runner import STAGES
+
+    label, model, run, gate = STAGES["publish"]
+
+    def empty_captions(ctx, feedback):
+        artifact = run(ctx, feedback)
+        (ctx.job_dir / "captions.srt").write_text("")
+        return artifact
+
+    monkeypatch.setitem(STAGES, "publish", (label, model, empty_captions, gate))
+    with pytest.raises(ProviderError, match="Saved publish captions.srt is missing or empty") as exc:
+        _run(tmp_path, fx.scripted())
+    assert not exc.value.retryable
+    state = json.loads((tmp_path / "job" / "director" / "state.json").read_text())
+    assert state["stages"]["publish"]["status"] != "passed"
+    assert state["failed"]["stage"] == "publish"
