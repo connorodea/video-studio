@@ -41,6 +41,7 @@ from video_studio.director.models import (
     ShotList,
     VisionVerdict,
 )
+from video_studio.illustrate.provider import DOODLE_SOURCE
 from video_studio.providers import netguard
 from video_studio.providers.base import ProviderError
 from video_studio.timeline import VERTICAL_CANVAS, Canvas
@@ -628,13 +629,16 @@ def candidates_for(
                 log.warning("director: %s failed for %s: %s", source.name, shot.id, exc)
     if ctx.deps.stock is not None:
         return [c.model_copy(update={"thumb": _rel(ctx, c.thumb)}) for c in _stock(ctx, shot, query, page, exclude, n)]
-    if ctx.deps.fallback_media is not None:  # offline: one procedural still per shot
-        r = ctx.deps.fallback_media.fetch(query, int(shot.id[1:]) + 97 * page, work, *canvas)
-        thumb = save_thumb(r.path.read_bytes(), work / "thumbs" / f"proc-{shot.id}-{page}.jpg", canvas)
+    if ctx.deps.fallback_media is not None:  # offline: one image per shot
+        provider = ctx.deps.fallback_media
+        r = provider.fetch(query, int(shot.id[1:]) + 97 * page, work, *canvas)
+        prefix = "proc" if provider.name == "procedural" else provider.name
+        candidate_id = f"{prefix}-{shot.id}-{page}"
+        thumb = save_thumb(r.path.read_bytes(), work / "thumbs" / f"{candidate_id}.jpg", canvas)
         return [
             Candidate(
-                id=f"proc-{shot.id}-{page}",
-                source="procedural",
+                id=candidate_id,
+                source=r.provenance.source,
                 kind=r.kind,
                 thumb=_rel(ctx, thumb),
                 path=_rel(ctx, r.path),
@@ -723,7 +727,7 @@ def _judge_shot(ctx: Ctx, shot: Shot, line: str, style, pool: list[Candidate]) -
     cands, seen = pool, {c.id for c in pool}
     for attempt in range(1, max_attempts + 1):
         j.attempts = attempt
-        if cands and (cands[0].source == "procedural" or not ctx.director.can_afford("vision")):
+        if cands and (cands[0].source in {"procedural", DOODLE_SOURCE} or not ctx.director.can_afford("vision")):
             j.unjudged = cands[0]
             return j
         verdict = None

@@ -69,7 +69,7 @@ class DirectorDeps:
     images_fallback: ImageSource | None = None  # used when `images` is unavailable or fails (OpenRouter images)
     researcher: "Researcher | None" = None
     aligner: Callable[[], Aligner | None] = lambda: None
-    # Offline fallback when no stock source is configured: one procedural still per shot.
+    # Offline fallback when no stock source is configured: one still per shot.
     fallback_media: MediaProvider | None = None
     # The job's chosen Kokoro voice (POST /v1/jobs `voice`); None uses the template's voice.
     voice: str | None = None
