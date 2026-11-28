@@ -16,6 +16,10 @@ before timing or other downstream stages run. New voice approvals also bind the 
 line spans) to the checkpoint; legacy voice artifacts retain the audio hash check without retroactive JSON
 attestation. This is not a worker lock or protection against concurrent changes after preflight.
 
+New assembly approvals bind the exact render, timeline and assembly JSON by SHA-256 before final QA. On resume,
+changed or missing bound artifacts fail before any provider call. Assembly retries clear the old binding before
+rendering; legacy checkpoints without an assembly binding are not retroactively certified.
+
 The per-role observed call-cost estimates are saved alongside usage at each stage checkpoint (including
 handled failures), so a resumed job cannot forget a previously expensive call and revert to a lower
 default estimate. Older checkpoints without estimates use the configured defaults. This remains an

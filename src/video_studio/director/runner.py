@@ -161,6 +161,7 @@ class State:
         self.research_hashes: dict[str, str] = raw.get("research_hashes", {})
         self.vision_hash: str | None = raw.get("vision_hash")
         self.voice_hash: str | None = raw.get("voice_hash")
+        self.assembly_hashes: dict[str, str] | None = raw.get("assembly_hashes")
         self.cost_high_water: dict[str, float] = raw.get("cost_high_water", {})
 
     def save(self, usage: list[Usage]) -> None:
@@ -177,6 +178,7 @@ class State:
                 "research_hashes": self.research_hashes,
                 "vision_hash": self.vision_hash,
                 "voice_hash": self.voice_hash,
+                "assembly_hashes": self.assembly_hashes,
                 "cost_high_water": self.cost_high_water,
             },
         )
@@ -334,6 +336,39 @@ def _require_saved_narration(job_dir: Path, artifact: Voice) -> None:
         raise CheckpointError("voice", "narration differs from its approved checkpoint")
 
 
+def _assembly_hashes(job_dir: Path, artifact: Assembly) -> dict[str, str]:
+    """Bind the render and timeline before a later final QA attempt can reuse them."""
+    if artifact.output != "output.mp4" or artifact.timeline != "timeline.json":
+        raise CheckpointError("assembly", "artifact names are invalid")
+    root = job_dir.resolve()
+    paths = {
+        "artifact": artifact_path(job_dir, "assembly"),
+        "output": root / artifact.output,
+        "timeline": root / artifact.timeline,
+    }
+    hashes = {}
+    for key, path in paths.items():
+        try:
+            path = path.resolve()
+            if not path.is_relative_to(root):
+                raise CheckpointError("assembly", "artifact is outside the job directory")
+            if not path.is_file() or path.stat().st_size == 0:
+                raise CheckpointError("assembly", "artifact is missing or empty")
+            with path.open("rb") as stream:
+                hashes[key] = hashlib.file_digest(stream, "sha256").hexdigest()
+        except CheckpointError:
+            raise
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise CheckpointError("assembly", "artifact cannot be read") from exc
+    return hashes
+
+
+def _require_saved_assembly(job_dir: Path, artifact: Assembly, state: State) -> None:
+    # Legacy checkpoints lack an assembly attestation; do not manufacture one on resume.
+    if state.assembly_hashes is not None and _assembly_hashes(job_dir, artifact) != state.assembly_hashes:
+        raise CheckpointError("assembly", "artifact differs from its approved checkpoint")
+
+
 def _require_passed_artifacts(job_dir: Path, state: State) -> None:
     # Check all stages before any provider call or retry group can mutate artifacts.
     # A failed group may otherwise bypass passed(), and downstream passed stages
@@ -347,6 +382,8 @@ def _require_passed_artifacts(job_dir: Path, state: State) -> None:
                 _require_saved_visuals(job_dir, artifact)
             if isinstance(artifact, Voice):
                 _require_saved_narration(job_dir, artifact)
+            if isinstance(artifact, Assembly):
+                _require_saved_assembly(job_dir, artifact, state)
 
 
 def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list[Usage]) -> StageRecord:
@@ -364,6 +401,8 @@ def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list
         state.voice_hash = None
     if stage == "research":
         state.research_hashes.clear()
+    if stage == "assembly":
+        state.assembly_hashes = None
     rec = state.records[stage]
     rec.status, rec.attempts = "running", rec.attempts + 1
     state.save(usage)
@@ -513,6 +552,9 @@ def run_director(
             )
             research_hashes = _research_hashes(job_dir, art) if isinstance(art, ResearchArtifact) else None
             gate = gate_fn(ctx, art)
+            assembly_hashes = (
+                _assembly_hashes(job_dir, art) if gate.passed and isinstance(art, Assembly) else None
+            )
             if stage == "timing" and gate.passed:
                 binding = timing.timing_binding(ctx, artifact_path(job_dir, stage))
                 if binding is not None:
@@ -537,6 +579,8 @@ def run_director(
                 state.script_artifact_hashes[stage] = digest
         if gate.passed and research_hashes is not None:
             state.research_hashes = research_hashes
+        if assembly_hashes is not None:
+            state.assembly_hashes = assembly_hashes
         rec.artifact = artifact_path(job_dir, stage).name
         state.save(budget.usage)
         log.info(

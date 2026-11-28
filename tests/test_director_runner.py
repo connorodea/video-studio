@@ -1154,3 +1154,107 @@ def test_resumed_outline_respects_observed_writer_cost(tmp_path):
     after = json.loads(state_path.read_text())
     assert after["usage"] == before["usage"]
     assert after["cost_high_water"] == before["cost_high_water"]
+
+@pytest.mark.parametrize(
+    ("changed", "reason"),
+    [
+        ("none", None),
+        ("legacy", None),
+        ("output", "differs"),
+        ("timeline", "differs"),
+        ("metadata", "differs"),
+        ("missing", "missing or empty"),
+        ("empty", "missing or empty"),
+        ("symlink", "outside"),
+        ("names", "names are invalid"),
+        ("partial_binding", "differs"),
+    ],
+)
+def test_assembly_checkpoint_integrity(tmp_path, changed, reason):
+    from video_studio.director.models import Assembly
+    from video_studio.director.runner import (
+        CheckpointError,
+        State,
+        _assembly_hashes,
+        _require_passed_artifacts,
+        artifact_path,
+    )
+
+    job = tmp_path / "job"
+    (job / "director").mkdir(parents=True)
+    output = job / "output.mp4"
+    output.write_bytes(b"render")
+    timeline = job / "timeline.json"
+    timeline.write_text("{}")
+    artifact = Assembly(output="output.mp4", timeline="timeline.json", effects=False, music=False)
+    path = artifact_path(job, "assembly")
+    path.write_text(artifact.model_dump_json())
+    state = State(job)
+    state.records["assembly"].status = "passed"
+    if changed != "legacy":
+        state.assembly_hashes = _assembly_hashes(job, artifact)
+    if changed == "partial_binding":
+        state.assembly_hashes.pop("timeline")
+    state.save([])
+
+    if changed == "output":
+        output.write_bytes(b"substituted render")
+    elif changed == "timeline":
+        timeline.write_text('{"changed": true}')
+    elif changed == "metadata":
+        artifact.caption_box = True
+        path.write_text(artifact.model_dump_json())
+    elif changed == "missing":
+        output.unlink()
+    elif changed == "empty":
+        timeline.write_text("")
+    elif changed == "symlink":
+        outside = tmp_path / "outside.mp4"
+        outside.write_bytes(output.read_bytes())
+        output.unlink()
+        output.symlink_to(outside)
+    elif changed == "names":
+        artifact.output = "../outside.mp4"
+        path.write_text(artifact.model_dump_json())
+
+    saved = State(job)
+    if reason is None:
+        _require_passed_artifacts(job, saved)
+    else:
+        with pytest.raises(CheckpointError, match=reason) as exc:
+            _require_passed_artifacts(job, saved)
+        assert exc.value.stage == "assembly" and not exc.value.retryable
+
+
+def test_assembly_retry_invalidates_saved_approval(tmp_path):
+    from video_studio.director.runner import State, _begin_attempt
+
+    (tmp_path / "director").mkdir()
+    state = State(tmp_path)
+    state.assembly_hashes = {"output": "previous"}
+    state.records["assembly"].status = "passed"
+    _begin_attempt(state, ("assembly", "final_qa"), "assembly", [])
+    assert State(tmp_path).assembly_hashes is None
+
+
+@pytest.mark.parametrize("changed", ["output.mp4", "timeline.json"])
+def test_substituted_assembly_stops_runner_before_final_qa(tmp_path, fast_render, monkeypatch, changed):
+    def interrupt(*args, **kwargs):
+        raise ProviderError("interrupted final QA", retryable=True)
+
+    monkeypatch.setattr(assemble, "measure", interrupt)
+    with pytest.raises(ProviderError, match="interrupted final QA"):
+        _run(tmp_path, fx.scripted())
+    job = tmp_path / "job"
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    assert before["stages"]["assembly"]["status"] == "passed"
+    assert before["assembly_hashes"]
+    (job / changed).write_bytes(b"substituted")
+    seen = []
+    with pytest.raises(ProviderError, match="Saved assembly"):
+        _run(tmp_path, [], on_stage=seen.append)
+    assert not seen
+    after = json.loads(state_path.read_text())
+    assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
+    assert after["assembly_hashes"] == before["assembly_hashes"]
