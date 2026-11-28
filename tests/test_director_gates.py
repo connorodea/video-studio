@@ -78,7 +78,7 @@ def test_brief_length_follows_the_plan_limit(tmp_path):
 
 def test_extended_brief_needs_template_opt_in_and_explicit_plan(tmp_path):
     c = ctx(tmp_path)
-    c.max_duration_ms = 125_000
+    c.max_duration_ms = 126_000
     assert not plan.gate_brief(c, BRIEF.model_copy(update={"length_s": 120})).passed
     c.template = c.template.model_copy(update={"director_max_narration_s": 180})
     assert plan.gate_brief(c, BRIEF.model_copy(update={"length_s": 120})).passed
