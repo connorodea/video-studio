@@ -1426,3 +1426,58 @@ def test_director_never_approves_empty_export_on_first_run(tmp_path, fast_render
     state = json.loads((tmp_path / "job" / "director" / "state.json").read_text())
     assert state["stages"]["publish"]["status"] != "passed"
     assert state["failed"]["stage"] == "publish"
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["none", "captions.srt", "script.json", "media.json", "narration.json", "description.txt", "remove", "add"],
+)
+def test_publication_digest_binds_export_content(tmp_path, change):
+    from video_studio.director.models import Published
+    from video_studio.director.runner import CheckpointError, State, _require_saved_publication
+
+    job = tmp_path / "job"
+    (job / "director").mkdir(parents=True)
+    files = ["output.mp4", "captions.srt", "timeline.json", "script.json", "media.json", "narration.json"]
+    files.append("description.txt")
+    for name in files:
+        (job / name).write_text("original " + name)
+    artifact = Published(files=files)
+    state = State(job)
+    state.publication_hashes = _require_saved_publication(job, artifact, bind=True)
+    state.save([])
+    saved = State(job)
+    assert saved.publication_hashes == state.publication_hashes
+    assert set(saved.publication_hashes) == set(files)
+    if change == "remove":
+        artifact.files.remove("description.txt")
+    elif change == "add":
+        (job / "verification.json").write_text("extra")
+        artifact.files.append("verification.json")
+    elif change != "none":
+        (job / change).write_text("substituted but nonempty")
+    if change == "none":
+        assert _require_saved_publication(job, artifact, saved.publication_hashes) == saved.publication_hashes
+    else:
+        with pytest.raises(CheckpointError, match="exports differ") as exc:
+            _require_saved_publication(job, artifact, saved.publication_hashes)
+        assert exc.value.stage == "publish" and not exc.value.retryable
+    # Old checkpoints have no byte-level attestation; preserve availability-only behavior.
+    assert _require_saved_publication(job, artifact) is None
+
+
+def test_completed_director_rejects_substituted_nonempty_caption(tmp_path, fast_render):
+    _, _, job = _run(tmp_path, fx.scripted())
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    assert "captions.srt" in before["publication_hashes"]
+    captions = job / "captions.srt"
+    captions.write_text("1\n00:00:00,000 --> 00:00:01,000\nUnapproved caption\n")
+    seen = []
+    with pytest.raises(ProviderError, match="Saved publish exports differ") as exc:
+        _run(tmp_path, [], on_stage=seen.append)
+    assert not exc.value.retryable and not seen
+    after = json.loads(state_path.read_text())
+    assert after["publication_hashes"] == before["publication_hashes"]
+    assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
+    assert after["failed"]["stage"] == "publish"
