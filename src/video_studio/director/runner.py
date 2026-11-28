@@ -158,6 +158,7 @@ class State:
         self.retry_stage: dict[str, str] = raw.get("retry_stage", {})
         self.request: dict | None = raw.get("request")
         self.script_artifact_hashes: dict[str, str] = raw.get("script_artifact_hashes", {})
+        self.research_hashes: dict[str, str] = raw.get("research_hashes", {})
 
     def save(self, usage: list[Usage]) -> None:
         _write(
@@ -170,6 +171,7 @@ class State:
                 "retry_stage": self.retry_stage,
                 "request": self.request,
                 "script_artifact_hashes": self.script_artifact_hashes,
+                "research_hashes": self.research_hashes,
             },
         )
 
@@ -220,19 +222,41 @@ def _read_passed_artifact(
     return artifact
 
 
-def _read_saved_fact_sheet(job_dir: Path, artifact: ResearchArtifact) -> FactSheet | None:
+def _read_saved_fact_sheet(
+    job_dir: Path, artifact: ResearchArtifact, digest: str | None = None
+) -> FactSheet | None:
     if not artifact.active:
         return None
     path = job_dir / "research.json"
     if not path.is_file():
         raise CheckpointError("research", "fact sheet is missing")
     try:
-        sheet = FactSheet.model_validate_json(path.read_text())
+        payload = path.read_bytes()
+        sheet = FactSheet.model_validate_json(payload)
     except (OSError, ValueError, TypeError) as exc:
         raise CheckpointError("research", "fact sheet is invalid") from exc
     if len(sheet.claims) != artifact.claims or len(sheet.sources) != artifact.sources:
         raise CheckpointError("research", "fact sheet counts do not match the checkpoint")
+    if digest is not None and hashlib.sha256(payload).hexdigest() != digest:
+        raise CheckpointError("research", "fact sheet differs from its approved checkpoint")
     return sheet
+
+
+def _research_hashes(job_dir: Path, artifact: ResearchArtifact) -> dict[str, str]:
+    """Bind the research decision and, when active, the exact evidence sidecar."""
+    paths = {"artifact": artifact_path(job_dir, "research")}
+    if artifact.active:
+        paths["sheet"] = job_dir / "research.json"
+    try:
+        return {key: hashlib.sha256(path.read_bytes()).hexdigest() for key, path in paths.items()}
+    except OSError as exc:
+        raise CheckpointError("research", "evidence cannot be bound") from exc
+
+
+def _checkpoint_digest(state: State, stage: str) -> str | None:
+    if stage == "research":
+        return state.research_hashes.get("artifact")
+    return state.script_artifact_hashes.get(stage)
 
 
 def _require_ordered_checkpoint(state: State) -> None:
@@ -257,9 +281,9 @@ def _require_passed_artifacts(job_dir: Path, state: State) -> None:
     # could be reused against a different upstream artifact.
     for stage, record in state.records.items():
         if record.status == "passed":
-            artifact = _read_passed_artifact(job_dir, stage, record, state.script_artifact_hashes.get(stage))
+            artifact = _read_passed_artifact(job_dir, stage, record, _checkpoint_digest(state, stage))
             if isinstance(artifact, ResearchArtifact):
-                _read_saved_fact_sheet(job_dir, artifact)
+                _read_saved_fact_sheet(job_dir, artifact, state.research_hashes.get("sheet"))
 
 
 def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list[Usage]) -> StageRecord:
@@ -271,6 +295,8 @@ def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list
             state.records[later].artifact = None
             state.script_artifact_hashes.pop(later, None)
     state.script_artifact_hashes.pop(stage, None)
+    if stage == "research":
+        state.research_hashes.clear()
     rec = state.records[stage]
     rec.status, rec.attempts = "running", rec.attempts + 1
     state.save(usage)
@@ -367,10 +393,10 @@ def run_director(
     )
 
     def load(stage: str) -> None:
-        artifact = _read_passed_artifact(job_dir, stage, state.records[stage], state.script_artifact_hashes.get(stage))
+        artifact = _read_passed_artifact(job_dir, stage, state.records[stage], _checkpoint_digest(state, stage))
         ctx.artifacts[stage] = artifact  # type: ignore[assignment]
         if isinstance(artifact, ResearchArtifact):
-            ctx.sheet = _read_saved_fact_sheet(job_dir, artifact)
+            ctx.sheet = _read_saved_fact_sheet(job_dir, artifact, state.research_hashes.get("sheet"))
 
     def passed(stage: str) -> bool:
         saved = state.records[stage].status == "passed" and artifact_path(job_dir, stage).exists()
@@ -414,6 +440,7 @@ def run_director(
             path = artifact_path(job_dir, stage)
             _write(path, None if art is None else art.model_dump(mode="json"))
             digest = hashlib.sha256(path.read_bytes()).hexdigest() if stage in {"script", "critic", "verify"} else None
+            research_hashes = _research_hashes(job_dir, art) if isinstance(art, ResearchArtifact) else None
             gate = gate_fn(ctx, art)
             if stage == "timing" and gate.passed:
                 binding = timing.timing_binding(ctx, artifact_path(job_dir, stage))
@@ -431,6 +458,8 @@ def run_director(
         rec.status = "passed" if gate.passed else "failed"
         if gate.passed and digest is not None:
             state.script_artifact_hashes[stage] = digest
+        if gate.passed and research_hashes is not None:
+            state.research_hashes = research_hashes
         rec.artifact = artifact_path(job_dir, stage).name
         state.save(budget.usage)
         log.info(
