@@ -160,6 +160,7 @@ class State:
         self.script_artifact_hashes: dict[str, str] = raw.get("script_artifact_hashes", {})
         self.research_hashes: dict[str, str] = raw.get("research_hashes", {})
         self.vision_hash: str | None = raw.get("vision_hash")
+        self.voice_hash: str | None = raw.get("voice_hash")
 
     def save(self, usage: list[Usage]) -> None:
         _write(
@@ -174,6 +175,7 @@ class State:
                 "script_artifact_hashes": self.script_artifact_hashes,
                 "research_hashes": self.research_hashes,
                 "vision_hash": self.vision_hash,
+                "voice_hash": self.voice_hash,
             },
         )
 
@@ -260,6 +262,8 @@ def _checkpoint_digest(state: State, stage: str) -> str | None:
         return state.research_hashes.get("artifact")
     if stage == "vision":
         return state.vision_hash
+    if stage == "voice":
+        return state.voice_hash
     return state.script_artifact_hashes.get(stage)
 
 
@@ -306,6 +310,28 @@ def _require_saved_visuals(job_dir: Path, assets: AssetSet) -> None:
             raise CheckpointError("vision", "selected media differs from its approved checkpoint")
 
 
+def _require_saved_narration(job_dir: Path, artifact: Voice) -> None:
+    """Verify approved narration before timing, including a resume before timing has passed."""
+    root = job_dir.resolve()
+    relative = Path(artifact.file)
+    if not artifact.sha256:
+        raise CheckpointError("voice", "narration has no integrity record")
+    try:
+        path = (root / relative).resolve()
+        if relative.is_absolute() or not path.is_relative_to(root):
+            raise CheckpointError("voice", "narration is outside the job directory")
+        if not path.is_file():
+            raise CheckpointError("voice", "narration is missing")
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    except CheckpointError:
+        raise
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise CheckpointError("voice", "narration cannot be read") from exc
+    if digest != artifact.sha256:
+        raise CheckpointError("voice", "narration differs from its approved checkpoint")
+
+
 def _require_passed_artifacts(job_dir: Path, state: State) -> None:
     # Check all stages before any provider call or retry group can mutate artifacts.
     # A failed group may otherwise bypass passed(), and downstream passed stages
@@ -317,6 +343,8 @@ def _require_passed_artifacts(job_dir: Path, state: State) -> None:
                 _read_saved_fact_sheet(job_dir, artifact, state.research_hashes.get("sheet"))
             if isinstance(artifact, AssetSet):
                 _require_saved_visuals(job_dir, artifact)
+            if isinstance(artifact, Voice):
+                _require_saved_narration(job_dir, artifact)
 
 
 def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list[Usage]) -> StageRecord:
@@ -330,6 +358,8 @@ def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list
     state.script_artifact_hashes.pop(stage, None)
     if stage == "vision" or (stage == group[0] and "vision" in group):
         state.vision_hash = None
+    if stage == "voice":
+        state.voice_hash = None
     if stage == "research":
         state.research_hashes.clear()
     rec = state.records[stage]
@@ -475,7 +505,9 @@ def run_director(
             path = artifact_path(job_dir, stage)
             _write(path, None if art is None else art.model_dump(mode="json"))
             digest = (
-                hashlib.sha256(path.read_bytes()).hexdigest() if stage in {"script", "critic", "verify", "vision"} else None
+                hashlib.sha256(path.read_bytes()).hexdigest()
+                if stage in {"script", "critic", "verify", "vision", "voice"}
+                else None
             )
             research_hashes = _research_hashes(job_dir, art) if isinstance(art, ResearchArtifact) else None
             gate = gate_fn(ctx, art)
@@ -496,6 +528,8 @@ def run_director(
         if gate.passed and digest is not None:
             if stage == "vision":
                 state.vision_hash = digest
+            elif stage == "voice":
+                state.voice_hash = digest
             else:
                 state.script_artifact_hashes[stage] = digest
         if gate.passed and research_hashes is not None:

@@ -11,6 +11,11 @@ inputs fails without generating new content; create a new job instead. Legacy ch
 binding retain their previous resume behavior and are not retroactively certified. Provider configuration
 and credentials are not included in the binding.
 
+On resume, the voice checkpoint validates the saved narration file's SHA-256 and job-directory containment
+before timing or other downstream stages run. New voice approvals also bind the voice JSON (including its
+line spans) to the checkpoint; legacy voice artifacts retain the audio hash check without retroactive JSON
+attestation. This is not a worker lock or protection against concurrent changes after preflight.
+
 The director pipeline makes each decision a separate stage with a typed artifact and a quality gate. A gate is a
 set of deterministic checks plus, where judgement is needed, an LLM judge scoring a fixed rubric. A failed gate
 sends its feedback back to the stage (at most 2 retries); a stage that still fails ends the job with the gate's

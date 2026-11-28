@@ -973,3 +973,111 @@ def test_substituted_visual_stops_runner_before_voice(tmp_path):
     after = json.loads(state_path.read_text())
     assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
     assert after["vision_hash"] == before["vision_hash"]
+
+
+@pytest.mark.parametrize(
+    ("changed", "reason"),
+    [
+        ("none", None),
+        ("legacy", None),
+        ("bytes", "narration differs"),
+        ("legacy_bytes", "narration differs"),
+        ("missing", "narration is missing"),
+        ("outside", "narration is outside"),
+        ("absolute", "narration is outside"),
+        ("symlink", "narration is outside"),
+        ("no_hash", "narration has no integrity"),
+        ("metadata", "artifact differs"),
+        ("coordinated", "artifact differs"),
+    ],
+)
+def test_voice_checkpoint_binds_narration(tmp_path, changed, reason):
+    import hashlib
+
+    from video_studio.director.models import Voice, VoiceLine
+    from video_studio.director.runner import CheckpointError, State, _require_passed_artifacts, artifact_path
+
+    job = tmp_path / "job"
+    (job / "director").mkdir(parents=True)
+    audio = job / "narration.wav"
+    audio.write_bytes(b"approved narration")
+    outside = tmp_path / "outside.wav"
+    outside.write_bytes(audio.read_bytes())
+    artifact = Voice(
+        voice="test",
+        speed=1,
+        wpm=150,
+        loudness_lufs=-16,
+        file=audio.name,
+        sha256=hashlib.sha256(audio.read_bytes()).hexdigest(),
+        lines=[VoiceLine(beat="b1", file="line.wav", start_ms=0, duration_ms=1000, words=3)],
+    )
+    if changed == "outside":
+        artifact.file = "../outside.wav"
+    elif changed == "absolute":
+        artifact.file = str(audio)
+    elif changed == "symlink":
+        audio.unlink()
+        audio.symlink_to(outside)
+    elif changed == "no_hash":
+        artifact.sha256 = ""
+    path = artifact_path(job, "voice")
+    path.write_text(artifact.model_dump_json())
+    state = State(job)
+    state.records["voice"].status = "passed"
+    if changed not in {"legacy", "legacy_bytes"}:
+        state.voice_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    state.save([])
+    if changed in {"bytes", "legacy_bytes", "coordinated"}:
+        audio.write_bytes(b"substituted narration")
+    elif changed == "missing":
+        audio.unlink()
+    if changed == "metadata":
+        artifact.lines[0].duration_ms += 100
+        path.write_text(artifact.model_dump_json())
+    elif changed == "coordinated":
+        artifact.sha256 = hashlib.sha256(audio.read_bytes()).hexdigest()
+        path.write_text(artifact.model_dump_json())
+    saved = State(job)
+    if reason is None:
+        _require_passed_artifacts(job, saved)
+    else:
+        with pytest.raises(CheckpointError, match=f"Saved voice {reason}") as exc:
+            _require_passed_artifacts(job, saved)
+        assert exc.value.stage == "voice" and not exc.value.retryable
+
+
+def test_voice_retry_invalidates_saved_approval(tmp_path):
+    from video_studio.director.runner import State, _begin_attempt
+
+    (tmp_path / "director").mkdir()
+    state = State(tmp_path)
+    state.voice_hash = "previous"
+    state.records["voice"].status = "passed"
+    _begin_attempt(state, ("voice",), "voice", [])
+    assert State(tmp_path).voice_hash is None
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("changed", ["audio", "metadata"])
+def test_substituted_narration_stops_runner_before_timing(tmp_path, changed):
+    from video_studio.director.runner import artifact_path
+
+    _, _, job = _run(tmp_path, fx.scripted(), until="voice")
+    state_path = job / "director" / "state.json"
+    before = json.loads(state_path.read_text())
+    assert before["voice_hash"]
+    path = artifact_path(job, "voice")
+    payload = json.loads(path.read_text())
+    if changed == "audio":
+        (job / payload["file"]).write_bytes(b"substituted narration")
+    else:
+        payload["lines"][0]["duration_ms"] += 100
+        path.write_text(json.dumps(payload))
+    seen = []
+    with pytest.raises(ProviderError, match="Saved voice"):
+        _run(tmp_path, [], on_stage=seen.append)
+    assert seen == []
+    after = json.loads(state_path.read_text())
+    assert after["stages"] == before["stages"] and after["usage"] == before["usage"]
+    assert after["voice_hash"] == before["voice_hash"]
