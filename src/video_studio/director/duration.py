@@ -8,9 +8,7 @@ BRIEF_MIN_S = 5
 SOURCES_RESERVE_MS = 4000
 
 
-def narration_limits(
-    max_duration_ms: int | None, tail_ms: int, template_cap_s: int | None = None
-) -> tuple[int, int]:
+def narration_limits(max_duration_ms: int | None, tail_ms: int, template_cap_s: int | None = None) -> tuple[int, int]:
     """Return inclusive narration limits, or an empty interval if the plan cannot fit a brief.
 
     The extended template cap is usable only with an explicit total-duration budget.
@@ -31,6 +29,8 @@ def extended_outline_prompt(short_prompt: str, length_s: int) -> str:
         return short_prompt
     # The first beat is at most 3.5 s and every other beat at most 15 s.
     minimum = 1 + math.ceil((length_s - 3.5) / 15)
-    return short_prompt.replace("vertical short-form explainers", "educational explainers").replace(
-        "Use 5-9 beats", f"Use {minimum}-20 beats"
-    ).replace("4-9 s.", "9-15 s.")
+    return (
+        short_prompt.replace("vertical short-form explainers", "educational explainers")
+        .replace("Use 5-9 beats", f"Use {minimum}-20 beats")
+        .replace("4-9 s.", "9-15 s.")
+    )
