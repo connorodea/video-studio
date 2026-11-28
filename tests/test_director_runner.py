@@ -5,13 +5,16 @@ import json
 import shutil
 
 import pytest
+from PIL import Image
 
 from tests import director_fixtures as fx
 from video_studio.director import assemble
 from video_studio.director.measure import MediaReport
 from video_studio.director.runner import GateFailed, run_director
 from video_studio.providers.base import ProviderError
-from video_studio.templates import get_template
+from video_studio.providers.offline import ProceduralMediaProvider
+from video_studio.templates import Template, get_template
+from video_studio.timeline import Timeline
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 
@@ -38,8 +41,6 @@ def fast_render(monkeypatch):
 
 
 def _jpg(out_dir, i):
-    from PIL import Image
-
     out_dir.mkdir(parents=True, exist_ok=True)
     p = out_dir / f"f{i}.jpg"
     Image.new("RGB", (36, 64), (10, 20, 30)).save(p)
@@ -93,6 +94,88 @@ def test_full_offline_run_renders_a_verified_vertical_video(tmp_path):
     assert state["assembly_hashes"]["output"] == qa["media"]["artifact_sha256"]["output.mp4"]
     assert state["publication_hashes"]["output.mp4"] == summary["sha256"]
     assert state["assembly_hashes"]["timeline"] == state["publication_hashes"]["timeline.json"]
+
+
+def test_landscape_canvas_reaches_offline_media_and_director_timeline(tmp_path, fast_render):
+    template = Template(**{**get_template("calm").model_dump(), "canvas": (1920, 1080)})
+    deps, _ = fx.deps(fx.scripted())
+    deps.stock = None
+    deps.fallback_media = ProceduralMediaProvider()
+    job = tmp_path / "job"
+    run_director(
+        "Why octopuses are so intelligent",
+        job,
+        deps,
+        fx.settings(tmp_path),
+        template=template,
+        max_duration_ms=15_000,
+        config=fx.config(),
+        until="assembly",
+    )
+    timeline = Timeline.model_validate_json((job / "timeline.json").read_text())
+    assert (timeline.width, timeline.height) == (1920, 1080)
+    assert timeline.visuals()
+    for clip in timeline.visuals():
+        with Image.open(job / timeline.asset(clip.asset_id).path) as image:
+            assert image.size == (2304, 1296)  # procedural stills are rendered 20% larger than requested
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_combined_landscape_director_binds_reviewed_render(tmp_path):
+    # Synthetic fixture only: exercise the real renderer and all combined release gates.
+    template = Template(
+        **{**get_template("calm").model_dump(), "canvas": (1920, 1080), "director_max_narration_s": 180}
+    )
+    deps, _ = fx.deps(fx.scripted())
+    job = tmp_path / "job"
+    summary = run_director(
+        "Why octopuses are so intelligent",
+        job,
+        deps,
+        fx.settings(tmp_path),
+        template=template,
+        max_duration_ms=16_000,
+        config=fx.config(),
+    )
+    assert (summary["width"], summary["height"]) == (1920, 1080)
+    assert summary["video_codec"] == "h264" and summary["audio_codec"] == "aac"
+    assert 9_000 < summary["duration_ms"] < 15_000
+    assert [stage["status"] for stage in summary["director"]["stages"]] == ["passed"] * 15
+    assert not summary["director"]["degraded"]
+    state = json.loads((job / "director" / "state.json").read_text())
+    qa = json.loads((job / "director" / "14_final_qa.json").read_text())
+    assert state["request"]["template"]["canvas"] == [1920, 1080]
+    assert state["request"]["template"]["director_max_narration_s"] == 180
+    assert state["publication_hashes"]["output.mp4"] == summary["sha256"]
+    assert qa["media"]["artifact_sha256"]["output.mp4"] == summary["sha256"]
+
+
+def test_canvas_checkpoint_compatibility(tmp_path):
+    from types import SimpleNamespace
+
+    from video_studio.director.runner import CheckpointError, State, _require_same_request
+
+    (tmp_path / "director").mkdir()
+    portrait = get_template("calm")
+    landscape = Template(**{**portrait.model_dump(), "canvas": (1920, 1080)})
+    ctx = SimpleNamespace(
+        topic="Original topic",
+        template=portrait,
+        max_duration_ms=16_000,
+        seed="episode-1",
+        deps=SimpleNamespace(voice=None),
+    )
+    state = State(tmp_path)
+    _require_same_request(state, ctx)
+    assert "canvas" not in state.request["template"]
+    assert "director_max_narration_s" not in state.request["template"]
+    state.save([])
+    saved = State(tmp_path)
+    _require_same_request(saved, ctx)
+    ctx.template = landscape
+    with pytest.raises(CheckpointError, match="request inputs changed"):
+        _require_same_request(saved, ctx)
 
 
 def test_critic_feedback_reaches_the_rewrite(tmp_path, fast_render):

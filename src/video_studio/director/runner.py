@@ -235,6 +235,10 @@ def _require_same_request(state: State, ctx: Ctx) -> None:
     # Preserve the exact pre-extension fingerprint for legacy/default short templates.
     if template.get("director_max_narration_s") is None:
         template.pop("director_max_narration_s", None)
+    # A default portrait canvas did not exist in older saved request fingerprints.
+    # Non-default canvases remain bound, so a landscape job cannot resume as portrait.
+    if template.get("canvas") == [1080, 1920]:
+        template.pop("canvas")
     request = {
         "topic": ctx.topic,
         "template": template,

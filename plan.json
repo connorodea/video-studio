@@ -2865,7 +2865,9 @@
       "todoist_id": "",
       "linear_id": "",
       "needs_decision": false,
-      "evidence": [],
+      "evidence": [
+        "2026-11-28 PR #341: integrate exact motion/canvas source snapshot #336 fd8545e87edcfe67df8428b13a60b32196e3406b with combined director recovery/QA candidate; preserve default portrait request identity, bind non-default canvas, retain opt-in duration ceiling and add combined landscape full-run regression. Source PR reports its own full gate, not an integrated pass. Combined checkout/gate and real landscape director regression not yet run. Evidence only; no plan-limit/status/acceptance change."
+      ],
       "acceptance": [
         "Template reproduces the format of https://www.youtube.com/watch?v=1ps0SOVIX5M: 16:9 1920x1080 h264, chapters from the script outline, one illustration per beat, slow push/pull and parallax camera moves, hand-lettered section cards, year stamps and icon-grid emphasis",
         "Beat planner: chapter list -> beats whose count and lengths follow the reference profile distribution (VS-15-001)",

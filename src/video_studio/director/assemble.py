@@ -179,9 +179,10 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[st
             [t.start_ms for t in timing.shots[1:]],
             timing.duration_ms,
         )
+    width, height = ctx.template.canvas
     tl = Timeline(
-        width=1080,
-        height=1920,
+        width=width,
+        height=height,
         duration_ms=timing.duration_ms,
         assets=tl_assets,
         items=items,
