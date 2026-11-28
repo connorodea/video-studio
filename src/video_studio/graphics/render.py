@@ -40,6 +40,7 @@ CAPTURE_JS = GRAPHICS_DIR / "capture.mjs"
 RUNTIME_JS = GRAPHICS_DIR / "runtime.js"
 # <repo>/web is where Playwright is declared (web/package.json, @playwright/test). Override with the env var.
 PLAYWRIGHT_ENV = "VS_PLAYWRIGHT_MODULE"
+CHROMIUM_ENV = "VS_CHROMIUM_EXECUTABLE"
 DEFAULT_TIMEOUT_S = 300.0
 MAX_TIMEOUT_S = 3600.0
 MAX_FRAME_BYTES = 64 * 1024 * 1024
@@ -75,6 +76,23 @@ def _playwright_entry() -> Path:
     if override:
         return Path(override)
     return GRAPHICS_DIR.parents[2] / "web" / "node_modules" / "@playwright" / "test" / "index.mjs"
+
+
+def _chromium_executable() -> Path | None:
+    """Explicit operator-only override; default remains Playwright's pinned browser."""
+    value = os.environ.get(CHROMIUM_ENV, "")
+    if not value:
+        return None
+    path = Path(value)
+    try:
+        if not path.is_absolute():
+            raise ValueError("relative executable path")
+        resolved = path.resolve(strict=True)
+        if not resolved.is_file() or not os.access(resolved, os.X_OK):
+            raise ValueError("not an executable file")
+        return resolved
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError(f"{CHROMIUM_ENV} must name an absolute executable file") from exc
 
 
 def _browsers_path() -> str:
@@ -171,16 +189,26 @@ def _kill_work_processes(work: Path, parent_pids: tuple[int, ...] = ()) -> None:
 
 
 @functools.lru_cache(maxsize=8)
-def _probe_browser(node: str, entry_str: str, entry_mtime_ns: int, browsers_path: str) -> tuple[bool, str]:
-    del entry_mtime_ns  # part of the cache key so updated modules re-probe
+def _probe_browser(
+    node: str,
+    entry_str: str,
+    entry_mtime_ns: int,
+    browsers_path: str,
+    executable: str,
+    executable_mtime_ns: int,
+) -> tuple[bool, str]:
+    del entry_mtime_ns, executable_mtime_ns  # cache keys so updated runtimes re-probe
     probe_home = Path(tempfile.mkdtemp(prefix="vs-gfx-probe-"))
     proc: subprocess.Popen[str] | None = None
     try:
         env = _child_env(probe_home)
         if browsers_path:
             env["PLAYWRIGHT_BROWSERS_PATH"] = browsers_path
+        command = [node, str(CAPTURE_JS), "--probe", entry_str]
+        if executable:
+            command.append(executable)
         proc = subprocess.Popen(
-            [node, str(CAPTURE_JS), "--probe", entry_str],
+            command,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -211,11 +239,19 @@ def browser_status() -> tuple[bool, str]:
     node = shutil.which("node")
     if node is None:
         return False, "node is not on PATH"
+    try:
+        executable = _chromium_executable()
+        executable_mtime = executable.stat().st_mtime_ns if executable is not None else 0
+    except (OSError, ValueError) as exc:
+        return False, str(exc)
     entry = _playwright_entry()
     if not entry.is_file():
         return False, f"Playwright not found at {entry} (run `pnpm install` in web/)"
     resolved = entry.resolve()
-    return _probe_browser(node, str(resolved), resolved.stat().st_mtime_ns, _browsers_path())
+    return _probe_browser(
+        node, str(resolved), resolved.stat().st_mtime_ns, _browsers_path(),
+        str(executable) if executable is not None else "", executable_mtime,
+    )
 
 
 browser_status.cache_clear = _probe_browser.cache_clear  # type: ignore[attr-defined]
@@ -459,6 +495,8 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
     if ffmpeg is None or node is None:
         raise GraphicsRenderError("ffmpeg and node are required")
 
+    # Operator-selected binary is supplied to the existing capture process, not scene data.
+    executable = _chromium_executable()
     frames = spec.frame_count
     out.parent.mkdir(parents=True, exist_ok=True)
     # Unique per-invocation staging file next to output so concurrent renders never collide and rename stays atomic.
@@ -481,7 +519,8 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
                     "frames": frames,
                     "transparent": spec.transparent,
                     "timeoutMs": int(timeout_s * 1000),
-                    "playwright": str(_playwright_entry()),
+                    "playwright": str(_playwright_entry().resolve()),
+                    "chromiumExecutable": str(executable) if executable is not None else None,
                     "workDir": str(work),
                 }
             ),
