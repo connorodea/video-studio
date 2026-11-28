@@ -231,9 +231,13 @@ class CheckpointError(ProviderError):
 
 def _require_same_request(state: State, ctx: Ctx) -> None:
     """Bind newly created checkpoints to the immutable inputs of the requested video."""
+    template = ctx.template.model_dump(mode="json")
+    # Preserve the exact pre-extension fingerprint for legacy/default short templates.
+    if template.get("director_max_narration_s") is None:
+        template.pop("director_max_narration_s", None)
     request = {
         "topic": ctx.topic,
-        "template": ctx.template.model_dump(mode="json"),
+        "template": template,
         "max_duration_ms": ctx.max_duration_ms,
         "seed": ctx.seed,
         "voice": ctx.deps.voice,
