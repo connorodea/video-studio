@@ -56,7 +56,7 @@ def _run(tmp_path, replies, **kw):
         deps,
         fx.settings(tmp_path),
         template=get_template("calm"),
-        max_duration_ms=15_000,
+        max_duration_ms=16_000,
         config=config,
         **kw,
     )
@@ -140,7 +140,7 @@ def test_voice_retry_corrects_the_speed(tmp_path, fast_render):
         deps,
         fx.settings(tmp_path),
         template=get_template("calm"),
-        max_duration_ms=15_000,
+        max_duration_ms=16_000,
         config=fx.config(),
     )
     voice = next(s for s in summary["director"]["stages"] if s["id"] == "voice")
@@ -233,7 +233,7 @@ def test_failed_director_job_keeps_its_stage_summary(client, make_tenant, monkey
     from video_studio.pipeline import Providers
 
     monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
-    monkeypatch.setattr(jobs, "_max_duration_ms", lambda _tenant: 15_000)  # the scripted video is 10 s long
+    monkeypatch.setattr(jobs, "_max_duration_ms", lambda _tenant: 16_000)  # 10 s narration + 1.2 s tail + 4 s sources reserve
     tenant_id, h = make_tenant("director-fail")
     job_id = client.post("/v1/jobs", json={"topic": "Why octopuses are so intelligent"}, headers=h).json()["id"]
     deps, _ = fx.deps(fx.scripted(critic_totals=(5.0, 5.0, 5.0)))
@@ -288,7 +288,7 @@ def test_a_medical_script_on_an_unresearched_topic_fails_visibly(tmp_path, fast_
             deps,
             fx.settings(tmp_path),
             template=get_template("calm"),
-            max_duration_ms=15_000,
+            max_duration_ms=16_000,
             config=fx.config(),
         )
     assert not exc.value.retryable and "BPC-157" not in str(exc.value)
@@ -719,7 +719,7 @@ def test_resume_with_different_topic_never_reuses_approved_brief(tmp_path):
             deps,
             fx.settings(tmp_path),
             template=get_template("calm"),
-            max_duration_ms=15_000,
+            max_duration_ms=16_000,
             config=fx.config(),
             until="brief",
             on_stage=seen.append,
