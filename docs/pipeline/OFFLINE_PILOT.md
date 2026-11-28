@@ -170,3 +170,25 @@ the weak-batch failure. The three new full-module boundary tests, full pilot and
 local gate remain unexecuted; direct GitHub checkout failed DNS and Docker/Celery
 are unavailable. No new media render or paid provider call. Actual cost and
 visual quality of extended production remain unverified.
+
+## Cooperative cancellation during final visual review
+
+Code head `a1838c62fa17026133c9c2bae9bc00f8f80ed702` connects the existing runner cancellation signal to final QA.
+The stage checks before and after measurement, transcription, frame extraction and each
+vision batch; cancellation during the last batch or a cap refusal cannot return a partial
+approval. In-flight FFmpeg or provider calls are not forcibly interrupted. The runner's
+existing exception and usage-accounting path are preserved; full persistence is unverified.
+
+Isolated pytest against the GitHub-readback `run_final_qa` function (FNV-1a 618949209),
+with dependency doubles including the batching driver, passed 8 cases in 0.06 s:
+pre-start, measurement, transcription, frame extraction, first batch, final batch,
+cap refusal with cancellation, and normal completion. This is not the repository suite.
+Three new repository seam cases remain unexecuted. Direct checkout still fails DNS.
+No media render or paid call was made in this iteration.
+
+Reproduce on the exact candidate with installed dependencies:
+
+```bash
+uv run --offline pytest tests/test_director_final_review.py tests/test_director_runner.py -q
+VS_GATE_REMOTE=0 scripts/gate.sh
+```
