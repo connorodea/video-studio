@@ -159,6 +159,7 @@ class State:
         self.request: dict | None = raw.get("request")
         self.script_artifact_hashes: dict[str, str] = raw.get("script_artifact_hashes", {})
         self.research_hashes: dict[str, str] = raw.get("research_hashes", {})
+        self.vision_hash: str | None = raw.get("vision_hash")
 
     def save(self, usage: list[Usage]) -> None:
         _write(
@@ -172,6 +173,7 @@ class State:
                 "request": self.request,
                 "script_artifact_hashes": self.script_artifact_hashes,
                 "research_hashes": self.research_hashes,
+                "vision_hash": self.vision_hash,
             },
         )
 
@@ -256,6 +258,8 @@ def _research_hashes(job_dir: Path, artifact: ResearchArtifact) -> dict[str, str
 def _checkpoint_digest(state: State, stage: str) -> str | None:
     if stage == "research":
         return state.research_hashes.get("artifact")
+    if stage == "vision":
+        return state.vision_hash
     return state.script_artifact_hashes.get(stage)
 
 
@@ -275,6 +279,31 @@ def _require_ordered_checkpoint(state: State) -> None:
             raise CheckpointError(unfinished, f"checkpoint is not passed before passed {stage}")
 
 
+def _require_saved_visuals(job_dir: Path, assets: AssetSet) -> None:
+    """Check selected media against the bytes recorded by the vision stage."""
+    root = job_dir.resolve()
+    checked: dict[Path, str] = {}
+    for choice in assets.choices:
+        if choice.candidate is None:
+            continue
+        if not choice.file or not choice.sha256:
+            raise CheckpointError("vision", "selected media has no integrity record")
+        relative = Path(choice.file)
+        try:
+            path = (root / relative).resolve()
+            if relative.is_absolute() or not path.is_relative_to(root):
+                raise CheckpointError("vision", "selected media is outside the job directory")
+            if path not in checked:
+                if not path.is_file():
+                    raise CheckpointError("vision", "selected media is missing")
+                with path.open("rb") as stream:
+                    checked[path] = hashlib.file_digest(stream, "sha256").hexdigest()
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise CheckpointError("vision", "selected media cannot be read") from exc
+        if checked[path] != choice.sha256:
+            raise CheckpointError("vision", "selected media differs from its approved checkpoint")
+
+
 def _require_passed_artifacts(job_dir: Path, state: State) -> None:
     # Check all stages before any provider call or retry group can mutate artifacts.
     # A failed group may otherwise bypass passed(), and downstream passed stages
@@ -284,6 +313,8 @@ def _require_passed_artifacts(job_dir: Path, state: State) -> None:
             artifact = _read_passed_artifact(job_dir, stage, record, _checkpoint_digest(state, stage))
             if isinstance(artifact, ResearchArtifact):
                 _read_saved_fact_sheet(job_dir, artifact, state.research_hashes.get("sheet"))
+            if isinstance(artifact, AssetSet):
+                _require_saved_visuals(job_dir, artifact)
 
 
 def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list[Usage]) -> StageRecord:
@@ -295,6 +326,8 @@ def _begin_attempt(state: State, group: tuple[str, ...], stage: str, usage: list
             state.records[later].artifact = None
             state.script_artifact_hashes.pop(later, None)
     state.script_artifact_hashes.pop(stage, None)
+    if stage == "vision" or (stage == group[0] and "vision" in group):
+        state.vision_hash = None
     if stage == "research":
         state.research_hashes.clear()
     rec = state.records[stage]
@@ -439,7 +472,9 @@ def run_director(
             ctx.artifacts[stage] = art  # type: ignore[assignment]
             path = artifact_path(job_dir, stage)
             _write(path, None if art is None else art.model_dump(mode="json"))
-            digest = hashlib.sha256(path.read_bytes()).hexdigest() if stage in {"script", "critic", "verify"} else None
+            digest = (
+                hashlib.sha256(path.read_bytes()).hexdigest() if stage in {"script", "critic", "verify", "vision"} else None
+            )
             research_hashes = _research_hashes(job_dir, art) if isinstance(art, ResearchArtifact) else None
             gate = gate_fn(ctx, art)
             if stage == "timing" and gate.passed:
@@ -457,7 +492,10 @@ def run_director(
             state.retry_stage[group[0]] = stage
         rec.status = "passed" if gate.passed else "failed"
         if gate.passed and digest is not None:
-            state.script_artifact_hashes[stage] = digest
+            if stage == "vision":
+                state.vision_hash = digest
+            else:
+                state.script_artifact_hashes[stage] = digest
         if gate.passed and research_hashes is not None:
             state.research_hashes = research_hashes
         rec.artifact = artifact_path(job_dir, stage).name
