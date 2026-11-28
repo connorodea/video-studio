@@ -8,6 +8,7 @@ temporary directories are server-owned. This is not a public job or billing API.
 from __future__ import annotations
 
 import hashlib
+import subprocess
 import tempfile
 import uuid
 from collections.abc import Mapping, Sequence
@@ -22,7 +23,7 @@ from video_studio.graphics.motion_audio import AudioCue, build_motion_timeline
 from video_studio.graphics.render import render_scene
 from video_studio.graphics.scene import SceneSpec
 from video_studio.objectstore import S3ObjectStore
-from video_studio.render import RenderError, _ffmpeg, _run, probe, render, verify_output
+from video_studio.render import RenderError, _ffmpeg, _run, cpu_limits, probe, render, verify_output
 from video_studio.timeline import Asset, Provenance
 
 
@@ -81,6 +82,34 @@ def _verify_decodable(path: Path, *, timeout_s: int) -> None:
         raise RenderError("creative motion output failed strict A/V decode") from exc
 
 
+def _verify_audio_prefix(path: Path, duration_ms: int, *, timeout_s: int) -> None:
+    """Require decoded samples for the requested cue, not just a container duration.
+
+    MP3 duration includes encoder delay/padding; the mixer silently pads short
+    decoded input. Decode only the required prefix using the mixer's resampling
+    and trim, then count mono PCM samples (bounded by the 120-second scene cap).
+    """
+    if type(duration_ms) is not int or not 0 < duration_ms <= 120_000:
+        raise RenderError("invalid creative audio prefix duration")
+    seconds = f"{duration_ms / 1000:.3f}"
+    try:
+        proc = subprocess.run(
+            [
+                _ffmpeg(), "-v", "error", "-nostdin", "-xerror", "-threads", "1",
+                "-err_detect", "explode", "-protocol_whitelist", "file", "-i", str(path),
+                "-map", "0:a:0", "-af", f"aresample=44100,aformat=channel_layouts=stereo,atrim=0:{seconds}",
+                "-t", seconds, "-ac", "1", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1",
+            ],
+            capture_output=True, timeout=timeout_s, preexec_fn=cpu_limits(timeout_s),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RenderError("creative audio prefix could not be decoded") from exc
+    if proc.returncode or len(proc.stdout) % 2:
+        raise RenderError("creative audio prefix could not be decoded")
+    if abs(len(proc.stdout) // 2 - round(duration_ms * 44100 / 1000)) > 1:
+        raise RenderError("decoded audio is shorter than its requested interval")
+
+
 def render_creative_motion(
     db: Session,
     tenant_id: uuid.UUID,
@@ -122,7 +151,12 @@ def render_creative_motion(
         )
         with stage_motion_audio(db, tenant_id, data_dir, root, cues, object_store=object_store) as audio:
             # Validate the cue bounds and source durations before expensive capture.
-            build_motion_timeline(scene, visual, cues, resolved_audio=audio)
+            timeline = build_motion_timeline(scene, visual, cues, resolved_audio=audio)
+            required: dict[str, int] = {}
+            for clip in timeline.audio():
+                required[clip.asset_id] = max(required.get(clip.asset_id, 0), clip.duration_ms)
+            for asset_id, duration_ms in required.items():
+                _verify_audio_prefix(root / audio[asset_id].asset.path, duration_ms, timeout_s=timeout_s)
             render_scene(scene, motion, timeout_s=timeout_s)
             _check_motion_stream(probe(motion), scene, with_audio=False)
             with motion.open("rb") as source:
