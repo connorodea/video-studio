@@ -1,4 +1,5 @@
 """A failed capture launch must not leave a waiting encoder behind."""
+
 from __future__ import annotations
 
 import os

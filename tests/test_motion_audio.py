@@ -14,9 +14,7 @@ AUDIO_DIGEST = "b" * 64
 
 
 def _scene(**overrides):
-    return SceneSpec(
-        **({"template": "counter", "width": 320, "height": 240, "fps": 30, "duration_s": 1} | overrides)
-    )
+    return SceneSpec(**({"template": "counter", "width": 320, "height": 240, "fps": 30, "duration_s": 1} | overrides))
 
 
 def _motion(**overrides):

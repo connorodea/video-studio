@@ -24,9 +24,7 @@ from video_studio.objectstore import S3ObjectStore, upload_key
 
 @pytest.fixture
 def s3_client():
-    client = boto3.client(
-        "s3", region_name="us-east-1", aws_access_key_id="testing", aws_secret_access_key="testing"
-    )
+    client = boto3.client("s3", region_name="us-east-1", aws_access_key_id="testing", aws_secret_access_key="testing")
     yield client
     client.close()
 
@@ -100,9 +98,16 @@ def test_stage_s3_authorizes_before_get_and_cleans_up(make_tenant, data_dir, tmp
     with session_scope() as db:
         db.add(
             Upload(
-                id=asset, tenant_id=tenant, filename="voice.wav", size_bytes=len(payload),
-                received_bytes=len(payload), status=UploadStatus.READY, container="wav",
-                duration_ms=1000, has_audio=True, sha256=digest,
+                id=asset,
+                tenant_id=tenant,
+                filename="voice.wav",
+                size_bytes=len(payload),
+                received_bytes=len(payload),
+                status=UploadStatus.READY,
+                container="wav",
+                duration_ms=1000,
+                has_audio=True,
+                sha256=digest,
             )
         )
     cue = AudioCue(asset_id=str(asset), asset_sha256=digest, end_frame=12)

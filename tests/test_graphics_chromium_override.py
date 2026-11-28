@@ -45,11 +45,23 @@ export const chromium = {async launch(options) {
         probe.append(executable)
     assert subprocess.run(probe, check=True, capture_output=True, timeout=20).stdout == b"ok\n"
     config = tmp_path / "config.json"
-    config.write_text(json.dumps({
-        "html": "<p>fixture</p>", "initScript": "", "width": 16, "height": 16,
-        "fps": 12, "frames": 1, "transparent": False, "timeoutMs": 5000,
-        "playwright": str(module), "chromiumExecutable": executable,
-    }), encoding="utf-8")
+    config.write_text(
+        json.dumps(
+            {
+                "html": "<p>fixture</p>",
+                "initScript": "",
+                "width": 16,
+                "height": 16,
+                "fps": 12,
+                "frames": 1,
+                "transparent": False,
+                "timeoutMs": 5000,
+                "playwright": str(module),
+                "chromiumExecutable": executable,
+            }
+        ),
+        encoding="utf-8",
+    )
     result = subprocess.run([node, str(CAPTURE), str(config)], check=True, capture_output=True, timeout=20)
     assert result.stdout == struct.pack(">I", 5) + b"frame"
 

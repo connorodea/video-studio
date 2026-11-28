@@ -12,16 +12,28 @@ import pytest
 from PIL import Image, ImageDraw
 
 from tests._creative_motion_evidence import (
-    FPS, FRAMES, HEIGHT, RATE, WIDTH, assert_creative_motion_samples,
+    FPS,
+    FRAMES,
+    HEIGHT,
+    RATE,
+    WIDTH,
+    assert_creative_motion_samples,
 )
 
 
 @pytest.mark.render
-@pytest.mark.parametrize(("defect", "message"), [
-    (None, None), ("frozen", "marker x"), ("shifted_marker", "marker x"),
-    ("swapped", "wrong 440 Hz cue"), ("late", "cue begins late"),
-    ("early", "cue begins early"), ("gain", "incorrect cue gain"),
-])
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        (None, None),
+        ("frozen", "marker x"),
+        ("shifted_marker", "marker x"),
+        ("swapped", "wrong 440 Hz cue"),
+        ("late", "cue begins late"),
+        ("early", "cue begins early"),
+        ("gain", "incorrect cue gain"),
+    ],
+)
 def test_decoded_sample_oracle_on_real_mp4(tmp_path, defect, message):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -41,7 +53,7 @@ def test_decoded_sample_oracle_on_real_mp4(tmp_path, defect, message):
     frequencies = (880, 440) if defect == "swapped" else (440, 880)
     gains = (8000, 8000 if defect == "gain" else round(8000 * 10 ** (-6 / 20)))
     payload = bytearray(2 * RATE * 2)
-    for start, frequency, gain in zip((0.25, 1.25), frequencies, gains):
+    for start, frequency, gain in zip((0.25, 1.25), frequencies, gains, strict=True):
         first = round((start + shift) * RATE)
         for n in range(round(0.5 * RATE)):
             struct.pack_into("<h", payload, 2 * (first + n), round(gain * math.sin(math.tau * frequency * n / RATE)))
@@ -50,11 +62,36 @@ def test_decoded_sample_oracle_on_real_mp4(tmp_path, defect, message):
         wav.writeframes(payload)
     out = tmp_path / "fixture.mp4"
     subprocess.run(
-        [ffmpeg, "-v", "error", "-nostdin", "-f", "rawvideo", "-pixel_format", "rgb24",
-         "-video_size", f"{WIDTH}x{HEIGHT}", "-framerate", str(FPS), "-i", str(video),
-         "-i", str(audio), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "1",
-         "-c:a", "aac", str(out)],
-        capture_output=True, check=True, timeout=30,
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "rawvideo",
+            "-pixel_format",
+            "rgb24",
+            "-video_size",
+            f"{WIDTH}x{HEIGHT}",
+            "-framerate",
+            str(FPS),
+            "-i",
+            str(video),
+            "-i",
+            str(audio),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-threads",
+            "1",
+            "-c:a",
+            "aac",
+            str(out),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=30,
     )
     if message:
         with pytest.raises(AssertionError, match=message):

@@ -1,4 +1,5 @@
 """Capture protocol must deliver exactly the promised frame stream."""
+
 from __future__ import annotations
 
 import io
@@ -76,8 +77,23 @@ def test_real_ffmpeg_receives_exact_frame_count(tmp_path):
         packets.append(_packet(buffer.getvalue()))
     output = tmp_path / "exact.mp4"
     command = [
-        ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "image2pipe", "-framerate", "12",
-        "-c:v", "png", "-i", "pipe:0", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(output),
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "image2pipe",
+        "-framerate",
+        "12",
+        "-c:v",
+        "png",
+        "-i",
+        "pipe:0",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        str(output),
     ]
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     try:

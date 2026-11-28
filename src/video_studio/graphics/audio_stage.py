@@ -57,7 +57,12 @@ def _copy_stream(src: BinaryIO, dest: Path, size: int, digest: str) -> None:
 
 
 def _copy_s3_pinned(
-    store: S3ObjectStore, tenant_id: uuid.UUID, upload_id: uuid.UUID, dest: Path, size: int, digest: str,
+    store: S3ObjectStore,
+    tenant_id: uuid.UUID,
+    upload_id: uuid.UUID,
+    dest: Path,
+    size: int,
+    digest: str,
 ) -> None:
     if type(size) is not int or not 0 < size <= MAX_AUDIO_BYTES:
         raise AudioStageError("invalid audio upload size")
@@ -104,12 +109,7 @@ def _validate_m4a_clock(path: Path, duration_ms: int) -> None:
         time_base = Fraction(stream["time_base"])
         start = int(stream["start_pts"]) * time_base
         duration = int(stream["duration_ts"]) * time_base
-        if (
-            time_base <= 0
-            or abs(start) > time_base
-            or duration <= 0
-            or abs(round(duration * 1000) - duration_ms) > 1
-        ):
+        if time_base <= 0 or abs(start) > time_base or duration <= 0 or abs(round(duration * 1000) - duration_ms) > 1:
             raise ValueError("inconsistent audio clock")
     except (KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError, OSError, RuntimeError) as exc:
         raise AudioStageError("M4A requires one zero-based audio stream matching the upload duration") from exc
@@ -154,13 +154,17 @@ def stage_motion_audio(
         yield {}
         return
 
-    rows = db.execute(
-        select(Upload).where(
-            Upload.tenant_id == tenant_id,
-            Upload.id.in_(expected),
-            Upload.status == UploadStatus.READY,
+    rows = (
+        db.execute(
+            select(Upload).where(
+                Upload.tenant_id == tenant_id,
+                Upload.id.in_(expected),
+                Upload.status == UploadStatus.READY,
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if {row.id for row in rows} != set(expected):
         raise AudioStageError("audio upload unavailable")
     total = 0

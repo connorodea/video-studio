@@ -82,9 +82,16 @@ def test_stage_owned_ready_upload_and_cleanup(make_tenant, data_dir, tmp_path):
     with session_scope() as db:
         db.add(
             Upload(
-                id=upload_id, tenant_id=tenant, filename="voice.wav", size_bytes=len(payload),
-                received_bytes=len(payload), status=UploadStatus.READY, container="wav",
-                duration_ms=1000, has_audio=True, sha256=digest,
+                id=upload_id,
+                tenant_id=tenant,
+                filename="voice.wav",
+                size_bytes=len(payload),
+                received_bytes=len(payload),
+                status=UploadStatus.READY,
+                container="wav",
+                duration_ms=1000,
+                has_audio=True,
+                sha256=digest,
             )
         )
     cue = _cue(upload_id, digest)

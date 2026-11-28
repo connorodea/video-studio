@@ -133,9 +133,7 @@ def build_motion_timeline(
         length = end_ms - start_ms
         if length > supplied[cue.asset_id].duration_ms:
             raise ValueError("audio source is shorter than its requested interval")
-        items.append(
-            AudioClip(asset_id=cue.asset_id, start_ms=start_ms, duration_ms=length, gain_db=cue.gain_db)
-        )
+        items.append(AudioClip(asset_id=cue.asset_id, start_ms=start_ms, duration_ms=length, gain_db=cue.gain_db))
     return Timeline(
         width=scene.width,
         height=scene.height,

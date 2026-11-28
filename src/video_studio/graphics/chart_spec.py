@@ -1,4 +1,5 @@
 """Typed v1 binding for the existing bundled D3 bar-chart SceneSpec template."""
+
 from __future__ import annotations
 
 from typing import Annotated, Literal

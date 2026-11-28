@@ -17,9 +17,10 @@ WIDTH, HEIGHT, FPS, FRAMES, RATE = 320, 240, 12, 24, 44100
 
 def _decode(ffmpeg: str, path: Path, args: list[str]) -> bytes:
     return subprocess.run(
-        [ffmpeg, "-v", "error", "-nostdin", "-xerror", "-threads", "1", "-i", str(path),
-         *args, "pipe:1"],
-        capture_output=True, check=True, timeout=30,
+        [ffmpeg, "-v", "error", "-nostdin", "-xerror", "-threads", "1", "-i", str(path), *args, "pipe:1"],
+        capture_output=True,
+        check=True,
+        timeout=30,
     ).stdout
 
 
@@ -31,9 +32,9 @@ def assert_marker_frames(raw: bytes) -> None:
         # The red 24x24 marker is on the dark background above the white title.
         # Inspect the whole frame so stray red pixels also fail the fixture.
         start = frame * stride
-        rgb = memoryview(raw)[start:start + stride]
+        rgb = memoryview(raw)[start : start + stride]
         xs, ys = [], []
-        for pixel, (r, g, b) in enumerate(zip(rgb[0::3], rgb[1::3], rgb[2::3])):
+        for pixel, (r, g, b) in enumerate(zip(rgb[0::3], rgb[1::3], rgb[2::3], strict=True)):
             if r > 160 and g < 90 and b < 90:
                 y, x = divmod(pixel, WIDTH)
                 xs.append(x)
@@ -45,7 +46,7 @@ def assert_marker_frames(raw: bytes) -> None:
 
 
 def _window(pcm: array, start: float, end: float) -> array:
-    return pcm[round(start * RATE):round(end * RATE)]
+    return pcm[round(start * RATE) : round(end * RATE)]
 
 
 def _rms(samples: array) -> float:
@@ -89,8 +90,22 @@ def assert_two_cues(raw: bytes) -> None:
 
 
 def assert_creative_motion_samples(ffmpeg: str, path: Path) -> None:
-    video = _decode(ffmpeg, path, ["-map", "0:v:0", "-frames:v", str(FRAMES + 1),
-                                   "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo"])
+    video = _decode(
+        ffmpeg,
+        path,
+        [
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            str(FRAMES + 1),
+            "-fps_mode",
+            "passthrough",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+        ],
+    )
     assert_marker_frames(video)
     audio = _decode(ffmpeg, path, ["-map", "0:a:0", "-ac", "1", "-ar", str(RATE), "-f", "s16le"])
     assert_two_cues(audio)

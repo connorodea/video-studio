@@ -1,4 +1,5 @@
 """Still exports through the existing graphics capture/encoder, without video roundtrips."""
+
 from __future__ import annotations
 
 import io
@@ -14,8 +15,7 @@ from video_studio.graphics.scene import SceneSpec
 
 
 def _scene(*, transparent=False, frames=1):
-    return SceneSpec(html="<p>test</p>", width=64, height=64, fps=12,
-                     duration_s=frames / 12, transparent=transparent)
+    return SceneSpec(html="<p>test</p>", width=64, height=64, fps=12, duration_s=frames / 12, transparent=transparent)
 
 
 @pytest.mark.parametrize("suffix", [".png", ".jpg", ".jpeg"])
@@ -51,8 +51,9 @@ def test_real_encoder_still_output(tmp_path, suffix):
     first = tmp_path / ("literal%06d" + suffix)
     second = tmp_path / ("repeat" + suffix)
     for out in (first, second):
-        subprocess.run(graphics._ffmpeg_command(ffmpeg, scene, out), input=source,
-                       check=True, capture_output=True, timeout=30)
+        subprocess.run(
+            graphics._ffmpeg_command(ffmpeg, scene, out), input=source, check=True, capture_output=True, timeout=30
+        )
         graphics._verify_still(scene, out)
         with Image.open(out) as image:
             assert image.size == (64, 64)
@@ -80,21 +81,34 @@ def test_verify_still_refuses_invalid_artifact(tmp_path, failure):
         Image.new("RGB", (64, 64)).save(target, format="JPEG")
     else:
         first = Image.new("RGB", (64, 64), "red")
-        first.save(target, format="PNG", save_all=True,
-                   append_images=[Image.new("RGB", (64, 64), "blue")], duration=100)
+        first.save(
+            target, format="PNG", save_all=True, append_images=[Image.new("RGB", (64, 64), "blue")], duration=100
+        )
     with pytest.raises(graphics.GraphicsRenderError, match="invalid encoded still artifact"):
         graphics._verify_still(_scene(), target)
 
 
 def _composition():
-    return CreativeSpec.model_validate({
-        "width": 64, "height": 64, "fps": 12, "frame_count": 12, "background": "#00000000",
-        "layers": [{
-            "kind": "rectangle", "id": "box", "width": 12, "height": 12, "color": "#FF0000",
-            "end_frame": 12,
-            "keyframes": [{"frame": 0, "y": 10}, {"frame": 11, "x": 48, "y": 10}],
-        }],
-    })
+    return CreativeSpec.model_validate(
+        {
+            "width": 64,
+            "height": 64,
+            "fps": 12,
+            "frame_count": 12,
+            "background": "#00000000",
+            "layers": [
+                {
+                    "kind": "rectangle",
+                    "id": "box",
+                    "width": 12,
+                    "height": 12,
+                    "color": "#FF0000",
+                    "end_frame": 12,
+                    "keyframes": [{"frame": 0, "y": 10}, {"frame": 11, "x": 48, "y": 10}],
+                }
+            ],
+        }
+    )
 
 
 def test_creative_alpha_is_explicit_and_still_only():

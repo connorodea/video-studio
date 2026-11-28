@@ -1,4 +1,5 @@
 """Check actual packet presentation timestamps for the creative motion path."""
+
 from __future__ import annotations
 
 import json
@@ -27,10 +28,25 @@ def verify_video_cadence(path: Path, frames: int, fps: int, *, timeout_s: int) -
         raise FrameClockError("ffprobe is unavailable for frame cadence verification")
     try:
         proc = subprocess.run(
-            [ffprobe, "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
-             "-show_packets", "-show_streams", "-show_entries", "packet=pts:stream=time_base",
-             "-of", "json", str(path)],
-            capture_output=True, check=True, timeout=timeout_s,
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-select_streams",
+                "v:0",
+                "-show_packets",
+                "-show_streams",
+                "-show_entries",
+                "packet=pts:stream=time_base",
+                "-of",
+                "json",
+                str(path),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=timeout_s,
         )
         info = json.loads(proc.stdout)
         if len(info["streams"]) != 1 or len(info["packets"]) != frames:

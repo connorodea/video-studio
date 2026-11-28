@@ -21,7 +21,11 @@ ROOT = Path(__file__).resolve().parents[1]
         ("import pytest\n@pytest.mark.xfail\ndef test_required():\n    assert False\n", 1),
         ("import pytest\n@pytest.mark.xfail(strict=False)\ndef test_required():\n    pass\n", 1),
         ("import pytest\n@pytest.mark.live\ndef test_required():\n    pass\n", 5),
-        ("import pytest\n@pytest.fixture\ndef dep():\n    yield\n    assert False\ndef test_required(dep):\n    pass\n", 1),
+        (
+            "import pytest\n@pytest.fixture\ndef dep():\n    yield\n    assert False\n"
+            "def test_required(dep):\n    pass\n",
+            1,
+        ),
         ("def test_other():\n    pass\n", 4),
     ],
 )
@@ -56,9 +60,7 @@ def test_disposable_database_allowed(tmp_path, host):
     from scripts.creative_render_gate import validate_test_database
 
     validate_test_database(tmp_path, None)
-    validate_test_database(
-        tmp_path, f"postgresql+psycopg://video:fixture@{host}:55432/{_database_name(tmp_path)}"
-    )
+    validate_test_database(tmp_path, f"postgresql+psycopg://video:fixture@{host}:55432/{_database_name(tmp_path)}")
 
 
 @pytest.mark.parametrize(

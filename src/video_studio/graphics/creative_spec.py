@@ -5,6 +5,7 @@ first slice supports text, rectangles and content-pinned raster images. Only
 trusted, already tenant-authorized bytes may be supplied by the job adapter.
 Video and audio asset binding remain outside this compiler.
 """
+
 from __future__ import annotations
 
 import base64
@@ -70,9 +71,7 @@ class _Layer(_StrictModel):
     end_frame: Frame
     width: int = Field(strict=True, ge=1, le=MAX_WIDTH)
     height: int = Field(strict=True, ge=1, le=MAX_HEIGHT)
-    keyframes: tuple[Keyframe, ...] = Field(
-        default=(Keyframe(frame=0),), min_length=1, max_length=MAX_KEYFRAMES
-    )
+    keyframes: tuple[Keyframe, ...] = Field(default=(Keyframe(frame=0),), min_length=1, max_length=MAX_KEYFRAMES)
 
     @model_validator(mode="after")
     def _check_timing(self) -> _Layer:
@@ -318,9 +317,7 @@ def compile_scene(
     with an alpha-bearing background; the default opaque capture composites onto
     the browser's white background. JPEG output must use the opaque capture.
     """
-    expected = {
-        layer.variable for layer in spec.layers if isinstance(layer, TextLayer) and layer.variable is not None
-    }
+    expected = {layer.variable for layer in spec.layers if isinstance(layer, TextLayer) and layer.variable is not None}
     supplied = {} if variables is None else dict(variables)
     if set(supplied) != expected:
         raise ValueError("variables must match the declared text slots exactly")

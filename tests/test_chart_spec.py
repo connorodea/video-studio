@@ -1,4 +1,5 @@
 """Bounded data and exact-frame adapter regressions (no browser required)."""
+
 import pytest
 from pydantic import ValidationError
 
@@ -6,10 +7,16 @@ from video_studio.graphics.chart_spec import BarChartData, BarChartTemplate, com
 
 
 def _template(**changes):
-    return BarChartTemplate.model_validate({
-        "width": 640, "height": 360, "fps": 12, "frame_count": 12,
-        "animation_frames": 11, **changes,
-    })
+    return BarChartTemplate.model_validate(
+        {
+            "width": 640,
+            "height": 360,
+            "fps": 12,
+            "frame_count": 12,
+            "animation_frames": 11,
+            **changes,
+        }
+    )
 
 
 def _data():
@@ -32,26 +39,45 @@ def test_chart_frames_and_variables():
     assert compile_bar_chart(template, data) == scene
 
 
-@pytest.mark.parametrize("change", [
-    {"width": 319}, {"height": 241}, {"fps": True}, {"fps": "12"}, {"frame_count": 1},
-    {"frame_count": 1441}, {"animation_frames": 12}, {"animation_frames": 0},
-    {"width": 3840, "height": 2160, "frame_count": 1440}, {"bar_color": "url(x)"},
-    {"background_color": "#ffffff00"}, {"html": "<script/>"},
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"width": 319},
+        {"height": 241},
+        {"fps": True},
+        {"fps": "12"},
+        {"frame_count": 1},
+        {"frame_count": 1441},
+        {"animation_frames": 12},
+        {"animation_frames": 0},
+        {"width": 3840, "height": 2160, "frame_count": 1440},
+        {"bar_color": "url(x)"},
+        {"background_color": "#ffffff00"},
+        {"html": "<script/>"},
+    ],
+)
 def test_chart_template_rejects_invalid_inputs(change):
     with pytest.raises(ValidationError):
         _template(**change)
 
 
-@pytest.mark.parametrize("points", [
-    [], [{"label": "A", "value": 1}] * 9,
-    [{"label": "A", "value": 1}, {"label": "A", "value": 2}],
-    [{"label": " ", "value": 1}], [{"label": "a" * 25, "value": 1}],
-    [{"label": "A", "value": -1}], [{"label": "A", "value": 1.5}],
-    [{"label": "A", "value": True}], [{"label": "A", "value": "1"}],
-    [{"label": "A", "value": float("nan")}], [{"label": "A", "value": 1_000_000_001}],
-    [{"label": "A", "value": 1, "url": "https://example.invalid"}],
-])
+@pytest.mark.parametrize(
+    "points",
+    [
+        [],
+        [{"label": "A", "value": 1}] * 9,
+        [{"label": "A", "value": 1}, {"label": "A", "value": 2}],
+        [{"label": " ", "value": 1}],
+        [{"label": "a" * 25, "value": 1}],
+        [{"label": "A", "value": -1}],
+        [{"label": "A", "value": 1.5}],
+        [{"label": "A", "value": True}],
+        [{"label": "A", "value": "1"}],
+        [{"label": "A", "value": float("nan")}],
+        [{"label": "A", "value": 1_000_000_001}],
+        [{"label": "A", "value": 1, "url": "https://example.invalid"}],
+    ],
+)
 def test_chart_data_rejects_invalid_inputs(points):
     with pytest.raises(ValidationError):
         BarChartData.model_validate({"points": points})

@@ -22,8 +22,9 @@ def test_m4a_clock_real_media(tmp_path, case):
         args = ["-itsoffset", "1", *args]
     if case == "multiple":
         args += ["-f", "lavfi", "-i", "sine=frequency=880:sample_rate=44100:duration=2", "-map", "0:a", "-map", "1:a"]
-    subprocess.run([ffmpeg, "-v", "error", "-y", *args, "-c:a", "aac", str(path)],
-                   capture_output=True, check=True, timeout=30)
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-y", *args, "-c:a", "aac", str(path)], capture_output=True, check=True, timeout=30
+    )
     info = ffprobe(path, demuxer="mov")
     duration_ms = round(float(info["format"]["duration"]) * 1000)
     assert duration_ms >= 1000
@@ -34,10 +35,17 @@ def test_m4a_clock_real_media(tmp_path, case):
             _validate_m4a_clock(path, duration_ms)
 
 
-@pytest.mark.parametrize("change", [
-    {"duration_ts": 22050}, {"duration_ts": "N/A"}, {"start_pts": 4410},
-    {"time_base": "0/1"}, {"time_base": "1/0"}, {"start_pts": None},
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"duration_ts": 22050},
+        {"duration_ts": "N/A"},
+        {"start_pts": 4410},
+        {"time_base": "0/1"},
+        {"time_base": "1/0"},
+        {"start_pts": None},
+    ],
+)
 def test_m4a_clock_rejects_invalid_metadata(tmp_path, monkeypatch, change):
     stream = {"codec_type": "audio", "start_pts": 0, "duration_ts": 44100, "time_base": "1/44100", **change}
     monkeypatch.setattr(audio_stage, "ffprobe", lambda *args, **kwargs: {"streams": [stream]})

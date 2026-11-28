@@ -1,4 +1,5 @@
 """Contract and optional real-render checks for the creative SceneSpec adapter."""
+
 from __future__ import annotations
 
 import base64
@@ -148,17 +149,32 @@ def test_real_motion_frames(tmp_path):
     result = render_scene(compile_scene(spec), out, timeout_s=60)
     assert result.frames == 12
     decoded = subprocess.run(
-        [ffmpeg, "-v", "error", "-i", str(out), "-vf", r"select=eq(n\,0)+eq(n\,6)+eq(n\,11)",
-         "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
-        check=True, capture_output=True, timeout=30,
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-i",
+            str(out),
+            "-vf",
+            r"select=eq(n\,0)+eq(n\,6)+eq(n\,11)",
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "pipe:1",
+        ],
+        check=True,
+        capture_output=True,
+        timeout=30,
     ).stdout
     frame_bytes = 64 * 64 * 3
     assert len(decoded) == frame_bytes * 3
     for index, x in enumerate((5, 31, 53)):
         offset = index * frame_bytes + (15 * 64 + x) * 3
-        r, g, b = decoded[offset:offset + 3]
+        r, g, b = decoded[offset : offset + 3]
         assert r > 180 and g < 70 and b < 70
-
 
 
 def _image_bytes(color=(0, 255, 0, 255), *, size=(12, 12), metadata=False):
@@ -204,7 +220,7 @@ def test_image_binding_deduplicates_and_strips_metadata():
     assert list(data["images"]) == ["logo-asset"]
     prefix = "data:image/png;base64,"
     assert data["images"]["logo-asset"].startswith(prefix)
-    png = base64.b64decode(data["images"]["logo-asset"][len(prefix):], validate=True)
+    png = base64.b64decode(data["images"]["logo-asset"][len(prefix) :], validate=True)
     with Image.open(io.BytesIO(png)) as image:
         assert image.size == (12, 12)
         assert image.getpixel((0, 0)) == (0, 255, 0, 255)
@@ -238,8 +254,11 @@ def test_image_binding_refuses_oversized_dimensions_and_animation():
     animated = io.BytesIO()
     first = Image.new("RGBA", (8, 8), (255, 0, 0, 255))
     first.save(
-        animated, format="PNG", save_all=True,
-        append_images=[Image.new("RGBA", (8, 8), (0, 255, 0, 255))], duration=100,
+        animated,
+        format="PNG",
+        save_all=True,
+        append_images=[Image.new("RGBA", (8, 8), (0, 255, 0, 255))],
+        duration=100,
     )
     for source in (wide, animated.getvalue(), b"x" * (512 * 1024 + 1)):
         spec = CreativeSpec.model_validate(_image_payload(source))
@@ -253,9 +272,7 @@ def test_image_references_reject_paths_and_conflicting_hashes():
     with pytest.raises(ValidationError):
         CreativeSpec.model_validate(payload)
     payload = _image_payload(_image_bytes())
-    payload["layers"].append(
-        {**payload["layers"][-1], "id": "other-logo", "asset_sha256": "0" * 64}
-    )
+    payload["layers"].append({**payload["layers"][-1], "id": "other-logo", "asset_sha256": "0" * 64})
     with pytest.raises(ValidationError):
         CreativeSpec.model_validate(payload)
 
@@ -274,21 +291,33 @@ def test_real_image_layer_matches_selected_motion_frame(tmp_path):
     motion = tmp_path / "logo-motion.mp4"
     still = tmp_path / "logo-frame.mp4"
     assert render_scene(compile_scene(spec, resolved_images=resolved), motion, timeout_s=60).frames == 12
-    assert render_scene(
-        compile_scene(spec, resolved_images=resolved, still_frame=6), still, timeout_s=60
-    ).frames == 1
+    assert render_scene(compile_scene(spec, resolved_images=resolved, still_frame=6), still, timeout_s=60).frames == 1
 
     def pixels(path, frame):
         return subprocess.run(
             [
-                ffmpeg, "-v", "error", "-i", str(path), "-vf", f"select=eq(n\\,{frame})",
-                "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+                ffmpeg,
+                "-v",
+                "error",
+                "-i",
+                str(path),
+                "-vf",
+                f"select=eq(n\\,{frame})",
+                "-frames:v",
+                "1",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "pipe:1",
             ],
-            check=True, capture_output=True, timeout=30,
+            check=True,
+            capture_output=True,
+            timeout=30,
         ).stdout
 
     for frame in (pixels(motion, 6), pixels(still, 0)):
         assert len(frame) == 64 * 64 * 3
         offset = (15 * 64 + 31) * 3
-        r, g, b = frame[offset:offset + 3]
+        r, g, b = frame[offset : offset + 3]
         assert g > 180 and r < 70 and b < 70

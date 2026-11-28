@@ -1,4 +1,5 @@
 """Real MP4 negative controls for constant presentation cadence."""
+
 from __future__ import annotations
 
 import json
@@ -19,9 +20,29 @@ def test_real_cfr_and_nonuniform_cadence(tmp_path, bframes):
         pytest.skip("ffmpeg/ffprobe unavailable")
     original = tmp_path / "cfr.mp4"
     subprocess.run(
-        [ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=12:d=2",
-         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "1", "-bf", str(bframes), "-video_track_timescale", "12288", str(original)],
-        capture_output=True, check=True, timeout=30,
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x240:r=12:d=2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-threads",
+            "1",
+            "-bf",
+            str(bframes),
+            "-video_track_timescale",
+            "12288",
+            str(original),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=30,
     )
     verify_video_cadence(original, 24, 12, timeout_s=30)
     if bframes:
@@ -30,15 +51,31 @@ def test_real_cfr_and_nonuniform_cadence(tmp_path, bframes):
     # Preserve aggregate duration and frame count while delaying the sixth frame.
     # The input encoder uses a 1/12288 MP4 time base, so 256 ticks is 1/48 s.
     subprocess.run(
-        [ffmpeg, "-v", "error", "-i", str(original), "-c:v", "copy", "-bsf:v",
-         r"setts=pts=PTS+if(eq(N\,5)\,256\,0):dts=DTS+if(eq(N\,5)\,256\,0):duration=DURATION+if(eq(N\,4)\,256\,if(eq(N\,5)\,-256\,0))",
-         str(shifted)], capture_output=True, check=True, timeout=30,
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-i",
+            str(original),
+            "-c:v",
+            "copy",
+            "-bsf:v",
+            r"setts=pts=PTS+if(eq(N\,5)\,256\,0):dts=DTS+if(eq(N\,5)\,256\,0):duration=DURATION+if(eq(N\,4)\,256\,if(eq(N\,5)\,-256\,0))",
+            str(shifted),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=30,
     )
     for path in (original, shifted):
-        stream = json.loads(subprocess.run(
-            [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", str(path)],
-            capture_output=True, check=True, timeout=30,
-        ).stdout)["streams"][0]
+        stream = json.loads(
+            subprocess.run(
+                [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", str(path)],
+                capture_output=True,
+                check=True,
+                timeout=30,
+            ).stdout
+        )["streams"][0]
         assert Fraction(stream["avg_frame_rate"]) == 12
         assert int(stream["nb_frames"]) == 24
         assert int(stream["start_pts"]) == 0

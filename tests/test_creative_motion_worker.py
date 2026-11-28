@@ -14,7 +14,6 @@ import wave
 import pytest
 
 from tests._creative_motion_evidence import assert_creative_motion_samples
-
 from video_studio.db import Upload, UploadStatus, session_scope
 from video_studio.graphics import motion_worker
 from video_studio.graphics.creative_spec import CreativeSpec, compile_scene
@@ -26,33 +25,73 @@ from video_studio.render import RenderError, probe
 
 
 def _spec():
-    return CreativeSpec.model_validate({
-        "width": 320, "height": 240, "fps": 12, "frame_count": 24, "background": "#101820",
-        "layers": [{
-            "kind": "rectangle", "id": "marker", "width": 24, "height": 24,
-            "color": "#FF0000", "end_frame": 24,
-            "keyframes": [{"frame": 0, "x": 10, "y": 20}, {"frame": 23, "x": 280, "y": 20}],
-        }, {
-            "kind": "text", "id": "title", "width": 300, "height": 100, "end_frame": 24,
-            "variable": "title", "font_size": 24,
-            "keyframes": [{"frame": 0, "x": 10, "y": 80}],
-        }],
-    })
+    return CreativeSpec.model_validate(
+        {
+            "width": 320,
+            "height": 240,
+            "fps": 12,
+            "frame_count": 24,
+            "background": "#101820",
+            "layers": [
+                {
+                    "kind": "rectangle",
+                    "id": "marker",
+                    "width": 24,
+                    "height": 24,
+                    "color": "#FF0000",
+                    "end_frame": 24,
+                    "keyframes": [{"frame": 0, "x": 10, "y": 20}, {"frame": 23, "x": 280, "y": 20}],
+                },
+                {
+                    "kind": "text",
+                    "id": "title",
+                    "width": 300,
+                    "height": 100,
+                    "end_frame": 24,
+                    "variable": "title",
+                    "font_size": 24,
+                    "keyframes": [{"frame": 0, "x": 10, "y": 80}],
+                },
+            ],
+        }
+    )
 
 
 def _metadata():
-    return {"streams": [{
-        "codec_type": "video", "codec_name": "h264", "pix_fmt": "yuv420p",
-        "width": 320, "height": 240, "avg_frame_rate": "12/1", "nb_frames": "24",
-        "time_base": "1/12288", "start_pts": 0, "duration_ts": 24576,
-    }]}
+    return {
+        "streams": [
+            {
+                "codec_type": "video",
+                "codec_name": "h264",
+                "pix_fmt": "yuv420p",
+                "width": 320,
+                "height": 240,
+                "avg_frame_rate": "12/1",
+                "nb_frames": "24",
+                "time_base": "1/12288",
+                "start_pts": 0,
+                "duration_ts": 24576,
+            }
+        ]
+    }
 
 
-@pytest.mark.parametrize("change", [
-    {"duration_ts": "N/A"}, {"duration_ts": 0}, {"time_base": "0/1"}, {"start_pts": 20},
-    {"nb_frames": "23"}, {"nb_frames": "N/A"}, {"avg_frame_rate": "11/1"},
-    {"avg_frame_rate": "0/0"}, {"width": 640}, {"codec_name": "vp9"}, {"pix_fmt": "yuv444p"},
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"duration_ts": "N/A"},
+        {"duration_ts": 0},
+        {"time_base": "0/1"},
+        {"start_pts": 20},
+        {"nb_frames": "23"},
+        {"nb_frames": "N/A"},
+        {"avg_frame_rate": "11/1"},
+        {"avg_frame_rate": "0/0"},
+        {"width": 640},
+        {"codec_name": "vp9"},
+        {"pix_fmt": "yuv444p"},
+    ],
+)
 def test_motion_metadata_refuses_mismatch(change):
     scene = compile_scene(_spec(), {"title": "Frame clock"})
     info = _metadata()
@@ -67,25 +106,41 @@ def test_motion_metadata_audio_contract():
     _check_motion_stream(info, scene, with_audio=False)
     with pytest.raises(RenderError, match="stream contract"):
         _check_motion_stream(info, scene, with_audio=True)
-    info["streams"].append({
-        "codec_type": "audio", "codec_name": "aac", "sample_rate": "44100",
-        "time_base": "1/44100", "start_pts": 0, "duration_ts": 88200,
-    })
+    info["streams"].append(
+        {
+            "codec_type": "audio",
+            "codec_name": "aac",
+            "sample_rate": "44100",
+            "time_base": "1/44100",
+            "start_pts": 0,
+            "duration_ts": 88200,
+        }
+    )
     _check_motion_stream(info, scene, with_audio=True)
     with pytest.raises(RenderError, match="stream contract"):
         _check_motion_stream(info, scene, with_audio=False)
 
 
-@pytest.mark.parametrize("change", [
-    {"duration_ts": 22050}, {"start_pts": 20992}, {"sample_rate": "48000"},
-    {"duration_ts": "N/A"}, {"time_base": "0/1"},
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"duration_ts": 22050},
+        {"start_pts": 20992},
+        {"sample_rate": "48000"},
+        {"duration_ts": "N/A"},
+        {"time_base": "0/1"},
+    ],
+)
 def test_motion_audio_clock_refuses_mismatch(change):
     scene = compile_scene(_spec(), {"title": "Frame clock"})
     info = _metadata()
     audio = {
-        "codec_type": "audio", "codec_name": "aac", "sample_rate": "44100",
-        "time_base": "1/44100", "start_pts": 0, "duration_ts": 88200,
+        "codec_type": "audio",
+        "codec_name": "aac",
+        "sample_rate": "44100",
+        "time_base": "1/44100",
+        "start_pts": 0,
+        "duration_ts": 88200,
     }
     audio.update(change)
     info["streams"].append(audio)
@@ -94,22 +149,55 @@ def test_motion_audio_clock_refuses_mismatch(change):
 
 
 @pytest.mark.render
-@pytest.mark.parametrize(("name", "audio_args", "valid"), [
-    ("silent", [], True),
-    ("full", ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=2", "-c:a", "aac"], True),
-    ("short", ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.5", "-c:a", "aac"], False),
-    ("delayed", ["-itsoffset", "0.5", "-f", "lavfi", "-i",
-                 "sine=frequency=440:sample_rate=44100:duration=1.5", "-c:a", "aac"], False),
-])
+@pytest.mark.parametrize(
+    ("name", "audio_args", "valid"),
+    [
+        ("silent", [], True),
+        ("full", ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=2", "-c:a", "aac"], True),
+        ("short", ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.5", "-c:a", "aac"], False),
+        (
+            "delayed",
+            [
+                "-itsoffset",
+                "0.5",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=44100:duration=1.5",
+                "-c:a",
+                "aac",
+            ],
+            False,
+        ),
+    ],
+)
 def test_motion_stream_clock_real_mp4(tmp_path, name, audio_args, valid):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg or not shutil.which("ffprobe"):
         pytest.skip("ffmpeg/ffprobe unavailable")
     out = tmp_path / f"{name}.mp4"
     subprocess.run(
-        [ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=320x240:r=12:d=2",
-         *audio_args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "1", str(out)],
-        capture_output=True, check=True, timeout=30,
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=320x240:r=12:d=2",
+            *audio_args,
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-threads",
+            "1",
+            str(out),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=30,
     )
     info = probe(out)
     # Container duration alone cannot distinguish the two malformed audio streams.
@@ -129,17 +217,25 @@ def _upload_tone(db, data_dir, tenant, frequency):
     rate = 44100
     with wave.open(str(path), "wb") as wav:
         wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
-        wav.writeframes(b"".join(
-            struct.pack("<h", round(8000 * math.sin(2 * math.pi * frequency * n / rate)))
-            for n in range(rate)
-        ))
+        wav.writeframes(
+            b"".join(struct.pack("<h", round(8000 * math.sin(2 * math.pi * frequency * n / rate))) for n in range(rate))
+        )
     payload = path.read_bytes()
     digest = hashlib.sha256(payload).hexdigest()
-    db.add(Upload(
-        id=upload_id, tenant_id=tenant, filename="tone.wav", size_bytes=len(payload),
-        received_bytes=len(payload), status=UploadStatus.READY, container="wav",
-        duration_ms=1000, has_audio=True, sha256=digest,
-    ))
+    db.add(
+        Upload(
+            id=upload_id,
+            tenant_id=tenant,
+            filename="tone.wav",
+            size_bytes=len(payload),
+            received_bytes=len(payload),
+            status=UploadStatus.READY,
+            container="wav",
+            duration_ms=1000,
+            has_audio=True,
+            sha256=digest,
+        )
+    )
     db.flush()
     return str(upload_id), digest
 
@@ -162,9 +258,19 @@ def test_real_creative_motion_two_pinned_cues(make_tenant, data_dir, tmp_path):
             AudioCue(asset_id=first, asset_sha256=d1, start_frame=3, end_frame=9),
             AudioCue(asset_id=second, asset_sha256=d2, start_frame=15, end_frame=21, gain_db=-6),
         ]
-        assert render_creative_motion(
-            db, tenant, data_dir, out, _spec(), cues, variables={"title": "Frame clock"}, timeout_s=60,
-        ) == out
+        assert (
+            render_creative_motion(
+                db,
+                tenant,
+                data_dir,
+                out,
+                _spec(),
+                cues,
+                variables={"title": "Frame clock"},
+                timeout_s=60,
+            )
+            == out
+        )
     info = probe(out)
     _check_motion_stream(info, compile_scene(_spec(), {"title": "Frame clock"}), with_audio=True)
     assert abs(float(info["format"]["duration"]) - 2) <= 1 / 12
@@ -184,31 +290,65 @@ def test_worker_rejects_corrupt_samples_before_atomic_publication(tmp_path, monk
     silent = tmp_path / "silent.mp4"
     subprocess.run(
         [
-            ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=12:d=2",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=2",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "1",
-            "-c:a", "aac", "-movflags", "+faststart", str(valid),
+            ffmpeg,
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x240:r=12:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-threads",
+            "1",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            str(valid),
         ],
-        capture_output=True, check=True, timeout=30,
+        capture_output=True,
+        check=True,
+        timeout=30,
     )
     subprocess.run(
         [ffmpeg, "-v", "error", "-y", "-i", str(valid), "-map", "0:v:0", "-c:v", "copy", "-an", str(silent)],
-        capture_output=True, check=True, timeout=30,
+        capture_output=True,
+        check=True,
+        timeout=30,
     )
     fixture = valid
     if corrupt_stream:
         # Damage only the last encoded packet, leaving the MP4 sample table and clocks intact.
-        packets = json.loads(subprocess.run(
-            [
-                ffprobe, "-v", "error", "-select_streams", corrupt_stream,
-                "-show_packets", "-of", "json", str(valid),
-            ],
-            capture_output=True, check=True, timeout=30,
-        ).stdout)["packets"]
+        packets = json.loads(
+            subprocess.run(
+                [
+                    ffprobe,
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    corrupt_stream,
+                    "-show_packets",
+                    "-of",
+                    "json",
+                    str(valid),
+                ],
+                capture_output=True,
+                check=True,
+                timeout=30,
+            ).stdout
+        )["packets"]
         pos, size = int(packets[-1]["pos"]), int(packets[-1]["size"])
         payload = bytearray(valid.read_bytes())
         assert 0 < pos < pos + size <= len(payload)
-        payload[pos:pos + size] = b"\xff" * size
+        payload[pos : pos + size] = b"\xff" * size
         fixture = tmp_path / "corrupt.mp4"
         fixture.write_bytes(payload)
     scene = compile_scene(_spec(), {"title": "Frame clock"})
@@ -231,8 +371,13 @@ def test_worker_rejects_corrupt_samples_before_atomic_publication(tmp_path, monk
     def run():
         # No audio upload references: staging does not access the DB in this case.
         return render_creative_motion(
-            None, uuid.uuid4(), tmp_path, out, _spec(),
-            variables={"title": "Frame clock"}, timeout_s=30,
+            None,
+            uuid.uuid4(),
+            tmp_path,
+            out,
+            _spec(),
+            variables={"title": "Frame clock"},
+            timeout_s=30,
         )
 
     if corrupt_stream:
