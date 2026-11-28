@@ -252,3 +252,87 @@ def test_openrouter_images_follow_canvas_and_report_cost(tmp_path, canvas, ratio
     assert (found[0].width, found[0].height) == size
     assert sent[0]["image_config"] == {"aspect_ratio": ratio} and sent[0]["modalities"] == ["image", "text"]
     assert Path(found[0].path).exists() and Path(found[0].thumb).exists()
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_calls", "passed"),
+    [
+        ("valid", 1, True),
+        ("low", 1, False),
+        ("text", 1, False),
+        ("missing_score", 1, False),
+        ("duplicate_score", 1, False),
+        ("wrong_index", 1, False),
+        ("cap", 0, False),
+        ("cap_race", 1, False),
+        ("missing_asset", 0, False),
+        ("wrong_source", 0, False),
+    ],
+)
+def test_bound_doodle_requires_exact_vision_review(monkeypatch, case, expected_calls, passed):
+    from types import SimpleNamespace
+
+    from tests import director_fixtures as fx
+    from video_studio.director import media
+    from video_studio.director.llm import CapReached
+    from video_studio.director.models import AssetSet, Candidate, CandidateScore, ShotList, VisionVerdict
+
+    shots = ShotList.model_validate(next(r["reply"] for r in fx.scripted() if r["step"] == "shots"))
+    shot = shots.shots[0]
+    shots = shots.model_copy(update={"shots": [shot]})
+    ctx = SimpleNamespace(
+        deps=SimpleNamespace(fallback_media=SimpleNamespace(name="doodle")),
+        director=SimpleNamespace(can_afford=lambda role: case != "cap"),
+        check_cancelled=lambda stage: None,
+        artifacts={"shots": shots},
+    )
+    candidate = Candidate(
+        id="local", source="procedural" if case == "wrong_source" else media.DOODLE_SOURCE,
+        kind="image", thumb="thumb.jpg", path="scene.png", license="generated",
+    )
+    score = CandidateScore(
+        index=1 if case == "wrong_index" else 0,
+        relevance=4 if case == "low" else 8, quality=8, style=8,
+        text_in_image=case == "text",
+    )
+    calls = []
+
+    def judge(*args):
+        calls.append(args)
+        if case == "cap_race":
+            raise CapReached("fixture cap")
+        scores = [] if case == "missing_score" else [score, score] if case == "duplicate_score" else [score]
+        return VisionVerdict(candidates=scores, better_query="must not substitute")
+
+    monkeypatch.setattr(media, "judge_candidates", judge)
+    monkeypatch.setattr(media, "candidates_for", lambda *a, **kw: pytest.fail("must not replace a bound scene"))
+    judged = media._judge_shot(ctx, shot, "line", shots.style, [] if case == "missing_asset" else [candidate])
+    gate = media.gate_vision(ctx, AssetSet(choices=media._assign([judged])))
+    assert gate.passed is passed
+    assert not gate.degraded
+    assert len(calls) == expected_calls
+    assert judged.attempts == 1
+
+
+def test_bound_doodle_gate_rejects_borrowed_or_incomplete_choices():
+    from types import SimpleNamespace
+
+    from tests import director_fixtures as fx
+    from video_studio.director import media
+    from video_studio.director.models import AssetSet, Candidate, CandidateScore, ShotChoice, ShotList
+
+    shots = ShotList.model_validate(next(r["reply"] for r in fx.scripted() if r["step"] == "shots"))
+    ctx = SimpleNamespace(
+        deps=SimpleNamespace(fallback_media=SimpleNamespace(name="doodle")),
+        artifacts={"shots": shots},
+    )
+    score = CandidateScore(index=0, relevance=8, quality=8, style=8)
+    candidate = Candidate(id="local", source=media.DOODLE_SOURCE, kind="image", thumb="t", license="generated")
+    choices = [
+        ShotChoice(shot=s.id, attempts=1, candidate=candidate, score=score.total, scores=[score])
+        for s in shots.shots
+    ]
+    assert media.gate_vision(ctx, AssetSet(choices=choices)).passed
+    assert not media.gate_vision(ctx, AssetSet(choices=choices[:-1])).passed
+    choices[1] = choices[1].model_copy(update={"reason": "borrowed from s1"})
+    assert not media.gate_vision(ctx, AssetSet(choices=choices)).passed

@@ -721,13 +721,42 @@ class _Judged:
         self.fallback: list[tuple[float, Candidate]] = []
 
 
+def _doodle_mode(ctx: Ctx) -> bool:
+    return getattr(ctx.deps.fallback_media, "name", None) == "doodle"
+
+
+def _judge_doodle(ctx: Ctx, shot: Shot, line: str, style, pool: list[Candidate]) -> _Judged:
+    """A bound manifest cannot be repaired by substituting another shot or query."""
+    j = _Judged(shot)
+    j.attempts = 1
+    ctx.check_cancelled("vision")
+    if len(pool) != 1 or pool[0].source != DOODLE_SOURCE or not ctx.director.can_afford("vision"):
+        return j
+    try:
+        verdict = judge_candidates(ctx, shot, line, style, pool, 1)
+    except CapReached:
+        return j
+    ctx.check_cancelled("vision")
+    # One candidate means exactly one score at index zero; incomplete or ambiguous replies fail closed.
+    if len(verdict.candidates) != 1 or verdict.candidates[0].index != 0:
+        return j
+    score = verdict.candidates[0]
+    j.scores = [score]
+    j.best = score.total
+    if _passes(score):
+        j.ranked = [(score.total, pool[0])]
+    return j
+
+
 def _judge_shot(ctx: Ctx, shot: Shot, line: str, style, pool: list[Candidate]) -> _Judged:
+    if _doodle_mode(ctx):
+        return _judge_doodle(ctx, shot, line, style, pool)
     j = _Judged(shot)
     max_attempts = 1 + ctx.director.config.max_retries
     cands, seen = pool, {c.id for c in pool}
     for attempt in range(1, max_attempts + 1):
         j.attempts = attempt
-        if cands and (cands[0].source in {"procedural", DOODLE_SOURCE} or not ctx.director.can_afford("vision")):
+        if cands and (cands[0].source == "procedural" or not ctx.director.can_afford("vision")):
             j.unjudged = cands[0]
             return j
         verdict = None
@@ -876,7 +905,9 @@ def run_vision(ctx: Ctx, feedback: str) -> AssetSet:
 
     with ThreadPoolExecutor(WORKERS) as ex:
         judged = list(ex.map(judge, shots.shots))
-    choices = _borrow(shots, _subject_only(shots, _assign(judged), judged))
+    choices = _assign(judged)
+    if not _doodle_mode(ctx):
+        choices = _borrow(shots, _subject_only(shots, choices, judged))
 
     def fetch(choice: ShotChoice) -> ShotChoice:
         c = choice.candidate
@@ -896,6 +927,28 @@ def run_vision(ctx: Ctx, feedback: str) -> AssetSet:
 
 def gate_vision(ctx: Ctx, assets: AssetSet) -> GateResult:
     shots: ShotList = ctx.artifacts["shots"]  # type: ignore[assignment]
+    if _doodle_mode(ctx):
+        # No degraded, borrowed, dropped, or subject-only approval for a fixed illustration manifest.
+        expected = [s.id for s in shots.shots]
+        if [c.shot for c in assets.choices] != expected:
+            return checked(["doodle vision must cover every planned shot in order"])
+        problems = [
+            f"{c.shot}: bound illustration did not pass vision QA"
+            for c in assets.choices
+            if c.candidate is None
+            or c.candidate.source != DOODLE_SOURCE
+            or c.dropped
+            or c.reason
+            or len(c.scores) != 1
+            or c.scores[0].index != 0
+            or not _passes(c.scores[0])
+            or c.score != c.scores[0].total
+        ]
+        gate = checked(problems)
+        gate.threshold = PASS_RELEVANCE
+        if not problems:
+            gate.score = round(sum(c.score for c in assets.choices if c.score is not None) / len(expected), 2)
+        return gate
     ok = {c.shot for c in assets.choices if c.candidate is not None}
     problems = []
     beats: dict[str, list[Shot]] = {}

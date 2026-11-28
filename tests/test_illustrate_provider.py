@@ -219,7 +219,11 @@ def test_director_doodle_renders_two_scene_landscape_mp4(tmp_path, chromium):
     providers = build_providers(settings)
     deps = providers.director
     assert deps is not None and deps.fallback_media is providers.media and deps.stock is None
-    offline, chat = fx.deps([])
+    vision_replies = [
+        {"step": step, "reply": {**replies[step], "candidates": replies[step]["candidates"][:1]}}
+        for step in ("vision:s1:1", "vision:s2:1")
+    ]
+    offline, chat = fx.deps(vision_replies)
     deps.chat = offline.chat
     ctx = Ctx(
         topic="Why octopuses are so intelligent",
@@ -266,11 +270,12 @@ def test_director_doodle_renders_two_scene_landscape_mp4(tmp_path, chromium):
     )
     ctx.artifacts["assets"] = media.run_assets(ctx, "")
     ctx.artifacts["vision"] = media.run_vision(ctx, "")
+    assert media.gate_vision(ctx, ctx.artifacts["vision"]).passed
     assembly = assemble.run_assembly(ctx, "")
     timeline = Timeline.model_validate_json((ctx.job_dir / assembly.timeline).read_text())
     assert len(timeline.visuals()) == 2
     assert [cap.text for cap in timeline.captions()] == captions
-    assert chat.calls == []
+    assert sorted(chat.calls) == ["vision:s1:1", "vision:s2:1"]
     for clip in timeline.visuals():
         asset = timeline.asset(clip.asset_id)
         assert asset.provenance.model_dump(exclude_none=True) == {"source": "doodle-kit", "license": "generated"}
