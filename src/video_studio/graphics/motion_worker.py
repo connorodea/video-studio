@@ -17,6 +17,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from video_studio.graphics.audio_clock import AudioClockError, verify_audio_clock
 from video_studio.graphics.audio_stage import stage_motion_audio
 from video_studio.graphics.creative_spec import CreativeSpec, compile_scene
 from video_studio.graphics.motion_audio import AudioCue, build_motion_timeline
@@ -112,11 +113,18 @@ def _verify_audio_prefix(path: Path, duration_ms: int, *, timeout_s: int) -> Non
 
     MP3 duration includes encoder delay/padding; the mixer silently pads short
     decoded input. Decode only the required prefix using the mixer's resampling
-    and trim, then count mono PCM samples (bounded by the 120-second scene cap).
+    and trim, then count contiguous mono PCM samples (bounded by the scene cap).
     """
     if type(duration_ms) is not int or not 0 < duration_ms <= 120_000:
         raise RenderError("invalid creative audio prefix duration")
     seconds = f"{duration_ms / 1000:.3f}"
+    # A timestamp gap followed by an equal overlap can preserve sample count.
+    # In a 1/44100 time base, register 0 tracks the decoded sample cursor;
+    # register 1 latches the first missing/discontinuous timestamp. Drop that
+    # frame and the remainder, so the existing length check fails closed.
+    clock_filter = (
+        "asettb=1/44100,aselect='if(isnan(pts)+gt(abs(pts-ld(0)),1),st(1,1),0);st(0,ld(0)+samples_n);not(ld(1))'"
+    )
     try:
         proc = subprocess.run(
             [
@@ -136,7 +144,7 @@ def _verify_audio_prefix(path: Path, duration_ms: int, *, timeout_s: int) -> Non
                 "-map",
                 "0:a:0",
                 "-af",
-                f"aresample=44100,aformat=channel_layouts=stereo,atrim=0:{seconds}",
+                f"aresample=44100,aformat=channel_layouts=stereo,atrim=0:{seconds},{clock_filter}",
                 "-t",
                 seconds,
                 "-ac",
@@ -156,7 +164,7 @@ def _verify_audio_prefix(path: Path, duration_ms: int, *, timeout_s: int) -> Non
     if proc.returncode or len(proc.stdout) % 2:
         raise RenderError("creative audio prefix could not be decoded")
     if abs(len(proc.stdout) // 2 - round(duration_ms * 44100 / 1000)) > 1:
-        raise RenderError("decoded audio is shorter than its requested interval")
+        raise RenderError("decoded audio is shorter than its requested interval or has a discontinuous sample clock")
 
 
 def render_creative_motion(
@@ -219,5 +227,9 @@ def render_creative_motion(
             _check_motion_stream(probe(candidate), scene, with_audio=True)
             _check_video_cadence(candidate, scene, timeout_s=timeout_s)
             _verify_decodable(candidate, timeout_s=timeout_s)
+            try:
+                verify_audio_clock(candidate, scene.frame_count, scene.fps, timeout_s=timeout_s)
+            except AudioClockError as exc:
+                raise RenderError("creative motion output failed decoded audio sample clock") from exc
             candidate.replace(out)
     return out
