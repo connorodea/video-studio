@@ -82,3 +82,55 @@ def test_valid_text_metadata_finalizes_without_rewriting_upload(tmp_path):
     assert digest == hashlib.sha256(data).hexdigest()
     assert dest.read_bytes() == data
     assert not part.exists()
+
+
+@pytest.fixture(params=["PNG", "JPEG"])
+def broken_exif_image(request):
+    if request.param == "PNG":
+        # TIFF header lacks its four-byte IFD offset.
+        exif = bytes.fromhex("4578696600004d4d002a")
+    else:
+        # Malformed TIFF field plus orientation 6 triggers EXIF reserialization.
+        exif = bytes.fromhex(
+            "4578696600004d4d002a000000080002012000020000000500000026"
+            "01120003000000010006000000000000746573740000"
+        )
+    out = io.BytesIO()
+    Image.new("RGB", (32, 24), "red").save(out, format=request.param, exif=exif)
+    return request.param.lower(), out.getvalue()
+
+
+@pytest.mark.parametrize("decode", [decode_image, canonical_png])
+def test_malformed_binary_exif_is_rejected(broken_exif_image, decode):
+    _, data = broken_exif_image
+    with pytest.raises(ValueError, match="invalid raster image"):
+        decode(data)
+
+
+def test_malformed_binary_exif_removes_partial_upload(broken_exif_image, tmp_path):
+    extension, data = broken_exif_image
+    part, dest = tmp_path / "source.part", tmp_path / "source"
+    part.write_bytes(data)
+    with pytest.raises(UploadRejected, match="bounded single-frame"):
+        finalize(part, dest, 60, image_filename=f"still.{extension}")
+    assert not part.exists()
+    assert not dest.exists()
+
+
+@pytest.mark.parametrize("format_name", ["PNG", "JPEG"])
+def test_valid_binary_exif_upload_preserves_bytes_and_display_dimensions(format_name, tmp_path):
+    exif = Image.Exif()
+    exif[274] = 6
+    out = io.BytesIO()
+    Image.new("RGB", (32, 24), "red").save(out, format=format_name, exif=exif)
+    data = out.getvalue()
+    part, dest = tmp_path / "source.part", tmp_path / "source"
+    part.write_bytes(data)
+    info, digest = finalize(part, dest, 60, image_filename=f"still.{format_name.lower()}")
+    assert (info.container, info.width, info.height) == (format_name.lower(), 24, 32)
+    assert digest == hashlib.sha256(data).hexdigest()
+    assert dest.read_bytes() == data
+    assert not part.exists()
+    with Image.open(io.BytesIO(canonical_png(data))) as result:
+        assert result.size == (24, 32)
+        assert not result.getexif()
