@@ -32,6 +32,7 @@ from pathlib import Path
 from PIL import Image
 
 from video_studio.graphics.scene import TEMPLATE_NAMES, SceneSpec
+from video_studio.graphics.video_clock import FrameClockError, verify_scene_video
 
 GRAPHICS_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = GRAPHICS_DIR / "templates"
@@ -318,13 +319,16 @@ def _ffmpeg_command(ffmpeg: str, spec: SceneSpec, target: Path) -> list[str]:
 
 
 def _verify_still(spec: SceneSpec, path: Path) -> None:
-    """Refuse corrupt, empty or wrong-sized still artifacts before atomic publication."""
-    expected = STILL_FORMATS[path.suffix]
+    verify_still_image(path, STILL_FORMATS[path.suffix], (spec.width, spec.height), MAX_FRAME_BYTES)
+
+
+def verify_still_image(path: Path, expected: str, size: tuple[int, int], max_bytes: int) -> None:
+    """Check container integrity and decode the single frame before publication or cache reuse."""
     try:
-        if not 0 < path.stat().st_size <= MAX_FRAME_BYTES:
+        if not 0 < path.stat().st_size <= max_bytes:
             raise ValueError("invalid still file size")
         with Image.open(path, formats=[expected]) as image:
-            if image.format != expected or image.size != (spec.width, spec.height):
+            if image.format != expected or image.size != size:
                 raise ValueError("still format or dimensions do not match scene")
             if getattr(image, "n_frames", 1) != 1:
                 raise ValueError("still output contains multiple frames")
@@ -550,6 +554,8 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
     output_format = _output_format(spec, out)
     if not 0 < timeout_s <= MAX_TIMEOUT_S:
         raise ValueError(f"timeout_s must be in (0, {MAX_TIMEOUT_S:g}]")
+    if output_format not in STILL_FORMATS and shutil.which("ffprobe") is None:
+        raise GraphicsRenderError("ffprobe is required to verify encoded scene video")
     ok, reason = browser_status()
     if not ok:
         raise GraphicsRenderError(f"Chromium unavailable: {reason}")
@@ -607,6 +613,7 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
             for proc in (capture, encoder):
                 _kill_proc_group(proc)
 
+        deadline = time.monotonic() + timeout_s
         watchdog = threading.Timer(timeout_s, expire)
         watchdog.start()
         stream_exc: Exception | None = None
@@ -654,6 +661,13 @@ def render_scene(spec: SceneSpec, out_path: Path, *, timeout_s: float = DEFAULT_
 
         if output_format in STILL_FORMATS:
             _verify_still(spec, staging)
+        else:
+            try:
+                verify_scene_video(staging, spec, timeout_s=max(0.0, deadline - time.monotonic()))
+            except FrameClockError as exc:
+                if isinstance(exc.__cause__, subprocess.TimeoutExpired):
+                    raise GraphicsRenderError(f"render exceeded {timeout_s:g}s wall-clock limit") from exc
+                raise GraphicsRenderError("invalid encoded scene video") from exc
         os.replace(staging, out)
     finally:
         shutil.rmtree(work, ignore_errors=True)
