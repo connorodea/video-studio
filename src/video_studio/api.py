@@ -840,7 +840,7 @@ def _upload_job(db: Session, tenant_id: uuid.UUID, body: JobCreate, idempotency_
     from pathlib import PurePath
 
     from video_studio.db import Upload, UploadStatus
-    from video_studio.ingest import is_audio
+    from video_studio.ingest import is_audio, upload_kind
 
     # Locked so the expiry sweep cannot delete it between this check and the job's commit.
     upload = db.execute(
@@ -852,6 +852,9 @@ def _upload_job(db: Session, tenant_id: uuid.UUID, body: JobCreate, idempotency_
     if upload.status != UploadStatus.READY:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, f"upload is {upload.status.value}, not ready")
+    if upload_kind(upload.filename) == "image":
+        db.rollback()
+        raise _unprocessable("source_upload_id", "captioning requires a video upload")
     if is_audio(upload.filename):
         db.rollback()
         raise _unprocessable("source_upload_id", "this upload is audio; pass it as voiceover_upload_id with a topic")
@@ -2151,6 +2154,7 @@ from video_studio.graphql_api import router as _graphql_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
 from video_studio.studio_api import router as _studio_router  # noqa: E402
+from video_studio.studio_workflow_api import router as _studio_workflow_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402
 
@@ -2172,3 +2176,4 @@ app.include_router(_agent_cost_router)
 app.include_router(_graphql_router)
 app.include_router(_fish_agent_router)
 app.include_router(_studio_router)
+app.include_router(_studio_workflow_router)

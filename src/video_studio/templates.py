@@ -23,6 +23,14 @@ class Template(BaseModel, frozen=True):
     words_per_caption: int = Field(ge=2, le=6)
     tts_words_per_minute: int = Field(ge=130, le=200, description="Narration speed used to time captions")
     tail_ms: int = Field(ge=300, le=1500, description="Extra hold time appended to each caption")
+    director_max_narration_s: int | None = Field(
+        default=None,
+        ge=75,
+        le=180,
+        description=(
+            "Opt-in director narration ceiling; still bounded by the existing plan. None keeps the short default."
+        ),
+    )
     effects: EffectsSpec | None = Field(
         default=None,
         description="FilmFusion effects (transitions, textures, grade, font, SFX, music); need VS_EFFECTS_DIR",

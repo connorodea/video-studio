@@ -69,7 +69,7 @@ class DirectorDeps:
     images_fallback: ImageSource | None = None  # used when `images` is unavailable or fails (OpenRouter images)
     researcher: "Researcher | None" = None
     aligner: Callable[[], Aligner | None] = lambda: None
-    # Offline fallback when no stock source is configured: one procedural still per shot.
+    # Offline fallback when no stock source is configured: one still per shot.
     fallback_media: MediaProvider | None = None
     # The job's chosen Kokoro voice (POST /v1/jobs `voice`); None uses the template's voice.
     voice: str | None = None
@@ -90,6 +90,7 @@ class Ctx:
     sheet: "FactSheet | None" = None
     ai_rescues: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    check_cancelled: Callable[[str], None] = lambda _stage: None
 
     def take_ai_shot(self) -> bool:
         """Reserve one AI image for a stock shot nothing matched; planned AI shots and rescues share the limit."""
