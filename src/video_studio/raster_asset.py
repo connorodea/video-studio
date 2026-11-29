@@ -29,7 +29,7 @@ def decode_image(source: bytes) -> Image.Image:
             # A fresh image prevents EXIF, ICC, textual and other source metadata
             # from surviving re-encoding. Pixel alpha is preserved.
             return Image.frombytes("RGBA", rgba.size, rgba.tobytes())
-    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+    except (OSError, SyntaxError, TypeError, Image.DecompressionBombError) as exc:
         raise ValueError("invalid raster image") from exc
 
 
