@@ -92,12 +92,20 @@ render_creative_motion(
 )
 ```
 
-Each visual asset uses a tenant upload UUID and a SHA-256 digest. The worker
+Each visual asset uses a tenant upload UUID and the original file’s SHA-256 digest.
+Use `kind="image"` for uploaded stills and `kind="video"` for footage. The worker
 replaces its path with a private copy of the verified upload. Use zero source
 offset and `motion="none"` to play footage from the first frame. Every clip
 must cover its requested frames, including its share of an outgoing transition.
 Set a cut's `at_ms` to the start of the incoming clip. The renderer centers the
 transition on that boundary and fits its duration to the two adjacent clips.
+
+An image clip can use the canonical still motions, including `zoom_in`, `pan_left`
+and `pan_right`. Supply its hold with `duration_ms`. For an image overlay, set the
+design layer's `asset_id` to the upload UUID and `asset_sha256` to its original
+digest. Omit `resolved_images` to have the worker fetch the active image uploads
+from tenant storage. Trusted callers can still supply a complete authorized byte
+mapping for logical design asset IDs.
 
 The generated alpha track sits above footage and below captions and cards.
 Supply audio as pinned `AudioCue` entries with start and end frames and gain

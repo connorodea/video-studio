@@ -198,7 +198,8 @@ def test_footage_failure_preserves_output(make_tenant, data_dir, tmp_path, monke
 
 
 @pytest.mark.parametrize(
-    "case", ["clock", "canvas", "audio", "font", "effects", "extra_asset", "image", "motion", "cut", "duplicate_cut"]
+    "case",
+    ["clock", "canvas", "audio", "font", "effects", "extra_asset", "unused_audio", "motion", "cut", "duplicate_cut"],
 )
 def test_footage_plan_refused_before_io(tmp_path, case):
     def asset():
@@ -223,8 +224,8 @@ def test_footage_plan_refused_before_io(tmp_path, case):
         picture.effects = Effects(seed="test", assets=[])
     elif case == "extra_asset":
         picture.assets.append(asset())
-    elif case == "image":
-        picture.assets[0].kind = "image"
+    elif case == "unused_audio":
+        picture.assets[0].kind = "audio"
     elif case == "motion":
         picture.visuals()[0].motion = "pan_left"
     elif case == "cut":

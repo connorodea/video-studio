@@ -10,13 +10,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import io
 import json
 from collections.abc import Mapping
 from importlib.resources import files
 from typing import Annotated, Literal
 
-from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from video_studio.graphics.scene import (
@@ -26,17 +24,15 @@ from video_studio.graphics.scene import (
     MAX_WIDTH,
     SceneSpec,
 )
+from video_studio.raster_asset import MAX_IMAGE_SOURCE_BYTES, canonical_png
 
 MAX_LAYERS = 64
 MAX_KEYFRAMES = 64
 MAX_TEXT = 2048
 MAX_SPEC_BYTES = 128 * 1024
 MAX_IMAGE_ASSETS = 8
-MAX_IMAGE_SOURCE_BYTES = 512 * 1024
 MAX_TOTAL_IMAGE_SOURCE_BYTES = 1024 * 1024
 MAX_TOTAL_EMBEDDED_PNG_BYTES = 512 * 1024
-MAX_IMAGE_DIMENSION = 2048
-MAX_IMAGE_PIXELS = 4_000_000
 # Bound the entire generated HTML separately from the unbound composition.
 MAX_BOUND_JSON_BYTES = 768 * 1024
 # One pinned bundled font fits within SceneSpec's unchanged one-million-character
@@ -149,13 +145,13 @@ class CreativeSpec(_StrictModel):
             raise ValueError("duplicate layer id")
         if any(layer.end_frame > self.frame_count for layer in self.layers):
             raise ValueError("layer ends after composition")
-        _image_refs(self)
+        image_refs(self)
         if len(self.model_dump_json().encode("utf-8")) > MAX_SPEC_BYTES:
             raise ValueError("composition exceeds encoded size budget")
         return self
 
 
-def _image_refs(spec: CreativeSpec) -> dict[str, str]:
+def image_refs(spec: CreativeSpec) -> dict[str, str]:
     refs: dict[str, str] = {}
     for layer in spec.layers:
         if isinstance(layer, ImageLayer):
@@ -167,33 +163,8 @@ def _image_refs(spec: CreativeSpec) -> dict[str, str]:
     return refs
 
 
-def _canonical_png(source: bytes) -> bytes:
-    """Decode only bounded, single-frame PNG/JPEG; discard metadata and trailing data."""
-    try:
-        with Image.open(io.BytesIO(source), formats=["PNG", "JPEG"]) as image:
-            if (
-                not 1 <= image.width <= MAX_IMAGE_DIMENSION
-                or not 1 <= image.height <= MAX_IMAGE_DIMENSION
-                or image.width * image.height > MAX_IMAGE_PIXELS
-                or getattr(image, "n_frames", 1) != 1
-            ):
-                raise ValueError("image dimensions or frame count exceed budget")
-            image.verify()
-        with Image.open(io.BytesIO(source), formats=["PNG", "JPEG"]) as image:
-            image.load()
-            rgba = ImageOps.exif_transpose(image).convert("RGBA")
-            # A fresh image prevents EXIF, ICC, textual and other source metadata
-            # from surviving re-encoding. Pixel alpha is preserved.
-            clean = Image.frombytes("RGBA", rgba.size, rgba.tobytes())
-            out = io.BytesIO()
-            clean.save(out, format="PNG", compress_level=6)
-            return out.getvalue()
-    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise ValueError("invalid raster image") from exc
-
-
 def _bind_images(spec: CreativeSpec, resolved_images: Mapping[str, bytes] | None) -> dict[str, str]:
-    refs = _image_refs(spec)
+    refs = image_refs(spec)
     supplied = {} if resolved_images is None else dict(resolved_images)
     if set(supplied) != set(refs):
         raise ValueError("resolved images must match referenced asset ids exactly")
@@ -209,7 +180,7 @@ def _bind_images(spec: CreativeSpec, resolved_images: Mapping[str, bytes] | None
     total_png = 0
     result: dict[str, str] = {}
     for asset_id in sorted(refs):
-        png = _canonical_png(supplied[asset_id])
+        png = canonical_png(supplied[asset_id])
         total_png += len(png)
         if total_png > MAX_TOTAL_EMBEDDED_PNG_BYTES:
             raise ValueError("composition exceeds embedded PNG budget")

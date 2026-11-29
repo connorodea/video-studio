@@ -20,7 +20,8 @@ from sqlalchemy.orm import Session
 
 from video_studio.graphics.audio_clock import AudioClockError, verify_audio_clock
 from video_studio.graphics.audio_stage import stage_motion_audio
-from video_studio.graphics.creative_spec import CreativeSpec, compile_scene
+from video_studio.graphics.creative_spec import CreativeSpec, compile_scene, image_refs
+from video_studio.graphics.image_stage import stage_creative_images
 from video_studio.graphics.motion_audio import AudioCue, attach_motion_audio, build_motion_timeline
 from video_studio.graphics.render import render_scene
 from video_studio.graphics.scene import SceneSpec
@@ -169,7 +170,7 @@ def _verify_audio_prefix(path: Path, duration_ms: int, *, timeout_s: int) -> Non
         raise RenderError("decoded audio is shorter than its requested interval or has a discontinuous sample clock")
 
 
-def _footage_pins(picture: Timeline, scene: SceneSpec) -> dict[str, str]:
+def _footage_pins(picture: Timeline, scene: CreativeSpec) -> dict[str, str]:
     """Accept only picture uploads that will be replaced in the private snapshot."""
     if (picture.width, picture.height, picture.fps, picture.duration_ms) != (
         scene.width,
@@ -181,15 +182,15 @@ def _footage_pins(picture: Timeline, scene: SceneSpec) -> dict[str, str]:
     if picture.audio() or picture.caption_font is not None or picture.effects is not None:
         raise ValueError("footage requires staged audio cues and cannot reference external effects or fonts")
     clips = picture.visuals()
-    pins = {asset.id: asset.sha256 for asset in picture.assets}
-    if not clips or set(pins) != {clip.asset_id for clip in clips} or any(a.kind != "video" for a in picture.assets):
-        raise ValueError("footage must contain only referenced video uploads")
-    if any(clip.motion != "none" for clip in clips):
+    kinds = {asset.id: asset.kind for asset in picture.assets}
+    if not clips or set(kinds) != {clip.asset_id for clip in clips} or "audio" in kinds.values():
+        raise ValueError("footage must contain only referenced video and image uploads")
+    if any(kinds[clip.asset_id] == "video" and clip.motion != "none" for clip in clips):
         raise ValueError("uploaded footage uses source motion")
     cut_points = {cut.at_ms for cut in picture.cuts}
     if len(cut_points) != len(picture.cuts) or not cut_points <= {clip.start_ms for clip in clips[1:]}:
         raise ValueError("each transition must select a unique scene boundary")
-    return pins
+    return {asset.id: asset.sha256 for asset in picture.assets if asset.kind == "video"}
 
 
 def render_creative_motion(
@@ -219,10 +220,12 @@ def render_creative_motion(
         raise ValueError("creative motion output must be .mp4")
     if type(timeout_s) is not int or not 1 <= timeout_s <= 3600:
         raise ValueError("timeout_s must be an integer in [1, 3600]")
-    scene = compile_scene(
-        spec, variables, resolved_images=resolved_images, transparent_motion=footage_timeline is not None
-    )
-    pins = _footage_pins(footage_timeline, scene) if footage_timeline is not None else {}
+    pins = _footage_pins(footage_timeline, spec) if footage_timeline is not None else {}
+    image_pins = image_refs(spec) if resolved_images is None else {}
+    if footage_timeline is not None:
+        for asset in footage_timeline.assets:
+            if asset.kind == "image" and image_pins.setdefault(asset.id, asset.sha256) != asset.sha256:
+                raise ValueError("conflicting image digests for the overlay and picture")
     cues = tuple(cues)
     # Use a private directory on the output filesystem, so publication is atomic.
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -230,6 +233,15 @@ def render_creative_motion(
         root = Path(directory)
         motion = root / ("overlay.mov" if footage_timeline is not None else "motion.mp4")
         with ExitStack() as stack:
+            images = stack.enter_context(
+                stage_creative_images(db, tenant_id, data_dir, root, image_pins, object_store=object_store)
+            )
+            layer_images = resolved_images
+            if layer_images is None:
+                layer_images = {key: images[key].source.read_bytes() for key in image_refs(spec)}
+            scene = compile_scene(
+                spec, variables, resolved_images=layer_images, transparent_motion=footage_timeline is not None
+            )
             audio = stack.enter_context(
                 stage_motion_audio(db, tenant_id, data_dir, root, cues, object_store=object_store)
             )
@@ -243,10 +255,10 @@ def render_creative_motion(
                 )
                 timeline = build_motion_timeline(scene, visual, cues, resolved_audio=audio)
             else:
+                assets = [images[a.id].asset if a.kind == "image" else a for a in footage_timeline.assets]
+                snapshot = footage_timeline.model_copy(update={"assets": assets}, deep=True)
                 picture, strict_ids = stack.enter_context(
-                    stage_timeline_footage(
-                        db, tenant_id, data_dir, root, footage_timeline, pins, object_store=object_store
-                    )
+                    stage_timeline_footage(db, tenant_id, data_dir, root, snapshot, pins, object_store=object_store)
                 )
                 timeline = attach_motion_audio(picture, cues, resolved_audio=audio)
             # Validate all requested source prefixes before the browser captures a frame.
