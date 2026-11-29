@@ -1,8 +1,10 @@
+import hashlib
 import io
 
 import pytest
 from PIL import Image, PngImagePlugin
 
+from video_studio.ingest import UploadRejected, finalize
 from video_studio.raster_asset import canonical_png, decode_image
 
 
@@ -51,3 +53,32 @@ def test_valid_jpeg_orientation_is_preserved():
     with decode_image(out.getvalue()) as decoded:
         assert decoded.size == (24, 32)
         assert not decoded.getexif()
+
+
+@pytest.mark.parametrize("key", ["xmp", "transparency"])
+def test_invalid_metadata_rejects_and_removes_partial_upload(key, tmp_path):
+    metadata = PngImagePlugin.PngInfo()
+    metadata.add_text(key, "not structured metadata")
+    buffer = io.BytesIO()
+    Image.new("RGB", (32, 32), "red").save(buffer, format="PNG", pnginfo=metadata)
+    part, dest = tmp_path / "source.part", tmp_path / "source"
+    part.write_bytes(buffer.getvalue())
+    with pytest.raises(UploadRejected, match="bounded single-frame"):
+        finalize(part, dest, 60, image_filename="still.png")
+    assert not part.exists()
+    assert not dest.exists()
+
+
+def test_valid_text_metadata_finalizes_without_rewriting_upload(tmp_path):
+    metadata = PngImagePlugin.PngInfo()
+    metadata.add_text("Comment", "ordinary text")
+    buffer = io.BytesIO()
+    Image.new("RGB", (32, 32), "red").save(buffer, format="PNG", pnginfo=metadata)
+    data = buffer.getvalue()
+    part, dest = tmp_path / "source.part", tmp_path / "source"
+    part.write_bytes(data)
+    info, digest = finalize(part, dest, 60, image_filename="still.png")
+    assert (info.container, info.width, info.height) == ("png", 32, 32)
+    assert digest == hashlib.sha256(data).hexdigest()
+    assert dest.read_bytes() == data
+    assert not part.exists()
