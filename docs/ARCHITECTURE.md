@@ -85,7 +85,7 @@ POST /v1/jobs {source_upload_id, captions} ──> worker ──> caption_pipeli
    cut         edit_ops.build_edl: pauses/fillers/retakes out, never inside a word  edl.json
    captions    caption_styles: pages, animation frames, hook card, zoom track       captions.json, captions.srt
    render      ONE ffmpeg pass: trim/atrim per EDL segment → concat → crop 9:16 →
-               still camera → overlay caption PNG track (concat demuxer) → loudnorm      output.mp4, timeline.json
+               zoompan → overlay caption PNG track (concat demuxer) → loudnorm      output.mp4, timeline.json
 ```
 
 - **One EDL for both streams.** Video and audio are cut with the same `trim`/`atrim` ranges, snapped to the
