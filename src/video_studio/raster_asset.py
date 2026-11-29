@@ -26,6 +26,12 @@ def decode_image(source: bytes) -> Image.Image:
             image.verify()
         with Image.open(io.BytesIO(source), formats=["PNG", "JPEG"]) as image:
             image.load()
+            # The validated PNG IHDR stores bit depth and color type at bytes 24–25.
+            # Pillow reduces RGB16 to RGB8 on load, so comparing the original
+            # tRNS key against those reduced samples can erase or invent alpha.
+            # Reject this unsupported combination rather than misrender an asset.
+            if image.format == "PNG" and source[24:26] == b"\x10\x02" and "transparency" in image.info:
+                raise ValueError("16-bit RGB color-key transparency is unsupported; use RGBA PNG")
             oriented = ImageOps.exif_transpose(image)
             if oriented.mode in ("I;16", "I;16L", "I;16B"):
                 # Pillow's direct RGBA conversion clips 16-bit grayscale to 255
