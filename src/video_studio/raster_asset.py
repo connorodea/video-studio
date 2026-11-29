@@ -33,6 +33,15 @@ def decode_image(source: bytes) -> Image.Image:
             if image.format == "PNG" and source[24:26] == b"\x10\x02" and "transparency" in image.info:
                 raise ValueError("16-bit RGB color-key transparency is unsupported; use RGBA PNG")
             oriented = ImageOps.exif_transpose(image)
+            if image.format == "PNG" and source[24:26] in (b"\x02\x00", b"\x04\x00"):
+                # Pillow expands 2/4-bit grayscale samples to L but retains the
+                # original tRNS sample. Scale the key into the same sample space.
+                transparency = oriented.info.get("transparency")
+                if transparency is not None:
+                    maximum = (1 << source[24]) - 1
+                    if type(transparency) is not int or not 0 <= transparency <= maximum:
+                        raise ValueError("invalid raster image")
+                    oriented.info["transparency"] = transparency * 255 // maximum
             if oriented.mode in ("I;16", "I;16L", "I;16B"):
                 # Pillow's direct RGBA conversion clips 16-bit grayscale to 255
                 # and compares transparency after losing the original sample.
