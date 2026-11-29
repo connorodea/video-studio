@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import uuid
 from collections.abc import Mapping, Sequence
+from contextlib import ExitStack
 from fractions import Fraction
 from pathlib import Path
 
@@ -20,13 +21,14 @@ from sqlalchemy.orm import Session
 from video_studio.graphics.audio_clock import AudioClockError, verify_audio_clock
 from video_studio.graphics.audio_stage import stage_motion_audio
 from video_studio.graphics.creative_spec import CreativeSpec, compile_scene
-from video_studio.graphics.motion_audio import AudioCue, build_motion_timeline
+from video_studio.graphics.motion_audio import AudioCue, attach_motion_audio, build_motion_timeline
 from video_studio.graphics.render import render_scene
 from video_studio.graphics.scene import SceneSpec
 from video_studio.graphics.video_clock import FrameClockError, verify_video_cadence
+from video_studio.graphics.video_stage import stage_timeline_footage
 from video_studio.objectstore import S3ObjectStore
 from video_studio.render import RenderError, _ffmpeg, _run, cpu_limits, probe, render, verify_output
-from video_studio.timeline import Asset, Provenance
+from video_studio.timeline import Asset, Provenance, Timeline
 
 
 def _check_stream_clock(stream: dict, expected: Fraction, tolerance: Fraction) -> None:
@@ -167,6 +169,29 @@ def _verify_audio_prefix(path: Path, duration_ms: int, *, timeout_s: int) -> Non
         raise RenderError("decoded audio is shorter than its requested interval or has a discontinuous sample clock")
 
 
+def _footage_pins(picture: Timeline, scene: SceneSpec) -> dict[str, str]:
+    """Accept only picture uploads that will be replaced in the private snapshot."""
+    if (picture.width, picture.height, picture.fps, picture.duration_ms) != (
+        scene.width,
+        scene.height,
+        scene.fps,
+        round(scene.frame_count * 1000 / scene.fps),
+    ):
+        raise ValueError("footage and overlay must have the same canvas and clock")
+    if picture.audio() or picture.caption_font is not None or picture.effects is not None:
+        raise ValueError("footage requires staged audio cues and cannot reference external effects or fonts")
+    clips = picture.visuals()
+    pins = {asset.id: asset.sha256 for asset in picture.assets}
+    if not clips or set(pins) != {clip.asset_id for clip in clips} or any(a.kind != "video" for a in picture.assets):
+        raise ValueError("footage must contain only referenced video uploads")
+    if any(clip.motion != "none" for clip in clips):
+        raise ValueError("uploaded footage uses source motion")
+    cut_points = {cut.at_ms for cut in picture.cuts}
+    if len(cut_points) != len(picture.cuts) or not cut_points <= {clip.start_ms for clip in clips[1:]}:
+        raise ValueError("each transition must select a unique scene boundary")
+    return pins
+
+
 def render_creative_motion(
     db: Session,
     tenant_id: uuid.UUID,
@@ -177,6 +202,7 @@ def render_creative_motion(
     *,
     variables: Mapping[str, str] | None = None,
     resolved_images: Mapping[str, bytes] | None = None,
+    footage_timeline: Timeline | None = None,
     object_store: S3ObjectStore | None = None,
     timeout_s: int = 300,
 ) -> Path:
@@ -184,45 +210,72 @@ def render_creative_motion(
 
     The timeout is per existing renderer subprocess, not a total job deadline.
     The DB session and outer job admission/cancellation are caller-owned.
-    The server selects local or S3 audio storage; temporary asset paths are
-    never durable job inputs.
+    An optional picture-only Timeline supplies pinned footage, cuts and captions.
+    Its input asset paths are ignored. Each upload is reauthorized in local or S3
+    storage. An alpha-bearing scene background reveals the source underneath.
     """
     out = Path(out_path)
     if out.suffix != ".mp4":
         raise ValueError("creative motion output must be .mp4")
     if type(timeout_s) is not int or not 1 <= timeout_s <= 3600:
         raise ValueError("timeout_s must be an integer in [1, 3600]")
-    scene = compile_scene(spec, variables, resolved_images=resolved_images)
+    scene = compile_scene(
+        spec, variables, resolved_images=resolved_images, transparent_motion=footage_timeline is not None
+    )
+    pins = _footage_pins(footage_timeline, scene) if footage_timeline is not None else {}
     cues = tuple(cues)
     # Use a private directory on the output filesystem, so publication is atomic.
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="creative-motion-", dir=out.parent) as directory:
         root = Path(directory)
-        motion = root / "motion.mp4"
-        visual = Asset(
-            id="creative-motion",
-            kind="video",
-            path=motion.name,
-            sha256="0" * 64,
-            provenance=Provenance(source="render", license="generated"),
-        )
-        with stage_motion_audio(db, tenant_id, data_dir, root, cues, object_store=object_store) as audio:
-            # Validate the cue bounds and source durations before expensive capture.
-            timeline = build_motion_timeline(scene, visual, cues, resolved_audio=audio)
+        motion = root / ("overlay.mov" if footage_timeline is not None else "motion.mp4")
+        with ExitStack() as stack:
+            audio = stack.enter_context(
+                stage_motion_audio(db, tenant_id, data_dir, root, cues, object_store=object_store)
+            )
+            if footage_timeline is None:
+                visual = Asset(
+                    id="creative-motion",
+                    kind="video",
+                    path=motion.name,
+                    sha256="0" * 64,
+                    provenance=Provenance(source="render", license="generated"),
+                )
+                timeline = build_motion_timeline(scene, visual, cues, resolved_audio=audio)
+            else:
+                picture, strict_ids = stack.enter_context(
+                    stage_timeline_footage(
+                        db, tenant_id, data_dir, root, footage_timeline, pins, object_store=object_store
+                    )
+                )
+                timeline = attach_motion_audio(picture, cues, resolved_audio=audio)
+            # Validate all requested source prefixes before the browser captures a frame.
             required: dict[str, int] = {}
             for clip in timeline.audio():
                 required[clip.asset_id] = max(required.get(clip.asset_id, 0), clip.duration_ms)
             for asset_id, duration_ms in required.items():
                 _verify_audio_prefix(root / audio[asset_id].asset.path, duration_ms, timeout_s=timeout_s)
             render_scene(scene, motion, timeout_s=timeout_s)
-            _check_motion_stream(probe(motion), scene, with_audio=False)
-            _check_video_cadence(motion, scene, timeout_s=timeout_s)
-            with motion.open("rb") as source:
-                digest = hashlib.file_digest(source, "sha256").hexdigest()
-            visual = visual.model_copy(update={"sha256": digest})
-            timeline = build_motion_timeline(scene, visual, cues, resolved_audio=audio)
             candidate = root / "candidate.mp4"
-            render(timeline, root, root / "work", candidate, timeout_s=timeout_s)
+            if footage_timeline is None:
+                _check_motion_stream(probe(motion), scene, with_audio=False)
+                _check_video_cadence(motion, scene, timeout_s=timeout_s)
+                with motion.open("rb") as source:
+                    digest = hashlib.file_digest(source, "sha256").hexdigest()
+                timeline = build_motion_timeline(
+                    scene, visual.model_copy(update={"sha256": digest}), cues, resolved_audio=audio
+                )
+                render(timeline, root, root / "work", candidate, timeout_s=timeout_s)
+            else:
+                render(
+                    timeline,
+                    root,
+                    root / "work",
+                    candidate,
+                    timeout_s=timeout_s,
+                    strict_video_assets=strict_ids,
+                    creative_overlay=motion,
+                )
             verify_output(candidate, timeline)
             _check_motion_stream(probe(candidate), scene, with_audio=True)
             _check_video_cadence(candidate, scene, timeout_s=timeout_s)

@@ -338,6 +338,7 @@ def compile_scene(
     still_frame: int | None = None,
     resolved_images: Mapping[str, bytes] | None = None,
     transparent: bool = False,
+    transparent_motion: bool = False,
 ) -> SceneSpec:
     """Bind variables and previously authorized images to the existing SceneSpec.
 
@@ -346,6 +347,9 @@ def compile_scene(
     No files are written. For PNG alpha, choose a still_frame and transparent=True
     with an alpha-bearing background; the default opaque capture composites onto
     the browser's white background. JPEG output must use the opaque capture.
+    Trusted motion workers may instead choose transparent_motion=True and render
+    the full scene to ProRes 4444 MOV. The authored stage background is preserved;
+    use an alpha-bearing background for an overlay. This is not a public input.
     """
     expected = {layer.variable for layer in spec.layers if isinstance(layer, TextLayer) and layer.variable is not None}
     supplied = {} if variables is None else dict(variables)
@@ -358,6 +362,9 @@ def compile_scene(
 
     if type(transparent) is not bool or (transparent and still_frame is None):
         raise ValueError("transparent creative capture requires a selected still frame")
+
+    if type(transparent_motion) is not bool or (transparent_motion and (still_frame is not None or transparent)):
+        raise ValueError("transparent motion requires the full composition without still capture")
 
     data = spec.model_dump(mode="json")
     for layer in data["layers"]:
@@ -387,5 +394,5 @@ def compile_scene(
         height=spec.height,
         fps=spec.fps,
         duration_s=frame_count / spec.fps,
-        transparent=transparent,
+        transparent=transparent or transparent_motion,
     )

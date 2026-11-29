@@ -77,11 +77,34 @@ safe raster decoding and embedded budgets. Unselected image options need not be
 loaded. A design permits at most 32 distinct declared image IDs; the existing
 eight-active-image composition limit remains enforced after binding.
 
-For the existing motion worker, call `composition, text = bind_design(...)`, then
-pass the composition and text variables to `render_creative_motion` with its
-existing authorized audio staging. The canonical timeline, stream checks and
-atomic publication are unchanged. Source-footage/public layer controls and the
-separately tracked decoded-AAC continuity improvement are not implemented here.
+## Motion over source footage
+
+Bind a design with `composition, text = bind_design(...)`. Pass the resulting
+composition and text to the motion worker. To draw it over source footage, set
+the design background to an alpha-bearing color such as `#00000000` and pass
+a picture-only `Timeline` with the same canvas, frame rate and duration.
+
+```python
+render_creative_motion(
+    db, tenant_id, data_dir, output_mp4, composition, cues,
+    variables=text, resolved_images=authorized_images,
+    footage_timeline=picture, object_store=object_store,
+)
+```
+
+Each visual asset uses a tenant upload UUID and a SHA-256 digest. The worker
+replaces its path with a private copy of the verified upload. Use zero source
+offset and `motion="none"` to play footage from the first frame. Every clip
+must cover its requested frames, including its share of an outgoing transition.
+Set a cut's `at_ms` to the start of the incoming clip. The renderer centers the
+transition on that boundary and fits its duration to the two adjacent clips.
+
+The generated alpha track sits above footage and below captions and cards.
+Supply audio as pinned `AudioCue` entries with start and end frames and gain
+in decibels. This worker supports local and S3 uploads. The picture timeline
+accepts built-in cut effects and bundled caption styles. External pack assets
+and uploaded caption fonts require a separate staging path. The worker checks
+the rendered frame and audio sample clocks before it replaces the output file.
 
 ## Pinned font
 
