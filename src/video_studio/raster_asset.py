@@ -10,6 +10,34 @@ MAX_IMAGE_DIMENSION = 2048
 MAX_IMAGE_PIXELS = 4_000_000
 
 
+def _validate_png_color_key(source: bytes) -> None:
+    """Check original grayscale/RGB tRNS samples before Pillow can reduce them."""
+    depth, color_type = source[24:26]
+    if color_type not in (0, 2):
+        return
+    channels = 1 if color_type == 0 else 3
+    offset = 8
+    seen_key = seen_data = False
+    while offset + 12 <= len(source):
+        size, kind = struct.unpack_from(">I4s", source, offset)
+        end = offset + 12 + size
+        if end > len(source):
+            raise ValueError("invalid raster image")
+        if kind == b"IEND":
+            return
+        if kind == b"IDAT":
+            seen_data = True
+        if kind == b"tRNS":
+            if seen_key or seen_data or size != 2 * channels:
+                raise ValueError("invalid raster image")
+            samples = struct.unpack_from(">" + "H" * channels, source, offset + 8)
+            if any(sample >= 1 << depth for sample in samples):
+                raise ValueError("invalid raster image")
+            seen_key = True
+        offset = end
+    raise ValueError("invalid raster image")
+
+
 def decode_image(source: bytes) -> Image.Image:
     """Decode only bounded, single-frame PNG/JPEG; discard metadata and trailing data."""
     if type(source) is not bytes or not 0 < len(source) <= MAX_IMAGE_SOURCE_BYTES:
@@ -24,6 +52,8 @@ def decode_image(source: bytes) -> Image.Image:
             ):
                 raise ValueError("image dimensions or frame count exceed budget")
             image.verify()
+            if image.format == "PNG":
+                _validate_png_color_key(source)
         with Image.open(io.BytesIO(source), formats=["PNG", "JPEG"]) as image:
             image.load()
             # The validated PNG IHDR stores bit depth and color type at bytes 24–25.
