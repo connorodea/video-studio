@@ -203,7 +203,8 @@ def _probe_browser(
     browsers_path: str,
     executable: str,
     executable_mtime_ns: int,
-) -> tuple[bool, str]:
+) -> None:
+    # lru_cache stores successful probes. A failed launch must be retried by the next request.
     del entry_mtime_ns, executable_mtime_ns  # cache keys so updated runtimes re-probe
     probe_home = Path(tempfile.mkdtemp(prefix="vs-gfx-probe-"))
     proc: subprocess.Popen[str] | None = None
@@ -224,12 +225,12 @@ def _probe_browser(
             start_new_session=True,
         )
         _, stderr = proc.communicate(timeout=20)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         if proc is not None:
             _kill_proc_group(proc)
             _kill_work_processes(probe_home, (proc.pid,))
             proc.wait()
-        return False, "Chromium probe timed out"
+        raise GraphicsRenderError("Chromium probe timed out") from exc
     finally:
         if proc is not None:
             _kill_proc_group(proc)
@@ -237,8 +238,7 @@ def _probe_browser(
         shutil.rmtree(probe_home, ignore_errors=True)
     if proc.returncode != 0:
         lines = stderr.strip().splitlines()
-        return False, (lines[-1] if lines else "Chromium probe failed")[:300]
-    return True, ""
+        raise GraphicsRenderError((lines[-1] if lines else "Chromium probe failed")[:300])
 
 
 def browser_status() -> tuple[bool, str]:
@@ -254,15 +254,19 @@ def browser_status() -> tuple[bool, str]:
     entry = _playwright_entry()
     if not entry.is_file():
         return False, f"Playwright not found at {entry} (run `pnpm install` in web/)"
-    resolved = entry.resolve()
-    return _probe_browser(
-        node,
-        str(resolved),
-        resolved.stat().st_mtime_ns,
-        _browsers_path(),
-        str(executable) if executable is not None else "",
-        executable_mtime,
-    )
+    try:
+        resolved = entry.resolve()
+        _probe_browser(
+            node,
+            str(resolved),
+            resolved.stat().st_mtime_ns,
+            _browsers_path(),
+            str(executable) if executable is not None else "",
+            executable_mtime,
+        )
+    except (GraphicsRenderError, OSError) as exc:
+        return False, str(exc)
+    return True, ""
 
 
 browser_status.cache_clear = _probe_browser.cache_clear  # type: ignore[attr-defined]
