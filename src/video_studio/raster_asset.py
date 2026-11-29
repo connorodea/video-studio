@@ -3,7 +3,7 @@
 import io
 import struct
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageMath, ImageOps
 
 MAX_IMAGE_SOURCE_BYTES = 512 * 1024
 MAX_IMAGE_DIMENSION = 2048
@@ -26,7 +26,23 @@ def decode_image(source: bytes) -> Image.Image:
             image.verify()
         with Image.open(io.BytesIO(source), formats=["PNG", "JPEG"]) as image:
             image.load()
-            rgba = ImageOps.exif_transpose(image).convert("RGBA")
+            oriented = ImageOps.exif_transpose(image)
+            if oriented.mode in ("I;16", "I;16L", "I;16B"):
+                # Pillow's direct RGBA conversion clips 16-bit grayscale to 255
+                # and compares transparency after losing the original sample.
+                transparency = oriented.info.get("transparency")
+                if transparency is not None and (type(transparency) is not int or not 0 <= transparency <= 65535):
+                    raise ValueError("invalid raster image")
+                pixels = oriented.convert("I")
+                gray = ImageMath.lambda_eval(lambda a: a["pixels"] >> 8, pixels=pixels).convert("L")
+                rgba = gray.convert("RGBA")
+                if transparency is not None:
+                    alpha = ImageMath.lambda_eval(
+                        lambda a: (a["pixels"] != transparency) * 255, pixels=pixels
+                    ).convert("L")
+                    rgba.putalpha(alpha)
+            else:
+                rgba = oriented.convert("RGBA")
             # A fresh image prevents EXIF, ICC, textual and other source metadata
             # from surviving re-encoding. Pixel alpha is preserved.
             return Image.frombytes("RGBA", rgba.size, rgba.tobytes())
