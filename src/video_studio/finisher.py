@@ -9,11 +9,13 @@ failed, timed out) leaves the ffmpeg video in place. The result says which finis
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import logging
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from fractions import Fraction
@@ -84,6 +86,13 @@ def finish_render(
 FULL_LENGTH_MS = 180_000
 
 
+def _master_timeout(settings: Settings, duration_ms: int) -> int:
+    """Allow for a full native export and slower media volumes. An explicit site limit always wins."""
+    if "render_timeout_s" in settings.model_fields_set:
+        return settings.render_timeout_s
+    return max(settings.render_timeout_s, 480 + 12 * ((duration_ms + 999) // 1000))
+
+
 def finish_master(settings: Settings, out_path: Path, duration_ms: int) -> dict[str, Any]:
     """Finish a composed full-length master, preserving the approved sound and subtitle tracks."""
     from video_studio.resolve_finish import RESOLVE_EXECUTABLE, RESOLVE_PYTHON
@@ -100,8 +109,9 @@ def finish_master(settings: Settings, out_path: Path, duration_ms: int) -> dict[
         return fallback("DaVinci Resolve is not available on this computer")
     out = out_path.resolve()
     try:
-        with resolve_worker_lock(out.with_suffix(".finish.lock"), timeout=settings.render_timeout_s):
-            return _finish_master(settings, out)
+        timeout = _master_timeout(settings, duration_ms)
+        with resolve_worker_lock(out.with_suffix(".finish.lock"), timeout=timeout):
+            return _finish_master(out, timeout)
     except Exception as exc:
         log.warning("Full-length Resolve finish failed for %s: %s", out.name, exc)
         return fallback("DaVinci Resolve could not verify a full-length render, so the composed video is kept")
@@ -142,7 +152,7 @@ def _verify_decoded_picture(path: Path, stream: dict, rate: Fraction, frames: in
             raise ValueError("finished master does not follow the approved frame clock")
 
 
-def _finish_master(settings: Settings, out: Path) -> dict[str, Any]:
+def _finish_master(out: Path, timeout: int) -> dict[str, Any]:
     from video_studio.edit_ops import Edl, Segment
     from video_studio.render import _ffmpeg, probe
     from video_studio.studio.timeline_export import ExportSource, to_fcpxml
@@ -194,8 +204,8 @@ def _finish_master(settings: Settings, out: Path) -> dict[str, Any]:
                 xml,
                 stage,
                 Preset(width, height, "mp4", "H264", float(rate)),
-                timeout_s=settings.render_timeout_s,
-                startup_timeout_s=min(480, settings.render_timeout_s),
+                timeout_s=timeout,
+                startup_timeout_s=min(480, timeout),
                 private=True,
             )
         except Exception:
@@ -249,38 +259,50 @@ def _finish_master(settings: Settings, out: Path) -> dict[str, Any]:
 
         # Resolve does not round-trip soft captions and can change the approved mix.
         final = job / "finished.mp4"
-        subprocess.run(
-            [
-                _ffmpeg(),
-                "-nostdin",
-                "-v",
-                "error",
-                "-i",
-                str(stage),
-                "-i",
-                str(media),
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a?",
-                "-map",
-                "1:s?",
-                "-map_metadata",
-                "1",
-                "-map_chapters",
-                "1",
-                "-c",
-                "copy",
-                "-write_tmcd",
-                "0",
-                "-movflags",
-                "+faststart",
-                str(final),
-            ],
-            check=True,
-            capture_output=True,
-            timeout=settings.render_timeout_s,
-        )
+        buffered = None
+        if importlib.util.find_spec("av") is not None:
+            buffered = subprocess.run(
+                [sys.executable, "-m", "video_studio.master_mux", str(stage), str(media), str(final)],
+                capture_output=True,
+                timeout=timeout,
+                check=False,
+            )
+        if buffered is None or buffered.returncode != 0:
+            subprocess.run(
+                [
+                    _ffmpeg(),
+                    "-y",
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-i",
+                    str(stage),
+                    "-i",
+                    str(media),
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a?",
+                    "-map",
+                    "1:s?",
+                    "-map_metadata",
+                    "1",
+                    "-map_chapters",
+                    "1",
+                    "-c",
+                    "copy",
+                    "-write_tmcd",
+                    "0",
+                    "-flush_packets",
+                    "0",
+                    "-movflags",
+                    "+faststart",
+                    str(final),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=timeout,
+            )
         verified = probe(final)
 
         def tracks(info: dict) -> list[tuple]:
@@ -293,7 +315,7 @@ def _finish_master(settings: Settings, out: Path) -> dict[str, Any]:
         if picture(verified) != (width, height, rate, frames) or tracks(verified) != tracks(original):
             raise ValueError("finished master differs from the approved track layout")
         final_video = next(v for v in verified["streams"] if v["codec_type"] == "video")
-        _verify_decoded_picture(final, final_video, rate, frames, settings.render_timeout_s)
+        _verify_decoded_picture(final, final_video, rate, frames, timeout)
         facts = {"finisher": FINISHER_RESOLVE, "finisher_reason": None, "resolve_project": result.project_name}
         record = job / "receipt.json"
         record.write_text(

@@ -145,6 +145,14 @@ def test_master_keeps_shorts_including_boundary(tmp_path, duration_ms):
     assert finisher.finish_master(Settings(), tmp_path / "absent.mp4", duration_ms)["finisher"] == "ffmpeg"
 
 
+def test_full_length_timeout_scales_without_overriding_a_site_limit(monkeypatch):
+    monkeypatch.delenv("VS_RENDER_TIMEOUT_S", raising=False)
+    assert finisher._master_timeout(Settings(), 840_000) == 10_560
+    assert finisher._master_timeout(Settings(), 1000) == 900
+    monkeypatch.setenv("VS_RENDER_TIMEOUT_S", "777")
+    assert finisher._master_timeout(Settings(), 840_000) == 777
+
+
 def test_disabled_full_length_never_opens_media(tmp_path):
     assert "turned off" in finisher.finish_master(_settings(False), tmp_path / "absent.mp4", 840_000)["finisher_reason"]
 
@@ -278,3 +286,75 @@ def test_private_finish_refuses_an_existing_library_before_mutation():
 
     with pytest.raises(ResolveFinishError, match="private Resolve project library"):
         _private_resolve(Bridge(), "Studio123")
+
+
+def test_buffered_master_mux_keeps_original_payloads_and_streaming_header(tmp_path):
+    import hashlib
+    import subprocess
+
+    import pytest
+
+    av = pytest.importorskip("av")
+    from video_studio.master_mux import copy_tracks
+    from video_studio.render import _ffmpeg
+
+    approved, native, final = (tmp_path / name for name in ("approved.mp4", "native.mp4", "final.mp4"))
+    srt = tmp_path / "captions.srt"
+    srt.write_text("1\n00:00:00,100 --> 00:00:00,800\nThe rain has stopped.\n")
+    subprocess.run(
+        [
+            _ffmpeg(),
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=80x48:r=24:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=321:duration=1",
+            "-i",
+            str(srt),
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-map",
+            "2:s",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-c:s",
+            "mov_text",
+            "-metadata:s:s:0",
+            "language=eng",
+            "-disposition:s:0",
+            "default",
+            str(approved),
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [_ffmpeg(), "-v", "error", "-f", "lavfi", "-i", "color=cyan:s=80x48:r=24:d=1", "-c:v", "libx264", str(native)],
+        check=True,
+    )
+    copy_tracks(native, approved, final)
+
+    def payloads(path):
+        with av.open(str(path)) as media:
+            records = {
+                s.index: (s.type, s.metadata.get("language"), int(s.disposition), hashlib.sha256())
+                for s in media.streams
+            }
+            for packet in media.demux():
+                if packet.dts is not None:
+                    records[packet.stream.index][-1].update(packet)
+            return {kind: (lang, flags, digest.hexdigest()) for kind, lang, flags, digest in records.values()}
+
+    result, source = payloads(final), payloads(approved)
+    assert result["video"] == payloads(native)["video"]
+    assert result["audio"] == source["audio"] and result["subtitle"] == source["subtitle"]
+    data = final.read_bytes()
+    assert 0 < data.index(b"moov") < data.index(b"mdat")
