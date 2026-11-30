@@ -12,9 +12,9 @@ MAX_IMAGE_PIXELS = 4_000_000
 
 def _validate_png_color_key(source: bytes) -> int | None:
     """Check original PNG color keys and return the indexed palette size, if any."""
+    if len(source) < 33 or source[8:16] != b"\0\0\0\rIHDR":
+        raise ValueError("invalid raster image")
     depth, color_type = source[24:26]
-    if color_type not in (0, 2, 3):
-        return None
     channels = 1 if color_type == 0 else 3
     offset = 8
     seen_key = seen_data = False
@@ -23,6 +23,8 @@ def _validate_png_color_key(source: bytes) -> int | None:
         size, kind = struct.unpack_from(">I4s", source, offset)
         end = offset + 12 + size
         if end > len(source):
+            raise ValueError("invalid raster image")
+        if kind == b"IHDR" and offset != 8:
             raise ValueError("invalid raster image")
         if kind == b"IEND":
             if color_type == 3 and palette_size is None:
@@ -37,7 +39,7 @@ def _validate_png_color_key(source: bytes) -> int | None:
                 raise ValueError("invalid raster image")
             palette_size = size // 3
         if kind == b"tRNS":
-            if seen_key or seen_data:
+            if seen_key or seen_data or color_type not in (0, 2, 3):
                 raise ValueError("invalid raster image")
             if color_type == 3:
                 if palette_size is None or not 1 <= size <= palette_size:
