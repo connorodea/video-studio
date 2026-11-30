@@ -2,9 +2,12 @@
 
 import importlib.util
 import json
+import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from defusedxml import ElementTree
 
 KIT = Path(__file__).resolve().parents[1] / "examples" / "moon-in-a-bowl"
 
@@ -42,3 +45,36 @@ def test_invalid_cue_boundaries_are_refused(overrides):
     episode["sections"][0]["cut_frames"] = overrides
     with pytest.raises(ValueError, match="cut|Cuts"):
         load_builder().bind(template, episode)
+
+
+@pytest.mark.parametrize(
+    ("channels", "rate", "layout"), [(1, 44100, "mono"), (2, 48000, "stereo"), (6, 48000, "surround")]
+)
+def test_edit_carries_the_source_audio_channels_into_resolve(tmp_path, monkeypatch, channels, rate, layout):
+    builder = load_builder()
+    template = KIT / "moon-in-a-bowl.json"
+    episode = json.loads((KIT / "next-episode.example.json").read_text())
+    del episode["bind"], episode["library"]
+    clips, _, _ = builder.bind(json.loads(template.read_text()), episode)
+    slots = {"lut", "grain", "burn", *(shot["slot"] for shot in clips)}
+    (tmp_path / "picture").write_bytes(b"visual fixture")
+    episode["assets"] = {slot: {"path": "picture", "license": "test"} for slot in slots}
+    with wave.open(str(tmp_path / "mix.wav"), "wb") as mix:
+        mix.setparams((channels, 2, rate, 0, "NONE", "not compressed"))
+        mix.writeframes(bytes(7 * rate * channels * 2))
+    episode["assets"]["mix"] = {"path": "mix.wav", "license": "test"}
+    spec = tmp_path / "episode.json"
+    spec.write_text(json.dumps(episode))
+    # Plate encoding is independent of audio metadata. Exercise the real probe and edit export.
+    monkeypatch.setattr(builder, "make_plate", lambda path, *_: path.write_bytes(b"plate"))
+    out = tmp_path / "edit"
+    builder.build(SimpleNamespace(template=template, episode=spec, cache=tmp_path / "cache", out=out, render=False))
+    root = ElementTree.parse(out / "edit.fcpxml")
+    asset = root.find("./resources/asset[@id='mix']")
+    assert (asset.get("audioSources"), asset.get("audioChannels"), asset.get("audioRate")) == (
+        "1",
+        str(channels),
+        str(rate),
+    )
+    sequence = root.find(".//sequence")
+    assert (sequence.get("audioLayout"), sequence.get("audioRate")) == (layout, "48k")

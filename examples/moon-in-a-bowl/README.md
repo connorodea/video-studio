@@ -33,7 +33,7 @@ The opening lasts 18 frames. Dissolves use 14 frames and cosine easing. A burn u
 
 ## Outputs
 
-- `edit.fcpxml` opens the individual graded camera shots on an editable cut timeline. Section, cut and user cues appear as markers. The optional sound mix uses a separate audio lane.
+- `edit.fcpxml` opens the individual graded camera shots on an editable cut timeline. Section, cut and user cues appear as markers. The optional sound mix uses a separate audio lane with its source channel count and sample rate.
 - `timeline.json` uses Studio's existing v1 timeline format. All video and audio assets live alongside it.
 - `composition.json` records shot parameters and file fingerprints. `signals.json` gives each cue an exact output frame.
 - `titles.ass` keeps the episode name and caption styling editable. `captions.srt` carries the episode's caption timing. FCPXML carries markers and precomposed camera plates. Import the SRT as a subtitle track for a native edit.

@@ -337,14 +337,15 @@ def write_edit(job, target, episode, template, clips, signals, frames, mix):
                 value=cue["label"],
             )
     if mix is not None:
-        rel = "audio" + mix.suffix.lower()
-        link(mix, job / rel)
+        source, channels, sample_rate = mix
+        rel = "audio" + source.suffix.lower()
+        link(source, job / rel)
         assets.append(
             {
                 "id": "mix",
                 "kind": "audio",
                 "path": rel,
-                "sha256": digest(mix),
+                "sha256": digest(source),
                 "provenance": {
                     "source": "Episode sound mix",
                     "license": episode["assets"]["mix"]["license"],
@@ -352,6 +353,8 @@ def write_edit(job, target, episode, template, clips, signals, frames, mix):
             }
         )
         items.append({"type": "audio", "asset_id": "mix", "start_ms": 0, "duration_ms": total})
+        sequence.set("audioLayout", {1: "mono", 2: "stereo"}.get(channels, "surround"))
+        sequence.set("audioRate", "48k")
         track = ET.SubElement(
             resources,
             "asset",
@@ -361,6 +364,9 @@ def write_edit(job, target, episode, template, clips, signals, frames, mix):
             duration=seconds(frames),
             hasVideo="0",
             hasAudio="1",
+            audioSources="1",
+            audioChannels=str(channels),
+            audioRate=str(sample_rate),
         )
         ET.SubElement(track, "media-rep", kind="original-media", src=(target / rel).as_uri())
         sound = ET.Element(
@@ -489,6 +495,7 @@ def build(args):
         if record.get("sha256"):
             require(record["sha256"] == fingerprints[slot], f"Asset changed for {slot}")
         files[slot] = p
+    mix = None
     if "mix" in files:
         probe = json.loads(
             subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-of", "json", files["mix"]])
@@ -498,6 +505,10 @@ def build(args):
             audio and float(audio["duration"]) + 0.5 / fps >= frames / fps,
             "The episode mix is shorter than the timeline",
         )
+        channels = int(audio.get("channels") or 0)
+        sample_rate = int(audio.get("sample_rate") or 0)
+        require(channels > 0 and sample_rate > 0, "The episode mix needs a channel count and sample rate")
+        mix = (files["mix"], channels, sample_rate)
     target, cache = args.out.resolve(), args.cache.resolve()
     require(not target.exists(), f"Output already exists: {target}")
     cache.mkdir(parents=True, exist_ok=True)
@@ -546,7 +557,7 @@ def build(args):
                 os.replace(f.name, receipt)
             row.update(plate_sha256=receipt.read_text().strip(), reused=reuse)
             link(p, job / "plates" / f"{i:03}.mp4")
-        write_edit(job, target, episode, template, clips, signals, frames, files.get("mix"))
+        write_edit(job, target, episode, template, clips, signals, frames, mix)
         save(job / "signals.json", signals)
         save(
             job / "composition.json",
