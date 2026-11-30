@@ -107,6 +107,41 @@ def finish_master(settings: Settings, out_path: Path, duration_ms: int) -> dict[
         return fallback("DaVinci Resolve could not verify a full-length render, so the composed video is kept")
 
 
+def _verify_decoded_picture(path: Path, stream: dict, rate: Fraction, frames: int, timeout: int) -> None:
+    """Decode the whole video and check each presentation time against the approved frame clock."""
+    if stream["codec_name"] != "h264" or stream.get("pix_fmt") != "yuv420p":
+        raise ValueError("finished master must use H.264 with yuv420p pixels")
+    decoded = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-err_detect",
+            "explode",
+            "-select_streams",
+            "v:0",
+            "-show_frames",
+            "-show_entries",
+            "frame=pts",
+            "-of",
+            "json",
+            str(path),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=timeout,
+    )
+    if decoded.stderr:
+        raise ValueError("finished master contains a video decode error")
+    actual = json.loads(decoded.stdout)["frames"]
+    if len(actual) != frames:
+        raise ValueError("finished master lost decoded video frames")
+    ticks_per_frame = 1 / (Fraction(stream["time_base"]) * rate)
+    for index, frame in enumerate(actual):
+        if abs(int(frame["pts"]) - index * ticks_per_frame) > Fraction(1, 2):
+            raise ValueError("finished master does not follow the approved frame clock")
+
+
 def _finish_master(settings: Settings, out: Path) -> dict[str, Any]:
     from video_studio.edit_ops import Edl, Segment
     from video_studio.render import _ffmpeg, probe
@@ -129,6 +164,7 @@ def _finish_master(settings: Settings, out: Path) -> dict[str, Any]:
             prior = None
         if (
             isinstance(prior, dict)
+            and prior.get("verification_version") == 1
             and prior.get("finisher") == FINISHER_RESOLVE
             and prior.get("sha256") == before
             and prior.get("finisher_reason") is None
@@ -256,9 +292,13 @@ def _finish_master(settings: Settings, out: Path) -> dict[str, Any]:
 
         if picture(verified) != (width, height, rate, frames) or tracks(verified) != tracks(original):
             raise ValueError("finished master differs from the approved track layout")
+        final_video = next(v for v in verified["streams"] if v["codec_type"] == "video")
+        _verify_decoded_picture(final, final_video, rate, frames, settings.render_timeout_s)
         facts = {"finisher": FINISHER_RESOLVE, "finisher_reason": None, "resolve_project": result.project_name}
         record = job / "receipt.json"
-        record.write_text(json.dumps({**facts, "sha256": digest(final)}, indent=2), encoding="utf-8")
+        record.write_text(
+            json.dumps({**facts, "sha256": digest(final), "verification_version": 1}, indent=2), encoding="utf-8"
+        )
         # A restart between these operations retries from the intact input.
         record.replace(receipt)
         final.replace(out)

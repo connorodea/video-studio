@@ -149,8 +149,8 @@ def test_disabled_full_length_never_opens_media(tmp_path):
     assert "turned off" in finisher.finish_master(_settings(False), tmp_path / "absent.mp4", 840_000)["finisher_reason"]
 
 
-@pytest.mark.parametrize("truncate", [False, True])
-def test_composed_master_preserves_tracks_and_checks_frame_count(tmp_path, monkeypatch, truncate):
+@pytest.mark.parametrize("defect", [None, "truncate", "corrupt", "format"])
+def test_composed_master_preserves_tracks_and_checks_frame_count(tmp_path, monkeypatch, defect):
     import subprocess
     from pathlib import Path
 
@@ -198,7 +198,7 @@ def test_composed_master_preserves_tracks_and_checks_frame_count(tmp_path, monke
         assert assets == [str(job / "master.mp4")]
         assert kwargs["private"] is True and preset.fps == 24
         # Model a native client that discards audio and captions or silently shortens the picture.
-        limit = ["-frames:v", "12"] if truncate else []
+        limit = ["-frames:v", "12"] if defect == "truncate" else []
         subprocess.run(
             [
                 _ffmpeg(),
@@ -209,18 +209,41 @@ def test_composed_master_preserves_tracks_and_checks_frame_count(tmp_path, monke
                 "-map",
                 "0:v:0",
                 *limit,
-                "-c",
-                "copy",
+                *(["-c:v", "libx264", "-pix_fmt", "yuv444p"] if defect == "format" else ["-c", "copy"]),
                 str(staged),
             ],
             check=True,
         )
+        if defect == "corrupt":
+            import json
+
+            packets = json.loads(
+                subprocess.check_output(
+                    [
+                        "ffprobe",
+                        "-v",
+                        "error",
+                        "-select_streams",
+                        "v:0",
+                        "-show_packets",
+                        "-show_entries",
+                        "packet=pos,size",
+                        "-of",
+                        "json",
+                        str(staged),
+                    ]
+                )
+            )["packets"]
+            packet = packets[-2]
+            with staged.open("r+b") as handle:
+                handle.seek(int(packet["pos"]))
+                handle.write(bytes(int(packet["size"])))
         calls.append(True)
         return resolve_finish.FinishResult(staged, "vs-test-01234567", ())
 
     monkeypatch.setattr(finisher, "finish_with_resolve", native)
     result = finisher.finish_master(Settings(), out, 1000)
-    if truncate:
+    if defect:
         assert result["finisher"] == "ffmpeg"
         assert out.read_bytes() == original
         assert not out.with_suffix(".finisher.json").exists()
