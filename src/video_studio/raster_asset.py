@@ -10,29 +10,44 @@ MAX_IMAGE_DIMENSION = 2048
 MAX_IMAGE_PIXELS = 4_000_000
 
 
-def _validate_png_color_key(source: bytes) -> None:
-    """Check original grayscale/RGB tRNS samples before Pillow can reduce them."""
+def _validate_png_color_key(source: bytes) -> int | None:
+    """Check original PNG color keys and return the indexed palette size, if any."""
     depth, color_type = source[24:26]
-    if color_type not in (0, 2):
-        return
+    if color_type not in (0, 2, 3):
+        return None
     channels = 1 if color_type == 0 else 3
     offset = 8
     seen_key = seen_data = False
+    palette_size = None
     while offset + 12 <= len(source):
         size, kind = struct.unpack_from(">I4s", source, offset)
         end = offset + 12 + size
         if end > len(source):
             raise ValueError("invalid raster image")
         if kind == b"IEND":
-            return
+            if color_type == 3 and palette_size is None:
+                raise ValueError("invalid raster image")
+            return palette_size
         if kind == b"IDAT":
+            if color_type == 3 and palette_size is None:
+                raise ValueError("invalid raster image")
             seen_data = True
+        if kind == b"PLTE" and color_type == 3:
+            if palette_size is not None or seen_data or size % 3 or not 1 <= size // 3 <= 1 << depth:
+                raise ValueError("invalid raster image")
+            palette_size = size // 3
         if kind == b"tRNS":
-            if seen_key or seen_data or size != 2 * channels:
+            if seen_key or seen_data:
                 raise ValueError("invalid raster image")
-            samples = struct.unpack_from(">" + "H" * channels, source, offset + 8)
-            if any(sample >= 1 << depth for sample in samples):
-                raise ValueError("invalid raster image")
+            if color_type == 3:
+                if palette_size is None or not 1 <= size <= palette_size:
+                    raise ValueError("invalid raster image")
+            else:
+                if size != 2 * channels:
+                    raise ValueError("invalid raster image")
+                samples = struct.unpack_from(">" + "H" * channels, source, offset + 8)
+                if any(sample >= 1 << depth for sample in samples):
+                    raise ValueError("invalid raster image")
             seen_key = True
         offset = end
     raise ValueError("invalid raster image")
@@ -43,6 +58,7 @@ def decode_image(source: bytes) -> Image.Image:
     if type(source) is not bytes or not 0 < len(source) <= MAX_IMAGE_SOURCE_BYTES:
         raise ValueError("image must be bounded bytes")
     try:
+        palette_size = None
         with Image.open(io.BytesIO(source), formats=["PNG", "JPEG"]) as image:
             if (
                 not 1 <= image.width <= MAX_IMAGE_DIMENSION
@@ -53,9 +69,12 @@ def decode_image(source: bytes) -> Image.Image:
                 raise ValueError("image dimensions or frame count exceed budget")
             image.verify()
             if image.format == "PNG":
-                _validate_png_color_key(source)
+                palette_size = _validate_png_color_key(source)
         with Image.open(io.BytesIO(source), formats=["PNG", "JPEG"]) as image:
             image.load()
+            # Pillow otherwise silently maps undefined palette indices to fallback colors.
+            if palette_size is not None and (image.mode != "P" or image.getextrema()[1] >= palette_size):
+                raise ValueError("invalid raster image")
             # The validated PNG IHDR stores bit depth and color type at bytes 24–25.
             # Pillow reduces RGB16 to RGB8 on load, so comparing the original
             # tRNS key against those reduced samples can erase or invent alpha.
