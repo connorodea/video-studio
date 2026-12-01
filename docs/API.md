@@ -1256,7 +1256,7 @@ Creates a single-use partner link for one approved HTTPS media source. The recip
 
 ### `POST /v1/descript/jobs/publish`
 
-Queues an immutable render of the selected project composition. Choose video or audio and poll the returned job. Omitting `access_level` makes the share private. Explicit public and unlisted links support anonymous playback and byte ranges. Unlisted pages request no indexing. A later publication updates the stable page for that composition and media type.
+Queues an immutable render of the selected project composition. Choose video or audio and poll the returned job. For video, 1440p and 4K select a 1440- or 2160-pixel short side, up to 3840 pixels on the long side. Omitting `access_level` makes the share private. Explicit public and unlisted links support anonymous playback and byte ranges. Unlisted pages request no indexing. A later publication updates the stable page for that composition and media type.
 
 ### `GET /v1/descript/published_projects/{publishedProjectSlug}`
 

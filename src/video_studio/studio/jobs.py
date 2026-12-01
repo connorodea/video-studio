@@ -40,7 +40,7 @@ from video_studio.resolve_finish import Preset
 from video_studio.studio import audio_fx, textedit, timeline_export
 from video_studio.studio import transcript as tr
 from video_studio.studio import usage as meter
-from video_studio.studio.render import RenderOptions, render_cut, verify
+from video_studio.studio.render import PUBLISH_SHORT_SIDES, RenderOptions, render_cut, verify
 from video_studio.studio.sources import Source, locate
 
 log = logging.getLogger(__name__)
@@ -290,7 +290,9 @@ def _options(ctx: Context, source: Source) -> RenderOptions:
         ),
         normalize=o.get("normalize", True),
         center_x=0.5,
-        short_side=int(o["resolution"][:-1]) if ctx.job.kind == "studio_publish" and o.get("resolution") else None,
+        short_side=PUBLISH_SHORT_SIDES[o["resolution"]]
+        if ctx.job.kind == "studio_publish" and o.get("resolution")
+        else None,
     )
 
 

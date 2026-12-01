@@ -100,8 +100,7 @@ def test_publish_admission_cancellation_and_explicit_format_limits(client, media
         ({"access_level": "drive"}, 403),
         ({"callback_url": "https://example.com/hook#fragment"}, 400),
         ({"media_type": "Audio", "resolution": "480p"}, 422),
-        ({"resolution": "4K"}, 422),
-        ({"resolution": "1440p"}, 422),
+        ({"resolution": "4K", "media_type": "Audio"}, 422),
         ({"composition_id": str(uuid4())}, 404),
     ]:
         assert client.post(POST, headers=headers, json={"project_id": pid, **options}).status_code == expected

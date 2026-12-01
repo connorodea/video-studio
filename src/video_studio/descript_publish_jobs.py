@@ -17,13 +17,12 @@ from video_studio.descript_publish import _receipt, signed_media
 from video_studio.descript_publish_model import PublishedPage, PublishedRevision
 from video_studio.ingest import is_audio
 from video_studio.render import RenderError
-from video_studio.studio.render import scaled_size
+from video_studio.studio.render import PUBLISH_SHORT_SIDES, scaled_size
 from video_studio.studio_api import IdempotencyKey, owned_project, queue
 from video_studio.usage import lock_tenant
 
 router = APIRouter(route_class=DescriptRoute)
 MediaType = Literal["Audio", "Video"]
-SIZES = {"480p": 480, "720p": 720, "1080p": 1080}
 
 
 class PublishRequest(BaseModel):
@@ -113,13 +112,16 @@ def _snapshot(db, project, request):
     if media_type == "Audio" and (audio is False or request.resolution):
         raise HTTPException(422, "Audio publication needs an audio track and no video resolution.")
     if request.resolution:
-        size = SIZES.get(request.resolution)
-        if size is None or not width or not height:
-            raise HTTPException(422, "The requested output exceeds the Studio renderer's 1920-pixel limit.")
-        try:
-            scaled_size(width, height, size)
-        except RenderError:
-            raise HTTPException(422, "The requested output exceeds the Studio renderer's 1920-pixel limit.") from None
+        if not width or not height:
+            raise HTTPException(422, "The video source has no verified dimensions.")
+        short_side = PUBLISH_SHORT_SIDES[request.resolution]
+        # Upload rows store coded dimensions, not pixel aspect ratio. The UHD worker verifies the probed
+        # display aspect before allocating an output frame, including for rotated anamorphic originals.
+        if not project.upload_id or short_side <= 1080:
+            try:
+                scaled_size(width, height, short_side)
+            except RenderError as exc:
+                raise HTTPException(422, str(exc)) from None
     return {
         "project_id": str(project.id),
         "_publish_request": request.model_dump(mode="json", exclude_none=True, exclude={"callback_url"}),

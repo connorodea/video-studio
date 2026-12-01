@@ -31,6 +31,7 @@ class Source:
     fps: float
     sha256: str | None = None
     video_codec: str | None = None
+    display_aspect: tuple[int, int] | None = None
 
 
 def probe(path: Path, container: str) -> Source:
@@ -48,13 +49,32 @@ def probe(path: Path, container: str) -> Source:
         raise RenderError("the media has no length")
     width = height = 0
     fps = 30.0
+    display_aspect = None
     if video is not None:
         width, height = int(video["width"]), int(video["height"])
+        # ffprobe's display aspect includes non-square pixels, before applying the rotation matrix.
+        aspect = (video.get("display_aspect_ratio") or "").split(":")
+        if len(aspect) == 2 and all(side.isdigit() and int(side) > 0 for side in aspect):
+            display_aspect = (int(aspect[0]), int(aspect[1]))
         if _rotation(video) in (90, 270):
             width, height = height, width
+            if display_aspect:
+                display_aspect = display_aspect[::-1]
         fps = _fps(video)
     codec = video.get("codec_name") if video is not None else None
-    return Source(path, container, video is not None, audio is not None, duration_ms, width, height, fps, None, codec)
+    return Source(
+        path,
+        container,
+        video is not None,
+        audio is not None,
+        duration_ms,
+        width,
+        height,
+        fps,
+        None,
+        codec,
+        display_aspect,
+    )
 
 
 def _fetch(settings: Settings, key: str, dest: Path) -> None:
