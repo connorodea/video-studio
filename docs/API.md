@@ -1227,7 +1227,13 @@ Returns project metadata, source file inventory and available compositions. Sing
 
 ### `GET /v1/descript/search`
 
-Finds project names, phrases in the current edited transcript, filenames and media library folder names. A library file links to its original in the signed-in workspace. A `media_library_folder` result opens the folder and returns its stable `folder_id` for further drive imports. Folder dates reflect changes to the folder, its direct child folders and its file membership. Project media links open the containing project with the matching source selected.
+Finds project names, phrases in the current edited transcript, filenames and folder names. A `project_folder` result opens the folder's direct projects and child folders. The name filter matches the final path component. The date filter uses changes to direct project membership or to the set of visible child folders. For paths that existed before folder tracking began, the initial timestamp records when Studio registered them. Folders appear while they contain a live project at any depth. Reusing a path in the same workspace restores its folder ID.
+
+A library file links to its original in the signed-in workspace. A `media_library_folder` result opens the media folder and supplies its ID for further drive imports. Its date reflects changes to the folder, its direct child folders and its file membership. Project media links open the containing project with the matching source selected.
+
+### `GET /v1/studio/project-folders/{folder_id}`
+
+Returns the workspace folder's name, full path and a page of direct members. Folders precede projects. Within each group the order is by path or name, then UUID. The default page has 50 members. Set `limit` from 1 to 100 and pass `next_cursor` as `cursor` for the next page. An empty, missing or foreign folder returns 404.
 
 ### `GET /v1/studio/drive-media/folders/{folder_id}`
 

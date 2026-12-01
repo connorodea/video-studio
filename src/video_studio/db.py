@@ -11,6 +11,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum,
     Float,
@@ -729,6 +730,33 @@ class StudioProject(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class StudioProjectFolder(Base):
+    """Persistent identity of a project folder. Positive subtree count makes it visible."""
+
+    __tablename__ = "studio_project_folders"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "path", name="uq_studio_project_folders_tenant_path"),
+        CheckConstraint(
+            "direct_project_count >= 0 AND subtree_project_count >= direct_project_count", name="valid_project_counts"
+        ),
+        Index(
+            "ix_studio_project_folders_active_children",
+            "tenant_id",
+            "parent_path",
+            "path",
+            postgresql_where=text("subtree_project_count > 0"),
+            sqlite_where=text("subtree_project_count > 0"),
+        ),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    path: Mapped[str] = mapped_column(String(200))
+    parent_path: Mapped[str] = mapped_column(String(200))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    direct_project_count: Mapped[int] = mapped_column(BigInteger)
+    subtree_project_count: Mapped[int] = mapped_column(BigInteger)
 
 
 class StudioPartnerHandoff(Base):

@@ -34,6 +34,7 @@ from video_studio.studio import markers, textedit
 from video_studio.studio import transcript as tr
 from video_studio.studio import usage as meter
 from video_studio.studio.jobs import WHISPER_MODELS, project_edl
+from video_studio.studio.project_folders import FolderPage, folder_page
 from video_studio.studio.project_media import ProjectSourceFile, project_uploads, source_file
 from video_studio.studio.soundtrack import Soundtrack
 from video_studio.studio.visuals import BrollPlacement
@@ -461,6 +462,19 @@ def list_projects(
 class FolderOut(BaseModel):
     folder: str
     projects: int
+
+
+@router.get("/v1/studio/project-folders/{folder_id}", response_model=FolderPage)
+def get_project_folder(
+    folder_id: uuid.UUID,
+    tenant_id: TenantId,
+    db: DbSession,
+    response: Response,
+    cursor: Annotated[str | None, Query(max_length=2048)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> FolderPage:
+    response.headers["Cache-Control"] = "private, no-store"
+    return folder_page(db, tenant_id, folder_id, cursor, limit)
 
 
 @router.get("/v1/studio/folders", response_model=list[FolderOut])

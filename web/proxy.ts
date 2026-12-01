@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiUrl, isJobId } from "@/lib/api";
+import { projectFolderCursor } from "@/lib/projectFolderCursor";
 import { publicUrl } from "@/lib/publicUrl";
 
 const PUBLIC = ["/login", "/logout", "/api/auth", "/help", "/icon.svg", "/caption-styles", "/llms.txt"];
@@ -42,6 +43,12 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
     if (asset && isJobId(asset)) login.searchParams.set("asset", asset);
     const folder = /^\/library\/folders\/([^/]+)$/.exec(pathname)?.[1];
     if (folder && isJobId(folder)) login.searchParams.set("folder", folder);
+    const projectFolder = /^\/project-folders\/([^/]+)$/.exec(pathname)?.[1];
+    if (projectFolder && isJobId(projectFolder)) {
+      login.searchParams.set("projectFolder", projectFolder);
+      const cursor = projectFolderCursor(req.nextUrl.searchParams.getAll("cursor"));
+      if (cursor) login.searchParams.set("cursor", cursor);
+    }
     return NextResponse.redirect(login);
   }
   if (await missingJob(req, key)) {

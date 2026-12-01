@@ -32,6 +32,7 @@ def test_served_search_contract(client):
     assert set(schemas["ProjectHit"]["required"]) == {"type", "project_id", "name", "updated_at", "url"}
     assert {"type", "asset_id", "location", "name", "updated_at", "url"} <= set(schemas["MediaHit"]["required"])
     assert schemas["MediaHit"]["properties"]["url"]["format"] == "uri"
+    assert set(schemas["ProjectFolderHit"]["required"]) == {"type", "folder_id", "name", "updated_at", "url"}
     assert set(schemas["LibraryFolderHit"]["required"]) == {
         "type",
         "folder_id",
@@ -71,6 +72,60 @@ def results(client, headers, term, **params):
     response = client.get(PATH, params={"query": term, **params}, headers=headers)
     assert response.status_code == 200, response.text
     return response.json()["results"]
+
+
+def test_project_folder_search_uses_live_leaf_names_and_structural_dates(client, make_tenant):
+    owner, headers = make_tenant()
+    foreign, other = make_tenant()
+    project(owner, "Opening", folder="/Pocket File Lab/ZIP/Audio")
+    project(owner, "Audio interview", folder="/Pocket File Lab/JPEG/Audio")
+    project(foreign, "Foreign recording", folder="/Audio")
+    hits = results(client, headers, "aUdio", type="project_folder")
+    assert len(hits) == 2 and len({hit["folder_id"] for hit in hits}) == 2
+    for hit in hits:
+        assert hit["name"] == "Audio"
+        assert set(hit) == {"type", "folder_id", "name", "url", "updated_at"}
+        assert hit["url"] == f"http://testserver/project-folders/{hit['folder_id']}"
+        same_time = results(client, headers, "audio", updated_after=hit["updated_at"], updated_before=hit["updated_at"])
+        assert hit in same_time
+    assert len(results(client, other, "audio", type="project_folder")) == 1
+    assert {hit["type"] for hit in results(client, headers, "audio")} == {"project", "project_folder"}
+    assert [h["name"] for h in results(client, headers, "pocket", type="project_folder")] == ["Pocket File Lab"]
+    assert results(client, headers, "audio", type="project_folder", match="content") == []
+
+
+def test_project_folder_opener_pages_direct_members_and_keeps_identity(client, make_tenant):
+    owner, headers = make_tenant()
+    _, foreign = make_tenant()
+    first = project(owner, "First", folder="/Film")
+    second = project(owner, "Second", folder="/Film")
+    nested = project(owner, "Nested", folder="/Film/Audio/Final")
+    project(owner, "Different", folder="/Filmstrip")
+    hit = results(client, headers, "Film", type="project_folder")[0]
+    endpoint = "/v1/studio/project-folders/" + hit["folder_id"]
+    page = client.get(endpoint, headers=headers, params={"limit": 2}).json()
+    assert page["name"] == "Film" and page["path"] == "/Film" and page["id"] == hit["folder_id"]
+    (child,) = page["folders"]
+    assert (child["name"], child["path"]) == ("Audio", "/Film/Audio")
+    assert page["projects"] == [{"id": first, "name": "First"}]
+    cursor = page["next_cursor"]
+    rest = client.get(endpoint, headers=headers, params={"limit": 2, "cursor": cursor}).json()
+    assert rest["folders"] == [] and rest["projects"] == [{"id": second, "name": "Second"}]
+    assert rest["next_cursor"] is None
+    assert client.get(endpoint).status_code == 401
+    assert client.get(endpoint, headers=foreign).status_code == 404
+    child_endpoint = "/v1/studio/project-folders/" + child["id"]
+    assert client.get(child_endpoint, headers=headers, params={"cursor": cursor}).status_code == 400
+    assert client.get(endpoint, headers=headers, params={"cursor": "invalid"}).status_code == 400
+    assert (
+        client.patch(f"/v1/studio/projects/{nested}", headers=headers, json={"folder": "/Elsewhere"}).status_code == 200
+    )
+    assert client.get(child_endpoint, headers=headers).status_code == 404
+    assert (
+        client.patch(f"/v1/studio/projects/{nested}", headers=headers, json={"folder": "/Film/Audio"}).status_code
+        == 200
+    )
+    assert client.get(child_endpoint, headers=headers).json()["projects"] == [{"id": nested, "name": "Nested"}]
 
 
 def test_rank_current_content_and_scope(client, make_tenant):
@@ -270,7 +325,6 @@ def test_ascii_query_matches_unicode_lowercase_on_c_locale_postgres(client, make
         ({}, 400),
         ({"query": "   "}, 400),
         ({"query": "a\0"}, 400),
-        ({"type": "project_folder"}, 400),
         ({"type": "layout_pack"}, 400),
         ({"owner": [str(uuid4()), str(uuid4())]}, 400),
         ({"owner": "bad-id"}, 400),

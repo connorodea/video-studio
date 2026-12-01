@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from video_studio.api import DbSession, TenantId
 from video_studio.config import get_settings
-from video_studio.db import StudioProject
+from video_studio.db import StudioProject, StudioProjectFolder
 from video_studio.descript_drive_model import DriveFolder
 from video_studio.descript_folder_contents import folder_files
 from video_studio.descript_http import DescriptRoute, error_responses, project_url
@@ -29,7 +29,7 @@ router = APIRouter(route_class=DescriptRoute)
 ResultType = Literal["project", "video", "image", "audio", "project_folder", "media_library_folder", "layout_pack"]
 Match = Literal["name", "content", "visual"]
 MEDIA_TYPES = {"video", "audio", "image"}
-SUPPORTED = {"project", "media_library_folder", *MEDIA_TYPES}
+SUPPORTED = {"project", "project_folder", "media_library_folder", *MEDIA_TYPES}
 
 
 class ProjectHit(BaseModel):
@@ -60,8 +60,16 @@ class LibraryFolderHit(BaseModel):
     url: AnyHttpUrl
 
 
+class ProjectFolderHit(BaseModel):
+    type: Literal["project_folder"]
+    folder_id: UUID
+    name: str
+    updated_at: datetime
+    url: AnyHttpUrl
+
+
 class SearchResponse(BaseModel):
-    results: list[Annotated[ProjectHit | MediaHit | LibraryFolderHit, Field(discriminator="type")]]
+    results: list[Annotated[ProjectHit | MediaHit | ProjectFolderHit | LibraryFolderHit, Field(discriminator="type")]]
 
 
 def _bound(value: str, end: bool) -> datetime:
@@ -181,6 +189,28 @@ def _library_media(tenant: UUID, term: str, kinds: set[str], after, before) -> I
         )
 
 
+def _project_folders(db, tenant, term, after, before):
+    folder = StudioProjectFolder
+    stmt = select(folder.id, folder.path, folder.updated_at).where(
+        folder.tenant_id == tenant, folder.subtree_project_count > 0, _text_candidate(folder.path, term)
+    )
+    stmt = _window(stmt, folder.updated_at, after, before)
+    origin = get_settings().web_origin
+    for folder_id, path, stamp in db.execute(stmt.execution_options(yield_per=128)):
+        name = path.rsplit("/", 1)[-1]
+        if term in name.lower():
+            yield (
+                _rank(term, name),
+                ProjectFolderHit(
+                    type="project_folder",
+                    folder_id=folder_id,
+                    name=name,
+                    updated_at=stamp,
+                    url=f"{origin}/project-folders/{folder_id}",
+                ),
+            )
+
+
 def _library_folders(db, tenant, term, after, before):
     stmt = select(DriveFolder).where(DriveFolder.tenant_id == tenant, _text_candidate(DriveFolder.path, term))
     for batch in db.scalars(stmt.execution_options(yield_per=128)).partitions():
@@ -221,7 +251,7 @@ def search(
     sort: Literal["relevance", "newest", "oldest"] = "relevance",
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
 ) -> SearchResponse:
-    """Find projects, media files and media library folders by name, or projects by edited transcript."""
+    """Find projects, media and folders by name, or projects by edited transcript."""
     term = query.strip().lower()
     if not term or "\0" in term:
         raise HTTPException(400, "A non-empty search query is required.")
@@ -231,7 +261,7 @@ def search(
         raise HTTPException(400, "Filtering by user ownership is unavailable.")
     kinds = set(types or SUPPORTED)
     if kinds - SUPPORTED:
-        raise HTTPException(400, "Project folder and layout pack searches are unavailable.")
+        raise HTTPException(400, "Layout pack search is unavailable.")
     matches = set(match or ["name", "content"])
     if "visual" in matches:
         if len(matches) > 1:
@@ -240,6 +270,8 @@ def search(
     sources = []
     if "project" in kinds:
         sources.append(_projects(db, tenant_id, term, matches, updated_after, updated_before))
+    if "project_folder" in kinds and "name" in matches:
+        sources.append(_project_folders(db, tenant_id, term, updated_after, updated_before))
     if "media_library_folder" in kinds and "name" in matches:
         sources.append(_library_folders(db, tenant_id, term, updated_after, updated_before))
     if kinds & MEDIA_TYPES and "name" in matches:

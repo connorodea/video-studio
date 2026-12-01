@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { projectFolderCursor } from "@/lib/projectFolderCursor";
 import { useState } from "react";
 import { AuthFrame } from "../components/AuthFrame";
 import { Icon } from "../components/Icon";
@@ -39,12 +40,16 @@ export default function LoginPage() {
       const publication = params.get("publication") ?? "";
       const asset = params.get("asset") ?? "";
       const folder = params.get("folder") ?? "";
+      const projectFolder = params.get("projectFolder") ?? "";
       const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+      const cursor = projectFolderCursor(params.getAll("cursor"));
+      const folderQuery = cursor ? `?${new URLSearchParams({ cursor })}` : "";
       const destination = /^#partner_import=[A-Za-z0-9_-]{43}$/.test(hash)
         ? `/partner-import${hash}`
         : /^[a-f0-9]{32}$/.test(publication) ? `/published/${publication}`
         : uuid.test(asset) ? `/library/${asset}`
-        : uuid.test(folder) ? `/library/folders/${folder}` : "/";
+        : uuid.test(folder) ? `/library/folders/${folder}`
+        : uuid.test(projectFolder) ? `/project-folders/${projectFolder}${folderQuery}` : "/";
       window.location.assign(destination);
     } catch {
       setError("API unreachable");
