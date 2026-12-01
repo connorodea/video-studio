@@ -1365,3 +1365,52 @@ async def test_delayed_plan_after_production_controls_unmount(tmp_path, monkeypa
             finish.set()
         await worker.wait()
         await settle(pilot)
+
+
+@pytest.mark.parametrize("switch_account", [False, True])
+async def test_create_ignores_delayed_catalog_after_account_change(tmp_path, switch_account):
+    entered, release = threading.Event(), threading.Event()
+    delay = threading.Event()
+    old_font_calls = []
+
+    class OldClient(FakeClient):
+        def voices(self):
+            if delay.is_set():
+                entered.set()
+                if not release.wait(timeout=10):
+                    raise TimeoutError("test did not release voice catalog")
+            return super().voices()
+
+        def caption_fonts(self):
+            old_font_calls.append("fonts")
+            return [{"id": "old-font", "name": "Private old font", "format": "ttf"}]
+
+    class NewClient(FakeClient):
+        def caption_fonts(self):
+            return [{"id": "new-font", "name": "Private new font", "format": "ttf"}]
+
+    app = make_app(tmp_path, OldClient())
+    async with app.run_test(size=SIZE) as pilot:
+        app.action_section("create")
+        await settle(pilot)
+        form = app.query_one("#create")
+        font = form.query_one("#caption-font", Select)
+        font.value = "old-font"
+        form.query_one("#caption-style", Select).value = "neon"
+        assert form.selected_caption()["caption_font"] == "old-font"
+        delay.set()
+        form.load(force=True)
+        try:
+            await until(pilot, entered.is_set)
+            app.set_client(NewClient() if switch_account else None)
+            assert form.selected_caption() == {}
+        finally:
+            release.set()
+        await settle(pilot)
+        assert old_font_calls == ["fonts"]
+        assert font.value is Select.NULL
+        if switch_account:
+            assert not font.disabled
+            font.value = "new-font"
+        else:
+            assert font.disabled and not form.templates and not form.voices

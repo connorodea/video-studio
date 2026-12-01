@@ -173,7 +173,12 @@ class StudioApp(App):
         return self.client
 
     def set_client(self, client: Client | None) -> None:
-        self.client = client
+        if self.client is not client:
+            self.client = client
+            create = self.query_one("#create")
+            create.clear_catalog()
+            if client is not None and self.query_one("#views", ContentSwitcher).current == "create":
+                create.load()
         self.account_info = None
         self.api_status = "unknown" if client else "logged out"
         self.update_header()
