@@ -147,6 +147,7 @@ the model to send that caption's present words.
 | `GET /v1/studio/folders` | none | a folder is where the user files a project; every project in the list shows its folder |
 | `POST /v1/descript/jobs/import/drive_media` | none | A key holder attests the rights to each submitted media file. |
 | `GET /v1/studio/drive-media/imports/{job_id}/assets` | none | The owner retrieves the import manifest. |
+| `GET /v1/studio/drive-media/folders/{folder_id}` | none | The owner opens a folder in the workspace media library. |
 | `GET /v1/studio/drive-media/assets/{asset_id}` | none | The owner reads verified library metadata. |
 | `GET /v1/studio/drive-media/assets/{asset_id}/content` | none | The owner downloads original media. |
 | `GET /v1/studio/projects/{project_id}` | `get_project` | |
