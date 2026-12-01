@@ -1,4 +1,4 @@
-"""A stable private page and the immutable completed render revisions it has served."""
+"""A stable share page and the immutable completed render revisions it has served."""
 
 from datetime import datetime
 from uuid import UUID, uuid4
@@ -17,6 +17,8 @@ class PublishedPage(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     project_id: Mapped[UUID] = mapped_column(ForeignKey("studio_projects.id", ondelete="CASCADE"))
     media_type: Mapped[str] = mapped_column(String(5))
+    access_level: Mapped[str] = mapped_column(String(8), default="private", server_default="private")
+    sharing_revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     current_job_id: Mapped[UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
 
 

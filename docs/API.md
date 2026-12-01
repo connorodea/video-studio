@@ -1155,7 +1155,11 @@ Returns metadata for the selected original media file in an accessible project. 
 
 ### `POST /v1/studio/projects/{project_id}/private-publications`
 
-Pins a finished, owned render and its captions as the current version of a private Studio share. Repeat with a new render of the same composition and media type to update the existing page.
+Pins a finished, owned render and its captions as a private Studio share. Repeating this operation on a shared page immediately makes the selected current render private and withdraws anonymous media tickets.
+
+### `GET /v1/studio/shared/{slug}`
+
+Returns the title, duration, media type, visibility and signed playback URL for an active public or unlisted cut. Private, deleted and unknown pages return 404. The playback URL supports byte ranges and `?captions=true` for the edited WebVTT. Replacing the active render, changing the page to private or deleting its source project prevents further anonymous reads.
 
 ## Descript-compatible editing API
 
@@ -1211,7 +1215,7 @@ Creates a single-use partner link for one approved HTTPS media source. The recip
 
 ### `POST /v1/descript/jobs/publish`
 
-Queues an immutable render of the selected project composition. Choose video or audio and poll the returned job. Private video links support byte ranges. A later publication updates the stable page for that composition and media type.
+Queues an immutable render of the selected project composition. Choose video or audio and poll the returned job. Omitting `access_level` makes the share private. Explicit public and unlisted links support anonymous playback and byte ranges. Unlisted pages request no indexing. A later publication updates the stable page for that composition and media type.
 
 ### `GET /v1/descript/published_projects/{publishedProjectSlug}`
 

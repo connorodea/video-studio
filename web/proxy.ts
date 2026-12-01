@@ -29,11 +29,15 @@ async function missingJob(req: NextRequest, key: string): Promise<boolean> {
 export async function proxy(req: NextRequest): Promise<NextResponse> {
   const { pathname } = req.nextUrl;
   if (PUBLIC.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return NextResponse.next();
+  if (/^\/published\/[a-f0-9]{32}(?:\/media)?$/.test(pathname)) {
+    const res = NextResponse.next();
+    res.headers.set("Cache-Control", "private, no-store");
+    res.headers.set("Referrer-Policy", "no-referrer");
+    return res;
+  }
   const key = req.cookies.get("vs_key")?.value;
   if (!key) {
     const login = publicUrl(req, "/login");
-    const publication = /^\/published\/([a-f0-9]{32})$/.exec(pathname);
-    if (publication) login.searchParams.set("publication", publication[1]);
     return NextResponse.redirect(login);
   }
   if (await missingJob(req, key)) {

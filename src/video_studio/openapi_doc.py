@@ -3,9 +3,17 @@
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 
-PUBLIC_PATHS = {"/health", "/ready", "/metrics", "/llms.txt", "/v1/media/{token}", "/v1/billing/webhook"}
+PUBLIC_PATHS = {
+    "/health",
+    "/ready",
+    "/metrics",
+    "/llms.txt",
+    "/v1/media/{token}",
+    "/v1/studio/shared/{slug}",
+    "/v1/billing/webhook",
+}
 
-DESCRIPTION = """Tenant-scoped video API. Every `/v1` call carries `Authorization: Bearer <API key>`.
+DESCRIPTION = """Tenant-scoped video API. Workspace calls carry `Authorization: Bearer <API key>`.
 
 Work that takes time (renders, edits, exports) answers `202` with a job; poll `GET /v1/jobs/{id}`
 (`?wait_s=` long-polls) until `status` is final, then fetch `GET /v1/jobs/{id}/files`.

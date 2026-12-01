@@ -1,4 +1,4 @@
-"""Create and poll a private single-composition publication using the normal metered Studio worker."""
+"""Create and poll a single-composition publication using the normal metered Studio worker."""
 
 from datetime import datetime
 from typing import Literal
@@ -148,8 +148,8 @@ def _snapshot(db, project, request):
 def create_publish(
     body: PublishRequest, tenant_id: TenantId, db: DbSession, idempotency_key: IdempotencyKey = None
 ) -> PublishReceipt:
-    if body.access_level != "private":
-        raise HTTPException(403, "This workspace permits private publication only.")
+    if body.access_level == "drive":
+        raise HTTPException(403, "Drive membership sharing is unavailable.")
     project = owned_project(db, tenant_id, body.project_id, lock=True)
     _select_composition(project.id, body.composition_id, missing_status=404)
     previous = None

@@ -125,8 +125,9 @@ the model to send that caption's present words.
 | `POST /v1/fish-agent/webhooks/inbound` | none | called by Fish Audio |
 | `POST /v1/fish-agent/webhooks/events` | none | called by Fish Audio |
 | `POST /v1/descript/edit_in_descript/schema` | none | An approved partner issues a private link for a recipient to accept. |
-| `POST /v1/descript/jobs/publish` | none | A workspace member requests a private render and share page. |
+| `POST /v1/descript/jobs/publish` | none | A workspace member chooses the access level and publishes a rendered cut. |
 | `GET /v1/descript/published_projects/{publishedProjectSlug}` | none | A workspace member reads publication details and edited VTT. |
+| `GET /v1/studio/shared/{slug}` | none | A visitor opens a public or unlisted cut by its share link. |
 | `POST /v1/studio/projects/{project_id}/private-publications` | none | A workspace member publishes a chosen finished render. |
 | `POST /v1/descript/jobs/agent` | none | A client submits a project-scoped editing instruction. The agent uses its existing project tools. |
 | `GET /v1/descript/agent/models` | none | Clients use the catalog to select the configured editing model for a workspace. |

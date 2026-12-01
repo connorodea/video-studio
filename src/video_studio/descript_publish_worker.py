@@ -34,7 +34,7 @@ def render(ctx):
 
 
 def finish(jid: UUID, claim_attempt: int, summary: dict) -> JobStatus:
-    from video_studio.descript_publish import pin_render
+    from video_studio.descript_publish import SharingWithdrawn, pin_render
     from video_studio.studio_api import owned_project
 
     with session_scope() as db:
@@ -49,6 +49,10 @@ def finish(jid: UUID, claim_attempt: int, summary: dict) -> JobStatus:
             return job.status
         job.result = {key: value for key, value in summary.items() if key != "usage"}
         job.status, job.finished_at, job.stage, job.progress, job.detail = JobStatus.SUCCEEDED, now, None, 1.0, "done"
-        pin_render(db, project, job, historical=True)
+        try:
+            pin_render(db, project, job, historical=True)
+        except SharingWithdrawn:
+            job.status, job.result, job.detail = JobStatus.CANCELLED, None, "Sharing withdrawn."
+            return job.status
         meter.record(db, project.tenant_id, summary["usage"], job.id, project.id)
         return job.status

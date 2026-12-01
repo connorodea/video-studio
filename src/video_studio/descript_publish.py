@@ -1,4 +1,4 @@
-"""A private publication pins a verified completed render, its edited VTT and its original duration."""
+"""A publication pins a verified completed render, its edited VTT and its original duration."""
 
 import hashlib
 import hmac
@@ -53,7 +53,7 @@ class PublishedMetadata(BaseModel):
     download_url_expires_at: datetime
     project_id: UUID
     publish_type: Literal["audio", "video"]
-    privacy: Literal["private"] = "private"
+    privacy: Literal["private", "public", "unlisted"]
     metadata: MetadataDetails
     subtitles: str
 
@@ -119,6 +119,10 @@ def _receipt(page: PublishedPage) -> PageReceipt:
     return PageReceipt(slug=page.id.hex, share_url=f"{get_settings().web_origin}/published/{page.id.hex}")
 
 
+class SharingWithdrawn(Exception):
+    """The owner withdrew link access after this worker was admitted."""
+
+
 def pin_render(db: Session, project: StudioProject, job: Job, *, historical: bool = False) -> PublishedPage:
     """Caller holds the project and job locks. Every public value comes from these immutable render artifacts."""
     result = job.result or {}
@@ -138,14 +142,27 @@ def pin_render(db: Session, project: StudioProject, job: Job, *, historical: boo
     page = db.scalar(
         select(PublishedPage).where(PublishedPage.project_id == project.id, PublishedPage.media_type == media)
     )
+    visibility = (job.options.get("_publish_request") or {}).get("access_level", "private") if historical else "private"
+    if visibility not in {"private", "unlisted", "public"}:
+        raise HTTPException(403, "Unsupported publication access level.")
     superseded = False
     if page is not None:
         if page.current_job_id == job.id:
+            if not historical:
+                page.access_level, page.sharing_revoked_at = "private", utcnow()
             return page
         prior = db.get_one(Job, page.current_job_id)
         superseded = (prior.created_at, prior.id) > (job.created_at, job.id)
         if superseded and not historical:
             raise HTTPException(409, "A newer render is already published.")
+    if (
+        not superseded
+        and visibility != "private"
+        and page
+        and page.sharing_revoked_at
+        and job.created_at <= page.sharing_revoked_at
+    ):
+        raise SharingWithdrawn
     digest = result.get("sha256")
     if not isinstance(digest, str):
         raise HTTPException(409, "The render has no verified digest.")
@@ -161,6 +178,10 @@ def pin_render(db: Session, project: StudioProject, job: Job, *, historical: boo
     elif not superseded:
         db.get_one(PublishedRevision, page.current_job_id).retain_until = now + timedelta(seconds=_MAX_LINK_SECONDS)
         page.current_job_id = job.id
+    if not superseded:
+        page.access_level = visibility
+        if not historical:
+            page.sharing_revoked_at = now
     db.add(
         PublishedRevision(
             job_id=job.id,
@@ -188,23 +209,30 @@ def publish_finished(project_id: UUID, body: PrivatePublish, tenant_id: TenantId
     return _receipt(page)
 
 
-def _owned_page(db, tenant_id: UUID, slug: str):
+def _page(db: Session, slug: str, tenant_id: UUID | None = None, *, allow_shared: bool = True):
     if not re.fullmatch(r"[a-f0-9]{32}", slug):
         raise HTTPException(404, "Published project not found.")
-    page = db.scalar(
-        select(PublishedPage)
+    visible = PublishedPage.access_level.in_(("unlisted", "public"))
+    if tenant_id is not None:
+        owned = StudioProject.tenant_id == tenant_id
+        visible = or_(owned, visible) if allow_shared else owned
+    page = db.execute(
+        select(PublishedPage, StudioProject.tenant_id)
         .join(StudioProject, StudioProject.id == PublishedPage.project_id)
-        .where(PublishedPage.id == UUID(slug), StudioProject.tenant_id == tenant_id, StudioProject.deleted_at.is_(None))
-    )
+        .where(PublishedPage.id == UUID(slug), visible, StudioProject.deleted_at.is_(None))
+    ).one_or_none()
     if page is None:
         raise HTTPException(404, "Published project not found.")
     return page
 
 
-def _signing_key(page: PublishedPage) -> str:
+def _signing_key(page: PublishedPage, *, shared: bool = False) -> str:
     secret = get_settings().signing_secret
     if not secret:
-        raise HTTPException(503, "Private downloads are unavailable.")
+        raise HTTPException(503, "Publication downloads are unavailable.")
+    if shared:
+        domain = b"studio shared publication v1\x00" + page.id.bytes + page.current_job_id.bytes
+        return hmac.digest(secret.encode(), domain, "sha256").hex()
     # Native media tokens are unauthenticated capabilities. Keep private page tokens in a distinct signature domain.
     return hmac.digest(secret.encode(), b"studio private publication v1\x00" + page.id.bytes, "sha256").hex()
 
@@ -219,8 +247,17 @@ def signed_media(page: PublishedPage, sid: UUID, tenant_id: UUID, *, until: date
             return None, None
     if ttl <= 0:
         raise HTTPException(503, "Private downloads are unavailable.")
-    token = storage.sign(_signing_key(page), tenant_id, sid, _FILES[page.media_type], ttl, now=now.timestamp())
-    path = f"/v1/studio/published/{page.id.hex}/media/{token}"
+    shared = sid == page.current_job_id and page.access_level in {"public", "unlisted"}
+    scope = "shared" if shared else "published"
+    token = storage.sign(
+        _signing_key(page, shared=shared),
+        page.id if shared else tenant_id,
+        page.id if shared else sid,
+        _FILES[page.media_type],
+        ttl,
+        now=now.timestamp(),
+    )
+    path = f"/v1/studio/{scope}/{page.id.hex}/media/{token}"
     return f"{settings.public_base_url}{path}", datetime.fromtimestamp(int(now.timestamp() + ttl), UTC)
 
 
@@ -230,9 +267,9 @@ def signed_media(page: PublishedPage, sid: UUID, tenant_id: UUID, *, until: date
     responses=error_responses(403, 404, 409),
 )
 def metadata(publishedProjectSlug: str, tenant_id: TenantId, db: DbSession, response: Response) -> PublishedMetadata:
-    page = _owned_page(db, tenant_id, publishedProjectSlug)
+    page, owner = _page(db, publishedProjectSlug, tenant_id)
     revision = db.get_one(PublishedRevision, page.current_job_id)
-    url, expires = signed_media(page, revision.job_id, tenant_id)
+    url, expires = signed_media(page, revision.job_id, owner)
     seconds = revision.duration_ms // 1000
     response.headers["Cache-Control"] = "private, no-store"
     return PublishedMetadata(
@@ -240,6 +277,7 @@ def metadata(publishedProjectSlug: str, tenant_id: TenantId, db: DbSession, resp
         download_url_expires_at=expires,
         project_id=page.project_id,
         publish_type=page.media_type,
+        privacy=page.access_level,
         metadata=MetadataDetails(
             title=revision.title,
             duration_seconds=revision.duration_ms / 1000,
@@ -252,11 +290,19 @@ def metadata(publishedProjectSlug: str, tenant_id: TenantId, db: DbSession, resp
 
 @router.get("/v1/studio/published/{slug}/media/{token}", include_in_schema=False)
 def media(slug: str, token: str, tenant_id: TenantId, db: DbSession, captions: bool = False):
-    page = _owned_page(db, tenant_id, slug)
+    page, owner = _page(db, slug, tenant_id, allow_shared=False)
+    return _serve_media(db, page, owner, token, captions, shared=False)
+
+
+def _serve_media(db, page, tenant_id, token, captions, *, shared):
     try:
-        owner, job_id, filename = storage.verify(_signing_key(page), token)
+        owner, job_id, filename = storage.verify(_signing_key(page, shared=shared), token)
     except (storage.SigningError, ValueError, KeyError):
-        raise HTTPException(403, "Invalid or expired private download.") from None
+        raise HTTPException(403, "Invalid or expired download.") from None
+    if shared:
+        if owner != page.id or job_id != page.id:
+            raise HTTPException(403, "Invalid shared download.")
+        owner, job_id = tenant_id, page.current_job_id
     if owner != tenant_id or filename != _FILES[page.media_type]:
         raise HTTPException(403, "Invalid private download.")
     revision = db.scalar(
@@ -265,8 +311,13 @@ def media(slug: str, token: str, tenant_id: TenantId, db: DbSession, captions: b
     job = db.scalar(select(Job).where(Job.id == job_id, Job.tenant_id == tenant_id))
     if revision is None or job is None or job.status != JobStatus.SUCCEEDED or job.purged_at:
         raise HTTPException(404, "Published render not found.")
+    headers = {
+        "Cache-Control": "private, no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Robots-Tag": "noindex, nofollow",
+    }
     if captions:
-        return Response(revision.subtitles, media_type="text/vtt", headers={"Cache-Control": "private, no-store"})
+        return Response(revision.subtitles, media_type="text/vtt", headers=headers)
     tmp = tempfile.TemporaryDirectory()
     try:
         path = _verified_file(job, filename, revision.sha256, Path(tmp.name))
@@ -275,9 +326,40 @@ def media(slug: str, token: str, tenant_id: TenantId, db: DbSession, captions: b
             media_type=storage.DOWNLOADABLE[filename],
             filename=filename,
             content_disposition_type="inline",
-            headers={"Cache-Control": "private, no-store"},
+            headers=headers,
             background=BackgroundTask(tmp.cleanup),
         )
     except BaseException:
         tmp.cleanup()
         raise
+
+
+class SharedPlayback(BaseModel):
+    title: str
+    duration_formatted: str
+    privacy: Literal["unlisted", "public"]
+    publish_type: Literal["audio", "video"]
+    download_url: str
+
+
+@router.get("/v1/studio/shared/{slug}")
+def shared_view(slug: str, db: DbSession, response: Response) -> SharedPlayback:
+    page, owner = _page(db, slug)
+    revision = db.get_one(PublishedRevision, page.current_job_id)
+    url, _ = signed_media(page, revision.job_id, owner)
+    seconds = revision.duration_ms // 1000
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return SharedPlayback(
+        title=revision.title,
+        duration_formatted=f"{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}",
+        privacy=page.access_level,
+        publish_type=page.media_type,
+        download_url=url,
+    )
+
+
+@router.get("/v1/studio/shared/{slug}/media/{token}", include_in_schema=False)
+def shared_media(slug: str, token: str, db: DbSession, captions: bool = False):
+    page, owner = _page(db, slug)
+    return _serve_media(db, page, owner, token, captions, shared=True)

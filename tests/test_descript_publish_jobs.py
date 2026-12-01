@@ -89,8 +89,6 @@ def test_publish_admission_cancellation_and_explicit_format_limits(client, media
     _, headers, pid = media_project
     monkeypatch.setattr(worker, "enqueue", lambda _: None)
     for options, expected in [
-        ({"access_level": "public"}, 403),
-        ({"access_level": "unlisted"}, 403),
         ({"access_level": "drive"}, 403),
         ({"callback_url": "https://example.com/hook"}, 400),
         ({"media_type": "Audio", "resolution": "480p"}, 422),
@@ -147,3 +145,82 @@ def test_late_older_render_keeps_its_own_revision_without_replacing_the_share_pa
     meta = client.get(META + new["share_url"].rsplit("/", 1)[1], headers=auth).json()
     assert meta["metadata"]["title"] == "Final interview" and "Latest." in meta["subtitles"]
     assert "Original." in client.get(old["download_url"] + "?captions=1", headers=auth).text
+
+
+@needs_ffmpeg
+def test_public_and_unlisted_share_tickets_check_live_visibility_and_revision(
+    client, media_project, make_tenant, monkeypatch
+):
+    _, owner, pid = media_project
+    _, foreign = make_tenant()
+    monkeypatch.setattr(worker, "enqueue", lambda _: None)
+
+    def queue(level):
+        resp = client.post(POST, headers=owner, json={"project_id": pid, "access_level": level})
+        assert resp.status_code == 201, resp.text
+        return UUID(resp.json()["job_id"])
+
+    def finish(jid):
+        assert execute(jid, get_settings(), None, True) == JobStatus.SUCCEEDED
+        return client.get(f"{JOBS}/{jid}", headers=owner).json()["result"]
+
+    first = queue("unlisted")
+    unlisted = finish(first)
+    slug = unlisted["share_url"].rsplit("/", 1)[1]
+    view_url = f"/v1/studio/shared/{slug}"
+    view = client.get(view_url)
+    assert view.status_code == 200 and "noindex" in view.headers["X-Robots-Tag"]
+    assert set(view.json()) == {"title", "publish_type", "privacy", "duration_formatted", "download_url"}
+    assert view.json()["privacy"] == "unlisted"
+    url = unlisted["download_url"]
+    part = client.get(url, headers={"Range": "bytes=0-31"})
+    assert part.status_code == 206 and part.content[4:8] == b"ftyp"
+    assert "no-store" in part.headers["Cache-Control"]
+    assert "Original." in client.get(url + "?captions=1").text
+    assert client.get(META + slug).status_code == 401
+    assert client.get(META + slug, headers=foreign).json()["privacy"] == "unlisted"
+    assert client.get(f"{JOBS}/{first}", headers=foreign).status_code == 404
+    ticket = url.rsplit("/", 1)[1]
+    assert client.get("/v1/media/" + ticket).status_code == 403
+    assert client.get(f"/v1/studio/published/{slug}/media/{ticket}", headers=owner).status_code == 403
+    assert client.get(f"/v1/studio/shared/{uuid4().hex}/media/{ticket}").status_code == 404
+    assert client.get(url.rsplit(".", 1)[0] + ".wrong").status_code == 403
+
+    second = queue("public")
+    shared = finish(second)
+    assert shared["share_url"] == unlisted["share_url"]
+    assert client.get(view_url).json()["privacy"] == "public"
+    assert client.get(url).status_code == 403
+    assert client.get(shared["download_url"]).status_code == 200
+    from video_studio import storage
+    from video_studio.db import utcnow
+
+    with monkeypatch.context() as future:
+        future.setattr(storage.time, "time", lambda: utcnow().timestamp() + 901)
+        assert client.get(shared["download_url"]).status_code == 403
+
+    private = finish(queue("private"))
+    assert private["share_url"] == shared["share_url"]
+    for target in (view_url, shared["download_url"], shared["download_url"] + "?captions=1"):
+        assert client.get(target).status_code == 404
+    assert client.get(META + slug, headers=foreign).status_code == 404
+    assert client.get(private["download_url"]).status_code == 401
+    assert client.get(private["download_url"], headers=owner).status_code == 200
+
+    current = queue("public")
+    reopened = finish(current)
+    assert reopened["share_url"] == shared["share_url"] and client.get(shared["download_url"]).status_code == 403
+    scheduled = queue("public")
+    withdraw = f"/v1/studio/projects/{pid}/private-publications"
+    assert client.post(withdraw, headers=foreign, json={"render_job_id": str(current)}).status_code == 404
+    assert client.post(withdraw, headers=owner, json={"render_job_id": str(current)}).status_code == 201
+    assert client.get(reopened["download_url"]).status_code == 404
+    assert execute(scheduled, get_settings(), None, False) == JobStatus.CANCELLED
+    assert client.get(view_url).status_code == 404
+    final = finish(queue("unlisted"))
+    assert client.get(final["download_url"]).status_code == 200
+    assert client.get(reopened["download_url"]).status_code == 403
+    with session_scope() as db:
+        db.get_one(StudioProject, UUID(pid)).deleted_at = utcnow()
+    assert client.get(final["download_url"]).status_code == 404
+    assert client.get(view_url).status_code == 404
