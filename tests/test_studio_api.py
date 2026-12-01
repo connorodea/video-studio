@@ -643,6 +643,7 @@ def test_render_reaches_resolve_when_it_is_available(client, make_tenant, media_
         flag = {name: command[command.index(name) + 1] for name in ("--plan", "--result")}
         plan = json.loads(Path(flag["--plan"]).read_text(encoding="utf-8"))
         seen["plan"] = plan
+        seen["media_is_file"] = all(Path(m).is_file() for m in plan["media_paths"])
         stage = Path(plan["stage_dir"])
         rendered = stage / "render-fake.mp4"
         rendered.write_bytes((Path(plan["timeline_path"]).parent / "output.mp4").read_bytes())
@@ -662,7 +663,7 @@ def test_render_reaches_resolve_when_it_is_available(client, make_tenant, media_
             **kwargs,
         )
 
-    _, h = make_tenant("studio")
+    tid, h = make_tenant("studio")
     p = transcribed(client, h, media_bytes)
     url = f"/v1/studio/projects/{p['id']}"
     monkeypatch.setenv("VS_RESOLVE", "true")
@@ -678,7 +679,13 @@ def test_render_reaches_resolve_when_it_is_available(client, make_tenant, media_
     plan = seen["plan"]
     assert (plan["width"], plan["height"]) == (640, 360)
     [media] = plan["media_paths"]
-    assert Path(media).resolve().parent == Path(plan["timeline_path"]).resolve().parent and Path(media).is_file()
+    assert Path(media).resolve().parent == Path(plan["timeline_path"]).resolve().parent and seen["media_is_file"]
+    from video_studio.resolve_finish import media_paths_from_fcpxml
+    from video_studio.storage import job_dir
+
+    canonical = job_dir(get_settings().data_dir, uuid.UUID(tid), uuid.UUID(job["id"]))
+    [published_media] = media_paths_from_fcpxml((canonical / "edit.fcpxml").read_text(encoding="utf-8"), canonical)
+    assert Path(published_media).is_file()
     assert download(client, h, job["id"], "output.mp4", tmp_path).stat().st_size > 0
 
 

@@ -126,10 +126,14 @@ automatic recovery).
 Reliability rules the suite enforces:
 - A running job's worker stamps `heartbeat_at` every 15 s. Each worker re-queues RUNNING jobs whose heartbeat
   is older than 90 s (every 60 s), and they resume from their saved stages.
+- Each claimed run increments `Job.attempts` and fences its heartbeat, progress/stage updates, cancellation checks,
+  staged output directory, S3 uploads, and `StudioUsage` charges against `(id, attempts, status=RUNNING)`, so a slow
+  worker waking after a reap cannot overwrite a newer attempt's state, files, or usage.
 - The same pass sends a new broker message for QUEUED jobs no worker has touched for 10 minutes (Redis restarted, or
   the message was dropped). Log line: `re-sent N queued job(s)`. A job only waiting behind a long backlog can get one
   extra message per 10 minutes; `claim()` lets one win and the other does nothing. A job deferred at its tenant's
-  concurrency limit is stamped on each retry, so it is not picked.
+  concurrency limit stamps `heartbeat_at` only while still QUEUED and reschedules every 20 s without spending its
+  failure retry budget (`VS_MAX_RETRIES`), so it is neither picked as lost nor dropped under sustained load.
 - `/health` is liveness; `/ready` checks Postgres, Redis, storage and the production config (see Production mode) and
   returns 503 when any of them is down or invalid.
 

@@ -174,19 +174,32 @@ def _json_logging(**_kwargs) -> None:
 @celery_app.task(
     name="video_studio.generate",
     bind=True,
-    max_retries=_settings.max_retries,
+    max_retries=None,
     soft_time_limit=_RENDER_SOFT_LIMIT,
     time_limit=_RENDER_HARD_LIMIT,
 )
-def generate(self, job_id: str) -> str:
+def generate(self, job_id: str, failure_retries: int | None = None) -> str:
     settings = get_settings()
-    final = self.request.retries >= self.max_retries
+    failures = int(getattr(self.request, "retries", 0) or 0) if failure_retries is None else failure_retries
+    limit = settings.max_retries if self.max_retries is None else self.max_retries
+    final = failures >= limit
     try:
         status = execute(uuid.UUID(job_id), settings, None, final_attempt=final)
     except JobDeferred as exc:
-        raise self.retry(exc=exc, countdown=20, max_retries=None) from exc
+        raise self.retry(
+            args=(job_id,),
+            kwargs={"failure_retries": failures},
+            exc=exc,
+            countdown=20,
+            max_retries=None,
+        ) from exc
     except RetryableJobError as exc:
-        raise self.retry(exc=exc, countdown=min(300, 15 * 2**self.request.retries)) from exc
+        raise self.retry(
+            args=(job_id,),
+            kwargs={"failure_retries": failures + 1},
+            exc=exc,
+            countdown=min(300, 15 * 2**failures),
+        ) from exc
     return status.value
 
 
