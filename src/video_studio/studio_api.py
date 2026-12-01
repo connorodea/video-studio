@@ -440,7 +440,7 @@ def list_projects(
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
         prefix = folder.rstrip("/") + "/"
         query = query.where(
-            or_(StudioProject.folder == folder, StudioProject.folder.startswith(prefix))
+            or_(StudioProject.folder == folder, StudioProject.folder.startswith(prefix, autoescape=True))
             if recursive
             else StudioProject.folder == folder
         )
