@@ -10,20 +10,25 @@ type Playback = {
   duration_formatted: string;
   privacy: "private" | "unlisted" | "public";
   publish_type: "video" | "audio";
-  download_url: string;
+  revision: string;
 };
 
 const load = cache(async (slug: string): Promise<Playback | null> => {
   if (!/^[a-f0-9]{32}$/.test(slug)) notFound();
   const shared = await fetch(apiUrl(`/v1/studio/shared/${slug}`), { cache: "no-store" }).catch(() => null);
-  if (shared?.ok) return shared.json();
+  if (shared?.ok) {
+    const revision = shared.headers.get("x-studio-playback-revision");
+    return revision ? { ...(await shared.json()), revision } : null;
+  }
   if (shared?.status !== 404) return null;
   const owned = await api(`/v1/descript/published_projects/${slug}`).catch(() => null);
   if (owned?.status === 401) redirect(`/login?publication=${slug}`);
   if (owned?.status === 404) notFound();
   if (!owned?.ok) return null;
-  const { metadata, privacy, publish_type, download_url } = await owned.json();
-  return { title: metadata.title, duration_formatted: metadata.duration_formatted, privacy, publish_type, download_url };
+  const revision = owned.headers.get("x-studio-playback-revision");
+  if (!revision) return null;
+  const { metadata, privacy, publish_type } = await owned.json();
+  return { title: metadata.title, duration_formatted: metadata.duration_formatted, privacy, publish_type, revision };
 });
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -35,9 +40,8 @@ export default async function PublishedPage({ params }: Props) {
   const { slug } = await params;
   const page = await load(slug);
   if (!page) return <Notice>Studio could not open this publication.</Notice>;
-  const token = new URL(page.download_url).pathname.split("/").at(-1);
   const scope = page.privacy === "private" ? "" : "&shared=1";
-  const src = `/published/${slug}/media?ticket=${encodeURIComponent(token ?? "")}${scope}`;
+  const src = `/published/${slug}/media?revision=${encodeURIComponent(page.revision)}${scope}`;
   const visibility = { private: "Private", unlisted: "Unlisted", public: "Public" }[page.privacy];
   return (
     <main className="mx-auto w-full max-w-4xl space-y-5 px-4 py-8 sm:px-6">

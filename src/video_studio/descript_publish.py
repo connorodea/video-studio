@@ -237,7 +237,15 @@ def _signing_key(page: PublishedPage, *, shared: bool = False) -> str:
     return hmac.digest(secret.encode(), b"studio private publication v1\x00" + page.id.bytes, "sha256").hex()
 
 
-def signed_media(page: PublishedPage, sid: UUID, tenant_id: UUID, *, until: datetime | None = None):
+def _playback_revision(page: PublishedPage) -> str:
+    # Owners already receive their render ID inside private tickets. Anonymous viewers receive only
+    # a revision marker, never a render ID or a signing key. The marker grants no access by itself.
+    if page.access_level == "private":
+        return page.current_job_id.hex
+    return hmac.digest(_signing_key(page, shared=True).encode(), b"studio playback revision v1", "sha256").hex()
+
+
+def _signed_ticket(page: PublishedPage, sid: UUID, tenant_id: UUID, *, shared: bool, until: datetime | None = None):
     settings = get_settings()
     now = utcnow()
     ttl = min(settings.signed_url_ttl_s, _MAX_LINK_SECONDS)
@@ -247,8 +255,6 @@ def signed_media(page: PublishedPage, sid: UUID, tenant_id: UUID, *, until: date
             return None, None
     if ttl <= 0:
         raise HTTPException(503, "Private downloads are unavailable.")
-    shared = sid == page.current_job_id and page.access_level in {"public", "unlisted"}
-    scope = "shared" if shared else "published"
     token = storage.sign(
         _signing_key(page, shared=shared),
         page.id if shared else tenant_id,
@@ -257,8 +263,16 @@ def signed_media(page: PublishedPage, sid: UUID, tenant_id: UUID, *, until: date
         ttl,
         now=now.timestamp(),
     )
-    path = f"/v1/studio/{scope}/{page.id.hex}/media/{token}"
-    return f"{settings.public_base_url}{path}", datetime.fromtimestamp(int(now.timestamp() + ttl), UTC)
+    return token, datetime.fromtimestamp(int(now.timestamp() + ttl), UTC)
+
+
+def signed_media(page: PublishedPage, sid: UUID, tenant_id: UUID, *, until: datetime | None = None):
+    shared = sid == page.current_job_id and page.access_level in {"public", "unlisted"}
+    token, expires = _signed_ticket(page, sid, tenant_id, shared=shared, until=until)
+    if token is None:
+        return None, None
+    scope = "shared" if shared else "published"
+    return f"{get_settings().public_base_url}/v1/studio/{scope}/{page.id.hex}/media/{token}", expires
 
 
 @router.get(
@@ -272,6 +286,7 @@ def metadata(publishedProjectSlug: str, tenant_id: TenantId, db: DbSession, resp
     url, expires = signed_media(page, revision.job_id, owner)
     seconds = revision.duration_ms // 1000
     response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Studio-Playback-Revision"] = _playback_revision(page)
     return PublishedMetadata(
         download_url=url,
         download_url_expires_at=expires,
@@ -350,6 +365,7 @@ def shared_view(slug: str, db: DbSession, response: Response) -> SharedPlayback:
     seconds = revision.duration_ms // 1000
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    response.headers["X-Studio-Playback-Revision"] = _playback_revision(page)
     return SharedPlayback(
         title=revision.title,
         duration_formatted=f"{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}",
@@ -363,3 +379,30 @@ def shared_view(slug: str, db: DbSession, response: Response) -> SharedPlayback:
 def shared_media(slug: str, token: str, db: DbSession, captions: bool = False):
     page, owner = _page(db, slug)
     return _serve_media(db, page, owner, token, captions, shared=True)
+
+
+@router.get("/v1/studio/shared/{slug}/playback/{revision}", include_in_schema=False)
+def shared_playback(slug: str, revision: str, db: DbSession, captions: bool = False):
+    page, owner = _page(db, slug)
+    if not re.fullmatch(r"[a-f0-9]{64}", revision) or not hmac.compare_digest(_playback_revision(page), revision):
+        raise HTTPException(403, "This published revision is no longer shared.")
+    token, _ = _signed_ticket(page, page.current_job_id, owner, shared=True)
+    return _serve_media(db, page, owner, token, captions, shared=True)
+
+
+@router.get("/v1/studio/published/{slug}/playback/{revision}", include_in_schema=False)
+def private_playback(slug: str, revision: str, tenant_id: TenantId, db: DbSession, captions: bool = False):
+    page, owner = _page(db, slug, tenant_id, allow_shared=False)
+    if not re.fullmatch(r"[a-f0-9]{32}", revision):
+        raise HTTPException(404, "Published revision not found.")
+    pinned = db.get(PublishedRevision, UUID(hex=revision))
+    if pinned is None or pinned.page_id != page.id:
+        raise HTTPException(404, "Published revision not found.")
+    if pinned.job_id == page.current_job_id and page.access_level != "private":
+        raise HTTPException(403, "This publication is no longer private.")
+    if pinned.job_id != page.current_job_id and pinned.retain_until is None:
+        raise HTTPException(410, "The publication download has expired.")
+    token, _ = _signed_ticket(page, pinned.job_id, owner, shared=False, until=pinned.retain_until)
+    if token is None:
+        raise HTTPException(410, "The publication download has expired.")
+    return _serve_media(db, page, owner, token, captions, shared=False)
