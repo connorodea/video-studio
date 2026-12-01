@@ -65,6 +65,17 @@ def _validated(body):
     return composition, native.folder, languages.pop()
 
 
+def _replay(db, tenant_id, key, digest, callback_url):
+    if key is None:
+        return None
+    existing = db.scalar(select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == key))
+    if existing is not None:
+        if existing.kind != "studio_import" or (existing.options or {}).get("_composition_digest") != digest:
+            raise HTTPException(409, "Idempotency key reused with a different request.")
+        check_callback_replay(db, existing.id, tenant_id, callback_url)
+    return existing
+
+
 def submit_composition(db, tenant_id: UUID, body, key):
     from kombu.exceptions import OperationalError as BrokerUnavailable
     from redis.exceptions import RedisError
@@ -78,21 +89,25 @@ def submit_composition(db, tenant_id: UUID, body, key):
     digest = hashlib.sha256(
         json.dumps(body.model_dump(mode="json", exclude={"callback_url"}), sort_keys=True).encode()
     ).hexdigest()
+    existing = _replay(db, tenant_id, key, digest, body.callback_url)
+    if existing is not None:
+        return existing
+    public_sources = True
+    try:
+        destinations = dict.fromkeys(netguard.https_destination(source.url) for source in body.add_media.values())
+        for host, port in destinations:
+            netguard.public_addresses(host, port)
+    except ProviderError:
+        public_sources = False
+    # A concurrent submission can commit during DNS, including when this lookup failed.
     decision = admit(db, tenant_id, utcnow())
-    if key:
-        existing = db.scalar(select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == key))
-        if existing:
-            if existing.kind != "studio_import" or (existing.options or {}).get("_composition_digest") != digest:
-                raise HTTPException(409, "Idempotency key reused with a different request.")
-            check_callback_replay(db, existing.id, tenant_id, body.callback_url)
-            return existing
+    existing = _replay(db, tenant_id, key, digest, body.callback_url)
+    if existing is not None:
+        return existing
     if not decision.allowed:
         raise HTTPException(429, decision.reason, headers={"Retry-After": str(decision.retry_after_s or 60)})
-    try:
-        for source in body.add_media.values():
-            netguard.require_public_https(source.url)
-    except ProviderError:
-        raise HTTPException(400, "Composition imports require public HTTPS sources.") from None
+    if not public_sources:
+        raise HTTPException(400, "Composition imports require public HTTPS sources.")
     inputs = {
         name: {"id": str(uuid4()), "sealed": sealed_options(tenant_id, {"url": source.url})[SEALED_SOURCE]}
         for name, source in body.add_media.items()
