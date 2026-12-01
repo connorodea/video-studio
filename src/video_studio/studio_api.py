@@ -576,7 +576,13 @@ def _edit_out(e: StudioEdit) -> EditOut:
 
 
 def apply_edit(
-    db: Session, tenant_id: uuid.UUID, project_id: uuid.UUID, body: textedit.TextEditRequest, actor: str
+    db: Session,
+    tenant_id: uuid.UUID,
+    project_id: uuid.UUID,
+    body: textedit.TextEditRequest,
+    actor: str,
+    *,
+    agent_run_id: uuid.UUID | None = None,
 ) -> EditApplied:
     from video_studio.studio.jobs import record_edit
 
@@ -601,6 +607,7 @@ def apply_edit(
         after,
         diff,
     )
+    row.agent_run_id = agent_run_id
     db.commit()
     audit("studio.edit", project_id=str(project_id), actor=actor, ops=len(body.ops))
     return EditApplied(edit=_edit_out(row), project=_out_project(db, project))
@@ -914,10 +921,9 @@ def instruct(project_id: uuid.UUID, body: InstructionBody, tenant_id: TenantId, 
     tools as POST .../edits, inside the agent's usual budget, permissions and history (see GET /v1/agent/conversations).
     The answer lists the edits it made and their combined diff; undo them with POST .../edits/undo."""
     from video_studio import agent_api
-    from video_studio.db import AgentConversation, AgentRun
+    from video_studio.db import AgentAction, AgentRun
 
     owned_project(db, tenant_id, project_id)
-    started = utcnow()
     conversation = agent_api.create_conversation(
         agent_api.ConversationCreate(title=f"Edit: {body.instruction[:80]}"), tenant_id, db
     )
@@ -928,11 +934,15 @@ def instruct(project_id: uuid.UUID, body: InstructionBody, tenant_id: TenantId, 
     if body.render:
         text += " Then render the project with render_project."
     turn = agent_api.send_message(conversation.id, agent_api.MessageCreate(text=text), tenant_id, db, Response(), True)
-    run = db.get(AgentRun, turn.run.id)
+    run = db.get_one(AgentRun, turn.run.id)
     edits = (
         db.execute(
             select(StudioEdit)
-            .where(StudioEdit.project_id == project_id, StudioEdit.actor == "agent", StudioEdit.created_at >= started)
+            .where(
+                StudioEdit.project_id == project_id,
+                StudioEdit.tenant_id == tenant_id,
+                StudioEdit.agent_run_id == run.id,
+            )
             .order_by(StudioEdit.seq)
         )
         .scalars()
@@ -940,7 +950,18 @@ def instruct(project_id: uuid.UUID, body: InstructionBody, tenant_id: TenantId, 
     )
     diff = None
     project = owned_project(db, tenant_id, project_id)
-    if edits and project.transcript and project.duration_ms:
+    if len(edits) == 1:
+        diff = edits[0].diff
+    elif (
+        edits
+        and project.transcript
+        and project.duration_ms
+        and all(
+            right.seq == left.seq + 1 and right.edl_before == left.edl_after
+            for left, right in zip(edits, edits[1:], strict=False)
+        )
+    ):
+        # If another edit intervened, a before/after diff would also attribute that edit to this run.
         words = tr.Transcript.from_json(project.transcript).words
         first_before = (
             eo.Edl.from_json(edits[0].edl_before) if edits[0].edl_before else textedit.whole(project.duration_ms)
@@ -948,13 +969,23 @@ def instruct(project_id: uuid.UUID, body: InstructionBody, tenant_id: TenantId, 
         diff = textedit.describe(words, first_before, eo.Edl.from_json(edits[-1].edl_after))
     jobs = (
         db.execute(
-            select(Job.id).where(Job.tenant_id == tenant_id, Job.kind.like("studio_%"), Job.created_at >= started)
+            select(Job.id)
+            .where(
+                Job.tenant_id == tenant_id,
+                Job.kind.like("studio_%"),
+                Job.options["project_id"].as_string() == str(project_id),
+                Job.id.in_(
+                    select(AgentAction.job_id).where(
+                        AgentAction.run_id == run.id, AgentAction.tenant_id == tenant_id, AgentAction.outcome == "ok"
+                    )
+                ),
+            )
+            .order_by(Job.created_at, Job.id)
         )
         .scalars()
         .all()
     )
     audit("studio.instruction", project_id=str(project_id), edits=len(edits))
-    assert run is not None and isinstance(db.get(AgentConversation, conversation.id), AgentConversation)
     return InstructionOut(
         conversation_id=conversation.id,
         run_id=run.id,

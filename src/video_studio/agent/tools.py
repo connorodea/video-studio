@@ -691,7 +691,12 @@ def _get_transcript(c: Context, p: GetTranscript) -> dict:
 
 def _edit_transcript(c: Context, p: EditTranscript) -> Any:
     return studio_api.apply_edit(
-        c.db, c.tenant_id, p.project_id, textedit.TextEditRequest(ops=p.ops, label=p.label), "agent"
+        c.db,
+        c.tenant_id,
+        p.project_id,
+        textedit.TextEditRequest(ops=p.ops, label=p.label),
+        "agent",
+        agent_run_id=c.run_id,
     )
 
 

@@ -755,6 +755,9 @@ class StudioEdit(Base):
     seq: Mapped[int] = mapped_column(Integer)
     label: Mapped[str] = mapped_column(String(200))
     actor: Mapped[str] = mapped_column(String(16), default="api", server_default="api")
+    agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="SET NULL", name="fk_studio_edits_agent_run"), index=True
+    )
     ops: Mapped[list] = mapped_column(JSON)
     edl_before: Mapped[dict | None] = mapped_column(JSON)
     edl_after: Mapped[dict] = mapped_column(JSON)
