@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { projectFolderCursor } from "@/lib/projectFolderCursor";
+import { projectAfterLogin } from "@/lib/projectLoginReturn";
 import { useState } from "react";
 import { AuthFrame } from "../components/AuthFrame";
 import { Icon } from "../components/Icon";
@@ -47,6 +48,7 @@ export default function LoginPage() {
       const destination = /^#partner_import=[A-Za-z0-9_-]{43}$/.test(hash)
         ? `/partner-import${hash}`
         : /^[a-f0-9]{32}$/.test(publication) ? `/published/${publication}`
+        : params.has("project") ? (projectAfterLogin(params) ?? "/")
         : uuid.test(asset) ? `/library/${asset}`
         : uuid.test(folder) ? `/library/folders/${folder}`
         : uuid.test(projectFolder) ? `/project-folders/${projectFolder}${folderQuery}` : "/";

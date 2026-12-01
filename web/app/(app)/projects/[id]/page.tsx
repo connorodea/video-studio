@@ -2,6 +2,7 @@ import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { api, isJobId } from "@/lib/api";
 import { formatClock } from "@/lib/format";
+import { projectLoginReturn } from "@/lib/projectLoginReturn";
 import { Notice, PageHeader, card } from "@/app/components/ui";
 import { RenameProject } from "./RenameProject";
 
@@ -15,10 +16,10 @@ type Project = {
   status: "needs_transcript" | "ready";
 };
 
-async function Transcript({ path, status }: { path: string; status: Project["status"] }) {
+async function Transcript({ path, status, login }: { path: string; status: Project["status"]; login: string }) {
   if (status === "ready") {
     const result = await api(`${path}/transcript?format=txt&edited=true`).catch(() => null);
-    if (result?.status === 401) redirect("/login");
+    if (result?.status === 401) redirect(login);
     if (result?.status === 404) notFound();
     if (result?.ok) {
       const text = (await result.text()).trim();
@@ -50,17 +51,23 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
     }
   }
 
+  if (asset !== undefined && (typeof asset !== "string" || !isJobId(asset))) notFound();
+  const query = new URLSearchParams();
+  if (asset) query.set("asset", asset);
+  if (typeof composition === "string") query.set("composition", composition);
+  const loginParams = projectLoginReturn(id, query);
+  const login = loginParams ? `/login?${loginParams}` : "/login";
+
   const path = `/v1/studio/projects/${id}`;
   const result = await api(path);
-  if (result.status === 401) redirect("/login");
+  if (result.status === 401) redirect(login);
   if (result.status === 404) notFound();
   if (!result.ok) throw new Error("The project could not be loaded.");
   const project: Project = await result.json();
   let selectedFile: string | undefined;
   if (asset !== undefined) {
-    if (typeof asset !== "string" || !isJobId(asset)) notFound();
     const detail = await api(`${path}/sources/${asset}`);
-    if (detail.status === 401) redirect("/login");
+    if (detail.status === 401) redirect(login);
     if (detail.status === 404) notFound();
     if (!detail.ok) throw new Error("The source file could not be loaded.");
     selectedFile = (await detail.json()).name;
@@ -76,7 +83,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name }),
     }).catch(() => null);
-    if (saved?.status === 401) redirect("/login");
+    if (saved?.status === 401) redirect(login);
     if (saved?.status === 404) notFound();
     if (!saved?.ok) return "The name could not be saved. Try again.";
     revalidatePath(`/projects/${id}`);
@@ -114,7 +121,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
       </section>
       <section aria-labelledby="transcript-title" className={`${card} space-y-4 p-5 sm:p-6`}>
         <h2 id="transcript-title" className="font-display text-lg font-semibold">Edited transcript</h2>
-        <Transcript path={path} status={project.status} />
+        <Transcript path={path} status={project.status} login={login} />
       </section>
     </div>
   );

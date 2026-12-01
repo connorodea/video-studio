@@ -22,10 +22,21 @@ async function login(page: Page, key: string) {
   expect(response.status()).toBe(200);
 }
 
-test("a signed-out project link opens the login page", async ({ page }) => {
-  await page.goto(`/projects/${fixture.ready}`);
-  await expect(page.getByRole("heading", { name: "Log in with an API key" })).toBeVisible();
-});
+for (const staleKey of [false, true]) {
+  test(`sign-in returns the owner to the linked project and source (${staleKey ? "stale key" : "no key"})`, async ({ page, baseURL }) => {
+    if (staleKey) {
+      await page.context().addCookies([{ name: "vs_key", value: "vs_expired_project_test", url: baseURL! }]);
+    }
+    const suffix = `/projects/${fixture.ready}?asset=${fixture.singleAsset}&composition=${fixture.ready.slice(0, 5)}`;
+    await page.goto(suffix);
+    await expect(page.getByRole("heading", { name: "Log in with an API key" })).toBeVisible();
+    await page.getByLabel("API key", { exact: true }).fill(fixture.ownerKey);
+    await page.getByRole("button", { name: "Log in", exact: true }).click();
+    await expect(page).toHaveURL(url => url.pathname + url.search === suffix);
+    await expect(page.getByRole("heading", { name: "Interview rough cut" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Selected media" }).getByText("Interview-source.wav")).toBeVisible();
+  });
+}
 
 test("the primary composition shows the edited duration and words", async ({ page }) => {
   await login(page, fixture.ownerKey);

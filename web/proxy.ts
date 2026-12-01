@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiUrl, isJobId } from "@/lib/api";
 import { projectFolderCursor } from "@/lib/projectFolderCursor";
+import { projectLoginReturn } from "@/lib/projectLoginReturn";
 import { publicUrl } from "@/lib/publicUrl";
 
 const PUBLIC = ["/login", "/logout", "/api/auth", "/help", "/icon.svg", "/caption-styles", "/llms.txt"];
@@ -49,6 +50,9 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
       const cursor = projectFolderCursor(req.nextUrl.searchParams.getAll("cursor"));
       if (cursor) login.searchParams.set("cursor", cursor);
     }
+    const project = /^\/projects\/([^/]+)$/.exec(pathname)?.[1];
+    const projectParams = projectLoginReturn(project ?? null, req.nextUrl.searchParams);
+    if (projectParams) login.search = projectParams.toString();
     return NextResponse.redirect(login);
   }
   if (await missingJob(req, key)) {

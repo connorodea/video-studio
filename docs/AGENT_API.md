@@ -77,7 +77,7 @@ To withdraw link access, publish again with `access_level: "private"`. The chang
 
 A new Studio media import reserves its project before the worker starts. Its link works while queued, during processing and after cancellation or failure. A historical import appears in the compatibility job list if it references a project the caller can still open. The native jobs API retains the complete native history.
 
-Set `VS_STUDIO_WEB_ORIGIN` to the browser-facing origin when the web app and API use different hosts. Loopback development defaults to `http://localhost:3100`. A signed-in owner can follow a project link directly. The current shared login flow redirects to the home page after sign-in, so a signed-out owner must reopen the project link.
+Set `VS_STUDIO_WEB_ORIGIN` to the browser-facing origin when the web app and API use different hosts. Loopback development defaults to `http://localhost:3100`. A signed-in owner can follow a project link directly. A signed-out owner returns to the linked project after signing in. The link can also select a source file or composition.
 
 For example, send `{"project_id":"<Studio project UUID>","format":"docx","timecodes":{"on_paragraphs":true}}` to the transcript export route and save the response bytes. Omit `composition_id` to use the current cut or pass the full composition UUID, its five-character prefix, the Descript project/composition URL, or the Studio project link with an optional `?composition=<id>`. Projects require a transcript before export. SRT cues use the edited timeline. Document timecodes can be added at paragraph breaks or at intervals.
 
