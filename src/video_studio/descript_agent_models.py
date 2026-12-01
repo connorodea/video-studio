@@ -76,7 +76,11 @@ def _catalog(settings: Settings, db: Session, tenant_id: UUID) -> AgentModelCata
     # A clean conversation, one character, and no saved notes are a lower bound. The actual prompt, tools,
     # usage and concurrent reservations can still change what the runner admits after this read.
     messages = [{"role": "user", "content": [{"type": "text", "text": "x"}]}]
-    tokens = budget.estimate_prompt_tokens([runner.SYSTEM, "", tools.definitions(), messages])
+    # Project UUIDs have fixed wire length; the zero UUID measures the scoped SDK request without loading a project.
+    reference = UUID(int=0)
+    tokens = budget.estimate_prompt_tokens(
+        [runner.project_system(reference), "", tools.definitions(reference), messages]
+    )
     if tokens > settings.agent_max_prompt_tokens:
         raise HTTPException(403, "The editing model cannot fit its tools in the configured prompt limit.")
     minimum = budget.reservation_micros(settings, tokens)

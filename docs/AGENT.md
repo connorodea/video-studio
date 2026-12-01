@@ -448,3 +448,9 @@ except an empty model answer. The provider's error text is never returned or log
 
 One message runs at a time in a conversation; another gets 409. A run left open by a dead worker expires after twice
 `VS_AGENT_MAX_RUN_SECONDS`.
+
+### Project editing conversations
+
+Send `project_id` with `POST /v1/agent/conversations` to bind a new conversation to a live Studio project in the same workspace. General conversations keep their existing tools and workspace notes. A project conversation uses its own message history and four tools: `get_transcript`, `edit_transcript`, `undo_edit`, and `list_edits`. Each tool requires the bound project ID. Its model receives no workspace notes. Use `GET /v1/agent/tools?conversation_id={id}` to read the available tools.
+
+The normal per-call reservations and approval modes apply. The project binding persists across messages and approval pauses. The native API rejects grants for scoped conversations. Removing a project closes access to new edits and model calls while preserving conversation history, actions, and charges. A model request already in flight can finish and incur its normal charge. The database refuses a downgrade that would turn existing scoped conversations into general conversations.

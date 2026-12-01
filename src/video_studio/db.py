@@ -451,6 +451,8 @@ class AgentConversation(Base):
     __table_args__ = (Index("ix_agent_conversations_tenant", "tenant_id", "updated_at"),)
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    # Historical scope survives project removal. The migration forbids changing this UUID after creation.
+    project_id: Mapped[uuid.UUID | None] = mapped_column(index=True)
     title: Mapped[str | None] = mapped_column(String(200))
     # Tools the user allowed here that need a grant (agent/tools.py). Set only by the API, never by the model.
     granted_tools: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
