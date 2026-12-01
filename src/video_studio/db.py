@@ -758,6 +758,10 @@ class StudioEdit(Base):
     agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("agent_runs.id", ondelete="SET NULL", name="fk_studio_edits_agent_run"), index=True
     )
+    undone_by_agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="SET NULL", name="fk_studio_edits_undo_run"), index=True
+    )
+    agent_undo_before: Mapped[dict | None] = mapped_column(JSON)
     ops: Mapped[list] = mapped_column(JSON)
     edl_before: Mapped[dict | None] = mapped_column(JSON)
     edl_after: Mapped[dict] = mapped_column(JSON)

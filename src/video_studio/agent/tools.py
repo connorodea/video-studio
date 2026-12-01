@@ -701,7 +701,7 @@ def _edit_transcript(c: Context, p: EditTranscript) -> Any:
 
 
 def _undo_edit(c: Context, p: ProjectRef) -> Any:
-    return studio_api.undo_edit(p.project_id, c.tenant_id, c.db)
+    return studio_api.undo_project_edit(c.db, c.tenant_id, p.project_id, agent_run_id=c.run_id)
 
 
 def _list_edits(c: Context, p: ProjectRef) -> Any:

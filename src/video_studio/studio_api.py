@@ -629,6 +629,13 @@ def list_edits(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> lis
 
 @router.post("/v1/studio/projects/{project_id}/edits/undo", response_model=EditApplied)
 def undo_edit(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> EditApplied:
+    """Take back the latest active edit and restore the previous cut."""
+    return undo_project_edit(db, tenant_id, project_id)
+
+
+def undo_project_edit(
+    db: Session, tenant_id: uuid.UUID, project_id: uuid.UUID, *, agent_run_id: uuid.UUID | None = None
+) -> EditApplied:
     """Take back the latest edit that is still in force, and put the cut it replaced back."""
     project = owned_project(db, tenant_id, project_id, lock=True)
     row = db.execute(
@@ -640,6 +647,9 @@ def undo_edit(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> Edit
     if row is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "there is no edit to undo")
     row.undone_at = utcnow()
+    if agent_run_id is not None:
+        row.undone_by_agent_run_id = agent_run_id
+        row.agent_undo_before = project.edl
     project.edl = row.edl_before
     db.commit()
     audit("studio.edit_undone", project_id=str(project_id), seq=row.seq)
@@ -935,38 +945,10 @@ def instruct(project_id: uuid.UUID, body: InstructionBody, tenant_id: TenantId, 
         text += " Then render the project with render_project."
     turn = agent_api.send_message(conversation.id, agent_api.MessageCreate(text=text), tenant_id, db, Response(), True)
     run = db.get_one(AgentRun, turn.run.id)
-    edits = (
-        db.execute(
-            select(StudioEdit)
-            .where(
-                StudioEdit.project_id == project_id,
-                StudioEdit.tenant_id == tenant_id,
-                StudioEdit.agent_run_id == run.id,
-            )
-            .order_by(StudioEdit.seq)
-        )
-        .scalars()
-        .all()
-    )
-    diff = None
+    from video_studio.studio.run_edits import run_edit_effects
+
     project = owned_project(db, tenant_id, project_id)
-    if len(edits) == 1:
-        diff = edits[0].diff
-    elif (
-        edits
-        and project.transcript
-        and project.duration_ms
-        and all(
-            right.seq == left.seq + 1 and right.edl_before == left.edl_after
-            for left, right in zip(edits, edits[1:], strict=False)
-        )
-    ):
-        # If another edit intervened, a before/after diff would also attribute that edit to this run.
-        words = tr.Transcript.from_json(project.transcript).words
-        first_before = (
-            eo.Edl.from_json(edits[0].edl_before) if edits[0].edl_before else textedit.whole(project.duration_ms)
-        )
-        diff = textedit.describe(words, first_before, eo.Edl.from_json(edits[-1].edl_after))
+    edits, diff = run_edit_effects(db, tenant_id, project, run.id)
     jobs = (
         db.execute(
             select(Job.id)
