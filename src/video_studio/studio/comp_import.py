@@ -1,0 +1,318 @@
+"""Stage two verified private videos, compile a script layer and publish its three immutable files together."""
+
+import hashlib
+import logging
+import os
+import shutil
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from uuid import UUID
+
+import httpx
+from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
+
+from video_studio.db import (
+    Job,
+    JobStatus,
+    StudioProject,
+    StudioProjectSource,
+    Tenant,
+    Upload,
+    UploadStatus,
+    session_scope,
+    utcnow,
+)
+from video_studio.graphics.video_stage import MAX_STAGED_VIDEO_BYTES
+from video_studio.ingest import UploadRejected, finalize, source_path
+from video_studio.pipeline import Cancelled
+from video_studio.providers.base import ProviderError
+from video_studio.quotas import check_upload, check_upload_storage
+from video_studio.render import RenderError
+from video_studio.storage import job_dir
+from video_studio.studio import usage as meter
+from video_studio.studio.import_reservation import RESERVATION
+from video_studio.studio.import_source import SEALED_SOURCE, source_url
+from video_studio.studio.source_composition import CompositionClip, CompositionPlan, render_composition
+from video_studio.studio.sources import Source, probe
+from video_studio.studio.transcript import Transcript
+from video_studio.usage import current_usage, plan_for
+
+
+@dataclass(frozen=True)
+class Media:
+    id: UUID
+    name: str
+    source: Source
+    sha256: str
+    size: int
+
+
+def _lock(db, attempt):
+    return db.scalar(select(Job).where(Job.id == attempt.id, Job.tenant_id == attempt.tenant_id).with_for_update())
+
+
+def _active(db, attempt):
+    job = _lock(db, attempt)
+    if job is None or job.attempts != attempt.attempts or job.status != JobStatus.RUNNING or job.cancel_requested:
+        raise Cancelled("Composition import stopped.")
+    return job
+
+
+def _progress(attempt, fraction, stage):
+    with session_scope() as db:
+        job = _active(db, attempt)
+        job.progress, job.stage = fraction, stage
+
+
+def _fetch(attempt, stage, plan):
+    from video_studio.studio.jobs import _get
+
+    sources = {}
+    remaining = MAX_STAGED_VIDEO_BYTES
+    for index, (name, item) in enumerate(attempt.options["_composition"]["inputs"].items()):
+        _progress(attempt, 0.02 + 0.08 * index, "download")
+        raw, verified = stage / "download", stage / item["id"]
+        url = source_url(attempt.tenant_id, {SEALED_SOURCE: item["sealed"]})
+        try:
+            _get(url, raw, min(plan.max_upload_bytes, remaining))
+        except httpx.TransportError:
+            raise ProviderError("A composition source is temporarily unavailable.", retryable=True) from None
+        except Exception:
+            raise RenderError("A composition source could not be downloaded.") from None
+        info, sha = finalize(raw, verified, plan.max_upload_seconds)
+        if info.container != ("matroska" if Path(name).suffix.lower() in {".webm", ".mkv"} else "mov"):
+            raise RenderError("A source container does not match its filename.")
+        size = verified.stat().st_size
+        remaining -= size
+        with session_scope() as db:
+            job = _active(db, attempt)
+            pins = (job.options or {}).get("_composition_pins", {})
+            if name in pins and pins[name] != sha:
+                raise RenderError("A composition source changed between attempts.")
+            job.options = {**job.options, "_composition_pins": {**pins, name: sha}}
+        sources[name] = Media(UUID(item["id"]), name, probe(verified, info.container), sha, size)
+    return sources
+
+
+def _budget(db, tenant, duration):
+    plan = plan_for(tenant)
+    if (
+        duration > plan.max_video_seconds * 1000
+        or current_usage(db, tenant, utcnow()).render_seconds_used + duration / 1000 > plan.monthly_render_seconds
+    ):
+        raise RenderError("The composition exceeds this workspace's render allowance.")
+
+
+def _publish(attempt, settings, sources, master, rendered, transcript):
+    files = [*sources.values(), master]
+    with session_scope() as db:
+        job = _active(db, attempt)
+        tenant = db.scalar(select(Tenant).where(Tenant.id == attempt.tenant_id).with_for_update())
+        project = db.scalar(
+            select(StudioProject)
+            .where(
+                StudioProject.id == UUID(job.options[RESERVATION]),
+                StudioProject.tenant_id == tenant.id,
+                StudioProject.deleted_at.is_(None),
+            )
+            .with_for_update()
+        )
+        if (
+            project is None
+            or project.upload_id
+            or project.source_job_id
+            or project.edl is not None
+            or project.transcript is not None
+            or db.scalar(
+                select(StudioProjectSource.project_id).where(StudioProjectSource.project_id == project.id).limit(1)
+            )
+        ):
+            raise RenderError("The reserved project changed before the composition was ready.")
+        plan = plan_for(tenant)
+        _budget(db, tenant, rendered["duration_ms"])
+        held = db.scalar(
+            select(func.coalesce(func.sum(Upload.size_bytes), 0)).where(
+                Upload.tenant_id == tenant.id,
+                Upload.status.in_([UploadStatus.PENDING, UploadStatus.COMPLETING, UploadStatus.READY]),
+            )
+        )
+        if (
+            any(not check_upload(plan, media.size).allowed for media in files)
+            or not check_upload_storage(plan, held, sum(media.size for media in files)).allowed
+        ):
+            raise RenderError("The completed composition exceeds the workspace storage allowance.")
+        for media in files:
+            if db.get(Upload, media.id):
+                raise RenderError("A reserved source is already in use.")
+            db.add(
+                Upload(
+                    id=media.id,
+                    tenant_id=tenant.id,
+                    filename=media.name,
+                    size_bytes=media.size,
+                    received_bytes=media.size,
+                    sha256=media.sha256,
+                    container=media.source.container,
+                    width=media.source.width,
+                    height=media.source.height,
+                    has_audio=media.source.has_audio,
+                    duration_ms=rendered["duration_ms"] if media is master else media.source.duration_ms,
+                    status=UploadStatus.READY,
+                    completed_at=utcnow(),
+                )
+            )
+        db.flush()
+        for media in sources.values():
+            db.add(StudioProjectSource(project_id=project.id, upload_id=media.id, name=media.name))
+        project.upload_id, project.duration_ms, project.transcript = (
+            master.id,
+            rendered["duration_ms"],
+            transcript.to_json(),
+        )
+        media_ms = sum(media.source.duration_ms for media in sources.values())
+        charges = [
+            meter.charge("renders", 1),
+            {"kind": "media_minutes", "unit": "minute", "quantity": meter.minutes(media_ms)},
+        ]
+        meter.record(db, tenant.id, charges, job.id, project.id)
+        job.result = {
+            **rendered,
+            "project_id": str(project.id),
+            "upload_id": str(master.id),
+            "media_ms": media_ms,
+            "composition_sources": {name: media.source.duration_ms for name, media in sources.items()},
+            "composition_name": job.options["_composition"]["name"],
+            "charged": charges,
+            "sha256": master.sha256,
+        }
+        job.status, job.progress, job.finished_at, job.stage, job.error = JobStatus.SUCCEEDED, 1, utcnow(), None, None
+        db.flush()
+        for media in files:
+            dest = source_path(settings.data_dir, tenant.id, media.id)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            # Only this job owns these reserved UUIDs. A previous interrupted commit can leave this link behind.
+            dest.unlink(missing_ok=True)
+            os.link(media.source.path, dest)
+    return JobStatus.SUCCEEDED
+
+
+def _render(attempt, settings, stage):
+    from video_studio.studio.jobs import Context, transcribe_source
+
+    spec = attempt.options["_composition"]
+    with session_scope() as db:
+        _active(db, attempt)
+        plan = plan_for(db.get_one(Tenant, attempt.tenant_id))
+    sources = _fetch(attempt, stage, plan)
+    graph = CompositionPlan(
+        width=spec["width"],
+        height=spec["height"],
+        clips=tuple(CompositionClip(asset_id=sources[c["media"]].id, mute=c["mute"]) for c in spec["clips"]),
+    )
+    with session_scope() as db:
+        _active(db, attempt)
+        _budget(
+            db,
+            db.get_one(Tenant, attempt.tenant_id),
+            sum(sources[c["media"]].source.duration_ms for c in spec["clips"]),
+        )
+    path = stage / "composition.mp4"
+    last = 0.0
+
+    def progress(fraction):
+        nonlocal last
+        if time.monotonic() - last >= 0.5 or fraction >= 1:
+            _progress(attempt, 0.2 + 0.52 * fraction, "compose")
+            last = time.monotonic()
+
+    result = render_composition(
+        graph,
+        {m.id: m.source for m in sources.values()},
+        path,
+        timeout_s=min(3600, settings.render_timeout_s),
+        progress=progress,
+    )
+    with path.open("rb") as f:
+        sha = hashlib.file_digest(f, "sha256").hexdigest()
+    master = Media(UUID(spec["master_id"]), "composition.mp4", probe(path, "mov"), sha, path.stat().st_size)
+    if any(clip.mute for clip in graph.clips):
+        transcript = Transcript(())
+    else:
+        ctx = Context(
+            attempt,
+            settings,
+            stage,
+            lambda stage: _progress(attempt, 0.75, stage),
+            lambda: False,
+            lambda f, _: _progress(attempt, f, "transcribe"),
+            plan.max_video_seconds * 1000,
+        )
+        transcript = transcribe_source(ctx, master.source, stage, (0.75, 0.96))
+    return _publish(attempt, settings, sources, master, result, transcript)
+
+
+def discard_unpublished(db, job, settings, *, scratch=True):
+    """Caller holds the job lock. Clean reserved files whose database publication never committed."""
+    spec = job.options["_composition"]
+    for uid in [UUID(item["id"]) for item in spec["inputs"].values()] + [UUID(spec["master_id"])]:
+        if db.get(Upload, uid) is None:
+            dest = source_path(settings.data_dir, job.tenant_id, uid)
+            dest.unlink(missing_ok=True)
+            if dest.parent.is_dir() and not any(dest.parent.iterdir()):
+                dest.parent.rmdir()
+    if scratch:
+        work = job_dir(settings.data_dir, job.tenant_id, job.id) / "work"
+        for directory in work.glob("composition-*"):
+            if directory.is_dir() and not directory.is_symlink():
+                shutil.rmtree(directory)
+
+
+def run_claimed(attempt, settings, final_attempt):
+    if settings.storage_backend != "local":
+        return _stop(attempt, settings, "Composition imports require the local media store.", retry=False)
+    retry = False
+    try:
+        work = job_dir(settings.data_dir, attempt.tenant_id, attempt.id) / "work"
+        work.mkdir(parents=True, exist_ok=True)
+        with session_scope() as db:
+            current = _active(db, attempt)
+            discard_unpublished(db, current, settings)
+        with tempfile.TemporaryDirectory(dir=work, prefix="composition-") as stage:
+            return _render(attempt, settings, Path(stage))
+    except Cancelled:
+        reason = "Composition import stopped."
+    except (RenderError, UploadRejected):
+        reason = "The composition sources or output could not be verified."
+    except (ProviderError, OSError, SQLAlchemyError) as exc:
+        retry = not final_attempt and getattr(exc, "retryable", True)
+        reason = "The composition import could not complete."
+    except Exception as exc:
+        logging.getLogger(__name__).error("Composition import failed (%s)", type(exc).__name__)
+        reason = "The composition import could not complete."
+    return _stop(attempt, settings, reason, retry=retry)
+
+
+def _stop(attempt, settings, reason, *, retry):
+    from video_studio.jobs import RetryableJobError
+
+    with session_scope() as db:
+        job = _lock(db, attempt)
+        if job is None:
+            return JobStatus.FAILED
+        if job.attempts != attempt.attempts or job.status != JobStatus.RUNNING:
+            return job.status
+        if settings.storage_backend == "local":
+            discard_unpublished(db, job, settings)
+        if job.cancel_requested:
+            job.status, job.finished_at = JobStatus.CANCELLED, utcnow()
+            return job.status
+        job.error = reason
+        if retry:
+            job.status = JobStatus.QUEUED
+        else:
+            job.status, job.finished_at = JobStatus.FAILED, utcnow()
+            return job.status
+    raise RetryableJobError(reason)

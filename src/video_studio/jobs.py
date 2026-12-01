@@ -40,6 +40,22 @@ def _report_worker_lost(job_ids: list[uuid.UUID], attempts: int | None = None) -
     """Log and audit jobs failed by the attempt cap. Their webhooks fire through the normal terminal-job sweep."""
     from video_studio.observability import audit
 
+    if job_ids:
+        with session_scope() as db:
+            abandoned = db.scalars(
+                select(Job)
+                .where(
+                    Job.id.in_(job_ids),
+                    Job.kind == "studio_import",
+                    Job.status == JobStatus.FAILED,
+                    Job.options["_composition_digest"].as_string().is_not(None),
+                )
+                .with_for_update()
+            )
+            for job in abandoned:
+                from video_studio.studio.comp_import import discard_unpublished
+
+                discard_unpublished(db, job, get_settings())
     for job_id in job_ids:
         log.error("job %s failed: worker lost on every attempt; not re-queued", job_id)
         audit("job.failed_worker_lost", job_id=str(job_id), attempts=attempts or max_attempts())
@@ -65,6 +81,10 @@ def _claim(job_id: uuid.UUID) -> Job | None:
             return None
         # A requeued editing job must observe confirmation from its already-started native turn.
         if job.cancel_requested and job.agent_run_id is None:
+            if job.kind == "studio_import" and (job.options or {}).get("_composition"):
+                from video_studio.studio.comp_import import discard_unpublished
+
+                discard_unpublished(db, job, get_settings())
             job.status, job.finished_at = JobStatus.CANCELLED, utcnow()
             return None
         if job.kind == "studio_drive_import" and job.stage == "awaiting_drive_upload":
@@ -432,6 +452,11 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
     log.info("job started", extra={"attempt": job.attempts})
     from video_studio.templates import Look, get_template
 
+    if job.kind == "studio_import" and (job.options or {}).get("_composition"):
+        from video_studio.studio.comp_import import run_claimed
+
+        with _Heartbeat(job.id, job.attempts):
+            return run_claimed(job, settings, final_attempt)
     if job.kind == "studio_drive_import":
         from video_studio.studio.drive_import import run_claimed
 

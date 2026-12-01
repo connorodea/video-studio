@@ -34,10 +34,16 @@ class ImportedMedia(BaseModel):
     duration_seconds: float | None = None
 
 
+class CreatedComposition(BaseModel):
+    id: UUID
+    name: str
+
+
 class ImportSuccess(BaseModel):
     status: Literal["success"] = "success"
     media_status: dict[str, ImportedMedia]
     media_seconds_used: int
+    created_compositions: list[CreatedComposition] | None = None
 
 
 class ImportFailure(BaseModel):
@@ -75,6 +81,8 @@ def _imports(tenant_id: UUID):
             Job.created_at,
             Job.finished_at,
             Job.result["media_ms"].label("media_ms"),
+            Job.result["composition_sources"].label("composition_sources"),
+            Job.result["composition_name"].as_string().label("composition_name"),
             StudioProject.id.label("project_id"),
             Upload.filename,
             Upload.duration_ms,
@@ -110,6 +118,7 @@ def _public_job(row) -> ImportJob:
             "download": "Downloading media",
             "check": "Checking media",
             "transcribe": "Transcribing media",
+            "compose": "Assembling clips",
             "speakers": "Grouping speakers",
         }.get(row.stage, "Importing media")
         progress = ImportProgress(label=label, percent=round(max(0.0, min(row.progress, 1.0)) * 100))
@@ -118,7 +127,16 @@ def _public_job(row) -> ImportJob:
         # Some legacy rows have neither duration. Preserve their terminal state and omit the incomplete result.
         if ms is not None and ms >= 0:
             media = {row.filename: ImportedMedia(duration_seconds=ms / 1000)} if row.filename else {}
-            result = ImportSuccess(media_status=media, media_seconds_used=(ms + 999) // 1000)
+            compositions = None
+            if isinstance(row.composition_sources, dict) and row.composition_name:
+                media = {
+                    name: ImportedMedia(duration_seconds=duration / 1000)
+                    for name, duration in row.composition_sources.items()
+                }
+                compositions = [CreatedComposition(id=row.project_id, name=row.composition_name)]
+            result = ImportSuccess(
+                media_status=media, media_seconds_used=(ms + 999) // 1000, created_compositions=compositions
+            )
     elif row.status == JobStatus.FAILED:
         result = ImportFailure()
     terminal = row.status in {JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED}

@@ -24,11 +24,21 @@ def project_uploads(tenant_id: UUID):
     assembly_master = (
         select(Job.id)
         .where(
-            Job.kind == "owned_composition",
             Job.tenant_id == tenant_id,
             Job.status == JobStatus.SUCCEEDED,
-            Job.options["project_id"].as_string() == cast(p.id, String),
-            Job.result["master_upload_id"].as_string() == cast(p.upload_id, String),
+            or_(
+                and_(
+                    Job.kind == "owned_composition",
+                    Job.options["project_id"].as_string() == cast(p.id, String),
+                    Job.result["master_upload_id"].as_string() == cast(p.upload_id, String),
+                ),
+                and_(
+                    Job.kind == "studio_import",
+                    Job.result["composition_name"].as_string().is_not(None),
+                    Job.options["reserved_project_id"].as_string() == cast(p.id, String),
+                    Job.result["upload_id"].as_string() == cast(p.upload_id, String),
+                ),
+            ),
         )
         .exists()
     )

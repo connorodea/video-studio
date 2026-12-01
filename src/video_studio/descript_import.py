@@ -1,8 +1,7 @@
-"""Import one named sound or video file from HTTPS or a three-hour signed direct upload.
+"""Import one named file, or assemble two HTTPS videos into one new private project composition.
 
-Studio keeps one source per project. The file name and optional project name and folder are honored.
-Nested media references, existing projects, compositions and sharing are unavailable.
-Public imports verify the media and transcribe it using a locally cached Whisper model.
+Single sources support signed direct uploads. A composition retains both originals and an editable master.
+The native offline speech engine transcribes the resulting timeline. A muted script layer has no spoken words.
 """
 
 from typing import Annotated, Literal
@@ -14,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from video_studio.api import DbSession, TenantId
 from video_studio.db import Tenant
 from video_studio.descript_callbacks import CallbackUrl
+from video_studio.descript_comp_import import ScriptComposition, submit_composition
 from video_studio.descript_http import DescriptRoute, OptionalField, error_responses
 from video_studio.descript_jobs import get_import_job
 from video_studio.direct_upload import MAX_DIRECT_BYTES, direct_receipt
@@ -66,7 +66,10 @@ class DirectSource(MediaInput):
 class ImportProjectMedia(BaseModel):
     model_config = ConfigDict(extra="forbid")
     callback_url: CallbackUrl = Field(default_factory=lambda: None)
-    add_media: dict[str, ImportSource | DirectSource] = Field(min_length=1, max_length=1)
+    add_media: dict[str, ImportSource | DirectSource] = Field(min_length=1, max_length=2)
+    add_compositions: OptionalField[list[ScriptComposition]] = Field(
+        default_factory=lambda: None, min_length=1, max_length=1
+    )
     project_name: OptionalField[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
         default_factory=lambda: None
     )
@@ -80,13 +83,18 @@ class ImportProjectMedia(BaseModel):
             for key, message in (
                 ("project_id", "Import into an existing project is unavailable."),
                 ("workspace_name", "Named workspaces are unavailable."),
-                ("add_compositions", "Composition creation during import is unavailable."),
             ):
                 if key in data:
                     raise HTTPException(400, message)
             if data.get("team_access", "none") != "none":
                 raise HTTPException(400, "Only private project imports are available.")
-            if isinstance(data.get("add_media"), dict) and len(data["add_media"]) != 1:
+            if "add_compositions" in data and not data["add_compositions"]:
+                raise HTTPException(400, "Composition imports require one composition.")
+            if (
+                "add_compositions" not in data
+                and isinstance(data.get("add_media"), dict)
+                and len(data["add_media"]) != 1
+            ):
                 raise HTTPException(400, "Provide exactly one audio or video source.")
         return data
 
@@ -116,7 +124,17 @@ class CreatedMediaImport(BaseModel):
 def create_import(
     body: ImportProjectMedia, tenant_id: TenantId, db: DbSession, idempotency_key: IdempotencyKey = None
 ) -> CreatedMediaImport:
-    """Create a project for one HTTPS or direct source. PUT direct file bytes to the returned URL before expiry."""
+    """Import one file, or create one composition from two named HTTPS videos."""
+    if body.add_compositions:
+        job = submit_composition(db, tenant_id, body, idempotency_key)
+        public = get_import_job(job.id, tenant_id, db)
+        return CreatedMediaImport(
+            job_id=job.id,
+            drive_id=tenant_id,
+            drive_name=db.get_one(Tenant, tenant_id).name,
+            project_id=public.project_id,
+            project_url=public.project_url,
+        )
     name, source = next(iter(body.add_media.items()))
     if not name or clean_filename(name) != name or public_text(name, "") != name:
         raise HTTPException(400, "Use a plain media filename without a folder or URL.")

@@ -1295,6 +1295,10 @@ def cancel_job(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> JobOut:
         stop_pending(db, job)
     job.cancel_requested = True
     if job.status == JobStatus.QUEUED and confirmed:
+        if job.kind == "studio_import" and (job.options or {}).get("_composition"):
+            from video_studio.studio.comp_import import discard_unpublished
+
+            discard_unpublished(db, job, get_settings())
         if (job.options or {}).get("_direct_artifact") and job.stage in {"awaiting_upload", "receiving_upload"}:
             from video_studio.direct_upload import release_pending
 

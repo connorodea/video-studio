@@ -146,11 +146,27 @@ def project_detail(project_id: UUID, tenant_id: TenantId, db: DbSession) -> Proj
     media_files = _source_media(db, project)
     source = next(iter(media_files.values()), None)
     duration_ms = (project.edl or {}).get("duration_ms", project.duration_ms)
+    composition_name = (
+        db.scalar(
+            select(Job.result["composition_name"].as_string())
+            .where(
+                Job.kind == "studio_import",
+                Job.tenant_id == tenant_id,
+                Job.status == JobStatus.SUCCEEDED,
+                Job.options["reserved_project_id"].as_string() == str(project.id),
+                Job.result["upload_id"].as_string() == str(project.upload_id),
+                Job.result["composition_name"].as_string().is_not(None),
+            )
+            .limit(1)
+        )
+        if project.upload_id
+        else None
+    )
     composition = Composition(
         id=project.id,
-        name=project.name,
+        name=composition_name or project.name,
         duration=duration_ms / 1000 if duration_ms is not None else None,
-        media_type=source.type if source else None,
+        media_type="video" if composition_name else source.type if source else None,
     )
     return ProjectDetail(
         id=project.id,
