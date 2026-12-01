@@ -929,7 +929,8 @@ class TemplatesView(View):
             cards.append(card)
         for i in range(0, len(cards), 2):
             grid.add_row(*cards[i : i + 2])
-        self.query_one("#tpl-gallery", Static).update(grid)
+        if gallery := self.query_one_optional("#tpl-gallery", Static):
+            gallery.update(grid)
 
 
 # ---------------------------------------------------------------- 8. account

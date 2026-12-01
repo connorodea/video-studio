@@ -1314,3 +1314,54 @@ async def test_plan_form_dispatches_real_cli_arguments(tmp_path, monkeypatch):
             "0.10",
         )
         assert "Plan saved" in rendered(app, "#episode-status")
+
+
+async def test_delayed_templates_response_after_gallery_unmount(tmp_path):
+    entered, release = threading.Event(), threading.Event()
+
+    class SlowRecommendation(FakeClient):
+        def recommendation(self):
+            entered.set()
+            if not release.wait(timeout=10):
+                raise TimeoutError("test did not release the recommendation")
+            return super().recommendation()
+
+    app = make_app(tmp_path, SlowRecommendation())
+    async with app.run_test(size=SIZE) as pilot:
+        try:
+            app.action_section("templates")
+            await until(pilot, entered.is_set)
+            await app.query_one("#templates").remove_children()
+        finally:
+            release.set()
+        await settle(pilot)
+
+
+async def test_delayed_plan_after_production_controls_unmount(tmp_path, monkeypatch):
+    from video_studio.menu import production
+
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    class Process:
+        returncode = 0
+
+        async def communicate(self):
+            started.set()
+            await finish.wait()
+            return b"{}", b""
+
+    async def spawn(*args, **kwargs):
+        return Process()
+
+    monkeypatch.setattr(production.asyncio, "create_subprocess_exec", spawn)
+    app = make_app(tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        view = app.query_one("#production")
+        worker = view.run_plan([])
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            await view.remove_children()
+        finally:
+            finish.set()
+        await worker.wait()
+        await settle(pilot)

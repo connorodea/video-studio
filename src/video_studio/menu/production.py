@@ -84,14 +84,17 @@ class ProductionView(VerticalScroll):
     @on(Input.Submitted, "#episode-folder")
     @work(exclusive=True, group="episode-receipt")
     async def open_receipt(self):
-        output = self.query_one("#receipt-output", Static)
+        output = self.query_one_optional("#receipt-output", Static)
+        if output is None or self.query_one_optional("#episode-folder", Input) is None:
+            return
         try:
             result = await asyncio.to_thread(receipt_view, self.folder())
         except FileNotFoundError:
             result = Text("No agent-costs.json in this folder.", style="yellow")
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
             result = Text(f"Cannot open cost report. {exc}", style="yellow")
-        output.update(result)
+        if output.is_attached:
+            output.update(result)
 
     @on(Button.Pressed, "#episode-run")
     def plan(self):
@@ -120,7 +123,10 @@ class ProductionView(VerticalScroll):
 
     @work(group="episode-plan")
     async def run_plan(self, args):
-        status = self.query_one("#episode-status", Static)
+        status = self.query_one_optional("#episode-status", Static)
+        button = self.query_one_optional("#episode-run", Button)
+        if status is None or button is None:
+            return
         try:
             proc = await asyncio.create_subprocess_exec(
                 sys.executable,
@@ -139,12 +145,16 @@ class ProductionView(VerticalScroll):
                     proc.terminate()
                     await proc.wait()
                 raise
+            if not status.is_attached:
+                return
             if proc.returncode:
                 status.update(Text(err.decode(errors="replace").strip() or "Planning failed.", style="yellow"))
             else:
                 status.update(Text("Plan saved. Open Costs to see the agent charges.", style="bold green"))
             self.open_receipt()
         except OSError as exc:
-            status.update(Text(f"Cannot start planning. {exc}", style="yellow"))
+            if status.is_attached:
+                status.update(Text(f"Cannot start planning. {exc}", style="yellow"))
         finally:
-            self.query_one("#episode-run", Button).disabled = False
+            if button.is_attached:
+                button.disabled = False
