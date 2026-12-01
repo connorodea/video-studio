@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -12,6 +13,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
+from tests.upload_fixtures import needs_ffmpeg
 from video_studio import worker
 from video_studio.config import get_settings
 from video_studio.db import Job, StudioPartnerHandoff, StudioProject, session_scope, utcnow
@@ -57,6 +59,71 @@ def issue(client, partner, **fields):
 
 def digest(token):
     return hashlib.sha256(token["nonce"].encode()).hexdigest()
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(
+    ("codecs", "extension", "accepted"),
+    [
+        (("aac",), "m4a", True),
+        (("alac",), "m4a", False),
+        (("pcm_s16le",), "wav", False),
+        (("aac", "alac"), "m4a", False),
+        (("aac", "aac"), "m4a", False),
+        (("alac", "aac"), "m4a", False),
+    ],
+)
+def test_partner_m4a_accepts_verified_aac_and_preserves_original_bytes(
+    client, partner, make_tenant, monkeypatch, tmp_path, codecs, extension, accepted
+):
+    from tests.test_descript_import import _asr
+    from video_studio.db import JobStatus, StudioUsage, Upload
+    from video_studio.ingest import source_path
+    from video_studio.jobs import execute
+
+    media = tmp_path / f"test.{extension}"
+    tracks = []
+    for index, codec in enumerate(codecs):
+        tracks.extend(["-map", "0:a:0", f"-c:a:{index}", codec])
+    if len(codecs) == 2:
+        tracks.extend(["-disposition:a:0", "0", "-disposition:a:1", "default"])
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=330:duration=2",
+            *tracks,
+            str(media),
+        ],
+        check=True,
+    )
+    data = media.read_bytes()
+    token = issue(client, partner, uri="https://media.example.com/interview.m4a")
+    drive, auth = make_tenant("M4A recipient")
+    receipt = client.post(REDEEM, headers=auth, json={**token, "drive_id": drive})
+    assert receipt.status_code == 201
+    pid = UUID(receipt.json()["project_id"])
+    with session_scope() as db:
+        jid = db.scalars(select(Job.id).where(Job.tenant_id == UUID(drive))).one()
+    monkeypatch.setattr(jobs, "fetch_transport", httpx.MockTransport(lambda _: httpx.Response(200, content=data)))
+    _asr(monkeypatch, lambda *args: ([], "en"))
+    expected = JobStatus.SUCCEEDED if accepted else JobStatus.FAILED
+    assert execute(jid, get_settings(), None, False) == expected
+    with session_scope() as db:
+        row = db.get_one(StudioProject, pid)
+        count = db.scalar(select(func.count()).select_from(StudioUsage).where(StudioUsage.job_id == jid))
+        if accepted:
+            upload = db.get_one(Upload, row.upload_id)
+            assert (upload.container, upload.filename, count) == ("mov", "Recording.m4a", 1)
+            assert source_path(get_settings().data_dir, row.tenant_id, upload.id).read_bytes() == data
+        else:
+            assert row.upload_id is None and count == 0
+    assert client.get(f"/v1/studio/projects/{pid}", headers=partner[1]).status_code == 404
 
 
 def test_issue_preview_confirm_ownership_and_spent_link(client, partner, make_tenant):

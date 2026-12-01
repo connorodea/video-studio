@@ -302,7 +302,9 @@ class AudioInfo:
         return asdict(self)
 
 
-def validate_audio_probe(info: dict, max_duration_s: int, family: str) -> AudioInfo:
+def validate_audio_probe(
+    info: dict, max_duration_s: int, family: str, *, require_single_aac: bool = False
+) -> AudioInfo:
     """Acceptance rules for a voiceover: WAV/MP3/M4A, one audio track in an allowed codec, no video, 1 s to the cap."""
     fmt = info.get("format") or {}
     container = AUDIO_CONTAINERS.get(fmt.get("format_name", ""))
@@ -317,6 +319,8 @@ def validate_audio_probe(info: dict, max_duration_s: int, family: str) -> AudioI
     if not audio:
         raise UploadRejected("no audio track found")
     a = audio[0]
+    if require_single_aac and (family != "isobmff" or len(audio) != 1 or a.get("codec_name") != "aac"):
+        raise UploadRejected("a partner M4A source must contain exactly one AAC audio track")
     if a.get("codec_name") not in AUDIO_CODECS:
         raise UploadRejected(f"unsupported audio codec {a.get('codec_name')}; use PCM WAV, MP3 or AAC")
     try:
@@ -368,6 +372,7 @@ def finalize(
     *,
     image_filename: str | None = None,
     require_audio: bool = True,
+    require_single_aac: bool = False,
 ) -> tuple[MediaInfo | AudioInfo | ImageInfo, str]:
     """Check a complete video, voiceover or still image and move it into place.
     Returns its media info and sha256.
@@ -381,7 +386,12 @@ def finalize(
             media = inspect_upload_image(part, image_filename)
         elif audio:
             family = sniff_audio(part)
-            media = validate_audio_probe(ffprobe(part, demuxer=AUDIO_FAMILY_DEMUXERS[family]), max_duration_s, family)
+            media = validate_audio_probe(
+                ffprobe(part, demuxer=AUDIO_FAMILY_DEMUXERS[family]),
+                max_duration_s,
+                family,
+                require_single_aac=require_single_aac,
+            )
         else:
             family = sniff(part)
             media = validate_probe(

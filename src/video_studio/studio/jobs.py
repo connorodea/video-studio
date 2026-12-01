@@ -977,7 +977,13 @@ def _download_import(ctx: Context, got: Path) -> dict:
     if RESERVATION in o:
         verified = got.with_name("verified")
         try:
-            media, sha = finalize(got, verified, upload_api.max_seconds(plan, name), audio=is_audio(name))
+            media, sha = finalize(
+                got,
+                verified,
+                upload_api.max_seconds(plan, name),
+                audio=is_audio(name),
+                require_single_aac="_partner_drive" in o and Path(name).suffix.lower() == ".m4a",
+            )
         except UploadRejected as exc:
             raise RenderError(f"the file was refused: {exc}") from exc
         return _import_summary(*publish_verified(ctx.job, ctx.settings, name, verified, media, sha, size))

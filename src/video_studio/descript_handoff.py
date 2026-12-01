@@ -27,7 +27,7 @@ from video_studio.studio_api import ImportBody, submit_import
 
 router = APIRouter(route_class=DescriptRoute)
 browser_router = APIRouter(route_class=DescriptRoute)
-_MEDIA = {".wav", ".mp3", ".mp4", ".mov"}
+_MEDIA = {".wav", ".mp3", ".m4a", ".mp4", ".mov"}
 
 
 class _Strict(BaseModel):
@@ -94,7 +94,7 @@ def _native_source(item: Source) -> ImportBody:
     if supplied in _MEDIA:
         extension = supplied
     if extension not in _MEDIA:
-        raise HTTPException(400, "Provide a WAV, MP3, MP4 or MOV source.")
+        raise HTTPException(400, "Provide WAV, MP3, AAC in M4A, MP4 or MOV media.")
     filename = item.name if supplied == extension else (item.name or "Recording") + extension
     try:
         return ImportBody(url=item.uri, filename=filename, name=item.name or "Recording")
