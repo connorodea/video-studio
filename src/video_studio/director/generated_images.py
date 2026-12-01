@@ -11,6 +11,11 @@ from video_studio.providers.base import ProviderError
 from video_studio.providers.openrouter_images import JOURNAL
 
 
+def required(ctx) -> bool:
+    """Older offline Director integrations omit this optional mode."""
+    return bool(getattr(getattr(ctx, "deps", None), "generated_images_only", False))
+
+
 def owns_candidate(shot_id: str, candidate: Candidate) -> bool:
     return (
         candidate.source == "openrouter_image"

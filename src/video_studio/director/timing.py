@@ -14,6 +14,7 @@ import tempfile
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from video_studio.director import generated_images
 from video_studio.director.caption_schedule import aligned_caption_intervals
 from video_studio.director.context import Ctx, checked
 from video_studio.director.models import AssetSet, CaptionCue, GateResult, ShotList, TimedShot, Timing, Voice
@@ -255,7 +256,7 @@ def run_timing(ctx: Ctx, feedback: str) -> Timing:
     shots: ShotList = ctx.artifacts["shots"]  # type: ignore[assignment]
     assets: AssetSet = ctx.artifacts["vision"]  # type: ignore[assignment]
     script = final_script(ctx)
-    if ctx.deps.generated_images_only:
+    if generated_images.required(ctx):
         from video_studio.director.media import gate_vision
 
         gate = gate_vision(ctx, assets)
@@ -277,7 +278,7 @@ def run_timing(ctx: Ctx, feedback: str) -> Timing:
         line_end = voice.lines[i + 1].start_ms if i + 1 < len(voice.lines) else duration
         mine = [s for s in shots.shots if s.line == i and s.id in usable]
         if not mine:  # stock mode can hold the nearest available shot over a gap
-            if ctx.deps.generated_images_only:
+            if generated_images.required(ctx):
                 raise ProviderError(f"Narration line {i} has no reviewed image of its own", retryable=False)
             if timed:
                 last = timed[-1]
@@ -298,12 +299,12 @@ def run_timing(ctx: Ctx, feedback: str) -> Timing:
     # Fold shots too short to register into their predecessor.
     folded: list[TimedShot] = []
     for t in timed:
-        if not ctx.deps.generated_images_only and folded and t.duration_ms < MIN_SHOT_MS:
+        if not generated_images.required(ctx) and folded and t.duration_ms < MIN_SHOT_MS:
             prev = folded.pop()
             t = prev.model_copy(update={"duration_ms": prev.duration_ms + t.duration_ms})
         folded.append(t)
     clip = {c.shot: c.candidate.id for c in assets.choices if c.candidate is not None}
-    if not ctx.deps.generated_images_only:
+    if not generated_images.required(ctx):
         folded = split_long(folded, [s.id for s in shots.shots if s.id in usable], starts, clip)
     drift = None
     if method == "whisper" and words:
@@ -344,7 +345,7 @@ def split_long(
 
 def timing_problems(ctx: Ctx, t: Timing) -> list[str]:
     problems = []
-    if ctx.deps.generated_images_only:
+    if generated_images.required(ctx):
         plan = ctx.artifacts["shots"]
         voice = ctx.artifacts["voice"]
         if [s.shot for s in t.shots] != [s.id for s in plan.shots]:

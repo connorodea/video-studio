@@ -27,7 +27,7 @@ from typing import Any
 import httpx
 from PIL import Image
 
-from video_studio.director import prompts
+from video_studio.director import generated_images, prompts
 from video_studio.director.context import Ctx, checked
 from video_studio.director.generated_images import owns_candidate, stage_image
 from video_studio.director.llm import CapReached
@@ -610,7 +610,7 @@ def candidates_for(
     n = 1 if ctx.director.degraded else ctx.director.config.candidates
     work = ctx.job_dir / "director" / "candidates"
     canvas = ctx.template.canvas
-    if ctx.deps.generated_images_only:
+    if generated_images.required(ctx):
         from video_studio.providers.openrouter_images import OpenRouterImageProvider
 
         source = ctx.deps.images
@@ -705,7 +705,7 @@ def run_assets(ctx: Ctx, feedback: str) -> CandidatePool:
 def gate_assets(ctx: Ctx, pool: CandidatePool) -> GateResult:
     empty = [sid for sid, c in pool.shots.items() if not c]
     shots: ShotList = ctx.artifacts["shots"]  # type: ignore[assignment]
-    if ctx.deps.generated_images_only:
+    if generated_images.required(ctx):
         problems = []
         if set(pool.shots) != {s.id for s in shots.shots}:
             problems.append("Generated image collection must cover every planned shot")
@@ -791,10 +791,10 @@ def _judge_shot(ctx: Ctx, shot: Shot, line: str, style, pool: list[Candidate]) -
     cands, seen = pool, {c.id for c in pool}
     for attempt in range(1, max_attempts + 1):
         j.attempts = attempt
-        if ctx.deps.generated_images_only and (len(cands) != 1 or not owns_candidate(shot.id, cands[0])):
+        if generated_images.required(ctx) and (len(cands) != 1 or not owns_candidate(shot.id, cands[0])):
             raise ProviderError(f"{shot.id}: a review requires exactly one image owned by the shot", retryable=False)
         if cands and (cands[0].source == "procedural" or not ctx.director.can_afford("vision")):
-            if ctx.deps.generated_images_only:
+            if generated_images.required(ctx):
                 raise CapReached(f"{shot.id}: insufficient budget for mandatory image review")
             j.unjudged = cands[0]
             return j
@@ -803,14 +803,14 @@ def _judge_shot(ctx: Ctx, shot: Shot, line: str, style, pool: list[Candidate]) -
             try:
                 verdict = judge_candidates(ctx, shot, line, style, cands, attempt)
             except CapReached:
-                if ctx.deps.generated_images_only:
+                if generated_images.required(ctx):
                     raise
                 j.unjudged = cands[0]
                 return j
             except ProviderError as exc:  # e.g. the model refuses one image: search again rather than fail the job
                 log.warning("director: vision check of %s failed (%s); searching again", shot.id, str(exc)[:200])
         if verdict is not None:
-            if ctx.deps.generated_images_only and [s.index for s in verdict.candidates] != [0]:
+            if generated_images.required(ctx) and [s.index for s in verdict.candidates] != [0]:
                 raise ProviderError(f"{shot.id}: image review must return one score at index zero", retryable=False)
             scored = [(s, cands[s.index]) for s in verdict.candidates if 0 <= s.index < len(cands)]
             j.scores = [s for s, _ in scored]
@@ -942,13 +942,13 @@ def run_vision(ctx: Ctx, feedback: str) -> AssetSet:
 
     def judge(shot: Shot) -> _Judged:
         line = script.lines[shot.line]
-        spoken = line.spoken if ctx.deps.generated_images_only else line.text
+        spoken = line.spoken if generated_images.required(ctx) else line.text
         j = _judge_shot(ctx, shot, spoken, shots.style, pool.shots.get(shot.id, []))
         done[0] += 1
         ctx.note("vision", done[0] / len(shots.shots), f"checked {done[0]}/{len(shots.shots)} shots")
         return j
 
-    if ctx.deps.generated_images_only:
+    if generated_images.required(ctx):
         # Each review can spend on both a judge and a replacement image. Settle them against
         # the same Director budget before admitting the next shot. Initial images still run in parallel.
         judged = [judge(s) for s in shots.shots]
@@ -956,14 +956,14 @@ def run_vision(ctx: Ctx, feedback: str) -> AssetSet:
         with ThreadPoolExecutor(WORKERS) as ex:
             judged = list(ex.map(judge, shots.shots))
     choices = _assign(judged)
-    if not _doodle_mode(ctx) and not ctx.deps.generated_images_only:
+    if not _doodle_mode(ctx) and not generated_images.required(ctx):
         choices = _borrow(shots, _subject_only(shots, choices, judged))
 
     def fetch(choice: ShotChoice) -> ShotChoice:
         c = choice.candidate
         if c is None:
             return choice
-        if ctx.deps.generated_images_only:
+        if generated_images.required(ctx):
             filename, digest = stage_image(ctx.job_dir, choice.shot, c)
             return choice.model_copy(update={"file": filename, "sha256": digest})
         if c.path:
@@ -980,7 +980,7 @@ def run_vision(ctx: Ctx, feedback: str) -> AssetSet:
 
 def gate_vision(ctx: Ctx, assets: AssetSet) -> GateResult:
     shots: ShotList = ctx.artifacts["shots"]  # type: ignore[assignment]
-    if ctx.deps.generated_images_only:
+    if generated_images.required(ctx):
         expected = [s.id for s in shots.shots]
         problems = (
             []
