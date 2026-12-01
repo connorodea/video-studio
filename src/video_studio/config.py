@@ -130,6 +130,7 @@ class Settings(BaseSettings):
     agent_priced_model: str = "claude-haiku-5-5"
     agent_openrouter_model: str = "anthropic/claude-haiku-5.5"
     agent_openrouter_priced_model: str = "anthropic/claude-haiku-5.5"
+    agent_model_cost_tier: Literal["low", "medium", "high"] | None = None  # compatibility catalog display tier
     agent_price_version: str = "anthropic-2026-10-31"
     agent_input_usd_per_mtok: float = Field(default=0.10, gt=0)
     agent_output_usd_per_mtok: float = Field(default=0.50, gt=0)
