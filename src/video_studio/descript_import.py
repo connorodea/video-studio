@@ -1,7 +1,7 @@
-"""URL import for one named sound or video file into a new private Studio project.
+"""Import one named sound or video file from HTTPS or a three-hour signed direct upload.
 
 Studio keeps one source per project. The file name and optional project name and folder are honored.
-Direct uploads, nested media references, existing projects, compositions, sharing and callbacks are unavailable.
+Nested media references, existing projects, compositions, sharing and callbacks are unavailable.
 Public imports verify the media and transcribe it using a locally cached Whisper model.
 """
 
@@ -15,6 +15,7 @@ from video_studio.api import DbSession, TenantId
 from video_studio.db import Tenant
 from video_studio.descript_http import DescriptRoute, OptionalField, error_responses
 from video_studio.descript_jobs import get_import_job
+from video_studio.direct_upload import MAX_DIRECT_BYTES, direct_receipt
 from video_studio.ingest import UploadRejected, check_extension, clean_filename
 from video_studio.studio.import_source import public_text
 from video_studio.studio_api import IdempotencyKey, ImportBody, submit_import
@@ -30,9 +31,8 @@ _IMPORT_LANGUAGES = frozenset(
 )
 
 
-class ImportSource(BaseModel):
+class MediaInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    url: str = Field(min_length=12, max_length=2048)
     language: OptionalField[Annotated[str, Field(pattern=r"^[a-z]{2}$")]] = Field(
         default_factory=lambda: None, description="ISO 639-1 code, detected when omitted"
     )
@@ -48,16 +48,23 @@ class ImportSource(BaseModel):
     @classmethod
     def supported_source(cls, data):
         if isinstance(data, dict):
-            if "content_type" in data or "file_size" in data:
-                raise HTTPException(400, "Direct uploads are unavailable on this endpoint.")
             if "tracks" in data:
                 raise HTTPException(400, "Multitrack sequence imports are unavailable.")
         return data
 
 
+class ImportSource(MediaInput):
+    url: str = Field(min_length=12, max_length=2048)
+
+
+class DirectSource(MediaInput):
+    content_type: str = Field(min_length=1, max_length=100)
+    file_size: int = Field(strict=True, gt=0, le=MAX_DIRECT_BYTES)
+
+
 class ImportProjectMedia(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    add_media: dict[str, ImportSource] = Field(min_length=1, max_length=1)
+    add_media: dict[str, ImportSource | DirectSource] = Field(min_length=1, max_length=1)
     project_name: OptionalField[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
         default_factory=lambda: None
     )
@@ -83,24 +90,32 @@ class ImportProjectMedia(BaseModel):
         return data
 
 
+class SignedUpload(BaseModel):
+    asset_id: UUID
+    artifact_id: UUID
+    upload_url: str = Field(json_schema_extra={"format": "uri"})
+
+
 class CreatedMediaImport(BaseModel):
     job_id: UUID
     drive_id: UUID
     drive_name: str
     project_id: UUID
     project_url: str
+    upload_urls: OptionalField[dict[str, SignedUpload]] = Field(default_factory=lambda: None)
 
 
 @router.post(
     "/jobs/import/project_media",
     status_code=201,
     operation_id="importProjectMedia",
+    response_model_exclude_none=True,
     responses=error_responses(400, 409),
 )
 def create_import(
     body: ImportProjectMedia, tenant_id: TenantId, db: DbSession, idempotency_key: IdempotencyKey = None
 ) -> CreatedMediaImport:
-    """Create a project and queue a single HTTPS media source. Use the returned job ID to read the result."""
+    """Create a project for one HTTPS or direct source. PUT direct file bytes to the returned URL before expiry."""
     name, source = next(iter(body.add_media.items()))
     if not name or clean_filename(name) != name or public_text(name, "") != name:
         raise HTTPException(400, "Use a plain media filename without a folder or URL.")
@@ -112,17 +127,35 @@ def create_import(
         raise HTTPException(400, "Invalid project name.")
     try:
         check_extension(name)
-        native = ImportBody(url=source.url, filename=name, name=body.project_name, folder=body.folder_name)
     except UploadRejected as exc:
         raise HTTPException(400, str(exc)) from None
-    except ValidationError:
-        raise HTTPException(400, "Invalid source URL or project folder.") from None
-    try:
-        job = submit_import(native, tenant_id, db, idempotency_key, transcribe=True, language=source.language)
-    except HTTPException as exc:
-        if exc.status_code == 422:
-            raise HTTPException(400, "The source must be a public HTTPS media URL.") from None
-        raise
+    upload_urls = None
+    if isinstance(source, DirectSource):
+        job, target = direct_receipt(
+            db,
+            tenant_id,
+            idempotency_key,
+            {
+                "filename": name,
+                "content_type": source.content_type,
+                "file_size": source.file_size,
+                "language": source.language,
+                "name": body.project_name,
+                "folder": body.folder_name,
+            },
+        )
+        upload_urls = {name: SignedUpload(**target)}
+    else:
+        try:
+            native = ImportBody(url=source.url, filename=name, name=body.project_name, folder=body.folder_name)
+        except ValidationError:
+            raise HTTPException(400, "Invalid source URL or project folder.") from None
+        try:
+            job = submit_import(native, tenant_id, db, idempotency_key, transcribe=True, language=source.language)
+        except HTTPException as exc:
+            if exc.status_code == 422:
+                raise HTTPException(400, "The source must be a public HTTPS media URL.") from None
+            raise
     try:
         status = get_import_job(job.id, tenant_id, db)
     except HTTPException as exc:
@@ -136,4 +169,5 @@ def create_import(
         drive_name=tenant.name,
         project_id=status.project_id,
         project_url=status.project_url,
+        **({"upload_urls": upload_urls} if upload_urls else {}),
     )

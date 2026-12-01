@@ -161,7 +161,6 @@ def test_public_transcription_retry_reuses_the_verified_file_and_preserves_user_
         ({"add_media": {"subdir/a.wav": {"url": LINK}}}, "filename"),
         ({"project_name": LINK}, "name"),
         ({"add_media": {NAME: {"tracks": []}}}, "Multitrack"),
-        ({"add_media": {NAME: {"content_type": "audio/wav", "file_size": 2}}}, "Direct"),
         ({"add_media": {NAME: {"url": "http://example.com/file.wav"}}}, "URL"),
         ({"add_media": {NAME: {"url": LINK, "language": "zz"}}}, "language"),
     ],

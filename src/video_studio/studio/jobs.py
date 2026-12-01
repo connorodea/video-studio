@@ -894,6 +894,8 @@ def run_import(ctx: Context) -> dict:
 
     with session_scope() as db:
         existing = attached_source(db, ctx.job)
+    if "_direct_artifact" in ctx.options and (existing is None or existing[1] != ctx.job.source_upload_id):
+        raise RenderError("the direct import source is no longer attached to this project")
     work = ctx.dir / "work"
     work.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="import-", dir=work) as attempt_dir:

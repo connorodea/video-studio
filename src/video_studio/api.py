@@ -1286,6 +1286,10 @@ def cancel_job(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> JobOut:
         raise HTTPException(status.HTTP_409_CONFLICT, f"job is already {job.status.value}")
     job.cancel_requested = True
     if job.status == JobStatus.QUEUED:
+        if (job.options or {}).get("_direct_artifact") and job.stage in {"awaiting_upload", "receiving_upload"}:
+            from video_studio.direct_upload import release_pending
+
+            release_pending(db, job)
         job.status, job.finished_at = JobStatus.CANCELLED, utcnow()
     db.commit()
     audit("job.cancel_requested", job_id=str(job.id), status=job.status.value)
@@ -2077,7 +2081,8 @@ def purge_job(job_id: uuid.UUID, body: PurgeRequest, tenant_id: TenantId, db: Db
         s = get_settings()
         purge_job_files(s, tenant_id, job_id)
         job.purged_at = utcnow()
-        if job.source_upload_id is not None:
+        # A verified direct import transfers ownership of the source to its Studio project.
+        if job.source_upload_id is not None and not (job.options or {}).get("_direct_artifact"):
             _purge_source_upload(db, s, tenant_id, job, job.source_upload_id)
         if (voiceover := (job.options or {}).get("voiceover_upload_id")) and job.source_upload_id is None:
             _purge_source_upload(db, s, tenant_id, job, uuid.UUID(voiceover))
@@ -2175,6 +2180,7 @@ from video_studio.descript_jobs import router as _descript_jobs_router  # noqa: 
 from video_studio.descript_project_list import router as _descript_project_list_router  # noqa: E402
 from video_studio.descript_projects import router as _descript_projects_router  # noqa: E402
 from video_studio.descript_search import router as _descript_search_router  # noqa: E402
+from video_studio.direct_upload import router as _direct_upload_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
@@ -2194,6 +2200,7 @@ app.include_router(_channel_router)
 app.include_router(_commissioning_router)
 app.include_router(_preset_router)
 app.include_router(_publication_router)
+app.include_router(_direct_upload_router)
 app.include_router(_draft_router)
 app.include_router(_webhook_router)
 app.include_router(_catalog_router)

@@ -66,6 +66,8 @@ def _claim(job_id: uuid.UUID) -> Job | None:
         if job.cancel_requested:
             job.status, job.finished_at = JobStatus.CANCELLED, utcnow()
             return None
+        if job.stage in {"awaiting_upload", "receiving_upload"} and (job.options or {}).get("_direct_artifact"):
+            return None  # The signed PUT publishes the source and dispatches its own message.
         if (
             job.status == JobStatus.RUNNING
             and job.heartbeat_at is not None
@@ -157,9 +159,20 @@ def requeue_lost(lost_after_s: int = LOST_QUEUED_AFTER_S) -> list[uuid.UUID]:
 
     cutoff = utcnow() - timedelta(seconds=lost_after_s)
     with session_scope() as db:
+        from video_studio.direct_upload import expire_waiting_uploads
+
+        expire_waiting_uploads(db)
         rows = db.execute(
             update(Job)
-            .where(Job.status == JobStatus.QUEUED, func.coalesce(Job.heartbeat_at, Job.created_at) < cutoff)
+            .where(
+                Job.status == JobStatus.QUEUED,
+                func.coalesce(Job.heartbeat_at, Job.created_at) < cutoff,
+                or_(
+                    Job.kind != "studio_import",
+                    Job.options["_direct_artifact"].as_string().is_(None),
+                    func.coalesce(Job.stage, "").not_in(("awaiting_upload", "receiving_upload")),
+                ),
+            )
             .values(heartbeat_at=utcnow())
             .returning(Job.id)
         ).all()
