@@ -15,6 +15,7 @@ from video_studio.db import Job, JobStatus, StudioProject, Upload, UploadStatus,
 from video_studio.descript_agent_jobs import AgentStatus, agent_query, public_agent_job
 from video_studio.descript_http import DescriptRoute, error_responses, project_url
 from video_studio.descript_pagination import Pagination, Timestamp, decode_cursor, encode_cursor
+from video_studio.descript_publish_jobs import PublishStatus, public_publish_job, publish_query
 from video_studio.studio.import_reservation import RESERVATION
 
 router = APIRouter(route_class=DescriptRoute)
@@ -57,7 +58,7 @@ class ImportJob(BaseModel):
 
 
 class JobPage(BaseModel):
-    data: list[ImportJob | AgentStatus]
+    data: list[ImportJob | AgentStatus | PublishStatus]
     pagination: Pagination
 
 
@@ -170,6 +171,7 @@ def list_import_jobs(
     for family, build, serialize in (
         ("import/project_media", _imports, _public_job),
         ("agent", agent_query, lambda row: public_agent_job(row, db)),
+        ("publish", publish_query, lambda row: public_publish_job(row, db)),
     ):
         if job_type not in (None, family):
             continue
@@ -193,7 +195,10 @@ def list_import_jobs(
 @router.get(
     "/jobs/{job_id}", response_model_exclude_none=True, operation_id="getJob", responses=error_responses(400, 404)
 )
-def get_job(job_id: UUID, tenant_id: TenantId, db: DbSession) -> ImportJob | AgentStatus:
+def get_job(job_id: UUID, tenant_id: TenantId, db: DbSession) -> ImportJob | AgentStatus | PublishStatus:
+    publication = db.execute(publish_query(tenant_id).where(Job.id == job_id)).one_or_none()
+    if publication is not None:
+        return public_publish_job(publication, db)
     agent = db.execute(agent_query(tenant_id).where(Job.id == job_id)).one_or_none()
     return public_agent_job(agent, db) if agent is not None else get_import_job(job_id, tenant_id, db)
 
@@ -216,12 +221,16 @@ def cancel_public_job(job_id: UUID, tenant_id: TenantId, db: DbSession) -> Respo
     """Cancel a queued job immediately, or request a stop at the running worker's next checkpoint."""
     row = db.execute(
         select(Job.status, Job.kind)
-        .where(Job.id == job_id, Job.tenant_id == tenant_id, Job.kind.in_(("studio_import", "studio_agent_edit")))
+        .where(
+            Job.id == job_id,
+            Job.tenant_id == tenant_id,
+            Job.kind.in_(("studio_import", "studio_agent_edit", "studio_publish")),
+        )
         .with_for_update()
     ).one_or_none()
     if row is None:
         raise HTTPException(404, "Job not found.")
-    visible = agent_query if row.kind == "studio_agent_edit" else _imports
+    visible = {"studio_agent_edit": agent_query, "studio_publish": publish_query, "studio_import": _imports}[row.kind]
     if db.execute(visible(tenant_id).where(Job.id == job_id)).one_or_none() is None:
         raise HTTPException(404, "Job not found.")
     if row.status != JobStatus.CANCELLED:

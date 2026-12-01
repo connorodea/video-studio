@@ -45,6 +45,7 @@ from video_studio.studio.sources import Source, locate
 
 log = logging.getLogger(__name__)
 KINDS = (
+    "studio_publish",
     "studio_import",
     "studio_transcribe",
     "studio_render",
@@ -288,6 +289,7 @@ def _options(ctx: Context, source: Source) -> RenderOptions:
         ),
         normalize=o.get("normalize", True),
         center_x=0.5,
+        short_side=int(o["resolution"][:-1]) if ctx.job.kind == "studio_publish" and o.get("resolution") else None,
     )
 
 
@@ -347,10 +349,10 @@ def _render_cut_with_broll(
         return summary, records
 
 
-def run_render(ctx: Context) -> dict:
-    project = load_project(ctx.job)
+def run_render(ctx: Context, *, project: StudioProject | None = None, source: Source | None = None) -> dict:
+    project = project or load_project(ctx.job)
     ctx.stage("read", 0.02, "finding the media")
-    source = locate(ctx.settings, project)
+    source = source or locate(ctx.settings, project)
     if ctx.options.get("soundtrack") and (not source.has_video or not source.has_audio):
         raise RenderError("a soundtrack needs a video with an audio track")
     cleanup_source_sha = None
@@ -1045,7 +1047,14 @@ def run_agent_edit(ctx: Context) -> dict:
     return run_agent_job(ctx)
 
 
+def run_private_publish(ctx: Context) -> dict:
+    from video_studio.descript_publish_worker import render
+
+    return render(ctx)
+
+
 RUNNERS = {
+    "studio_publish": run_private_publish,
     "studio_agent_edit": run_agent_edit,
     "studio_import": run_import,
     "studio_transcribe": run_transcribe,
@@ -1064,6 +1073,8 @@ def run(ctx: Context) -> dict:
     if runner is None:
         raise RenderError(f"unknown job kind {ctx.job.kind!r}")
     summary = runner(ctx)
+    if ctx.job.kind == "studio_publish":
+        return summary  # The publication and its charges commit together after artifact storage.
     charges = summary.pop("usage", [])
     project_id = summary.get("project_id")
     with session_scope() as db:

@@ -119,7 +119,7 @@ def _receipt(page: PublishedPage) -> PageReceipt:
     return PageReceipt(slug=page.id.hex, share_url=f"{get_settings().web_origin}/published/{page.id.hex}")
 
 
-def pin_render(db: Session, project: StudioProject, job: Job) -> PublishedPage:
+def pin_render(db: Session, project: StudioProject, job: Job, *, historical: bool = False) -> PublishedPage:
     """Caller holds the project and job locks. Every public value comes from these immutable render artifacts."""
     result = job.result or {}
     if job.tenant_id != project.tenant_id or (job.options or {}).get("project_id") != str(project.id):
@@ -127,7 +127,7 @@ def pin_render(db: Session, project: StudioProject, job: Job) -> PublishedPage:
     if (
         job.status != JobStatus.SUCCEEDED
         or job.purged_at
-        or job.kind != "studio_render"
+        or job.kind not in {"studio_render", "studio_publish"}
         or result.get("project_id") != str(project.id)
     ):
         raise HTTPException(409, "Publishing requires a finished Studio render.")
@@ -138,11 +138,13 @@ def pin_render(db: Session, project: StudioProject, job: Job) -> PublishedPage:
     page = db.scalar(
         select(PublishedPage).where(PublishedPage.project_id == project.id, PublishedPage.media_type == media)
     )
+    superseded = False
     if page is not None:
         if page.current_job_id == job.id:
             return page
         prior = db.get_one(Job, page.current_job_id)
-        if (prior.created_at, prior.id) > (job.created_at, job.id):
+        superseded = (prior.created_at, prior.id) > (job.created_at, job.id)
+        if superseded and not historical:
             raise HTTPException(409, "A newer render is already published.")
     digest = result.get("sha256")
     if not isinstance(digest, str):
@@ -156,7 +158,7 @@ def pin_render(db: Session, project: StudioProject, job: Job) -> PublishedPage:
         page = PublishedPage(project_id=project.id, media_type=media, current_job_id=job.id)
         db.add(page)
         db.flush()
-    else:
+    elif not superseded:
         db.get_one(PublishedRevision, page.current_job_id).retain_until = now + timedelta(seconds=_MAX_LINK_SECONDS)
         page.current_job_id = job.id
     db.add(
@@ -168,6 +170,7 @@ def pin_render(db: Session, project: StudioProject, job: Job) -> PublishedPage:
             duration_ms=duration,
             sha256=digest,
             published_at=now,
+            retain_until=now + timedelta(seconds=_MAX_LINK_SECONDS) if superseded else None,
         )
     )
     db.flush()
@@ -206,10 +209,14 @@ def _signing_key(page: PublishedPage) -> str:
     return hmac.digest(secret.encode(), b"studio private publication v1\x00" + page.id.bytes, "sha256").hex()
 
 
-def signed_media(page: PublishedPage, sid: UUID, tenant_id: UUID):
+def signed_media(page: PublishedPage, sid: UUID, tenant_id: UUID, *, until: datetime | None = None):
     settings = get_settings()
     now = utcnow()
     ttl = min(settings.signed_url_ttl_s, _MAX_LINK_SECONDS)
+    if until is not None:
+        ttl = min(ttl, int(until.timestamp()) - int(now.timestamp()))
+        if ttl <= 0:
+            return None, None
     if ttl <= 0:
         raise HTTPException(503, "Private downloads are unavailable.")
     token = storage.sign(_signing_key(page), tenant_id, sid, _FILES[page.media_type], ttl, now=now.timestamp())

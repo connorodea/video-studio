@@ -256,11 +256,11 @@ def queue(
     try:
         enqueue(job.id)
     except (BrokerUnavailable, RedisError, OSError):
-        if kind != "studio_import":
+        if kind not in {"studio_import", "studio_publish"}:
             raise
         # The job and project were accepted together. A lost broker acknowledgement can also mean
         # delivery succeeded. Keep their receipt; the existing queued-job sweep handles either case.
-        audit("studio.import_dispatch_uncertain", job_id=str(job.id))
+        audit(f"{kind.replace('studio_', 'studio.')}_dispatch_uncertain", job_id=str(job.id))
     db.refresh(job)
     return _out(job)
 

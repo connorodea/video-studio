@@ -2134,6 +2134,10 @@ def job_files(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> Download
     _require_files(job)
     if job.status != JobStatus.SUCCEEDED:
         raise HTTPException(status.HTTP_409_CONFLICT, "job has not succeeded")
+    if job.kind == "studio_publish":
+        from video_studio.descript_publish_jobs import private_job_files
+
+        return private_job_files(db, tenant_id, job.id)
     s = get_settings()
     names = available_downloads(job_dir(s.data_dir, tenant_id, job_id), only_existing=job.kind != "video")
     if s.storage_backend == "s3":
@@ -2191,6 +2195,7 @@ from video_studio.descript_jobs import router as _descript_jobs_router  # noqa: 
 from video_studio.descript_project_list import router as _descript_project_list_router  # noqa: E402
 from video_studio.descript_projects import router as _descript_projects_router  # noqa: E402
 from video_studio.descript_publish import router as _descript_publish_router  # noqa: E402
+from video_studio.descript_publish_jobs import router as _descript_publish_jobs_router  # noqa: E402
 from video_studio.descript_search import router as _descript_search_router  # noqa: E402
 from video_studio.direct_upload import router as _direct_upload_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
@@ -2230,6 +2235,7 @@ app.include_router(_descript_projects_router, prefix="/v1/descript")
 app.include_router(_descript_project_list_router, prefix="/v1/descript")
 app.include_router(_descript_search_router, prefix="/v1/descript")
 app.include_router(_descript_publish_router)
+app.include_router(_descript_publish_jobs_router, prefix="/v1/descript")
 app.include_router(_descript_export_router, prefix="/v1/descript")
 app.include_router(_descript_jobs_router, prefix="/v1/descript")
 app.include_router(agent_job_router(), prefix="/v1/descript")

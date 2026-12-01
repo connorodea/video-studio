@@ -506,6 +506,23 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
             return JobStatus.FAILED
     # Render intermediates are only needed while rendering; edits and exports reuse script, media and narration.
     shutil.rmtree(directory / "work", ignore_errors=True)
+    if job.kind == "studio_publish":
+        from video_studio.descript_publish_worker import finish
+
+        try:
+            return finish(job_id, job.attempts, summary)
+        except Exception:
+            log.exception("private publication activation failed for job %s", job_id)
+            if not final_attempt:
+                _set(job_id, status=JobStatus.QUEUED, error="Private publication could not be activated.")
+                raise RetryableJobError("Private publication could not be activated.") from None
+            _set(
+                job_id,
+                status=JobStatus.FAILED,
+                error="Private publication could not be activated.",
+                finished_at=utcnow(),
+            )
+            return JobStatus.FAILED
     _set(
         job_id,
         status=JobStatus.SUCCEEDED,

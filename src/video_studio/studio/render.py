@@ -33,6 +33,7 @@ class RenderOptions:
     normalize: bool = True  # bring the loudness to -16 LUFS
     center_x: float = 0.5  # where the 9:16 crop is centred, 0 to 1 across the frame
     broll_slots: tuple[broll.BrollSlot, ...] = ()
+    short_side: int | None = None
 
 
 def is_in_order(edl: eo.Edl) -> bool:
@@ -42,8 +43,17 @@ def is_in_order(edl: eo.Edl) -> bool:
 def output_size(source: Source, options: RenderOptions) -> tuple[int, int]:
     if options.aspect == "9:16":
         return TARGET_9_16
-    scale = min(1.0, MAX_SIDE / max(source.width, source.height))
-    return max(2, round(source.width * scale / 2) * 2), max(2, round(source.height * scale / 2) * 2)
+    return scaled_size(source.width, source.height, options.short_side)
+
+
+def scaled_size(width: int, height: int, short_side: int | None = None) -> tuple[int, int]:
+    if min(width, height) <= 0:
+        raise RenderError("the source has no video dimensions")
+    scale = short_side / min(width, height) if short_side else min(1.0, MAX_SIDE / max(width, height))
+    size = (max(2, round(width * scale / 2) * 2), max(2, round(height * scale / 2) * 2))
+    if max(size) > MAX_SIDE:
+        raise RenderError("the requested output exceeds the Studio render size limit")
+    return size
 
 
 def filtergraph(
