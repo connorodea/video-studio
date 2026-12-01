@@ -31,7 +31,10 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
   if (PUBLIC.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return NextResponse.next();
   const key = req.cookies.get("vs_key")?.value;
   if (!key) {
-    return NextResponse.redirect(publicUrl(req, "/login"));
+    const login = publicUrl(req, "/login");
+    const publication = /^\/published\/([a-f0-9]{32})$/.exec(pathname);
+    if (publication) login.searchParams.set("publication", publication[1]);
+    return NextResponse.redirect(login);
   }
   if (await missingJob(req, key)) {
     const missing = req.nextUrl.clone();

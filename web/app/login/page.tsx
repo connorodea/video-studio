@@ -35,7 +35,10 @@ export default function LoginPage() {
       }
       // Full navigation: the client router may hold a cached pre-login redirect for "/".
       const hash = window.location.hash;
-      const destination = /^#partner_import=[A-Za-z0-9_-]{43}$/.test(hash) ? `/partner-import${hash}` : "/";
+      const publication = new URLSearchParams(window.location.search).get("publication") ?? "";
+      const destination = /^#partner_import=[A-Za-z0-9_-]{43}$/.test(hash)
+        ? `/partner-import${hash}`
+        : /^[a-f0-9]{32}$/.test(publication) ? `/published/${publication}` : "/";
       window.location.assign(destination);
     } catch {
       setError("API unreachable");

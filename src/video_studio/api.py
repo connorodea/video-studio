@@ -2065,9 +2065,14 @@ class PurgeRequest(BaseModel):
 @app.post("/v1/jobs/{job_id}/purge", response_model=JobOut)
 def purge_job(job_id: uuid.UUID, body: PurgeRequest, tenant_id: TenantId, db: DbSession) -> JobOut:
     """Delete a finished job's video and working files after the user confirms they downloaded it."""
+    from video_studio.descript_publish import retains_render
     from video_studio.storage import purge_job_files
 
-    job = _owned_job(db, tenant_id, job_id)
+    job = db.scalar(select(Job).where(Job.id == job_id, Job.tenant_id == tenant_id).with_for_update())
+    if job is None:
+        raise HTTPException(404, "job not found")
+    if retains_render(db, tenant_id, job_id):
+        raise HTTPException(409, "a private publication still uses this render")
     if job.status not in TERMINAL:
         raise HTTPException(status.HTTP_409_CONFLICT, "job is still running; cancel it or wait until it finishes")
     from video_studio.db import StudioProject
@@ -2185,6 +2190,7 @@ from video_studio.descript_import import router as _descript_import_router  # no
 from video_studio.descript_jobs import router as _descript_jobs_router  # noqa: E402
 from video_studio.descript_project_list import router as _descript_project_list_router  # noqa: E402
 from video_studio.descript_projects import router as _descript_projects_router  # noqa: E402
+from video_studio.descript_publish import router as _descript_publish_router  # noqa: E402
 from video_studio.descript_search import router as _descript_search_router  # noqa: E402
 from video_studio.direct_upload import router as _direct_upload_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
@@ -2223,6 +2229,7 @@ app.include_router(agent_models_router(), prefix="/v1/descript")
 app.include_router(_descript_projects_router, prefix="/v1/descript")
 app.include_router(_descript_project_list_router, prefix="/v1/descript")
 app.include_router(_descript_search_router, prefix="/v1/descript")
+app.include_router(_descript_publish_router)
 app.include_router(_descript_export_router, prefix="/v1/descript")
 app.include_router(_descript_jobs_router, prefix="/v1/descript")
 app.include_router(agent_job_router(), prefix="/v1/descript")
