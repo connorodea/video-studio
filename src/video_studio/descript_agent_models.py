@@ -45,7 +45,9 @@ class ResolvedAgentModel:
     resolved_model: str
 
 
-def _catalog(settings: Settings, db: Session, tenant_id: UUID, *, prompt: str | None = None) -> AgentModelCatalog:
+def _catalog(
+    settings: Settings, db: Session, tenant_id: UUID, *, prompt: str | None = None, title_card: dict | None = None
+) -> AgentModelCatalog:
     from video_studio.agent import runner, tools
 
     model = settings.agent_model_id
@@ -78,9 +80,13 @@ def _catalog(settings: Settings, db: Session, tenant_id: UUID, *, prompt: str | 
     messages = [{"role": "user", "content": [{"type": "text", "text": prompt or "x"}]}]
     # Project UUIDs have fixed wire length; the zero UUID measures the scoped SDK request without loading a project.
     reference = UUID(int=0)
-    tokens = budget.estimate_prompt_tokens(
-        [runner.project_system(reference), "", tools.definitions(reference), messages]
-    )
+    if title_card:
+        from video_studio.studio.title_card import SYSTEM, model_input
+
+        system, definitions, messages = SYSTEM, [], model_input(title_card)
+    else:
+        system, definitions = runner.project_system(reference), tools.definitions(reference)
+    tokens = budget.estimate_prompt_tokens([system, "", definitions, messages])
     if tokens > settings.agent_max_prompt_tokens:
         if prompt is not None:
             raise HTTPException(400, "The prompt exceeds the editing model limit.")
@@ -115,10 +121,16 @@ def _catalog(settings: Settings, db: Session, tenant_id: UUID, *, prompt: str | 
 
 
 def resolve_agent_model(
-    settings: Settings, db: Session, tenant_id: UUID, requested: str | None = None, *, prompt: str | None = None
+    settings: Settings,
+    db: Session,
+    tenant_id: UUID,
+    requested: str | None = None,
+    *,
+    prompt: str | None = None,
+    title_card: dict | None = None,
 ) -> ResolvedAgentModel:
     """Resolve a new job's choice; HTTP 400 rejects unknown IDs, 402 insufficient funds and 403 unavailable routes."""
-    catalog = _catalog(settings, db, tenant_id, prompt=prompt)
+    catalog = _catalog(settings, db, tenant_id, prompt=prompt, title_card=title_card)
     selected = "auto" if requested is None else requested
     ids = {model.id: model.id for model in catalog.availableModels}
     ids.update({alias.id: alias.resolvesTo for alias in catalog.aliases})

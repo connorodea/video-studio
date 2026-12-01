@@ -46,14 +46,22 @@ def _report_worker_lost(job_ids: list[uuid.UUID], attempts: int | None = None) -
                 select(Job)
                 .where(
                     Job.id.in_(job_ids),
-                    Job.kind == "studio_import",
                     Job.status == JobStatus.FAILED,
-                    Job.options["_composition_digest"].as_string().is_not(None),
+                    or_(
+                        and_(Job.kind == "studio_import", Job.options["_composition_digest"].as_string().is_not(None)),
+                        and_(
+                            Job.kind == "studio_agent_edit",
+                            Job.options["_title_card"]["upload_id"].as_string().is_not(None),
+                        ),
+                    ),
                 )
                 .with_for_update()
             )
             for job in abandoned:
-                from video_studio.studio.comp_import import discard_unpublished
+                if job.kind == "studio_agent_edit":
+                    from video_studio.studio.title_card import discard_unpublished
+                else:
+                    from video_studio.studio.comp_import import discard_unpublished
 
                 discard_unpublished(db, job, get_settings())
     for job_id in job_ids:
@@ -454,6 +462,11 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
 
     if job.kind == "studio_import" and (job.options or {}).get("_composition"):
         from video_studio.studio.comp_import import run_claimed
+
+        with _Heartbeat(job.id, job.attempts):
+            return run_claimed(job, settings, final_attempt)
+    if job.kind == "studio_agent_edit" and (job.options or {}).get("_title_card"):
+        from video_studio.studio.title_card import run_claimed
 
         with _Heartbeat(job.id, job.attempts):
             return run_claimed(job, settings, final_attempt)

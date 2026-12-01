@@ -1267,6 +1267,8 @@ Lists models and aliases a workspace can request. An unavailable editing agent r
 
 Queues a prompt against a private project. A successful submission returns HTTP 201 with a project URL, job ID, conversation ID and model selection. Poll the job to retrieve the response and the effect on the composition.
 
+Use exactly one of `project_id` and `project_name`. With `project_name`, the local media store supports a private, silent 720 × 1280 title card lasting 1–10 whole seconds. For example, send `Create a 3-second title card that says "Welcome home".` for exact text or `Create a 3-second title card about "spring hiking".` for a model-written headline. Ordinary card requests also work, such as `I need a 4 second opening card reading “Pocket File Lab”.` Give one opening, closing or title card, one integer duration, and one quoted line or topic. The displayed line uses 1–60 printable ASCII characters. The title is part of the video image. Omit `team_access` or set it to `none`. New projects start their own composition and conversation. The request reserves the project ID. Job success confirms its verified H.264 master is ready for time-range edits, renders and private publication. A failed or cancelled creation can leave the reserved project without media. Other creation prompts return HTTP 400. Model calls use the configured agent budget. A successful creation uses one render and its actual duration.
+
 ### `POST /v1/descript/edit_in_descript/schema`
 
 Creates a single-use partner link for one approved HTTPS media source. The recipient signs in and confirms the import into their workspace. The link expires after three hours.

@@ -129,7 +129,7 @@ the model to send that caption's present words.
 | `GET /v1/descript/published_projects/{publishedProjectSlug}` | none | A workspace member reads publication details and edited VTT. |
 | `GET /v1/studio/shared/{slug}` | none | A visitor opens a public or unlisted cut by its share link. |
 | `POST /v1/studio/projects/{project_id}/private-publications` | none | A workspace member publishes a chosen finished render. |
-| `POST /v1/descript/jobs/agent` | none | A client submits a project-scoped editing instruction. The agent uses its existing project tools. |
+| `POST /v1/descript/jobs/agent` | none | Edit a private project or create a private, silent vertical title card from a quoted line or topic. The creation turn uses one bounded model design and a local render. |
 | `GET /v1/descript/agent/models` | none | Clients use the catalog to select the configured editing model for a workspace. |
 | `GET /v1/descript/status` | none | Compatibility clients use this route to identify the workspace associated with their key. |
 | `GET /v1/descript/projects` | `list_projects` | |

@@ -33,6 +33,13 @@ def interrupt_job(db, settings, job) -> bool:
     if run.status == "stopped" and run.stop_reason == "interrupted":
         return True
     if not runner.interrupt_turn(db, settings, job.tenant_id, run.conversation_id, run.id):
+        if (job.options or {}).get("_title_card") and run.status == "succeeded":
+            # The model finished its design. Until the master commits, cancellation can still win the job lock.
+            if job.status == JobStatus.QUEUED:
+                from video_studio.studio.title_card import discard_unpublished
+
+                discard_unpublished(db, job, settings)
+            return True
         raise HTTPException(409, "The editing run has already ended.")
     return run.status == "stopped"
 
@@ -65,9 +72,12 @@ def completed_result(db, tenant, project_id, run_id, conversation_id) -> dict:
 
 
 def run_agent_job(ctx) -> dict:
+    return deliver(ctx.job, ctx.settings)
+
+
+def deliver(job, settings, *, title_card=False) -> dict:
     from video_studio.agent import runner
 
-    job = ctx.job
     tenant, run_id = job.tenant_id, job.agent_run_id
     with session_scope() as db:
         # Cancel and dispatch lock the native job before locking its conversation.
@@ -84,24 +94,29 @@ def run_agent_job(ctx) -> dict:
         native, project_id = row
         conversation_id = native.conversation_id
         valid_target = runner.project_available(db, tenant, project_id)
-        same_model = (ctx.settings.agent_provider, ctx.settings.agent_model_id) == (
+        same_model = (settings.agent_provider, settings.agent_model_id) == (
             job.options["_agent_provider"],
             native.model,
         )
         refusal = None
         if not valid_target:
             refusal = "project_unavailable"
-        elif not same_model or runner.unavailable_reason(ctx.settings) or not ctx.settings.agent_max_tool_calls_per_run:
+        elif not same_model or runner.unavailable_reason(settings) or not settings.agent_max_tool_calls_per_run:
             refusal = "model_unavailable"
         if active.cancel_requested:
-            interrupt_job(db, ctx.settings, active)
+            interrupt_job(db, settings, active)
         started = runner.activate_reserved(db, tenant, conversation_id, run_id, refusal)
     if started:
-        runner.run_turn(ctx.settings, tenant, conversation_id, run_id, can_ask=False)
+        if title_card:
+            runner.run_turn(
+                settings, tenant, conversation_id, run_id, can_ask=False, title_card=job.options["_title_card"]
+            )
+        else:
+            runner.run_turn(settings, tenant, conversation_id, run_id, can_ask=False)
     # A prior worker may have committed the reservation or even the final answer before it lost its lease.
     # Observe its exact run. Reissuing its turn could replay an edit or incur a second provider charge.
     while True:
-        runner.reap_if_dead(ctx.settings, tenant, conversation_id)
+        runner.reap_if_dead(settings, tenant, conversation_id)
         with session_scope() as db:
             native = db.get_one(AgentRun, run_id)
             if native.status == "succeeded":

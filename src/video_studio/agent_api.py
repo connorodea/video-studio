@@ -431,6 +431,8 @@ def steer_run(
         raise HTTPException(status.HTTP_409_CONFLICT, "the agent is waiting for your answer to its question") from exc
     except runner.RunEnded as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, "this run has already ended or is stopping") from exc
+    except runner.RunConflict as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except runner.TooManySteers as exc:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS, "the agent has not read your last messages yet; wait a moment"

@@ -18,6 +18,7 @@ from video_studio.db import (
     AgentMessage,
     AgentNote,
     AgentRun,
+    Job,
     StudioProject,
     session_scope,
     utcnow,
@@ -455,6 +456,14 @@ def add_steer(tenant_id: uuid.UUID, conversation_id: uuid.UUID, run_id: uuid.UUI
             raise RunWaiting
         if run.status != "running" or run.interrupted_at is not None:
             raise RunEnded
+        if db.scalar(
+            select(Job.id).where(
+                Job.tenant_id == tenant_id,
+                Job.agent_run_id == run.id,
+                Job.options["_title_card"]["upload_id"].as_string().is_not(None),
+            )
+        ):
+            raise RunConflict("A title card design uses its submitted brief. Cancel it to request a different design.")
         if len(run.steers or []) >= MAX_WAITING_STEERS:
             raise TooManySteers
         run.steers = [*(run.steers or []), text]
@@ -647,12 +656,20 @@ def _loop(
     run_id: uuid.UUID,
     answered: dict | None,
     can_ask: bool,
+    title_card: dict | None = None,
 ) -> Turn:
     with session_scope() as db:
         project_id = tools.run_project_id(db, tenant_id, run_id, conversation_id)
     tool_defs = tools.definitions(project_id)
     system = project_system(project_id) if project_id is not None else SYSTEM
     messages = _load(conversation_id)
+    if title_card:
+        from video_studio.studio.title_card import SYSTEM as card_system
+        from video_studio.studio.title_card import model_input
+
+        if project_id is None:
+            raise ProjectUnavailable
+        tool_defs, system, messages = [], card_system, model_input(title_card)
     notes = "" if project_id is not None else _notes_text(settings, tenant_id)
 
     def check_project() -> None:
@@ -768,6 +785,8 @@ def _loop(
 
         check_project()
         wants_tools = response.stop_reason == "tool_use"
+        if title_card and (wants_tools or response.stop_reason != "end_turn"):
+            return stopped("failed", "failed")
         assistant = _blocks(response, with_tools=wants_tools)
         reply = "\n\n".join(b["text"] for b in assistant if b["type"] == "text") or None
         if reply:
@@ -808,6 +827,7 @@ def run_turn(
     *,
     answered: dict | None = None,
     can_ask: bool = True,
+    title_card: dict | None = None,
 ) -> Turn:
     """Answer the message start_run stored, or carry on from what claim_answer returned. can_ask=False is for runs with
     nobody to answer, such as a schedule's: a tool that must ask is refused instead of the run waiting for ever.
@@ -815,8 +835,17 @@ def run_turn(
     try:
         if client is None and settings.agent_provider == "ollama":
             with build_client(settings) as local_client:
-                return _loop(settings, local_client, tenant_id, conversation_id, run_id, answered, can_ask)
-        return _loop(settings, client or build_client(settings), tenant_id, conversation_id, run_id, answered, can_ask)
+                return _loop(settings, local_client, tenant_id, conversation_id, run_id, answered, can_ask, title_card)
+        return _loop(
+            settings,
+            client or build_client(settings),
+            tenant_id,
+            conversation_id,
+            run_id,
+            answered,
+            can_ask,
+            title_card,
+        )
     except tools.UnknownRunScope as exc:
         raise ConversationGone from exc
     except ProjectUnavailable:

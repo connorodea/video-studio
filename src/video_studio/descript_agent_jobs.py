@@ -1,15 +1,15 @@
-"""Private editing jobs for one existing Studio project's sole composition.
+"""Create a private title card or edit one existing Studio project.
 
 Start a native conversation or continue an earlier editing job on the same project.
 Scoped tools read, edit or undo the cut.
-The native ledger records model charges. Media generation, sharing and new projects are unavailable.
+The native ledger records model charges. Title card generation uses a bounded design and the local media store.
 """
 
 import hashlib
 import json
 from datetime import datetime
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException
 from kombu.exceptions import OperationalError as BrokerUnavailable
@@ -30,7 +30,11 @@ from video_studio.usage import admit
 
 class AgentEditRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    project_id: UUID
+    project_id: OptionalField[UUID] = Field(default_factory=lambda: None)
+    project_name: OptionalField[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=lambda: None
+    )
+    team_access: OptionalField[Literal["none", "edit", "comment", "view"]] = Field(default_factory=lambda: None)
     callback_url: CallbackUrl = Field(default_factory=lambda: None)
     conversation_id: OptionalField[UUID] = Field(default_factory=lambda: None)
     composition_id: OptionalField[Annotated[str, Field(min_length=1, max_length=2048)]] = Field(
@@ -46,17 +50,20 @@ class AgentEditRequest(BaseModel):
             raise ValueError("Provide a prompt.")
         return text
 
-    @model_validator(mode="before")
-    @classmethod
-    def supported(cls, data):
-        if isinstance(data, dict):
-            for key, message in (
-                ("project_name", "Creating a project with the editing agent is unavailable."),
-                ("team_access", "Sharing settings apply only when creating a project."),
-            ):
-                if key in data:
-                    raise HTTPException(400, message)
-        return data
+    @model_validator(mode="after")
+    def supported(self):
+        if (self.project_name is None) == (self.project_id is None):
+            raise HTTPException(400, "Give exactly one project name or project ID.")
+        if self.project_id is not None and self.team_access is not None:
+            raise HTTPException(400, "Sharing settings apply only when creating a project.")
+        if self.project_name is not None:
+            if not self.project_name.strip() or not self.project_name.isprintable():
+                raise HTTPException(400, "Give a printable project name.")
+            if self.composition_id is not None or self.conversation_id is not None:
+                raise HTTPException(400, "A new project starts its own composition and conversation.")
+            if self.team_access not in (None, "none"):
+                raise HTTPException(400, "Only private title card projects are supported.")
+        return self
 
 
 class AgentReceipt(BaseModel):
@@ -106,6 +113,7 @@ def agent_query(tenant):
             Job.created_at,
             Job.finished_at,
             Job.result,
+            Job.options["_title_card"]["upload_id"].as_string().label("card_upload_id"),
             Job.options["_resolved_model"].as_string().label("resolved_model"),
             AgentRun.id.label("run_id"),
             AgentRun.conversation_id,
@@ -132,7 +140,19 @@ def public_agent_job(row, db) -> AgentStatus:
     error = None
     model = {"conversation_id": row.conversation_id, "resolved_model": row.resolved_model}
     stopped = row.run_finished_at
-    if row.run_status == "stopped" and row.stop_reason == "interrupted":
+    if row.card_upload_id:
+        # A design is a model response. Completion requires the generated master and render charge to commit.
+        stopped = row.finished_at
+        if row.status == JobStatus.SUCCEEDED:
+            state = "stopped"
+            result = AgentSuccess(agent_response=row.result["agent_response"], project_changed=True, **model)
+        elif row.status == JobStatus.FAILED:
+            state, error = "stopped", row.stop_reason if row.run_status in ("stopped", "failed") else "creation_failed"
+        elif row.status == JobStatus.CANCELLED:
+            state = "cancelled"
+        else:
+            state = "queued" if row.status == JobStatus.QUEUED else "running"
+    elif row.run_status == "stopped" and row.stop_reason == "interrupted":
         state = "cancelled"
     elif row.run_status == "succeeded":
         state = "stopped"
@@ -156,6 +176,7 @@ def public_agent_job(row, db) -> AgentStatus:
         state = "queued" if row.run_status == "queued" else "running"
     if error:
         messages = {
+            "creation_failed": "The title card could not be created.",
             "abandoned": "The editing worker stopped before the run finished.",
             "budget": "The editing budget could not cover the next model call.",
             "model_unavailable": "The requested editing model is no longer available.",
@@ -182,7 +203,11 @@ def _previous_edit(db, tenant_id, conversation_id):
     # editing job can establish a resumable conversation and the provider identity it inherited.
     previous = db.execute(
         select(
-            AgentConversation.project_id, AgentRun.model, Job.options["_agent_provider"].as_string().label("provider")
+            AgentConversation.project_id,
+            AgentRun.model,
+            Job.options["_agent_provider"].as_string().label("provider"),
+            Job.options["_title_card"]["upload_id"].as_string().label("card"),
+            Job.status.label("delivery"),
         )
         .join(AgentRun, AgentRun.conversation_id == AgentConversation.id)
         .join(Job, Job.agent_run_id == AgentRun.id)
@@ -206,17 +231,23 @@ def submit_agent(body, tenant_id, db, key):
     from video_studio.agent import runner
     from video_studio.agent_api import new_conversation
     from video_studio.descript_export import _select_composition
-    from video_studio.studio_api import owned_project
+    from video_studio.studio.title_card import KEY, brief
+    from video_studio.studio_api import _unique_name, owned_project
     from video_studio.worker import enqueue
 
     settings = get_settings()
     decision = admit(db, tenant_id, utcnow())
     previous = _previous_edit(db, tenant_id, body.conversation_id) if body.conversation_id is not None else None
-    project = owned_project(db, tenant_id, body.project_id, lock=True)
-    if previous is not None and previous.project_id != project.id:
-        raise HTTPException(400, "The editing conversation belongs to a different project.")
-    _select_composition(project.id, body.composition_id, missing_status=404)
-    identity = [str(project.id), body.model or "auto", body.prompt]
+    card = brief(body.prompt) if body.project_name is not None else None
+    if card:
+        project = None
+        identity = ["create", body.project_name, body.model or "auto", body.prompt]
+    else:
+        project = owned_project(db, tenant_id, body.project_id, lock=True)
+        if previous is not None and previous.project_id != project.id:
+            raise HTTPException(400, "The editing conversation belongs to a different project.")
+        _select_composition(project.id, body.composition_id, missing_status=404)
+        identity = [str(project.id), body.model or "auto", body.prompt]
     if previous is not None:
         identity.extend([str(body.conversation_id), "explicit" if body.model is not None else "inherited"])
     digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
@@ -228,10 +259,27 @@ def submit_agent(body, tenant_id, db, key):
         job = existing
         run = db.get_one(AgentRun, job.agent_run_id)
         conversation_id = run.conversation_id
+        if card:
+            conversation = db.get_one(AgentConversation, conversation_id)
+            project = owned_project(db, tenant_id, conversation.project_id)
     else:
-        model = resolve_agent_model(settings, db, tenant_id, body.model, prompt=body.prompt)
+        if previous is not None and previous.card and previous.delivery != JobStatus.SUCCEEDED:
+            raise HTTPException(409, "The conversation's title card is not ready.")
+        model = resolve_agent_model(settings, db, tenant_id, body.model, prompt=body.prompt, title_card=card)
         if not decision.allowed:
             raise HTTPException(429, decision.reason, headers={"Retry-After": str(decision.retry_after_s or 60)})
+        if card:
+            from video_studio.studio.comp_import import _budget
+
+            if settings.storage_backend != "local":
+                raise HTTPException(400, "Title card projects require local storage.")
+            try:
+                _budget(db, db.get_one(Tenant, tenant_id), card["seconds"] * 1000)
+            except RenderError:
+                raise HTTPException(429, "The title card exceeds the workspace render allowance.") from None
+            project = StudioProject(tenant_id=tenant_id, name=_unique_name(db, tenant_id, body.project_name))
+            db.add(project)
+            db.flush()
         resolved = model.resolved_model
         if previous is None:
             conversation_id = new_conversation(db, tenant_id, project_id=project.id).id
@@ -248,10 +296,11 @@ def submit_agent(body, tenant_id, db, key):
         job = Job(
             tenant_id=tenant_id,
             kind=KIND,
-            topic="Project edit",
+            topic="Create title card" if card else "Project edit",
             idempotency_key=key,
             agent_run_id=run_id,
             options={
+                **({KEY: {**card, "upload_id": str(uuid4())}} if card else {}),
                 "_agent_provider": model.provider,
                 "_resolved_model": resolved,
                 "_request_digest": digest,
@@ -290,7 +339,7 @@ def agent_job_router():
     def create_agent_edit(
         body: AgentEditRequest, tenant_id: TenantId, db: DbSession, idempotency_key: IdempotencyKey = None
     ) -> AgentReceipt:
-        """Edit a private project in a new or resumed conversation."""
+        """Create a private title card or edit a private project in a new or resumed conversation."""
         return submit_agent(body, tenant_id, db, idempotency_key)
 
     return router
