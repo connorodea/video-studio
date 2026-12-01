@@ -1007,27 +1007,27 @@ def list_media_items(
     *,
     category: MediaCategory | None = None,
     tag: str | None = None,
+    filename_contains: str | None = None,
 ) -> list[MediaItem]:
-    """List ready media items owned by `tenant_id`, newest first."""
+    """List ready media items owned by the tenant, optionally matching a literal filename substring."""
     t_uuid = _parse_uuid_or_404(tenant_id)
     if category is not None and category not in MEDIA_CATEGORIES:
         raise MediaLibraryValidationError("unsupported media category")
     with _open_catalog(storage_root, create_if_missing=False) as conn:
         if conn is None:
             return []
+        query = "SELECT * FROM media_items WHERE tenant_id = ? AND status = 'ready'"
+        params = [str(t_uuid)]
         if category is not None:
-            rows = conn.execute(
-                "SELECT * FROM media_items WHERE tenant_id = ? AND status = 'ready' AND category = ? "
-                "ORDER BY created_at DESC, media_id ASC",
-                (str(t_uuid), category),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT * FROM media_items WHERE tenant_id = ? AND status = 'ready' "
-                "ORDER BY created_at DESC, media_id ASC",
-                (str(t_uuid),),
-            ).fetchall()
-    items = [_row_to_media_item(r) for r in rows]
+            query += " AND category = ?"
+            params.append(category)
+        if filename_contains is not None:
+            # SQLite's built-in lower() handles only ASCII; project search also supports Unicode.
+            conn.create_function("filename_lower", 1, str.lower, deterministic=True)
+            query += " AND instr(filename_lower(filename), ?) > 0"
+            params.append(filename_contains.lower())
+        rows = conn.execute(query + " ORDER BY created_at DESC, media_id ASC", params)
+        items = [_row_to_media_item(row) for row in rows]
     if tag is not None:
         normalized = _normalize_tags([tag])
         if not normalized:

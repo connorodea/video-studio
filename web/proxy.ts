@@ -38,6 +38,8 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
   const key = req.cookies.get("vs_key")?.value;
   if (!key) {
     const login = publicUrl(req, "/login");
+    const asset = /^\/library\/([^/]+)$/.exec(pathname)?.[1];
+    if (asset && isJobId(asset)) login.searchParams.set("asset", asset);
     return NextResponse.redirect(login);
   }
   if (await missingJob(req, key)) {

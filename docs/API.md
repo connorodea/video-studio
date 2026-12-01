@@ -1209,7 +1209,7 @@ Returns project metadata, source file inventory and available compositions. Sing
 
 ### `GET /v1/descript/search`
 
-Finds project names, attached source filenames and phrases present in the current edited transcript. A media result includes a link to open that original in Studio.
+Finds project names, phrases in the current edited transcript, and filenames in projects and the workspace media library. A library result uses `location: media_library`, omits the project ID and links to the original file in the signed-in workspace. Project media links open the containing project with the matching source selected.
 
 ### `POST /v1/descript/jobs/import/project_media`
 

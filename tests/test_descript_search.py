@@ -276,3 +276,55 @@ def test_bad_or_unavailable_filters(client, make_tenant, params, code):
     response = client.get(PATH, params={"query": "x", **params} if params else {}, headers=headers)
     assert response.status_code == code
     assert response.json()["error"] == ("forbidden" if code == 403 else "invalid_input")
+
+
+def test_ready_library_media_share_the_project_search_order_and_visibility(client, make_tenant):
+    from tests.test_descript_drive_media import image_bytes
+    from video_studio.config import get_settings
+    from video_studio.media_library import RightsAttestation, delete_media_item, upload_library_media
+
+    owner, auth = make_tenant()
+    outsider, other = make_tenant()
+    settings = get_settings()
+    name = "Été 100%_blue.png"
+
+    def store(tenant, when):
+        return upload_library_media(
+            settings.data_dir,
+            tenant_id=tenant,
+            category="image",
+            filename=name,
+            data=image_bytes(),
+            attestation=RightsAttestation(True, "Studio editor", DAY),
+            now=when,
+        )
+
+    library = store(owner, DAY)
+    foreign = store(outsider, DAY)
+    removed = store(owner, END)
+    delete_media_item(settings.data_dir, owner, removed.media_id)
+    attached = upload(owner, name)
+    project_id = project(owner, "Story", upload_id=attached)
+    hits = results(client, auth, "été 100%_b", type="image")
+    assert len(hits) == 2
+    assert hits[0] == {
+        "type": "image",
+        "asset_id": str(library.media_id),
+        "name": name,
+        "location": "media_library",
+        "updated_at": "2026-08-01T00:00:00Z",
+        "url": f"{settings.web_origin}/library/{library.media_id}",
+    }
+    assert hits[1]["project_id"] == project_id and hits[1]["asset_id"] == str(attached)
+    assert results(client, auth, "été", type="audio") == []
+    assert results(client, auth, "été", updated_after="2026-08-02") == []
+    assert results(client, auth, "été", updated_before="2026-08-01", limit=1) == [hits[0]]
+    assert results(client, auth, "été", match="content") == []
+    spoken = project(owner, "City", transcript={"words": [["Été", 0, 100]]})
+    named = project(owner, "Été diaries")
+    assert {r["project_id"] for r in results(client, auth, "été", type="project")} == {spoken, named}
+    assert [r["asset_id"] for r in results(client, other, "%_b")] == [str(foreign.media_id)]
+    assert (
+        client.get(f"/v1/studio/drive-media/assets/{library.media_id}/content", headers=auth).content == image_bytes()
+    )
+    assert client.get(f"/v1/studio/drive-media/assets/{library.media_id}/content", headers=other).status_code == 404

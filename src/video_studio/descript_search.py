@@ -14,10 +14,12 @@ from sqlalchemy import JSON, String, case, cast, func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from video_studio.api import DbSession, TenantId
+from video_studio.config import get_settings
 from video_studio.db import StudioProject
 from video_studio.descript_http import DescriptRoute, error_responses, project_url
 from video_studio.descript_pagination import _utc_timestamp
 from video_studio.edit_ops import Edl
+from video_studio.media_library import list_media_items
 from video_studio.studio.project_media import project_uploads, source_file
 from video_studio.studio.transcript import Transcript, edited_words
 
@@ -38,9 +40,9 @@ class ProjectHit(BaseModel):
 class MediaHit(BaseModel):
     type: Literal["video", "audio", "image"]
     asset_id: UUID
-    project_id: UUID
+    project_id: UUID | None = None
     name: str
-    location: Literal["project"]
+    location: Literal["project", "media_library"]
     updated_at: datetime
     url: AnyHttpUrl
     duration: float | None = None
@@ -68,6 +70,14 @@ def _window(stmt, column, after, before):
     return stmt
 
 
+def _text_candidate(column, term: str):
+    # On a UTF-8 database with C collation, SQL lower() does not fold accented letters.
+    # The caller verifies the exact substring in Python after narrowing to multibyte text.
+    if not term.isascii():
+        return func.octet_length(column) > func.char_length(column)
+    return column.icontains(term, autoescape=True)
+
+
 def _rank(needle: str, name: str) -> int:
     name = name.lower()
     if name == needle:
@@ -82,7 +92,7 @@ def _projects(
 ) -> Iterator[tuple[int, ProjectHit]]:
     p = StudioProject
     stmt = select(p.id, p.name, p.updated_at).where(p.tenant_id == tenant, p.deleted_at.is_(None))
-    filters = [p.name.icontains(term, autoescape=True)] if "name" in matches else []
+    filters = [_text_candidate(p.name, term)] if "name" in matches else []
     if "content" in matches:
         # Fetch a full transcript only if an actual spoken word can contain the first search token.
         # Searching the serialized JSON also matches model IDs, timings, and object keys.
@@ -91,7 +101,7 @@ def _projects(
             case((func.json_typeof(words) == "array", words), else_=cast(literal("[]"), JSON))
         ).table_valued("value")
         word = cast(entries.c.value.op("->>")(0), String)
-        filters.append(select(1).select_from(entries).where(word.icontains(term.split()[0], autoescape=True)).exists())
+        filters.append(select(1).select_from(entries).where(_text_candidate(word, term.split()[0])).exists())
         stmt = stmt.add_columns(p.transcript, p.edl)
     stmt = _window(stmt.where(or_(*filters)), p.updated_at, after, before)
     spoken_term = " ".join(term.split())
@@ -119,7 +129,7 @@ def _projects(
 def _media(db: Session, tenant: UUID, term: str, kinds: set[str], after, before) -> Iterator[tuple[int, MediaHit]]:
     stmt = project_uploads(tenant)
     cols = stmt.selected_columns
-    stmt = stmt.where(func.coalesce(cols.retained_name, cols.filename).icontains(term, autoescape=True))
+    stmt = stmt.where(_text_candidate(func.coalesce(cols.retained_name, cols.filename), term))
     for row in db.execute(_window(stmt, cols.updated_at, after, before).execution_options(yield_per=64)):
         source = source_file(row)
         if source.type in kinds and term in source.name.lower():
@@ -135,6 +145,26 @@ def _media(db: Session, tenant: UUID, term: str, kinds: set[str], after, before)
             )
 
 
+def _library_media(tenant: UUID, term: str, kinds: set[str], after, before) -> Iterator[tuple[int, MediaHit]]:
+    settings = get_settings()
+    for item in list_media_items(settings.data_dir, tenant, filename_contains=term):
+        kind = item.timeline_asset_kind()
+        if kind not in kinds or (after and item.created_at < after) or (before and item.created_at > before):
+            continue
+        yield (
+            _rank(term, item.filename),
+            MediaHit(
+                type=kind,
+                asset_id=item.media_id,
+                name=item.filename,
+                location="media_library",
+                updated_at=item.created_at,
+                url=f"{settings.web_origin}/library/{item.media_id}",
+                duration=None if item.duration_ms is None or kind == "image" else item.duration_ms / 1000,
+            ),
+        )
+
+
 @router.get("/search", operation_id="search", response_model_exclude_none=True, responses=error_responses(400, 403))
 def search(
     tenant_id: TenantId,
@@ -148,7 +178,7 @@ def search(
     sort: Literal["relevance", "newest", "oldest"] = "relevance",
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
 ) -> SearchResponse:
-    """Find projects by name or edited transcript and attached uploads by filename."""
+    """Find projects by name or edited transcript and project or drive media by filename."""
     term = query.strip().lower()
     if not term or "\0" in term:
         raise HTTPException(400, "A non-empty search query is required.")
@@ -171,11 +201,18 @@ def search(
         sources.append(_projects(db, tenant_id, term, matches, updated_after, updated_before))
     if kinds - {"project"} and "name" in matches:
         sources.append(_media(db, tenant_id, term, kinds, updated_after, updated_before))
+        sources.append(_library_media(tenant_id, term, kinds, updated_after, updated_before))
 
     def order(item):
         rank, hit = item
         stamp = hit.updated_at if sort == "oldest" else datetime.max.replace(tzinfo=UTC) - hit.updated_at
-        return rank if sort == "relevance" else 0, stamp, hit.type, hit.project_id, getattr(hit, "asset_id", None)
+        return (
+            rank if sort == "relevance" else 0,
+            stamp,
+            hit.type,
+            str(hit.project_id or ""),
+            getattr(hit, "asset_id", None),
+        )
 
     hits = heapq.nsmallest(limit, chain.from_iterable(sources), key=order)
     return SearchResponse(results=[hit for _, hit in hits])
