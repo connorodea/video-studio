@@ -204,6 +204,28 @@ def test_worker_reconciles_native_state_without_replaying_tools(client, make_ten
         assert result["error_code"] == ("abandoned" if state == "abandoned" else "model_unavailable")
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"project_name": "new"},
+        {"team_access": "edit"},
+        {"callback_url": "https://example.org"},
+        {"conversation_id": str(uuid4())},
+        {"model": "unknown"},
+        {"prompt": "   "},
+        {"composition_id": "malformed"},
+        {"unknown": True},
+        {"model": None},
+    ],
+)
+def test_invalid_edit_requests_return_before_dispatch(client, make_tenant, model, monkeypatch, fields):
+    tenant, headers = make_tenant()
+    script = model(text("unused"))
+    monkeypatch.setattr(worker, "enqueue", lambda _: pytest.fail("invalid request enqueued"))
+    assert submit(client, headers, project(tenant), **fields).status_code == 400
+    assert not script.requests
+
+
 def test_foreign_project_and_unavailable_requests(client, make_tenant, model, monkeypatch):
     tenant, auth = make_tenant()
     other, _ = make_tenant()
@@ -212,20 +234,7 @@ def test_foreign_project_and_unavailable_requests(client, make_tenant, model, mo
     script = model(text("unused"))
     monkeypatch.setattr(worker, "enqueue", lambda _: pytest.fail("rejected request enqueued"))
     assert submit(client, auth, foreign).status_code == 404
-    cases = [
-        ({"project_name": "new"}, 400),
-        ({"team_access": "edit"}, 400),
-        ({"callback_url": "https://example.org"}, 400),
-        ({"conversation_id": str(uuid4())}, 400),
-        ({"model": "unknown"}, 400),
-        ({"prompt": "   "}, 400),
-        ({"composition_id": foreign}, 404),
-        ({"composition_id": "malformed"}, 400),
-        ({"unknown": True}, 400),
-        ({"model": None}, 400),
-    ]
-    for fields, code in cases:
-        assert submit(client, auth, pid, **fields).status_code == code
+    assert submit(client, auth, pid, composition_id=foreign).status_code == 404
     monkeypatch.setattr(get_settings(), "agent_monthly_budget_usd", 0)
     assert submit(client, auth, pid).status_code == 402
     monkeypatch.setattr(get_settings(), "agent_enabled", False)
@@ -335,3 +344,15 @@ def test_ready_run_remains_observable_before_delivery_ack(client, make_tenant, m
     runner.run_turn(get_settings(), UUID(tenant), cid, run_id, can_ask=False)
     assert client.get(f"{JOBS}/{jid}", headers=auth).json()["result"]["project_changed"]
     assert execute(jid, get_settings(), None, True) == JobStatus.SUCCEEDED and len(script.requests) == 2
+
+
+@pytest.mark.parametrize("empty_key", ["", "   "])
+def test_empty_retry_key_rejected_before_queuing(client, make_tenant, empty_key):
+    tenant, headers = make_tenant("empty retry key")
+    target = project(tenant)
+    request = {"project_id": str(target), "prompt": "Remove the opening word."}
+    for _ in range(2):
+        response = client.post(POST, headers={**headers, "Idempotency-Key": empty_key}, json=request)
+        assert response.status_code == 400
+    with session_scope() as db:
+        assert db.scalar(select(func.count(Job.id)).where(Job.tenant_id == UUID(tenant))) == 0

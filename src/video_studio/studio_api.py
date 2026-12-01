@@ -265,7 +265,7 @@ def queue(
     return _out(job)
 
 
-IdempotencyKey = Annotated[str | None, Header(max_length=128)]
+IdempotencyKey = Annotated[str | None, Header(min_length=1, max_length=128, pattern=r"\S")]
 
 
 def _style(value: str | None) -> str | None:

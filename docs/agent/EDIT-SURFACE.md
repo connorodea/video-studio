@@ -125,6 +125,7 @@ the model to send that caption's present words.
 | `POST /v1/fish-agent/webhooks/inbound` | none | called by Fish Audio |
 | `POST /v1/fish-agent/webhooks/events` | none | called by Fish Audio |
 | `POST /v1/descript/edit_in_descript/schema` | none | An approved partner issues a private link for a recipient to accept. |
+| `POST /v1/descript/jobs/agent` | none | A client submits a project-scoped editing instruction. The agent uses its existing project tools. |
 | `GET /v1/descript/agent/models` | none | Clients use the catalog to select the configured editing model for a workspace. |
 | `GET /v1/descript/status` | none | Compatibility clients use this route to identify the workspace associated with their key. |
 | `GET /v1/descript/projects` | `list_projects` | |
