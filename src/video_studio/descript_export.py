@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import re
 import uuid
-from typing import Annotated, Literal, TypeVar
+from typing import Annotated, Literal
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StrictFloat
-from pydantic.json_schema import SkipJsonSchema
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat
 
 from video_studio.api import DbSession, TenantId
-from video_studio.descript_http import DescriptRoute, error_responses, project_url
+from video_studio.descript_http import DescriptRoute, OptionalField, error_responses, project_url
 from video_studio.edit_ops import Edl
 from video_studio.studio import transcript
 from video_studio.studio.document_export import MEDIA_TYPES, render_document
@@ -20,19 +19,6 @@ from video_studio.studio_api import owned_project
 
 router = APIRouter(route_class=DescriptRoute)
 Format = Literal["txt", "markdown", "html", "rtf", "docx", "srt"]
-
-
-_Value = TypeVar("_Value")
-
-
-def _provided(value):
-    if value is None:
-        raise ValueError("Omit optional fields without values.")
-    return value
-
-
-# A missing optional field uses its default. The public contract does not accept JSON null.
-OptionalField = Annotated[_Value | SkipJsonSchema[None], BeforeValidator(_provided)]
 
 
 class Timecodes(BaseModel):

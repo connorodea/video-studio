@@ -5,7 +5,7 @@ Direct uploads, nested media references, existing projects, compositions, sharin
 Public imports verify the media and transcribe it using a locally cached Whisper model.
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from video_studio.api import DbSession, TenantId
 from video_studio.db import Tenant
-from video_studio.descript_http import DescriptRoute, error_responses
+from video_studio.descript_http import DescriptRoute, OptionalField, error_responses
 from video_studio.descript_jobs import get_import_job
 from video_studio.ingest import UploadRejected, check_extension, clean_filename
 from video_studio.studio.import_source import public_text
@@ -33,8 +33,8 @@ _IMPORT_LANGUAGES = frozenset(
 class ImportSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
     url: str = Field(min_length=12, max_length=2048)
-    language: str | None = Field(
-        default=None, pattern=r"^[a-z]{2}$", description="ISO 639-1 code, detected when omitted"
+    language: OptionalField[Annotated[str, Field(pattern=r"^[a-z]{2}$")]] = Field(
+        default_factory=lambda: None, description="ISO 639-1 code, detected when omitted"
     )
 
     @field_validator("language")
@@ -58,7 +58,9 @@ class ImportSource(BaseModel):
 class ImportProjectMedia(BaseModel):
     model_config = ConfigDict(extra="forbid")
     add_media: dict[str, ImportSource] = Field(min_length=1, max_length=1)
-    project_name: str | None = Field(None, min_length=1, max_length=200)
+    project_name: OptionalField[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=lambda: None
+    )
     folder_name: str = Field("/", max_length=200)
     team_access: Literal["none"] = "none"
 

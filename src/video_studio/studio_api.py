@@ -223,6 +223,9 @@ def queue(
     idempotency_key: str | None = None,
 ) -> JobOut:
     """Queue a studio job after the plan's quota says yes. A repeated idempotency key answers with the first job."""
+    from kombu.exceptions import OperationalError as BrokerUnavailable
+    from redis.exceptions import RedisError
+
     from video_studio.studio.import_reservation import RESERVATION, reserve
     from video_studio.studio.import_source import sealed_options
     from video_studio.usage import admit
@@ -249,7 +252,14 @@ def queue(
     db.add(job)
     db.commit()
     audit("studio.job_queued", job_id=str(job.id), kind=kind)
-    enqueue(job.id)
+    try:
+        enqueue(job.id)
+    except (BrokerUnavailable, RedisError, OSError):
+        if kind != "studio_import":
+            raise
+        # The job and project were accepted together. A lost broker acknowledgement can also mean
+        # delivery succeeded. Keep their receipt; the existing queued-job sweep handles either case.
+        audit("studio.import_dispatch_uncertain", job_id=str(job.id))
     db.refresh(job)
     return _out(job)
 

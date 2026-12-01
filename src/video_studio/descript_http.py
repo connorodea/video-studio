@@ -1,16 +1,30 @@
 """Error responses for the alternate editing API. Native Studio routes keep their own errors."""
 
 from http import HTTPStatus
+from typing import Annotated, TypeVar
 from uuid import UUID
 
 from fastapi import Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel
+from pydantic import BaseModel, BeforeValidator
+from pydantic.json_schema import SkipJsonSchema
 from starlette.exceptions import HTTPException
 
 from video_studio.config import get_settings
+
+_Value = TypeVar("_Value")
+
+
+def _provided(value):
+    if value is None:
+        raise ValueError("Omit optional fields without values.")
+    return value
+
+
+# A missing optional field uses its default. The public contract does not accept JSON null.
+OptionalField = Annotated[_Value | SkipJsonSchema[None], BeforeValidator(_provided)]
 
 
 def project_url(project_id: UUID) -> str:

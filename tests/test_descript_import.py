@@ -177,6 +177,48 @@ def test_unsupported_import_options_leave_no_project(client, make_tenant, change
         )
 
 
+@pytest.mark.parametrize("field", ["project_name", "language"])
+def test_explicit_null_is_rejected_before_admission(client, make_tenant, field):
+    tenant, headers = make_tenant()
+    body = _data()
+    target = body if field == "project_name" else body["add_media"][NAME]
+    target[field] = None
+    assert client.post(POST, headers=headers, json=body).status_code == 400
+    with session_scope() as db:
+        assert db.scalar(select(Job.id).where(Job.tenant_id == UUID(tenant))) is None
+        assert db.scalar(select(StudioProject.id).where(StudioProject.tenant_id == UUID(tenant))) is None
+
+
+def test_lost_dispatch_returns_receipt_and_existing_worker_recovers(client, make_tenant, monkeypatch):
+    from video_studio.jobs import LOST_QUEUED_AFTER_S
+
+    tenant, auth = make_tenant()
+    headers = {**auth, "Idempotency-Key": "dispatch"}
+    attempts = []
+
+    def offline(job_id):
+        attempts.append(job_id)
+        raise OSError("broker unavailable")
+
+    monkeypatch.setattr(worker, "enqueue", offline)
+    created = client.post(POST, headers=headers, json=_data())
+    assert created.status_code == 201, created.text
+    ident = UUID(created.json()["job_id"])
+    assert client.post(POST, headers=headers, json=_data()).json() == created.json()
+    assert attempts == [ident]
+    with session_scope() as db:
+        job = db.get_one(Job, ident)
+        assert job.tenant_id == UUID(tenant) and job.status == JobStatus.QUEUED
+        job.created_at = utcnow() - timedelta(seconds=LOST_QUEUED_AFTER_S + 1)
+    sent = []
+    monkeypatch.setattr(worker, "enqueue", sent.append)
+    worker.periodic_pass()
+    worker.periodic_pass()
+    assert sent.count(ident) == 1
+    read = client.get("/v1/descript/jobs/" + str(ident), headers=auth)
+    assert read.json()["project_id"] == created.json()["project_id"]
+
+
 def test_legacy_plaintext_is_private_in_jobs_and_webhook_payloads(client, make_tenant):
     from video_studio.webhooks import payload
 
