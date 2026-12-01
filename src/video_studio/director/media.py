@@ -546,11 +546,13 @@ def _abs(ctx: Ctx, path: str) -> Path:
     return p if p.is_absolute() else ctx.job_dir / p
 
 
-def _ai_prompt(shot: Shot, style) -> str:
-    base = shot.prompt or shot.intent
+def _ai_prompt(shot: Shot, style, canvas: Canvas = VERTICAL_CANVAS, prompt: str = "") -> str:
+    from video_studio.providers.openrouter_images import aspect_ratio
+
+    base = prompt or shot.prompt or shot.intent
     return (
         f"{base}. Style: {style.look}; palette {style.palette}; {style.lighting}; {style.lens}. "
-        "Vertical 9:16, no text, no watermark, no logos."
+        f"Composition {aspect_ratio(canvas)}, no text, no watermark, no logos."
     )
 
 
@@ -607,6 +609,29 @@ def candidates_for(
     n = 1 if ctx.director.degraded else ctx.director.config.candidates
     work = ctx.job_dir / "director" / "candidates"
     canvas = ctx.template.canvas
+    if ctx.deps.generated_images_only:
+        from video_studio.providers.openrouter_images import OpenRouterImageProvider
+
+        source = ctx.deps.images
+        if not isinstance(source, OpenRouterImageProvider):
+            raise ProviderError("OpenRouter image generation unavailable", retryable=False)
+        other_spend = sum(u.cost_usd for u in ctx.director.budget.usage if u.model != source.name)
+        image_limit = max(0.0, round(ctx.director.config.max_usd - other_spend, 6))
+        started = time.monotonic()
+        tag = f"{shot.id}-p{page}"
+        step = f"assets:{tag}"
+        try:
+            found, _ = source.generate(
+                _ai_prompt(shot, style, canvas, prompt), 1, work, tag, canvas=canvas, job_image_limit_usd=image_limit
+            )
+        finally:
+            # Count charged invalid images and completed calls recovered from an interrupted stage exactly once.
+            cost = source.shot_cost(work, tag)
+            if cost is not None and not any(
+                u.step == step and u.model == source.name for u in ctx.director.budget.usage
+            ):
+                ctx.director.charge(step, source.name, float(cost), time.monotonic() - started)
+        return [c.model_copy(update={"thumb": _rel(ctx, c.thumb), "path": _rel(ctx, c.path or "")}) for c in found]
     if shot.source == "ai_image" and not ctx.director.degraded:
         for source in ai_sources(ctx):
             # Replicate and fal draw several images per request for under a cent each; OpenRouter models get one.
@@ -616,7 +641,7 @@ def candidates_for(
             try:
                 t0 = time.monotonic()
                 found, cost = source.generate(
-                    prompt or _ai_prompt(shot, style), count, work, f"{shot.id}-p{page}", canvas=canvas
+                    prompt or _ai_prompt(shot, style, canvas), count, work, f"{shot.id}-p{page}", canvas=canvas
                 )
                 ctx.director.charge(f"assets:{shot.id}", source.name, cost, time.monotonic() - t0)
                 if found:
@@ -906,7 +931,7 @@ def run_vision(ctx: Ctx, feedback: str) -> AssetSet:
     with ThreadPoolExecutor(WORKERS) as ex:
         judged = list(ex.map(judge, shots.shots))
     choices = _assign(judged)
-    if not _doodle_mode(ctx):
+    if not _doodle_mode(ctx) and not ctx.deps.generated_images_only:
         choices = _borrow(shots, _subject_only(shots, choices, judged))
 
     def fetch(choice: ShotChoice) -> ShotChoice:

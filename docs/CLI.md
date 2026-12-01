@@ -417,3 +417,45 @@ video-studio chart "bar chart of monthly sales" --data sales.csv --out chart.mp4
 uv run python scripts/cli_tour.py --url http://localhost:8080 --key-file KEYFILE \
     --with-batch --with-experiment --out docs/cli/screenshots
 ```
+
+## Generate stills with OpenRouter Images
+
+Set the media mode on the Studio worker. The same setting applies to the standard and Director pipelines.
+
+```bash
+export VS_MEDIA_PROVIDER=openrouter_image
+export VS_OPENROUTER_IMAGE_MAX_USD_PER_JOB=0.10
+export VS_OPENROUTER_IMAGE_MAX_USD_PER_IMAGE=0.009
+video-studio make "What the tide leaves behind" --visuals ai
+```
+
+Provide `VS_OPENROUTER_API_KEY` through the worker's secret configuration. The default model is
+`black-forest-labs/flux-3-image-klein` at 1K. Studio checks the current endpoint price before admitting a paid
+request. To use another fixed-price 1K image model, set `VS_OPENROUTER_IMAGE_MODEL` and its per-image limit.
+Studio's explicit AI mode stops if the provider or budget is unavailable. An explicit `--visuals stock`
+requests free stock. Director uses its configured AI shot count and total production budget as additional limits.
+
+For a local cut, use the same provider with stable shot IDs and an optional local picture of a character or set:
+
+```python
+import os
+from pathlib import Path
+from video_studio.providers.openrouter_images import OpenRouterImageProvider
+
+images = OpenRouterImageProvider(os.environ["VS_OPENROUTER_API_KEY"], max_job_usd="0.10")
+shot = images.draw(
+    "The brass bell hangs above the stove. Indigo ink, soft window light.",
+    shot_id="bell-01", work_dir=Path("episode/images"), canvas=(1920, 1080),
+    seed=42, references=(Path("kitchen-reference.png"),),
+)
+print(shot.path, shot.cost_usd, shot.dispatch_id, shot.generation_id)
+```
+
+The work directory contains the PNGs and `openrouter-image-receipts.json`. Each dispatch reserves its price
+before the POST. The ledger records the actual USD charge, provider usage, returned IDs, timestamps and file
+checksum. A repeated request with the same shot ID, inputs and reference bytes reuses its checked image.
+An interrupted request keeps its reservation. Inspect the ledger and the account's activity before resuming a
+shot with an unknown charge. The service can omit its generation ID. The local dispatch ID remains available.
+Studio stores legacy job receipts in `media/` and Director receipts in `director/candidates/`.
+
+[OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)

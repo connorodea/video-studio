@@ -250,6 +250,10 @@ def _require_same_request(state: State, ctx: Ctx) -> None:
         "seed": ctx.seed,
         "voice": ctx.deps.voice,
     }
+    if ctx.deps.generated_images_only:
+        request["openrouter_image_model"] = ctx.settings.openrouter_image_model
+        if state.path.exists() and (state.request is None or "openrouter_image_model" not in state.request):
+            raise CheckpointError("brief", "image provider was not bound to the original request")
     fallback = getattr(ctx.deps, "fallback_media", None)
     if isinstance(fallback, SvgKitMediaProvider):
         digest = fallback.manifest_digest()

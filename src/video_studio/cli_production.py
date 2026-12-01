@@ -69,10 +69,12 @@ def _styles(args: argparse.Namespace) -> int:
 
 
 def register(sub: argparse._SubParsersAction) -> None:
+    from video_studio.production.moneyprinter import register as register_moneyprinter
     from video_studio.production.motion import register as register_motion
 
     group = subcommands(sub, "production", help="Plan a video sequence with AI production agents")
     register_motion(group)
+    register_moneyprinter(group)
     plan = group.add_parser("plan", help="Research, write and storyboard a sequence with one image style")
     configure_plan(plan)
     plan.set_defaults(func=_run)

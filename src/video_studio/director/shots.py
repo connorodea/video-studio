@@ -54,6 +54,8 @@ def run_shots(ctx: Ctx, feedback: str) -> ShotList:
         if ai_available(ctx) and limit
         else "NOT available: use stock_video or stock_photo only"
     )
+    if ctx.deps.generated_images_only:
+        ai = f"required for every shot. Give each ai_image a scene-specific prompt. At most {limit} shots."
     user = (
         f"Topic: {ctx.topic}\nTone: {brief.tone}\nTemplate look: {ctx.template.name} - {ctx.template.description}\n"
         f"AI images: {ai}\n"
@@ -82,6 +84,9 @@ def run_shots(ctx: Ctx, feedback: str) -> ShotList:
                     "beat": script.lines[line].beat,
                     "query": query,
                     "subject": subject,
+                    **(
+                        {"source": "ai_image", "prompt": s.prompt or s.intent} if ctx.deps.generated_images_only else {}
+                    ),
                 }
             )
         )
