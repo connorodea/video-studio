@@ -707,7 +707,7 @@ class StudioProject(Base):
     name: Mapped[str] = mapped_column(String(200))
     folder: Mapped[str] = mapped_column(String(200), default="/", server_default="/")
     kind: Mapped[str] = mapped_column(String(16), default="media", server_default="media")
-    upload_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("uploads.id", ondelete="SET NULL"))
+    upload_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("uploads.id", ondelete="SET NULL"), index=True)
     source_job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     transcript: Mapped[dict | None] = mapped_column(JSON)
@@ -717,6 +717,21 @@ class StudioProject(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class StudioProjectSource(Base):
+    """A named original. Pending membership becomes permanent when its owning job publishes the project."""
+
+    __tablename__ = "studio_project_sources"
+    __table_args__ = (UniqueConstraint("project_id", "name", name="uq_studio_project_sources_name"),)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("studio_projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    upload_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("uploads.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(200))
+    pending_job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
 
 
 class StudioEdit(Base):

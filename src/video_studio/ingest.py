@@ -414,16 +414,46 @@ def uses_upload(upload_id):
 
 def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
     """Delete abandoned uploads (all tenants, or one): unfinished past PENDING_UPLOAD_TTL, or ready past
-    READY_UPLOAD_TTL with no queued or running job. A completion check that died (process killed) is returned to
+    READY_UPLOAD_TTL with no live project or active job using them. A completion check that died is returned to
     pending after STALE_CHECK so the client can complete again. Locked rows are skipped (a request is using them;
     the next sweep retries). Returns how many uploads were deleted; the caller commits."""
-    from sqlalchemy import and_, exists, or_, select
+    from itertools import batched
 
-    from video_studio.db import Job, JobStatus, Upload, UploadStatus, utcnow
+    from sqlalchemy import and_, exists, func, or_, select
+
+    from video_studio.db import Job, JobStatus, StudioProject, StudioProjectSource, Upload, UploadStatus, utcnow
     from video_studio.quotas import PENDING_UPLOAD_TTL, READY_UPLOAD_TTL
 
     now = utcnow()
-    in_use = exists().where(uses_upload(Upload.id), Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING]))
+    active_states = (JobStatus.QUEUED, JobStatus.RUNNING)
+    active_job = exists().where(
+        Job.tenant_id == Upload.tenant_id, uses_upload(Upload.id), Job.status.in_(active_states)
+    )
+    live_project = (StudioProject.tenant_id == Upload.tenant_id, StudioProject.deleted_at.is_(None))
+    primary_source = exists().where(*live_project, StudioProject.upload_id == Upload.id)
+    pending = (
+        exists()
+        .where(
+            Job.id == StudioProjectSource.pending_job_id,
+            Job.tenant_id == Upload.tenant_id,
+            Job.cancel_requested.is_(False),
+            or_(
+                and_(Job.status == JobStatus.QUEUED, Job.created_at >= now - READY_UPLOAD_TTL),
+                and_(
+                    Job.status == JobStatus.RUNNING,
+                    func.coalesce(Job.heartbeat_at, Job.started_at, Job.created_at) >= now - READY_UPLOAD_TTL,
+                ),
+            ),
+        )
+        .correlate(Upload, StudioProjectSource)
+    )
+    named_source = exists().where(
+        *live_project,
+        StudioProject.id == StudioProjectSource.project_id,
+        StudioProjectSource.upload_id == Upload.id,
+        or_(StudioProjectSource.pending_job_id.is_(None), pending),
+    )
+    in_use = or_(active_job, primary_source, named_source)
     q = select(Upload).where(
         or_(
             and_(Upload.status == UploadStatus.PENDING, Upload.created_at < now - PENDING_UPLOAD_TTL),
@@ -436,7 +466,10 @@ def expire_uploads(db, settings, tenant_id: uuid.UUID | None = None) -> int:
     for upload in db.execute(stuck.with_for_update(skip_locked=True)).scalars():
         restore_part(settings.data_dir, upload.tenant_id, upload.id)
         upload.status, upload.check_started_at = UploadStatus.PENDING, None
-    expired = db.execute(q.with_for_update(skip_locked=True, of=Upload)).scalars().all()
+    # Admission locks each input before recording project ownership. Recheck using a fresh statement snapshot
+    # after taking the locks: ownership can commit after the first SELECT starts and before it reaches that row.
+    ids = db.scalars(q.with_only_columns(Upload.id).with_for_update(skip_locked=True, of=Upload)).all()
+    expired = [row for batch in batched(ids, 500, strict=False) for row in db.scalars(q.where(Upload.id.in_(batch)))]
     for upload in expired:
         delete_upload_files(settings, upload.tenant_id, upload.id)
         reason = "expired before completion" if upload.status == UploadStatus.PENDING else "expired unused"

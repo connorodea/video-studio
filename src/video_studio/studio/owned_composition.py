@@ -3,8 +3,9 @@
 Construct OwnedCompositions(sessionmaker(isolated_engine), isolated_data_directory). Call admit with the
 authenticated tenant ID and READY upload UUIDs in a CompositionPlan, then run and verify by tenant/job ID.
 The caller provisions the database and storage. This module never enqueues work or registers an HTTP route.
-The native lost-job/expiry sweep must not run against this database. Original uploads are referenced in a
-private job receipt until relational retention exists. Crash-orphaned bytes belong to the disposable store.
+The generic lost-job worker must not run against this database. Named source reservations use the native
+ready-upload TTL while a job awaits publication. A live published project keeps its original uploads and
+master. Explicit native deletion can still remove the bytes. Crash-orphaned bytes belong to the disposable store.
 
 One or two distinct videos, at most 150 MiB of distinct input bytes, filesystem storage, one flat composition.
 The compiler limits the output to 64 full-source clips and four minutes at 30 fps. Tenant quotas also apply.
@@ -21,16 +22,26 @@ from datetime import timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from video_studio.creator.media import sha256_file
-from video_studio.db import TERMINAL, Job, JobStatus, StudioProject, Tenant, Upload, UploadStatus, utcnow
+from video_studio.db import (
+    TERMINAL,
+    Job,
+    JobStatus,
+    StudioProject,
+    StudioProjectSource,
+    Tenant,
+    Upload,
+    UploadStatus,
+    utcnow,
+)
 from video_studio.effects import file_problem
 from video_studio.graphics.audio_stage import AudioStageError, _copy_pinned
 from video_studio.graphics.video_stage import MAX_STAGED_VIDEO_BYTES
-from video_studio.ingest import FAMILY_DEMUXERS, source_path
+from video_studio.ingest import FAMILY_DEMUXERS, clean_filename, source_path
 from video_studio.jobs import STALE_AFTER_S, max_attempts
 from video_studio.quotas import check_upload, check_upload_storage
 from video_studio.storage import job_dir
@@ -180,6 +191,22 @@ class OwnedCompositions:
                     },
                 )
             )
+            db.flush()
+            names = set()
+            for ref in pins:
+                upload = db.get_one(Upload, UUID(ref))
+                display_name = clean_filename(upload.filename)
+                if display_name in names:
+                    raise CompositionError("source filenames conflict in this project")
+                names.add(display_name)
+                db.add(
+                    StudioProjectSource(
+                        project_id=receipt.project_id,
+                        upload_id=upload.id,
+                        name=display_name,
+                        pending_job_id=receipt.job_id,
+                    )
+                )
         return receipt
 
     def cancel(self, tenant_id: UUID, job_id: UUID) -> JobStatus:
@@ -329,6 +356,14 @@ class OwnedCompositions:
             )
             db.flush()
             project.upload_id, project.duration_ms = artifact_id, summary["duration_ms"]
+            retained = db.scalars(
+                update(StudioProjectSource)
+                .where(StudioProjectSource.project_id == project.id, StudioProjectSource.pending_job_id == job.id)
+                .values(pending_job_id=None)
+                .returning(StudioProjectSource.upload_id)
+            ).all()
+            if set(retained) != {clip.asset_id for clip in graph.clips}:
+                raise CompositionError("reserved project sources changed before publication")
             result = {
                 **summary,
                 "project_id": str(project.id),
