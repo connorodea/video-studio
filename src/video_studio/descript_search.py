@@ -16,6 +16,8 @@ from sqlalchemy.orm import Session
 from video_studio.api import DbSession, TenantId
 from video_studio.config import get_settings
 from video_studio.db import StudioProject
+from video_studio.descript_drive_model import DriveFolder
+from video_studio.descript_folder_contents import folder_files
 from video_studio.descript_http import DescriptRoute, error_responses, project_url
 from video_studio.descript_pagination import _utc_timestamp
 from video_studio.edit_ops import Edl
@@ -26,7 +28,8 @@ from video_studio.studio.transcript import Transcript, edited_words
 router = APIRouter(route_class=DescriptRoute)
 ResultType = Literal["project", "video", "image", "audio", "project_folder", "media_library_folder", "layout_pack"]
 Match = Literal["name", "content", "visual"]
-SUPPORTED = {"project", "video", "audio", "image"}
+MEDIA_TYPES = {"video", "audio", "image"}
+SUPPORTED = {"project", "media_library_folder", *MEDIA_TYPES}
 
 
 class ProjectHit(BaseModel):
@@ -48,8 +51,17 @@ class MediaHit(BaseModel):
     duration: float | None = None
 
 
+class LibraryFolderHit(BaseModel):
+    type: Literal["media_library_folder"]
+    folder_id: UUID
+    name: str
+    location: Literal["media_library"]
+    updated_at: datetime
+    url: AnyHttpUrl
+
+
 class SearchResponse(BaseModel):
-    results: list[Annotated[ProjectHit | MediaHit, Field(discriminator="type")]]
+    results: list[Annotated[ProjectHit | MediaHit | LibraryFolderHit, Field(discriminator="type")]]
 
 
 def _bound(value: str, end: bool) -> datetime:
@@ -75,6 +87,10 @@ def _text_candidate(column, term: str):
     # The caller verifies the exact substring in Python after narrowing to multibyte text.
     if not term.isascii():
         return func.octet_length(column) > func.char_length(column)
+    # Unicode lowercase can also introduce ASCII (Kelvin sign -> k, dotted capital I -> i + dot).
+    # Use a superset on C-locale databases. The caller still checks the original text in Python.
+    if "k" in term or "i" in term:
+        column = func.translate(column, "Kİ", "ki")
     return column.icontains(term, autoescape=True)
 
 
@@ -165,6 +181,33 @@ def _library_media(tenant: UUID, term: str, kinds: set[str], after, before) -> I
         )
 
 
+def _library_folders(db, tenant, term, after, before):
+    stmt = select(DriveFolder).where(DriveFolder.tenant_id == tenant, _text_candidate(DriveFolder.path, term))
+    for batch in db.scalars(stmt.execution_options(yield_per=128)).partitions():
+        folders = [f for f in batch if term in f.path.rsplit("/", 1)[-1].lower()]
+        if not folders:
+            continue
+        stamps = {f.id: f.updated_at for f in folders}
+        for folder_id, _, _, _, stamp in folder_files(db, tenant, list(stamps)):
+            stamps[folder_id] = max(stamps[folder_id], stamp)
+        for folder in folders:
+            stamp = stamps[folder.id]
+            if (after and stamp < after) or (before and stamp > before):
+                continue
+            name = folder.path.rsplit("/", 1)[-1]
+            yield (
+                _rank(term, name),
+                LibraryFolderHit(
+                    type="media_library_folder",
+                    location="media_library",
+                    folder_id=folder.id,
+                    name=name,
+                    updated_at=stamp,
+                    url=f"{get_settings().web_origin}/library/folders/{folder.id}",
+                ),
+            )
+
+
 @router.get("/search", operation_id="search", response_model_exclude_none=True, responses=error_responses(400, 403))
 def search(
     tenant_id: TenantId,
@@ -178,7 +221,7 @@ def search(
     sort: Literal["relevance", "newest", "oldest"] = "relevance",
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
 ) -> SearchResponse:
-    """Find projects by name or edited transcript and project or drive media by filename."""
+    """Find projects, media files and media library folders by name, or projects by edited transcript."""
     term = query.strip().lower()
     if not term or "\0" in term:
         raise HTTPException(400, "A non-empty search query is required.")
@@ -188,18 +231,18 @@ def search(
         raise HTTPException(400, "Filtering by user ownership is unavailable.")
     kinds = set(types or SUPPORTED)
     if kinds - SUPPORTED:
-        raise HTTPException(400, "Folder and layout pack searches are unavailable.")
+        raise HTTPException(400, "Project folder and layout pack searches are unavailable.")
     matches = set(match or ["name", "content"])
     if "visual" in matches:
         if len(matches) > 1:
             raise HTTPException(400, "Visual search cannot be combined with another match kind.")
         raise HTTPException(403, "Visual search is not available for this drive.")
-    if matches == {"content"} and "project" not in kinds:
-        raise HTTPException(400, "Content search is available for projects only.")
     sources = []
     if "project" in kinds:
         sources.append(_projects(db, tenant_id, term, matches, updated_after, updated_before))
-    if kinds - {"project"} and "name" in matches:
+    if "media_library_folder" in kinds and "name" in matches:
+        sources.append(_library_folders(db, tenant_id, term, updated_after, updated_before))
+    if kinds & MEDIA_TYPES and "name" in matches:
         sources.append(_media(db, tenant_id, term, kinds, updated_after, updated_before))
         sources.append(_library_media(tenant_id, term, kinds, updated_after, updated_before))
 
@@ -210,8 +253,8 @@ def search(
             rank if sort == "relevance" else 0,
             stamp,
             hit.type,
-            str(hit.project_id or ""),
-            getattr(hit, "asset_id", None),
+            str(getattr(hit, "project_id", None) or ""),
+            getattr(hit, "asset_id", None) or getattr(hit, "folder_id", None),
         )
 
     hits = heapq.nsmallest(limit, chain.from_iterable(sources), key=order)

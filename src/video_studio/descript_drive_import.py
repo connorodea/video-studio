@@ -15,6 +15,7 @@ from video_studio.api import DbSession, TenantId
 from video_studio.db import Job, JobStatus, Tenant, utcnow
 from video_studio.descript_callbacks import CallbackUrl, attach_callback, check_callback_replay
 from video_studio.descript_drive_model import DriveFolder, DriveImportItem
+from video_studio.descript_folder_contents import folder_contents
 from video_studio.descript_http import DescriptRoute, OptionalField, error_responses
 from video_studio.direct_upload import MAX_DIRECT_BYTES
 from video_studio.media_library import (
@@ -109,9 +110,13 @@ def _folder(db, tenant, base, ref):
         path = f"{current.path}/{name}" if current else name
         if len(path) > 1024:
             raise HTTPException(400, "The full workspace folder path is too long.")
+        parent = current
         current = db.scalar(select(DriveFolder).where(DriveFolder.tenant_id == tenant, DriveFolder.path == path))
         if current is None:
-            current = DriveFolder(tenant_id=tenant, path=path)
+            now = utcnow()
+            current = DriveFolder(tenant_id=tenant, path=path, updated_at=now)
+            if parent is not None:
+                parent.updated_at = max(parent.updated_at, now)
             db.add(current)
             db.flush()
     return current.id if current else None
@@ -235,6 +240,15 @@ def import_drive_media(
     if not waiting:
         deliver(job.id)
     return result
+
+
+@router.get("/v1/studio/drive-media/folders/{folder_id}")
+def drive_folder(folder_id: UUID, tenant_id: TenantId, db: DbSession, response: Response):
+    folder = db.scalar(select(DriveFolder).where(DriveFolder.id == folder_id, DriveFolder.tenant_id == tenant_id))
+    if folder is None:
+        raise HTTPException(404, "Workspace folder not found.")
+    response.headers["Cache-Control"] = "private, no-store"
+    return folder_contents(db, folder)
 
 
 @router.get("/v1/studio/drive-media/imports/{job_id}/assets")

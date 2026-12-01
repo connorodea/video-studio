@@ -41,7 +41,7 @@ Set the API base URL to `/v1/descript` and send the same Studio bearer key. Nati
 | `GET /status` | Returns the authenticated workspace's UUID, name and adapter contract version. |
 | `GET /projects` | Lists this workspace's current projects, with name, direct folder and timestamp filters, sort direction and opaque keyset cursors. Supply the same filters and sort order on the next request. |
 | `GET /projects/{project_id}` | Returns the source inventory and current composition. A single-source Studio project exposes its project UUID as its composition UUID. |
-| `GET /search` | Finds project names, phrases in the edited transcript, and filenames attached to projects. Media links open the project with the file highlighted. |
+| `GET /search` | Finds projects by name or edited transcript, media by filename, and media library folders by name. A folder result opens its contents and supplies the `folder_id` for a later drive import. |
 | `POST /jobs/import/project_media` | Creates a private project from one named audio or video file using a public HTTPS source or a signed direct upload. The worker verifies the media, transcribes it with a cached local Whisper model and records its duration. Poll the returned job ID. |
 | `POST /jobs/import/drive_media` | Imports 1–100 named files to a workspace folder from HTTPS sources or signed uploads. Send `X-Studio-Media-Rights` for the batch. |
 | `GET /jobs` | Lists this workspace's recent media imports and editing jobs. Filters include type, project and UTC creation bounds. The default lookback is seven days and the maximum is 30. Each cursor preserves the first page's time window. |

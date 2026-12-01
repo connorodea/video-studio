@@ -32,6 +32,14 @@ def test_served_search_contract(client):
     assert set(schemas["ProjectHit"]["required"]) == {"type", "project_id", "name", "updated_at", "url"}
     assert {"type", "asset_id", "location", "name", "updated_at", "url"} <= set(schemas["MediaHit"]["required"])
     assert schemas["MediaHit"]["properties"]["url"]["format"] == "uri"
+    assert set(schemas["LibraryFolderHit"]["required"]) == {
+        "type",
+        "folder_id",
+        "name",
+        "location",
+        "updated_at",
+        "url",
+    }
 
 
 def project(owner, name, updated=DAY, **fields):
@@ -247,6 +255,15 @@ def test_literal_characters_and_different_match_kinds(client, make_tenant):
     assert results(client, headers, "missing") == []
 
 
+def test_ascii_query_matches_unicode_lowercase_on_c_locale_postgres(client, make_tenant):
+    owner, headers = make_tenant()
+    kit = project(owner, "Kit")
+    dotted = project(owner, "İstanbul")
+    assert [r["project_id"] for r in results(client, headers, "kit")] == [kit]
+    assert {r["project_id"] for r in results(client, headers, "i")} == {kit, dotted}
+    assert results(client, headers, "istanbul") == []
+
+
 @pytest.mark.parametrize(
     ("params", "code"),
     [
@@ -254,13 +271,11 @@ def test_literal_characters_and_different_match_kinds(client, make_tenant):
         ({"query": "   "}, 400),
         ({"query": "a\0"}, 400),
         ({"type": "project_folder"}, 400),
-        ({"type": "media_library_folder"}, 400),
         ({"type": "layout_pack"}, 400),
         ({"owner": [str(uuid4()), str(uuid4())]}, 400),
         ({"owner": "bad-id"}, 400),
         ({"match": "visual"}, 403),
         ({"match": ["name", "visual"]}, 400),
-        ({"type": ["audio", "video"], "match": "content"}, 400),
         ({"updated_before": "2026-02-30"}, 400),
         ({"updated_after": "2026-08-01X10:00:00"}, 400),
         ({"updated_after": "2026-08-02", "updated_before": "2026-08-01"}, 400),
@@ -276,6 +291,12 @@ def test_bad_or_unavailable_filters(client, make_tenant, params, code):
     response = client.get(PATH, params={"query": "x", **params} if params else {}, headers=headers)
     assert response.status_code == code
     assert response.json()["error"] == ("forbidden" if code == 403 else "invalid_input")
+
+
+@pytest.mark.parametrize("kinds", [["media_library_folder"], ["audio", "video"]])
+def test_content_only_search_skips_types_without_composition_text(client, make_tenant, kinds):
+    _, headers = make_tenant()
+    assert results(client, headers, "anything", type=kinds, match="content") == []
 
 
 def test_ready_library_media_share_the_project_search_order_and_visibility(client, make_tenant):

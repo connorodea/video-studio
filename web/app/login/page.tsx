@@ -38,10 +38,13 @@ export default function LoginPage() {
       const params = new URLSearchParams(window.location.search);
       const publication = params.get("publication") ?? "";
       const asset = params.get("asset") ?? "";
+      const folder = params.get("folder") ?? "";
+      const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
       const destination = /^#partner_import=[A-Za-z0-9_-]{43}$/.test(hash)
         ? `/partner-import${hash}`
         : /^[a-f0-9]{32}$/.test(publication) ? `/published/${publication}`
-        : /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(asset) ? `/library/${asset}` : "/";
+        : uuid.test(asset) ? `/library/${asset}`
+        : uuid.test(folder) ? `/library/folders/${folder}` : "/";
       window.location.assign(destination);
     } catch {
       setError("API unreachable");

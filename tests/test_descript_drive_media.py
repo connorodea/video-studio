@@ -58,6 +58,56 @@ def run(jid, final=True):
 
 
 @needs_ffmpeg
+def test_search_folder_open_and_import_by_stable_id(client, setup, make_tenant, monkeypatch):
+    from tests.test_descript_search import results
+    from video_studio.media_library import delete_media_item
+
+    tenant, auth, _ = setup
+    _, foreign = make_tenant()
+    source = {"url": SOURCE}
+    media = {"Été%_/Day/blue.png": source, "Été%_/Evening/night.png": source, "Été%_Else/out.png": source}
+    created = client.post(POST, headers=auth, json={"add_media": media})
+    assert created.status_code == 201
+    hit, sibling = results(client, auth, "été%_", type="media_library_folder")
+    assert hit["name"] == "Été%_" and sibling["name"] == "Été%_Else"
+    assert hit["url"].endswith("/library/folders/" + hit["folder_id"])
+    parent = f"{NATIVE}/folders/{hit['folder_id']}"
+    contents = client.get(parent, headers=auth).json()
+    assert [f["name"] for f in contents["folders"]] == ["Day", "Evening"]
+    assert contents["files"] == [] and contents["path"] == hit["name"]
+    day = contents["folders"][0]["id"]
+    child = f"{NATIVE}/folders/{day}"
+    assert client.get(child, headers=auth).json()["files"] == []
+    assert client.get(child, headers=foreign).status_code == 404
+    assert client.get(child).status_code == 401
+    assert results(client, foreign, "%_", type="media_library_folder") == []
+    assert results(client, auth, "Day", type="media_library_folder")[0]["folder_id"] == day
+    newer = client.post(POST, headers=auth, json={"folder_id": day, "add_media": {"followup.png": source}})
+    assert newer.status_code == 201 and newer.json()["folder_id"] == day
+    assert (
+        client.post(
+            POST, headers={**foreign, **RIGHTS}, json={"folder_id": day, "add_media": {"x.png": source}}
+        ).status_code
+        == 404
+    )
+    monkeypatch.setattr(
+        jobs, "fetch_transport", httpx.MockTransport(lambda _: httpx.Response(200, content=image_bytes()))
+    )
+    assert run(created.json()["job_id"]) == JobStatus.SUCCEEDED
+    assert run(newer.json()["job_id"]) == JobStatus.SUCCEEDED
+    items = client.get(child, headers=auth).json()["files"]
+    assert [f["name"] for f in items] == ["blue.png", "followup.png"]
+    assert client.get(f"{NATIVE}/assets/{items[0]['id']}/content", headers=auth).content == image_bytes()
+    latest = results(client, auth, "Day", type="media_library_folder")[0]["updated_at"]
+    assert results(client, auth, "Day", type="media_library_folder", updated_after=latest, updated_before=latest)
+    assert not results(client, auth, "Day", type="media_library_folder", updated_before="2000-01-01")
+    delete_media_item(get_settings().data_dir, tenant, items[0]["id"])
+    assert client.get(child, headers=auth).json()["files"] == items[1:]
+    assert not results(client, auth, "Day", type="media_library_folder", updated_before=latest)
+    assert results(client, auth, "Day", type="media_library_folder")[0]["folder_id"] == day
+
+
+@needs_ffmpeg
 def test_workspace_multiple_real_items_and_replay(client, setup, make_tenant, monkeypatch, caplog):
     tenant, auth, sent = setup
     _, other = make_tenant()

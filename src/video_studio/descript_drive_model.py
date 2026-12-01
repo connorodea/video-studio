@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, DateTime, ForeignKey, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from video_studio.db import Base
@@ -15,6 +15,7 @@ class DriveFolder(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
     path: Mapped[str] = mapped_column(String(1024))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class DriveImportItem(Base):
@@ -22,7 +23,7 @@ class DriveImportItem(Base):
     __table_args__ = (UniqueConstraint("job_id", "reference", name="uq_studio_drive_job_reference"),)
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     job_id: Mapped[UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
-    folder_id: Mapped[UUID | None] = mapped_column(ForeignKey("studio_drive_folders.id"))
+    folder_id: Mapped[UUID | None] = mapped_column(ForeignKey("studio_drive_folders.id"), index=True)
     reference: Mapped[str] = mapped_column(String(512))
     category: Mapped[str] = mapped_column(String(8))
     sealed_url: Mapped[str | None] = mapped_column(Text)

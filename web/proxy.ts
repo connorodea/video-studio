@@ -40,6 +40,8 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
     const login = publicUrl(req, "/login");
     const asset = /^\/library\/([^/]+)$/.exec(pathname)?.[1];
     if (asset && isJobId(asset)) login.searchParams.set("asset", asset);
+    const folder = /^\/library\/folders\/([^/]+)$/.exec(pathname)?.[1];
+    if (folder && isJobId(folder)) login.searchParams.set("folder", folder);
     return NextResponse.redirect(login);
   }
   if (await missingJob(req, key)) {

@@ -1037,6 +1037,24 @@ def list_media_items(
     return items
 
 
+def catalog_file_changes(storage_root: Path, tenant_id: uuid.UUID, media_ids: Sequence[uuid.UUID]):
+    """Read names and last membership changes, including deletions, from one batch of catalog records."""
+    if not media_ids:
+        return
+    with _open_catalog(storage_root, create_if_missing=False) as conn:
+        if conn is None:
+            return
+        for start in range(0, len(media_ids), 256):
+            ids = [str(media_id) for media_id in media_ids[start : start + 256]]
+            rows = conn.execute(
+                "SELECT media_id, filename, status, coalesce(deleted_at, created_at) AS stamp "
+                "FROM media_items WHERE tenant_id = ? AND media_id IN (SELECT value FROM json_each(?))",
+                [str(tenant_id), json.dumps(ids)],
+            )
+            for row in rows:
+                yield uuid.UUID(row["media_id"]), row["filename"], row["status"], datetime.fromisoformat(row["stamp"])
+
+
 def delete_media_item(
     storage_root: Path,
     tenant_id: uuid.UUID | str,

@@ -1209,7 +1209,11 @@ Returns project metadata, source file inventory and available compositions. Sing
 
 ### `GET /v1/descript/search`
 
-Finds project names, phrases in the current edited transcript, and filenames in projects and the workspace media library. A library result uses `location: media_library`, omits the project ID and links to the original file in the signed-in workspace. Project media links open the containing project with the matching source selected.
+Finds project names, phrases in the current edited transcript, filenames and media library folder names. A library file links to its original in the signed-in workspace. A `media_library_folder` result opens the folder and returns its stable `folder_id` for further drive imports. Folder dates reflect changes to the folder, its direct child folders and its file membership. Project media links open the containing project with the matching source selected.
+
+### `GET /v1/studio/drive-media/folders/{folder_id}`
+
+Returns the owned folder path, immediate child folders and ready files. Removed files disappear from the folder. Empty folders remain available for later imports.
 
 ### `POST /v1/descript/jobs/import/project_media`
 
