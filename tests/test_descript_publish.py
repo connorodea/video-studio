@@ -50,6 +50,8 @@ def test_private_published_render_republish_with_concurrent_readers(client, make
     assert outputs[0].json() == outputs[1].json()
     slug = outputs[0].json()["slug"]
     assert outputs[0].json()["share_url"].endswith("/published/" + slug)
+    detail = f"/v1/descript/projects/{pid}"
+    first_publish = client.get(detail, headers=auth).json()["publishes"][0]
     meta = client.get(META + slug, headers=auth)
     assert meta.status_code == 200, meta.text
     body = meta.json()
@@ -78,6 +80,10 @@ def test_private_published_render_republish_with_concurrent_readers(client, make
     assert publish(client, auth, pid, latest["id"]).json() == outputs[0].json()
     changed = client.get(META + slug, headers=auth).json()
     assert changed["metadata"]["title"] == "Cut two" and "Second." in changed["subtitles"]
+    republished = client.get(detail, headers=auth).json()["publishes"]
+    assert len(republished) == 1 and republished[0]["name"] == "Cut two"
+    assert republished[0]["published_at"] == first_publish["published_at"]
+    assert republished[0]["updated_at"] > first_publish["updated_at"]
     assert client.get(old_url + "?captions=1", headers=auth).text == body["subtitles"]
     assert client.get(old_url, headers=auth).content == binary.content
     assert publish(client, auth, pid, jid).status_code == 409

@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     studio_web_origin: str | None = None
     # Edit-in-Descript partner grants. Each drive has its own exact HTTPS media hosts.
     descript_partner_hosts: dict[UUID, set[str]] = Field(default_factory=dict)
+    # A self-hosted operator can export complete existing cuts up to the workspace's source duration allowance.
+    studio_full_length_edit_tenants: frozenset[UUID] = Field(default_factory=frozenset)
 
     signing_secret: str = Field(default="", repr=False)
     signed_url_ttl_s: int = 900

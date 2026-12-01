@@ -27,13 +27,13 @@ from sqlalchemy.orm import Session
 from video_studio import edit_ops as eo
 from video_studio.api import DbSession, JobOut, TenantId, _out
 from video_studio.config import get_settings
-from video_studio.db import Job, StudioEdit, StudioEditingWorkflow, StudioProject, Upload, UploadStatus, utcnow
+from video_studio.db import Job, StudioEdit, StudioEditingWorkflow, StudioProject, Tenant, Upload, UploadStatus, utcnow
 from video_studio.ingest import upload_kind
 from video_studio.observability import audit
 from video_studio.studio import textedit
 from video_studio.studio import transcript as tr
 from video_studio.studio import usage as meter
-from video_studio.studio.jobs import WHISPER_MODELS
+from video_studio.studio.jobs import WHISPER_MODELS, project_edl
 from video_studio.studio.project_media import ProjectSourceFile, project_uploads, source_file
 from video_studio.studio.soundtrack import Soundtrack
 from video_studio.studio.visuals import BrollPlacement
@@ -237,7 +237,7 @@ def queue(
     from video_studio.descript_callbacks import attach_callback
     from video_studio.studio.import_reservation import RESERVATION, reserve
     from video_studio.studio.import_source import sealed_options
-    from video_studio.usage import admit
+    from video_studio.usage import admit, edit_export_limit_ms
     from video_studio.worker import enqueue
 
     # Admission takes the tenant row lock. Check for an existing request under that same lock.
@@ -255,6 +255,13 @@ def queue(
     if kind == "studio_import":
         project = reserve(db, tenant_id, options)
         options = {**sealed_options(tenant_id, options), RESERVATION: str(project.id)}
+    if kind in {"studio_render", "studio_publish"}:
+        project = owned_project(db, tenant_id, uuid.UUID(options["project_id"]))
+        max_ms = edit_export_limit_ms(db.get_one(Tenant, tenant_id), get_settings())
+        if project.duration_ms and project_edl(project, project.duration_ms).duration_ms > max_ms:
+            raise HTTPException(
+                422, f"The complete cut exceeds the workspace edit export limit of {max_ms // 1000} seconds."
+            )
     job = Job(
         tenant_id=tenant_id, topic=topic[:500] or kind, kind=kind, options=options, idempotency_key=idempotency_key
     )
@@ -699,6 +706,9 @@ def render(
 ) -> JobOut:
     """Render the current cut. The finished job's files (GET /v1/jobs/{id}/files, signed links) are the video, the
     edited transcript and captions, and the cut as edit.otio, edit.fcpxml and edit.edl for a desktop editor."""
+    from video_studio.usage import lock_tenant
+
+    lock_tenant(db, tenant_id)
     workflow_project_id = body.editing_workflow_project_id or project_id
     if body.editing_look_sha256:
         parent = owned_project(db, tenant_id, workflow_project_id, lock=True)

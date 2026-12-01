@@ -6,12 +6,14 @@ from uuid import UUID
 
 from fastapi import APIRouter
 from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, aliased
 
 from video_studio.api import DbSession, TenantId
 from video_studio.db import Job, JobStatus, StudioProject, StudioProjectSource, Tenant
 from video_studio.descript_http import DescriptRoute, error_responses
+from video_studio.descript_publish import _receipt
+from video_studio.descript_publish_model import PublishedPage, PublishedRevision
 from video_studio.studio.project_media import project_uploads, source_file
 from video_studio.studio.sources import OUTPUT_NAMES
 from video_studio.studio_api import owned_project
@@ -64,6 +66,36 @@ class ProjectDetail(BaseModel):
     media_files: dict[str, MediaFile]
     compositions: list[Composition]
     publishes: list[PublishedComposition]
+
+
+def _publishes(db: Session, project: StudioProject) -> list[PublishedComposition]:
+    first = aliased(PublishedRevision)
+    first_seen = select(func.min(first.published_at)).where(first.page_id == PublishedPage.id).scalar_subquery()
+    rows = db.execute(
+        select(PublishedPage, PublishedRevision.title, PublishedRevision.published_at, first_seen)
+        .join(PublishedRevision, PublishedRevision.job_id == PublishedPage.current_job_id)
+        .join(Job, Job.id == PublishedPage.current_job_id)
+        .where(
+            PublishedPage.project_id == project.id,
+            PublishedRevision.page_id == PublishedPage.id,
+            Job.tenant_id == project.tenant_id,
+            Job.status == JobStatus.SUCCEEDED,
+            Job.purged_at.is_(None),
+        )
+        .order_by(PublishedRevision.published_at.desc(), PublishedPage.id)
+    )
+    return [
+        PublishedComposition(
+            share_url=_receipt(page).share_url,
+            composition_id=project.id,
+            access_level=page.access_level,
+            media_type=page.media_type,
+            published_at=created,
+            updated_at=max(published, page.sharing_revoked_at or published),
+            name=title,
+        )
+        for page, title, published, created in rows
+    ]
 
 
 def _source_media(db: Session, project: StudioProject) -> dict[str, MediaFile]:
@@ -129,5 +161,5 @@ def project_detail(project_id: UUID, tenant_id: TenantId, db: DbSession) -> Proj
         folder_path=project.folder.strip("/") or None,
         media_files=media_files,
         compositions=[composition],
-        publishes=[],  # Social publications and temporary download URLs are not share pages.
+        publishes=_publishes(db, project),
     )

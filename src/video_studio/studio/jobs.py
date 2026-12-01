@@ -272,7 +272,7 @@ def _sha256(path: Path) -> str:
 def _edited(project: StudioProject, source: Source, max_ms: int) -> tuple[tr.Transcript | None, eo.Edl, list[eo.Word]]:
     edl = project_edl(project, source.duration_ms)
     if max_ms and edl.duration_ms > max_ms:
-        edl = eo.limit_edl(edl, max_ms)
+        raise RenderError(f"The complete cut exceeds the workspace edit export limit of {max_ms // 1000} seconds.")
     transcript = tr.Transcript.from_json(project.transcript) if project.transcript else None
     words = [w for _, w in tr.edited_words(edl, transcript.words)] if transcript else []
     return transcript, edl, words

@@ -19,6 +19,7 @@ from video_studio.ingest import is_audio
 from video_studio.render import RenderError
 from video_studio.studio.render import scaled_size
 from video_studio.studio_api import IdempotencyKey, owned_project, queue
+from video_studio.usage import lock_tenant
 
 router = APIRouter(route_class=DescriptRoute)
 MediaType = Literal["Audio", "Video"]
@@ -145,6 +146,7 @@ def create_publish(
 ) -> PublishReceipt:
     if body.access_level == "drive":
         raise HTTPException(403, "Drive membership sharing is unavailable.")
+    lock_tenant(db, tenant_id)
     project = owned_project(db, tenant_id, body.project_id, lock=True)
     _select_composition(project.id, body.composition_id, missing_status=404)
     previous = None

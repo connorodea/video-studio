@@ -82,6 +82,14 @@ def test_async_publish_real_artifacts_frozen_inputs_audio_selection_and_visibili
     assert audio_res["media_type"] == "Audio" and audio_res["share_url"] != result["share_url"]
     download = client.get(audio_res["download_url"], headers=headers)
     assert download.headers["content-type"].startswith("audio/mp4") and download.content[4:8] == b"ftyp"
+    detail_path = f"/v1/descript/projects/{pid}"
+    entries = client.get(detail_path, headers=headers).json()["publishes"]
+    assert {entry["media_type"]: entry["share_url"] for entry in entries} == {
+        "video": result["share_url"],
+        "audio": audio_res["share_url"],
+    }
+    assert all(entry["composition_id"] == pid and entry["access_level"] == "private" for entry in entries)
+    assert client.get(detail_path, headers=stranger).status_code == 404
 
 
 @needs_ffmpeg

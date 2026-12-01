@@ -237,12 +237,15 @@ def _cancel_requested(job_id: uuid.UUID) -> bool:
         return bool(db.scalar(select(Job.cancel_requested).where(Job.id == job_id)))
 
 
-def _max_duration_ms(tenant_id: uuid.UUID) -> int:
+def _max_duration_ms(tenant_id: uuid.UUID, edit_settings: Settings | None = None) -> int:
     from video_studio.db import Tenant
-    from video_studio.usage import plan_for
+    from video_studio.usage import edit_export_limit_ms, plan_for
 
     with session_scope() as db:
-        return plan_for(db.get(Tenant, tenant_id)).max_video_seconds * 1000
+        tenant = db.get_one(Tenant, tenant_id)
+        return (
+            edit_export_limit_ms(tenant, edit_settings) if edit_settings else plan_for(tenant).max_video_seconds * 1000
+        )
 
 
 def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dict:
@@ -290,7 +293,7 @@ def _run_studio_job(job: Job, settings: Settings, directory, on_progress) -> dic
         lambda s: _set(job.id, stage=s),
         lambda: _cancel_requested(job.id),
         on_progress,
-        _max_duration_ms(job.tenant_id),
+        _max_duration_ms(job.tenant_id, settings if job.kind in {"studio_render", "studio_publish"} else None),
     )
     return run(ctx)
 
