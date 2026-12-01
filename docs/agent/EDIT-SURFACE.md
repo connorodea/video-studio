@@ -128,6 +128,7 @@ the model to send that caption's present words.
 | `GET /v1/descript/projects` | `list_projects` | |
 | `GET /v1/descript/projects/{project_id}` | `get_project` | |
 | `POST /v1/descript/export/transcript` | none | The caller downloads a formatted document. The agent reads words with its transcript tool. |
+| `GET /v1/descript/search` | none | Client search returns links to the matching projects and files. The agent searches its own project list. |
 | `GET /v1/descript/jobs` | `list_jobs` | |
 | `GET /v1/descript/jobs/{job_id}` | `get_job` | |
 | `DELETE /v1/descript/jobs/{job_id}` | `cancel_job` | |

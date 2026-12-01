@@ -63,6 +63,27 @@ test("a completed transcript with no words has a distinct empty state", async ({
   await expect(page.getByText("This composition has no spoken words.")).toBeVisible();
 });
 
+test("a media search result opens its source file in the project", async ({ page, baseURL }) => {
+  const apiUrl = process.env.E2E_PROJECT_API_URL;
+  test.skip(!apiUrl, "Set E2E_PROJECT_API_URL and configure the API's Studio web origin for the mounted dashboard.");
+  const response = await page.request.get(`${apiUrl}/v1/descript/search`, {
+    headers: { Authorization: `Bearer ${fixture.ownerKey}` },
+    params: { query: "Interview-source", type: "audio" },
+  });
+  expect(response.status()).toBe(200);
+  const { results } = await response.json();
+  expect(results).toHaveLength(1);
+  const url = new URL(results[0].url);
+  expect(url.origin).toBe(new URL(baseURL!).origin);
+  await login(page, fixture.ownerKey);
+  await page.goto(url.href);
+  await expect(page.getByRole("heading", { name: "Interview rough cut" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Selected media" }).getByText("Interview-source.wav")).toBeVisible();
+  url.searchParams.set("asset", crypto.randomUUID());
+  await page.goto(url.href);
+  await expect(page.getByRole("heading", { name: "Project not found" })).toBeVisible();
+});
+
 test("missing projects, invalid compositions, and foreign workspaces reveal no project data", async ({ page }) => {
   await login(page, fixture.ownerKey);
   for (const path of [crypto.randomUUID(), "bad-id", `${fixture.ready}?composition=unknown`]) {

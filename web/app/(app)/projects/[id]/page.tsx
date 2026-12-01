@@ -12,6 +12,7 @@ type Project = {
   folder: string;
   edited_duration_ms: number | null;
   active_edits: number;
+  upload_id: string | null;
   status: "needs_transcript" | "ready";
 };
 
@@ -37,11 +38,11 @@ async function Transcript({ path, status }: { path: string; status: Project["sta
 
 type ProjectPageProps = {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ composition?: string | string[] }>;
+  searchParams: Promise<{ composition?: string | string[]; asset?: string | string[] }>;
 };
 
 export default async function ProjectPage({ params, searchParams }: ProjectPageProps) {
-  const [{ id }, { composition }] = await Promise.all([params, searchParams]);
+  const [{ id }, { composition, asset }] = await Promise.all([params, searchParams]);
   if (!isJobId(id)) notFound();
   const primary = id.toLowerCase();
   if (composition !== undefined) {
@@ -56,6 +57,19 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
   if (result.status === 404) notFound();
   if (!result.ok) throw new Error("The project could not be loaded.");
   const project: Project = await result.json();
+  let selectedFile: string | undefined;
+  if (asset !== undefined) {
+    if (typeof asset !== "string" || !isJobId(asset) || asset.toLowerCase() !== project.upload_id) notFound();
+    const detail = await api(`/v1/descript/projects/${id}`);
+    if (detail.status === 401) redirect("/login");
+    if (detail.status === 404) notFound();
+    if (!detail.ok) throw new Error("The source file could not be loaded.");
+    const { media_files } = await detail.json();
+    // This project model has one attached source. Only highlight an unambiguous file.
+    const files = Object.keys(media_files);
+    if (files.length !== 1) notFound();
+    [selectedFile] = files;
+  }
 
   async function rename(_previous: string, data: FormData): Promise<string> {
     "use server";
@@ -79,6 +93,12 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
       <div className="break-words">
         <PageHeader title={project.name} />
       </div>
+      {selectedFile && (
+        <section aria-labelledby="selected-media-title" className={`${card} border-s-4 border-info p-5 sm:p-6`}>
+          <h2 id="selected-media-title" className="font-display text-lg font-semibold">Selected media</h2>
+          <p className="mt-2 break-words">{selectedFile}</p>
+        </section>
+      )}
       <section aria-labelledby="composition-title" className={`${card} space-y-4 p-5 sm:p-6`}>
         <h2 id="composition-title" className="font-display text-lg font-semibold">Primary composition</h2>
         <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-3">

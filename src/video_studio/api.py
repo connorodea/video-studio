@@ -2156,6 +2156,7 @@ from video_studio.descript_export import router as _descript_export_router  # no
 from video_studio.descript_jobs import router as _descript_jobs_router  # noqa: E402
 from video_studio.descript_project_list import router as _descript_project_list_router  # noqa: E402
 from video_studio.descript_projects import router as _descript_projects_router  # noqa: E402
+from video_studio.descript_search import router as _descript_search_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
@@ -2189,5 +2190,6 @@ app.include_router(_studio_workflow_router)
 # Native job representations are already used by Studio clients. The compatibility API has its own base.
 app.include_router(_descript_projects_router, prefix="/v1/descript")
 app.include_router(_descript_project_list_router, prefix="/v1/descript")
+app.include_router(_descript_search_router, prefix="/v1/descript")
 app.include_router(_descript_export_router, prefix="/v1/descript")
 app.include_router(_descript_jobs_router, prefix="/v1/descript")

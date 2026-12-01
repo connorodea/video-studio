@@ -41,10 +41,13 @@ Set the API base URL to `/v1/descript` and send the same Studio bearer key. Nati
 | `GET /status` | Returns the authenticated workspace's UUID, name and adapter contract version. |
 | `GET /projects` | Lists this workspace's current projects, with name, direct folder and timestamp filters, sort direction and opaque keyset cursors. Supply the same filters and sort order on the next request. |
 | `GET /projects/{project_id}` | Returns the source inventory and current composition. A single-source Studio project exposes its project UUID as its composition UUID. |
+| `GET /search` | Finds project names, phrases in the edited transcript, and filenames attached to projects. Media links open the project with the file highlighted. |
 | `GET /jobs` | Lists this workspace's recent media imports. Filters include type, project and UTC creation bounds. The default lookback is seven days and the maximum is 30. Each cursor preserves the first page's time window. |
 | `GET /jobs/{job_id}` | Returns the import state, project UUID and a link that opens the project in Studio. Completed imports include the file name and verified media duration when available. |
 | `DELETE /jobs/{job_id}` | Cancels a queued import or requests cancellation at the running worker's next checkpoint. A repeated cancellation returns 204. A completed or failed job returns 409. |
 | `POST /export/transcript` | Downloads the edited composition in TXT, Markdown, HTML, RTF, DOCX or SRT. The attachment includes `X-Composition-Id`. |
+
+Search accepts inclusive UTC dates or timestamps, repeated `type` and `match` filters, and relevance, newest or oldest ordering. The default limit is 30 and the maximum is 100. Owner, folder, layout pack and standalone file-content filters return 400. Visual-only search returns 403. Results include only records visible to the caller.
 
 A new Studio media import reserves its project before the worker starts. Its link works while queued, during processing and after cancellation or failure. A historical import appears in the compatibility job list if it references a project the caller can still open. The native jobs API retains the complete native history.
 

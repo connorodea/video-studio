@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-from video_studio.db import StudioProject, create_tenant
+from video_studio.db import StudioProject, Upload, UploadStatus, create_tenant
 from video_studio.edit_ops import Edl, Segment
 
 
@@ -19,11 +19,15 @@ def fixtures() -> dict[str, str]:
     with Session(create_engine(url)) as db, db.begin():
         owner, owner_key = create_tenant(db, "Project browser test")
         _, other_key = create_tenant(db, "Other browser workspace")
+        source = Upload(tenant_id=owner.id, filename="Interview-source.wav", size_bytes=1024, status=UploadStatus.READY)
+        db.add(source)
+        db.flush()
         ready = StudioProject(
             name="Interview rough cut",
             folder="/Interviews",
             tenant_id=owner.id,
             duration_ms=7000,
+            upload_id=source.id,
             transcript={"words": [["Outtake.", 0, 1000], ["Keep", 2000, 2500], ["this.", 2800, 3100]]},
             edl=Edl(7000, (Segment(2000, 5000, 0),), ()).to_json(),
         )
