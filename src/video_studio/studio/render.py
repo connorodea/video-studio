@@ -141,6 +141,9 @@ def _assemble(
                 "-r",
                 str(round(source.fps)),
             ]
+        else:
+            # FLAC cover art is metadata, including when a cut needs reassembly.
+            cmd += ["-vn"]
         if high_resolution and source.has_video:
             cmd += ["-tune", "zerolatency"]
         if source.has_audio:

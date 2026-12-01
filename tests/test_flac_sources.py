@@ -208,3 +208,13 @@ def test_tagged_native_flac_retains_artwork_and_renders_as_audio(client, make_te
     output = job_dir(get_settings().data_dir, UUID(tenant), UUID(jid)) / "output.m4a"
     streams = ffprobe(output, demuxer="mov")["streams"]
     assert [(s["codec_type"], s["codec_name"]) for s in streams] == [("audio", "aac")]
+
+    from video_studio import edit_ops as edl_ops
+    from video_studio.studio.render import _assemble
+    from video_studio.studio.sources import probe
+
+    source = probe(retained, "flac")
+    cut = edl_ops.Edl(1250, (edl_ops.Segment(750, 1250, 0), edl_ops.Segment(0, 500, 500)), ())
+    assembled, _ = _assemble(source, cut, tmp_path / "assemble", 30, lambda _: None)
+    joined_streams = ffprobe(assembled.path, demuxer="matroska")["streams"]
+    assert [stream["codec_type"] for stream in joined_streams] == ["audio"]
