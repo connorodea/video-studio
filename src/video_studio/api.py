@@ -2167,6 +2167,8 @@ from video_studio.channel_api import router as _channel_router  # noqa: E402
 from video_studio.clips_api import router as _clips_router  # noqa: E402
 from video_studio.commissioning_api import router as _commissioning_router  # noqa: E402
 from video_studio.descript_export import router as _descript_export_router  # noqa: E402
+from video_studio.descript_handoff import browser_router as _handoff_browser_router  # noqa: E402
+from video_studio.descript_handoff import router as _descript_handoff_router  # noqa: E402
 from video_studio.descript_import import router as _descript_import_router  # noqa: E402
 from video_studio.descript_jobs import router as _descript_jobs_router  # noqa: E402
 from video_studio.descript_project_list import router as _descript_project_list_router  # noqa: E402
@@ -2209,3 +2211,5 @@ app.include_router(_descript_search_router, prefix="/v1/descript")
 app.include_router(_descript_export_router, prefix="/v1/descript")
 app.include_router(_descript_jobs_router, prefix="/v1/descript")
 app.include_router(_descript_import_router, prefix="/v1/descript")
+app.include_router(_descript_handoff_router, prefix="/v1/descript")
+app.include_router(_handoff_browser_router, prefix="/v1/studio/partner-handoffs")

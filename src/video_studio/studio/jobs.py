@@ -816,7 +816,7 @@ def _import_trace(event: str, fields: dict) -> None:
         fields["exception"] = type(fields["exception"]).__name__
 
 
-def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0) -> str:
+def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0, *, partner_id: uuid.UUID | None = None) -> str:
     """Download `url` to `dest` over the address netguard checked (the name is looked up once, so a second answer cannot
     point it inward), following at most MAX_REDIRECTS and checking each hop. Returns the final URL."""
     from contextlib import closing
@@ -826,6 +826,13 @@ def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0) -> str:
 
     from video_studio.providers import netguard
 
+    headers = {"Accept-Encoding": "identity"}
+    if partner_id is not None:
+        from video_studio.studio.partner_hosts import allows_source
+
+        if not allows_source(partner_id, url):
+            raise RenderError("the partner source host is unavailable")
+        headers["User-Agent"] = "Descriptbot/1.0 (Video Studio)"
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.password is not None:
         raise RenderError("only public https links without embedded credentials can be imported")
@@ -840,7 +847,7 @@ def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0) -> str:
     request = httpx.Request(
         "GET",
         target,
-        headers={"Host": parts.netloc, "Accept-Encoding": "identity"},
+        headers={**headers, "Host": parts.netloc},
         extensions={"sni_hostname": parts.hostname, "timeout": httpx.Timeout(30).as_dict(), "trace": _import_trace},
     )
     with fetch_transport or httpx.HTTPTransport(trust_env=False) as transport:
@@ -848,7 +855,9 @@ def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0) -> str:
             if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
                 if redirects >= MAX_REDIRECTS:
                     raise RenderError("the link redirects too many times")
-                return _get(urljoin(url, resp.headers["location"]), dest, max_bytes, redirects + 1)
+                return _get(
+                    urljoin(url, resp.headers["location"]), dest, max_bytes, redirects + 1, partner_id=partner_id
+                )
             if resp.status_code != 200:
                 raise RenderError(f"the link answered {resp.status_code}")
             length = resp.headers.get("content-length")
@@ -924,7 +933,10 @@ def _download_import(ctx: Context, got: Path) -> dict:
     limit = upload_api.max_bytes(plan, name)
     ctx.stage("download", 0.05, "downloading")
     try:
-        _get(url, got, limit)
+        if "_partner_drive" in o:
+            _get(url, got, limit, partner_id=uuid.UUID(o["_partner_drive"]))
+        else:
+            _get(url, got, limit)
     except (RenderError, ProviderError):
         raise
     except Exception:

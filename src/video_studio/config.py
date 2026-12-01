@@ -2,6 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -40,6 +41,8 @@ class Settings(BaseSettings):
     # slash; a blank value means unset.
     public_base_url: str = DEFAULT_PUBLIC_BASE_URL
     studio_web_origin: str | None = None
+    # Edit-in-Descript partner grants. Each drive has its own exact HTTPS media hosts.
+    descript_partner_hosts: dict[UUID, set[str]] = Field(default_factory=dict)
 
     signing_secret: str = Field(default="", repr=False)
     signed_url_ttl_s: int = 900

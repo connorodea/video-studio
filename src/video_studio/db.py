@@ -719,6 +719,16 @@ class StudioProject(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class StudioPartnerHandoff(Base):
+    """The token itself is only sent to the partner. Consumption commits with the recipient's import."""
+
+    __tablename__ = "studio_partner_handoffs"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    partner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    sealed_source: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class StudioProjectSource(Base):
     """A named original. Pending membership becomes permanent when its owning job publishes the project."""
 

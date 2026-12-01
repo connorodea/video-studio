@@ -373,11 +373,14 @@ def submit_import(
     *,
     transcribe: bool = False,
     language: str | None = None,
+    partner_id: uuid.UUID | None = None,
 ) -> JobOut:
     from video_studio.providers import netguard
     from video_studio.providers.base import ProviderError
 
     options = body.model_dump()
+    if partner_id is not None:
+        options["_partner_drive"] = str(partner_id)
     if transcribe:
         options.update(_transcribe_import=True, language=language)
     # A retry of an accepted import must still work after its original host becomes unreachable.
