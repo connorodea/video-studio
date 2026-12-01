@@ -210,7 +210,7 @@ def test_worker_reconciles_native_state_without_replaying_tools(client, make_ten
         {"project_name": "new"},
         {"team_access": "edit"},
         {"callback_url": "https://example.org"},
-        {"conversation_id": str(uuid4())},
+        {"conversation_id": "malformed"},
         {"model": "unknown"},
         {"prompt": "   "},
         {"composition_id": "malformed"},
@@ -375,3 +375,63 @@ def test_worker_imports_edit_delivery_and_schedules_from_a_fresh_process(first):
         check=True,
         timeout=60,
     )
+
+
+def test_follow_up_turn_sees_history_and_undoes_the_prior_edit(client, make_tenant, model, monkeypatch):
+    import json
+
+    tenant, auth = make_tenant()
+    pid = project(tenant)
+    script = model(
+        tool_use("edit_transcript", {"project_id": pid, "ops": [{"op": "remove_fillers"}]}),
+        text("Removed the filler."),
+        tool_use("undo_edit", {"project_id": pid}),
+        text("Restored the word."),
+    )
+    deliveries = []
+    monkeypatch.setattr(worker, "enqueue", deliveries.append)
+    first = submit(client, auth, pid, prompt="Cut um.").json()
+    cid = first["conversation_id"]
+    key = {**auth, "Idempotency-Key": "second-turn"}
+    args = {"conversation_id": cid, "prompt": "Undo that cut."}
+    assert submit(client, key, pid, **args).status_code == 409
+    assert execute(UUID(first["job_id"]), get_settings(), None, final_attempt=True) == JobStatus.SUCCEEDED
+    second = submit(client, key, pid, **args)
+    assert second.status_code == 201, second.text
+    second = second.json()
+    assert (
+        second["conversation_id"] == cid
+        and second["job_id"] != first["job_id"]
+        and second["resolved_model"] == "inherited"
+    )
+    assert submit(client, key, pid, **args).json() == second
+    assert submit(client, key, pid, model="auto", **args).status_code == 409
+    assert execute(UUID(second["job_id"]), get_settings(), None, final_attempt=True) == JobStatus.SUCCEEDED
+    result = client.get(JOBS + "/" + second["job_id"], headers=auth).json()["result"]
+    assert result["project_changed"] and result["resolved_model"] == "inherited" and result["conversation_id"] == cid
+    context = json.dumps(script.requests[2]["messages"])
+    assert all(turn in context for turn in ["Cut um.", "Removed the filler.", "Undo that cut."])
+    assert len(deliveries) == 2
+    with session_scope() as db:
+        assert db.scalar(select(func.count(AgentRun.id)).where(AgentRun.conversation_id == UUID(cid))) == 2
+        assert db.scalar(select(StudioEdit.undone_at).where(StudioEdit.project_id == UUID(pid))) is not None
+
+
+def test_resume_honors_the_original_workspace_project_and_model(client, make_tenant, model, monkeypatch):
+    tenant, auth = make_tenant()
+    other, other_auth = make_tenant()
+    pid, sibling, foreign = project(tenant), project(tenant), project(other)
+    model(text("First turn complete."))
+    monkeypatch.setattr(worker, "enqueue", lambda _: None)
+    first = submit(client, auth, pid).json()
+    cid = first["conversation_id"]
+    assert execute(UUID(first["job_id"]), get_settings(), None, final_attempt=True) == JobStatus.SUCCEEDED
+    assert submit(client, auth, pid, conversation_id=str(uuid4())).status_code == 404
+    assert submit(client, other_auth, foreign, conversation_id=cid).status_code == 404
+    assert submit(client, auth, sibling, conversation_id=cid).status_code == 400
+    with session_scope() as db:
+        previous = db.get_one(AgentRun, native_run_id(first["job_id"]))
+        previous.model = "previously-installed-model"
+    assert submit(client, auth, pid, conversation_id=cid).status_code == 403
+    selected = submit(client, auth, pid, conversation_id=cid, model="claude-haiku")
+    assert selected.status_code == 201 and selected.json()["resolved_model"] == "claude-haiku-5.5"

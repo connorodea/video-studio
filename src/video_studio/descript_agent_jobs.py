@@ -1,7 +1,8 @@
 """Private editing jobs for one existing Studio project's sole composition.
 
-Each submission starts a new native conversation. Its only tools read the cut, edit it and undo an edit.
-The native ledger records model charges. Media generation, sharing, new projects, callbacks and resume are unavailable.
+Start a native conversation or continue an earlier editing job on the same project.
+Scoped tools read, edit or undo the cut.
+The native ledger records model charges. Media generation, sharing, new projects and callbacks are unavailable.
 """
 
 import hashlib
@@ -29,6 +30,7 @@ from video_studio.usage import admit
 class AgentEditRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     project_id: UUID
+    conversation_id: OptionalField[UUID] = Field(default_factory=lambda: None)
     composition_id: OptionalField[Annotated[str, Field(min_length=1, max_length=2048)]] = Field(
         default_factory=lambda: None
     )
@@ -49,7 +51,6 @@ class AgentEditRequest(BaseModel):
             for key, message in (
                 ("project_name", "Creating a project with the editing agent is unavailable."),
                 ("team_access", "Sharing settings apply only when creating a project."),
-                ("conversation_id", "Resuming an editing job conversation is unavailable."),
                 ("callback_url", "Job-specific callbacks are unavailable."),
             ):
                 if key in data:
@@ -175,6 +176,31 @@ def public_agent_job(row, db) -> AgentStatus:
     )
 
 
+def _previous_edit(db, tenant_id, conversation_id):
+    # Lock the conversation before the project, as native message submission does. Only a public
+    # editing job can establish a resumable conversation and the provider identity it inherited.
+    previous = db.execute(
+        select(
+            AgentConversation.project_id, AgentRun.model, Job.options["_agent_provider"].as_string().label("provider")
+        )
+        .join(AgentRun, AgentRun.conversation_id == AgentConversation.id)
+        .join(Job, Job.agent_run_id == AgentRun.id)
+        .where(
+            AgentConversation.id == conversation_id,
+            AgentConversation.tenant_id == tenant_id,
+            AgentRun.tenant_id == tenant_id,
+            Job.tenant_id == tenant_id,
+            Job.kind == KIND,
+        )
+        .order_by(AgentRun.started_at.desc(), AgentRun.id.desc())
+        .limit(1)
+        .with_for_update(of=AgentConversation)
+    ).one_or_none()
+    if previous is None:
+        raise HTTPException(404, "The editing conversation does not exist.")
+    return previous
+
+
 def submit_agent(body, tenant_id, db, key):
     from video_studio.agent import runner
     from video_studio.agent_api import new_conversation
@@ -184,9 +210,15 @@ def submit_agent(body, tenant_id, db, key):
 
     settings = get_settings()
     decision = admit(db, tenant_id, utcnow())
+    previous = _previous_edit(db, tenant_id, body.conversation_id) if body.conversation_id is not None else None
     project = owned_project(db, tenant_id, body.project_id, lock=True)
+    if previous is not None and previous.project_id != project.id:
+        raise HTTPException(400, "The editing conversation belongs to a different project.")
     _select_composition(project.id, body.composition_id, missing_status=404)
-    digest = hashlib.sha256(json.dumps([str(project.id), body.model or "auto", body.prompt]).encode()).hexdigest()
+    identity = [str(project.id), body.model or "auto", body.prompt]
+    if previous is not None:
+        identity.extend([str(body.conversation_id), "explicit" if body.model is not None else "inherited"])
+    digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     existing = db.scalar(select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == key)) if key else None
     if existing:
         if existing.kind != KIND or (existing.options or {}).get("_request_digest") != digest:
@@ -198,9 +230,19 @@ def submit_agent(body, tenant_id, db, key):
         model = resolve_agent_model(settings, db, tenant_id, body.model, prompt=body.prompt)
         if not decision.allowed:
             raise HTTPException(429, decision.reason, headers={"Retry-After": str(decision.retry_after_s or 60)})
-        conversation = new_conversation(db, tenant_id, project_id=project.id)
-        conversation_id = conversation.id
-        run_id = runner.reserve_turn(db, settings, tenant_id, conversation_id, body.prompt, queued=True)
+        resolved = model.resolved_model
+        if previous is None:
+            conversation_id = new_conversation(db, tenant_id, project_id=project.id).id
+        else:
+            conversation_id = body.conversation_id
+            if body.model is None:
+                if (previous.provider, previous.model) != (model.provider, model.provider_model):
+                    raise HTTPException(403, "The previous editing model is unavailable. Choose an available model.")
+                resolved = "inherited"
+        try:
+            run_id = runner.reserve_turn(db, settings, tenant_id, conversation_id, body.prompt, queued=True)
+        except runner.RunConflict as exc:
+            raise HTTPException(409, "The previous conversation turn is still active.") from exc
         job = Job(
             tenant_id=tenant_id,
             kind=KIND,
@@ -209,7 +251,7 @@ def submit_agent(body, tenant_id, db, key):
             agent_run_id=run_id,
             options={
                 "_agent_provider": model.provider,
-                "_resolved_model": model.resolved_model,
+                "_resolved_model": resolved,
                 "_request_digest": digest,
             },
         )
@@ -245,7 +287,7 @@ def agent_job_router():
     def create_agent_edit(
         body: AgentEditRequest, tenant_id: TenantId, db: DbSession, idempotency_key: IdempotencyKey = None
     ) -> AgentReceipt:
-        """Edit an existing private project's cut using a new conversation and its workspace's model budget."""
+        """Edit a private project in a new or resumed conversation."""
         return submit_agent(body, tenant_id, db, idempotency_key)
 
     return router
