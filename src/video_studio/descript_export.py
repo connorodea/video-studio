@@ -40,7 +40,7 @@ class ExportTranscript(BaseModel):
     timecodes: OptionalField[Timecodes] = None
 
 
-def _select_composition(project_id: uuid.UUID, reference: str | None) -> None:
+def _select_composition(project_id: uuid.UUID, reference: str | None, *, missing_status: int = 400) -> None:
     """A Studio project has one composition, identified by the project's UUID."""
     if reference is None:
         return
@@ -70,7 +70,9 @@ def _select_composition(project_id: uuid.UUID, reference: str | None) -> None:
     token = token.lower()
     if token == str(project_id) or (re.fullmatch(r"[0-9a-f]{5}", token) and token == project_id.hex[:5]):
         return
-    raise HTTPException(400, "Unknown composition in this project.")
+    if missing_status != 400 and not re.fullmatch(r"[a-f0-9]{5}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", token):
+        raise HTTPException(400, "Invalid composition identifier.")
+    raise HTTPException(missing_status, "Unknown composition in this project.")
 
 
 @router.post(

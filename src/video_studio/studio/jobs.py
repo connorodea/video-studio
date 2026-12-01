@@ -1039,7 +1039,14 @@ def run_editing_stage(ctx: Context) -> dict:
     }
 
 
+def run_agent_edit(ctx: Context) -> dict:
+    from video_studio.studio.agent_job import run_agent_job
+
+    return run_agent_job(ctx)
+
+
 RUNNERS = {
+    "studio_agent_edit": run_agent_edit,
     "studio_import": run_import,
     "studio_transcribe": run_transcribe,
     "studio_render": run_render,

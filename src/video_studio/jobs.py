@@ -63,7 +63,8 @@ def _claim(job_id: uuid.UUID) -> Job | None:
         job = db.execute(select(Job).where(Job.id == job_id).with_for_update()).scalar_one_or_none()
         if job is None or job.status in TERMINAL:
             return None
-        if job.cancel_requested:
+        # A requeued editing job must observe confirmation from its already-started native turn.
+        if job.cancel_requested and job.agent_run_id is None:
             job.status, job.finished_at = JobStatus.CANCELLED, utcnow()
             return None
         if job.stage in {"awaiting_upload", "receiving_upload"} and (job.options or {}).get("_direct_artifact"):

@@ -1,4 +1,4 @@
-"""The public job lifecycle for Studio's single-file media imports."""
+"""Public import and editing jobs with tenant-scoped project visibility and stable keyset pagination."""
 
 import hashlib
 import json
@@ -12,6 +12,7 @@ from sqlalchemy import String, and_, cast, func, select, tuple_
 
 from video_studio.api import DbSession, TenantId, cancel_job
 from video_studio.db import Job, JobStatus, StudioProject, Upload, UploadStatus, utcnow
+from video_studio.descript_agent_jobs import AgentStatus, agent_query, public_agent_job
 from video_studio.descript_http import DescriptRoute, error_responses, project_url
 from video_studio.descript_pagination import Pagination, Timestamp, decode_cursor, encode_cursor
 from video_studio.studio.import_reservation import RESERVATION
@@ -56,7 +57,7 @@ class ImportJob(BaseModel):
 
 
 class JobPage(BaseModel):
-    data: list[ImportJob]
+    data: list[ImportJob | AgentStatus]
     pagination: Pagination
 
 
@@ -143,11 +144,10 @@ def list_import_jobs(
     created_after: Timestamp | None = None,
     created_before: Timestamp | None = None,
 ) -> JobPage:
-    """List recent media imports, newest first. A legacy job is visible once it has an accessible project."""
+    """List recent imports and agent edits with an accessible project, newest first."""
     as_of = utcnow()
     filters = ["jobs-v1", tenant_id, project_id, job_type, created_after, created_before]
     scope = hashlib.sha256(json.dumps(filters, default=str).encode()).digest()
-    query = _imports(tenant_id)
     if cursor is not None:
         position, job_id = decode_cursor(cursor, scope, "text")
         # The signed snapshot fixes both default bounds and the admissible lookback for all subsequent pages.
@@ -165,26 +165,40 @@ def list_import_jobs(
     if cursor is not None:
         if not since < created_at < until:
             raise HTTPException(400, "Invalid pagination cursor.")
-        query = query.where(tuple_(Job.created_at, Job.id) < (created_at, job_id))
-    if job_type not in (None, "import/project_media"):
-        return JobPage(data=[], pagination=Pagination())
-    if project_id is not None:
-        query = query.where(StudioProject.id == project_id)
-    query = query.where(Job.created_at > since, Job.created_at < until)
-    rows = db.execute(query.order_by(Job.created_at.desc(), Job.id.desc()).limit(limit + 1)).all()
+    # Bound each source at limit+1 before merging the two disjoint job kinds. Both share the same keyset.
+    matches = []
+    for family, build, serialize in (
+        ("import/project_media", _imports, _public_job),
+        ("agent", agent_query, lambda row: public_agent_job(row, db)),
+    ):
+        if job_type not in (None, family):
+            continue
+        query = build(tenant_id).where(Job.created_at > since, Job.created_at < until)
+        if cursor is not None:
+            query = query.where(tuple_(Job.created_at, Job.id) < (created_at, job_id))
+        if project_id is not None:
+            query = query.where(StudioProject.id == project_id)
+        rows = db.execute(query.order_by(Job.created_at.desc(), Job.id.desc()).limit(limit + 1))
+        matches.extend((row, serialize) for row in rows)
+    matches.sort(key=lambda item: (item[0].created_at, item[0].id), reverse=True)
     next_cursor = None
-    if len(rows) > limit:
-        rows.pop()
-        last = rows[-1]
+    if len(matches) > limit:
+        matches = matches[:limit]
+        last = matches[-1][0]
         position = f"{as_of.isoformat()}|{last.created_at.astimezone(UTC).isoformat()}"
         next_cursor = encode_cursor(scope, position, last.id)
-    return JobPage(data=[_public_job(row) for row in rows], pagination=Pagination(next_cursor=next_cursor))
+    return JobPage(data=[serialize(row) for row, serialize in matches], pagination=Pagination(next_cursor=next_cursor))
 
 
 @router.get(
     "/jobs/{job_id}", response_model_exclude_none=True, operation_id="getJob", responses=error_responses(400, 404)
 )
-def get_import_job(job_id: UUID, tenant_id: TenantId, db: DbSession) -> ImportJob:
+def get_job(job_id: UUID, tenant_id: TenantId, db: DbSession) -> ImportJob | AgentStatus:
+    agent = db.execute(agent_query(tenant_id).where(Job.id == job_id)).one_or_none()
+    return public_agent_job(agent, db) if agent is not None else get_import_job(job_id, tenant_id, db)
+
+
+def get_import_job(job_id: UUID, tenant_id: UUID, db) -> ImportJob:
     row = db.execute(_imports(tenant_id).where(Job.id == job_id)).one_or_none()
     if row is None:
         raise HTTPException(404, "Job not found.")
@@ -198,15 +212,18 @@ def get_import_job(job_id: UUID, tenant_id: TenantId, db: DbSession) -> ImportJo
     response_class=Response,
     responses=error_responses(400, 404, 409),
 )
-def cancel_import_job(job_id: UUID, tenant_id: TenantId, db: DbSession) -> Response:
-    """Cancel a queued import immediately, or request cancellation at the worker's next stage check."""
-    status = db.scalar(
-        select(Job.status)
-        .where(Job.id == job_id, Job.tenant_id == tenant_id, Job.kind == "studio_import")
+def cancel_public_job(job_id: UUID, tenant_id: TenantId, db: DbSession) -> Response:
+    """Cancel a queued job immediately, or request a stop at the running worker's next checkpoint."""
+    row = db.execute(
+        select(Job.status, Job.kind)
+        .where(Job.id == job_id, Job.tenant_id == tenant_id, Job.kind.in_(("studio_import", "studio_agent_edit")))
         .with_for_update()
-    )
-    if status is None or db.execute(_imports(tenant_id).where(Job.id == job_id)).first() is None:
+    ).one_or_none()
+    if row is None:
         raise HTTPException(404, "Job not found.")
-    if status != JobStatus.CANCELLED:
+    visible = agent_query if row.kind == "studio_agent_edit" else _imports
+    if db.execute(visible(tenant_id).where(Job.id == job_id)).one_or_none() is None:
+        raise HTTPException(404, "Job not found.")
+    if row.status != JobStatus.CANCELLED:
         cancel_job(job_id, tenant_id, db)
     return Response(status_code=204)

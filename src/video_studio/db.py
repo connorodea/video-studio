@@ -235,6 +235,7 @@ class Job(Base):
     __tablename__ = "jobs"
     __table_args__ = (
         UniqueConstraint("tenant_id", "idempotency_key", name="uq_jobs_tenant_idempotency"),
+        UniqueConstraint("agent_run_id", name="uq_jobs_agent_run"),
         Index("ix_jobs_tenant_created", "tenant_id", "created_at"),
     )
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -245,6 +246,10 @@ class Job(Base):
     # "video" is a topic or caption job; the other kinds are studio jobs (video_studio.studio.jobs), named there.
     kind: Mapped[str] = mapped_column(String(24), default="video", server_default="video")
     batch_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("batches.id", ondelete="SET NULL"), index=True)
+    # One durable delivery record per native editing turn submitted through the public job API.
+    agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="SET NULL", name="fk_jobs_agent_run")
+    )
     source_job_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("jobs.id", ondelete="SET NULL", name="fk_jobs_source_job_id")
     )

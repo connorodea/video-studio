@@ -247,8 +247,10 @@ def project_available(db, tenant_id: uuid.UUID, project_id: uuid.UUID | None) ->
     return db.scalar(stmt) is not None
 
 
-def reserve_turn(db, settings: Settings, tenant_id: uuid.UUID, conversation_id: uuid.UUID, text: str) -> uuid.UUID:
-    """Store the message and native run under the conversation lock in the caller transaction."""
+def reserve_turn(
+    db, settings: Settings, tenant_id: uuid.UUID, conversation_id: uuid.UUID, text: str, *, queued: bool = False
+) -> uuid.UUID:
+    """Store the user's message and native run under the conversation lock in the caller's transaction."""
     conversation = db.execute(
         select(AgentConversation)
         .where(AgentConversation.id == conversation_id, AgentConversation.tenant_id == tenant_id)
@@ -261,7 +263,7 @@ def reserve_turn(db, settings: Settings, tenant_id: uuid.UUID, conversation_id: 
     busy = set(
         db.scalars(
             select(AgentRun.status).where(
-                AgentRun.conversation_id == conversation_id, AgentRun.status.in_(("running", "waiting"))
+                AgentRun.conversation_id == conversation_id, AgentRun.status.in_(("queued", "running", "waiting"))
             )
         )
     )
@@ -269,11 +271,16 @@ def reserve_turn(db, settings: Settings, tenant_id: uuid.UUID, conversation_id: 
         raise RunWaiting
     if busy:
         raise RunConflict
-    run = AgentRun(conversation_id=conversation_id, tenant_id=tenant_id, model=settings.agent_model_id)
+    run = AgentRun(
+        conversation_id=conversation_id,
+        tenant_id=tenant_id,
+        model=settings.agent_model_id,
+        status="queued" if queued else "running",
+    )
     db.add(run)
     db.flush()
     _append(db, conversation, "user", [{"type": "text", "text": text}])
-    _emit(db, run, "run_started", text=text)
+    _emit(db, run, "run_queued" if queued else "run_started", text=text)
     return run.id
 
 
@@ -361,25 +368,45 @@ def request_interrupt(settings: Settings, tenant_id: uuid.UUID, conversation_id:
     """A waiting run ends now. A running one ends at its next step: no further tool or model call starts. A model call
     already in flight cannot be recalled, so it finishes and is charged."""
     with session_scope() as db:
-        conversation, run = _claim(db, tenant_id, conversation_id, run_id)
-        _reap(db, settings, conversation_id)
-        db.flush()
-        db.refresh(run)
-        if run.status == "waiting":
-            run.status, run.stop_reason, run.finished_at, run.pending = "stopped", "interrupted", utcnow(), None
-            run.interrupted_at = utcnow()
-            _keep_steers(db, conversation, run)
-            _emit(db, run, "run_finished", status="stopped", stop_reason="interrupted", reply=STOP_NOTES["interrupted"])
-            return
-        if run.status != "running":
-            ended = True
-        else:
-            ended = False
-            if run.interrupted_at is None:
-                run.interrupted_at = utcnow()
-                _emit(db, run, "interrupt_requested")
-    if ended:  # outside the block, so that closing a dead run above is committed
+        accepted = interrupt_turn(db, settings, tenant_id, conversation_id, run_id)
+    if not accepted:  # Commit any closure by the reaper first.
         raise RunEnded
+
+
+def interrupt_turn(db, settings: Settings, tenant_id: uuid.UUID, conversation_id: uuid.UUID, run_id: uuid.UUID) -> bool:
+    """Request a native stop within the caller's job transaction and report whether it was accepted."""
+    conversation, run = _claim(db, tenant_id, conversation_id, run_id)
+    _reap(db, settings, conversation_id)
+    db.flush()
+    db.refresh(run)
+    if run.status in ("queued", "waiting"):
+        run.status, run.stop_reason, run.finished_at, run.pending = "stopped", "interrupted", utcnow(), None
+        run.interrupted_at = utcnow()
+        _keep_steers(db, conversation, run)
+        _emit(db, run, "run_finished", status="stopped", stop_reason="interrupted", reply=STOP_NOTES["interrupted"])
+        return True
+    if run.status != "running":
+        return False
+    if run.interrupted_at is None:
+        run.interrupted_at = utcnow()
+        _emit(db, run, "interrupt_requested")
+    return True
+
+
+def activate_reserved(
+    db, tenant_id: uuid.UUID, conversation_id: uuid.UUID, run_id: uuid.UUID, refusal: str | None
+) -> bool:
+    """Only the worker that transitions this native run from queued may dispatch its model calls."""
+    _, run = _claim(db, tenant_id, conversation_id, run_id)
+    if run.status != "queued":
+        return False
+    if refusal:
+        run.status, run.stop_reason, run.finished_at = "failed", refusal, utcnow()
+        _emit(db, run, "run_finished", status="failed", stop_reason=refusal, reply=None)
+        return False
+    run.status, run.resumed_at = "running", utcnow()
+    _emit(db, run, "run_started")
+    return True
 
 
 def add_steer(tenant_id: uuid.UUID, conversation_id: uuid.UUID, run_id: uuid.UUID, text: str) -> None:

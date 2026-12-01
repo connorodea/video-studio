@@ -1284,8 +1284,13 @@ def cancel_job(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> JobOut:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "job not found")
     if job.status in TERMINAL:
         raise HTTPException(status.HTTP_409_CONFLICT, f"job is already {job.status.value}")
+    confirmed = True
+    if job.agent_run_id is not None and job.kind == "studio_agent_edit":
+        from video_studio.studio.agent_job import interrupt_job
+
+        confirmed = interrupt_job(db, get_settings(), job)
     job.cancel_requested = True
-    if job.status == JobStatus.QUEUED:
+    if job.status == JobStatus.QUEUED and confirmed:
         if (job.options or {}).get("_direct_artifact") and job.stage in {"awaiting_upload", "receiving_upload"}:
             from video_studio.direct_upload import release_pending
 
@@ -2171,6 +2176,7 @@ from video_studio.catalog_api import router as _catalog_router  # noqa: E402
 from video_studio.channel_api import router as _channel_router  # noqa: E402
 from video_studio.clips_api import router as _clips_router  # noqa: E402
 from video_studio.commissioning_api import router as _commissioning_router  # noqa: E402
+from video_studio.descript_agent_jobs import agent_job_router  # noqa: E402
 from video_studio.descript_agent_models import agent_models_router  # noqa: E402
 from video_studio.descript_export import router as _descript_export_router  # noqa: E402
 from video_studio.descript_handoff import browser_router as _handoff_browser_router  # noqa: E402
@@ -2219,6 +2225,7 @@ app.include_router(_descript_project_list_router, prefix="/v1/descript")
 app.include_router(_descript_search_router, prefix="/v1/descript")
 app.include_router(_descript_export_router, prefix="/v1/descript")
 app.include_router(_descript_jobs_router, prefix="/v1/descript")
+app.include_router(agent_job_router(), prefix="/v1/descript")
 app.include_router(_descript_import_router, prefix="/v1/descript")
 app.include_router(_descript_handoff_router, prefix="/v1/descript")
 app.include_router(_handoff_browser_router, prefix="/v1/studio/partner-handoffs")
