@@ -310,3 +310,163 @@ def test_assembled_master_remains_private_and_silent_original_adds_no_words(clie
         native = db.get_one(Job, added).result
         assert native["source_transcripts"]["extra.mp4"]["words"] == []
         assert db.get_one(Upload, UUID(native["source_asset_ids"]["extra.mp4"])).has_audio is False
+
+
+@needs_ffmpeg
+def test_replace_deleted_original_keeps_receipts_and_master_type(client, project, tmp_path, monkeypatch):
+    from tests.test_descript_search import results
+
+    tenant, auth, pid, master_id = project
+    name = "Side take.mp4"
+    first_bytes = _source(tmp_path, "first.mp4", "red", "size=90x160:rate=30", "libx264", None, "1.0").path.read_bytes()
+    next_bytes = _source(
+        tmp_path, "second.mp4", "blue", "size=90x160:rate=30", "libx264", None, "1.4"
+    ).path.read_bytes()
+
+    def fetch(request):
+        return httpx.Response(200, content=first_bytes if request.url.path == "/first" else next_bytes)
+
+    monkeypatch.setattr(jobs, "fetch_transport", httpx.MockTransport(fetch))
+    headers = {**auth, "Idempotency-Key": "first-upload"}
+    first = {"project_id": str(pid), "add_media": {name: {"url": "https://fixture.test/first"}}}
+    second = {"project_id": str(pid), "add_media": {name: {"url": "https://fixture.test/second"}}}
+    created = client.post(POST, headers=headers, json=first)
+    assert created.status_code == 201
+    first_job = UUID(created.json()["job_id"])
+    assert execute(first_job, get_settings(), None, True) == JobStatus.SUCCEEDED
+    with session_scope() as db:
+        old = UUID(db.get_one(Job, first_job).result["source_asset_ids"][name])
+        other = StudioProject(tenant_id=tenant, name="Other linked project", upload_id=master_id)
+        db.add(other)
+        db.flush()
+        other_pid = other.id
+        db.add(StudioProjectSource(project_id=other.id, upload_id=old, name=name))
+    doc = f"/v1/descript/projects/{pid}"
+    endpoint = f"/v1/studio/projects/{pid}/sources/"
+    composition = client.get(doc, headers=auth).json()["compositions"]
+    assert composition[0]["media_type"] == "audio"
+    assert client.delete(f"/v1/uploads/{old}", headers=auth).status_code == 200
+    assert client.get(endpoint + str(old), headers=auth).status_code == 404
+    assert name not in client.get(doc, headers=auth).json()["media_files"]
+    assert results(client, auth, "Side take", type="video") == []
+    assert client.post(POST, headers=headers, json=first).json() == created.json()
+
+    def submit(key):
+        return client.post(POST, headers={**auth, "Idempotency-Key": key}, json=second)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(submit, ["second-1", "second-2"]))
+    assert sorted(r.status_code for r in responses) == [201, 400]
+    win = next(i for i, r in enumerate(responses) if r.status_code == 201)
+    accepted = responses[win].json()
+    assert submit(f"second-{win + 1}").json() == accepted
+    new_job = UUID(accepted["job_id"])
+    # A failed replacement or cancelled reservation cannot discard the previous historical membership.
+    with monkeypatch.context() as patch:
+
+        def disk_failure(*args):
+            raise OSError("simulated storage interruption")
+
+        patch.setattr(comp_import, "_install_files", disk_failure)
+        with pytest.raises(RetryableJobError):
+            execute(new_job, get_settings(), None, False)
+    with session_scope() as db:
+        assert db.get(StudioProjectSource, (pid, old)).name == name
+        assert db.scalar(select(func.count()).select_from(StudioUsage).where(StudioUsage.job_id == new_job)) == 0
+    assert execute(new_job, get_settings(), None, True) == JobStatus.SUCCEEDED
+    with session_scope() as db:
+        new = UUID(db.get_one(Job, new_job).result["source_asset_ids"][name])
+        assert new != old
+        assert db.get_one(Upload, old).status == UploadStatus.DELETED
+        assert db.get_one(Job, first_job).result["source_asset_ids"][name] == str(old)
+        assert db.get_one(StudioProjectSource, (other_pid, old)).name == name
+        members = db.scalars(
+            select(StudioProjectSource.upload_id).where(
+                StudioProjectSource.project_id == pid, StudioProjectSource.name == name
+            )
+        ).all()
+        assert members == [new]
+        assert source_path(get_settings().data_dir, tenant, new).read_bytes() == next_bytes
+    assert client.delete(f"/v1/uploads/{old}", headers=auth).status_code == 200
+    assert client.get(endpoint + str(old), headers=auth).status_code == 404
+    assert client.get(endpoint + str(new), headers=auth).status_code == 200
+    assert [r["asset_id"] for r in results(client, auth, "Side take", type="video")] == [str(new)]
+    assert submit("third").status_code == 400
+    assert client.get(doc, headers=auth).json()["compositions"] == composition
+    assert client.delete(f"/v1/uploads/{master_id}", headers=auth).status_code == 200
+    after = client.get(doc, headers=auth).json()
+    assert after["compositions"] == composition and set(after["media_files"]) == {name}
+    assert client.get(endpoint + str(master_id), headers=auth).status_code == 404
+    assert results(client, auth, "Z original", type="audio") == []
+    assert [r["asset_id"] for r in results(client, auth, "Side take", type="video")] == [str(new)]
+
+
+def test_deleted_asset_in_pending_membership_still_reserves_its_name(client, project):
+    from video_studio.db import utcnow
+
+    tenant, auth, pid, _ = project
+    with session_scope() as db:
+        pending = Job(tenant_id=tenant, kind="owned_composition", topic="Pending original")
+        deleted = Upload(
+            tenant_id=tenant, filename="held.wav", status=UploadStatus.DELETED, deleted_at=utcnow(), size_bytes=100
+        )
+        db.add_all([pending, deleted])
+        db.flush()
+        db.add(StudioProjectSource(project_id=pid, upload_id=deleted.id, name="held.wav", pending_job_id=pending.id))
+    assert client.post(POST, headers=auth, json=body(pid, "held.wav")).status_code == 400
+
+
+def test_no_master_evidence_cannot_inherit_media_type_from_a_surviving_attachment(client, project, make_tenant):
+    tenant, auth, pid, master = project
+    outsider, _ = make_tenant()
+    with session_scope() as db:
+        attached = Upload(tenant_id=tenant, filename="side.mp4", status=UploadStatus.READY, size_bytes=100)
+        db.add(attached)
+        db.flush()
+        db.add(StudioProjectSource(project_id=pid, upload_id=attached.id, name="side.mp4"))
+        db.get_one(Upload, master).tenant_id = UUID(outsider)
+    result = client.get(f"/v1/descript/projects/{pid}", headers=auth).json()
+    assert set(result["media_files"]) == {"side.mp4"} and "media_type" not in result["compositions"][0]
+
+
+def test_inflight_native_delete_and_cancelled_replacement_are_serializable(client, project, monkeypatch):
+    from threading import Event
+
+    from video_studio import upload_api
+
+    tenant, auth, pid, _ = project
+    name = "overlap.wav"
+    with session_scope() as db:
+        old = Upload(tenant_id=tenant, filename=name, status=UploadStatus.READY, size_bytes=100)
+        db.add(old)
+        db.flush()
+        uid = old.id
+        db.add(StudioProjectSource(project_id=pid, upload_id=uid, name=name))
+    req = body(pid, name)
+    started, release = Event(), Event()
+    delete_bytes = upload_api.delete_upload_files
+
+    def paused_delete(*args):
+        started.set()
+        assert release.wait(10)
+        delete_bytes(*args)
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as pool:
+        patch.setattr(upload_api, "delete_upload_files", paused_delete)
+        removal = pool.submit(client.delete, f"/v1/uploads/{uid}", headers=auth)
+        try:
+            assert started.wait(5)
+            early = pool.submit(client.post, POST, headers=auth, json=req).result(timeout=5)
+            assert early.status_code == 400
+        finally:
+            release.set()
+        assert removal.result(timeout=5).status_code == 200
+    key = {**auth, "Idempotency-Key": "cancelled-replacement"}
+    queued = client.post(POST, headers=key, json=req)
+    assert queued.status_code == 201
+    assert client.delete("/v1/descript/jobs/" + queued.json()["job_id"], headers=auth).status_code == 204
+    assert client.post(POST, headers=key, json=req).json() == queued.json()
+    assert client.post(POST, headers=auth, json=req).status_code == 201
+    with session_scope() as db:
+        assert db.get_one(StudioProjectSource, (pid, uid)).name == name
+        assert db.get_one(Upload, uid).status == UploadStatus.DELETED

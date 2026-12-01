@@ -261,7 +261,7 @@ def _attach_sources(attempt, settings, stage, sources):
         tenant = db.scalar(select(Tenant).where(Tenant.id == attempt.tenant_id).with_for_update())
         try:
             project = ready_project(db, tenant.id, UUID(job.options[RESERVATION]), lock=True)
-            original = available_names(db, project, sources)
+            original = available_names(db, project, sources, publishing=True)
         except HTTPException:
             raise RenderError("The project or its source names are no longer available.") from None
         _store_uploads(db, tenant, sources.values())

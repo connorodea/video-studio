@@ -120,7 +120,7 @@ def submit_project_sources(db, tenant_id: UUID, body, key):
     }
     if body.project_id:
         project = ready_project(db, tenant_id, body.project_id, lock=True)
-        available_names(db, project, inputs, include_queued=True)
+        available_names(db, project, inputs)
         for name, item in inputs.items():
             item["language"] = body.add_media[name].language
         spec = {"existing_project": True, "inputs": inputs}

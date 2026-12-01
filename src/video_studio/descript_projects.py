@@ -99,11 +99,11 @@ def _publishes(db: Session, project: StudioProject) -> list[PublishedComposition
     ]
 
 
-def _source_media(db: Session, project: StudioProject) -> dict[str, MediaFile]:
+def _source_media(db: Session, project: StudioProject) -> tuple[dict[str, MediaFile], str | None]:
     stmt = project_uploads(project.tenant_id).where(StudioProject.id == project.id)
     sources = [source_file(row) for row in db.execute(stmt.order_by(stmt.selected_columns.retained_name))]
     if sources or project.upload_id is not None or project.source_job_id is None:
-        return {source.name: MediaFile(type=source.type, duration=source.duration) for source in sources}
+        return {source.name: MediaFile(type=source.type, duration=source.duration) for source in sources}, None
     job = db.scalar(
         select(Job).where(
             Job.id == project.source_job_id,
@@ -116,23 +116,22 @@ def _source_media(db: Session, project: StudioProject) -> dict[str, MediaFile]:
         )
     )
     if job is None or not job.result:
-        return {}
+        return {}, None
     if job.kind in {"video", "studio_animate"}:
         # These two pipelines always finish by verifying output.mp4.
         name = "output.mp4"
     elif job.kind in {"studio_render", "studio_revoice", "studio_cleanup"}:
         name = job.result.get("file")
     else:
-        return {}
+        return {}, None
     if name not in OUTPUT_NAMES:
-        return {}
+        return {}, None
     duration_ms = job.result.get("duration_ms", project.duration_ms)
-    return {
-        name: MediaFile(
-            type="audio" if name == "output.m4a" else "video",
-            duration=duration_ms / 1000 if duration_ms is not None else None,
-        )
-    }
+    output = MediaFile(
+        type="audio" if name == "output.m4a" else "video",
+        duration=duration_ms / 1000 if duration_ms is not None else None,
+    )
+    return {name: output}, output.type
 
 
 @router.get(
@@ -144,15 +143,13 @@ def _source_media(db: Session, project: StudioProject) -> dict[str, MediaFile]:
 def project_detail(project_id: UUID, tenant_id: TenantId, db: DbSession) -> ProjectDetail:
     """Read this workspace's project, its source metadata and its current cut."""
     project = owned_project(db, tenant_id, project_id)
-    media_files = _source_media(db, project)
-    source = next(iter(media_files.values()), None)
+    media_files, job_media_type = _source_media(db, project)
     master_name = (
         db.scalar(
             select(Upload.filename).where(
                 Upload.id == project.upload_id,
                 Upload.tenant_id == tenant_id,
-                Upload.status == UploadStatus.READY,
-                Upload.deleted_at.is_(None),
+                Upload.status.in_([UploadStatus.READY, UploadStatus.DELETED]),
             )
         )
         if project.upload_id
@@ -179,13 +176,7 @@ def project_detail(project_id: UUID, tenant_id: TenantId, db: DbSession) -> Proj
         id=project.id,
         name=composition_name or project.name,
         duration=duration_ms / 1000 if duration_ms is not None else None,
-        media_type=upload_kind(master_name)
-        if master_name
-        else "video"
-        if composition_name
-        else source.type
-        if source
-        else None,
+        media_type=upload_kind(master_name) if master_name else "video" if composition_name else job_media_type,
     )
     return ProjectDetail(
         id=project.id,

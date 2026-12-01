@@ -1219,6 +1219,7 @@ To add originals to an existing project, supply its `project_id` and 1–100 pla
 an HTTPS URL and optional transcription language. The project must have a ready uploaded master in the local store.
 HTTP 201 identifies the same project immediately. Project creation options apply only to new projects.
 HTTP 400 identifies a filename already in the project or reserved by another running or queued import.
+After deleting an original, a new import can reuse its filename. The replacement receives a new asset ID.
 
 An existing-project import accepts WAV, MP3, M4A and the supported video containers. Its total source limits
 are 150 MiB and four minutes, subject to workspace upload and storage quotas. Studio verifies and transcribes the
