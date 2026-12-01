@@ -6,7 +6,6 @@ from datetime import timedelta
 from fastapi import HTTPException
 from sqlalchemy import and_, func, or_, select
 
-from video_studio.agent import runner
 from video_studio.db import (
     TERMINAL,
     AgentConversation,
@@ -26,6 +25,8 @@ KIND = "studio_agent_edit"
 
 def interrupt_job(db, settings, job) -> bool:
     """Order the native conversation interruption with cancellation of its locked delivery record."""
+    from video_studio.agent import runner
+
     run = db.scalar(select(AgentRun).where(AgentRun.id == job.agent_run_id, AgentRun.tenant_id == job.tenant_id))
     if run is None:
         raise HTTPException(409, "The editing run is unavailable.")
@@ -64,6 +65,8 @@ def completed_result(db, tenant, project_id, run_id, conversation_id) -> dict:
 
 
 def run_agent_job(ctx) -> dict:
+    from video_studio.agent import runner
+
     job = ctx.job
     tenant, run_id = job.tenant_id, job.agent_run_id
     with session_scope() as db:
@@ -112,6 +115,8 @@ def run_agent_job(ctx) -> dict:
 
 def recover_deliveries(settings) -> None:
     """Close native turns stranded by a worker crash after the delivery record has already become terminal."""
+    from video_studio.agent import runner
+
     cutoff = utcnow() - timedelta(seconds=2 * settings.agent_max_run_seconds)
     with session_scope() as db:
         ids = list(

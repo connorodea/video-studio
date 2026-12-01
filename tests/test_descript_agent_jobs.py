@@ -356,3 +356,22 @@ def test_empty_retry_key_rejected_before_queuing(client, make_tenant, empty_key)
         assert response.status_code == 400
     with session_scope() as db:
         assert db.scalar(select(func.count(Job.id)).where(Job.tenant_id == UUID(tenant))) == 0
+
+
+@pytest.mark.parametrize("first", ["video_studio.studio.agent_job", "video_studio.agent.outcomes"])
+def test_worker_imports_edit_delivery_and_schedules_from_a_fresh_process(first):
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import importlib,sys; importlib.import_module(sys.argv[1]); "
+            "from video_studio.studio.agent_job import recover_deliveries, run_agent_job; "
+            "from video_studio.agent import schedules; from video_studio.api import app",
+            first,
+        ],
+        check=True,
+        timeout=60,
+    )
