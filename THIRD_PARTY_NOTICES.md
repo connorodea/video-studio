@@ -111,7 +111,7 @@ SOFTWARE.
 ## Inter (via @fontsource-variable/inter)
 
 - Source: https://github.com/rsms/inter, packaged by https://fontsource.org
-- License: SIL Open Font License 1.1
+- License: [SIL Open Font License 1.1](web/public/licenses/inter-OFL.txt)
 - Use: self-hosted web font for the dashboard (`web/`); no runtime request to a font CDN.
 
 ## Claude Motion scene transitions
