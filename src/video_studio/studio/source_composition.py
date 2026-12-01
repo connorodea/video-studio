@@ -41,6 +41,11 @@ class CompositionPlan(BaseModel):
     clips: tuple[CompositionClip, ...] = Field(min_length=1, max_length=64)
 
 
+def composition_frame_at(duration_ms: int) -> int:
+    """The output frame at a cumulative source boundary on the composition clock."""
+    return (duration_ms * FPS + 500) // 1000
+
+
 def _remaining(deadline: float) -> int:
     left = deadline - time.monotonic()
     if left <= 0:
@@ -102,7 +107,7 @@ def render_composition(
         if type(source.duration_ms) is not int or source.duration_ms <= 0:
             raise RenderError("composition source has no duration")
         total_ms += source.duration_ms
-        end_frame = (total_ms * FPS + 500) // 1000
+        end_frame = composition_frame_at(total_ms)
         if end_frame <= total_frames or end_frame > MAX_FRAMES:
             raise RenderError("each clip must cover a frame and the composition must fit within four minutes")
         pieces.append((clip.asset_id, end_frame - total_frames))

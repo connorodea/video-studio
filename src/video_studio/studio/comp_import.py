@@ -6,7 +6,7 @@ import os
 import shutil
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
 
@@ -35,7 +35,13 @@ from video_studio.storage import job_dir
 from video_studio.studio import usage as meter
 from video_studio.studio.import_reservation import RESERVATION
 from video_studio.studio.import_source import SEALED_SOURCE, source_url
-from video_studio.studio.source_composition import CompositionClip, CompositionPlan, render_composition
+from video_studio.studio.source_composition import (
+    FPS,
+    CompositionClip,
+    CompositionPlan,
+    composition_frame_at,
+    render_composition,
+)
 from video_studio.studio.sources import Source, probe
 from video_studio.studio.transcript import Transcript
 from video_studio.usage import current_usage, plan_for
@@ -85,7 +91,7 @@ def _fetch(attempt, stage, plan):
             raise ProviderError("A composition source is temporarily unavailable.", retryable=True) from None
         except Exception:
             raise RenderError("A composition source could not be downloaded.") from None
-        info, sha = finalize(raw, verified, plan.max_upload_seconds)
+        info, sha = finalize(raw, verified, plan.max_upload_seconds, require_audio=False)
         if info.container != ("matroska" if Path(name).suffix.lower() in {".webm", ".mkv"} else "mov"):
             raise RenderError("A source container does not match its filename.")
         size = verified.stat().st_size
@@ -202,6 +208,39 @@ def _publish(attempt, settings, sources, master, rendered, transcript):
     return JobStatus.SUCCEEDED
 
 
+def _audible_ranges(graph: CompositionPlan, sources: dict[UUID, Source]) -> list[tuple[int, int]]:
+    if any(clip.mute for clip in graph.clips):
+        return []
+    ranges = []
+    source_ms = end = 0
+    for clip in graph.clips:
+        source = sources[clip.asset_id]
+        start = end
+        source_ms += source.duration_ms
+        end = round(composition_frame_at(source_ms) * 1000 / FPS)
+        if source.has_audio:
+            if ranges and ranges[-1][1] == start:
+                start = ranges.pop()[0]
+            ranges.append((start, end))
+    return ranges
+
+
+def _clip_words_to_audio(transcript: Transcript, ranges: list[tuple[int, int]]) -> Transcript:
+    # Speech recognition can extend the first or last word into the synthesized silence.
+    words = []
+    labels = [] if transcript.speaker_labels is not None else None
+    for index, word in enumerate(transcript.words):
+        start, end = max(
+            ((max(start, word.start_ms), min(end, word.end_ms)) for start, end in ranges),
+            key=lambda span: span[1] - span[0],
+        )
+        if start < end:
+            words.append(replace(word, start_ms=start, end_ms=end))
+            if labels is not None:
+                labels.append(transcript.speaker_labels[index])
+    return replace(transcript, words=tuple(words), speaker_labels=None if labels is None else tuple(labels))
+
+
 def _render(attempt, settings, stage):
     from video_studio.studio.jobs import Context, transcribe_source
 
@@ -231,9 +270,10 @@ def _render(attempt, settings, stage):
             _progress(attempt, 0.2 + 0.52 * fraction, "compose")
             last = time.monotonic()
 
+    source_by_id = {media.id: media.source for media in sources.values()}
     result = render_composition(
         graph,
-        {m.id: m.source for m in sources.values()},
+        source_by_id,
         path,
         timeout_s=min(3600, settings.render_timeout_s),
         progress=progress,
@@ -241,7 +281,8 @@ def _render(attempt, settings, stage):
     with path.open("rb") as f:
         sha = hashlib.file_digest(f, "sha256").hexdigest()
     master = Media(UUID(spec["master_id"]), "composition.mp4", probe(path, "mov"), sha, path.stat().st_size)
-    if any(clip.mute for clip in graph.clips):
+    audible = _audible_ranges(graph, source_by_id)
+    if not audible:
         transcript = Transcript(())
     else:
         current_stage = "transcribe"
@@ -260,6 +301,8 @@ def _render(attempt, settings, stage):
             plan.max_video_seconds * 1000,
         )
         transcript = transcribe_source(ctx, master.source, stage, (0.75, 0.96))
+        if audible != [(0, result["duration_ms"])]:
+            transcript = _clip_words_to_audio(transcript, audible)
     return _publish(attempt, settings, sources, master, result, transcript)
 
 

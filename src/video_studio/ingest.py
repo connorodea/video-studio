@@ -6,6 +6,7 @@ An upload is received in chunks into `source.part`, then `finalize` checks it in
   2. ffprobe, under the renderer's CPU limit and timeout, reading only the local file (protocol whitelist `file`);
   3. the probe result must have a video stream in an allowed codec, an audio stream, sane dimensions, a
      duration within the tenant plan's cap, and a video track as long as that duration (the audio may be shorter).
+Composition imports can retain a video without an audio stream.
 Only then is the file renamed to `source` and marked ready.
 
 A voiceover (VS-11-004) is an audio upload: the file name ends in .wav, .mp3 or .m4a, and the same three steps
@@ -198,7 +199,7 @@ class MediaInfo:
     height: int
     fps: float
     video_codec: str
-    audio_codec: str
+    audio_codec: str | None
     rotation: int = 0
 
     def to_json(self) -> dict:
@@ -241,7 +242,7 @@ def stream_duration_ms(stream: dict) -> int | None:
         return None
 
 
-def validate_probe(info: dict, max_duration_s: int, family: str) -> MediaInfo:
+def validate_probe(info: dict, max_duration_s: int, family: str, *, require_audio: bool = True) -> MediaInfo:
     """Apply the acceptance rules to an ffprobe result. Raises UploadRejected with a user-facing reason."""
     fmt = info.get("format") or {}
     container = CONTAINERS.get(fmt.get("format_name", ""))
@@ -256,7 +257,7 @@ def validate_probe(info: dict, max_duration_s: int, family: str) -> MediaInfo:
     audio = [s for s in streams if s.get("codec_type") == "audio"]
     if not video:
         raise UploadRejected("no video track found")
-    if not audio:
+    if require_audio and not audio:
         raise UploadRejected("the video has no audio track, so there is nothing to caption")
     v = video[0]
     if v.get("codec_name") not in VIDEO_CODECS:
@@ -285,7 +286,7 @@ def validate_probe(info: dict, max_duration_s: int, family: str) -> MediaInfo:
     rotation = _rotation(v)
     if rotation in (90, 270):
         width, height = height, width
-    audio_codec = audio[0].get("codec_name", "")
+    audio_codec = audio[0].get("codec_name", "") if audio else None
     return MediaInfo(container, duration_ms, width, height, _fps(v), v["codec_name"], audio_codec, rotation)
 
 
@@ -360,7 +361,13 @@ def inspect_upload_image(path: Path, filename: str) -> ImageInfo:
 
 
 def finalize(
-    part: Path, dest: Path, max_duration_s: int, audio: bool = False, *, image_filename: str | None = None
+    part: Path,
+    dest: Path,
+    max_duration_s: int,
+    audio: bool = False,
+    *,
+    image_filename: str | None = None,
+    require_audio: bool = True,
 ) -> tuple[MediaInfo | AudioInfo | ImageInfo, str]:
     """Check a complete video, voiceover or still image and move it into place.
     Returns its media info and sha256.
@@ -377,7 +384,9 @@ def finalize(
             media = validate_audio_probe(ffprobe(part, demuxer=AUDIO_FAMILY_DEMUXERS[family]), max_duration_s, family)
         else:
             family = sniff(part)
-            media = validate_probe(ffprobe(part, demuxer=FAMILY_DEMUXERS[family]), max_duration_s, family)
+            media = validate_probe(
+                ffprobe(part, demuxer=FAMILY_DEMUXERS[family]), max_duration_s, family, require_audio=require_audio
+            )
     except UploadRejected:
         part.unlink(missing_ok=True)
         raise
