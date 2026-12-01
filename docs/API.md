@@ -1149,6 +1149,74 @@ Query `days` (1 to 366). `{totals: {kind: {unit, quantity}}, daily}`; kinds `med
 What the server offers: speech models, edit operations, caption styles, timeline and transcript formats, clip limit, and
 whether animation is ready.
 
+### `GET /v1/studio/projects/{project_id}/sources/{asset_id}`
+
+Returns metadata for the selected original media file in an accessible project. The asset must belong to that project's source inventory.
+
+### `POST /v1/studio/projects/{project_id}/private-publications`
+
+Pins a finished, owned render and its captions as the current version of a private Studio share. Repeat with a new render of the same composition and media type to update the existing page.
+
+## Descript-compatible editing API
+
+Use the same workspace bearer key as the native Studio API. The [client guide](AGENT_API.md#descript-compatible-clients) includes example requests and supported options.
+
+### `GET /v1/descript/status`
+
+Returns the workspace ID, workspace name and compatibility API version for the authenticated key.
+
+### `GET /v1/descript/projects`
+
+Lists accessible projects. Filter by name, direct folder or creation and update timestamps. Pass the returned cursor with the same filters and sort order to read another page.
+
+### `GET /v1/descript/projects/{project_id}`
+
+Returns project metadata, source file inventory and available compositions. Single-composition projects use their project UUID as their composition ID.
+
+### `GET /v1/descript/search`
+
+Finds project names, attached source filenames and phrases present in the current edited transcript. A media result includes a link to open that original in Studio.
+
+### `POST /v1/descript/jobs/import/project_media`
+
+Creates a private project from one named audio or video file. Supply an HTTPS source or request a signed upload with its content type and byte length. HTTP 201 returns the project and job IDs. For direct uploads, send the bytes to the returned URL before it expires. Poll the job to retrieve verified media duration and completed transcription.
+
+### `GET /v1/descript/jobs`
+
+Lists recent workspace jobs with optional type, project and UTC time filters. Continue with the returned cursor. The default lookback is seven days and the maximum is 30 days.
+
+### `GET /v1/descript/jobs/{job_id}`
+
+Returns a single job with its state, timing and type-specific result. Completed editing jobs report whether the composition changed. Successful publication jobs include the share and expiring file links.
+
+### `DELETE /v1/descript/jobs/{job_id}`
+
+Cancels queued work or requests a stop at the next worker checkpoint. A repeated cancellation returns HTTP 204. Completed and failed jobs return HTTP 409.
+
+### `POST /v1/descript/export/transcript`
+
+Exports the selected composition's transcript with the edit timing applied. Choose text, Markdown, HTML, RTF, DOCX or SRT. The response carries the document bytes and composition ID.
+
+### `GET /v1/descript/agent/models`
+
+Lists models and aliases a workspace can request. An unavailable editing agent returns an empty catalog. An installed, tool-capable local Ollama model can record token usage with zero external model fees.
+
+### `POST /v1/descript/jobs/agent`
+
+Queues a prompt against a private project. A successful submission returns HTTP 201 with a project URL, job ID, conversation ID and model selection. Poll the job to retrieve the response and the effect on the composition.
+
+### `POST /v1/descript/edit_in_descript/schema`
+
+Creates a single-use partner link for one approved HTTPS media source. The recipient signs in and confirms the import into their workspace. The link expires after three hours.
+
+### `POST /v1/descript/jobs/publish`
+
+Queues an immutable render of the selected project composition. Choose video or audio and poll the returned job. Private video links support byte ranges. A later publication updates the stable page for that composition and media type.
+
+### `GET /v1/descript/published_projects/{publishedProjectSlug}`
+
+Retrieves publication metadata for an accessible share. Its subtitles and duration belong to the active render. Updating the project's transcript takes effect on the next publication.
+
 ## For agents: llms.txt and MCP
 
 ### `GET /llms.txt`
