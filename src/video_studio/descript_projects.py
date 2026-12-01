@@ -10,10 +10,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
 
 from video_studio.api import DbSession, TenantId
-from video_studio.db import Job, JobStatus, StudioProject, StudioProjectSource, Tenant
+from video_studio.db import Job, JobStatus, StudioProject, StudioProjectSource, Tenant, Upload, UploadStatus
 from video_studio.descript_http import DescriptRoute, error_responses
 from video_studio.descript_publish import _receipt
 from video_studio.descript_publish_model import PublishedPage, PublishedRevision
+from video_studio.ingest import upload_kind
 from video_studio.studio.project_media import project_uploads, source_file
 from video_studio.studio.sources import OUTPUT_NAMES
 from video_studio.studio_api import owned_project
@@ -145,6 +146,18 @@ def project_detail(project_id: UUID, tenant_id: TenantId, db: DbSession) -> Proj
     project = owned_project(db, tenant_id, project_id)
     media_files = _source_media(db, project)
     source = next(iter(media_files.values()), None)
+    master_name = (
+        db.scalar(
+            select(Upload.filename).where(
+                Upload.id == project.upload_id,
+                Upload.tenant_id == tenant_id,
+                Upload.status == UploadStatus.READY,
+                Upload.deleted_at.is_(None),
+            )
+        )
+        if project.upload_id
+        else None
+    )
     duration_ms = (project.edl or {}).get("duration_ms", project.duration_ms)
     composition_name = (
         db.scalar(
@@ -166,7 +179,13 @@ def project_detail(project_id: UUID, tenant_id: TenantId, db: DbSession) -> Proj
         id=project.id,
         name=composition_name or project.name,
         duration=duration_ms / 1000 if duration_ms is not None else None,
-        media_type="video" if composition_name else source.type if source else None,
+        media_type=upload_kind(master_name)
+        if master_name
+        else "video"
+        if composition_name
+        else source.type
+        if source
+        else None,
     )
     return ProjectDetail(
         id=project.id,

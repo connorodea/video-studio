@@ -151,7 +151,6 @@ def test_public_transcription_retry_reuses_the_verified_file_and_preserves_user_
 @pytest.mark.parametrize(
     "changes,expected",
     [
-        ({"project_id": str(uuid4())}, "existing project"),
         ({"workspace_name": "Personal"}, "workspaces"),
         ({"team_access": "view"}, "private"),
         ({"add_compositions": []}, "Composition"),

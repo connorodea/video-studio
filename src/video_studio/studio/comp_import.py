@@ -1,4 +1,4 @@
-"""Stage two verified private videos, compile a script layer and publish its three immutable files together."""
+"""Stage private source batches and atomically publish their named originals and optional composition."""
 
 import hashlib
 import logging
@@ -26,7 +26,7 @@ from video_studio.db import (
     utcnow,
 )
 from video_studio.graphics.video_stage import MAX_STAGED_VIDEO_BYTES
-from video_studio.ingest import UploadRejected, finalize, source_path
+from video_studio.ingest import UploadRejected, finalize, is_audio, source_path
 from video_studio.pipeline import Cancelled
 from video_studio.providers.base import ProviderError
 from video_studio.quotas import check_upload, check_upload_storage
@@ -91,8 +91,13 @@ def _fetch(attempt, stage, plan):
             raise ProviderError("A composition source is temporarily unavailable.", retryable=True) from None
         except Exception:
             raise RenderError("A composition source could not be downloaded.") from None
-        info, sha = finalize(raw, verified, plan.max_upload_seconds, require_audio=False)
-        if info.container != ("matroska" if Path(name).suffix.lower() in {".webm", ".mkv"} else "mov"):
+        audio = is_audio(name)
+        if audio:
+            info, sha = finalize(raw, verified, plan.max_upload_seconds, audio=True)
+        else:
+            info, sha = finalize(raw, verified, plan.max_upload_seconds, require_audio=False)
+        family = {".wav": "wav", ".mp3": "mp3", ".mkv": "matroska", ".webm": "matroska"}
+        if info.container != family.get(Path(name).suffix.lower(), "mov"):
             raise RenderError("A source container does not match its filename.")
         size = verified.stat().st_size
         remaining -= size
@@ -113,6 +118,51 @@ def _budget(db, tenant, duration):
         or current_usage(db, tenant, utcnow()).render_seconds_used + duration / 1000 > plan.monthly_render_seconds
     ):
         raise RenderError("The composition exceeds this workspace's render allowance.")
+
+
+def _store_uploads(db, tenant, files, *, master=None, master_ms=None):
+    plan = plan_for(tenant)
+    held = db.scalar(
+        select(func.coalesce(func.sum(Upload.size_bytes), 0)).where(
+            Upload.tenant_id == tenant.id,
+            Upload.status.in_([UploadStatus.PENDING, UploadStatus.COMPLETING, UploadStatus.READY]),
+        )
+    )
+    if (
+        any(not check_upload(plan, media.size).allowed for media in files)
+        or not check_upload_storage(plan, held, sum(media.size for media in files)).allowed
+    ):
+        raise RenderError("The completed import exceeds the workspace storage allowance.")
+    for media in files:
+        if db.get(Upload, media.id):
+            raise RenderError("A reserved source is already in use.")
+        db.add(
+            Upload(
+                id=media.id,
+                tenant_id=tenant.id,
+                filename=media.name,
+                size_bytes=media.size,
+                received_bytes=media.size,
+                sha256=media.sha256,
+                container=media.source.container,
+                width=media.source.width if media.source.has_video else None,
+                height=media.source.height if media.source.has_video else None,
+                has_audio=media.source.has_audio,
+                duration_ms=master_ms if media is master else media.source.duration_ms,
+                status=UploadStatus.READY,
+                completed_at=utcnow(),
+            )
+        )
+    db.flush()
+
+
+def _install_files(settings, tenant_id, files):
+    for media in files:
+        dest = source_path(settings.data_dir, tenant_id, media.id)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        # Only this job owns these reserved UUIDs. A previous interrupted commit can leave this link behind.
+        dest.unlink(missing_ok=True)
+        os.link(media.source.path, dest)
 
 
 def _publish(attempt, settings, sources, master, rendered, transcript):
@@ -140,40 +190,8 @@ def _publish(attempt, settings, sources, master, rendered, transcript):
             )
         ):
             raise RenderError("The reserved project changed before the composition was ready.")
-        plan = plan_for(tenant)
         _budget(db, tenant, rendered["duration_ms"])
-        held = db.scalar(
-            select(func.coalesce(func.sum(Upload.size_bytes), 0)).where(
-                Upload.tenant_id == tenant.id,
-                Upload.status.in_([UploadStatus.PENDING, UploadStatus.COMPLETING, UploadStatus.READY]),
-            )
-        )
-        if (
-            any(not check_upload(plan, media.size).allowed for media in files)
-            or not check_upload_storage(plan, held, sum(media.size for media in files)).allowed
-        ):
-            raise RenderError("The completed composition exceeds the workspace storage allowance.")
-        for media in files:
-            if db.get(Upload, media.id):
-                raise RenderError("A reserved source is already in use.")
-            db.add(
-                Upload(
-                    id=media.id,
-                    tenant_id=tenant.id,
-                    filename=media.name,
-                    size_bytes=media.size,
-                    received_bytes=media.size,
-                    sha256=media.sha256,
-                    container=media.source.container,
-                    width=media.source.width,
-                    height=media.source.height,
-                    has_audio=media.source.has_audio,
-                    duration_ms=rendered["duration_ms"] if media is master else media.source.duration_ms,
-                    status=UploadStatus.READY,
-                    completed_at=utcnow(),
-                )
-            )
-        db.flush()
+        _store_uploads(db, tenant, files, master=master, master_ms=rendered["duration_ms"])
         for media in sources.values():
             db.add(StudioProjectSource(project_id=project.id, upload_id=media.id, name=media.name))
         project.upload_id, project.duration_ms, project.transcript = (
@@ -199,12 +217,74 @@ def _publish(attempt, settings, sources, master, rendered, transcript):
         }
         job.status, job.progress, job.finished_at, job.stage, job.error = JobStatus.SUCCEEDED, 1, utcnow(), None, None
         db.flush()
-        for media in files:
-            dest = source_path(settings.data_dir, tenant.id, media.id)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            # Only this job owns these reserved UUIDs. A previous interrupted commit can leave this link behind.
-            dest.unlink(missing_ok=True)
-            os.link(media.source.path, dest)
+        _install_files(settings, tenant.id, files)
+    return JobStatus.SUCCEEDED
+
+
+def _attach_sources(attempt, settings, stage, sources):
+    from fastapi import HTTPException
+
+    from video_studio.studio.existing_sources import available_names, ready_project
+    from video_studio.studio.jobs import Context, transcribe_source
+
+    spec = attempt.options["_composition"]
+    media_ms = sum(media.source.duration_ms for media in sources.values())
+    if media_ms > 240_000:
+        raise RenderError("The combined source duration exceeds four minutes.")
+    transcripts = {}
+    current_stage = "transcribe"
+
+    def set_stage(name):
+        nonlocal current_stage
+        current_stage = name
+
+    for index, media in enumerate(sources.values()):
+        folder = stage / f"speech-{media.id}"
+        folder.mkdir()
+        ctx = Context(
+            attempt,
+            settings,
+            folder,
+            set_stage,
+            lambda: False,
+            lambda fraction, _: _progress(attempt, fraction, current_stage),
+            media.source.duration_ms,
+        )
+        ctx.options = {**ctx.options, "language": spec["inputs"][media.name]["language"]}
+        interval = (0.2 + 0.75 * index / len(sources), 0.2 + 0.75 * (index + 1) / len(sources))
+        transcript = (
+            transcribe_source(ctx, media.source, folder, interval) if media.source.has_audio else Transcript(())
+        )
+        transcripts[media.name] = transcript.to_json()
+    with session_scope() as db:
+        job = _active(db, attempt)
+        tenant = db.scalar(select(Tenant).where(Tenant.id == attempt.tenant_id).with_for_update())
+        try:
+            project = ready_project(db, tenant.id, UUID(job.options[RESERVATION]), lock=True)
+            original = available_names(db, project, sources)
+        except HTTPException:
+            raise RenderError("The project or its source names are no longer available.") from None
+        _store_uploads(db, tenant, sources.values())
+        # Once any named membership exists, the implicit original must also have a membership.
+        # project_uploads excludes a rendered master from that fallback.
+        if original is not None:
+            db.add(StudioProjectSource(project_id=project.id, upload_id=original.asset_id, name=original.name))
+        for media in sources.values():
+            db.add(StudioProjectSource(project_id=project.id, upload_id=media.id, name=media.name))
+        charges = [{"kind": "media_minutes", "unit": "minute", "quantity": meter.minutes(media_ms)}]
+        meter.record(db, tenant.id, charges, job.id, project.id)
+        project.updated_at = utcnow()
+        job.result = {
+            "project_id": str(project.id),
+            "media_ms": media_ms,
+            "source_durations_ms": {name: media.source.duration_ms for name, media in sources.items()},
+            "source_asset_ids": {name: str(media.id) for name, media in sources.items()},
+            "source_transcripts": transcripts,
+            "charged": charges,
+        }
+        job.status, job.progress, job.finished_at, job.stage, job.error = JobStatus.SUCCEEDED, 1, utcnow(), None, None
+        db.flush()
+        _install_files(settings, tenant.id, sources.values())
     return JobStatus.SUCCEEDED
 
 
@@ -249,6 +329,8 @@ def _render(attempt, settings, stage):
         _active(db, attempt)
         plan = plan_for(db.get_one(Tenant, attempt.tenant_id))
     sources = _fetch(attempt, stage, plan)
+    if spec.get("existing_project"):
+        return _attach_sources(attempt, settings, stage, sources)
     graph = CompositionPlan(
         width=spec["width"],
         height=spec["height"],
@@ -309,7 +391,10 @@ def _render(attempt, settings, stage):
 def discard_unpublished(db, job, settings, *, scratch=True):
     """Caller holds the job lock. Clean reserved files whose database publication never committed."""
     spec = job.options["_composition"]
-    for uid in [UUID(item["id"]) for item in spec["inputs"].values()] + [UUID(spec["master_id"])]:
+    ids = [UUID(item["id"]) for item in spec["inputs"].values()]
+    if "master_id" in spec:
+        ids.append(UUID(spec["master_id"]))
+    for uid in ids:
         if db.get(Upload, uid) is None:
             dest = source_path(settings.data_dir, job.tenant_id, uid)
             dest.unlink(missing_ok=True)

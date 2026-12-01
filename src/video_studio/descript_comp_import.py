@@ -14,7 +14,8 @@ from video_studio.config import get_settings
 from video_studio.db import Job, utcnow
 from video_studio.descript_callbacks import attach_callback, check_callback_replay
 from video_studio.descript_http import OptionalField
-from video_studio.ingest import clean_filename
+from video_studio.ingest import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, clean_filename
+from video_studio.studio.existing_sources import available_names, ready_project
 from video_studio.studio.import_reservation import RESERVATION, reserve
 from video_studio.studio.import_source import SEALED_SOURCE, public_text, sealed_options
 from video_studio.studio_api import ImportBody
@@ -41,28 +42,30 @@ def _validated(body):
 
     if get_settings().storage_backend != "local":
         raise HTTPException(400, "Composition imports require the local media store.")
-    composition = body.add_compositions[0]
-    if any(clip.media not in body.add_media for clip in composition.clips):
+    composition = body.add_compositions[0] if body.add_compositions else None
+    if composition and any(clip.media not in body.add_media for clip in composition.clips):
         raise HTTPException(400, "Every clip must name an imported video.")
-    for title in (body.project_name, composition.name):
+    for title in (body.project_name, composition.name if composition else None):
         if title is not None and (not title.strip() or not title.isprintable() or public_text(title, "") != title):
             raise HTTPException(400, "Invalid project or composition name.")
     languages = set()
     for name, source in body.add_media.items():
         if not isinstance(source, ImportSource):
-            raise HTTPException(400, "Composition imports accept HTTPS video sources.")
+            raise HTTPException(400, "Project source batches accept HTTPS sources.")
         if not name or name != clean_filename(name) or not name.isprintable() or public_text(name, "") != name:
             raise HTTPException(400, "Use plain source filenames without folders or URLs.")
-        if Path(name).suffix.lower() not in {".mp4", ".m4v", ".mov", ".webm", ".mkv"}:
+        if composition and Path(name).suffix.lower() not in VIDEO_EXTENSIONS:
             raise HTTPException(400, "Composition imports accept MP4, MOV, WebM or MKV videos.")
+        if Path(name).suffix.lower() not in VIDEO_EXTENSIONS | AUDIO_EXTENSIONS:
+            raise HTTPException(400, "Unsupported project source file type.")
         try:
-            native = ImportBody(url=source.url, filename=name, folder=body.folder_name)
+            native = ImportBody(url=source.url, filename=name, folder="/" if body.project_id else body.folder_name)
         except ValidationError:
             raise HTTPException(400, "Invalid source URL or project folder.") from None
         languages.add(source.language)
-    if len(languages) != 1:
+    if composition and len(languages) != 1:
         raise HTTPException(400, "Use a single transcription language or omit it for all source videos.")
-    return composition, native.folder, languages.pop()
+    return composition, native.folder, languages.pop() if composition else None
 
 
 def _replay(db, tenant_id, key, digest, callback_url):
@@ -76,7 +79,7 @@ def _replay(db, tenant_id, key, digest, callback_url):
     return existing
 
 
-def submit_composition(db, tenant_id: UUID, body, key):
+def submit_project_sources(db, tenant_id: UUID, body, key):
     from kombu.exceptions import OperationalError as BrokerUnavailable
     from redis.exceptions import RedisError
 
@@ -86,9 +89,12 @@ def submit_composition(db, tenant_id: UUID, body, key):
     from video_studio.worker import enqueue
 
     composition, folder, language = _validated(body)
+    exclude = {"callback_url"} if body.project_id else {"callback_url", "project_id", "workspace_name"}
     digest = hashlib.sha256(
-        json.dumps(body.model_dump(mode="json", exclude={"callback_url"}), sort_keys=True).encode()
+        json.dumps(body.model_dump(mode="json", exclude=exclude), sort_keys=True).encode()
     ).hexdigest()
+    if body.project_id:
+        ready_project(db, tenant_id, body.project_id)
     existing = _replay(db, tenant_id, key, digest, body.callback_url)
     if existing is not None:
         return existing
@@ -112,23 +118,33 @@ def submit_composition(db, tenant_id: UUID, body, key):
         name: {"id": str(uuid4()), "sealed": sealed_options(tenant_id, {"url": source.url})[SEALED_SOURCE]}
         for name, source in body.add_media.items()
     }
-    project = reserve(db, tenant_id, {"name": body.project_name or composition.name or "Composition", "folder": folder})
+    if body.project_id:
+        project = ready_project(db, tenant_id, body.project_id, lock=True)
+        available_names(db, project, inputs, include_queued=True)
+        for name, item in inputs.items():
+            item["language"] = body.add_media[name].language
+        spec = {"existing_project": True, "inputs": inputs}
+    else:
+        project = reserve(
+            db, tenant_id, {"name": body.project_name or composition.name or "Composition", "folder": folder}
+        )
+        spec = {
+            "name": composition.name or project.name,
+            "width": composition.width,
+            "height": composition.height,
+            "clips": [clip.model_dump() for clip in composition.clips],
+            "inputs": inputs,
+            "master_id": str(uuid4()),
+        }
     job = Job(
         tenant_id=tenant_id,
         kind="studio_import",
-        topic="Composition import",
+        topic="Project media import" if body.project_id else "Composition import",
         idempotency_key=key,
         options={
             RESERVATION: str(project.id),
             "_composition_digest": digest,
-            "_composition": {
-                "name": composition.name or project.name,
-                "width": composition.width,
-                "height": composition.height,
-                "clips": [clip.model_dump() for clip in composition.clips],
-                "inputs": inputs,
-                "master_id": str(uuid4()),
-            },
+            "_composition": spec,
             "_transcribe_import": True,
             "language": language,
         },

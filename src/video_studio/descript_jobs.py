@@ -82,6 +82,7 @@ def _imports(tenant_id: UUID):
             Job.finished_at,
             Job.result["media_ms"].label("media_ms"),
             Job.result["composition_sources"].label("composition_sources"),
+            Job.result["source_durations_ms"].label("source_durations_ms"),
             Job.result["composition_name"].as_string().label("composition_name"),
             StudioProject.id.label("project_id"),
             Upload.filename,
@@ -128,12 +129,15 @@ def _public_job(row) -> ImportJob:
         if ms is not None and ms >= 0:
             media = {row.filename: ImportedMedia(duration_seconds=ms / 1000)} if row.filename else {}
             compositions = None
-            if isinstance(row.composition_sources, dict) and row.composition_name:
+            source_durations = (
+                row.source_durations_ms if isinstance(row.source_durations_ms, dict) else row.composition_sources
+            )
+            if isinstance(source_durations, dict):
                 media = {
-                    name: ImportedMedia(duration_seconds=duration / 1000)
-                    for name, duration in row.composition_sources.items()
+                    name: ImportedMedia(duration_seconds=duration / 1000) for name, duration in source_durations.items()
                 }
-                compositions = [CreatedComposition(id=row.project_id, name=row.composition_name)]
+                if row.composition_name:
+                    compositions = [CreatedComposition(id=row.project_id, name=row.composition_name)]
             result = ImportSuccess(
                 media_status=media, media_seconds_used=(ms + 999) // 1000, created_compositions=compositions
             )

@@ -1215,6 +1215,18 @@ Finds project names, phrases in the current edited transcript, and filenames in 
 
 Creates a private project from one named audio or video file. Supply an HTTPS source or request a signed upload with its content type and byte length. HTTP 201 returns the project and job IDs. For direct uploads, send the bytes to the returned URL before it expires. Poll the job to retrieve verified media duration and completed transcription.
 
+To add originals to an existing project, supply its `project_id` and 1–100 plain filenames in `add_media`, each with
+an HTTPS URL and optional transcription language. The project must have a ready uploaded master in the local store.
+HTTP 201 identifies the same project immediately. Project creation options apply only to new projects.
+HTTP 400 identifies a filename already in the project or reserved by another running or queued import.
+
+An existing-project import accepts WAV, MP3, M4A and the supported video containers. Its total source limits
+are 150 MiB and four minutes, subject to workspace upload and storage quotas. Studio verifies and transcribes the
+batch before it adds the originals together. A cancelled or failed batch adds no files or media charges. Input
+durations appear in the public job result. The authenticated native job result includes `source_asset_ids` and
+word-timed `source_transcripts` keyed by filename. The existing master, timeline and edited transcript remain
+available throughout the import. Direct uploads and composition creation require a new project.
+
 With local media storage, `add_compositions` accepts one flat composition and up to 100 named HTTPS videos.
 Each clip references a plain filename from `add_media`. Files omitted from the timeline remain in the project. The clip array
 sets playback order and can repeat a source. The composition uses 30 fps and optional even canvas dimensions

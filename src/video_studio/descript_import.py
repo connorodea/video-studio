@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from video_studio.api import DbSession, TenantId
 from video_studio.db import Tenant
 from video_studio.descript_callbacks import CallbackUrl
-from video_studio.descript_comp_import import ScriptComposition, submit_composition
+from video_studio.descript_comp_import import ScriptComposition, submit_project_sources
 from video_studio.descript_http import DescriptRoute, OptionalField, error_responses
 from video_studio.descript_jobs import get_import_job
 from video_studio.direct_upload import MAX_DIRECT_BYTES, direct_receipt
@@ -65,6 +65,10 @@ class DirectSource(MediaInput):
 
 class ImportProjectMedia(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    project_id: OptionalField[UUID] = Field(default_factory=lambda: None)
+    workspace_name: OptionalField[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=lambda: None
+    )
     callback_url: CallbackUrl = Field(default_factory=lambda: None)
     add_media: dict[str, ImportSource | DirectSource] = Field(min_length=1, max_length=100)
     add_compositions: OptionalField[list[ScriptComposition]] = Field(
@@ -74,18 +78,18 @@ class ImportProjectMedia(BaseModel):
         default_factory=lambda: None
     )
     folder_name: str = Field("/", max_length=200)
-    team_access: Literal["none"] = "none"
+    team_access: Literal["edit", "comment", "view", "none"] = "none"
 
     @model_validator(mode="before")
     @classmethod
     def supported_request(cls, data):
         if isinstance(data, dict):
-            for key, message in (
-                ("project_id", "Import into an existing project is unavailable."),
-                ("workspace_name", "Named workspaces are unavailable."),
-            ):
-                if key in data:
-                    raise HTTPException(400, message)
+            if "project_id" in data:
+                if "add_compositions" in data:
+                    raise HTTPException(400, "Adding compositions to existing projects is unavailable.")
+                return data
+            if "workspace_name" in data:
+                raise HTTPException(400, "Named workspaces are unavailable.")
             if data.get("team_access", "none") != "none":
                 raise HTTPException(400, "Only private project imports are available.")
             if "add_compositions" in data and not data["add_compositions"]:
@@ -119,14 +123,14 @@ class CreatedMediaImport(BaseModel):
     status_code=201,
     operation_id="importProjectMedia",
     response_model_exclude_none=True,
-    responses=error_responses(400, 409),
+    responses=error_responses(400, 404, 409),
 )
 def create_import(
     body: ImportProjectMedia, tenant_id: TenantId, db: DbSession, idempotency_key: IdempotencyKey = None
 ) -> CreatedMediaImport:
     """Import one file, or create one composition from named HTTPS videos."""
-    if body.add_compositions:
-        job = submit_composition(db, tenant_id, body, idempotency_key)
+    if body.add_compositions or body.project_id:
+        job = submit_project_sources(db, tenant_id, body, idempotency_key)
         public = get_import_job(job.id, tenant_id, db)
         return CreatedMediaImport(
             job_id=job.id,
