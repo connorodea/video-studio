@@ -64,12 +64,22 @@ def test_compositions_and_auth(client, cut, make_tenant):
     no_auth = client.post(URL, json=form)
     assert no_auth.status_code == 401 and no_auth.json()["error"] == "unauthorized"
     assert no_auth.headers["www-authenticate"] == "Bearer"
-    for selector in (project, project[:5], f"https://web.descript.com/{project}/{project[:5]}"):
+    for selector in (
+        project,
+        project[:5],
+        f"https://web.descript.com/{project}/{project[:5]}",
+        f"http://testserver/projects/{project}",
+        f"http://testserver/projects/{project}?composition={project[:5]}",
+    ):
         got = client.post(URL, headers=headers, json={**form, "composition_id": selector})
         assert got.status_code == 200 and got.text.strip() == "Keep this."
     for selector in (
         str(uuid.uuid4()),
         f"https://wrong.example/{project}/{project[:5]}",
+        f"http://testserver/projects/{project}?composition=",
+        f"http://testserver/projects/{project}?composition={project}&composition={project}",
+        f"http://testserver/projects/{uuid.uuid4()}",
+        f"http://testserver/projects/{project}?composition={uuid.uuid4()}",
         f"https://web.descript.com/{uuid.uuid4()}/{project[:5]}",
     ):
         assert client.post(URL, headers=headers, json={**form, "composition_id": selector}).status_code == 400

@@ -12,7 +12,8 @@ import httpx
 from tests.upload_fixtures import needs_ffmpeg
 from video_studio import worker
 from video_studio.config import get_settings
-from video_studio.db import Job, JobStatus, StudioProject, session_scope
+from video_studio.db import Job, JobStatus, StudioProject, Upload, UploadStatus, session_scope
+from video_studio.descript_pagination import encode_cursor
 from video_studio.jobs import execute
 from video_studio.studio import jobs as studio_jobs
 
@@ -21,9 +22,14 @@ NATIVE = "/v1/jobs"
 STAMP = datetime(2026, 3, 15, 12, tzinfo=UTC)
 
 
-def _seed(tenant_id, **fields):
+def _seed(tenant_id, *, legacy=False, **fields):
     job_id = uuid4()
     with session_scope() as db:
+        if not legacy and fields.get("kind", "studio_import") == "studio_import":
+            reserved = StudioProject(id=uuid4(), tenant_id=UUID(tenant_id), name="Import")
+            db.add(reserved)
+            db.flush()
+            fields["options"] = {**(fields.get("options") or {}), "reserved_project_id": str(reserved.id)}
         db.add(
             Job(
                 id=job_id,
@@ -35,12 +41,12 @@ def _seed(tenant_id, **fields):
     return str(job_id)
 
 
-def _submit(client, headers, monkeypatch):
+def _submit(client, headers, monkeypatch, **fields):
     monkeypatch.setattr(worker, "enqueue", lambda job_id: None)
     response = client.post(
         "/v1/studio/media/import",
         headers=headers,
-        json={"url": "https://media.example.com/source.wav?signature=hidden"},
+        json={"url": "https://media.example.com/source.wav?signature=hidden", **fields},
     )
     assert response.status_code == 202, response.text
     return response.json()["id"]
@@ -62,7 +68,11 @@ def test_queued_import_cancellation_is_durable_and_idempotent(client, make_tenan
         "job_state": "queued",
         "drive_id": tenant_id,
         "created_at": queued["created_at"],
+        "project_id": queued["project_id"],
+        "project_url": f"http://testserver/projects/{queued['project_id']}",
     }
+    assert queued["project_id"] != job_id
+    assert client.get("/v1/descript/projects/" + queued["project_id"], headers=headers).status_code == 200
     assert _list(client, headers) == {"data": [queued], "pagination": {}}
     for _ in range(2):
         response = client.delete(f"{PATH}/{job_id}", headers=headers)
@@ -106,10 +116,10 @@ def test_running_cancellation_uses_the_next_worker_checkpoint(client, make_tenan
 
 @needs_ffmpeg
 def test_real_import_reports_its_file_project_and_outcome(client, make_tenant, monkeypatch):
-    from video_studio import studio_api
+    from video_studio.studio import import_reservation
 
     _, headers = make_tenant()
-    job_id = _submit(client, headers, monkeypatch)
+    job_id = _submit(client, headers, monkeypatch, filename="Episode #2.wav")
     audio = io.BytesIO()
     with wave.open(audio, "wb") as wav:
         wav.setparams((1, 2, 16000, 0, "NONE", ""))
@@ -118,26 +128,59 @@ def test_real_import_reports_its_file_project_and_outcome(client, make_tenant, m
         studio_jobs, "fetch_transport", httpx.MockTransport(lambda _: httpx.Response(200, content=audio.getvalue()))
     )
     # A late request races the native worker after the last cancellation checkpoint.
-    make_project = studio_api.make_project
+    attach = import_reservation.attach
+    late_requests = []
 
     def request_then_finish(*args, **kwargs):
         assert client.delete(f"{PATH}/{job_id}", headers=headers).status_code == 204
-        return make_project(*args, **kwargs)
+        late_requests.append(True)
+        return attach(*args, **kwargs)
 
-    monkeypatch.setattr(studio_api, "make_project", request_then_finish)
+    monkeypatch.setattr(import_reservation, "attach", request_then_finish)
     assert execute(UUID(job_id), get_settings(), None, final_attempt=True) == JobStatus.SUCCEEDED
+    assert late_requests == [True]
     response = client.get(f"{PATH}/{job_id}", headers=headers)
     assert response.status_code == 200 and "signature" not in response.text
     data = response.json()
     assert data["job_state"] == "stopped" and "stopped_at" in data and "progress" not in data
     assert data["result"] == {
         "status": "success",
-        "media_status": {"source.wav": {"status": "success", "duration_seconds": 1.25}},
+        "media_status": {"Episode #2.wav": {"status": "success", "duration_seconds": 1.25}},
         "media_seconds_used": 2,
     }
     assert _list(client, headers, project_id=data["project_id"])["data"] == [data]
     assert client.get(f"/v1/descript/projects/{data['project_id']}", headers=headers).status_code == 200
     assert client.delete(f"{PATH}/{job_id}", headers=headers).status_code == 409
+
+
+def test_legacy_import_duration_requires_owned_verified_evidence(client, make_tenant):
+    own, headers = make_tenant()
+    other, _ = make_tenant()
+    upload_id = uuid4()
+    with session_scope() as db:
+        db.add(
+            Upload(
+                id=upload_id,
+                tenant_id=UUID(own),
+                filename="Episode #2.wav",
+                size_bytes=32000,
+                status=UploadStatus.READY,
+                duration_ms=2500,
+            )
+        )
+    job_id = _seed(own, status=JobStatus.SUCCEEDED, result={"upload_id": str(upload_id)})
+    url = f"{PATH}/{job_id}"
+    assert client.get(url, headers=headers).json()["result"] == {
+        "status": "success",
+        "media_status": {"Episode #2.wav": {"status": "success", "duration_seconds": 2.5}},
+        "media_seconds_used": 3,
+    }
+    # A nominal success with neither a recorded duration nor an owned ready upload has no verifiable usage.
+    with session_scope() as db:
+        db.get_one(Upload, upload_id).tenant_id = UUID(other)
+    data = client.get(url, headers=headers).json()
+    assert data["job_state"] == "stopped" and "result" not in data
+    assert _list(client, headers)["data"] == [data]
 
 
 def test_failures_private_details_and_unsupported_jobs(client, make_tenant):
@@ -149,11 +192,13 @@ def test_failures_private_details_and_unsupported_jobs(client, make_tenant):
         db.add(StudioProject(id=project_id, tenant_id=UUID(other), name="private"))
     failed = _seed(own, status=JobStatus.FAILED, error=url, finished_at=STAMP, result={"private": url})
     running = _seed(own, status=JobStatus.RUNNING, stage="private", detail=url, progress=0.2)
-    bad_ref = _seed(own, status=JobStatus.SUCCEEDED, result={"project_id": str(project_id), "media_ms": 1000})
+    bad_ref = _seed(
+        own, legacy=True, status=JobStatus.SUCCEEDED, result={"project_id": str(project_id), "media_ms": 1000}
+    )
     wrong_kind = _seed(own, kind="studio_render")
     foreign = _seed(other)
     page = _list(client, headers)
-    assert {r["job_id"] for r in page["data"]} == {failed, running, bad_ref}
+    assert {r["job_id"] for r in page["data"]} == {failed, running}
     response = client.get(f"{PATH}/{failed}", headers=headers)
     assert response.json()["result"] == {"status": "error", "error_message": "The media import failed."}
     assert client.get(f"{PATH}/{running}", headers=headers).json()["progress"] == {
@@ -161,7 +206,7 @@ def test_failures_private_details_and_unsupported_jobs(client, make_tenant):
         "percent": 20,
     }
     assert "credential" not in str(page) and "private" not in str(page)
-    assert "project_id" not in client.get(f"{PATH}/{bad_ref}", headers=headers).json()
+    assert client.get(f"{PATH}/{bad_ref}", headers=headers).status_code == 404
     assert _list(client, headers, project_id=str(project_id))["data"] == []
     for job_id in (wrong_kind, foreign, str(uuid4())):
         for method in (client.get, client.delete):
@@ -201,6 +246,42 @@ def test_job_pages_preserve_window_and_scope_through_ties(client, make_tenant, m
     ):
         assert client.get(PATH, headers=auth, params={"cursor": cursor, **filters}).status_code == 400
     assert client.get(PATH, headers=headers, params={"cursor": cursor[:-4] + "AAAA"}).status_code == 400
+
+
+def test_explicit_lookback_is_fixed_at_the_first_page(client, make_tenant, monkeypatch):
+    tenant, headers = make_tenant()
+    monkeypatch.setattr("video_studio.descript_jobs.utcnow", lambda: STAMP)
+    start = STAMP - timedelta(days=30) + timedelta(seconds=2)
+    older = _seed(tenant, created_at=start + timedelta(seconds=1))
+    newer = _seed(tenant, created_at=start + timedelta(seconds=2))
+    params = {"created_after": start.isoformat(), "limit": 1}
+    page = _list(client, headers, **params)
+    assert [r["job_id"] for r in page["data"]] == [newer]
+    monkeypatch.setattr("video_studio.descript_jobs.utcnow", lambda: STAMP + timedelta(seconds=3))
+    next_page = _list(client, headers, **params, cursor=page["pagination"]["next_cursor"])
+    assert [r["job_id"] for r in next_page["data"]] == [older]
+    assert next_page["pagination"] == {}
+    assert client.get(PATH, headers=headers, params=params).status_code == 400
+
+
+def test_invalid_dates_in_authentic_job_cursors(client, make_tenant, monkeypatch):
+    tenant, headers = make_tenant()
+    monkeypatch.setattr("video_studio.descript_jobs.utcnow", lambda: STAMP)
+    for _ in range(2):
+        _seed(tenant, created_at=STAMP - timedelta(days=1))
+    for bad in (
+        "missing-anchor",
+        f"{STAMP.isoformat()}|2026-03-13",
+        f"0001-01-01T00:00:00Z|{STAMP.isoformat()}",
+        f"{STAMP.isoformat()}|{(STAMP - timedelta(days=10)).isoformat()}",
+    ):
+        monkeypatch.setattr(
+            "video_studio.descript_jobs.encode_cursor",
+            lambda scope, value, item_id, replacement=bad: encode_cursor(scope, replacement, item_id),
+        )
+        cursor = _list(client, headers, limit=1)["pagination"]["next_cursor"]
+        response = client.get(PATH, headers=headers, params={"cursor": cursor})
+        assert response.status_code == 400 and response.json()["error"] == "invalid_input"
 
 
 def test_job_date_boundaries_and_request_validation(client, make_tenant, monkeypatch):

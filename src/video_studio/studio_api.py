@@ -190,18 +190,23 @@ def queue(
     idempotency_key: str | None = None,
 ) -> JobOut:
     """Queue a studio job after the plan's quota says yes. A repeated idempotency key answers with the first job."""
+    from video_studio.studio.import_reservation import RESERVATION, reserve
     from video_studio.usage import admit
     from video_studio.worker import enqueue
 
+    # Admission takes the tenant row lock. Check for an existing request under that same lock.
+    decision = admit(db, tenant_id, utcnow())
     if idempotency_key:
         existing = db.execute(
             select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key)
         ).scalar_one_or_none()
         if existing is not None:
-            if existing.kind != kind or (existing.options or {}) != options:
+            original = dict(existing.options or {})
+            if existing.kind == "studio_import":
+                original.pop(RESERVATION, None)
+            if existing.kind != kind or original != options:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different request")
             return _out(existing)
-    decision = admit(db, tenant_id, utcnow())
     if not decision.allowed:
         db.rollback()
         raise HTTPException(
@@ -209,6 +214,9 @@ def queue(
             decision.reason,
             headers={"Retry-After": str(decision.retry_after_s or 60)},
         )
+    if kind == "studio_import":
+        project = reserve(db, tenant_id, options)
+        options = {**options, RESERVATION: str(project.id)}
     job = Job(
         tenant_id=tenant_id, topic=topic[:500] or kind, kind=kind, options=options, idempotency_key=idempotency_key
     )

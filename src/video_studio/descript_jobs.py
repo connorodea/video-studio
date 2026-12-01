@@ -7,16 +7,18 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Response
-from pydantic import BaseModel
-from sqlalchemy import String, and_, cast, select, tuple_
+from pydantic import BaseModel, TypeAdapter
+from sqlalchemy import String, and_, cast, func, select, tuple_
 
 from video_studio.api import DbSession, TenantId, cancel_job
 from video_studio.db import Job, JobStatus, StudioProject, Upload, UploadStatus, utcnow
-from video_studio.descript_http import DescriptRoute, error_responses
+from video_studio.descript_http import DescriptRoute, error_responses, project_url
 from video_studio.descript_pagination import Pagination, Timestamp, decode_cursor, encode_cursor
+from video_studio.studio.import_reservation import RESERVATION
 
 router = APIRouter(route_class=DescriptRoute)
 JobType = Literal["import/project_media", "import/drive_media", "agent", "publish"]
+_CURSOR_DATES = TypeAdapter(tuple[Timestamp, Timestamp])
 
 
 class ImportProgress(BaseModel):
@@ -32,7 +34,7 @@ class ImportedMedia(BaseModel):
 class ImportSuccess(BaseModel):
     status: Literal["success"] = "success"
     media_status: dict[str, ImportedMedia]
-    media_seconds_used: int | None = None
+    media_seconds_used: int
 
 
 class ImportFailure(BaseModel):
@@ -47,7 +49,8 @@ class ImportJob(BaseModel):
     drive_id: UUID
     created_at: datetime
     stopped_at: datetime | None = None
-    project_id: UUID | None = None
+    project_id: UUID
+    project_url: str
     progress: ImportProgress | None = None
     result: ImportSuccess | ImportFailure | None = None
 
@@ -71,14 +74,15 @@ def _imports(tenant_id: UUID):
             Job.result["media_ms"].label("media_ms"),
             StudioProject.id.label("project_id"),
             Upload.filename,
+            Upload.duration_ms,
         )
-        .outerjoin(
+        .join(
             StudioProject,
             and_(
-                cast(StudioProject.id, String) == Job.result["project_id"].as_string(),
+                cast(StudioProject.id, String)
+                == func.coalesce(Job.options[RESERVATION].as_string(), Job.result["project_id"].as_string()),
                 StudioProject.tenant_id == Job.tenant_id,
                 StudioProject.deleted_at.is_(None),
-                Job.status == JobStatus.SUCCEEDED,
             ),
         )
         .outerjoin(
@@ -102,11 +106,11 @@ def _public_job(row) -> ImportJob:
         label = {"download": "Downloading media", "check": "Checking media"}.get(row.stage, "Importing media")
         progress = ImportProgress(label=label, percent=round(max(0.0, min(row.progress, 1.0)) * 100))
     elif row.status == JobStatus.SUCCEEDED:
-        ms = row.media_ms if type(row.media_ms) is int and row.media_ms >= 0 else None
-        media = {}
-        if row.filename and not any(char in row.filename for char in ("?", "#", "/", "\\")):
-            media[row.filename] = ImportedMedia(duration_seconds=None if ms is None else ms / 1000)
-        result = ImportSuccess(media_status=media, media_seconds_used=None if ms is None else (ms + 999) // 1000)
+        ms = row.media_ms if type(row.media_ms) is int and row.media_ms >= 0 else row.duration_ms
+        # Some legacy rows have neither duration. Preserve their terminal state and omit the incomplete result.
+        if ms is not None and ms >= 0:
+            media = {row.filename: ImportedMedia(duration_seconds=ms / 1000)} if row.filename else {}
+            result = ImportSuccess(media_status=media, media_seconds_used=(ms + 999) // 1000)
     elif row.status == JobStatus.FAILED:
         result = ImportFailure()
     terminal = row.status in {JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED}
@@ -114,7 +118,8 @@ def _public_job(row) -> ImportJob:
         job_id=row.id,
         drive_id=row.tenant_id,
         project_id=row.project_id,
-        job_state="stopped" if result is not None else row.status.value,
+        project_url=project_url(row.project_id),
+        job_state="stopped" if row.status in {JobStatus.SUCCEEDED, JobStatus.FAILED} else row.status.value,
         created_at=row.created_at.astimezone(UTC),
         stopped_at=row.finished_at.astimezone(UTC) if terminal and row.finished_at else None,
         progress=progress,
@@ -133,22 +138,29 @@ def list_import_jobs(
     created_after: Timestamp | None = None,
     created_before: Timestamp | None = None,
 ) -> JobPage:
-    """List recent media imports, newest first. Studio creates the project when an import succeeds."""
-    now = utcnow()
-    as_of = now
+    """List recent media imports, newest first. A legacy job is visible once it has an accessible project."""
+    as_of = utcnow()
     filters = ["jobs-v1", tenant_id, project_id, job_type, created_after, created_before]
     scope = hashlib.sha256(json.dumps(filters, default=str).encode()).digest()
     query = _imports(tenant_id)
     if cursor is not None:
         position, job_id = decode_cursor(cursor, scope, "text")
-        # Preserve the initial page's default time range across requests and ties.
-        stamp, anchor = position.split("|")
-        as_of, created_at = datetime.fromisoformat(stamp), datetime.fromisoformat(anchor)
-        query = query.where(tuple_(Job.created_at, Job.id) < (created_at, job_id))
+        # The signed snapshot fixes both default bounds and the admissible lookback for all subsequent pages.
+        try:
+            as_of, created_at = _CURSOR_DATES.validate_python(position.split("|"))
+            oldest = as_of - timedelta(days=30)
+        except (ValueError, OverflowError) as exc:
+            raise HTTPException(400, "Invalid pagination cursor.") from exc
+    else:
+        oldest = as_of - timedelta(days=30)
     since = created_after or as_of - timedelta(days=7)
     until = created_before or as_of
-    if since < now - timedelta(days=30) or since >= until:
+    if since < oldest or since >= until:
         raise HTTPException(400, "Invalid job date range. The maximum lookback is 30 days.")
+    if cursor is not None:
+        if not since < created_at < until:
+            raise HTTPException(400, "Invalid pagination cursor.")
+        query = query.where(tuple_(Job.created_at, Job.id) < (created_at, job_id))
     if job_type not in (None, "import/project_media"):
         return JobPage(data=[], pagination=Pagination())
     if project_id is not None:
@@ -188,7 +200,7 @@ def cancel_import_job(job_id: UUID, tenant_id: TenantId, db: DbSession) -> Respo
         .where(Job.id == job_id, Job.tenant_id == tenant_id, Job.kind == "studio_import")
         .with_for_update()
     )
-    if status is None:
+    if status is None or db.execute(_imports(tenant_id).where(Job.id == job_id)).first() is None:
         raise HTTPException(404, "Job not found.")
     if status != JobStatus.CANCELLED:
         cancel_job(job_id, tenant_id, db)

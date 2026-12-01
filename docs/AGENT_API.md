@@ -41,9 +41,16 @@ Set the API base URL to `/v1/descript` and send the same Studio bearer key. Nati
 | `GET /status` | Returns the authenticated workspace's UUID, name and adapter contract version. |
 | `GET /projects` | Lists this workspace's current projects, with name, direct folder and timestamp filters, sort direction and opaque keyset cursors. Supply the same filters and sort order on the next request. |
 | `GET /projects/{project_id}` | Returns the source inventory and current composition. A single-source Studio project exposes its project UUID as its composition UUID. |
+| `GET /jobs` | Lists this workspace's recent media imports. Filters include type, project and UTC creation bounds. The default lookback is seven days and the maximum is 30. Each cursor preserves the first page's time window. |
+| `GET /jobs/{job_id}` | Returns the import state, project UUID and a link that opens the project in Studio. Completed imports include the file name and verified media duration when available. |
+| `DELETE /jobs/{job_id}` | Cancels a queued import or requests cancellation at the running worker's next checkpoint. A repeated cancellation returns 204. A completed or failed job returns 409. |
 | `POST /export/transcript` | Downloads the edited composition in TXT, Markdown, HTML, RTF, DOCX or SRT. The attachment includes `X-Composition-Id`. |
 
-For example, send `{"project_id":"<Studio project UUID>","format":"docx","timecodes":{"on_paragraphs":true}}` to the transcript export route and save the response bytes. Omit `composition_id` to use the current cut or pass the full composition UUID, its five-character prefix, or the documented project/composition URL. Projects require a transcript before export. SRT cues use the edited timeline. Document timecodes can be added at paragraph breaks or at intervals.
+A new Studio media import reserves its project before the worker starts. Its link works while queued, during processing and after cancellation or failure. A historical import appears in the compatibility job list if it references a project the caller can still open. The native jobs API retains the complete native history.
+
+Set `VS_STUDIO_WEB_ORIGIN` to the browser-facing origin when the web app and API use different hosts. Loopback development defaults to `http://localhost:3100`. A signed-in owner can follow a project link directly. The current shared login flow redirects to the home page after sign-in, so a signed-out owner must reopen the project link.
+
+For example, send `{"project_id":"<Studio project UUID>","format":"docx","timecodes":{"on_paragraphs":true}}` to the transcript export route and save the response bytes. Omit `composition_id` to use the current cut or pass the full composition UUID, its five-character prefix, the Descript project/composition URL, or the Studio project link with an optional `?composition=<id>`. Projects require a transcript before export. SRT cues use the edited timeline. Document timecodes can be added at paragraph breaks or at intervals.
 
 Project records currently have one composition and lack creator and last-viewed metadata. Creator filtering and last-viewed sorting return a validation error. Studio's current word records carry text and timing. Speaker labels and marker-specific options produce no entries on these records. Share-page history is empty until Studio has a compatible publishing service. The public Descript reference also describes imports, agent jobs, search, publishing and partner operations. [Official API reference](https://help.descript.com/developers)
 

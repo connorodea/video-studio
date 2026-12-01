@@ -818,10 +818,37 @@ def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0) -> str:
     return url
 
 
+def _import_summary(project_id: uuid.UUID, upload_id: uuid.UUID, size: int, media_ms: int) -> dict:
+    return {
+        "kind": "studio_import",
+        "project_id": str(project_id),
+        "upload_id": str(upload_id),
+        "size_bytes": size,
+        "media_ms": media_ms,
+        "usage": [meter.charge("media_minutes", meter.minutes(media_ms))],
+    }
+
+
 def run_import(ctx: Context) -> dict:
+    from tempfile import TemporaryDirectory
+
+    from video_studio.studio.import_reservation import attached_source
+
+    with session_scope() as db:
+        existing = attached_source(db, ctx.job)
+    if existing:
+        return _import_summary(*existing)
+    work = ctx.dir / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix="import-", dir=work) as attempt_dir:
+        return _download_import(ctx, Path(attempt_dir) / "download")
+
+
+def _download_import(ctx: Context, got: Path) -> dict:
     from video_studio import upload_api
     from video_studio.db import Upload, UploadStatus
     from video_studio.ingest import UploadRejected, check_extension, clean_filename, part_path
+    from video_studio.studio.import_reservation import attached_source
     from video_studio.studio_api import ProjectCreate, make_project
 
     o = ctx.options
@@ -834,9 +861,6 @@ def run_import(ctx: Context) -> dict:
         plan = upload_api._plan(db, ctx.job.tenant_id)
     limit = upload_api.max_bytes(plan, name)
     ctx.stage("download", 0.05, "downloading")
-    work = ctx.dir / "work"
-    work.mkdir(parents=True, exist_ok=True)
-    got = work / "download"
     _get(o["url"], got, limit)
     size = got.stat().st_size
     if size == 0:
@@ -862,18 +886,24 @@ def run_import(ctx: Context) -> dict:
         except Exception as exc:
             detail = getattr(exc, "detail", None) or str(exc)
             raise RenderError(f"the file was refused: {detail}") from exc
-        project = make_project(
-            db, ctx.job.tenant_id, ProjectCreate(upload_id=upload_id, name=o.get("name"), folder=o.get("folder", "/"))
-        )
-        project_id, media_ms = project.id, project.duration_ms or 0
-    return {
-        "kind": "studio_import",
-        "project_id": str(project_id),
-        "upload_id": str(upload_id),
-        "size_bytes": size,
-        "media_ms": media_ms,
-        "usage": [meter.charge("media_minutes", meter.minutes(media_ms))],
-    }
+        from video_studio.studio.import_reservation import RESERVATION, attach
+
+        if RESERVATION in o:
+            attach(db, ctx.job, upload_id)
+            db.flush()
+            # A retry can find a source attached by another attempt while this upload was checked.
+            winner = attached_source(db, ctx.job)
+            if winner is None:
+                raise RenderError("the imported source is unavailable")
+            return _import_summary(*winner)
+        else:
+            project = make_project(
+                db,
+                ctx.job.tenant_id,
+                ProjectCreate(upload_id=upload_id, name=o.get("name"), folder=o.get("folder", "/")),
+            )
+        project_id, upload_id, media_ms = project.id, project.upload_id, project.duration_ms or 0
+    return _import_summary(project_id, upload_id, size, media_ms)
 
 
 def run_editing_stage(ctx: Context) -> dict:

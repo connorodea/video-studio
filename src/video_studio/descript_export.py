@@ -5,14 +5,14 @@ from __future__ import annotations
 import re
 import uuid
 from typing import Annotated, Literal, TypeVar
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StrictFloat
 from pydantic.json_schema import SkipJsonSchema
 
 from video_studio.api import DbSession, TenantId
-from video_studio.descript_http import DescriptRoute, error_responses
+from video_studio.descript_http import DescriptRoute, error_responses, project_url
 from video_studio.edit_ops import Edl
 from video_studio.studio import transcript
 from video_studio.studio.document_export import MEDIA_TYPES, render_document
@@ -64,15 +64,23 @@ def _select_composition(project_id: uuid.UUID, reference: str | None) -> None:
             parsed = urlsplit(reference)
         except ValueError:
             raise HTTPException(400, "Invalid composition URL.") from None
+        studio = urlsplit(project_url(project_id))
         parts = parsed.path.strip("/").split("/")
-        if (
-            parsed.scheme != "https"
-            or parsed.netloc.lower() != "web.descript.com"
-            or len(parts) != 2
-            or parts[0].lower() != str(project_id)
+        if parsed.scheme == "https" and parsed.netloc.lower() == "web.descript.com":
+            if len(parts) != 2 or parts[0].lower() != str(project_id):
+                raise HTTPException(400, "Invalid composition URL for this project.")
+            token = parts[1]
+        elif (parsed.scheme, parsed.netloc.lower(), parsed.path.lower()) == (
+            studio.scheme,
+            studio.netloc.lower(),
+            studio.path.lower(),
         ):
+            selections = parse_qs(parsed.query, keep_blank_values=True).get("composition", [str(project_id)])
+            if len(selections) != 1:
+                raise HTTPException(400, "Select one composition.")
+            token = selections[0]
+        else:
             raise HTTPException(400, "Invalid composition URL for this project.")
-        token = parts[1]
     token = token.lower()
     if token == str(project_id) or (re.fullmatch(r"[0-9a-f]{5}", token) and token == project_id.hex[:5]):
         return

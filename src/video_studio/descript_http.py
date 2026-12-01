@@ -1,6 +1,7 @@
 """Error responses for the alternate editing API. Native Studio routes keep their own errors."""
 
 from http import HTTPStatus
+from uuid import UUID
 
 from fastapi import Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -8,6 +9,13 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
+
+from video_studio.config import get_settings
+
+
+def project_url(project_id: UUID) -> str:
+    return f"{get_settings().web_origin}/projects/{project_id}"
+
 
 _CODES = {
     400: "invalid_input",

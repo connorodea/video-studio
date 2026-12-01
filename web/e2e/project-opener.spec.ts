@@ -1,0 +1,92 @@
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+
+// Run with the dashboard and API pointed at the same disposable, migrated PostgreSQL database.
+// E2E_PROJECT_PYTHON selects a Python with the Studio dependencies installed.
+test.skip(!process.env.E2E_PROJECT_TEST_DATABASE_URL, "Set E2E_PROJECT_TEST_DATABASE_URL for isolated project fixtures.");
+let fixture: { ready: string; pending: string; silent: string; ownerKey: string; otherKey: string };
+
+test.beforeAll(() => {
+  fixture = JSON.parse(execFileSync(process.env.E2E_PROJECT_PYTHON || "python3", ["e2e/project_opener_fixture.py"], {
+    env: { ...process.env, PYTHONPATH: resolve("../src") },
+    encoding: "utf8",
+  }));
+});
+
+async function login(page: Page, key: string) {
+  const response = await page.request.post("/api/auth", { data: { api_key: key } });
+  expect(response.status()).toBe(200);
+}
+
+test("a signed-out project link opens the login page", async ({ page }) => {
+  await page.goto(`/projects/${fixture.ready}`);
+  await expect(page.getByRole("heading", { name: "Log in with an API key" })).toBeVisible();
+});
+
+test("the primary composition shows the edited duration and words", async ({ page }) => {
+  await login(page, fixture.ownerKey);
+  for (const suffix of ["", `?composition=${fixture.ready.slice(0, 5)}`, `?composition=${fixture.ready}`]) {
+    await page.goto(`/projects/${fixture.ready}${suffix}`);
+    await expect(page.getByRole("heading", { name: "Interview rough cut" })).toBeVisible();
+    const composition = page.getByRole("region", { name: "Primary composition" });
+    await expect(composition.getByText("0:03")).toBeVisible();
+    await expect(composition.getByText("/Interviews")).toBeVisible();
+    const transcript = page.getByRole("region", { name: "Edited transcript" });
+    await expect(transcript.getByText("Keep this.", { exact: true })).toBeVisible();
+    expect((await page.content()).includes(fixture.ownerKey)).toBe(false);
+    await expect(page.getByText("Outtake.", { exact: false })).toHaveCount(0);
+  }
+});
+
+test("a project without a transcript can be renamed", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, fixture.ownerKey);
+  await page.goto(`/projects/${fixture.pending}`);
+  await expect(page.getByText("This project has no transcript yet.")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByText("Rename project", { exact: true }).click();
+  const name = page.getByLabel("Project name");
+  await name.fill("   ");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByText("Enter a name between 1 and 200 characters.")).toBeVisible();
+  await name.fill("Final interview");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByRole("heading", { name: "Final interview" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Final interview" })).toBeVisible();
+});
+
+test("a completed transcript with no words has a distinct empty state", async ({ page }) => {
+  await login(page, fixture.ownerKey);
+  await page.goto(`/projects/${fixture.silent}`);
+  await expect(page.getByText("This composition has no spoken words.")).toBeVisible();
+});
+
+test("missing projects, invalid compositions, and foreign workspaces reveal no project data", async ({ page }) => {
+  await login(page, fixture.ownerKey);
+  for (const path of [crypto.randomUUID(), "bad-id", `${fixture.ready}?composition=unknown`]) {
+    await page.goto(`/projects/${path}`);
+    await expect(page.getByRole("heading", { name: "Project not found" })).toBeVisible();
+  }
+  await login(page, fixture.otherKey);
+  await page.goto(`/projects/${fixture.ready}`);
+  await expect(page.getByRole("heading", { name: "Project not found" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Interview rough cut" })).toHaveCount(0);
+  await expect(page.getByText("Keep this.")).toHaveCount(0);
+});
+
+test("renaming uses the workspace signed in at save time", async ({ page }) => {
+  await login(page, fixture.ownerKey);
+  await page.goto(`/projects/${fixture.ready}`);
+  await page.getByText("Rename project", { exact: true }).click();
+  await page.getByLabel("Project name").fill("Changed from another workspace");
+  await login(page, fixture.otherKey);
+  await Promise.all([
+    page.waitForResponse((res) => res.request().method() === "POST" && res.url().endsWith(`/projects/${fixture.ready}`)),
+    page.getByRole("button", { name: "Save name" }).click(),
+  ]);
+  await login(page, fixture.ownerKey);
+  await page.goto(`/projects/${fixture.ready}`);
+  await expect(page.getByRole("heading", { name: "Interview rough cut" })).toBeVisible();
+});

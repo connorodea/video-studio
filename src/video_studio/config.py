@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     # The origin the API is reachable at (media links, llms.txt, Stripe return URLs). Stored without a trailing
     # slash; a blank value means unset.
     public_base_url: str = DEFAULT_PUBLIC_BASE_URL
+    studio_web_origin: str | None = None
 
     signing_secret: str = Field(default="", repr=False)
     signed_url_ttl_s: int = 900
@@ -259,6 +260,34 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_is_off(cls, v: object) -> object:
         return None if v in ("", None) else v
+
+    @field_validator("studio_web_origin")
+    @classmethod
+    def _web_origin(cls, value: str | None) -> str | None:
+        if not value or not value.strip():
+            return None
+        origin = value.strip().rstrip("/")
+        parts = urlsplit(origin)
+        if (
+            parts.scheme not in {"http", "https"}
+            or not parts.hostname
+            or parts.username is not None
+            or parts.password is not None
+            or parts.path
+            or parts.query
+            or parts.fragment
+        ):
+            raise ValueError("expected an HTTP(S) origin for the Studio web app")
+        _ = parts.port  # Validate the port before emitting links to clients.
+        return origin
+
+    @property
+    def web_origin(self) -> str:
+        if self.studio_web_origin:
+            return self.studio_web_origin
+        if urlsplit(self.public_base_url).hostname in LOOPBACK_HOSTS:
+            return "http://localhost:3100"
+        return self.public_base_url
 
     @field_validator("public_base_url", mode="after")
     @classmethod
