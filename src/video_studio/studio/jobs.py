@@ -179,11 +179,13 @@ def transcribe_source(ctx: Context, source: Source, work: Path, fraction: tuple[
         detected = "jv"
     labels = None
     if ctx.options.get("_transcribe_import") and words:
-        from video_studio.diarize import label_wav
+        from video_studio.diarize import supported_wav_labels
 
         ctx.stage("speakers", lo + (hi - lo) * 0.95, "grouping speakers")
         try:
-            labels = tuple(label_wav(wav, words))
+            estimated = supported_wav_labels(wav, words)
+            if estimated is not None:
+                labels = tuple(estimated)
         except (OSError, ValueError, ArithmeticError):
             log.warning("Speaker labels unavailable for imported media")
     ctx.on_progress(hi, "transcribed")
