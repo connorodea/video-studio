@@ -5,6 +5,7 @@ import logging
 import re
 import shutil
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
@@ -122,6 +123,14 @@ def model_input(spec):
     return [{"role": "user", "content": [{"type": "text", "text": instruction}]}]
 
 
+@dataclass(frozen=True)
+class UnmeteredDesignResponse:
+    """The runner can reconcile this response by ID even when its token counts are unusable."""
+
+    id: str
+    usage: None = None
+
+
 def local_design_response(client, settings, spec, timeout):
     """Ollama enforces JSON Schema on Chat Completions. Keep its actual response ID, model and token usage."""
     from anthropic.types import Message
@@ -155,11 +164,24 @@ def local_design_response(client, settings, spec, timeout):
         },
     )
     # Chat Completions counts cached input in prompt_tokens; native Studio records it separately.
-    usage = response["usage"]
-    total, output = usage["prompt_tokens"], usage["completion_tokens"]
-    cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
+    provider_id = response.get("id")
+    if (
+        not isinstance(provider_id, str)
+        or not provider_id.strip()
+        or len(provider_id) > 100
+        or not provider_id.isprintable()
+    ):
+        raise ValueError("The local model returned an invalid completion ID.")
+    usage = response.get("usage")
+    if not isinstance(usage, dict):
+        return UnmeteredDesignResponse(provider_id)
+    details = usage.get("prompt_tokens_details")
+    if details is not None and not isinstance(details, dict):
+        return UnmeteredDesignResponse(provider_id)
+    total, output = usage.get("prompt_tokens"), usage.get("completion_tokens")
+    cached = (details or {}).get("cached_tokens", 0)
     if any(type(count) is not int or count < 0 for count in (total, cached, output)) or cached > total:
-        raise ValueError("The local model returned invalid usage.")
+        return UnmeteredDesignResponse(provider_id)
     choices = response.get("choices", [])
     choice = choices[0] if isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict) else {}
     message = choice.get("message") or {}
@@ -171,11 +193,13 @@ def local_design_response(client, settings, spec, timeout):
         and not message.get("tool_calls")
         and not message.get("refusal")
     )
+    model = response.get("model")
     return Message.model_validate(
         {
             "type": "message",
-            "id": response["id"],
-            "model": response["model"],
+            "id": provider_id,
+            # An absent name must take the runner's unpriced-model path with the real completion ID.
+            "model": model if isinstance(model, str) else "",
             "role": "assistant",
             "content": [{"type": "text", "text": message["content"]}] if valid else [],
             "stop_reason": "end_turn" if valid else "refusal",

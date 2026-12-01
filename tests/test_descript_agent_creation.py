@@ -367,3 +367,42 @@ def test_local_card_wire_refuses_incomplete_and_conflicting_provider_results(cho
     )
     assert result.stop_reason == "refusal" and result.content == []
     assert result.usage.input_tokens == 12 and result.usage.output_tokens == 8
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected_note"),
+    [
+        ({"model": "qwen2.5:3b"}, "no usage reported"),
+        ({"model": "qwen2.5:3b", "usage": {}}, "no usage reported"),
+        (
+            {
+                "model": "qwen2.5:3b",
+                "usage": {"prompt_tokens": 4, "completion_tokens": 3, "prompt_tokens_details": {"cached_tokens": 5}},
+            },
+            "no usage reported",
+        ),
+        ({"usage": {"prompt_tokens": 4, "completion_tokens": 3}}, "no model reported"),
+        ({"model": None, "usage": {"prompt_tokens": 4, "completion_tokens": 3}}, "no model reported"),
+    ],
+)
+def test_incomplete_local_card_keeps_completion_id_for_reconciliation(
+    client, make_tenant, model, monkeypatch, metadata, expected_note
+):
+    monkeypatch.setenv("VS_AGENT_PROVIDER", "ollama")
+    monkeypatch.setenv("VS_AGENT_OLLAMA_MODEL", "qwen2.5:3b")
+    get_settings.cache_clear()
+    settings = get_settings()
+    raw = {"id": "chatcmpl-unmeasured", **metadata}
+    provider = model(raw)
+    monkeypatch.setattr(worker, "enqueue", lambda _: None)
+    tenant, headers = make_tenant()
+    res = client.post(ROUTE, headers=headers, json=REQUEST)
+    assert res.status_code == 201
+    job_id = UUID(res.json()["job_id"])
+    assert execute(job_id, settings, None, True) == JobStatus.FAILED
+    with session_scope() as db:
+        entry = db.scalars(select(AgentLedgerEntry).where(AgentLedgerEntry.tenant_id == UUID(tenant))).one()
+        assert (entry.state, entry.provider_message_id, entry.actual_micros) == ("uncertain", raw["id"], None)
+        assert entry.note == expected_note
+        assert count(db, Upload, tenant) == count(db, StudioUsage, tenant) == 0
+    assert len(provider.requests) == 1

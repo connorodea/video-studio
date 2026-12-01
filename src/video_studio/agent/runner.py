@@ -781,7 +781,8 @@ def _loop(
             budget.mark_uncertain(entry_id, "no usage reported", response.id)
             return stopped("unknown_usage", "failed")
         if response.model != settings.agent_priced_id:
-            budget.mark_uncertain(entry_id, f"model {response.model}", response.id)
+            note = f"model {response.model}" if response.model else "no model reported"
+            budget.mark_uncertain(entry_id, note, response.id)
             return stopped("unexpected_model", "failed")
         budget.settle(settings, entry_id, usage, response.id)
         _emit_for(
