@@ -244,13 +244,19 @@ def _render(attempt, settings, stage):
     if any(clip.mute for clip in graph.clips):
         transcript = Transcript(())
     else:
+        current_stage = "transcribe"
+
+        def set_stage(name):
+            nonlocal current_stage
+            current_stage = name
+
         ctx = Context(
             attempt,
             settings,
             stage,
-            lambda stage: _progress(attempt, 0.75, stage),
+            set_stage,
             lambda: False,
-            lambda f, _: _progress(attempt, f, "transcribe"),
+            lambda fraction, _: _progress(attempt, fraction, current_stage),
             plan.max_video_seconds * 1000,
         )
         transcript = transcribe_source(ctx, master.source, stage, (0.75, 0.96))

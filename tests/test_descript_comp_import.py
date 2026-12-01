@@ -101,7 +101,18 @@ def test_real_cut_receipt_files_usage_callback_and_replay(client, make_tenant, o
         assert "fixture-private" not in json.dumps(db.get_one(Job, jid).options)
         cb = db.scalar(select(WebhookDelivery).where(WebhookDelivery.job_id == jid))
         assert "fixture-callback-secret" not in cb.url and cb.descript_target
+    progress = []
+    update = comp_import._progress
+
+    def check_public_progress(attempt, fraction, stage):
+        update(attempt, fraction, stage)
+        progress.append(client.get(f"{JOBS}/{jid}", headers=auth).json()["progress"])
+
+    monkeypatch.setattr(comp_import, "_progress", check_public_progress)
     assert execute(jid, get_settings(), None, True) == JobStatus.SUCCEEDED
+    percentages = [event["percent"] for event in progress]
+    assert percentages == sorted(percentages)
+    assert [event["label"] for event in progress if event["percent"] >= 95] == ["Grouping speakers"] * 2
     assert sorted(calls) == ["/Blue.mp4", "/Red.mp4"] and listened == [(True, "en")]
     assert execute(jid, get_settings(), None, True) == JobStatus.SUCCEEDED and len(calls) == 2
     answer = client.get(f"{JOBS}/{jid}", headers=auth).json()["result"]
