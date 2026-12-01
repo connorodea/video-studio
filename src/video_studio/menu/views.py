@@ -42,6 +42,7 @@ from video_studio.menu.logic import (
     sparkline,
     status_chip,
 )
+from video_studio.menu.production import ProductionView
 
 STATUSES = ["all", "queued", "running", "succeeded", "failed", "cancelled"]
 
@@ -1086,4 +1087,5 @@ VIEW_CLASSES = {
     "templates": TemplatesView,
     "account": AccountView,
     "doctor": DoctorView,
+    "production": ProductionView,
 }

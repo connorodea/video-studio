@@ -678,9 +678,11 @@ def plan_cuts(template: Template | None, look: Look | None, effects: Effects | N
     """Plain xfade transitions on every scene cut, unless the pack's transitions cover the cuts or the job asked
     for hard cuts. Needs no effects pack, so a video always gets transitions."""
     _, name = resolve_look(template or get_template(DEFAULT_TEMPLATE), look)
-    if name is None or (effects is not None and effects.transitions):
+    if name is None:
         return []
-    return [CutFx(at_ms=c, name=name) for c in cuts_ms if c > 0]
+    return [
+        CutFx(at_ms=cut, name=name) for cut in cuts_ms if cut > 0 and (effects is None or not effects.covers_cut(cut))
+    ]
 
 
 def pack_warning(template: Template | None, look: Look | None, effects: Effects | None) -> str | None:
@@ -1060,7 +1062,8 @@ def run_pipeline(
             log.warning("effects: render failed with effects (%s); re-rendering without them", str(exc)[-300:])
             warnings.append("The film effects could not be rendered, so this video has plain transitions.")
             # Plain xfade transitions replace the pack's on the cuts, unless the job asked for hard cuts.
-            cuts = tl.cuts or plan_cuts(template, look, None, [v.start_ms for v in tl.visuals()[1:]])
+            defaults = plan_cuts(template, look, None, [v.start_ms for v in tl.visuals()[1:]])
+            cuts = sorted({c.at_ms: c for c in [*defaults, *tl.cuts]}.values(), key=lambda cut: cut.at_ms)
             tl = Timeline.model_validate({**tl.model_dump(mode="json"), "effects": None, "cuts": cuts})
             _write_json(tl_path, tl.model_dump(mode="json"))
             render_timeline(tl)
