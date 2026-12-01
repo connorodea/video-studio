@@ -34,6 +34,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "commissioning",
     "styles",
     "record",
+    "desktop",
     "anim",
     "production",
 )
