@@ -43,10 +43,11 @@ Set the API base URL to `/v1/descript` and send the same Studio bearer key. Nati
 | `GET /projects/{project_id}` | Returns the source inventory and current composition. A single-source Studio project exposes its project UUID as its composition UUID. |
 | `GET /search` | Finds project names, phrases in the edited transcript, and filenames attached to projects. Media links open the project with the file highlighted. |
 | `POST /jobs/import/project_media` | Creates a private project from one named audio or video file using a public HTTPS source or a signed direct upload. The worker verifies the media, transcribes it with a cached local Whisper model and records its duration. Poll the returned job ID. |
-| `GET /jobs` | Lists this workspace's recent media imports. Filters include type, project and UTC creation bounds. The default lookback is seven days and the maximum is 30. Each cursor preserves the first page's time window. |
-| `GET /jobs/{job_id}` | Returns the import state, project UUID and a link that opens the project in Studio. Completed imports include the file name and verified media duration when available. |
-| `DELETE /jobs/{job_id}` | Cancels a queued import or requests cancellation at the running worker's next checkpoint. A repeated cancellation returns 204. A completed or failed job returns 409. |
+| `GET /jobs` | Lists this workspace's recent media imports and editing jobs. Filters include type, project and UTC creation bounds. The default lookback is seven days and the maximum is 30. Each cursor preserves the first page's time window. |
+| `GET /jobs/{job_id}` | Returns the job state, project UUID and a link that opens the project in Studio. Completed editing jobs include the agent response and whether the timeline changed. Completed imports include the file name and verified media duration when available. |
+| `DELETE /jobs/{job_id}` | Cancels a queued import or editing job, or requests cancellation at the running worker's next checkpoint. A repeated cancellation returns 204. A completed or failed job returns 409. |
 | `GET /agent/models` | Lists available Studio editing models and aliases with relative cost tiers for the authenticated workspace. An unavailable agent returns an empty catalog. |
+| `POST /jobs/agent` | Queues a text instruction for an existing private project. Returns a job ID, conversation ID, project link and resolved model. |
 | `POST /edit_in_descript/schema` | An approved partner issues a single-use link for one WAV, MP3, MP4 or MOV source. The recipient signs in, selects a folder and confirms the import. |
 | `POST /export/transcript` | Downloads the edited composition in TXT, Markdown, HTML, RTF, DOCX or SRT. The attachment includes `X-Composition-Id`. |
 
@@ -56,7 +57,7 @@ For a URL import, send `{"project_name":"Field study","add_media":{"field.mp4":{
 
 For a partner handoff, configure `VS_DESCRIPT_PARTNER_HOSTS` with the issuing tenant UUID and its approved HTTPS hostnames. Send `{"partner_drive_id":"<issuer UUID>","project_schema":{"schema_version":"1.0.0","files":[{"uri":"https://media.example.com/field.mp4","name":"field.mp4"}]}}`. The response contains a link that expires in three hours. The file can start at zero. The initial request creates the link and redemption creates the project in the recipient's workspace. The same host rules apply to redirects.
 
-Model catalog entries come from the configured Studio provider and its budget. The default priced Haiku route has a low tier. Use `VS_AGENT_MODEL_COST_TIER` for a custom model. The native project instruction route remains available for editing. Compatibility agent jobs require support for the asynchronous contract.
+Model catalog entries come from the configured Studio provider and its budget. The default priced Haiku route has a low tier. Use `VS_AGENT_MODEL_COST_TIER` for a custom model. The native project instruction route remains available for editing. To edit a private project, send `{"project_id":"<project UUID>","prompt":"Remove the first three words."}` to `POST /jobs/agent`. A caller can also specify its composition and an available model ID. Reuse the same `Idempotency-Key` when retrying. Poll the job ID for the result. Use a new request to issue a new instruction. Creating a project from a prompt, resuming a prior conversation and per-job callbacks are currently unavailable.
 
 A new Studio media import reserves its project before the worker starts. Its link works while queued, during processing and after cancellation or failure. A historical import appears in the compatibility job list if it references a project the caller can still open. The native jobs API retains the complete native history.
 
