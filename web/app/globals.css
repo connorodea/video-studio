@@ -14,8 +14,8 @@
   --vs-faint: #646b78;
   --vs-line: #dde0e6;
   --vs-line-strong: #828b9a;
-  --vs-accent: #2b50bd;
-  --vs-accent-hover: #21419f;
+  --vs-accent: #1455c4;
+  --vs-accent-hover: #0e449f;
   --vs-on-accent: #fff;
   --vs-ring: #345ee0;
   --vs-success: #087451;
@@ -40,8 +40,8 @@
   --vs-faint: #9299a7;
   --vs-line: #2a2e36;
   --vs-line-strong: #667184;
-  --vs-accent: #a0b5ff;
-  --vs-accent-hover: #bdcaff;
+  --vs-accent: #9bc8ff;
+  --vs-accent-hover: #c2dcff;
   --vs-on-accent: #111c42;
   --vs-ring: #a0b5ff;
   --vs-success: #6fdeb1;
@@ -177,4 +177,25 @@ body {
   * {
     transition-duration: 0ms !important;
   }
+}
+
+
+/* The public entry page uses an atmospheric canvas around Studio's own preview frames. */
+.studio-entry {
+  background:
+    radial-gradient(ellipse at 90% 95%, #a3ded5a8 0%, transparent 45%),
+    radial-gradient(ellipse at 6% 74%, #74bde68f 0%, transparent 40%),
+    linear-gradient(158deg, #141e55 2%, #1853aa 49%, #75bfdb 100%);
+}
+
+.studio-entry-serif {
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+.studio-create-header {
+  background: linear-gradient(115deg, #e8eeff, #dcefff 55%, #dcefe9);
+}
+
+.dark .studio-create-header {
+  background: linear-gradient(115deg, #172544, #1a3156 60%, #204348);
 }

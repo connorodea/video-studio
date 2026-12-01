@@ -32,7 +32,7 @@ export default async function CreatePage() {
 
   return (
     <div className="space-y-8 pb-10 sm:space-y-10">
-      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 border-b border-line pb-5 sm:pb-6">
+      <header className="flex flex-wrap items-end justify-between studio-create-header gap-x-6 gap-y-4 rounded-2xl border border-line px-5 py-6 sm:px-7 sm:py-8">
         <div className="space-y-2">
           <h1 className="font-display text-[clamp(2rem,4vw,3rem)] leading-[1.05] font-semibold tracking-[-0.05em]">
             Video Studio
@@ -41,7 +41,7 @@ export default async function CreatePage() {
             Make a narrated short from a topic or add captions to your footage.
           </p>
         </div>
-        <Link href="/library" className={button.secondary}>
+        <Link href="/library" className={`${button.secondary} bg-surface`}>
           <Icon name="library" className="size-4 text-muted" />
           Library
         </Link>
