@@ -200,6 +200,8 @@ def tier_for(method: str, path: str) -> str:
         and path.rstrip("/").rsplit("/", 1)[-1] in _STUDIO_JOB_ACTIONS
     ):
         return "studio"
+    if method == "POST" and path.rstrip("/") == "/v1/descript/jobs/import/project_media":
+        return "studio"
     if method == "POST" and path.rstrip("/") in _LLM_PATHS:
         return "llm"
     return "write"

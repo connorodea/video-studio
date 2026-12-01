@@ -8,6 +8,9 @@ import math
 import re
 import zipfile
 from collections.abc import Sequence
+from itertools import groupby
+from operator import itemgetter
+from typing import Literal
 
 from video_studio.edit_ops import Word
 from video_studio.studio import transcript
@@ -39,27 +42,42 @@ def _clock(ms: int) -> str:
     return f"[{sign}{hours:02d}:{minutes:02d}:{seconds:02d}.{millis:03d}]"
 
 
-def _paragraphs(words: Sequence[Word], interval: int | None, on_paragraphs: bool, offset: int) -> list[str]:
-    # to_txt owns Studio's paragraph boundaries. Walk their original lengths to recover each word's timestamp.
-    paragraphs = transcript.to_txt(words).splitlines()[::2]
-    if not interval and not on_paragraphs:
-        return paragraphs
-    position = 0
+SpeakerMode = Literal["off", "changes", "every_paragraph"]
+
+
+def _paragraphs(turns, interval: int | None, on_paragraphs: bool, on_speakers: bool, mode: SpeakerMode, offset: int):
     previous_bucket = None
-    for i, paragraph in enumerate(paragraphs):
-        marked = []
-        length = 0
-        while length < len(paragraph):
-            word = words[position]
-            bucket = word.start_ms // interval if interval else None
-            if (on_paragraphs and length == 0) or (interval and bucket != previous_bucket):
-                marked.append(_clock(word.start_ms + offset))
-            marked.append(word.text)
-            length += len(word.text) + 1
-            previous_bucket = bucket
-            position += 1
-        paragraphs[i] = " ".join(marked)
-    return paragraphs
+    output = []
+    for speaker, words in turns:
+        for i, paragraph in enumerate(transcript.paragraphs(words)):
+            changed = speaker is not None and i == 0
+            label = speaker is not None and (mode == "every_paragraph" or mode == "changes" and changed)
+            marked = []
+            for j, word in enumerate(paragraph):
+                bucket = word.start_ms // interval if interval else None
+                if (j == 0 and (on_paragraphs or on_speakers and changed)) or (interval and bucket != previous_bucket):
+                    marked.append(_clock(word.start_ms + offset))
+                if j == 0 and label:
+                    marked.append(f"Speaker {speaker + 1}:")
+                marked.append(word.text)
+                previous_bucket = bucket
+            output.append(" ".join(marked))
+    return output
+
+
+def _subtitles(turns, mode: SpeakerMode, offset: int) -> bytes:
+    blocks = []
+    for speaker, words in turns:
+        shifted = [
+            Word(html.escape(w.text, quote=False), max(0, w.start_ms + offset), w.end_ms + offset)
+            for w in words
+            if w.end_ms + offset > 0
+        ]
+        for i, (start, end, text) in enumerate(transcript.cues(shifted)):
+            if speaker is not None and (mode == "every_paragraph" or mode == "changes" and i == 0):
+                text = f"Speaker {speaker + 1}: {text}"
+            blocks.append((start, end, text))
+    return transcript.srt_from_cues(blocks).encode()
 
 
 def _rtf_text(text: str) -> str:
@@ -101,6 +119,9 @@ def render_document(
     words: Sequence[Word],
     fmt: str,
     *,
+    speaker_labels: Sequence[int] | None = None,
+    speaker_mode: SpeakerMode = "changes",
+    on_speakers: bool = False,
     frequency_seconds: float | None = None,
     on_paragraphs: bool = False,
     offset_seconds: float = 0.0,
@@ -118,20 +139,20 @@ def render_document(
         if frequency_seconds <= 0:
             raise ValueError("frequency_seconds must be positive")
         interval = max(1, _milliseconds(frequency_seconds))
+    if speaker_labels is not None and len(speaker_labels) != len(words):
+        raise ValueError("speaker labels must match the words")
     clean = []
-    for word in words:
+    split_speakers = speaker_labels is not None and (speaker_mode != "off" or on_speakers)
+    for index, word in enumerate(words):
         text = " ".join(_INVALID_TEXT.sub("\ufffd", word.text).split())
         if text:
-            clean.append(Word(text, word.start_ms, word.end_ms))
+            speaker = speaker_labels[index] if split_speakers else None
+            clean.append((speaker, Word(text, word.start_ms, word.end_ms)))
+    turns = ((speaker, [word for _, word in group]) for speaker, group in groupby(clean, key=itemgetter(0)))
     if fmt == "srt":
-        captions = [
-            Word(html.escape(w.text, quote=False), max(0, w.start_ms + offset), w.end_ms + offset)
-            for w in clean
-            if w.end_ms + offset > 0
-        ]
-        return transcript.to_srt(captions).encode(), MEDIA_TYPES[fmt]
+        return _subtitles(turns, speaker_mode, offset), MEDIA_TYPES[fmt]
 
-    paragraphs = _paragraphs(clean, interval, on_paragraphs, offset)
+    paragraphs = _paragraphs(turns, interval, on_paragraphs, on_speakers, speaker_mode, offset)
     if fmt == "docx":
         return _docx(paragraphs), MEDIA_TYPES[fmt]
     if fmt == "html":

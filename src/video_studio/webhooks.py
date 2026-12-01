@@ -100,15 +100,21 @@ def sign(secret: str, timestamp: int, body: bytes) -> str:
 
 def payload(delivery_id: uuid.UUID, job: Job, settings: Settings) -> dict:
     base = settings.public_base_url.rstrip("/")
+    topic, error = job.topic, job.error
+    if job.kind == "studio_import":
+        from video_studio.studio.import_source import public_text
+
+        topic = public_text(topic, "Media import")
+        error = public_text(error, "The media import failed.")
     return {
         "id": str(delivery_id),
         "event": f"job.{job.status.value}",
         "job": {
             "id": str(job.id),
             "status": job.status.value,
-            "topic": job.topic,
+            "topic": topic,
             "template": job.template,
-            "error": job.error,
+            "error": error,
             "duration_ms": (job.result or {}).get("duration_ms"),
             "created_at": job.created_at.isoformat(),
             "finished_at": job.finished_at.isoformat() if job.finished_at else None,

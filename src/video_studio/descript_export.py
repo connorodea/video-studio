@@ -117,14 +117,20 @@ def export_transcript(body: ExportTranscript, tenant_id: TenantId, db: DbSession
         raise HTTPException(400, "Transcribe the project before exporting.")
     source = transcript.Transcript.from_json(project.transcript)
     words = source.words
+    labels = source.speaker_labels
     if project.edl is not None:
-        words = [word for _, word in transcript.edited_words(Edl.from_json(project.edl), words)]
+        kept = transcript.edited_words(Edl.from_json(project.edl), words)
+        words = [word for _, word in kept]
+        if labels is not None:
+            labels = tuple(labels[i] for i, _ in kept)
     timing = body.timecodes or Timecodes()
-    # Studio's current word records contain neither speakers nor markers.
     try:
         content, media_type = render_document(
             words,
             body.format,
+            speaker_labels=labels,
+            speaker_mode=body.include_speaker_labels,
+            on_speakers=timing.on_speakers,
             frequency_seconds=timing.frequency_seconds,
             on_paragraphs=timing.on_paragraphs,
             offset_seconds=timing.offset_seconds,

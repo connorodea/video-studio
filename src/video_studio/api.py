@@ -455,7 +455,21 @@ class JobOut(BaseModel):
 
 
 def _out(job: Job) -> JobOut:
-    return JobOut.model_validate(job, from_attributes=True)
+    out = JobOut.model_validate(job, from_attributes=True)
+    if job.kind == "studio_import":
+        from video_studio.studio.import_source import public_text
+
+        # Pre-encryption native imports stored the original URL in their options and sometimes their diagnostics.
+        if out.options:
+            out.options.pop("url", None)
+            for key in ("name", "filename", "folder"):
+                value = out.options.get(key)
+                if isinstance(value, str) and public_text(value, "") != value:
+                    out.options.pop(key)
+        out.topic = public_text(out.topic, "Media import")
+        out.error = public_text(out.error, "The media import failed.")
+        out.detail = public_text(out.detail, "Importing media")
+    return out
 
 
 def _owned_job(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> Job:
@@ -2153,6 +2167,7 @@ from video_studio.channel_api import router as _channel_router  # noqa: E402
 from video_studio.clips_api import router as _clips_router  # noqa: E402
 from video_studio.commissioning_api import router as _commissioning_router  # noqa: E402
 from video_studio.descript_export import router as _descript_export_router  # noqa: E402
+from video_studio.descript_import import router as _descript_import_router  # noqa: E402
 from video_studio.descript_jobs import router as _descript_jobs_router  # noqa: E402
 from video_studio.descript_project_list import router as _descript_project_list_router  # noqa: E402
 from video_studio.descript_projects import router as _descript_projects_router  # noqa: E402
@@ -2193,3 +2208,4 @@ app.include_router(_descript_project_list_router, prefix="/v1/descript")
 app.include_router(_descript_search_router, prefix="/v1/descript")
 app.include_router(_descript_export_router, prefix="/v1/descript")
 app.include_router(_descript_jobs_router, prefix="/v1/descript")
+app.include_router(_descript_import_router, prefix="/v1/descript")

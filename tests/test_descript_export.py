@@ -127,3 +127,39 @@ def test_rejects_invalid_json_types(client, cut, invalid):
     project_id, headers = cut
     response = client.post(URL, headers=headers, json={"project_id": project_id, "format": "txt", **invalid})
     assert response.status_code == 400 and response.json()["error"] == "invalid_input"
+
+
+def test_speakers_follow_the_edited_word_indices(client, cut):
+    project, headers = cut
+    with session_scope() as db:
+        row = db.get_one(StudioProject, uuid.UUID(project))
+        row.transcript = {
+            "words": [["One.", 0, 400], ["Two.", 500, 900], ["Three.", 1000, 1400]],
+            "speaker_labels": [0, 1, 0],
+        }
+        row.edl = Edl(1500, (Segment(500, 950, 0), Segment(0, 450, 450), Segment(500, 950, 900)), ()).to_json()
+    payload = {"project_id": project, "format": "txt", "composition_id": project[:5]}
+    result = client.post(URL, headers=headers, json={**payload, "timecodes": {"on_speakers": True}})
+    assert result.status_code == 200
+    assert result.text.splitlines()[::2] == [
+        "[00:00:00.000] Speaker 2: Two.",
+        "[00:00:00.450] Speaker 1: One.",
+        "[00:00:00.900] Speaker 2: Two.",
+    ]
+    hidden = client.post(URL, headers=headers, json={**payload, "include_speaker_labels": "off"})
+    assert hidden.text.strip() == "Two. One. Two."
+    subs = client.post(URL, headers=headers, json={**payload, "format": "srt"})
+    assert subs.text.count("Speaker 2: Two.") == 2 and "Speaker 1: One." in subs.text
+    assert "00:00:00,450 --> 00:00:00,850" in subs.text
+
+
+def test_missing_or_empty_labels_remain_optional(client, cut):
+    from video_studio.studio.transcript import Transcript
+
+    legacy = {"words": [["Old", 0, 30]], "language": "en", "model": "base"}
+    assert Transcript.from_json(legacy).to_json() == legacy
+    assert Transcript.from_json({"words": [], "speaker_labels": []}).speaker_labels == ()
+    with pytest.raises(ValueError):
+        Transcript.from_json({**legacy, "speaker_labels": [-1]})
+    with pytest.raises(ValueError):
+        Transcript.from_json({**legacy, "speaker_labels": [False]})

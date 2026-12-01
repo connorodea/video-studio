@@ -1,0 +1,137 @@
+"""URL import for one named sound or video file into a new private Studio project.
+
+Studio keeps one source per project. The file name and optional project name and folder are honored.
+Direct uploads, nested media references, existing projects, compositions, sharing and callbacks are unavailable.
+Public imports verify the media and transcribe it using a locally cached Whisper model.
+"""
+
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from video_studio.api import DbSession, TenantId
+from video_studio.db import Tenant
+from video_studio.descript_http import DescriptRoute, error_responses
+from video_studio.descript_jobs import get_import_job
+from video_studio.ingest import UploadRejected, check_extension, clean_filename
+from video_studio.studio.import_source import public_text
+from video_studio.studio_api import IdempotencyKey, ImportBody, submit_import
+
+router = APIRouter(route_class=DescriptRoute)
+
+
+# ISO 639-1 languages recognized by the native Whisper tokenizer; Whisper calls Javanese "jw".
+_IMPORT_LANGUAGES = frozenset(
+    "af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu ha he hi hr ht hu hy id "
+    "is it ja jv ka kk km kn ko la lb ln lo lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa "
+    "sd si sk sl sn so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo zh".split()
+)
+
+
+class ImportSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=12, max_length=2048)
+    language: str | None = Field(
+        default=None, pattern=r"^[a-z]{2}$", description="ISO 639-1 code, detected when omitted"
+    )
+
+    @field_validator("language")
+    @classmethod
+    def supported_language(cls, value):
+        if value is not None and value not in _IMPORT_LANGUAGES:
+            raise HTTPException(400, "This language is unavailable for transcription.")
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def supported_source(cls, data):
+        if isinstance(data, dict):
+            if "content_type" in data or "file_size" in data:
+                raise HTTPException(400, "Direct uploads are unavailable on this endpoint.")
+            if "tracks" in data:
+                raise HTTPException(400, "Multitrack sequence imports are unavailable.")
+        return data
+
+
+class ImportProjectMedia(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    add_media: dict[str, ImportSource] = Field(min_length=1, max_length=1)
+    project_name: str | None = Field(None, min_length=1, max_length=200)
+    folder_name: str = Field("/", max_length=200)
+    team_access: Literal["none"] = "none"
+
+    @model_validator(mode="before")
+    @classmethod
+    def supported_request(cls, data):
+        if isinstance(data, dict):
+            for key, message in (
+                ("project_id", "Import into an existing project is unavailable."),
+                ("workspace_name", "Named workspaces are unavailable."),
+                ("add_compositions", "Composition creation during import is unavailable."),
+                ("callback_url", "Job-specific callbacks are unavailable."),
+            ):
+                if key in data:
+                    raise HTTPException(400, message)
+            if data.get("team_access", "none") != "none":
+                raise HTTPException(400, "Only private project imports are available.")
+            if isinstance(data.get("add_media"), dict) and len(data["add_media"]) != 1:
+                raise HTTPException(400, "Provide exactly one audio or video source.")
+        return data
+
+
+class CreatedMediaImport(BaseModel):
+    job_id: UUID
+    drive_id: UUID
+    drive_name: str
+    project_id: UUID
+    project_url: str
+
+
+@router.post(
+    "/jobs/import/project_media",
+    status_code=201,
+    operation_id="importProjectMedia",
+    responses=error_responses(400, 409),
+)
+def create_import(
+    body: ImportProjectMedia, tenant_id: TenantId, db: DbSession, idempotency_key: IdempotencyKey = None
+) -> CreatedMediaImport:
+    """Create a project and queue a single HTTPS media source. Use the returned job ID to read the result."""
+    name, source = next(iter(body.add_media.items()))
+    if not name or clean_filename(name) != name or public_text(name, "") != name:
+        raise HTTPException(400, "Use a plain media filename without a folder or URL.")
+    if body.project_name and (
+        not body.project_name.strip()
+        or public_text(body.project_name, "") != body.project_name
+        or not body.project_name.isprintable()
+    ):
+        raise HTTPException(400, "Invalid project name.")
+    try:
+        check_extension(name)
+        native = ImportBody(url=source.url, filename=name, name=body.project_name, folder=body.folder_name)
+    except UploadRejected as exc:
+        raise HTTPException(400, str(exc)) from None
+    except ValidationError:
+        raise HTTPException(400, "Invalid source URL or project folder.") from None
+    try:
+        job = submit_import(native, tenant_id, db, idempotency_key, transcribe=True, language=source.language)
+    except HTTPException as exc:
+        if exc.status_code == 422:
+            raise HTTPException(400, "The source must be a public HTTPS media URL.") from None
+        raise
+    try:
+        status = get_import_job(job.id, tenant_id, db)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(409, "This import no longer has an accessible project.") from None
+        raise
+    tenant = db.get_one(Tenant, tenant_id)
+    return CreatedMediaImport(
+        job_id=job.id,
+        drive_id=tenant.id,
+        drive_name=tenant.name,
+        project_id=status.project_id,
+        project_url=status.project_url,
+    )

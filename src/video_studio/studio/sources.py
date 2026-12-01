@@ -102,12 +102,16 @@ def is_audio_upload(upload: Upload) -> bool:
 
 def new_name(base: str, taken: set[str]) -> str:
     """`base`, or `base (2)`, `base (3)` ... when a project of that name exists."""
+    base = base[:200]
     if base not in taken:
         return base
     n = 2
-    while f"{base} ({n})" in taken:
+    while True:
+        suffix = f" ({n})"
+        candidate = base[: 200 - len(suffix)] + suffix
+        if candidate not in taken:
+            return candidate
         n += 1
-    return f"{base} ({n})"
 
 
 def new_id() -> uuid.UUID:

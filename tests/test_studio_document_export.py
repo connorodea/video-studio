@@ -101,3 +101,19 @@ def test_empty_document(fmt):
 def test_invalid_timecodes_rejected(settings):
     with pytest.raises(ValueError):
         render_document([], "txt", **settings)
+
+
+@pytest.mark.parametrize("fmt", ["txt", "markdown", "html", "rtf", "docx", "srt"])
+def test_actual_speaker_turns_and_paragraph_modes(fmt):
+    words = [Word("Hello", 0, 100), Word("again", 2000, 2100), Word("Welcome", 2200, 2400)]
+
+    def read(mode):
+        raw, _ = render_document(words, fmt, speaker_labels=[0, 0, 1], speaker_mode=mode)
+        if fmt == "docx":
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                raw = archive.read("word/document.xml")
+        return raw.decode()
+
+    assert read("changes").count("Speaker 1") == 1 and read("changes").count("Speaker 2") == 1
+    assert read("every_paragraph").count("Speaker 1") == 2
+    assert "Speaker " not in read("off")

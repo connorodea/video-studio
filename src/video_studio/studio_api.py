@@ -146,8 +146,17 @@ def make_project(db: Session, tenant_id: uuid.UUID, body: ProjectCreate) -> Stud
             status.HTTP_422_UNPROCESSABLE_CONTENT, "give an upload_id or a job_id, not both and not neither"
         )
     if body.upload_id is not None:
-        upload = db.get(Upload, body.upload_id)
-        if upload is None or upload.tenant_id != tenant_id or upload.status != UploadStatus.READY:
+        upload = db.scalar(
+            select(Upload)
+            .where(
+                Upload.id == body.upload_id,
+                Upload.tenant_id == tenant_id,
+                Upload.status == UploadStatus.READY,
+                Upload.deleted_at.is_(None),
+            )
+            .with_for_update()
+        )
+        if upload is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "upload not found, or not ready")
         if upload_kind(upload.filename) == "image":
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "studio projects require video or audio")
@@ -181,6 +190,30 @@ def make_project(db: Session, tenant_id: uuid.UUID, body: ProjectCreate) -> Stud
 # ---------- jobs ----------
 
 
+def _replay(db: Session, tenant_id: uuid.UUID, kind: str, options: dict, key: str | None) -> JobOut | None:
+    from video_studio.studio.import_reservation import RESERVATION
+    from video_studio.studio.import_source import SEALED_SOURCE, source_url
+    from video_studio.tenant_secrets import SecretError
+
+    if not key:
+        return None
+    existing = db.scalar(select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == key))
+    if existing is None:
+        return None
+    original = dict(existing.options or {})
+    if existing.kind == kind == "studio_import":
+        original.pop(RESERVATION, None)
+        if SEALED_SOURCE in original:
+            try:
+                original["url"] = source_url(tenant_id, original)
+            except (SecretError, ValueError):
+                raise HTTPException(409, "The original import can no longer be replayed.") from None
+            original.pop(SEALED_SOURCE)
+    if existing.kind != kind or original != options:
+        raise HTTPException(409, "idempotency key reused with a different request")
+    return _out(existing)
+
+
 def queue(
     db: Session,
     tenant_id: uuid.UUID,
@@ -191,22 +224,15 @@ def queue(
 ) -> JobOut:
     """Queue a studio job after the plan's quota says yes. A repeated idempotency key answers with the first job."""
     from video_studio.studio.import_reservation import RESERVATION, reserve
+    from video_studio.studio.import_source import sealed_options
     from video_studio.usage import admit
     from video_studio.worker import enqueue
 
     # Admission takes the tenant row lock. Check for an existing request under that same lock.
     decision = admit(db, tenant_id, utcnow())
-    if idempotency_key:
-        existing = db.execute(
-            select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key)
-        ).scalar_one_or_none()
-        if existing is not None:
-            original = dict(existing.options or {})
-            if existing.kind == "studio_import":
-                original.pop(RESERVATION, None)
-            if existing.kind != kind or original != options:
-                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different request")
-            return _out(existing)
+    previous = _replay(db, tenant_id, kind, options, idempotency_key)
+    if previous is not None:
+        return previous
     if not decision.allowed:
         db.rollback()
         raise HTTPException(
@@ -216,7 +242,7 @@ def queue(
         )
     if kind == "studio_import":
         project = reserve(db, tenant_id, options)
-        options = {**options, RESERVATION: str(project.id)}
+        options = {**sealed_options(tenant_id, options), RESERVATION: str(project.id)}
     job = Job(
         tenant_id=tenant_id, topic=topic[:500] or kind, kind=kind, options=options, idempotency_key=idempotency_key
     )
@@ -325,14 +351,33 @@ def import_media(
 ) -> JobOut:
     """Fetch a media file from a public https link, check it like an upload, and make its project (the job's result
     has project_id). Links to private networks are refused."""
+    return submit_import(body, tenant_id, db, idempotency_key)
+
+
+def submit_import(
+    body: ImportBody,
+    tenant_id: uuid.UUID,
+    db: Session,
+    idempotency_key: str | None,
+    *,
+    transcribe: bool = False,
+    language: str | None = None,
+) -> JobOut:
     from video_studio.providers import netguard
     from video_studio.providers.base import ProviderError
 
+    options = body.model_dump()
+    if transcribe:
+        options.update(_transcribe_import=True, language=language)
+    # A retry of an accepted import must still work after its original host becomes unreachable.
+    previous = _replay(db, tenant_id, "studio_import", options, idempotency_key)
+    if previous is not None:
+        return previous
     try:
         netguard.require_public_https(body.url)
     except ProviderError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"cannot import that link: {exc}") from exc
-    return queue(db, tenant_id, "studio_import", body.url.split("?")[0][-120:], body.model_dump(), idempotency_key)
+    return queue(db, tenant_id, "studio_import", "Media import", options, idempotency_key)
 
 
 # ---------- projects ----------

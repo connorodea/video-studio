@@ -102,8 +102,13 @@ def _imports(tenant_id: UUID):
 def _public_job(row) -> ImportJob:
     progress = result = None
     if row.status == JobStatus.RUNNING:
-        # Only these two native labels represent an import stage. Details and errors can include a signed source URL.
-        label = {"download": "Downloading media", "check": "Checking media"}.get(row.stage, "Importing media")
+        # Expose stage names only. Native details and diagnostics can include private source data.
+        label = {
+            "download": "Downloading media",
+            "check": "Checking media",
+            "transcribe": "Transcribing media",
+            "speakers": "Grouping speakers",
+        }.get(row.stage, "Importing media")
         progress = ImportProgress(label=label, percent=round(max(0.0, min(row.progress, 1.0)) * 100))
     elif row.status == JobStatus.SUCCEEDED:
         ms = row.media_ms if type(row.media_ms) is int and row.media_ms >= 0 else row.duration_ms

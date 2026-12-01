@@ -141,6 +141,19 @@ def make_transcriber(settings: Settings, deadline: float, model: str):
     return whisper_transcriber(settings.model_copy(update={"upload_whisper_model": model}), deadline=deadline)
 
 
+def cached_import_model(name: str) -> str:
+    """Use an installed Whisper snapshot and tokenizer. A missing tokenizer would trigger a remote fallback."""
+    try:
+        from faster_whisper.utils import download_model
+
+        path = Path(download_model(name, local_files_only=True))
+    except (ImportError, OSError, ValueError):
+        raise RenderError("the offline transcription model is unavailable") from None
+    if not (path / "tokenizer.json").is_file() or not (path / "model.bin").is_file():
+        raise RenderError("the offline transcription model is incomplete")
+    return str(path)
+
+
 def transcribe_source(ctx: Context, source: Source, work: Path, fraction: tuple[float, float]) -> tr.Transcript:
     from video_studio.caption_pipeline import _transcribe_with_timeout, extract_audio, transcribe_timeout_s
 
@@ -153,11 +166,28 @@ def transcribe_source(ctx: Context, source: Source, work: Path, fraction: tuple[
     extract_audio(source.path, source.container, wav, ctx.timeout, source.duration_ms)
     ctx.on_progress(lo + (hi - lo) * 0.2, "listening")
     limit = transcribe_timeout_s(source.duration_ms)
-    fn = make_transcriber(ctx.settings, time.monotonic() + limit, model)
     language = ctx.options.get("language")
-    words, detected = _transcribe_with_timeout(fn, wav, language, True, limit)
+    engine_model = model
+    if ctx.options.get("_transcribe_import"):
+        if language != "en":
+            model = model.removesuffix(".en")
+        engine_model = cached_import_model(model)
+    fn = make_transcriber(ctx.settings, time.monotonic() + limit, engine_model)
+    engine_language = "jw" if ctx.options.get("_transcribe_import") and language == "jv" else language
+    words, detected = _transcribe_with_timeout(fn, wav, engine_language, True, limit)
+    if ctx.options.get("_transcribe_import") and detected == "jw":
+        detected = "jv"
+    labels = None
+    if ctx.options.get("_transcribe_import") and words:
+        from video_studio.diarize import label_wav
+
+        ctx.stage("speakers", lo + (hi - lo) * 0.95, "grouping speakers")
+        try:
+            labels = tuple(label_wav(wav, words))
+        except (OSError, ValueError, ArithmeticError):
+            log.warning("Speaker labels unavailable for imported media")
     ctx.on_progress(hi, "transcribed")
-    return tr.Transcript(tuple(words), detected or language, model)
+    return tr.Transcript(tuple(words), detected or language, model, labels)
 
 
 def write_transcript_files(directory: Path, transcript: tr.Transcript, edl: eo.Edl | None = None) -> None:
@@ -776,9 +806,18 @@ MAX_REDIRECTS = 3
 fetch_transport = None
 
 
+def _import_trace(event: str, fields: dict) -> None:
+    # HTTP Core debug traces would otherwise include redirect Location headers and raw transport exceptions.
+    if event.endswith("receive_response_headers.complete"):
+        fields["return_value"] = None
+    elif "exception" in fields:
+        fields["exception"] = type(fields["exception"]).__name__
+
+
 def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0) -> str:
     """Download `url` to `dest` over the address netguard checked (the name is looked up once, so a second answer cannot
     point it inward), following at most MAX_REDIRECTS and checking each hop. Returns the final URL."""
+    from contextlib import closing
     from urllib.parse import urljoin, urlsplit, urlunsplit
 
     import httpx
@@ -786,8 +825,8 @@ def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0) -> str:
     from video_studio.providers import netguard
 
     parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname:
-        raise RenderError("only https links can be imported")
+    if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.password is not None:
+        raise RenderError("only public https links without embedded credentials can be imported")
     port = parts.port or 443
     try:
         ip = netguard.public_addresses(parts.hostname, port)[0]
@@ -795,17 +834,25 @@ def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0) -> str:
         raise RenderError(f"cannot import that link: {exc}") from exc
     netloc = f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
     target = urlunsplit(("https", netloc, parts.path or "/", parts.query, ""))
-    with httpx.Client(timeout=30, follow_redirects=False, trust_env=False, transport=fetch_transport) as http:
-        with http.stream(
-            "GET", target, headers={"Host": parts.netloc}, extensions={"sni_hostname": parts.hostname}
-        ) as resp:
+    # Use the transport directly so HTTPX client logging and automatic client spans never record a signed URL.
+    request = httpx.Request(
+        "GET",
+        target,
+        headers={"Host": parts.netloc, "Accept-Encoding": "identity"},
+        extensions={"sni_hostname": parts.hostname, "timeout": httpx.Timeout(30).as_dict(), "trace": _import_trace},
+    )
+    with fetch_transport or httpx.HTTPTransport(trust_env=False) as transport:
+        with closing(transport.handle_request(request)) as resp:
             if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
                 if redirects >= MAX_REDIRECTS:
                     raise RenderError("the link redirects too many times")
                 return _get(urljoin(url, resp.headers["location"]), dest, max_bytes, redirects + 1)
             if resp.status_code != 200:
                 raise RenderError(f"the link answered {resp.status_code}")
-            size = int(resp.headers.get("content-length") or 0)
+            length = resp.headers.get("content-length")
+            if length is not None and (not length.isascii() or not length.isdecimal() or len(length) > 20):
+                raise RenderError("the media source returned an invalid content length")
+            size = int(length or 0)
             if size > max_bytes:
                 raise RenderError(f"the file is {size} bytes; this plan accepts {max_bytes}")
             written = 0
@@ -832,27 +879,40 @@ def _import_summary(project_id: uuid.UUID, upload_id: uuid.UUID, size: int, medi
 def run_import(ctx: Context) -> dict:
     from tempfile import TemporaryDirectory
 
-    from video_studio.studio.import_reservation import attached_source
+    from video_studio.studio.import_reservation import attached_source, transcription_project
 
     with session_scope() as db:
         existing = attached_source(db, ctx.job)
-    if existing:
-        return _import_summary(*existing)
     work = ctx.dir / "work"
     work.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="import-", dir=work) as attempt_dir:
-        return _download_import(ctx, Path(attempt_dir) / "download")
+        private = Path(attempt_dir)
+        summary = _import_summary(*existing) if existing else _download_import(ctx, private / "download")
+        if ctx.options.get("_transcribe_import"):
+            upload_id = uuid.UUID(summary["upload_id"])
+            with session_scope() as db:
+                project = transcription_project(db, ctx.job, upload_id)
+            if project.transcript is None:
+                source = locate(ctx.settings, project)
+                transcript = transcribe_source(ctx, source, private, (0.65, 0.96))
+                with session_scope() as db:
+                    project = transcription_project(db, ctx.job, upload_id)
+                    if project.transcript is None:
+                        project.transcript = transcript.to_json()
+        return summary
 
 
 def _download_import(ctx: Context, got: Path) -> dict:
     from video_studio import upload_api
     from video_studio.db import Upload, UploadStatus
-    from video_studio.ingest import UploadRejected, check_extension, clean_filename, part_path
-    from video_studio.studio.import_reservation import attached_source
+    from video_studio.ingest import UploadRejected, check_extension, finalize, is_audio, part_path
+    from video_studio.studio.import_reservation import RESERVATION, publish_verified
+    from video_studio.studio.import_source import filename, source_url
     from video_studio.studio_api import ProjectCreate, make_project
 
     o = ctx.options
-    name = clean_filename(o.get("filename") or o["url"].split("?")[0].rstrip("/").rsplit("/", 1)[-1] or "media")
+    url = source_url(ctx.job.tenant_id, o)
+    name = filename(o, url)
     try:
         check_extension(name)
     except UploadRejected as exc:
@@ -861,11 +921,26 @@ def _download_import(ctx: Context, got: Path) -> dict:
         plan = upload_api._plan(db, ctx.job.tenant_id)
     limit = upload_api.max_bytes(plan, name)
     ctx.stage("download", 0.05, "downloading")
-    _get(o["url"], got, limit)
+    try:
+        _get(url, got, limit)
+    except (RenderError, ProviderError):
+        raise
+    except Exception:
+        # Transport exceptions can contain the complete signed request or redirect URL.
+        raise RenderError("the media download failed") from None
     size = got.stat().st_size
     if size == 0:
         raise RenderError("the link gave an empty file")
     ctx.stage("check", 0.6, "checking the file")
+    if RESERVATION in o:
+        verified = got.with_name("verified")
+        try:
+            media, sha = finalize(got, verified, upload_api.max_seconds(plan, name), audio=is_audio(name))
+        except UploadRejected as exc:
+            raise RenderError(f"the file was refused: {exc}") from exc
+        return _import_summary(*publish_verified(ctx.job, ctx.settings, name, verified, media, sha, size))
+
+    # A native job submitted before reservations existed creates its project after upload completion.
     with session_scope() as db:
         upload = Upload(
             tenant_id=ctx.job.tenant_id,
@@ -886,22 +961,11 @@ def _download_import(ctx: Context, got: Path) -> dict:
         except Exception as exc:
             detail = getattr(exc, "detail", None) or str(exc)
             raise RenderError(f"the file was refused: {detail}") from exc
-        from video_studio.studio.import_reservation import RESERVATION, attach
-
-        if RESERVATION in o:
-            attach(db, ctx.job, upload_id)
-            db.flush()
-            # A retry can find a source attached by another attempt while this upload was checked.
-            winner = attached_source(db, ctx.job)
-            if winner is None:
-                raise RenderError("the imported source is unavailable")
-            return _import_summary(*winner)
-        else:
-            project = make_project(
-                db,
-                ctx.job.tenant_id,
-                ProjectCreate(upload_id=upload_id, name=o.get("name"), folder=o.get("folder", "/")),
-            )
+        project = make_project(
+            db,
+            ctx.job.tenant_id,
+            ProjectCreate(upload_id=upload_id, name=o.get("name"), folder=o.get("folder", "/")),
+        )
         project_id, upload_id, media_ms = project.id, project.upload_id, project.duration_ms or 0
     return _import_summary(project_id, upload_id, size, media_ms)
 
@@ -962,6 +1026,10 @@ def run(ctx: Context) -> dict:
         pid = uuid.UUID(project_id) if project_id else None
         if pid is not None and db.get(StudioProject, pid) is None:
             pid = None
+        if ctx.options.get("_transcribe_import"):
+            from video_studio.studio.import_reservation import transcription_project
+
+            transcription_project(db, ctx.job, uuid.UUID(summary["upload_id"]))
         meter.record(db, ctx.job.tenant_id, charges, ctx.job.id, pid)
     summary["charged"] = charges
     ctx.on_progress(1.0, "done")
