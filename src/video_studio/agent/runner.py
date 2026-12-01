@@ -627,7 +627,7 @@ def _loop(
         if usage is None:
             budget.mark_uncertain(entry_id, "no usage reported", response.id)
             return stopped("unknown_usage", "failed")
-        if not str(response.model).startswith(settings.agent_priced_id):
+        if response.model != settings.agent_priced_id:
             budget.mark_uncertain(entry_id, f"model {response.model}", response.id)
             return stopped("unexpected_model", "failed")
         budget.settle(settings, entry_id, usage, response.id)
