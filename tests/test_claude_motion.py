@@ -139,3 +139,59 @@ def test_missing_pack_gets_eased_native_fallback_and_iris_reveals_from_centre(ti
         assert pixel(frame) == pytest.approx(expect, abs=5)
     assert pixel(48) == pytest.approx(pixel(60), abs=4)
     assert pixel(48, 1, 1) == pytest.approx(pixel(36, 1, 1), abs=4)
+
+
+@pytest.mark.render
+def test_pack_transition_moves_with_beat_snapped_boundary_in_output(timeline, tmp_path, monkeypatch):
+    import hashlib
+
+    from video_studio.effects import beat_snapped_timeline
+    from video_studio.timeline import MusicFx, SfxFx
+
+    for asset, color in zip(timeline.assets, [(59, 72, 64), (55, 61, 98), (73, 58, 39)], strict=True):
+        Image.new("RGB", (240, 240), color).save(tmp_path / asset.path)
+    bed = tmp_path / "bed.wav"
+    flash = tmp_path / "flash.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=350:duration=3", str(bed)], check=True
+    )
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=white:s=240x240:r=24:d=0.5", str(flash)], check=True
+    )
+    assets = [
+        EffectAsset(
+            id=name,
+            kind=kind,
+            path=path.name,
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+            provenance=timeline.assets[0].provenance,
+        )
+        for name, kind, path in (("music", "music", bed), ("accent", "sfx", bed), ("flash", "transition", flash))
+    ]
+    pack = Effects(
+        seed="audio",
+        assets=assets,
+        music=MusicFx(asset_id="music", offset_ms=0),
+        beat_sync=True,
+        transitions=[TransitionFx(asset_id="flash", start_ms=1450, duration_ms=100, blend="screen")],
+        sfx=[SfxFx(asset_id="accent", start_ms=1450, duration_ms=150)],
+    )
+    tl = timeline.model_copy(
+        update={
+            "effects": pack,
+            "items": [
+                VisualClip(asset_id="v0", start_ms=0, duration_ms=1500, motion="none"),
+                VisualClip(asset_id="v1", start_ms=1500, duration_ms=1500, motion="none"),
+            ],
+        }
+    )
+    monkeypatch.setattr("video_studio.effects.beat_times", lambda path: [1.7])
+    retimed = beat_snapped_timeline(tl, pack, tmp_path)
+    assert retimed.visuals()[1].start_ms == 1700
+    assert retimed.effects.transitions[0].start_ms == 1650 and retimed.effects.sfx[0].start_ms == 1650
+    assert not retimed.cuts and retimed.effects.covers_cut(1700)
+    out = render(tl, tmp_path, tmp_path / "work", tmp_path / "out.mp4", effects_root=tmp_path)
+    gray = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-xerror", "-i", str(out), "-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-"]
+    )
+    assert len(gray) == 72 and gray[36] < 110 and gray[41] > 220 and gray[46] < 110

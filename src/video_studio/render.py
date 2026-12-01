@@ -601,7 +601,8 @@ def render(
             and not (fx and fx.covers_cut(v.start_ms))
         ]
         tl = tl.model_copy(update={"cuts": [*tl.cuts, *missing]})
-    tl = fxmod.beat_snapped_timeline(tl, fx, effects_root)
+    tl = fxmod.beat_snapped_timeline(tl.model_copy(update={"effects": fx}), fx, effects_root)
+    fx = tl.effects
     visuals = _check_visual_coverage(tl)
     fps = tl.fps
     if strict_video_assets and not strict_video_assets <= {

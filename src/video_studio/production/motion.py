@@ -63,10 +63,10 @@ def _run(args) -> int:
     try:
         timeline = Timeline.model_validate_json(args.timeline.read_bytes())
         result = apply_windows(timeline, read_input(args.cues), args.window)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=args.output.parent) as temporary:
-            temporary.write(result.model_dump_json(indent=2) + "\n")
-            temporary.flush()
-            os.link(temporary.name, args.output)
+        with tempfile.TemporaryDirectory(dir=args.output.parent) as staging:
+            temporary = Path(staging) / "timeline.json"
+            temporary.write_text(result.model_dump_json(indent=2) + "\n", encoding="utf-8")
+            os.link(temporary, args.output)
     except FileExistsError:
         print("production motion-cuts: choose a new output file", file=sys.stderr)
         return 1
