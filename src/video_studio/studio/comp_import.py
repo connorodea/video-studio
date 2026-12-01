@@ -96,7 +96,7 @@ def _fetch(attempt, stage, plan):
             info, sha = finalize(raw, verified, plan.max_upload_seconds, audio=True)
         else:
             info, sha = finalize(raw, verified, plan.max_upload_seconds, require_audio=False)
-        family = {".wav": "wav", ".mp3": "mp3", ".mkv": "matroska", ".webm": "matroska"}
+        family = {".flac": "flac", ".wav": "wav", ".mp3": "mp3", ".mkv": "matroska", ".webm": "matroska"}
         if info.container != family.get(Path(name).suffix.lower(), "mov"):
             raise RenderError("A source container does not match its filename.")
         size = verified.stat().st_size
@@ -141,6 +141,7 @@ def _store_uploads(db, tenant, files, *, master=None, master_ms=None):
                 id=media.id,
                 tenant_id=tenant.id,
                 filename=media.name,
+                content_type="audio/flac" if media.source.container == "flac" else None,
                 size_bytes=media.size,
                 received_bytes=media.size,
                 sha256=media.sha256,

@@ -45,6 +45,7 @@ MEDIA_TYPES = {
     ".webm": ({"video/webm"}, "matroska"),
     ".mkv": ({"video/x-matroska"}, "matroska"),
     ".mp3": ({"audio/mpeg", "audio/mp3"}, "mp3"),
+    ".flac": ({"audio/flac", "audio/x-flac"}, "flac"),
     ".wav": ({"audio/wav", "audio/x-wav", "audio/wave"}, "wav"),
     ".m4a": ({"audio/mp4", "audio/x-m4a"}, "mov"),
 }
@@ -354,6 +355,8 @@ def _publish(t: Transfer, part: Path) -> None:
                 raise HTTPException(503, "Source storage is temporarily unavailable. Retry the PUT.") from None
         verified.replace(dest)
         upload.status, upload.completed_at, upload.sha256 = UploadStatus.READY, utcnow(), sha
+        if media.container == "flac":
+            upload.content_type = "audio/flac"
         upload.received_bytes, upload.duration_ms, upload.container = t.size, media.duration_ms, media.container
         upload.width, upload.height, upload.has_audio = (
             getattr(media, "width", None),

@@ -108,7 +108,9 @@ def filtergraph(
             parts.append(f"[{base}]format=yuv420p[vout]")
     if source.has_audio:
         norm = "loudnorm=I=-16:TP=-1.5:LRA=11," if options.normalize else ""
-        parts.append(f"[ac]{norm}aresample=44100[aout]")
+        # Integer resampling keeps silent cuts encodable when loudnorm emits non-finite floats.
+        resample = "aresample=44100:osf=s32" if options.normalize else "aresample=44100"
+        parts.append(f"[ac]{norm}{resample}[aout]")
     return ";\n".join(parts)
 
 

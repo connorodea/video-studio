@@ -300,7 +300,7 @@ def _style(value: str | None) -> str | None:
 def upload_media(
     tenant_id: TenantId,
     db: DbSession,
-    file: Annotated[UploadFile, File(description="a video (mp4, mov, mkv, webm) or audio (wav, mp3, m4a) file")],
+    file: Annotated[UploadFile, File(description="a video (mp4, mov, mkv, webm) or audio (wav, mp3, m4a, flac) file")],
     name: Annotated[str | None, Form(max_length=200)] = None,
     folder: Annotated[str, Form(max_length=200)] = "/",
 ) -> ProjectOut:

@@ -70,6 +70,7 @@ _IMAGE_FORMATS: Final[dict[str, tuple[str, str, str]]] = {
     "webp": ("WEBP", "image/webp", ".webp"),
 }
 _AUDIO_CONTENT_TYPES: Final[dict[str, tuple[str, str]]] = {
+    "flac": ("audio/flac", ".flac"),
     "wav": ("audio/wav", ".wav"),
     "mp3": ("audio/mpeg", ".mp3"),
     "mov": ("audio/mp4", ".m4a"),
@@ -698,7 +699,7 @@ def _probe_music(path: Path, *, max_music_seconds: int) -> _ProbedMedia:
     try:
         family = ingest.sniff_audio(path)
     except ingest.UploadRejected as exc:
-        raise MediaLibraryValidationError("file is not a valid WAV, MP3, or M4A audio track") from exc
+        raise MediaLibraryValidationError("file is not a valid WAV, MP3, M4A or native FLAC audio track") from exc
 
     demuxer = ingest.AUDIO_FAMILY_DEMUXERS[family]
     info = _ffprobe_isolated(path, demuxer=demuxer)
@@ -716,8 +717,12 @@ def _probe_music(path: Path, *, max_music_seconds: int) -> _ProbedMedia:
 
     a_stream = audio_streams[0]
     a_codec = str(a_stream.get("codec_name") or "")
+    try:
+        ingest.check_native_flac(container, streams, a_codec)
+    except ingest.UploadRejected as exc:
+        raise MediaLibraryValidationError(str(exc)) from exc
     if a_codec not in ingest.AUDIO_CODECS:
-        raise MediaLibraryValidationError("unsupported audio codec; upload PCM WAV, MP3, AAC, or ALAC")
+        raise MediaLibraryValidationError("unsupported audio codec; upload PCM WAV, MP3, AAC, ALAC or native FLAC")
 
     try:
         duration_ms = round(float(fmt.get("duration") or a_stream.get("duration")) * 1000)

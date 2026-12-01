@@ -260,7 +260,7 @@ exceeded"}` with `Retry-After` until the next period; or a rate-limit `429`.
 
 #### Voiceovers
 
-Bring your own narration: upload a recording with `POST /v1/uploads` (a `.wav`, `.mp3` or `.m4a` file name makes
+Bring your own narration: upload a recording with `POST /v1/uploads` (a `.wav`, `.mp3`, `.m4a` or `.flac` file name makes
 it an audio upload), then create a job with `topic` and `voiceover_upload_id`. The job:
 
 - decodes the recording (ffmpeg, local file only, demuxer forced to what the upload check found) into 22.05 kHz
@@ -1249,7 +1249,7 @@ HTTP 201 identifies the same project immediately. Project creation options apply
 HTTP 400 identifies a filename already in the project or reserved by another running or queued import.
 After deleting an original, a new import can reuse its filename. The replacement receives a new asset ID.
 
-An existing-project import accepts WAV, MP3, M4A and the supported video containers. Its total source limits
+An existing-project import accepts WAV, MP3, M4A, native FLAC and the supported video containers. Its total source limits
 are 150 MiB and four minutes, subject to workspace upload and storage quotas. Studio verifies and transcribes the
 batch before it adds the originals together. A cancelled or failed batch adds no files or media charges. Input
 durations appear in the public job result. The authenticated native job result includes `source_asset_ids` and
@@ -1747,7 +1747,7 @@ Only for `reconciliation_required`, after you checked the channel. Body: `{"vide
 ### `POST /v1/uploads`
 
 Start a resumable upload of a source video (MP4, MOV, M4V, WebM or MKV with audio),
-a voiceover (WAV, MP3 or M4A), or a creative still image (PNG or JPEG).
+a voiceover (WAV, MP3, M4A or native FLAC), or a creative still image (PNG or JPEG).
 The file extension selects the content checks. The response reports the selected upload kind.
 
 Body: `{"filename": str (display only; never used as a path), "size_bytes": int > 0, "content_type": str?}`.
@@ -1817,9 +1817,10 @@ video is accepted, and the captioning job fills the rest with silence. `200` —
 `duration_ms`, `width`, `height`. `422` — rejected (the reason is
 in `detail` and in the upload's `error`; the file is deleted). `409` — not all bytes received yet, or another
 `complete` call is still checking the file (status `completing`; poll `GET` until it is `ready` or `rejected`).
-A voiceover is checked the same way with its own rules: magic bytes must be WAV (`RIFF…WAVE`), MP3 (`ID3` or an
-MPEG frame sync) or M4A (`ftyp`); the probe must find an audio track in PCM, MP3, AAC or ALAC at 8–192 kHz with
-1–8 channels, no video track (MP3 cover art is allowed), and a length between 1 s and `max_duration_s`.
+A native FLAC original starts with `fLaC` and contains exactly one FLAC audio stream. The other accepted audio
+families are WAV (`RIFF…WAVE`), MP3 (`ID3` or an MPEG frame sync) and M4A (`ftyp`). Studio probes the
+container and codec, and requires an 8–192 kHz sample rate, 1–8 channels and a duration from 1 s through
+`max_duration_s`. Studio treats embedded FLAC cover art as metadata and renders the project as audio. Drive music imports require audio without artwork streams.
 If the check fails for a reason that is not the file's (for example the object store is down) the upload goes
 back to `pending` and `complete` can be called again; a check interrupted by a crash is returned to `pending`
 by the worker's sweep after an hour.

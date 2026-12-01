@@ -840,7 +840,7 @@ def _check_voiceover(db: Session, tenant_id: uuid.UUID, upload_id: uuid.UUID, te
     max_ms = plan_for(db.get(Tenant, tenant_id)).max_video_seconds * 1000
     tail_ms = get_template(template).tail_ms
     if not is_audio(upload.filename):
-        problem = "this upload is a video; a voiceover is a .wav, .mp3 or .m4a upload"
+        problem = "this upload is a video; a voiceover is a .wav, .mp3, .m4a or .flac upload"
     elif (upload.duration_ms or 0) + tail_ms > max_ms:
         problem = (
             f"the voiceover is {upload.duration_ms / 1000:.1f} s; with the template's {tail_ms} ms closing hold the "

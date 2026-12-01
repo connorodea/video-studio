@@ -6,7 +6,7 @@ Protocol (similar to tus, without its headers):
   GET    /v1/uploads/{id}             received_bytes tells a client where to resume after a dropped connection
   POST   /v1/uploads/{id}/complete    sniff + sandboxed ffprobe + plan caps; status becomes ready or rejected
   DELETE /v1/uploads/{id}             delete the file (refused while a job is using it)
-Then POST /v1/jobs {"source_upload_id": id} makes a captioning job. An audio upload (.wav/.mp3/.m4a) is a
+Then POST /v1/jobs {"source_upload_id": id} makes a captioning job. An audio upload (.wav/.mp3/.m4a/.flac) is a
 voiceover instead: POST /v1/jobs {"topic": ..., "voiceover_upload_id": id} narrates a video with it.
 """
 
@@ -275,7 +275,7 @@ def complete_upload(upload_id: uuid.UUID, tenant_id: TenantId, db: DbSession) ->
     dest = source_path(s.data_dir, tenant_id, upload_id)
     try:
         kind = upload_kind(upload.filename)
-        options = {"audio": True} if kind == "audio" else {}
+        options = {"audio": True, "audio_filename": upload.filename} if kind == "audio" else {}
         if kind == "image":
             options = {"image_filename": upload.filename}
         media, sha = finalize(
@@ -303,6 +303,8 @@ def complete_upload(upload_id: uuid.UUID, tenant_id: TenantId, db: DbSession) ->
     upload = _owned(db, tenant_id, upload_id, lock=True)
     upload.status, upload.completed_at, upload.sha256 = UploadStatus.READY, utcnow(), sha
     upload.container, upload.duration_ms, upload.has_audio = media.container, media.duration_ms, kind != "image"
+    if media.container == "flac":
+        upload.content_type = "audio/flac"
     upload.width, upload.height = getattr(media, "width", None), getattr(media, "height", None)
     upload.check_started_at = None
     db.commit()

@@ -26,6 +26,7 @@ from video_studio.studio.import_source import SEALED_SOURCE, source_url
 KIND = "studio_drive_import"
 WAIT = "awaiting_drive_upload"
 TYPES = {
+    ".flac": ("music", "flac", {"audio/flac", "audio/x-flac"}),
     ".wav": ("music", "wav", {"audio/wav", "audio/x-wav", "audio/wave"}),
     ".mp3": ("music", "mp3", {"audio/mpeg", "audio/mp3"}),
     ".m4a": ("music", "mov", {"audio/mp4", "audio/x-m4a"}),

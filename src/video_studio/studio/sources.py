@@ -39,7 +39,14 @@ def probe(path: Path, container: str) -> Source:
     as the other way round."""
     info = ffprobe(path, demuxer=container)
     video = next(
-        (s for s in info["streams"] if s.get("codec_type") == "video" and s.get("codec_name") != "mjpeg"), None
+        (
+            s
+            for s in info["streams"]
+            if s.get("codec_type") == "video"
+            and s.get("codec_name") != "mjpeg"
+            and not (s.get("disposition") or {}).get("attached_pic")
+        ),
+        None,
     )
     audio = next((s for s in info["streams"] if s.get("codec_type") == "audio"), None)
     if video is None and audio is None:

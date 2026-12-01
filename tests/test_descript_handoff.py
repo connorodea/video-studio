@@ -180,7 +180,7 @@ def test_grants_scope_revocation_expiry_and_source_validation(client, partner, m
         "https://name@media.example.com/a.wav",
         "https://media.example.com:444/a.wav",
         "https://media.example.com/a.wav#fragment",
-        "https://media.example.com/a.flac",
+        "https://media.example.com/raw.aac",
     ]
     schemas = [
         *[body(partner[0], uri)["project_schema"] for uri in invalid_sources],

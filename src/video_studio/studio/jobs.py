@@ -982,6 +982,7 @@ def _download_import(ctx: Context, got: Path) -> dict:
                 verified,
                 upload_api.max_seconds(plan, name),
                 audio=is_audio(name),
+                audio_filename=name,
                 require_single_aac="_partner_drive" in o and Path(name).suffix.lower() == ".m4a",
             )
         except UploadRejected as exc:
