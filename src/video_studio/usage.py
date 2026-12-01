@@ -23,8 +23,8 @@ def edit_export_limit_ms(tenant: Tenant, settings: Settings) -> int:
 
 
 def lock_tenant(db: Session, tenant_id: uuid.UUID) -> Tenant:
-    """Queue admissions lock the workspace before a project or conversation."""
-    return db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
+    """Serialize admissions before project locks while permitting usage foreign-key checks."""
+    return db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update(key_share=True)).scalar_one()
 
 
 def current_usage(db: Session, tenant: Tenant, now: datetime) -> Usage:

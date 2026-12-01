@@ -352,7 +352,13 @@ def _render_cut_with_broll(
         return summary, records
 
 
-def run_render(ctx: Context, *, project: StudioProject | None = None, source: Source | None = None) -> dict:
+def run_render(
+    ctx: Context,
+    *,
+    project: StudioProject | None = None,
+    source: Source | None = None,
+    export_source_dir: Path | None = None,
+) -> dict:
     project = project or load_project(ctx.job)
     ctx.stage("read", 0.02, "finding the media")
     source = source or locate(ctx.settings, project)
@@ -423,6 +429,9 @@ def run_render(ctx: Context, *, project: StudioProject | None = None, source: So
     if full_length:
         finish = finish_master(ctx.settings, ctx.dir / name, summary["duration_ms"])
         summary["size_bytes"] = (ctx.dir / name).stat().st_size
+    if export_source_dir is not None:
+        # The finisher used the attempt-local source. Saved editor exports use its published path.
+        _timeline_files(ctx.dir, edl, source, words, project.name, export_source_dir / media.name)
     (ctx.dir / "cut.json").write_text(json.dumps(edl.to_json(), indent=2), encoding="utf-8")
     from video_studio.studio.editing_workflow import digest
 

@@ -50,6 +50,12 @@ def attach(db: Session, job: Job, upload_id: UUID) -> StudioProject:
         )
         .with_for_update()
     )
+    if active is None:
+        raise RenderError("the media import is no longer current")
+    # Storage quota admission locks the workspace before the project.
+    from video_studio.usage import lock_tenant
+
+    lock_tenant(db, job.tenant_id)
     project = db.scalar(
         select(StudioProject)
         .where(
@@ -59,7 +65,7 @@ def attach(db: Session, job: Job, upload_id: UUID) -> StudioProject:
         )
         .with_for_update()
     )
-    if active is None or project is None:
+    if project is None:
         raise RenderError("the media import is no longer current")
     upload = db.scalar(
         select(Upload).where(
@@ -136,8 +142,7 @@ def publish_verified(job: Job, settings, name: str, path: Path, media, sha: str,
             if project.upload_id != candidate_id:
                 db.delete(upload)
             else:
-                # Serialize storage admission against other imports and native uploads for this tenant.
-                tenant = db.scalar(select(Tenant).where(Tenant.id == job.tenant_id).with_for_update(key_share=True))
+                tenant = db.get_one(Tenant, job.tenant_id)
                 held = db.scalar(
                     select(func.coalesce(func.sum(Upload.size_bytes), 0)).where(
                         Upload.tenant_id == job.tenant_id, Upload.status.in_(HOLDING), Upload.id != candidate_id

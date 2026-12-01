@@ -93,6 +93,135 @@ def test_async_publish_real_artifacts_frozen_inputs_audio_selection_and_visibili
 
 
 @needs_ffmpeg
+@pytest.mark.parametrize("stale_retryable_error", [False, True])
+@pytest.mark.parametrize("backend", ["local", "s3"])
+def test_replaced_publish_attempt_cannot_change_result_or_download(
+    client, media_project, monkeypatch, stale_retryable_error, backend
+):
+    from datetime import timedelta
+
+    from video_studio import descript_publish_worker
+    from video_studio.db import utcnow
+    from video_studio.jobs import STALE_AFTER_S
+    from video_studio.storage import job_dir
+
+    drive, headers, pid = media_project
+    settings = get_settings()
+    objects = {}
+
+    class Store:
+        def put_file(self, key, path, content_type):
+            objects[key] = path.read_bytes()
+
+        def exists(self, key):
+            return key in objects
+
+        def get_file(self, key, path):
+            path.write_bytes(objects[key])
+
+    monkeypatch.setattr("video_studio.objectstore.from_settings", lambda _: Store())
+    monkeypatch.setattr(settings, "storage_backend", backend)
+    monkeypatch.setattr(worker, "enqueue", lambda _: None)
+    queued = client.post(POST, headers=headers, json={"project_id": pid})
+    assert queued.status_code == 201
+    jid = UUID(queued.json()["job_id"])
+    real_render = descript_publish_worker.render
+    checked = {}
+
+    def render_then_resume(ctx):
+        summary = real_render(ctx)
+        if ctx.job.attempts == 1:
+            with session_scope() as db:
+                db.get_one(Job, jid).heartbeat_at = utcnow() - timedelta(seconds=STALE_AFTER_S + 30)
+            assert execute(jid, settings, None, True) == JobStatus.SUCCEEDED
+            receipt = client.get(f"{JOBS}/{jid}", headers=headers).json()["result"]
+            checked["url"] = receipt["download_url"]
+            checked["bytes"] = client.get(checked["url"], headers=headers).content
+            ctx.on_stage("stale")
+            ctx.on_progress(0.3, "no longer owned")
+            (ctx.dir / summary["file"]).write_bytes(b"old attempt output")
+            if stale_retryable_error:
+                raise OSError("the first attempt could not finish")
+        return summary
+
+    monkeypatch.setattr(descript_publish_worker, "render", render_then_resume)
+    assert execute(jid, settings, None, False) == JobStatus.SUCCEEDED
+    result = client.get(checked["url"], headers=headers)
+    assert result.status_code == 200 and result.content == checked["bytes"]
+    assert result.content[4:8] == b"ftyp"
+    root = job_dir(settings.data_dir, UUID(drive), jid)
+    assert not list(root.glob("publish-*"))
+    assert (root / "source").is_file() and str(root / "source") in (root / "edit.otio").read_text()
+    with session_scope() as db:
+        job = db.get_one(Job, jid)
+        assert job.status == JobStatus.SUCCEEDED and job.attempts == 2
+        assert job.error is None and job.progress == 1 and job.detail == "done"
+        assert db.scalar(select(func.count()).select_from(StudioUsage).where(StudioUsage.job_id == jid)) == 2
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("competing_work", ["admission", "append"])
+def test_publish_metering_can_finish_during_same_project_write(client, media_project, monkeypatch, competing_work):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    import httpx
+
+    from tests.test_descript_import import LINK, _asr, _wav
+    from video_studio import descript_publish_jobs, descript_publish_worker
+    from video_studio.studio import comp_import, jobs
+
+    _, headers, pid = media_project
+    settings = get_settings()
+    monkeypatch.setattr(worker, "enqueue", lambda _: None)
+    first = client.post(POST, headers=headers, json={"project_id": pid})
+    assert first.status_code == 201
+    jid = UUID(first.json()["job_id"])
+    if competing_work == "append":
+        monkeypatch.setattr(jobs, "fetch_transport", httpx.MockTransport(lambda _: httpx.Response(200, content=_wav())))
+        _asr(monkeypatch, lambda *_: ([], "en"))
+        append_response = client.post(
+            f"{JOBS}/import/project_media",
+            headers=headers,
+            json={"project_id": pid, "add_media": {"Source.wav": {"url": LINK}}},
+        )
+        assert append_response.status_code == 201
+        append_id = UUID(append_response.json()["job_id"])
+    locked_project, locked_tenant = Event(), Event()
+    promote = descript_publish_worker._promote
+    contender = descript_publish_jobs if competing_work == "admission" else comp_import
+    lock_tenant = contender.lock_tenant
+
+    def note_admission(db, tenant):
+        result = lock_tenant(db, tenant)
+        locked_tenant.set()
+        return result
+
+    def wait_for_admission(*args):
+        locked_project.set()
+        assert locked_tenant.wait(10)
+        promote(*args)
+
+    monkeypatch.setattr(contender, "lock_tenant", note_admission)
+    monkeypatch.setattr(descript_publish_worker, "_promote", wait_for_admission)
+    with ThreadPoolExecutor(2) as pool:
+        rendered = pool.submit(execute, jid, settings, None, True)
+        assert locked_project.wait(20)
+        if competing_work == "admission":
+            competing = pool.submit(client.post, POST, headers=headers, json={"project_id": pid})
+        else:
+            competing = pool.submit(execute, append_id, settings, None, True)
+        assert rendered.result(timeout=20) == JobStatus.SUCCEEDED
+        if competing_work == "admission":
+            assert competing.result(timeout=20).status_code == 201
+        else:
+            assert competing.result(timeout=20) == JobStatus.SUCCEEDED
+
+    with session_scope() as db:
+        assert db.scalar(select(func.count()).select_from(StudioUsage).where(StudioUsage.job_id == jid)) == 2
+
+
+@needs_ffmpeg
 def test_publish_admission_cancellation_and_explicit_format_limits(client, media_project, make_tenant, monkeypatch):
     _, headers, pid = media_project
     monkeypatch.setattr(worker, "enqueue", lambda _: None)

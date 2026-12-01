@@ -5,6 +5,8 @@ import shutil
 import time
 import uuid
 from contextvars import copy_context
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from sqlalchemy import and_, func, or_, select, update
 
@@ -310,7 +312,7 @@ def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dic
     )
 
 
-def _run_studio_job(job: Job, settings: Settings, directory, on_progress) -> dict:
+def _run_studio_job(job: Job, settings: Settings, directory, on_progress, *, attempt_fenced: bool = False) -> dict:
     """A job of the agent video-editing API (video_studio.studio.jobs): transcribe, render, clips and so on."""
     from video_studio.studio.jobs import Context, run
 
@@ -318,12 +320,72 @@ def _run_studio_job(job: Job, settings: Settings, directory, on_progress) -> dic
         job,
         settings,
         directory,
-        lambda s: _set(job.id, stage=s),
-        lambda: _cancel_requested(job.id),
+        (lambda stage: _set_attempt(job, stage=stage)) if attempt_fenced else (lambda s: _set(job.id, stage=s)),
+        (lambda: _attempt_inactive(job)) if attempt_fenced else (lambda: _cancel_requested(job.id)),
         on_progress,
         _max_duration_ms(job.tenant_id, settings if job.kind in {"studio_render", "studio_publish"} else None),
     )
     return run(ctx)
+
+
+def _attempt_conditions(job: Job):
+    return (
+        Job.id == job.id,
+        Job.tenant_id == job.tenant_id,
+        Job.status == JobStatus.RUNNING,
+        Job.attempts == job.attempts,
+    )
+
+
+def _set_attempt(job: Job, **values: object) -> None:
+    with session_scope() as db:
+        db.execute(update(Job).where(*_attempt_conditions(job)).values(**values))
+
+
+def _attempt_inactive(job: Job) -> bool:
+    with session_scope() as db:
+        return db.scalar(select(Job.id).where(*_attempt_conditions(job), Job.cancel_requested.is_(False))) is None
+
+
+def _run_scoped_studio_job(job: Job, settings: Settings, final_attempt: bool) -> JobStatus:
+    """Complete adapter imports and editing turns that publish their own source and result records."""
+    status, result, error = JobStatus.SUCCEEDED, None, None
+    try:
+        root = job_dir(settings.data_dir, job.tenant_id, job.id)
+        root.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix="studio-delivery-", dir=root) as scratch:
+            # Storage writes for these jobs occur in their guarded Studio transactions.
+            result = _run_studio_job(
+                job,
+                settings,
+                Path(scratch),
+                lambda progress, detail: _set_attempt(job, progress=progress, detail=detail[:160]),
+                attempt_fenced=True,
+            )
+    except Cancelled:
+        status = JobStatus.CANCELLED
+    except (ProviderError, RenderError, OSError) as exc:
+        retryable = getattr(exc, "retryable", isinstance(exc, OSError))
+        status = JobStatus.QUEUED if retryable and not final_attempt else JobStatus.FAILED
+        error = str(exc)[:2000]
+    except Exception:
+        log.exception("Studio delivery failed for job %s", job.id)
+        status, error = JobStatus.FAILED, "The Studio job failed."
+
+    with session_scope() as db:
+        active = db.scalar(select(Job).where(Job.id == job.id, Job.tenant_id == job.tenant_id).with_for_update())
+        if active is None:
+            return JobStatus.FAILED
+        if active.attempts != job.attempts or active.status != JobStatus.RUNNING:
+            return active.status
+        active.status, active.error = status, error
+        if status != JobStatus.QUEUED:
+            active.finished_at = utcnow()
+        if status == JobStatus.SUCCEEDED:
+            active.result, active.stage, active.progress, active.detail = result, None, 1.0, "done"
+    if status == JobStatus.QUEUED:
+        raise RetryableJobError(error)
+    return status
 
 
 def _voiceover(job: Job, settings: Settings):
@@ -460,6 +522,11 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
     log.info("job started", extra={"attempt": job.attempts})
     from video_studio.templates import Look, get_template
 
+    if job.kind == "studio_publish":
+        from video_studio.descript_publish_worker import run_claimed
+
+        with _Heartbeat(job.id, job.attempts):
+            return run_claimed(job, settings, final_attempt)
     if job.kind == "studio_import" and (job.options or {}).get("_composition"):
         from video_studio.studio.comp_import import run_claimed
 
@@ -470,6 +537,12 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
 
         with _Heartbeat(job.id, job.attempts):
             return run_claimed(job, settings, final_attempt)
+    from video_studio.studio.import_reservation import RESERVATION
+
+    reserved_import = job.kind == "studio_import" and (job.options or {}).get(RESERVATION)
+    if job.kind == "studio_agent_edit" or reserved_import:
+        with _Heartbeat(job.id, job.attempts):
+            return _run_scoped_studio_job(job, settings, final_attempt)
     if job.kind == "studio_drive_import":
         from video_studio.studio.drive_import import run_claimed
 
@@ -570,23 +643,6 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
             return JobStatus.FAILED
     # Render intermediates are only needed while rendering; edits and exports reuse script, media and narration.
     shutil.rmtree(directory / "work", ignore_errors=True)
-    if job.kind == "studio_publish":
-        from video_studio.descript_publish_worker import finish
-
-        try:
-            return finish(job_id, job.attempts, summary)
-        except Exception:
-            log.exception("private publication activation failed for job %s", job_id)
-            if not final_attempt:
-                _set(job_id, status=JobStatus.QUEUED, error="Private publication could not be activated.")
-                raise RetryableJobError("Private publication could not be activated.") from None
-            _set(
-                job_id,
-                status=JobStatus.FAILED,
-                error="Private publication could not be activated.",
-                finished_at=utcnow(),
-            )
-            return JobStatus.FAILED
     _set(
         job_id,
         status=JobStatus.SUCCEEDED,

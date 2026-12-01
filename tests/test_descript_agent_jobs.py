@@ -53,6 +53,37 @@ def native_run_id(jid):
         return db.get_one(Job, UUID(jid)).agent_run_id
 
 
+def test_replaced_edit_attempt_cannot_change_completed_result(client, make_tenant, model, monkeypatch):
+    from video_studio.jobs import STALE_AFTER_S
+    from video_studio.studio import agent_job
+
+    tenant, auth = make_tenant()
+    pid = project(tenant)
+    monkeypatch.setattr(worker, "enqueue", lambda _: None)
+    script = model(text("The interview is ready."))
+    response = submit(client, auth, pid)
+    assert response.status_code == 201
+    jid = UUID(response.json()["job_id"])
+    settings = get_settings()
+    real_deliver = agent_job.deliver
+
+    def deliver_then_resume(job, settings):
+        if job.attempts == 1:
+            with session_scope() as db:
+                db.get_one(Job, jid).heartbeat_at = utcnow() - timedelta(seconds=STALE_AFTER_S + 30)
+            assert execute(jid, settings, None, True) == JobStatus.SUCCEEDED
+        return real_deliver(job, settings)
+
+    monkeypatch.setattr(agent_job, "deliver", deliver_then_resume)
+    assert execute(jid, settings, None, True) == JobStatus.SUCCEEDED
+    assert len(script.requests) == 1
+    assert client.get(f"{JOBS}/{jid}", headers=auth).json()["result"]["agent_response"] == "The interview is ready."
+    with session_scope() as db:
+        job = db.get_one(Job, jid)
+        assert job.status == JobStatus.SUCCEEDED and job.attempts == 2
+        assert job.error is None and job.result["agent_response"] == "The interview is ready."
+
+
 def test_public_edit_cut_undo_native_ledger_replay_and_scoped_reads(client, make_tenant, model, monkeypatch):
     tenant, auth = make_tenant()
     _, foreign = make_tenant()

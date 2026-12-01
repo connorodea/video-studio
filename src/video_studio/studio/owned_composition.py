@@ -65,7 +65,7 @@ class Receipt:
 
 
 def _tenant(db: Session, tenant_id: UUID) -> Tenant:
-    tenant = db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update())
+    tenant = db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update(key_share=True))
     if tenant is None:
         raise CompositionError("tenant unavailable")
     return tenant

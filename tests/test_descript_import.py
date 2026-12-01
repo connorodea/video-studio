@@ -148,6 +148,47 @@ def test_public_transcription_retry_reuses_the_verified_file_and_preserves_user_
     assert len(fetches) == 1 and languages == [None, None]
 
 
+@needs_ffmpeg
+def test_replaced_import_attempt_cannot_change_completed_result(client, make_tenant, monkeypatch):
+    from datetime import timedelta
+
+    from video_studio.db import utcnow
+    from video_studio.jobs import STALE_AFTER_S
+
+    _, headers = make_tenant()
+    response = _post(client, headers, monkeypatch)
+    assert response.status_code == 201
+    created = response.json()
+    jid, pid = UUID(created["job_id"]), UUID(created["project_id"])
+    settings = get_settings()
+    fetches, listens = [], []
+
+    def fetch(_):
+        fetches.append(True)
+        return httpx.Response(200, content=_wav())
+
+    def listen(*_):
+        listens.append(True)
+        if len(listens) == 1:
+            with session_scope() as db:
+                db.get_one(Job, jid).heartbeat_at = utcnow() - timedelta(seconds=STALE_AFTER_S + 30)
+            assert execute(jid, settings, None, True) == JobStatus.SUCCEEDED
+            return [Word("obsolete", 0, 400)], "en"
+        return [Word("verified", 0, 400)], "en"
+
+    monkeypatch.setattr(jobs, "fetch_transport", httpx.MockTransport(fetch))
+    _asr(monkeypatch, listen)
+    assert execute(jid, settings, None, True) == JobStatus.SUCCEEDED
+    assert len(fetches) == 1 and len(listens) == 2
+    assert client.get(f"/v1/descript/jobs/{jid}", headers=headers).json()["result"]["status"] == "success"
+    with session_scope() as db:
+        job = db.get_one(Job, jid)
+        assert job.status == JobStatus.SUCCEEDED and job.attempts == 2
+        assert job.error is None and job.result
+        assert db.get_one(StudioProject, pid).transcript["words"] == [["verified", 0, 400]]
+        assert db.scalar(select(func.count()).select_from(StudioUsage).where(StudioUsage.job_id == jid)) == 1
+
+
 @pytest.mark.parametrize(
     "changes,expected",
     [
@@ -282,8 +323,10 @@ def test_superseded_candidate_never_publishes_its_source(client, make_tenant, mo
             assert execute(jid, settings, None, True) == JobStatus.SUCCEEDED
         finally:
             release.set()
-        first.result(timeout=30)
+        assert first.result(timeout=30) == JobStatus.SUCCEEDED
     with session_scope() as db:
+        winner = db.get_one(Job, jid)
+        assert winner.status == JobStatus.SUCCEEDED and winner.attempts == 2 and winner.result
         assets = list(db.scalars(select(Upload).where(Upload.tenant_id == UUID(tenant))))
         assert len(assets) == 1 and assets[0].status == UploadStatus.READY
         usage = db.scalars(select(StudioUsage).where(StudioUsage.job_id == jid)).one()

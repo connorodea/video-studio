@@ -44,7 +44,7 @@ from video_studio.studio.source_composition import (
 )
 from video_studio.studio.sources import Source, probe
 from video_studio.studio.transcript import Transcript
-from video_studio.usage import current_usage, plan_for
+from video_studio.usage import current_usage, lock_tenant, plan_for
 
 
 @dataclass(frozen=True)
@@ -170,7 +170,7 @@ def _publish(attempt, settings, sources, master, rendered, transcript):
     files = [*sources.values(), master]
     with session_scope() as db:
         job = _active(db, attempt)
-        tenant = db.scalar(select(Tenant).where(Tenant.id == attempt.tenant_id).with_for_update())
+        tenant = lock_tenant(db, attempt.tenant_id)
         project = db.scalar(
             select(StudioProject)
             .where(
@@ -259,7 +259,7 @@ def _attach_sources(attempt, settings, stage, sources):
         transcripts[media.name] = transcript.to_json()
     with session_scope() as db:
         job = _active(db, attempt)
-        tenant = db.scalar(select(Tenant).where(Tenant.id == attempt.tenant_id).with_for_update())
+        tenant = lock_tenant(db, attempt.tenant_id)
         try:
             project = ready_project(db, tenant.id, UUID(job.options[RESERVATION]), lock=True)
             original = available_names(db, project, sources, publishing=True)
