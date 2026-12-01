@@ -1144,7 +1144,17 @@ def run_pipeline(
     )
     if sheet is not None:
         summary["research"] = _research_summary(job_dir, sheet)
-    if providers.media.name == "openrouter_image" and any(
+    if (
+        derived
+        and raw.get("provider") == "director"
+        and any(
+            item.get("provenance", {}).get("source") == "openrouter_image" and item["provenance"].get("engine")
+            for item in media
+        )
+    ):
+        # A derived edit reuses the parent's reviewed frames and makes no image dispatch of its own.
+        summary["media_cost_usd"] = 0.0
+    elif providers.media.name == "openrouter_image" and any(
         item.get("provenance", {}).get("source") == "openrouter_image" and item["provenance"].get("engine")
         for item in media
     ):

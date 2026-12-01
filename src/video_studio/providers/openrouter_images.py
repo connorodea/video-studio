@@ -263,6 +263,8 @@ class OpenRouterImageProvider:
                     raise _error(
                         f"{shot_id}: prior {row['status']} dispatch; reconcile the image ledger before retrying"
                     )
+                if _money(row["cost_usd"]) > _money(row["reserved_usd"]):
+                    raise _error(f"{shot_id}: billed above the quoted price; reconcile the image ledger")
                 if not dest.is_file() or hashlib.sha256(dest.read_bytes()).hexdigest() != row["sha256"]:
                     raise _error(f"{shot_id}: cached image missing or changed; restore the recorded image")
                 return ImageReceipt(
@@ -294,6 +296,9 @@ class OpenRouterImageProvider:
             body = self._post(payload, record)
             with _journal(directory) as rows:
                 rows[shot_id].update(record)
+            if _money(record["cost_usd"]) > self._unit:
+                record["status"] = "overcharged"
+                raise _error(f"{shot_id}: billed above the quoted price; reconcile the image ledger")
             if not isinstance(body["data"], list) or len(body["data"]) != 1:
                 raise ValueError("Expected exactly one generated image")
             data = base64.b64decode(body["data"][0]["b64_json"], validate=True)

@@ -83,7 +83,9 @@ add it as a separate asset in Studio. The input narration stem contains MPT's or
 Choose a new output directory. Without `--render`, the command writes the editable project.
 With `--render`, it also produces and checks `output.mp4`. Use the clean combined footage and
 timed SRT from the same MPT task. The source needs a Studio-supported canvas and a whole-number
-frame rate from 12 to 60 fps. The optional render uses local FFmpeg and makes no provider API calls.
+frame rate from 12 to 60 fps. Studio checks the MP4 and MP3 file contents and measures the decoded
+narration after MP3 encoder padding. The picture and narration must end within one video frame.
+The optional render uses local FFmpeg and makes no provider API calls.
 
 ### Writing and sourcing scenes
 

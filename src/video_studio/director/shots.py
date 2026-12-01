@@ -42,8 +42,10 @@ def run_shots(ctx: Ctx, feedback: str) -> ShotList:
     counts = [len(line.spoken.split()) for line in script.lines] if extended else []
     if extended and (problems := shot_budget_problems(counts)):
         raise ProviderError("; ".join(problems), retryable=False)
+    spoken_time = extended or ctx.deps.generated_images_only
     lines = "\n".join(
-        f"{i}. [{line.beat}] ({line_seconds(line.spoken if extended else line.text):.1f}s) {line.text}"
+        f"{i}. [{line.beat}] ({line_seconds(line.spoken if spoken_time else line.text):.1f}s) "
+        f"{line.spoken if ctx.deps.generated_images_only else line.text}"
         for i, line in enumerate(script.lines)
     )
     from video_studio.director.media import ai_available

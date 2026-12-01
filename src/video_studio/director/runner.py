@@ -252,6 +252,7 @@ def _require_same_request(state: State, ctx: Ctx) -> None:
     }
     if ctx.deps.generated_images_only:
         request["openrouter_image_model"] = ctx.settings.openrouter_image_model
+        request["openrouter_image_review_version"] = 1
         if state.path.exists() and (state.request is None or "openrouter_image_model" not in state.request):
             raise CheckpointError("brief", "image provider was not bound to the original request")
     fallback = getattr(ctx.deps, "fallback_media", None)
@@ -788,6 +789,12 @@ def run_director(
         _write(job_dir / "director" / "summary.json", partial)
         return partial
 
+    if ctx.deps.generated_images_only:
+        from video_studio.providers.openrouter_images import OpenRouterImageProvider
+
+        summary["media_cost_usd"] = float(
+            OpenRouterImageProvider.recorded_cost(ctx.dir / "candidates", job_id=job_dir.name)
+        )
     final_script = shots.final_script(ctx)
     summary.update(
         {

@@ -1,7 +1,10 @@
 import json
 import shutil
 import subprocess
+import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 
@@ -12,6 +15,7 @@ from video_studio.production import moneyprinter
 from video_studio.providers.base import ProviderError, Script
 from video_studio.providers.budget import FallbackMediaProvider
 from video_studio.providers.offline import EspeakTTS, ProceduralMediaProvider
+from video_studio.render import RenderError
 from video_studio.script_text import CustomScriptProvider
 from video_studio.templates import get_template
 from video_studio.timeline import Timeline
@@ -113,22 +117,32 @@ def test_native_timeline_uses_template_canvas_and_honors_positional_dimension_ov
 def task(tmp_path, monkeypatch):
     source = tmp_path / "mpt"
     source.mkdir()
-    for name in ("combined-2.mp4", "audio.mp3"):
-        (source / name).write_bytes(name.encode())
+    (source / "combined-2.mp4").write_bytes(b"\0\0\0\x18ftypisom")
+    (source / "audio.mp3").write_bytes(b"ID3")
     (source / "subtitle.srt").write_text(
         "1\r\n00:00:00,100 --> 00:00:00,600\r\nA clock.\r\n\r\n2\r\n00:00:01,000 --> 00:00:01,900\r\nThe bell."
     )
 
-    def probe(path):
+    def probe(path, *, demuxer):
         if path.suffix == ".mp3":
-            return {"streams": [{"codec_type": "audio", "duration": "2.02"}]}
+            assert demuxer == "mp3"
+            return {"streams": [{"codec_type": "audio", "codec_name": "mp3", "duration": "2.18"}]}
+        assert demuxer == "mov"
         return {
             "streams": [
-                {"codec_type": "video", "duration": "2.1", "width": 1080, "height": 1920, "avg_frame_rate": "30/1"}
+                {
+                    "codec_type": "video",
+                    "codec_name": "h264",
+                    "duration": "2.1",
+                    "width": 1080,
+                    "height": 1920,
+                    "avg_frame_rate": "30/1",
+                }
             ]
         }
 
-    monkeypatch.setattr(moneyprinter, "probe", probe)
+    monkeypatch.setattr(moneyprinter.ingest, "ffprobe", probe)
+    monkeypatch.setattr(moneyprinter, "_decoded_audio_ms", lambda path, picture_ms, frame_ms: 2090)
     return source
 
 
@@ -143,13 +157,13 @@ def test_import_reads_numbered_variant_and_preserves_native_caption_times(task, 
         ("The bell.", 1000, 900),
     ]
     assert timeline.visuals()[0].motion == "none"
+    assert timeline.audio()[0].duration_ms == 2090
     for asset in timeline.assets:
         assert (dest / asset.path).read_bytes() == (task / asset.path).read_bytes()
     assert cli.main(cmd) == 1 and "new output folder" in capsys.readouterr().err
 
 
-@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="local FFmpeg tools required")
-def test_import_renders_actual_picture_audio_and_timed_caption(tmp_path):
+def real_task(tmp_path, audio_seconds=1):
     source = tmp_path / "task"
     source.mkdir()
     subprocess.run(
@@ -164,7 +178,7 @@ def test_import_renders_actual_picture_audio_and_timed_caption(tmp_path):
             "-f",
             "lavfi",
             "-i",
-            "sine=frequency=440:duration=1",
+            f"sine=frequency=440:duration={audio_seconds}",
             "-map",
             "0:v:0",
             "-c:v",
@@ -177,6 +191,13 @@ def test_import_renders_actual_picture_audio_and_timed_caption(tmp_path):
         check=True,
     )
     (source / "subtitle.srt").write_text("1\n00:00:00,200 --> 00:00:00,800\nTick.")
+    return source
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="local FFmpeg tools required")
+@pytest.mark.parametrize("audio_seconds", [1.0, 1.02])
+def test_import_renders_actual_picture_audio_and_timed_caption(tmp_path, audio_seconds):
+    source = real_task(tmp_path, audio_seconds)
     dest = tmp_path / "project"
     assert cli.main(["production", "import-mpt", str(source), str(dest), "--render"]) == 0
     timeline = Timeline.model_validate_json((dest / "timeline.json").read_bytes())
@@ -188,6 +209,69 @@ def test_import_renders_actual_picture_audio_and_timed_caption(tmp_path):
         "h264",
         "aac",
     )
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="local FFmpeg tools required")
+@pytest.mark.parametrize("audio_seconds", [0.68, 1.10])
+def test_import_rejects_missing_or_truncated_narration(tmp_path, audio_seconds):
+    source = real_task(tmp_path, audio_seconds)
+    dest = tmp_path / "project"
+    with pytest.raises(ValueError, match="one frame"):
+        moneyprinter.import_task(source, dest, 1, False)
+    assert not dest.exists()
+
+
+@pytest.mark.parametrize("wrong_name", ["combined-2.mp4", "audio.mp3"])
+def test_import_rejects_a_wav_named_like_supported_media(task, tmp_path, wrong_name):
+    with wave.open(str(task / wrong_name), "wb") as stream:
+        stream.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        stream.writeframes(bytes(16000))
+    with pytest.raises(ValueError, match="MP[34]"):
+        moneyprinter.import_task(task, tmp_path / "project", 2, False)
+    assert not (tmp_path / "project").exists()
+
+
+def test_concurrent_imports_publish_one_whole_project(task, tmp_path, monkeypatch):
+    destination = tmp_path / "project"
+    both_ready = Barrier(2)
+    publish = moneyprinter._publish_project
+
+    def simultaneous(staged, dest):
+        both_ready.wait(timeout=10)
+        publish(staged, dest)
+
+    monkeypatch.setattr(moneyprinter, "_publish_project", simultaneous)
+
+    def attempt():
+        try:
+            return moneyprinter.import_task(task, destination, 2, False)
+        except ValueError as exc:
+            assert "new output folder" in str(exc)
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        imports = [pool.submit(attempt) for _ in range(2)]
+        winners = [outcome for future in imports if (outcome := future.result()) is not None]
+    assert len(winners) == 1
+    assert Timeline.model_validate_json((destination / "timeline.json").read_bytes()) == winners[0]
+    assert not list(tmp_path.glob(".studio-mpt-*"))
+
+
+def test_a_newly_created_empty_destination_keeps_its_inode(task, tmp_path, monkeypatch):
+    destination = tmp_path / "project"
+    publish = moneyprinter._publish_project
+    original = []
+
+    def after_external_creation(staged, dest):
+        dest.mkdir()
+        original.append(dest.stat())
+        publish(staged, dest)
+
+    monkeypatch.setattr(moneyprinter, "_publish_project", after_external_creation)
+    with pytest.raises(ValueError, match="new output folder"):
+        moneyprinter.import_task(task, destination, 2, False)
+    assert destination.stat().st_ino == original[0].st_ino
+    assert not list(destination.iterdir())
 
 
 @pytest.mark.parametrize("failure", ["missing", "late cue", "overlapping", "missing narration", "failed render"])
@@ -205,7 +289,7 @@ def test_import_does_not_publish_partial_project(task, tmp_path, monkeypatch, fa
     else:
 
         def fail(*args):
-            raise moneyprinter.RenderError("failed")
+            raise RenderError("failed")
 
         monkeypatch.setattr(moneyprinter, "render", fail)
     dest = tmp_path / "studio"

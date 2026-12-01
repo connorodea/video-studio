@@ -132,7 +132,11 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[st
                 path=c.file,
                 sha256=c.sha256,
                 provenance=Provenance(
-                    source=cand.source, license=cand.license or "unknown", url=cand.page, author=cand.author
+                    source=cand.source,
+                    license=cand.license or "unknown",
+                    url=cand.page,
+                    author=cand.author,
+                    engine=ctx.settings.openrouter_image_model if ctx.deps.generated_images_only else None,
                 ),
             )
         )

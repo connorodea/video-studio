@@ -10,20 +10,32 @@ import tempfile
 from fractions import Fraction
 from pathlib import Path
 
+from video_studio import ingest
 from video_studio.clips import parse_srt
-from video_studio.render import RenderError, probe, render, verify_output
+from video_studio.render import cpu_limits, render, verify_output
 from video_studio.timeline import Asset, AudioClip, Caption, Provenance, Timeline, VisualClip
 
 
 def _load_track(file: Path, kind: str):
+    if kind == "video":
+        if ingest.sniff(file) != "isobmff":
+            raise ValueError(f"{file.name} must contain MP4 video")
+        demuxer, codecs = "mov", ingest.VIDEO_CODECS
+    else:
+        if ingest.sniff_audio(file) != "mp3":
+            raise ValueError(f"{file.name} must contain MP3 audio")
+        demuxer, codecs = "mp3", {"mp3"}
+    info = ingest.ffprobe(file, demuxer=demuxer)
     streams = [
         s
-        for s in probe(file)["streams"]
+        for s in info.get("streams", [])
         if s["codec_type"] == kind and not s.get("disposition", {}).get("attached_pic")
     ]
     if len(streams) != 1:
         raise ValueError(f"{file.name} must contain one {kind} track")
     stream = streams[0]
+    if stream.get("codec_name") not in codecs:
+        raise ValueError(f"{file.name} has an unsupported {kind} codec")
     try:
         length = round(Fraction(stream["duration"]) * 1000)
     except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
@@ -31,6 +43,47 @@ def _load_track(file: Path, kind: str):
     if length <= 0:
         raise ValueError(f"{file.name} has an empty {kind} track")
     return stream, length
+
+
+def _decoded_audio_ms(path: Path, picture_ms: int, frame_ms: Fraction) -> int:
+    """Count decoded narration time after MP3 priming and padding. Stop once an overrun is certain."""
+    limit_s = float((picture_ms + 2 * frame_ms) / 1000)
+    timeout = max(30, min(900, round(limit_s)))
+    cmd = [
+        "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "1",
+        "-stats_period", "3600", "-progress", "pipe:1",
+        "-protocol_whitelist", "file", "-f", "mp3", "-i", str(path),
+        "-map", "0:a:0", "-af", "asetpts=N/SR/TB", "-t", f"{limit_s:.6f}", "-f", "null", "-",
+    ]  # fmt: skip
+    result = subprocess.run(cmd, capture_output=True, timeout=timeout, preexec_fn=cpu_limits(timeout))
+    if result.returncode:
+        raise ValueError("MoneyPrinterTurbo narration could not be decoded")
+    for line in reversed(result.stdout.splitlines()):
+        key, _, elapsed = line.partition(b"=")
+        if key == b"out_time_us" and elapsed.isdigit():
+            return round(Fraction(int(elapsed), 1000))
+    raise ValueError("MoneyPrinterTurbo narration has no decoded duration")
+
+
+def _publish_project(staged: Path, destination: Path) -> None:
+    """Publish the full directory in one step, including when another process creates an empty destination."""
+    if os.name == "nt":
+        # Windows rename already fails if the destination exists.
+        staged.rename(destination)
+        return
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    src, dest = os.fsencode(staged), os.fsencode(destination)
+    if sys.platform == "darwin":
+        result = libc.renamex_np(src, dest, 4)  # RENAME_EXCL
+    elif sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        result = libc.renameat2(-100, src, -100, dest, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    else:
+        raise OSError("This platform does not support exclusive directory publication")
+    if result:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), destination)
 
 
 def _asset(file: Path, kind: str, asset_id: str):
@@ -65,16 +118,17 @@ def import_task(source: Path, destination: Path, variant: int, render_video: boo
             shutil.copyfile(source / name, staging / name)
         picture, audio, srt = (staging / name for name in names)
         video_stream, duration = _load_track(picture, "video")
-        _, audio_duration = _load_track(audio, "audio")
+        _load_track(audio, "audio")
         try:
             fps = Fraction(video_stream["avg_frame_rate"])
         except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
             raise ValueError("Invalid MoneyPrinterTurbo picture frame rate") from exc
-        if fps.denominator != 1:
-            raise ValueError("Studio requires a whole-number frame rate")
-        # MP3 encoder padding and frame rounding can differ by a fraction of a second.
-        if abs(audio_duration - duration) > 150:
-            raise ValueError("Combined picture and narration have different durations")
+        if fps.denominator != 1 or not 12 <= fps <= 60:
+            raise ValueError("Studio requires a whole-number frame rate from 12 to 60 fps")
+        frame_ms = 1000 / fps
+        audio_duration = _decoded_audio_ms(audio, duration, frame_ms)
+        if audio_duration <= 0 or abs(audio_duration - duration) > frame_ms:
+            raise ValueError("Combined picture and decoded narration differ by more than one frame")
         cues = parse_srt(srt.read_text(encoding="utf-8-sig"))
         if not cues:
             raise ValueError("MoneyPrinterTurbo subtitle.srt contains no timed cues")
@@ -101,14 +155,17 @@ def import_task(source: Path, destination: Path, variant: int, render_video: boo
             output = staging / "output.mp4"
             render(timeline, staging, Path(temp) / "render", output)
             verify_output(output, timeline)
-        staging.rename(destination)
+        try:
+            _publish_project(staging, destination)
+        except FileExistsError:
+            raise ValueError(f"Choose a new output folder: {destination}") from None
     return timeline
 
 
 def _run(args):
     try:
         timeline = import_task(args.task_dir, args.output_dir, args.variant, args.render)
-    except (ValueError, OSError, subprocess.SubprocessError, RenderError) as exc:
+    except (ValueError, OSError, subprocess.SubprocessError, RuntimeError) as exc:
         print(f"MoneyPrinterTurbo import failed: {exc}", file=sys.stderr)
         return 1
     print(
