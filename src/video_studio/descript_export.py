@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import re
 import uuid
-from typing import Literal
+from typing import Annotated, Literal, TypeVar
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StrictFloat
+from pydantic.json_schema import SkipJsonSchema
 
 from video_studio.api import DbSession, TenantId
-from video_studio.descript_http import DescriptRoute
+from video_studio.descript_http import DescriptRoute, error_responses
 from video_studio.edit_ops import Edl
 from video_studio.studio import transcript
 from video_studio.studio.document_export import MEDIA_TYPES, render_document
@@ -21,23 +22,36 @@ router = APIRouter(route_class=DescriptRoute)
 Format = Literal["txt", "markdown", "html", "rtf", "docx", "srt"]
 
 
+_Value = TypeVar("_Value")
+
+
+def _provided(value):
+    if value is None:
+        raise ValueError("Omit optional fields without values.")
+    return value
+
+
+# A missing optional field uses its default. The public contract does not accept JSON null.
+OptionalField = Annotated[_Value | SkipJsonSchema[None], BeforeValidator(_provided)]
+
+
 class Timecodes(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    frequency_seconds: float | None = Field(default=None, gt=0)
-    on_paragraphs: bool = False
-    on_speakers: bool = False
-    on_markers: bool = False
-    offset_seconds: float = 0.0
+    frequency_seconds: OptionalField[Annotated[StrictFloat, Field(gt=0)]] = None
+    on_paragraphs: StrictBool = False
+    on_speakers: StrictBool = False
+    on_markers: StrictBool = False
+    offset_seconds: StrictFloat = 0.0
 
 
 class ExportTranscript(BaseModel):
     model_config = ConfigDict(extra="forbid")
     project_id: uuid.UUID
-    composition_id: str | None = Field(default=None, min_length=1, max_length=2048)
+    composition_id: OptionalField[Annotated[str, Field(min_length=1, max_length=2048)]] = None
     format: Format
     include_speaker_labels: Literal["off", "changes", "every_paragraph"] = "changes"
-    include_markers: bool = False
-    timecodes: Timecodes | None = None
+    include_markers: StrictBool = False
+    timecodes: OptionalField[Timecodes] = None
 
 
 def _select_composition(project_id: uuid.UUID, reference: str | None) -> None:
@@ -68,14 +82,19 @@ def _select_composition(project_id: uuid.UUID, reference: str | None) -> None:
 @router.post(
     "/export/transcript",
     response_class=Response,
+    operation_id="exportTranscript",
     responses={
+        **error_responses(400, 403),
         200: {
-            "content": {mime: {} for mime in MEDIA_TYPES.values()},
+            "content": {
+                mime: {"schema": {"type": "string", **({"format": "binary"} if fmt == "docx" else {})}}
+                for fmt, mime in MEDIA_TYPES.items()
+            },
             "headers": {
                 "Content-Disposition": {"schema": {"type": "string"}},
                 "X-Composition-Id": {"schema": {"type": "string", "format": "uuid"}},
             },
-        }
+        },
     },
 )
 def export_transcript(body: ExportTranscript, tenant_id: TenantId, db: DbSession) -> Response:

@@ -37,6 +37,11 @@ def build(app: FastAPI) -> dict:
             if path in PUBLIC_PATHS:
                 continue
             op["security"] = [{"ApiKey": []}]
+            if path.startswith("/v1/descript/"):
+                # DescriptRoute returns 400 for input errors. Keep intentional 422 operation responses.
+                validation = op["responses"].get("422", {}).get("content", {}).get("application/json", {})
+                if validation.get("schema", {}).get("$ref") == "#/components/schemas/HTTPValidationError":
+                    del op["responses"]["422"]
             for code, response in _ERRORS.items():
                 op["responses"].setdefault(code, response)
     return schema

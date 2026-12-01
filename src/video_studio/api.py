@@ -104,7 +104,11 @@ def current_tenant(request: Request, db: DbSession, authorization: Annotated[str
             raise HTTPException(
                 status.HTTP_429_TOO_MANY_REQUESTS,
                 "rate limit exceeded",
-                headers={"Retry-After": str(max(1, verdict.retry_after_s))},
+                headers={
+                    "Retry-After": str(max(1, verdict.retry_after_s)),
+                    "X-RateLimit-Remaining": str(verdict.remaining),
+                    "X-RateLimit-Consumed": str(LIMITS[kind].capacity - verdict.remaining),
+                },
             )
     return key.tenant_id
 
@@ -2149,6 +2153,7 @@ from video_studio.channel_api import router as _channel_router  # noqa: E402
 from video_studio.clips_api import router as _clips_router  # noqa: E402
 from video_studio.commissioning_api import router as _commissioning_router  # noqa: E402
 from video_studio.descript_export import router as _descript_export_router  # noqa: E402
+from video_studio.descript_jobs import router as _descript_jobs_router  # noqa: E402
 from video_studio.descript_project_list import router as _descript_project_list_router  # noqa: E402
 from video_studio.descript_projects import router as _descript_projects_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
@@ -2185,3 +2190,4 @@ app.include_router(_studio_workflow_router)
 app.include_router(_descript_projects_router, prefix="/v1/descript")
 app.include_router(_descript_project_list_router, prefix="/v1/descript")
 app.include_router(_descript_export_router, prefix="/v1/descript")
+app.include_router(_descript_jobs_router, prefix="/v1/descript")

@@ -152,11 +152,39 @@ def test_invalid_and_unsupported_queries(client, make_tenant, params):
 def test_cursor_requires_valid_timestamp_position(value):
     from fastapi import HTTPException
 
-    from video_studio.descript_project_list import _decode_cursor, _signature
+    from video_studio.descript_pagination import _signature, decode_cursor
 
     scope = b"filters"
     position = json.dumps([value, str(uuid4())]).encode()
     cursor = base64.urlsafe_b64encode(_signature(scope, position) + position).decode()
     with pytest.raises(HTTPException) as error:
-        _decode_cursor(cursor, scope, "created_at")
+        decode_cursor(cursor, scope, "created_at")
     assert error.value.status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("stamp", "expected"),
+    [
+        ("2026-11-30X12:00:00Z", 400),
+        ("2026-11-30T12:00:00+00:63", 400),
+        ("2026-11-30t12:00:00z", 200),
+        ("2026-11-30T12:00:00.123-07:00", 200),
+    ],
+)
+def test_date_time_contract(client, make_tenant, stamp, expected):
+    _, headers = make_tenant("Date filters")
+    assert client.get("/v1/descript/projects", params={"created_after": stamp}, headers=headers).status_code == expected
+
+
+def test_rate_limit_headers_report_the_actual_bucket(client, make_tenant, monkeypatch):
+    from video_studio import api, ratelimit
+
+    _, headers = make_tenant("Limit headers")
+    monkeypatch.setitem(ratelimit.LIMITS, "read", ratelimit.Limit(1, 0.01))
+    monkeypatch.setattr(api, "_LIMITER", ratelimit.MemoryRateLimiter())
+    assert client.get("/v1/descript/projects", headers=headers).status_code == 200
+    denied = client.get("/v1/descript/projects", headers=headers)
+    assert denied.status_code == 429
+    assert int(denied.headers["Retry-After"]) > 0
+    assert denied.headers["X-RateLimit-Remaining"] == "0"
+    assert denied.headers["X-RateLimit-Consumed"] == "1"

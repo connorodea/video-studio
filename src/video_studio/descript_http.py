@@ -1,9 +1,12 @@
 """Error responses for the alternate editing API. Native Studio routes keep their own errors."""
 
+from http import HTTPStatus
+
 from fastapi import Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
 _CODES = {
@@ -16,6 +19,22 @@ _CODES = {
     422: "unprocessable_entity",
     429: "rate_limit_exceeded",
 }
+
+
+class DescriptError(BaseModel):
+    error: str
+    message: str
+
+
+def error_responses(*codes: int) -> dict:
+    """Describe the same error body used by the handler, including bearer and quota headers."""
+    responses = {code: {"description": HTTPStatus(code).phrase, "model": DescriptError} for code in {401, 429, *codes}}
+    responses[401]["headers"] = {"WWW-Authenticate": {"schema": {"type": "string"}}}
+    responses[429]["headers"] = {
+        name: {"schema": {"type": "integer"}}
+        for name in ("Retry-After", "X-RateLimit-Remaining", "X-RateLimit-Consumed")
+    }
+    return responses
 
 
 class DescriptRoute(APIRoute):

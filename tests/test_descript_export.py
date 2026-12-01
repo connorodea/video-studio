@@ -98,3 +98,22 @@ def test_empty_cut_and_absent_transcript(client, cut):
     with session_scope() as db:
         db.get(StudioProject, uuid.UUID(project)).transcript = None
     assert client.post(URL, headers=headers, json=form).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"timecodes": {"offset_seconds": True}},
+        {"timecodes": {"frequency_seconds": "1.5"}},
+        {"timecodes": {"frequency_seconds": None}},
+        {"include_markers": "false"},
+        {"composition_id": None},
+        {"timecodes": None},
+        {"timecodes": {"on_paragraphs": 1}},
+        {"timecodes": {"offset_seconds": 1e308}},
+    ],
+)
+def test_rejects_invalid_json_types(client, cut, invalid):
+    project_id, headers = cut
+    response = client.post(URL, headers=headers, json={"project_id": project_id, "format": "txt", **invalid})
+    assert response.status_code == 400 and response.json()["error"] == "invalid_input"

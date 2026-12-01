@@ -1,21 +1,19 @@
 """List the authenticated workspace's Studio projects using the Descript API contract."""
 
-import base64
 import hashlib
-import hmac
 import json
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, BeforeValidator
+from pydantic import BaseModel
 from sqlalchemy import select, tuple_
 
 from video_studio.api import DbSession, TenantId
-from video_studio.config import get_settings
 from video_studio.db import StudioProject
-from video_studio.descript_http import DescriptRoute
+from video_studio.descript_http import DescriptRoute, error_responses
+from video_studio.descript_pagination import Pagination, Timestamp, decode_cursor, encode_cursor
 from video_studio.studio_api import clean_folder
 
 router = APIRouter(route_class=DescriptRoute)
@@ -29,58 +27,12 @@ class ProjectSummary(BaseModel):
     folder_path: str | None = None
 
 
-class ProjectPagination(BaseModel):
-    next_cursor: str | None = None
-
-
 class ProjectPage(BaseModel):
     data: list[ProjectSummary]
-    pagination: ProjectPagination
+    pagination: Pagination
 
 
-def _utc_timestamp(value: str) -> datetime:
-    if not isinstance(value, str):
-        raise ValueError("Expected an ISO 8601 timestamp.")
-    stamp = datetime.fromisoformat(value)
-    if stamp.tzinfo is None:
-        raise ValueError("The timestamp requires a UTC offset.")
-    try:
-        return stamp.astimezone(UTC)
-    except OverflowError as exc:
-        raise ValueError("The timestamp lies outside the supported range.") from exc
-
-
-Timestamp = Annotated[datetime, BeforeValidator(_utc_timestamp)]
-
-
-def _signature(scope: bytes, position: bytes) -> bytes:
-    return hmac.digest(
-        get_settings().signing_secret.encode(), b"descript-project-list-v1\0" + scope + position, "sha256"
-    )
-
-
-def _encode_cursor(scope: bytes, value: str | datetime, project_id: UUID) -> str:
-    if isinstance(value, datetime):
-        value = value.astimezone(UTC).isoformat()
-    position = json.dumps([value, str(project_id)], ensure_ascii=False).encode()
-    return base64.urlsafe_b64encode(_signature(scope, position) + position).decode()
-
-
-def _decode_cursor(cursor: str, scope: bytes, sort: str) -> tuple[str | datetime, UUID]:
-    try:
-        raw = base64.b64decode(cursor, altchars=b"-_", validate=True)
-        position = raw[32:]
-        if not hmac.compare_digest(raw[:32], _signature(scope, position)):
-            raise ValueError
-        value, project_id = json.loads(position)
-        if not isinstance(value, str) or not isinstance(project_id, str):
-            raise ValueError
-        return (value if sort == "name" else _utc_timestamp(value), UUID(project_id))
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(400, "Invalid pagination cursor.") from exc
-
-
-@router.get("/projects", response_model_exclude_none=True, operation_id="listProjects")
+@router.get("/projects", response_model_exclude_none=True, operation_id="listProjects", responses=error_responses(400))
 def list_projects(
     tenant_id: TenantId,
     db: DbSession,
@@ -142,7 +94,7 @@ def list_projects(
     scope = hashlib.sha256(json.dumps(filters, default=str).encode()).digest()
     column = {"name": p.name, "created_at": p.created_at, "updated_at": p.updated_at}[sort]
     if cursor is not None:
-        value, project_id = _decode_cursor(cursor, scope, sort)
+        value, project_id = decode_cursor(cursor, scope, sort)
         key = tuple_(column, p.id)
         query = query.where(key > (value, project_id) if direction == "asc" else key < (value, project_id))
     order = (column.asc(), p.id.asc()) if direction == "asc" else (column.desc(), p.id.desc())
@@ -150,7 +102,7 @@ def list_projects(
     next_cursor = None
     if len(rows) > limit:
         rows.pop()
-        next_cursor = _encode_cursor(scope, getattr(rows[-1], sort), rows[-1].id)
+        next_cursor = encode_cursor(scope, getattr(rows[-1], sort), rows[-1].id)
     return ProjectPage(
         data=[
             ProjectSummary(
@@ -162,5 +114,5 @@ def list_projects(
             )
             for r in rows
         ],
-        pagination=ProjectPagination(next_cursor=next_cursor),
+        pagination=Pagination(next_cursor=next_cursor),
     )

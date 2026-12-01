@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from video_studio.api import DbSession, TenantId
 from video_studio.db import Job, JobStatus, StudioProject, Tenant, Upload, UploadStatus
-from video_studio.descript_http import DescriptRoute
+from video_studio.descript_http import DescriptRoute, error_responses
 from video_studio.ingest import clean_filename, upload_kind
 from video_studio.studio.sources import OUTPUT_NAMES
 from video_studio.studio_api import owned_project
@@ -25,7 +25,7 @@ class DriveStatus(BaseModel):
     api_version: str
 
 
-@router.get("/status")
+@router.get("/status", operation_id="getStatus", responses=error_responses())
 def drive_status(tenant_id: TenantId, db: DbSession) -> DriveStatus:
     """Identify the workspace associated with this bearer key."""
     tenant = db.get_one(Tenant, tenant_id)
@@ -113,7 +113,12 @@ def _source_media(db: Session, project: StudioProject) -> dict[str, MediaFile]:
     }
 
 
-@router.get("/projects/{project_id}", response_model_exclude_none=True)
+@router.get(
+    "/projects/{project_id}",
+    response_model_exclude_none=True,
+    operation_id="getProject",
+    responses=error_responses(400, 404),
+)
 def project_detail(project_id: UUID, tenant_id: TenantId, db: DbSession) -> ProjectDetail:
     """Read this workspace's project, its source metadata and its current cut."""
     project = owned_project(db, tenant_id, project_id)
