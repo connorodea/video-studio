@@ -61,8 +61,8 @@ def _catalog(settings: Settings, db: Session, tenant_id: UUID, *, prompt: str | 
         "openrouter/auto",
     }:
         raise HTTPException(403, "The editing model is unavailable.")
-    haiku = model == _HAIKU[settings.agent_provider]
-    cost = settings.agent_model_cost_tier
+    haiku = model == _HAIKU.get(settings.agent_provider)
+    cost = "low" if settings.agent_provider == "ollama" else settings.agent_model_cost_tier
     if cost is None:
         default_prices = all(
             getattr(settings, name) == field.default
@@ -88,7 +88,7 @@ def _catalog(settings: Settings, db: Session, tenant_id: UUID, *, prompt: str | 
     minimum = budget.reservation_micros(settings, tokens)
     now = utcnow()
     tenant_cap = settings.agent_tenant_monthly_budget_usd
-    if (
+    if minimum and (
         minimum > budget.to_micros(settings.agent_max_usd_per_run)
         or budget.spent_micros(db, now) + minimum > budget.to_micros(settings.agent_monthly_budget_usd)
         or tenant_cap is not None
@@ -106,7 +106,11 @@ def _catalog(settings: Settings, db: Session, tenant_id: UUID, *, prompt: str | 
         else []
     )
     return AgentModelCatalog(
-        availableModels=[AgentModel(id="auto", cost="medium"), AgentModel(id=canonical, cost=cost)], aliases=aliases
+        availableModels=[
+            AgentModel(id="auto", cost="low" if settings.agent_provider == "ollama" else "medium"),
+            AgentModel(id=canonical, cost=cost),
+        ],
+        aliases=aliases,
     )
 
 

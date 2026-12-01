@@ -25,6 +25,9 @@ when only an OpenRouter key is set, and `anthropic` otherwise (including when bo
 sends the same Messages API calls to `https://openrouter.ai/api` with model `anthropic/claude-haiku-5.5`
 (`VS_AGENT_OPENROUTER_MODEL`); its prices are the same settings, and the ledger keeps the model name for each call.
 
+For a local editing model, set `VS_AGENT_PROVIDER=ollama`, `VS_AGENT_ENABLED=true` and `VS_AGENT_OLLAMA_MODEL` to an installed model with tool support, such as `qwen2.5:3b`. The default origin is `http://127.0.0.1:11434`. Set `VS_AGENT_OLLAMA_ORIGIN` to the private LAN origin of your inference server if the worker runs on another machine. The worker checks the installed model before sending project text. A remote-backed model is rejected. Local runs record token usage and zero external model fees under the `ollama-local` rate card. Time and tool-call limits still apply. [Ollama's Messages API](https://docs.ollama.com/api/anthropic-compatibility)
+
+
 ## Use it
 
 ```

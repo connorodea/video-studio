@@ -130,17 +130,54 @@ def unavailable_reason(settings: Settings) -> str | None:
     """Why the agent cannot make a model call on this server, or None. Checked before anything is stored."""
     if not settings.agent_enabled:
         return "The agent is turned off on this server."
+    if settings.agent_provider == "ollama" and not settings.agent_model_id:
+        return "The agent needs an installed local Ollama model."
     if not settings.agent_api_key:
         return "The agent is not configured on this server: it has no API key."
     if settings.agent_model_id != settings.agent_priced_id:
         return "The agent is not configured on this server: its model has no prices set."
-    if settings.agent_monthly_budget_usd <= 0:
+    if settings.agent_provider != "ollama" and settings.agent_monthly_budget_usd <= 0:
         return "The agent is not configured on this server: it has no budget."
     return None
 
 
 def build_client(settings: Settings) -> Any:
     import anthropic
+
+    if settings.agent_provider == "ollama":
+        import os
+
+        # Check the installed manifest before sending any project text. Remote-backed aliases are not local models.
+        transport = anthropic.DefaultHttpxClient(
+            trust_env=False, follow_redirects=False, timeout=settings.agent_call_timeout_s
+        )
+        try:
+            info = transport.post(f"{settings.agent_ollama_origin}/api/show", json={"model": settings.agent_model_id})
+            info.raise_for_status()
+            data = info.json()
+            if (
+                data.get("remote_host")
+                or data.get("remote_model")
+                or not data.get("model_info")
+                or "tools" not in data.get("capabilities", [])
+            ):
+                raise ValueError("Ollama needs a locally installed model with tool support")
+            return anthropic.Anthropic(
+                api_key="ollama",
+                # The SDK reads extra cloud headers from the environment even with an explicit key.
+                default_headers={
+                    line.split(":", 1)[0].strip(): anthropic.omit
+                    for line in os.getenv("ANTHROPIC_CUSTOM_HEADERS", "").splitlines()
+                    if ":" in line
+                },
+                base_url=settings.agent_ollama_origin,
+                http_client=transport,
+                max_retries=0,
+                timeout=settings.agent_call_timeout_s,
+            )
+        except BaseException:
+            transport.close()
+            raise
 
     # One call is one reservation, so the SDK must not retry on its own. The base URL is fixed per route so that a
     # stray ANTHROPIC_BASE_URL in the environment cannot send the key elsewhere. OpenRouter serves the Anthropic
@@ -776,6 +813,9 @@ def run_turn(
     nobody to answer, such as a schedule's: a tool that must ask is refused instead of the run waiting for ever.
     Never raises for a model or tool failure: the run records it."""
     try:
+        if client is None and settings.agent_provider == "ollama":
+            with build_client(settings) as local_client:
+                return _loop(settings, local_client, tenant_id, conversation_id, run_id, answered, can_ask)
         return _loop(settings, client or build_client(settings), tenant_id, conversation_id, run_id, answered, can_ask)
     except tools.UnknownRunScope as exc:
         raise ConversationGone from exc

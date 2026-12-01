@@ -298,7 +298,7 @@ def _agent_costs(args: argparse.Namespace) -> int:
                 "month": start.strftime("%Y-%m"),
                 "budget_usd": settings.agent_monthly_budget_usd,
                 "remaining_usd": max(0.0, settings.agent_monthly_budget_usd - summary["charged_usd"]),
-                "price_version": settings.agent_price_version,
+                "price_version": settings.agent_rate_card,
                 **summary,
                 "to_reconcile": open_entries,
             },
