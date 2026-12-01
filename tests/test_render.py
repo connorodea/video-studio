@@ -1,17 +1,160 @@
+import hashlib
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.director_fixtures import ToneTTS
 from video_studio.config import Settings
 from video_studio.pipeline import Providers, run_pipeline
 from video_studio.providers.base import MediaResult
-from video_studio.providers.offline import DeterministicScriptProvider, EspeakTTS
-from video_studio.render import probe
-from video_studio.timeline import Provenance
+from video_studio.providers.offline import DeterministicScriptProvider, EspeakTTS, ProceduralMediaProvider
+from video_studio.render import _segment_cmd, probe, render, verify_output
+from video_studio.timeline import Asset, AudioClip, Caption, Provenance, Timeline, VisualClip
 
 pytestmark = pytest.mark.render
+
+NEW_MOTIONS = ("push_in", "pull_out", "pan_left", "pan_right", "parallax")
+
+
+@pytest.mark.parametrize("field", ["source_start_ms", "source_offset_ms", "offset_ms"])
+def test_visual_clip_source_offset_contract(field):
+    clip = {"type": "visual", "asset_id": "footage", "start_ms": 0, "duration_ms": 1000}
+    payload = {
+        "duration_ms": 1000,
+        "assets": [
+            {
+                "id": "footage",
+                "kind": "video",
+                "path": "shot.mp4",
+                "sha256": "a" * 64,
+                "provenance": {"source": "upload", "license": "user"},
+            }
+        ],
+        "items": [clip],
+    }
+    legacy = Timeline.model_validate_json(json.dumps(payload)).model_dump_json()
+    clip[field] = 0
+    assert Timeline.model_validate_json(json.dumps(payload)).model_dump_json() == legacy
+    for value in (250, -1, False, "0", None):
+        clip[field] = value
+        with pytest.raises(ValueError, match="zero source offset"):
+            Timeline.model_validate_json(json.dumps(payload))
+
+
+@pytest.mark.parametrize(
+    ("motion", "start_zoom", "end_zoom", "start_anchor", "end_anchor"),
+    [
+        (None, 1, 1.15, 0.5, 0.5),  # Omitted in an existing timeline or a new default clip.
+        ("zoom_in", 1, 1.15, 0.5, 0.5),
+        ("zoom_out", 1.15, 1, 0.5, 0.5),
+        ("push_in", 1, 1.06, 0.5, 0.5),
+        ("pull_out", 1.06, 1, 0.5, 0.5),
+        ("pan_left", 1.08, 1.08, 0.75, 0.25),
+        ("pan_right", 1.08, 1.08, 0.25, 0.75),
+        ("parallax", 1, 1.06, 0.5, 0.35),
+        ("none", 1, 1, 0.5, 0.5),
+    ],
+)
+def test_still_camera_tracks_subpixel_position(tmp_path, motion, start_zoom, end_zoom, start_anchor, end_anchor):
+    # Track an off-centre landmark in the encoded pixels on both axes. A centred
+    # marker would hide the staircase in a centred zoom.
+    import numpy as np
+    from PIL import Image
+
+    w, h, fps, frames = 320, 240, 24, 96
+    x, y = 76, 67
+    yy, xx = np.mgrid[:h, :w]
+    marker = 245 * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / 48)
+    src = tmp_path / "landmark.png"
+    Image.fromarray(marker.astype("uint8")).save(src)
+    tl = Timeline(width=w, height=h, fps=fps, duration_ms=4000, assets=[], items=[])
+    clip = VisualClip(asset_id="still", start_ms=0, duration_ms=4000, **({"motion": motion} if motion else {}))
+    out = tmp_path / "camera.mp4"
+    cmd = _segment_cmd(tl, clip, src, "image", frames, out, "png_pipe")
+    subprocess.run(cmd, check=True, capture_output=True)
+    decoded = subprocess.check_output(
+        [cmd[0], "-v", "error", "-i", str(out), "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+    )
+    pixels = np.frombuffer(decoded, dtype="uint8").reshape(frames, h, w)
+    weights = np.maximum(pixels.astype(np.int16) - 12, 0)
+    mass = weights.sum(axis=(1, 2))
+    points = np.column_stack(((weights * xx).sum(axis=(1, 2)) / mass, (weights * yy).sum(axis=(1, 2)) / mass))
+
+    for p, zoom, anchor in [(points[0], start_zoom, start_anchor), (points[-1], end_zoom, end_anchor)]:
+        expected = (x * zoom - w * (zoom - 1) * anchor, y * zoom - h * (zoom - 1) / 2)
+        np.testing.assert_allclose(p, expected, atol=0.35)
+    # Whole-pixel jumps show up as abrupt changes in velocity at this slow speed.
+    assert np.max(np.abs(np.diff(points, n=2, axis=0))) < 0.24
+    if motion == "none":
+        assert np.max(np.abs(points - points[0])) < 0.12
+
+
+@pytest.mark.parametrize(("suffix", "demuxer"), [("jpg", "jpeg_pipe"), ("webp", "webp_pipe")])
+def test_single_frame_still_keeps_first_view(tmp_path, suffix, demuxer):
+    from PIL import Image, ImageDraw
+
+    # A one-frame edit must show the starting crop, even for a pull-out that
+    # begins zoomed in. Cover both non-PNG formats and the upper FPS limit.
+    image = Image.new("RGB", (640, 240))
+    ImageDraw.Draw(image).rectangle((183, 112, 199, 128), fill="white")
+    src = tmp_path / f"marker.{suffix}"
+    image.save(src)
+    tl = Timeline(width=320, height=240, fps=60, duration_ms=17, assets=[], items=[])
+    clip = VisualClip(asset_id="still", start_ms=0, duration_ms=17, motion="zoom_out")
+    out = tmp_path / "first.mp4"
+    cmd = _segment_cmd(tl, clip, src, "image", 1, out, demuxer)
+    subprocess.run(cmd, check=True, capture_output=True)
+    raw = subprocess.check_output([cmd[0], "-v", "error", "-i", str(out), "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+    assert len(raw) == tl.width * tl.height
+    # Fitting the wide image puts the marker at x=31. The 1.15x initial
+    # zoom moves it to x=12. An accidental end view leaves this pixel black.
+    assert raw[120 * tl.width + 12] > 200
+
+
+@pytest.fixture(scope="module", params=[(1920, 1080), (1080, 1920)], ids=["landscape", "vertical"])
+def motion_assets(request, tmp_path_factory):
+    width, height = request.param
+    root = tmp_path_factory.mktemp("motion_assets")
+    image = ProceduralMediaProvider().fetch("camera motion", 0, root, width, height)
+    audio = ToneTTS(speed=1, base_wpm=60).synthesize("two seconds", root / "audio.wav")
+    assets = [
+        Asset(
+            id="still",
+            kind="image",
+            path=image.path.name,
+            sha256=hashlib.sha256(image.path.read_bytes()).hexdigest(),
+            provenance=image.provenance,
+        ),
+        Asset(
+            id="tone",
+            kind="audio",
+            path=audio.name,
+            sha256=hashlib.sha256(audio.read_bytes()).hexdigest(),
+            provenance=Provenance(source="test", license="generated"),
+        ),
+    ]
+    return (width, height), root, assets
+
+
+@pytest.mark.parametrize("motion", NEW_MOTIONS)
+def test_new_motion_renders_two_second_mp4(tmp_path, motion_assets, motion):
+    (width, height), root, assets = motion_assets
+    tl = Timeline(
+        width=width,
+        height=height,
+        duration_ms=2000,
+        assets=assets,
+        items=[
+            VisualClip(asset_id="still", start_ms=0, duration_ms=2000, motion=motion),
+            AudioClip(asset_id="tone", start_ms=0, duration_ms=2000),
+            Caption(text="Camera motion", start_ms=500, duration_ms=1000),
+        ],
+    )
+    out = render(tl, root, tmp_path / "work", tmp_path / f"{motion}-{width}x{height}.mp4", timeout_s=60)
+    summary = verify_output(out, tl)  # ffprobe checks dimensions, H.264, yuv420p, AAC and a 150 ms tolerance.
+    assert abs(summary["duration_ms"] - 2000) <= 150
 
 
 class LandscapeVideoMedia:
@@ -176,6 +319,20 @@ def test_hdr_clip_does_not_drop_later_captions(tmp_path):
     for seg in sorted((tmp_path / "work").glob("seg_*.mp4")):
         v = next(s for s in probe(seg)["streams"] if s["codec_type"] == "video")
         assert (v.get("color_transfer"), v.get("color_primaries")) == ("bt709", "bt709"), seg.name
+
+
+@pytest.mark.parametrize(("configured", "expected"), [(0, "1"), (3, "3")])
+def test_filter_and_codec_threads_share_the_worker_limit(monkeypatch, configured, expected):
+    from video_studio import config
+    from video_studio.render import _threads
+
+    monkeypatch.setattr(config, "get_settings", lambda: Settings(render_threads=configured))
+    options = _threads()
+    assert dict(zip(options[::2], options[1::2], strict=True)) == {
+        "-threads": expected,
+        "-filter_threads": expected,
+        "-filter_complex_threads": expected,
+    }
 
 
 def test_ffmpeg_cpu_cap_allows_every_core_for_the_wall_timeout(monkeypatch):

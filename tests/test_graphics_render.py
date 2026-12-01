@@ -33,13 +33,6 @@ FFPROBE = shutil.which("ffprobe")
 needs_ffmpeg = pytest.mark.skipif(not (FFMPEG and FFPROBE), reason="ffmpeg/ffprobe not on PATH")
 
 
-@pytest.fixture(scope="module")
-def chromium():
-    ok, reason = browser_status()
-    if not ok:
-        pytest.skip(f"Chromium unavailable: {reason}")
-
-
 def _spec(**overrides) -> SceneSpec:
     base = {"template": "bar_chart_d3", "params": {"values": [3, 7, 5, 9], "labels": ["a", "b", "c", "d"]}}
     base.update({"width": 640, "height": 360, "fps": 30, "duration_s": 2.0})
@@ -372,6 +365,29 @@ export const chromium = {{
 """
     path.write_text(body.strip() + "\n", encoding="utf-8")
     return path
+
+
+def test_browser_status_recovers_at_the_same_module_path(tmp_path, monkeypatch):
+    if shutil.which("node") is None:
+        pytest.skip("node not on PATH")
+    _write_fake_playwright(tmp_path / "broken.mjs", crash_in_new_page=True)
+    _write_fake_playwright(tmp_path / "healthy.mjs", crash_in_new_page=False)
+    entry = tmp_path / "playwright.mjs"
+    entry.write_text(
+        'import { existsSync } from "node:fs";\n'
+        'const ready = existsSync(new URL("./ready", import.meta.url));\n'
+        'export const { chromium } = await import(ready ? "./healthy.mjs" : "./broken.mjs");\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("VS_PLAYWRIGHT_MODULE", str(entry))
+    ready = tmp_path / "ready"
+    ok, reason = browser_status()
+    assert not ok and "disconnect" in reason.lower()
+    ready.touch()
+    assert browser_status() == (True, "")
+    # The same healthy runtime keeps its cached success.
+    ready.unlink()
+    assert browser_status() == (True, "")
 
 
 def test_browser_status_detects_newpage_crash_and_respects_env_override(tmp_path, monkeypatch):

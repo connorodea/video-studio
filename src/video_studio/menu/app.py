@@ -19,17 +19,30 @@ from video_studio import __version__
 from video_studio.client import Client, ClientConfig, ClientError
 from video_studio.menu.logic import describe_error
 
-SECTIONS = [
-    ("dashboard", "Home", "1"),
-    ("create", "Create video", "2"),
-    ("library", "Library", "3"),
-    ("batches", "Batches", "4"),
-    ("experiments", "A/B experiments", "5"),
-    ("analytics", "Analytics", "6"),
-    ("templates", "Templates", "7"),
-    ("account", "Account & settings", "8"),
-    ("doctor", "Doctor", "9"),
-]
+NAV_GROUPS = (
+    ("Studio", "#7ddff1", (("dashboard", "Home", "1"), ("library", "Library", "3"))),
+    (
+        "Production",
+        "#ddb2ff",
+        (
+            ("production", "Episode agents", "0"),
+            ("create", "Create video", "2"),
+            ("batches", "Batches", "4"),
+            ("templates", "Templates", "7"),
+        ),
+    ),
+    ("Insights", "#90e0b7", (("analytics", "Analytics", "6"), ("experiments", "A/B experiments", "5"))),
+    ("Settings", "#ffca76", (("account", "Account & settings", "8"), ("doctor", "Doctor", "9"))),
+)
+SECTIONS = [section for _, _, group in NAV_GROUPS for section in group]
+
+
+def navigation_options():
+    for index, (name, color, group) in enumerate(NAV_GROUPS):
+        heading = ("\n" if index else "") + name.upper()
+        yield Option(Text(heading, style=f"bold {color}"), disabled=True)
+        for sid, label, key in group:
+            yield Option(Text.assemble((f" {key} ", f"bold black on {color}"), f"  {label}"), id=sid)
 
 
 class ApiFailed(Exception):
@@ -40,12 +53,22 @@ class StatusHeader(Static):
     """Top bar: product, server, account plan and API status."""
 
     def show(self, url: str | None, plan: str | None, api: str, latency_ms: float | None) -> None:
+        if url is None:
+            self.update(
+                Text.assemble(
+                    (" ▶ Video Studio ", "bold black on #7ddff1"),
+                    ("   Studio API  ", "dim"),
+                    ("logged out", "bold yellow"),
+                    (f"   v{__version__}", "dim"),
+                )
+            )
+            return
         dot = {"ok": "green", "degraded": "yellow"}.get(api, "red")
         t = Text.assemble(
-            (" ▶ Video Studio ", "bold black on magenta"),
+            (" ▶ Video Studio ", "bold black on #7ddff1"),
             "  ",
             ("server ", "dim"),
-            (url or "not logged in", "bold"),
+            (url, "bold"),
             "   ",
             ("plan ", "dim"),
             (plan or "-", "bold cyan"),
@@ -65,7 +88,9 @@ class StudioApp(App):
 
     TITLE = "Video Studio"
     CSS_PATH = "studio.tcss"
+    HORIZONTAL_BREAKPOINTS = [(0, "-compact"), (84, "-wide")]
     BINDINGS = [
+        Binding("f2", "menu", "Menu"),
         Binding("q", "quit", "Quit"),
         Binding("r", "refresh", "Refresh"),
         Binding("n", "section('create')", "New video"),
@@ -107,13 +132,7 @@ class StudioApp(App):
         yield StatusHeader(id="status-header")
         with Horizontal(id="body"):
             with Vertical(id="sidebar"):
-                yield OptionList(
-                    *[
-                        Option(Text.assemble((f" {key} ", "bold reverse"), f"  {label}"), id=sid)
-                        for sid, label, key in SECTIONS
-                    ],
-                    id="nav",
-                )
+                yield OptionList(*navigation_options(), id="nav")
             with ContentSwitcher(initial="dashboard", id="views"):
                 for sid, _, _ in SECTIONS:
                     yield VIEW_CLASSES[sid](id=sid)
@@ -126,7 +145,7 @@ class StudioApp(App):
         if self.client is None:
             self.action_section("account")
             self.notify(
-                self.login_error or "Log in on the Account screen.",
+                (self.login_error or "Log in on the Account screen.") + " Press 0 for episode agents.",
                 title="Not logged in",
                 severity="warning",
                 timeout=8,
@@ -142,7 +161,7 @@ class StudioApp(App):
             message = describe_error(exc)
             if not quiet:
                 self.notify(message, title="Request failed", severity="error", timeout=8)
-            if isinstance(exc, ClientError) and exc.status == 401:
+            if isinstance(exc, ClientError) and exc.status == 401 and getattr(fn, "__self__", None) is self.client:
                 self.api_status = "unauthorized"
                 self.update_header()
             raise ApiFailed(message) from exc
@@ -154,7 +173,12 @@ class StudioApp(App):
         return self.client
 
     def set_client(self, client: Client | None) -> None:
-        self.client = client
+        if self.client is not client:
+            self.client = client
+            create = self.query_one("#create")
+            create.clear_catalog()
+            if client is not None and self.query_one("#views", ContentSwitcher).current == "create":
+                create.load()
         self.account_info = None
         self.api_status = "unknown" if client else "logged out"
         self.update_header()
@@ -165,26 +189,39 @@ class StudioApp(App):
         url = self.client.cfg.url if self.client else None
         plan = (self.account_info or {}).get("plan")
         self.query_one(StatusHeader).show(url, plan, self.api_status if self.client else "logged out", self.latency_ms)
+        if self.query_one("#views", ContentSwitcher).current == "account":
+            self.query_one("#account").show_current()
 
     @work(exclusive=True, group="status")
     async def refresh_status(self) -> None:
-        if self.client is None:
+        client = self.client
+        if client is None:
             self.update_header()
             return
         try:
-            _, elapsed, _ = await self.call(self.client.probe, quiet=True)
+            _, elapsed, _ = await self.call(client.probe, quiet=True)
+            ready = await self.call(client.ready, quiet=True)
+            if self.client is not client:
+                return
             self.latency_ms = elapsed * 1000
-            ready = await self.call(self.client.ready, quiet=True)
             self.api_status = "ok" if ready.get("status") == "ok" else "degraded"
         except ApiFailed:
+            if self.client is not client:
+                return
             self.api_status = "down"
         else:
             try:
-                self.account_info = await self.call(self.client.account, quiet=True)
+                account_info = await self.call(client.account, quiet=True)
             except ApiFailed as exc:
+                if self.client is not client:
+                    return
                 # A server older than /v1/account answers 404: the API is fine, only the plan is unknown.
                 if "(401)" in str(exc):
                     self.api_status = "unauthorized"
+            else:
+                if self.client is not client:
+                    return
+                self.account_info = account_info
         self.update_header()
 
     # ------------------------------------------------------------ navigation
@@ -193,6 +230,9 @@ class StudioApp(App):
         self.query_one("#views", ContentSwitcher).current = section
         nav = self.query_one("#nav", OptionList)
         nav.highlighted = nav.get_option_index(section)
+        self.screen.remove_class("nav-open")
+        if self.screen.has_class("-compact"):
+            self.query_one(f"#{section}").focus()
         view = self.query_one(f"#{section}")
         if hasattr(view, "load"):
             view.load()
@@ -200,10 +240,17 @@ class StudioApp(App):
     @on(OptionList.OptionSelected, "#nav")
     def _nav(self, event: OptionList.OptionSelected) -> None:
         sid = event.option.id
-        if self.query_one("#views", ContentSwitcher).current != sid:
+        if sid is not None:
             self.action_section(sid)
 
+    def action_menu(self) -> None:
+        if self.screen.has_class("-compact") and self.screen.has_class("nav-open"):
+            self.action_section(self.query_one("#views", ContentSwitcher).current)
+        else:
+            self.action_focus_nav()
+
     def action_focus_nav(self) -> None:
+        self.screen.add_class("nav-open")
         self.query_one("#nav", OptionList).focus()
 
     def action_refresh(self) -> None:

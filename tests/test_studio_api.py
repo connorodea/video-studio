@@ -233,6 +233,36 @@ def test_reordered_cut_renders_in_the_new_order(client, make_tenant, media_bytes
 
 @needs_ffmpeg
 @pytest.mark.render
+def test_repeated_moves_render_the_complete_vertical_video(client, make_tenant, media_bytes, tmp_path):
+    _, h = make_tenant("studio-moves")
+    p = transcribed(client, h, media_bytes)
+    url = f"/v1/studio/projects/{p['id']}"
+    r = client.post(
+        f"{url}/edits",
+        json={
+            "ops": [
+                {"op": "move_words", "from_word": 3, "to_word": 6, "before_word": 0},
+                {"op": "move_words", "from_word": 0, "to_word": 0, "before_word": 2},
+            ]
+        },
+        headers=h,
+    )
+    assert r.status_code == 200, r.text
+    txt = client.get(f"{url}/transcript?format=txt&edited=true", headers=h).text
+    assert txt.split() == ["This", "is", "uh", "fast!", "um", "Hello", "world."]
+    job = run(client, h, client.post(f"{url}/render", json={"aspect": "9:16", "caption_style": "pop"}, headers=h))
+    assert job["status"] == "succeeded", job["error"]
+    video = download(client, h, job["id"], "output.mp4", tmp_path)
+    info = probe(video)
+    streams = {s["codec_type"]: s for s in info["streams"]}
+    assert (streams["video"]["width"], streams["video"]["height"]) == (1080, 1920)
+    assert "audio" in streams and abs(float(info["format"]["duration"]) * 1000 - p["duration_ms"]) < 250
+    srt = download(client, h, job["id"], "captions.srt", tmp_path).read_text()
+    assert srt.index("This") < srt.index("Hello") < srt.index("world.")
+
+
+@needs_ffmpeg
+@pytest.mark.render
 def test_clips_are_vertical_videos_with_a_score_file(client, make_tenant, tmp_path, monkeypatch):
     _, h = make_tenant("studio")
     media = make_video(tmp_path / "long.mp4", 40.0, "640x360").read_bytes()
@@ -331,6 +361,20 @@ def test_timeline_export_in_three_formats(client, make_tenant, media_bytes):
     assert "<fcpxml" in client.get(f"{url}/timeline?format=fcpxml", headers=h).text
     assert client.get(f"{url}/timeline?format=edl", headers=h).text.startswith("TITLE:")
     assert client.get(f"{url}/timeline?format=aaf", headers=h).status_code == 422
+
+
+def test_recursive_project_folder_treats_underscores_as_literal(client, make_tenant):
+    from video_studio.db import StudioProject, session_scope
+
+    tenant_id, headers = make_tenant()
+    folders = ["/Cut_1", "/Cut_1/Audio", "/Cut_1/Audio/Final", "/CutX1/Audio", "/Cut_10/Audio"]
+    with session_scope() as db:
+        for folder in folders:
+            db.add(StudioProject(tenant_id=uuid.UUID(tenant_id), name=folder, folder=folder))
+
+    response = client.get("/v1/studio/projects", params={"folder": "/Cut_1", "recursive": True}, headers=headers)
+    assert response.status_code == 200
+    assert {project["folder"] for project in response.json()} == {"/Cut_1", "/Cut_1/Audio", "/Cut_1/Audio/Final"}
 
 
 @needs_ffmpeg
@@ -650,3 +694,49 @@ def test_render_reaches_resolve_when_it_is_available(client, make_tenant, media_
     [media] = plan["media_paths"]
     assert Path(media).resolve().parent == Path(plan["timeline_path"]).resolve().parent and Path(media).is_file()
     assert download(client, h, job["id"], "output.mp4", tmp_path).stat().st_size > 0
+
+
+@needs_ffmpeg
+@pytest.mark.render
+def test_default_full_length_finishes_composed_vertical_picture(
+    client, make_tenant, media_bytes, tmp_path, monkeypatch
+):
+    from video_studio import finisher, resolve_finish
+    from video_studio.config import get_settings
+    from video_studio.render import probe
+
+    monkeypatch.delenv("VS_RESOLVE", raising=False)
+    # Exercise the normal route with a small fixture. Boundary coverage uses real duration values.
+    monkeypatch.setattr(finisher, "FULL_LENGTH_MS", 0)
+    for field in ("RESOLVE_EXECUTABLE", "RESOLVE_PYTHON"):
+        monkeypatch.setattr(resolve_finish, field, Path(__file__))
+    seen = []
+
+    def render_master(job_dir, xml, staged, preset, **kwargs):
+        import shutil
+
+        (source,) = resolve_finish.media_paths_from_fcpxml(xml.read_text(), job_dir)
+        assert Path(source).name == "master.mp4"
+        streams = probe(Path(source))["streams"]
+        picture = next(s for s in streams if s["codec_type"] == "video")
+        assert picture["height"] > picture["width"] and kwargs["private"] is True
+        shutil.copyfile(source, staged)
+        seen.append(preset)
+        return resolve_finish.FinishResult(staged, "vs-test-12345678", ())
+
+    monkeypatch.setattr(finisher, "finish_with_resolve", render_master)
+    _, headers = make_tenant("studio")
+    project = transcribed(client, headers, media_bytes)
+    get_settings.cache_clear()
+    try:
+        response = client.post(
+            f"/v1/studio/projects/{project['id']}/render",
+            json={"aspect": "9:16", "caption_style": "pop"},
+            headers=headers,
+        )
+        job = run(client, headers, response)
+    finally:
+        get_settings.cache_clear()
+    assert job["status"] == "succeeded", job["error"]
+    assert job["result"]["finisher"] == "resolve" and len(seen) == 1
+    assert download(client, headers, job["id"], "output.mp4", tmp_path).stat().st_size > 0

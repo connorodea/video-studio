@@ -1,4 +1,4 @@
-"""Upload endpoints: resumable chunked upload of a source video, then a content check before it can be used.
+"""Upload endpoints for resumable source video, voiceover and still image uploads.
 
 Protocol (similar to tus, without its headers):
   POST   /v1/uploads                  {filename, size_bytes}  -> upload id + chunk_size
@@ -6,7 +6,7 @@ Protocol (similar to tus, without its headers):
   GET    /v1/uploads/{id}             received_bytes tells a client where to resume after a dropped connection
   POST   /v1/uploads/{id}/complete    sniff + sandboxed ffprobe + plan caps; status becomes ready or rejected
   DELETE /v1/uploads/{id}             delete the file (refused while a job is using it)
-Then POST /v1/jobs {"source_upload_id": id} makes a captioning job. An audio upload (.wav/.mp3/.m4a) is a
+Then POST /v1/jobs {"source_upload_id": id} makes a captioning job. An audio upload (.wav/.mp3/.m4a/.flac) is a
 voiceover instead: POST /v1/jobs {"topic": ..., "voiceover_upload_id": id} narrates a video with it.
 """
 
@@ -41,6 +41,7 @@ from video_studio.ingest import (
     uses_upload,
 )
 from video_studio.observability import audit
+from video_studio.raster_asset import MAX_IMAGE_SOURCE_BYTES
 
 router = APIRouter()
 # Statuses whose files count toward the plan's upload storage cap.
@@ -56,7 +57,8 @@ class UploadCreate(BaseModel):
 
 class UploadOut(BaseModel):
     id: uuid.UUID
-    kind: Literal["video", "audio"]
+    kind: Literal["video", "audio", "image"]
+    sha256: str | None = None
     filename: str
     content_type: str | None
     size_bytes: int
@@ -80,11 +82,15 @@ def _plan(db: Session, tenant_id: uuid.UUID):
 
 
 def max_bytes(plan, filename: str) -> int:
+    if upload_kind(filename) == "image":
+        return min(plan.max_upload_bytes, MAX_IMAGE_SOURCE_BYTES)
     return min(plan.max_upload_bytes, MAX_AUDIO_BYTES) if is_audio(filename) else plan.max_upload_bytes
 
 
 def max_seconds(plan, filename: str) -> int:
     """A voiceover sets the video's length, so it is capped by the plan's video length as well as its upload cap."""
+    if upload_kind(filename) == "image":
+        return 0
     if is_audio(filename):
         return min(plan.max_upload_seconds, plan.max_video_seconds)
     return plan.max_upload_seconds
@@ -94,6 +100,7 @@ def _out(upload: Upload, plan) -> UploadOut:
     return UploadOut(
         id=upload.id,
         kind=upload_kind(upload.filename),
+        sha256=upload.sha256,
         filename=upload.filename,
         content_type=upload.content_type,
         size_bytes=upload.size_bytes,
@@ -122,17 +129,27 @@ def _owned(db: Session, tenant_id: uuid.UUID, upload_id: uuid.UUID, lock: bool =
 @router.post("/v1/uploads", status_code=status.HTTP_201_CREATED, response_model=UploadOut)
 def create_upload(body: UploadCreate, tenant_id: TenantId, db: DbSession) -> UploadOut:
     """Start an upload. The size is checked against the plan before a single byte is accepted."""
+    upload = reserve_upload(body, tenant_id, db)
+    db.commit()
+    audit("upload.created", upload_id=str(upload.id), size_bytes=body.size_bytes)
+    return _out(upload, _plan(db, tenant_id))
+
+
+def reserve_upload(body: UploadCreate, tenant_id: uuid.UUID, db: Session) -> Upload:
+    """Reserve plan storage and one pending-upload slot in the caller's transaction."""
     from video_studio.quotas import check_upload, check_upload_storage
 
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
     plan = _plan(db, tenant.id)
     try:
-        check_extension(body.filename)
+        check_extension(body.filename, allow_images=True)
     except UploadRejected as exc:
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, str(exc)) from exc
     decision = check_upload(plan, body.size_bytes)
     if not decision.allowed:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, decision.reason)
+    if upload_kind(body.filename) == "image" and body.size_bytes > MAX_IMAGE_SOURCE_BYTES:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"images are at most {MAX_IMAGE_SOURCE_BYTES} bytes")
     if is_audio(body.filename) and body.size_bytes > MAX_AUDIO_BYTES:
         raise HTTPException(
             status.HTTP_413_CONTENT_TOO_LARGE, f"voiceover files are at most {MAX_AUDIO_BYTES // (1024 * 1024)} MB"
@@ -164,9 +181,8 @@ def create_upload(body: UploadCreate, tenant_id: TenantId, db: DbSession) -> Upl
         size_bytes=body.size_bytes,
     )
     db.add(upload)
-    db.commit()
-    audit("upload.created", upload_id=str(upload.id), size_bytes=body.size_bytes)
-    return _out(upload, plan)
+    db.flush()
+    return upload
 
 
 @router.get("/v1/uploads", response_model=list[UploadOut])
@@ -193,6 +209,10 @@ def _apply_chunk(tenant_id: uuid.UUID, upload_id: uuid.UUID, offset: int, data: 
     s = get_settings()
     with session_scope() as db:
         upload = _owned(db, tenant_id, upload_id, lock=True)
+        if upload.status == UploadStatus.PENDING:
+            from video_studio.direct_upload import require_native_upload
+
+            require_native_upload(db, upload)
         if upload.status != UploadStatus.PENDING:
             raise HTTPException(status.HTTP_409_CONFLICT, f"upload is {upload.status.value}")
         if offset != upload.received_bytes:
@@ -237,6 +257,10 @@ def complete_upload(upload_id: uuid.UUID, tenant_id: TenantId, db: DbSession) ->
     s = get_settings()
     upload = _owned(db, tenant_id, upload_id, lock=True)
     plan = _plan(db, tenant_id)
+    if upload.status == UploadStatus.PENDING:
+        from video_studio.direct_upload import require_native_upload
+
+        require_native_upload(db, upload)
     if upload.status == UploadStatus.READY:
         return _out(upload, plan)
     if upload.status == UploadStatus.COMPLETING:
@@ -250,9 +274,12 @@ def complete_upload(upload_id: uuid.UUID, tenant_id: TenantId, db: DbSession) ->
 
     dest = source_path(s.data_dir, tenant_id, upload_id)
     try:
-        voiceover = {"audio": True} if is_audio(upload.filename) else {}
+        kind = upload_kind(upload.filename)
+        options = {"audio": True, "audio_filename": upload.filename} if kind == "audio" else {}
+        if kind == "image":
+            options = {"image_filename": upload.filename}
         media, sha = finalize(
-            part_path(s.data_dir, tenant_id, upload_id), dest, max_seconds(plan, upload.filename), **voiceover
+            part_path(s.data_dir, tenant_id, upload_id), dest, max_seconds(plan, upload.filename), **options
         )
         if s.storage_backend == "s3":
             from video_studio.objectstore import from_settings, upload_key
@@ -275,7 +302,9 @@ def complete_upload(upload_id: uuid.UUID, tenant_id: TenantId, db: DbSession) ->
 
     upload = _owned(db, tenant_id, upload_id, lock=True)
     upload.status, upload.completed_at, upload.sha256 = UploadStatus.READY, utcnow(), sha
-    upload.container, upload.duration_ms, upload.has_audio = media.container, media.duration_ms, True
+    upload.container, upload.duration_ms, upload.has_audio = media.container, media.duration_ms, kind != "image"
+    if media.container == "flac":
+        upload.content_type = "audio/flac"
     upload.width, upload.height = getattr(media, "width", None), getattr(media, "height", None)
     upload.check_started_at = None
     db.commit()

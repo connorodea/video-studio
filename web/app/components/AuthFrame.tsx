@@ -12,24 +12,21 @@ const SHOWCASE = [
 
 export function AuthFrame({ children }: { children: ReactNode }) {
   return (
-    <div className="grid min-h-dvh lg:grid-cols-[1.1fr_1fr]">
-      <div className="relative hidden overflow-hidden border-r border-white/[0.08] bg-black text-white lg:flex lg:flex-col lg:justify-between lg:p-12">
+    <div className="grid min-h-dvh bg-surface lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="relative hidden overflow-hidden border-r border-[#2a2e36] bg-[#101216] text-white lg:flex lg:flex-col lg:justify-between lg:p-10 xl:p-12">
         <div className="flex items-center gap-2.5">
           <LogoMark onDark />
           <span className="font-display text-lg font-semibold">Video Studio</span>
         </div>
-        <div className="flex items-end justify-center gap-5 py-10" aria-hidden>
+        <div className="flex items-end justify-center gap-3 py-10 xl:gap-5" aria-hidden>
           {SHOWCASE.map((s, i) => (
-            <div key={s.id} className={i === 1 ? "w-52" : "w-40 opacity-80"} style={{ transform: `translateY(${i === 1 ? 0 : 28}px)` }}>
-              <TemplateFrame templateId={s.id} style={s.style} text={s.text} className="shadow-2xl shadow-black/50 ring-1 ring-white/10" />
+            <div key={s.id} className={i === 1 ? "w-[36%] max-w-48" : "w-[28%] max-w-36 opacity-80"} style={{ transform: `translateY(${i === 1 ? 0 : 28}px)` }}>
+              <TemplateFrame templateId={s.id} style={s.style} text={s.text} className="ring-1 ring-white/15" />
             </div>
           ))}
         </div>
         <div className="max-w-md">
-          <p className="font-display text-[32px] font-semibold leading-[1.1] tracking-[-0.02em]">
-            Type a topic. Get a narrated, captioned short.
-          </p>
-          <p className="mt-3 text-white/65">Script, visuals, voice and captions in one 1080×1920 MP4, on your own server.</p>
+          <p className="font-display text-2xl font-semibold tracking-[-0.03em] text-white/90">Caption styles</p>
         </div>
       </div>
       <div className="flex flex-col">

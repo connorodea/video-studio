@@ -215,13 +215,10 @@ def _move(spans: Sequence[Span], a: int, b: int, before_ms: int | None) -> list[
         if not placed and s <= before_ms < e:
             out.extend([(s, before_ms), *taken, (before_ms, e)])
             placed = True
-        elif not placed and s >= before_ms:
-            out.extend([*taken, (s, e)])
-            placed = True
         else:
             out.append((s, e))
     if not placed:
-        out.extend(taken)
+        raise ValueError("before_word is not in the current cut")
     return out
 
 
@@ -278,6 +275,12 @@ def _apply_one(op: _Op, words: Sequence[Word], spans: list[Span], duration_ms: i
         before = None
         if op.before_word is not None:
             before = _region(words, op.before_word, op.before_word, duration_ms)[0]
+            word = words[op.before_word]
+            midpoint = (word.start_ms + word.end_ms) // 2
+            target = next(((s, e) for s, e in spans if s <= midpoint < e), None)
+            if target is None:
+                raise ValueError("before_word is not in the current cut")
+            before = max(before, target[0])
         return _move(spans, a, b, before)
     if isinstance(op, RemoveFillers):
         extra = {w.strip().lower().strip(".,!?") for w in op.words}
@@ -317,10 +320,11 @@ def describe(words: Sequence[Word], before: Edl, after: Edl) -> dict:
     text and source times), whether the order changed, and the new length. Everything here is computed from the two
     cuts, not from the operations, so it is true whatever produced them."""
     was, now = edited_indices(before, words), edited_indices(after, words)
-    gone = sorted(set(was) - set(now))
-    back = sorted(set(now) - set(was))
-    common_was = [i for i in was if i in set(now)]
-    common_now = [i for i in now if i in set(was)]
+    was_present, now_present = set(was), set(now)
+    gone = sorted(was_present - now_present)
+    back = sorted(now_present - was_present)
+    common_was = [i for i in was if i in now_present]
+    common_now = [i for i in now if i in was_present]
     return {
         "duration_ms_before": before.duration_ms,
         "duration_ms_after": after.duration_ms,

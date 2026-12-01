@@ -3,11 +3,16 @@
 A render is a pure function of (timeline, referenced asset files). Nothing else.
 """
 
+from collections.abc import Mapping
 from typing import Annotated, Literal, get_args
 
 from pydantic import BaseModel, Field, model_validator
 
 TIMELINE_VERSION = "1"
+VERTICAL_CANVAS = (1080, 1920)
+CanvasDimension = Annotated[int, Field(ge=240, le=4096, multiple_of=2)]
+Canvas = tuple[CanvasDimension, CanvasDimension]
+Motion = Literal["none", "zoom_in", "zoom_out", "push_in", "pull_out", "pan_left", "pan_right", "parallax"]
 
 
 class Provenance(BaseModel):
@@ -50,7 +55,18 @@ class VisualClip(BaseModel):
     asset_id: str
     start_ms: int = Field(ge=0)
     duration_ms: int = Field(gt=0)
-    motion: Literal["none", "zoom_in", "zoom_out"] = "zoom_in"
+    motion: Motion = "zoom_in"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_source_offset(cls, data: object) -> object:
+        # The visual renderer reads from frame zero. Preserve the v1 payload for
+        # an explicit zero, but never silently render a different part of a clip.
+        if isinstance(data, Mapping):
+            for field in ("source_start_ms", "source_offset_ms", "offset_ms"):
+                if field in data and (type(data[field]) is not int or data[field] != 0):
+                    raise ValueError(f"{field}: visual clips require a zero source offset")
+        return data
 
 
 class AudioClip(BaseModel):
@@ -154,7 +170,7 @@ class LutFx(BaseModel):
     strength: float = Field(default=1.0, gt=0, le=1)
 
 
-# Plain ffmpeg `xfade` transitions: they need no effects pack. Every name here exists in ffmpeg 6.0 and later.
+# Pack-free transitions. The motion presets compile to fixed FFmpeg xfade expressions at render time.
 Xfade = Literal[
     "fade",
     "dissolve",
@@ -171,6 +187,8 @@ Xfade = Literal[
     "pixelize",
     "hblur",
     "zoomin",
+    "motion-dissolve",
+    "motion-iris",
 ]
 XFADE_TRANSITIONS: tuple[str, ...] = get_args(Xfade)
 
@@ -198,6 +216,9 @@ class Effects(BaseModel):
     caption_font: str | None = None
     # Opt-in (UPS-680): move scene cuts onto the beats of the music bed. Off by default; needs a music bed.
     beat_sync: bool = False
+
+    def covers_cut(self, at_ms: int) -> bool:
+        return any(t.start_ms <= at_ms < t.start_ms + t.duration_ms for t in self.transitions)
 
     @model_validator(mode="after")
     def _check_refs(self) -> "Effects":
@@ -241,8 +262,8 @@ class CaptionPreset(BaseModel):
 
 class Timeline(BaseModel):
     version: Literal["1"] = TIMELINE_VERSION
-    width: int = Field(default=1080, ge=240, le=4096)
-    height: int = Field(default=1920, ge=240, le=4096)
+    width: int = Field(default=VERTICAL_CANVAS[0], ge=240, le=4096)
+    height: int = Field(default=VERTICAL_CANVAS[1], ge=240, le=4096)
     fps: int = Field(default=30, ge=12, le=60)
     duration_ms: int = Field(gt=0)
     assets: list[Asset]

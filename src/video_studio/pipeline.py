@@ -18,7 +18,8 @@ from video_studio.audio import GAP_MS, concat_wavs, wav_duration_ms
 from video_studio.captions import Cue, cues_for_sentence, merge_short, to_srt
 from video_studio.config import Settings
 from video_studio.effects import load_library, plan_effects
-from video_studio.providers.base import MediaProvider, ProviderError, Script, ScriptProvider, TTSProvider
+from video_studio.providers.base import MediaProvider, MediaResult, ProviderError, Script, ScriptProvider, TTSProvider
+from video_studio.providers.budget import FallbackMediaProvider
 from video_studio.render import RenderError, render, verify_output
 from video_studio.templates import DEFAULT_TEMPLATE, Look, Template, get_template, resolve_look
 from video_studio.timeline import (
@@ -45,7 +46,7 @@ TAIL_MS = 600
 # narration.json keys copied into the timeline's narration asset provenance.
 NARRATOR_KEYS = ("engine", "voice", "speed", "source", "license", "upload_id")
 # Media providers that mean "AI visuals"; both use Replicate first when its token is set (see Settings).
-AI_MEDIA_PROVIDERS = ("replicate", "fal")
+AI_MEDIA_PROVIDERS = ("replicate", "fal", "openrouter_image")
 # A job's visuals (POST /v1/jobs "visuals"): paid AI images/clips, or free stock (Pexels/Pixabay, else procedural).
 VISUALS = ("ai", "stock")
 STAGES = ("research", "script", "media", "narration", "timeline", "render")
@@ -87,6 +88,8 @@ class Providers:
 
 def ai_visuals_available(settings: Settings) -> bool:
     """True when this server is set up for AI visuals: an AI media provider and a Replicate or fal key."""
+    if settings.media_provider == "openrouter_image":
+        return bool(settings.openrouter_api_key)
     return settings.media_provider in AI_MEDIA_PROVIDERS and bool(settings.replicate_api_token or settings.fal_api_key)
 
 
@@ -111,6 +114,8 @@ class VisualsChoice:
 
 def _ai_cost_note(settings: Settings) -> str:
     """The paid side of "ai", from this server's own price settings (Replicate first when its token is set)."""
+    if settings.media_provider == "openrouter_image":
+        return f"OpenRouter Images, capped at ${settings.openrouter_image_max_usd_per_job:.2f} per video"
     if settings.replicate_api_token:
         image, clip = settings.replicate_image_price_usd, settings.replicate_video_price_usd
         scenes, cap = settings.replicate_video_scenes, settings.replicate_max_usd_per_job
@@ -131,7 +136,13 @@ def visuals_catalog(settings: Settings) -> dict:
                 "id": "ai",
                 "name": "AI images",
                 "available": ai,
-                "cost_note": _ai_cost_note(settings) if ai else "not configured here; jobs that ask for it use stock",
+                "cost_note": _ai_cost_note(settings)
+                if ai
+                else (
+                    "OpenRouter image key required"
+                    if settings.media_provider == "openrouter_image"
+                    else "not configured here; jobs that ask for it use stock"
+                ),
             },
             {
                 "id": "stock",
@@ -149,7 +160,7 @@ def resolve_visuals(settings: Settings, requested: str | None) -> VisualsChoice:
         raise ValueError(f"unknown visuals {requested!r}; choose one of {', '.join(VISUALS)}")
     if requested is None:
         return VisualsChoice(None, default_visuals(settings))
-    if requested == "ai" and not ai_visuals_available(settings):
+    if requested == "ai" and settings.media_provider != "openrouter_image" and not ai_visuals_available(settings):
         return VisualsChoice(
             "ai", "stock", "AI visuals are not configured on this server; free stock visuals were used instead"
         )
@@ -246,23 +257,43 @@ def _aligner_factory(settings: Settings):
     return make
 
 
+def _openrouter_image_media(settings: Settings):
+    from video_studio.providers.openrouter_images import OpenRouterImageProvider
+
+    return OpenRouterImageProvider(
+        settings.openrouter_api_key,
+        model=settings.openrouter_image_model,
+        max_job_usd=settings.openrouter_image_max_usd_per_job,
+        max_image_usd=settings.openrouter_image_max_usd_per_image,
+    )
+
+
 def build_director(
-    settings: Settings, research: "Researcher | None", voice: str | None = None, visuals: str = "ai"
+    settings: Settings,
+    research: "Researcher | None",
+    voice: str | None = None,
+    visuals: str = "ai",
+    *,
+    doodle_media: MediaProvider | None = None,
 ) -> "DirectorDeps":
-    """`visuals="stock"` gives the director no image generators at all, so it picks only stock footage."""
+    """Configure the director's stock, generated and offline media sources."""
     from video_studio.director.context import DirectorDeps
     from video_studio.providers.offline import ProceduralMediaProvider
     from video_studio.research.llm import OpenRouterChat
 
     if not settings.openrouter_api_key:
         raise ProviderError("VS_OPENROUTER_API_KEY is not set", retryable=False)
+    use_doodle = settings.media_provider == "doodle"
+    generated_only = visuals == "ai" and settings.media_provider == "openrouter_image"
     stock = None
-    if settings.pexels_api_key:
+    if settings.pexels_api_key and not use_doodle and not generated_only:
         from video_studio.director.media import PexelsStock
 
         stock = PexelsStock(settings.pexels_api_key, cache_dir=settings.data_dir / "stock-cache")
     ai_images: list = []
-    if visuals == "ai" and settings.media_provider in AI_MEDIA_PROVIDERS:
+    if generated_only:
+        ai_images.append(_openrouter_image_media(settings))
+    elif visuals == "ai" and settings.media_provider in AI_MEDIA_PROVIDERS:
         if settings.replicate_api_token:
             from video_studio.director.media import ReplicateImages
 
@@ -284,10 +315,17 @@ def build_director(
             )
     images = ai_images[0] if ai_images else None
     fallback_images = None
-    if visuals == "ai" and settings.director_image_model and settings.media_provider != "procedural":
+    if (
+        visuals == "ai"
+        and settings.director_image_model
+        and settings.media_provider not in {"procedural", "doodle", "openrouter_image"}
+    ):
         from video_studio.director.media import OpenRouterImages
 
         fallback_images = OpenRouterImages(settings.openrouter_api_key, settings.director_image_model)
+    fallback_media: MediaProvider = ProceduralMediaProvider()
+    if use_doodle:
+        fallback_media = doodle_media if doodle_media is not None else _doodle_media(settings)
     return DirectorDeps(
         chat=OpenRouterChat(settings.openrouter_api_key),
         images_fallback=fallback_images,
@@ -297,7 +335,8 @@ def build_director(
         images_backup=ai_images[1] if len(ai_images) > 1 else None,
         researcher=research,
         aligner=_aligner_factory(settings),
-        fallback_media=ProceduralMediaProvider(),
+        fallback_media=None if generated_only else fallback_media,
+        generated_images_only=generated_only,
         voice=voice,
     )
 
@@ -316,14 +355,18 @@ def build_providers(
 
     script = build_script_provider(settings)
     used = resolve_visuals(settings, visuals).used
-    if settings.media_provider == "pixabay":
-        media: MediaProvider = _pixabay_media(settings)
+    if settings.media_provider == "doodle":
+        media: MediaProvider = _doodle_media(settings)
+    elif settings.media_provider == "pixabay":
+        media = _pixabay_media(settings)
     elif settings.media_provider == "pexels":
         from video_studio.providers.pexels import PexelsMediaProvider
 
         if not settings.pexels_api_key:
             raise ProviderError("VS_PEXELS_API_KEY is not set", retryable=False)
         media = PexelsMediaProvider(settings.pexels_api_key)
+    elif settings.media_provider == "openrouter_image":
+        media = _openrouter_image_media(settings) if used == "ai" else stock_media(settings)
     elif settings.media_provider in AI_MEDIA_PROVIDERS:
         media = _ai_media(settings, media_budgets) if used == "ai" else stock_media(settings)
     elif visuals is not None:  # an explicit choice on a procedural server still gets real stock when a key is set
@@ -358,7 +401,12 @@ def build_providers(
     from video_studio.research import from_settings
 
     research = from_settings(settings)
-    director = build_director(settings, research, voice, used) if uses_director(settings) else None
+    director = None
+    if uses_director(settings):
+        if settings.media_provider == "doodle":
+            director = build_director(settings, research, voice, used, doodle_media=media)
+        else:
+            director = build_director(settings, research, voice, used)
     return Providers(
         script=script, media=media, tts=tts, research=research, director=director, media_budgets=tuple(media_budgets)
     )
@@ -390,6 +438,29 @@ def _openai_compatible_script(settings: Settings) -> ScriptProvider:
     return OpenRouterScriptProvider(
         settings.llm_api_key, settings.llm_model, base_url=settings.llm_base_url, name="openai_compatible", label=host
     )
+
+
+def _doodle_media(settings: Settings) -> MediaProvider:
+    from video_studio.illustrate.character import default_sheet, lock_episode
+    from video_studio.illustrate.provider import SvgKitMediaProvider
+
+    path = settings.doodle_scenes_file
+    if path is None:
+        raise ProviderError("VS_DOODLE_SCENES_FILE is required for doodle media", retryable=False)
+    try:
+        scenes = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ProviderError("VS_DOODLE_SCENES_FILE must be a readable JSON file", retryable=False) from exc
+    if not isinstance(scenes, dict) or not scenes or not all(isinstance(fragment, str) for fragment in scenes.values()):
+        raise ProviderError("VS_DOODLE_SCENES_FILE must map scene IDs to SVG fragment strings", retryable=False)
+    # One structural character sheet for the entire pre-written episode. Reject
+    # inconsistent or unsafe scenes before the director can spend on writing or TTS.
+    sheet = default_sheet()
+    report = lock_episode(scenes, sheet)
+    for scene_id, result in report.scenes.items():
+        if not result.passed:
+            raise ProviderError(f"character lock: scene {scene_id!r}: {result.violations[0]}", retryable=False)
+    return SvgKitMediaProvider(scenes, sheet=sheet)
 
 
 def _pixabay_media(settings: Settings) -> MediaProvider:
@@ -519,8 +590,8 @@ def plan_timeline(
     narration_rel: str,
     narration_sha: str,
     spans: list[tuple[int, int]],
-    width: int = 1080,
-    height: int = 1920,
+    width: int | None = None,
+    height: int | None = None,
     template: Template | None = None,
     cues: list[Cue] | None = None,
     effects: Effects | None = None,
@@ -567,8 +638,8 @@ def plan_timeline(
         words = [CaptionWord(text=t, start_ms=a, end_ms=b) for t, a, b in c.words] if c.words else None
         items.append(Caption(text=c.text, start_ms=c.start_ms, duration_ms=c.duration_ms, words=words))
     return Timeline(
-        width=width,
-        height=height,
+        width=template.canvas[0] if width is None else width,
+        height=template.canvas[1] if height is None else height,
         duration_ms=duration,
         assets=assets,
         items=items,
@@ -602,6 +673,41 @@ def scene_starts(script: Script) -> list[int]:
     """Index of the first sentence of each scene."""
     scene_of = script.scene_of()
     return [i for i, k in enumerate(scene_of) if i == 0 or k != scene_of[i - 1]]
+
+
+@dataclass(frozen=True)
+class SceneMediaQuery:
+    direction: str
+    search: str
+
+    def fetch(self, provider: MediaProvider, index: int, out_dir: Path, width: int, height: int) -> MediaResult:
+        def request(leaf: MediaProvider) -> MediaResult:
+            generated = leaf.name in {
+                "fal_image",
+                "fal_video",
+                "replicate_image",
+                "replicate_video",
+                "openrouter_image",
+            }
+            return leaf.fetch(self.direction if generated else self.search, index, out_dir, width, height)
+
+        return provider.fetch_with(request) if isinstance(provider, FallbackMediaProvider) else request(provider)
+
+
+def scene_media_queries(script: Script) -> list[SceneMediaQuery]:
+    """Keep each scene's generation direction alongside the short search terms used by stock providers."""
+    starts = scene_starts(script)
+    if not starts:
+        return []
+    ends = [*starts[1:], len(script.sentences)]
+    terms = script.search_terms or [script.title]
+    notes = script.notes or []
+    queries = []
+    for index, (start, end) in enumerate(zip(starts, ends, strict=True)):
+        note = notes[index] if index < len(notes) and notes[index].strip() else ""
+        direction = note or " ".join(script.sentences[start:end])
+        queries.append(SceneMediaQuery(direction, note or terms[index % len(terms)]))
+    return queries
 
 
 def narration_end_ms(script: Script, spans: list[tuple[int, int]]) -> int:
@@ -639,9 +745,11 @@ def plan_cuts(template: Template | None, look: Look | None, effects: Effects | N
     """Plain xfade transitions on every scene cut, unless the pack's transitions cover the cuts or the job asked
     for hard cuts. Needs no effects pack, so a video always gets transitions."""
     _, name = resolve_look(template or get_template(DEFAULT_TEMPLATE), look)
-    if name is None or (effects is not None and effects.transitions):
+    if name is None:
         return []
-    return [CutFx(at_ms=c, name=name) for c in cuts_ms if c > 0]
+    return [
+        CutFx(at_ms=cut, name=name) for cut in cuts_ms if cut > 0 and (effects is None or not effects.covers_cut(cut))
+    ]
 
 
 def pack_warning(template: Template | None, look: Look | None, effects: Effects | None) -> str | None:
@@ -892,15 +1000,12 @@ def run_pipeline(
     checkpoint("media")
     media_path = job_dir / "media.json"
     if not media_path.exists():
-        terms = script.search_terms or [script.title]
-        notes = script.notes or []
-        n_scenes = len(scene_starts(script))
+        queries = scene_media_queries(script)
+        width, height = (template or get_template(DEFAULT_TEMPLATE)).canvas
         media = []
-        for i in range(n_scenes):
-            report("media", i / n_scenes, f"visual {i + 1}/{n_scenes}")
-            # A scene's [note] in a user script is its search term / image prompt.
-            query = notes[i] if i < len(notes) and notes[i] else terms[i % len(terms)]
-            r = providers.media.fetch(query, i, job_dir / "media", 1080, 1920)
+        for i, query in enumerate(queries):
+            report("media", i / len(queries), f"visual {i + 1}/{len(queries)}")
+            r = query.fetch(providers.media, i, job_dir / "media", width, height)
             media.append(
                 {
                     "path": str(r.path.relative_to(job_dir)),
@@ -1021,20 +1126,40 @@ def run_pipeline(
             log.warning("effects: render failed with effects (%s); re-rendering without them", str(exc)[-300:])
             warnings.append("The film effects could not be rendered, so this video has plain transitions.")
             # Plain xfade transitions replace the pack's on the cuts, unless the job asked for hard cuts.
-            cuts = tl.cuts or plan_cuts(template, look, None, [v.start_ms for v in tl.visuals()[1:]])
+            defaults = plan_cuts(template, look, None, [v.start_ms for v in tl.visuals()[1:]])
+            cuts = sorted({c.at_ms: c for c in [*defaults, *tl.cuts]}.values(), key=lambda cut: cut.at_ms)
             tl = Timeline.model_validate({**tl.model_dump(mode="json"), "effects": None, "cuts": cuts})
             _write_json(tl_path, tl.model_dump(mode="json"))
             render_timeline(tl)
     cues = [Cue(c.text, c.start_ms, c.duration_ms) for c in tl.captions()]
     cues += [Cue(c.srt_text(), c.start_ms, c.duration_ms) for c in tl.cards() if c.role == "sources"]
     srt.write_text(to_srt(cues))
+    from video_studio.finisher import finish_master
+
+    finish = finish_master(settings, out, tl.duration_ms)
     summary = verify_output(out, tl)
+    summary.update(finish)
     summary.update(
         {"sha256": _sha256(out), "captions": len(tl.captions()), "scenes": len(tl.visuals()), "title": script.title}
     )
     if sheet is not None:
         summary["research"] = _research_summary(job_dir, sheet)
-    if providers.media_budgets:
+    if (
+        derived
+        and raw.get("provider") == "director"
+        and any(
+            item.get("provenance", {}).get("source") == "openrouter_image" and item["provenance"].get("engine")
+            for item in media
+        )
+    ):
+        # A derived edit reuses the parent's reviewed frames and makes no image dispatch of its own.
+        summary["media_cost_usd"] = 0.0
+    elif providers.media.name == "openrouter_image" and any(
+        item.get("provenance", {}).get("source") == "openrouter_image" and item["provenance"].get("engine")
+        for item in media
+    ):
+        summary["media_cost_usd"] = float(providers.media.recorded_cost(job_dir / "media", job_id=job_dir.name))
+    elif providers.media_budgets:
         summary["media_cost_usd"] = round(sum(b.spent_usd for b in providers.media_budgets), 6)
     if warnings:
         summary["warnings"] = warnings

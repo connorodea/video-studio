@@ -20,19 +20,24 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Response, UploadFile, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from video_studio import edit_ops as eo
 from video_studio.api import DbSession, JobOut, TenantId, _out
 from video_studio.config import get_settings
-from video_studio.db import Job, StudioEdit, StudioProject, Upload, UploadStatus, utcnow
+from video_studio.db import Job, StudioEdit, StudioEditingWorkflow, StudioProject, Tenant, Upload, UploadStatus, utcnow
+from video_studio.ingest import upload_kind
 from video_studio.observability import audit
-from video_studio.studio import textedit
+from video_studio.studio import markers, textedit
 from video_studio.studio import transcript as tr
 from video_studio.studio import usage as meter
-from video_studio.studio.jobs import WHISPER_MODELS
+from video_studio.studio.jobs import WHISPER_MODELS, project_edl
+from video_studio.studio.project_folders import FolderPage, folder_page
+from video_studio.studio.project_media import ProjectSourceFile, project_uploads, source_file
+from video_studio.studio.soundtrack import Soundtrack
+from video_studio.studio.visuals import BrollPlacement
 
 router = APIRouter()
 FOLDER_RE = re.compile(r"^/([A-Za-z0-9 _.\-]{1,60}(/[A-Za-z0-9 _.\-]{1,60}){0,5})?$")
@@ -143,9 +148,20 @@ def make_project(db: Session, tenant_id: uuid.UUID, body: ProjectCreate) -> Stud
             status.HTTP_422_UNPROCESSABLE_CONTENT, "give an upload_id or a job_id, not both and not neither"
         )
     if body.upload_id is not None:
-        upload = db.get(Upload, body.upload_id)
-        if upload is None or upload.tenant_id != tenant_id or upload.status != UploadStatus.READY:
+        upload = db.scalar(
+            select(Upload)
+            .where(
+                Upload.id == body.upload_id,
+                Upload.tenant_id == tenant_id,
+                Upload.status == UploadStatus.READY,
+                Upload.deleted_at.is_(None),
+            )
+            .with_for_update()
+        )
+        if upload is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "upload not found, or not ready")
+        if upload_kind(upload.filename) == "image":
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "studio projects require video or audio")
         project = StudioProject(
             tenant_id=tenant_id,
             name=_unique_name(db, tenant_id, body.name or upload.filename.rsplit(".", 1)[0] or "Untitled"),
@@ -176,6 +192,35 @@ def make_project(db: Session, tenant_id: uuid.UUID, body: ProjectCreate) -> Stud
 # ---------- jobs ----------
 
 
+def _replay(
+    db: Session, tenant_id: uuid.UUID, kind: str, options: dict, key: str | None, callback_url: str | None = None
+) -> JobOut | None:
+    from video_studio.descript_callbacks import check_callback_replay
+    from video_studio.studio.import_reservation import RESERVATION
+    from video_studio.studio.import_source import SEALED_SOURCE, source_url
+    from video_studio.tenant_secrets import SecretError
+
+    if not key:
+        return None
+    existing = db.scalar(select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == key))
+    if existing is None:
+        return None
+    original = dict(existing.options or {})
+    if existing.kind == kind == "studio_import":
+        original.pop(RESERVATION, None)
+        if SEALED_SOURCE in original:
+            try:
+                original["url"] = source_url(tenant_id, original)
+            except (SecretError, ValueError):
+                raise HTTPException(409, "The original import can no longer be replayed.") from None
+            original.pop(SEALED_SOURCE)
+    if existing.kind != kind or original != options:
+        raise HTTPException(409, "idempotency key reused with a different request")
+    if callback_url is not None or kind in {"studio_import", "studio_publish"}:
+        check_callback_replay(db, existing.id, tenant_id, callback_url)
+    return _out(existing)
+
+
 def queue(
     db: Session,
     tenant_id: uuid.UUID,
@@ -183,20 +228,24 @@ def queue(
     topic: str,
     options: dict,
     idempotency_key: str | None = None,
+    *,
+    callback_url: str | None = None,
 ) -> JobOut:
     """Queue a studio job after the plan's quota says yes. A repeated idempotency key answers with the first job."""
-    from video_studio.usage import admit
+    from kombu.exceptions import OperationalError as BrokerUnavailable
+    from redis.exceptions import RedisError
+
+    from video_studio.descript_callbacks import attach_callback
+    from video_studio.studio.import_reservation import RESERVATION, reserve
+    from video_studio.studio.import_source import sealed_options
+    from video_studio.usage import admit, edit_export_limit_ms
     from video_studio.worker import enqueue
 
-    if idempotency_key:
-        existing = db.execute(
-            select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key)
-        ).scalar_one_or_none()
-        if existing is not None:
-            if existing.kind != kind or (existing.options or {}) != options:
-                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different request")
-            return _out(existing)
+    # Admission takes the tenant row lock. Check for an existing request under that same lock.
     decision = admit(db, tenant_id, utcnow())
+    previous = _replay(db, tenant_id, kind, options, idempotency_key, callback_url)
+    if previous is not None:
+        return previous
     if not decision.allowed:
         db.rollback()
         raise HTTPException(
@@ -204,18 +253,36 @@ def queue(
             decision.reason,
             headers={"Retry-After": str(decision.retry_after_s or 60)},
         )
+    if kind == "studio_import":
+        project = reserve(db, tenant_id, options)
+        options = {**sealed_options(tenant_id, options), RESERVATION: str(project.id)}
+    if kind in {"studio_render", "studio_publish"}:
+        project = owned_project(db, tenant_id, uuid.UUID(options["project_id"]))
+        max_ms = edit_export_limit_ms(db.get_one(Tenant, tenant_id), get_settings())
+        if project.duration_ms and project_edl(project, project.duration_ms).duration_ms > max_ms:
+            raise HTTPException(
+                422, f"The complete cut exceeds the workspace edit export limit of {max_ms // 1000} seconds."
+            )
     job = Job(
         tenant_id=tenant_id, topic=topic[:500] or kind, kind=kind, options=options, idempotency_key=idempotency_key
     )
     db.add(job)
+    attach_callback(db, job, callback_url)
     db.commit()
     audit("studio.job_queued", job_id=str(job.id), kind=kind)
-    enqueue(job.id)
+    try:
+        enqueue(job.id)
+    except (BrokerUnavailable, RedisError, OSError):
+        if kind not in {"studio_import", "studio_publish"}:
+            raise
+        # The job and project were accepted together. A lost broker acknowledgement can also mean
+        # delivery succeeded. Keep their receipt; the existing queued-job sweep handles either case.
+        audit(f"{kind.replace('studio_', 'studio.')}_dispatch_uncertain", job_id=str(job.id))
     db.refresh(job)
     return _out(job)
 
 
-IdempotencyKey = Annotated[str | None, Header(max_length=128)]
+IdempotencyKey = Annotated[str | None, Header(min_length=1, max_length=128, pattern=r"\S")]
 
 
 def _style(value: str | None) -> str | None:
@@ -233,7 +300,7 @@ def _style(value: str | None) -> str | None:
 def upload_media(
     tenant_id: TenantId,
     db: DbSession,
-    file: Annotated[UploadFile, File(description="a video (mp4, mov, mkv, webm) or audio (wav, mp3, m4a) file")],
+    file: Annotated[UploadFile, File(description="a video (mp4, mov, mkv, webm) or audio (wav, mp3, m4a, flac) file")],
     name: Annotated[str | None, Form(max_length=200)] = None,
     folder: Annotated[str, Form(max_length=200)] = "/",
 ) -> ProjectOut:
@@ -254,6 +321,8 @@ def upload_media(
         raise HTTPException(
             status.HTTP_413_CONTENT_TOO_LARGE, "too big for one request; use POST /v1/uploads in chunks"
         )
+    if upload_kind(file.filename or "") == "image":
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "studio projects require video or audio")
     created = upload_api.create_upload(
         upload_api.UploadCreate(filename=file.filename or "media", size_bytes=size, content_type=file.content_type),
         tenant_id,
@@ -310,14 +379,37 @@ def import_media(
 ) -> JobOut:
     """Fetch a media file from a public https link, check it like an upload, and make its project (the job's result
     has project_id). Links to private networks are refused."""
+    return submit_import(body, tenant_id, db, idempotency_key)
+
+
+def submit_import(
+    body: ImportBody,
+    tenant_id: uuid.UUID,
+    db: Session,
+    idempotency_key: str | None,
+    *,
+    transcribe: bool = False,
+    language: str | None = None,
+    partner_id: uuid.UUID | None = None,
+    callback_url: str | None = None,
+) -> JobOut:
     from video_studio.providers import netguard
     from video_studio.providers.base import ProviderError
 
+    options = body.model_dump()
+    if partner_id is not None:
+        options["_partner_drive"] = str(partner_id)
+    if transcribe:
+        options.update(_transcribe_import=True, language=language)
+    # A retry of an accepted import must still work after its original host becomes unreachable.
+    previous = _replay(db, tenant_id, "studio_import", options, idempotency_key, callback_url)
+    if previous is not None:
+        return previous
     try:
         netguard.require_public_https(body.url)
     except ProviderError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"cannot import that link: {exc}") from exc
-    return queue(db, tenant_id, "studio_import", body.url.split("?")[0][-120:], body.model_dump(), idempotency_key)
+    return queue(db, tenant_id, "studio_import", "Media import", options, idempotency_key, callback_url=callback_url)
 
 
 # ---------- projects ----------
@@ -349,7 +441,7 @@ def list_projects(
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
         prefix = folder.rstrip("/") + "/"
         query = query.where(
-            or_(StudioProject.folder == folder, StudioProject.folder.startswith(prefix))
+            or_(StudioProject.folder == folder, StudioProject.folder.startswith(prefix, autoescape=True))
             if recursive
             else StudioProject.folder == folder
         )
@@ -372,6 +464,19 @@ class FolderOut(BaseModel):
     projects: int
 
 
+@router.get("/v1/studio/project-folders/{folder_id}", response_model=FolderPage)
+def get_project_folder(
+    folder_id: uuid.UUID,
+    tenant_id: TenantId,
+    db: DbSession,
+    response: Response,
+    cursor: Annotated[str | None, Query(max_length=2048)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> FolderPage:
+    response.headers["Cache-Control"] = "private, no-store"
+    return folder_page(db, tenant_id, folder_id, cursor, limit)
+
+
 @router.get("/v1/studio/folders", response_model=list[FolderOut])
 def list_folders(tenant_id: TenantId, db: DbSession) -> list[FolderOut]:
     rows = db.execute(
@@ -386,6 +491,31 @@ def list_folders(tenant_id: TenantId, db: DbSession) -> list[FolderOut]:
 @router.get("/v1/studio/projects/{project_id}", response_model=ProjectOut)
 def get_project(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> ProjectOut:
     return _out_project(db, owned_project(db, tenant_id, project_id))
+
+
+@router.get("/v1/studio/projects/{project_id}/markers")
+def get_project_markers(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> markers.MarkerSet:
+    return markers.read(db, owned_project(db, tenant_id, project_id))
+
+
+@router.put("/v1/studio/projects/{project_id}/markers")
+def put_project_markers(
+    project_id: uuid.UUID, body: markers.ReplaceMarkers, tenant_id: TenantId, db: DbSession
+) -> markers.MarkerSet:
+    result = markers.replace(db, owned_project(db, tenant_id, project_id, lock=True), body)
+    db.commit()
+    return result
+
+
+@router.get("/v1/studio/projects/{project_id}/sources/{asset_id}", response_model=ProjectSourceFile)
+def get_project_source(
+    project_id: uuid.UUID, asset_id: uuid.UUID, tenant_id: TenantId, db: DbSession
+) -> ProjectSourceFile:
+    stmt = project_uploads(tenant_id).where(StudioProject.id == project_id, Upload.id == asset_id)
+    row = db.execute(stmt).one_or_none()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "source not found")
+    return source_file(row)
 
 
 @router.patch("/v1/studio/projects/{project_id}", response_model=ProjectOut)
@@ -405,7 +535,10 @@ def delete_project(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) ->
     project = owned_project(db, tenant_id, project_id, lock=True)
     out = _out_project(db, project)
     project.deleted_at = utcnow()
-    project.transcript = project.edl = None
+    project.transcript = project.edl = project.editorial_markers = None
+    workflow = db.scalar(select(StudioEditingWorkflow).where(StudioEditingWorkflow.project_id == project_id))
+    if workflow is not None:
+        db.delete(workflow)
     db.commit()
     audit("studio.project_deleted", project_id=str(project_id))
     return out
@@ -488,7 +621,13 @@ def _edit_out(e: StudioEdit) -> EditOut:
 
 
 def apply_edit(
-    db: Session, tenant_id: uuid.UUID, project_id: uuid.UUID, body: textedit.TextEditRequest, actor: str
+    db: Session,
+    tenant_id: uuid.UUID,
+    project_id: uuid.UUID,
+    body: textedit.TextEditRequest,
+    actor: str,
+    *,
+    agent_run_id: uuid.UUID | None = None,
 ) -> EditApplied:
     from video_studio.studio.jobs import record_edit
 
@@ -513,6 +652,7 @@ def apply_edit(
         after,
         diff,
     )
+    row.agent_run_id = agent_run_id
     db.commit()
     audit("studio.edit", project_id=str(project_id), actor=actor, ops=len(body.ops))
     return EditApplied(edit=_edit_out(row), project=_out_project(db, project))
@@ -534,6 +674,13 @@ def list_edits(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> lis
 
 @router.post("/v1/studio/projects/{project_id}/edits/undo", response_model=EditApplied)
 def undo_edit(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> EditApplied:
+    """Take back the latest active edit and restore the previous cut."""
+    return undo_project_edit(db, tenant_id, project_id)
+
+
+def undo_project_edit(
+    db: Session, tenant_id: uuid.UUID, project_id: uuid.UUID, *, agent_run_id: uuid.UUID | None = None
+) -> EditApplied:
     """Take back the latest edit that is still in force, and put the cut it replaced back."""
     project = owned_project(db, tenant_id, project_id, lock=True)
     row = db.execute(
@@ -545,6 +692,9 @@ def undo_edit(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> Edit
     if row is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "there is no edit to undo")
     row.undone_at = utcnow()
+    if agent_run_id is not None:
+        row.undone_by_agent_run_id = agent_run_id
+        row.agent_undo_before = project.edl
     project.edl = row.edl_before
     db.commit()
     audit("studio.edit_undone", project_id=str(project_id), seq=row.seq)
@@ -561,11 +711,21 @@ class RenderBody(BaseModel):
         default=None, description="burn captions from the edited words (GET /v1/caption-styles)"
     )
     normalize: bool = True
+    soundtrack: Soundtrack | None = None
+    broll: list[BrollPlacement] = Field(default_factory=list, max_length=8)
+    editing_look_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    editing_workflow_project_id: uuid.UUID | None = None
 
     @field_validator("caption_style")
     @classmethod
     def _known_style(cls, v: str | None) -> str | None:
         return _style(v)
+
+    @model_validator(mode="after")
+    def _workflow_look(self):
+        if self.editing_workflow_project_id is not None and self.editing_look_sha256 is None:
+            raise ValueError("editing_workflow_project_id requires editing_look_sha256")
+        return self
 
 
 @router.post("/v1/studio/projects/{project_id}/render", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
@@ -574,15 +734,73 @@ def render(
 ) -> JobOut:
     """Render the current cut. The finished job's files (GET /v1/jobs/{id}/files, signed links) are the video, the
     edited transcript and captions, and the cut as edit.otio, edit.fcpxml and edit.edl for a desktop editor."""
-    project = owned_project(db, tenant_id, project_id)
+    from video_studio.usage import lock_tenant
+
+    lock_tenant(db, tenant_id)
+    workflow_project_id = body.editing_workflow_project_id or project_id
+    if body.editing_look_sha256:
+        parent = owned_project(db, tenant_id, workflow_project_id, lock=True)
+        project = parent if workflow_project_id == project_id else owned_project(db, tenant_id, project_id)
+    else:
+        project = owned_project(db, tenant_id, project_id)
+    options = {
+        "project_id": str(project.id),
+        **body.model_dump(exclude={"editing_look_sha256", "editing_workflow_project_id", "soundtrack", "broll"}),
+    }
+    if body.soundtrack:
+        options["soundtrack"] = body.soundtrack.model_dump(mode="json")
+    if body.broll:
+        options["broll"] = [item.model_dump(mode="json") for item in body.broll]
+    if body.editing_look_sha256:
+        from video_studio import studio_workflow_api
+
+        # Serialize retries with look changes before deciding whether to enqueue a new render.
+        public_request = {"project_id": str(project.id), **body.model_dump(mode="json", exclude={"broll"})}
+        if body.broll:
+            public_request["broll"] = [item.model_dump(mode="json") for item in body.broll]
+        if idempotency_key:
+            existing = db.scalar(select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key))
+            if existing is not None:
+                if (
+                    existing.kind != "studio_render"
+                    or (existing.options or {}).get("editing_render_request") != public_request
+                ):
+                    raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different request")
+                return _out(existing)
+        approved = studio_workflow_api.approved_caption_spec(
+            db, tenant_id, project, workflow_project_id, body.editing_look_sha256
+        )
+        studio_workflow_api.validate_broll_plan(
+            [item.model_dump(mode="json") for item in body.broll], approved["beats"]
+        )
+        spec = approved["spec"]
+        if body.caption_style and body.caption_style != spec["id"]:
+            raise HTTPException(status.HTTP_409_CONFLICT, "caption style does not match the approved look")
+        options["caption_style"] = spec["id"]
+        options["editing_look_sha256"] = body.editing_look_sha256
+        options["editing_workflow_project_id"] = str(workflow_project_id)
+        options["editing_render_request"] = public_request
+        options["caption_style_spec"] = spec
     return queue(
         db,
         tenant_id,
         "studio_render",
         project.name,
-        {"project_id": str(project.id), **body.model_dump()},
+        options,
         idempotency_key,
     )
+
+
+@router.get("/v1/studio/audio-effects")
+def audio_effects(
+    _tenant_id: TenantId,
+    kind: Literal["music", "sfx"] | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+) -> list[dict]:
+    """List configured music and sound-effect IDs without exposing local file paths."""
+    from video_studio.studio.soundtrack import catalog
+
+    return catalog(get_settings(), kind, limit)
 
 
 class ClipsBody(BaseModel):
@@ -761,10 +979,9 @@ def instruct(project_id: uuid.UUID, body: InstructionBody, tenant_id: TenantId, 
     tools as POST .../edits, inside the agent's usual budget, permissions and history (see GET /v1/agent/conversations).
     The answer lists the edits it made and their combined diff; undo them with POST .../edits/undo."""
     from video_studio import agent_api
-    from video_studio.db import AgentConversation, AgentRun
+    from video_studio.db import AgentAction, AgentRun
 
     owned_project(db, tenant_id, project_id)
-    started = utcnow()
     conversation = agent_api.create_conversation(
         agent_api.ConversationCreate(title=f"Edit: {body.instruction[:80]}"), tenant_id, db
     )
@@ -775,33 +992,30 @@ def instruct(project_id: uuid.UUID, body: InstructionBody, tenant_id: TenantId, 
     if body.render:
         text += " Then render the project with render_project."
     turn = agent_api.send_message(conversation.id, agent_api.MessageCreate(text=text), tenant_id, db, Response(), True)
-    run = db.get(AgentRun, turn.run.id)
-    edits = (
-        db.execute(
-            select(StudioEdit)
-            .where(StudioEdit.project_id == project_id, StudioEdit.actor == "agent", StudioEdit.created_at >= started)
-            .order_by(StudioEdit.seq)
-        )
-        .scalars()
-        .all()
-    )
-    diff = None
+    run = db.get_one(AgentRun, turn.run.id)
+    from video_studio.studio.run_edits import run_edit_effects
+
     project = owned_project(db, tenant_id, project_id)
-    if edits and project.transcript and project.duration_ms:
-        words = tr.Transcript.from_json(project.transcript).words
-        first_before = (
-            eo.Edl.from_json(edits[0].edl_before) if edits[0].edl_before else textedit.whole(project.duration_ms)
-        )
-        diff = textedit.describe(words, first_before, eo.Edl.from_json(edits[-1].edl_after))
+    edits, diff = run_edit_effects(db, tenant_id, project, run.id)
     jobs = (
         db.execute(
-            select(Job.id).where(Job.tenant_id == tenant_id, Job.kind.like("studio_%"), Job.created_at >= started)
+            select(Job.id)
+            .where(
+                Job.tenant_id == tenant_id,
+                Job.kind.like("studio_%"),
+                Job.options["project_id"].as_string() == str(project_id),
+                Job.id.in_(
+                    select(AgentAction.job_id).where(
+                        AgentAction.run_id == run.id, AgentAction.tenant_id == tenant_id, AgentAction.outcome == "ok"
+                    )
+                ),
+            )
+            .order_by(Job.created_at, Job.id)
         )
         .scalars()
         .all()
     )
     audit("studio.instruction", project_id=str(project_id), edits=len(edits))
-    assert run is not None and isinstance(db.get(AgentConversation, conversation.id), AgentConversation)
     return InstructionOut(
         conversation_id=conversation.id,
         run_id=run.id,

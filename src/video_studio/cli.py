@@ -34,7 +34,9 @@ GROUP_MODULES: tuple[str, ...] = (
     "commissioning",
     "styles",
     "record",
+    "desktop",
     "anim",
+    "production",
 )
 # fmt: on
 
@@ -297,7 +299,7 @@ def _agent_costs(args: argparse.Namespace) -> int:
                 "month": start.strftime("%Y-%m"),
                 "budget_usd": settings.agent_monthly_budget_usd,
                 "remaining_usd": max(0.0, settings.agent_monthly_budget_usd - summary["charged_usd"]),
-                "price_version": settings.agent_price_version,
+                "price_version": settings.agent_rate_card,
                 **summary,
                 "to_reconcile": open_entries,
             },
@@ -596,7 +598,7 @@ def _upload_voiceover(c, src: Path, console) -> str:
     if not src.is_file():
         raise SystemExit(f"voiceover not found: {src}")
     if not is_audio(src.name):
-        raise SystemExit("a voiceover is a .wav, .mp3 or .m4a file")
+        raise SystemExit("a voiceover is a .wav, .mp3, .m4a or .flac file")
     up = c.upload(src)
     if up.get("status") != "ready":
         raise SystemExit(f"voiceover rejected: {up.get('error') or up}")
@@ -833,6 +835,27 @@ def _clips(args: argparse.Namespace) -> int:
 
 def _repurpose(args: argparse.Namespace) -> int:
     """Long video -> transcript (Whisper) -> best clips -> vertical MP4s with SRT sidecars. Runs locally."""
+    if args.engine == "clippingpro":
+        from video_studio.clippingpro import repurpose
+
+        if args.snap_scenes:
+            print("--snap-scenes is available with the studio engine.", file=sys.stderr)
+            return 2
+        try:
+            destination = repurpose(
+                args.video, Path(args.out), args.count, args.min, args.max, args.whisper_model, args.picker
+            )
+        except subprocess.CalledProcessError as exc:
+            print(f"ClippingPro exited with status {exc.returncode}.", file=sys.stderr)
+            return 1
+        except (ValueError, OSError) as exc:
+            print(f"ClippingPro: {exc}", file=sys.stderr)
+            return 1
+        print(destination)
+        return 0
+    if args.picker != "heuristic":
+        print("--picker llm requires --engine clippingpro.", file=sys.stderr)
+        return 2
     from rich.table import Table
 
     from video_studio.align import WhisperAligner
@@ -1700,7 +1723,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--voiceover",
         metavar="FILE",
-        help="narrate with your own recording (.wav/.mp3/.m4a) instead of TTS; captions and scenes follow it",
+        help="narrate with your own recording (.wav/.mp3/.m4a/.flac) instead of TTS; captions and scenes follow it",
     )
     p.set_defaults(func=_make)
 
@@ -1779,6 +1802,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_publish)
 
     p = sub.add_parser("repurpose", help="Cut the best vertical clips out of a long video (needs the asr extra)")
+    p.add_argument("--engine", choices=["studio", "clippingpro"], default="studio")
+    p.add_argument("--picker", choices=["heuristic", "llm"], default="heuristic", help="ClippingPro highlight picker")
     p.add_argument("video")
     p.add_argument("--out", default="clips")
     p.add_argument("--count", type=int, default=3)

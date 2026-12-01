@@ -1,7 +1,7 @@
 // Headless frame capture for video_studio.graphics. Driven by render.py; not a standalone tool.
 //
 //   node capture.mjs --probe <playwright index.mjs>   exit 0 when Chromium launches and renders a probe page
-//   node capture.mjs <config.json>                    writes config.frames x (uint32 BE length + PNG) to stdout
+//   node capture.mjs <config.json>                    streams frames to stdout, or writes config.still.path
 //
 // Everything diagnostic goes to stderr, so stdout carries only frame bytes.
 import fs from "node:fs";
@@ -30,6 +30,7 @@ const CHROMIUM_ARGS = [
 ];
 
 const MAX_CONSOLE_ERRORS = 32;
+const CAPTURE_SURFACE_ERROR = "page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot";
 let activeBrowser = null;
 let closing = false;
 
@@ -64,6 +65,19 @@ function writeFrame(png) {
   });
 }
 
+async function capturePng(page, options) {
+  try {
+    return await page.screenshot(options);
+  } catch (error) {
+    const reason = error?.message?.split("\n", 1)[0];
+    if (reason !== CAPTURE_SURFACE_ERROR || page.isClosed()) {
+      throw error;
+    }
+    // Retry only the capture. A second seek would run the scene's frame callbacks twice.
+    return page.screenshot(options);
+  }
+}
+
 function withTimeout(promise, ms, label) {
   let timer = null;
   return Promise.race([
@@ -78,9 +92,9 @@ function withTimeout(promise, ms, label) {
   ]);
 }
 
-const [, , first, second] = process.argv;
+const [, , first, second, executable] = process.argv;
 if (!first) {
-  fail("usage: capture.mjs <config.json> | --probe <playwright entry>", 2);
+  fail("usage: capture.mjs <config.json> | --probe <playwright entry> [chromium executable]", 2);
 }
 
 if (first === "--probe") {
@@ -88,7 +102,10 @@ if (first === "--probe") {
   let browser = null;
   try {
     const chromium = await loadChromium(second);
-    browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS, timeout: 15_000 });
+    browser = await chromium.launch({
+      headless: true, args: CHROMIUM_ARGS, timeout: 15_000,
+      ...(executable ? { executablePath: executable } : {}),
+    });
     activeBrowser = browser;
     browser.on("disconnected", () => {
       if (!closing) {
@@ -110,7 +127,7 @@ if (first === "--probe") {
       }
     });
     await page.setContent("<!doctype html><p>ok</p>", { waitUntil: "load", timeout: 10_000 });
-    await page.screenshot({ type: "png", scale: "css" });
+    await capturePng(page, { type: "png", scale: "css" });
   } catch (error) {
     closing = true;
     clearTimeout(probeWatchdog);
@@ -129,11 +146,27 @@ if (first === "--probe") {
 }
 
 const cfg = JSON.parse(fs.readFileSync(first, "utf8"));
+if (cfg.still) {
+  // Playwright's synchronous exit handler kills its detached Chromium process group, including during launch.
+  process.once("SIGTERM", () => process.exit(3));
+}
 const chromium = await loadChromium(cfg.playwright);
 const watchdog = setTimeout(() => fail(`wall-clock limit ${cfg.timeoutMs} ms exceeded`, 3), cfg.timeoutMs + 1000);
 let runError = null;
-const launchArgs = cfg.workDir ? [...CHROMIUM_ARGS, `--vs-work-dir=${cfg.workDir}`] : CHROMIUM_ARGS;
-const browser = await chromium.launch({ headless: true, args: launchArgs, timeout: cfg.timeoutMs });
+const launchArgs = [...CHROMIUM_ARGS];
+if (cfg.workDir) {
+  launchArgs.push(`--vs-work-dir=${cfg.workDir}`);
+}
+if (cfg.still) {
+  launchArgs.push("--js-flags=--max-old-space-size=128");
+}
+const browser = await chromium.launch({
+  headless: true,
+  args: launchArgs,
+  timeout: cfg.timeoutMs,
+  handleSIGTERM: !cfg.still,
+  ...(cfg.chromiumExecutable ? { executablePath: cfg.chromiumExecutable } : {}),
+});
 activeBrowser = browser;
 browser.on("disconnected", () => {
   if (!closing) {
@@ -160,7 +193,9 @@ try {
     });
   });
 
-  await context.addInitScript({ content: cfg.initScript });
+  if (!cfg.still) {
+    await context.addInitScript({ content: cfg.initScript });
+  }
   // Sandbox: the scene is inlined, so only data: URLs may load; blob:, file:, http(s): and ws(s): are aborted.
   await context.route("**/*", (route) => {
     const url = route.request().url();
@@ -211,18 +246,27 @@ try {
   }
   await page.evaluate(() => document.fonts.ready.then(() => true));
 
-  for (let i = 0; i < cfg.frames; i += 1) {
-    await page.evaluate((t) => window.__vsSeekFrame(t), i / cfg.fps);
+  for (let i = 0; i < (cfg.still ? 1 : cfg.frames); i += 1) {
+    if (!cfg.still) {
+      await page.evaluate((t) => window.__vsSeekFrame(t), i / cfg.fps);
+    }
     if (firstPageError !== null) {
       throw new Error(`uncaught page error: ${firstPageError}`);
     }
-    const png = await page.screenshot({
+    const png = await capturePng(page, {
       type: "png",
       omitBackground: cfg.transparent,
       scale: "css",
       caret: "hide",
     });
-    await writeFrame(png);
+    if (cfg.still) {
+      if (png.length > cfg.still.maxBytes) {
+        throw new Error(`PNG exceeds ${cfg.still.maxBytes} byte limit`);
+      }
+      await fs.promises.writeFile(cfg.still.path, png);
+    } else {
+      await writeFrame(png);
+    }
   }
 } catch (error) {
   runError = error;

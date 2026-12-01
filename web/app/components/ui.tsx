@@ -5,16 +5,16 @@ import { Icon, type IconName } from "./Icon";
 const BASE =
   "inline-flex items-center justify-center gap-2 font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap";
 
-// aividio.com buttons: full pills for actions (44px primary), 8px radius for quiet icon/ghost controls.
+// Shared controls keep the same corner radius and use larger targets for primary actions.
 export const button = {
-  primary: `${BASE} rounded-full h-11 px-6 text-sm bg-accent text-on-accent hover:bg-accent-hover`,
-  secondary: `${BASE} rounded-full h-10 px-5 text-sm bg-transparent text-ink ring-1 ring-line-strong hover:bg-raised`,
+  primary: `${BASE} rounded-lg h-11 px-5 text-sm bg-accent text-on-accent hover:bg-accent-hover`,
+  secondary: `${BASE} rounded-lg h-10 px-4 text-sm bg-transparent text-ink ring-1 ring-line-strong hover:bg-raised`,
   ghost: `${BASE} rounded-lg h-10 px-3 text-sm text-muted hover:text-ink hover:bg-sunken`,
-  danger: `${BASE} rounded-full h-10 px-5 text-sm bg-danger text-white hover:opacity-90 dark:text-black`,
+  danger: `${BASE} rounded-lg h-10 px-4 text-sm bg-danger text-white hover:opacity-90 dark:text-black`,
   icon: `${BASE} rounded-lg size-10 text-muted hover:text-ink hover:bg-sunken`,
 };
 
-export const card = "rounded-2xl bg-surface ring-1 ring-line";
+export const card = "rounded-xl bg-surface ring-1 ring-line";
 
 export const input =
   "w-full rounded-lg bg-surface px-3 py-2 text-sm text-ink ring-1 ring-line-strong placeholder:text-faint focus:outline-none focus-visible:ring-2 focus-visible:ring-ring";
