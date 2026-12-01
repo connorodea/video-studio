@@ -6,6 +6,7 @@ import zipfile
 
 import pytest
 
+from tests.upload_fixtures import make_video, needs_ffmpeg
 from video_studio.db import StudioProject, session_scope
 from video_studio.edit_ops import Edl, Segment
 
@@ -163,3 +164,36 @@ def test_missing_or_empty_labels_remain_optional(client, cut):
         Transcript.from_json({**legacy, "speaker_labels": [-1]})
     with pytest.raises(ValueError):
         Transcript.from_json({**legacy, "speaker_labels": [False]})
+
+
+@needs_ffmpeg
+def test_native_marker_edits_and_undo_reach_the_document_export(client, make_tenant, tmp_path):
+    _, headers = make_tenant()
+    video = make_video(tmp_path / "marker-source.mp4", 3.0, "96x64").read_bytes()
+    uploaded = client.post("/v1/studio/media", files={"file": ("source.mp4", video, "video/mp4")}, headers=headers)
+    assert uploaded.status_code == 201, uploaded.text
+    pid = uploaded.json()["id"]
+    native = f"/v1/studio/projects/{pid}"
+    with session_scope() as db:
+        project = db.get_one(StudioProject, uuid.UUID(pid))
+        project.transcript = {"words": [["First", 0, 300], ["Second", 1500, 1800]]}
+    form = {"project_id": pid, "format": "txt", "include_markers": True, "timecodes": {"on_markers": True}}
+    before = client.post(URL, json=form, headers=headers).content
+    url = native + "/markers"
+    rev = client.get(url, headers=headers).json()["revision"]
+    markers = [
+        {"id": str(uuid.uuid4()), "source_ms": 150, "label": "Early"},
+        {"id": str(uuid.uuid4()), "source_ms": 1600, "label": "Late"},
+    ]
+    saved = client.put(url, json={"expected_revision": rev, "markers": markers}, headers=headers)
+    assert saved.status_code == 200, saved.text
+    original = client.post(URL, json=form, headers=headers).content
+    assert b"[00:00:00.150] [Marker] Early" in original and b"[00:00:01.600] [Marker] Late" in original
+    assert client.post(URL, json={"project_id": pid, "format": "txt"}, headers=headers).content == before
+    edits = native + "/edits"
+    trim = client.post(edits, headers=headers, json={"ops": [{"op": "delete_range", "start_ms": 0, "end_ms": 1000}]})
+    assert trim.status_code == 200, trim.text
+    shortened = client.post(URL, json=form, headers=headers).content
+    assert b"First" not in shortened and b"Early" not in shortened and b"[00:00:00.600] [Marker] Late" in shortened
+    assert client.post(edits + "/undo", headers=headers).status_code == 200
+    assert client.post(URL, json=form, headers=headers).content == original

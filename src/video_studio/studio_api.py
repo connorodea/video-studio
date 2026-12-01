@@ -30,7 +30,7 @@ from video_studio.config import get_settings
 from video_studio.db import Job, StudioEdit, StudioEditingWorkflow, StudioProject, Tenant, Upload, UploadStatus, utcnow
 from video_studio.ingest import upload_kind
 from video_studio.observability import audit
-from video_studio.studio import textedit
+from video_studio.studio import markers, textedit
 from video_studio.studio import transcript as tr
 from video_studio.studio import usage as meter
 from video_studio.studio.jobs import WHISPER_MODELS, project_edl
@@ -479,6 +479,20 @@ def get_project(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> Pr
     return _out_project(db, owned_project(db, tenant_id, project_id))
 
 
+@router.get("/v1/studio/projects/{project_id}/markers")
+def get_project_markers(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> markers.MarkerSet:
+    return markers.read(db, owned_project(db, tenant_id, project_id))
+
+
+@router.put("/v1/studio/projects/{project_id}/markers")
+def put_project_markers(
+    project_id: uuid.UUID, body: markers.ReplaceMarkers, tenant_id: TenantId, db: DbSession
+) -> markers.MarkerSet:
+    result = markers.replace(db, owned_project(db, tenant_id, project_id, lock=True), body)
+    db.commit()
+    return result
+
+
 @router.get("/v1/studio/projects/{project_id}/sources/{asset_id}", response_model=ProjectSourceFile)
 def get_project_source(
     project_id: uuid.UUID, asset_id: uuid.UUID, tenant_id: TenantId, db: DbSession
@@ -507,7 +521,7 @@ def delete_project(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) ->
     project = owned_project(db, tenant_id, project_id, lock=True)
     out = _out_project(db, project)
     project.deleted_at = utcnow()
-    project.transcript = project.edl = None
+    project.transcript = project.edl = project.editorial_markers = None
     workflow = db.scalar(select(StudioEditingWorkflow).where(StudioEditingWorkflow.project_id == project_id))
     if workflow is not None:
         db.delete(workflow)

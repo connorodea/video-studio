@@ -150,6 +150,8 @@ the model to send that caption's present words.
 | `GET /v1/studio/drive-media/assets/{asset_id}` | none | The owner reads verified library metadata. |
 | `GET /v1/studio/drive-media/assets/{asset_id}/content` | none | The owner downloads original media. |
 | `GET /v1/studio/projects/{project_id}` | `get_project` | |
+| `GET /v1/studio/projects/{project_id}/markers` | none | Reviewers read the source-anchored editorial notes. |
+| `PUT /v1/studio/projects/{project_id}/markers` | none | Reviewers own the marker list and replace it using the current revision. |
 | `GET /v1/studio/projects/{project_id}/sources/{asset_id}` | none | The dashboard opens the selected original file from a media search result. |
 | `PATCH /v1/studio/projects/{project_id}` | none | renaming and moving are the user's filing |
 | `DELETE /v1/studio/projects/{project_id}` | `delete_project` | |

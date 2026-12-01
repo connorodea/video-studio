@@ -15,6 +15,7 @@ from video_studio.descript_http import DescriptRoute, OptionalField, error_respo
 from video_studio.edit_ops import Edl
 from video_studio.studio import transcript
 from video_studio.studio.document_export import MEDIA_TYPES, render_document
+from video_studio.studio.markers import output_markers
 from video_studio.studio_api import owned_project
 
 router = APIRouter(route_class=DescriptRoute)
@@ -106,8 +107,11 @@ def export_transcript(body: ExportTranscript, tenant_id: TenantId, db: DbSession
     source = transcript.Transcript.from_json(project.transcript)
     words = source.words
     labels = source.speaker_labels
+    duration = project.duration_ms
     if project.edl is not None:
-        kept = transcript.edited_words(Edl.from_json(project.edl), words)
+        cut = Edl.from_json(project.edl)
+        duration = cut.duration_ms
+        kept = transcript.edited_words(cut, words)
         words = [word for _, word in kept]
         if labels is not None:
             labels = tuple(labels[i] for i, _ in kept)
@@ -122,6 +126,10 @@ def export_transcript(body: ExportTranscript, tenant_id: TenantId, db: DbSession
             frequency_seconds=timing.frequency_seconds,
             on_paragraphs=timing.on_paragraphs,
             offset_seconds=timing.offset_seconds,
+            markers=output_markers(project) if body.include_markers or timing.on_markers else (),
+            include_markers=body.include_markers,
+            on_markers=timing.on_markers,
+            duration_ms=duration,
         )
     except ValueError as exc:
         raise HTTPException(400, "Invalid timecode settings.") from exc

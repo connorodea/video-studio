@@ -26,6 +26,7 @@ from sqlalchemy import (
     event,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -719,6 +720,9 @@ class StudioProject(Base):
     source_job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     transcript: Mapped[dict | None] = mapped_column(JSON)
+    editorial_markers: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
+    )
     edl: Mapped[dict | None] = mapped_column(JSON)
     spec: Mapped[dict | None] = mapped_column(JSON)
     tts_voice: Mapped[str | None] = mapped_column(String(80))

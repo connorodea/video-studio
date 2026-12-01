@@ -1088,6 +1088,24 @@ Newest first. Query: `folder`, `recursive`, `q` (words in the name or the transc
 `{id, name, folder, kind, status, duration_ms, edited_duration_ms, words, active_edits, upload_id, source_job_id,
 tts_voice, created_at, updated_at}`. `status` is `needs_transcript` or `ready`; `kind` is `media` or `animated`.
 
+### `GET /v1/studio/projects/{project_id}/markers`
+
+Read the project's editorial point markers. The response contains a `revision` and a `markers` array.
+Each marker has a caller-chosen UUID `id`, integer `source_ms` on the original master clock, and a plain-text
+`label`. The list stays in source-time order, including after cuts. Markers at the same time keep the order
+set by the caller. A ready master with a known positive duration is required. A transcript is optional.
+
+### `PUT /v1/studio/projects/{project_id}/markers`
+
+Replace the complete marker list with `{"expected_revision":"<revision from GET>","markers":[...]}`.
+Use an empty array to clear it. Supply up to 256 distinct marker IDs, one printable label of 1–512 characters
+per marker, and times from zero up to but excluding the master duration in milliseconds. Labels must contain
+visible text. A successful response has the same shape as GET. Repeating a write that already matches the
+stored list returns its current revision. A stale write that would change the list returns 409. Invalid
+markers return 422. A missing or foreign project returns 404, and an unavailable master returns 409.
+Changing markers preserves the cut, transcript and render freshness. On the playback clock, cuts omit
+removed markers and repeated segments repeat their markers. Undo restores the markers in the restored range.
+
 ### `PATCH /v1/studio/projects/{project_id}`
 
 Body `{name?, folder?}`.
@@ -1258,6 +1276,10 @@ Cancels queued work or requests a stop at the next worker checkpoint. A repeated
 ### `POST /v1/descript/export/transcript`
 
 Exports the selected composition's transcript with the edit timing applied. Choose text, Markdown, HTML, RTF, DOCX or SRT. The response carries the document bytes and composition ID.
+
+Set `include_markers` to include the labels from the project's editorial markers. Set `timecodes.on_markers` to include their times. Either option can be used alone. A cut hides markers in removed footage. Moving or repeating a source segment moves or repeats its markers in the export. Undo restores markers with their footage. The configured offset applies to the displayed times.
+
+Documents place a marker on its own line between words and retain its exact time when it falls inside a word. In SRT, Studio displays the marker at its edited time for up to two seconds, ending at the next marker or the end of the composition. Markers at the same time share a cue. While a marker is visible, spoken captions remain visible on separate lines. The source transcript stays available through the native Studio transcript endpoint.
 
 ### `GET /v1/descript/agent/models`
 

@@ -117,3 +117,61 @@ def test_actual_speaker_turns_and_paragraph_modes(fmt):
     assert read("changes").count("Speaker 1") == 1 and read("changes").count("Speaker 2") == 1
     assert read("every_paragraph").count("Speaker 1") == 2
     assert "Speaker " not in read("off")
+
+
+def test_marker_labels_and_clocks_are_independent_of_speech_and_speaker_changes():
+    words = [Word("One", 100, 300), Word("two.", 500, 800), Word("Three.", 900, 1100)]
+    markers = [(0, "Lead-in"), (200, "Inside a word"), (200, "Second note"), (1300, "After speech")]
+    options = {"speaker_labels": [0, 0, 1], "offset_seconds": -0.05, "markers": markers}
+    with_notes = render_document(words, "txt", **options, include_markers=True, on_markers=True)[0].decode()
+    assert with_notes.splitlines()[::2] == [
+        "[-00:00:00.050] [Marker] Lead-in",
+        "Speaker 1: One",
+        "[00:00:00.150] [Marker] Inside a word",
+        "[00:00:00.150] [Marker] Second note",
+        "two.",
+        "Speaker 2: Three.",
+        "[00:00:01.250] [Marker] After speech",
+    ]
+    clocks_only = render_document(words, "txt", **options, on_markers=True)[0]
+    assert b"[00:00:00.150]" in clocks_only and b"Second note" not in clocks_only
+    labels_only = render_document([], "txt", markers=markers, include_markers=True)[0]
+    assert b"[Marker] Second note" in labels_only and b"00:00:" not in labels_only
+
+
+@pytest.mark.parametrize("fmt", MEDIA_TYPES)
+def test_disabled_markers_preserve_normal_export_bytes(fmt):
+    words = [Word("A", 0, 100), Word("sentence.", 120, 300)]
+    original = render_document(words, fmt, speaker_labels=[0, 0])[0]
+    after = render_document(words, fmt, speaker_labels=[0, 0], markers=[(100, "An edit")])[0]
+    assert after == original
+    if fmt == "docx":
+        with zipfile.ZipFile(io.BytesIO(after)) as archive:
+            assert {member.date_time for member in archive.infolist()} == {(1980, 1, 1, 0, 0, 0)}
+
+
+def test_marker_subtitle_windows_preserve_overlapping_speech_and_clip_to_the_edit():
+    words = [Word("Spoken", 500, 3500)]
+    markers = [(300, "A & B"), (1600, "<Look>"), (1600, "Same point"), (4000, "End")]
+    raw, _ = render_document(words, "srt", markers=markers, include_markers=True, duration_ms=4200, offset_seconds=-0.5)
+    assert raw.decode().strip().split("\n\n") == [
+        "1\n00:00:00,000 --> 00:00:01,100\n[Marker] A &amp; B\nSpoken",
+        "2\n00:00:01,100 --> 00:00:03,000\n[Marker] &lt;Look&gt;\n[Marker] Same point\nSpoken",
+        "3\n00:00:03,000 --> 00:00:03,100\n[Marker] &lt;Look&gt;\n[Marker] Same point",
+        "4\n00:00:03,500 --> 00:00:03,700\n[Marker] End",
+    ]
+
+
+def test_document_markers_escape_the_label_in_each_output_format():
+    markers = [(25, "Read {\\field} <x> & [demo] 😀")]
+    doc = render_document([], "docx", markers=markers, include_markers=True)[0]
+    with zipfile.ZipFile(io.BytesIO(doc)) as archive:
+        root = ElementTree.fromstring(archive.read("word/document.xml"))  # noqa: S314
+        assert [n.text for n in root.findall(".//{*}t")] == ["[Marker] " + markers[0][1]]
+    reader = _TextReader()
+    reader.feed(render_document([], "html", markers=markers, include_markers=True)[0].decode())
+    assert "x" not in reader.tags and reader.parts[-1] == "[Marker] " + markers[0][1]
+    md = render_document([], "markdown", markers=markers, include_markers=True)[0].decode()
+    assert r"&lt;x&gt; &amp; \[demo\]" in md
+    rtf = render_document([], "rtf", markers=markers, include_markers=True)[0].decode("ascii")
+    assert r"\{\\field\}" in rtf

@@ -7,6 +7,7 @@ import io
 import math
 import re
 import zipfile
+from collections import defaultdict, deque
 from collections.abc import Sequence
 from itertools import groupby
 from operator import itemgetter
@@ -45,27 +46,83 @@ def _clock(ms: int) -> str:
 SpeakerMode = Literal["off", "changes", "every_paragraph"]
 
 
-def _paragraphs(turns, interval: int | None, on_paragraphs: bool, on_speakers: bool, mode: SpeakerMode, offset: int):
+def _paragraphs(
+    turns, interval: int | None, on_paragraphs: bool, on_speakers: bool, mode: SpeakerMode, offset: int, markers
+):
     previous_bucket = None
     output = []
+    pending = deque(markers)
     for speaker, words in turns:
         for i, paragraph in enumerate(transcript.paragraphs(words)):
             changed = speaker is not None and i == 0
-            label = speaker is not None and (mode == "every_paragraph" or mode == "changes" and changed)
             marked = []
             for j, word in enumerate(paragraph):
+                while pending and pending[0][0] <= word.start_ms:
+                    if marked:
+                        output.append(" ".join(marked))
+                        marked.clear()
+                    output.append(pending.popleft()[1])
                 bucket = word.start_ms // interval if interval else None
-                if (j == 0 and (on_paragraphs or on_speakers and changed)) or (interval and bucket != previous_bucket):
+                starts_paragraph = not marked
+                if (
+                    (starts_paragraph and on_paragraphs)
+                    or (j == 0 and on_speakers and changed)
+                    or (interval and bucket != previous_bucket)
+                ):
                     marked.append(_clock(word.start_ms + offset))
-                if j == 0 and label:
+                if speaker is not None and (
+                    mode == "every_paragraph" and starts_paragraph or mode == "changes" and j == 0 and changed
+                ):
                     marked.append(f"Speaker {speaker + 1}:")
                 marked.append(word.text)
                 previous_bucket = bucket
             output.append(" ".join(marked))
+    output.extend(line for _, line in pending)
     return output
 
 
-def _subtitles(turns, mode: SpeakerMode, offset: int) -> bytes:
+def _subtitle_markers(markers, offset: int, duration_ms: int | None):
+    """Display point markers for at most two seconds, clipped to the next point and composition end."""
+    groups = [
+        (ms, "\n".join(html.escape(line, quote=False) for _, line in group))
+        for ms, group in groupby(markers, itemgetter(0))
+    ]
+    windows = []
+    for i, (ms, text) in enumerate(groups):
+        end = ms + 2000
+        if i + 1 < len(groups):
+            end = min(end, groups[i + 1][0])
+        if duration_ms is not None:
+            end = min(end, duration_ms)
+        start = max(0, ms + offset)
+        if start < end + offset:
+            windows.append((start, end + offset, text))
+    return windows
+
+
+def _overlay_subtitles(markers, speech):
+    """Emit one cue per active time span, in marker-then-speech order, without hiding spoken captions."""
+    events = defaultdict(list)
+    entries = [*markers, *speech]
+    for i, (start, end, _) in enumerate(entries):
+        events[start].append((i, True))
+        events[end].append((i, False))
+    result = []
+    active = set()
+    previous = 0
+    for ms, changes in sorted(events.items()):
+        if active and previous < ms:
+            result.append((previous, ms, "\n".join(entries[i][2] for i in sorted(active))))
+        for i, start in changes:
+            if start:
+                active.add(i)
+            else:
+                active.discard(i)
+        previous = ms
+    return result
+
+
+def _subtitles(turns, mode: SpeakerMode, offset: int, markers, duration_ms: int | None) -> bytes:
     blocks = []
     for speaker, words in turns:
         shifted = [
@@ -77,6 +134,9 @@ def _subtitles(turns, mode: SpeakerMode, offset: int) -> bytes:
             if speaker is not None and (mode == "every_paragraph" or mode == "changes" and i == 0):
                 text = f"Speaker {speaker + 1}: {text}"
             blocks.append((start, end, text))
+    windows = _subtitle_markers(markers, offset, duration_ms)
+    if windows:
+        blocks = _overlay_subtitles(windows, blocks)
     return transcript.srt_from_cues(blocks).encode()
 
 
@@ -109,9 +169,13 @@ def _docx(paragraphs: list[str]) -> bytes:
     document = f'<w:document xmlns:w="{_WORD_NS}"><w:body>{body or "<w:p/>"}<w:sectPr/></w:body></w:document>'
     result = io.BytesIO()
     with zipfile.ZipFile(result, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("[Content_Types].xml", content_types)
-        archive.writestr("_rels/.rels", relationships)
-        archive.writestr("word/document.xml", document)
+        for path, xml in (
+            ("[Content_Types].xml", content_types),
+            ("_rels/.rels", relationships),
+            ("word/document.xml", document),
+        ):
+            # ZipInfo's fixed date makes the same transcript reproducible across downloads.
+            archive.writestr(zipfile.ZipInfo(path), xml, compress_type=zipfile.ZIP_DEFLATED)
     return result.getvalue()
 
 
@@ -125,6 +189,10 @@ def render_document(
     frequency_seconds: float | None = None,
     on_paragraphs: bool = False,
     offset_seconds: float = 0.0,
+    markers: Sequence[tuple[int, str]] = (),
+    include_markers: bool = False,
+    on_markers: bool = False,
+    duration_ms: int | None = None,
 ) -> tuple[bytes, str]:
     """Return file bytes and MIME type for words in playback order, already retimed for the target cut.
 
@@ -149,10 +217,17 @@ def render_document(
             speaker = speaker_labels[index] if split_speakers else None
             clean.append((speaker, Word(text, word.start_ms, word.end_ms)))
     turns = ((speaker, [word for _, word in group]) for speaker, group in groupby(clean, key=itemgetter(0)))
+    marker_lines = []
+    if include_markers or on_markers:
+        for ms, label in sorted(markers, key=itemgetter(0)):
+            parts = [_clock(ms + offset)] if on_markers else []
+            if include_markers:
+                parts.append("[Marker] " + " ".join(_INVALID_TEXT.sub("\ufffd", label).split()))
+            marker_lines.append((ms, " ".join(parts)))
     if fmt == "srt":
-        return _subtitles(turns, speaker_mode, offset), MEDIA_TYPES[fmt]
+        return _subtitles(turns, speaker_mode, offset, marker_lines, duration_ms), MEDIA_TYPES[fmt]
 
-    paragraphs = _paragraphs(turns, interval, on_paragraphs, on_speakers, speaker_mode, offset)
+    paragraphs = _paragraphs(turns, interval, on_paragraphs, on_speakers, speaker_mode, offset, marker_lines)
     if fmt == "docx":
         return _docx(paragraphs), MEDIA_TYPES[fmt]
     if fmt == "html":
