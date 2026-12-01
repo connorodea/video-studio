@@ -1,0 +1,100 @@
+"""The document bytes and error contract through the same ASGI app used by Studio clients."""
+
+import io
+import uuid
+import zipfile
+
+import pytest
+
+from video_studio.db import StudioProject, session_scope
+from video_studio.edit_ops import Edl, Segment
+
+pytestmark = pytest.mark.db
+URL = "/v1/descript/export/transcript"
+
+
+@pytest.fixture
+def cut(make_tenant):
+    tenant, headers = make_tenant("Transcription")
+    with session_scope() as db:
+        project = StudioProject(
+            tenant_id=uuid.UUID(tenant),
+            name='A "name" / never a filename',
+            duration_ms=3000,
+            transcript={"words": [["Removed", 0, 500], ["Keep", 1500, 1750], ["this.", 1800, 2000]]},
+            edl=Edl(3000, (Segment(1500, 2100, 0),), ()).to_json(),
+        )
+        db.add(project)
+        db.flush()
+        return str(project.id), headers
+
+
+@pytest.mark.parametrize(
+    ("fmt", "mime", "suffix"),
+    [
+        ("txt", "text/plain", "txt"),
+        ("markdown", "text/markdown", "md"),
+        ("html", "text/html", "html"),
+        ("rtf", "application/rtf", "rtf"),
+        ("srt", "application/x-subrip", "srt"),
+        ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"),
+    ],
+)
+def test_exports_current_cut(client, cut, fmt, mime, suffix):
+    project, headers = cut
+    result = client.post(URL, headers=headers, json={"project_id": project, "format": fmt})
+    assert result.status_code == 200, result.text
+    assert result.headers["Content-Type"].split(";")[0] == mime
+    assert result.headers["X-Composition-Id"] == project
+    assert result.headers["Content-Disposition"] == f'attachment; filename="transcript.{suffix}"'
+    data = result.content
+    if fmt == "docx":
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            data = archive.read("word/document.xml")
+    assert b"Keep" in data and b"Removed" not in data
+    if fmt == "srt":
+        assert b"00:00:00,000 --> 00:00:00,500" in data
+    native = client.get(f"/v1/studio/projects/{project}/transcript?format=txt", headers=headers)
+    assert native.status_code == 200 and "Removed" in native.text
+
+
+def test_compositions_and_auth(client, cut, make_tenant):
+    project, headers = cut
+    form = {"project_id": project, "format": "txt"}
+    no_auth = client.post(URL, json=form)
+    assert no_auth.status_code == 401 and no_auth.json()["error"] == "unauthorized"
+    assert no_auth.headers["www-authenticate"] == "Bearer"
+    for selector in (project, project[:5], f"https://web.descript.com/{project}/{project[:5]}"):
+        got = client.post(URL, headers=headers, json={**form, "composition_id": selector})
+        assert got.status_code == 200 and got.text.strip() == "Keep this."
+    for selector in (
+        str(uuid.uuid4()),
+        f"https://wrong.example/{project}/{project[:5]}",
+        f"https://web.descript.com/{uuid.uuid4()}/{project[:5]}",
+    ):
+        assert client.post(URL, headers=headers, json={**form, "composition_id": selector}).status_code == 400
+    _, other = make_tenant("Other")
+    denied = client.post(URL, headers=other, json=form)
+    absent = client.post(URL, headers=other, json={**form, "project_id": str(uuid.uuid4())})
+    assert (denied.status_code, denied.json()) == (absent.status_code, absent.json())
+    assert denied.status_code == 403
+
+
+def test_validation_is_local_and_private(client, cut):
+    project, headers = cut
+    result = client.post(URL, headers=headers, json={"project_id": project, "format": "txt", "private-data": 5})
+    assert result.status_code == 400 and result.json()["error"] == "invalid_input"
+    assert "private-data" not in result.text
+    assert client.get("/v1/jobs/not-a-uuid", headers=headers).status_code == 422
+
+
+def test_empty_cut_and_absent_transcript(client, cut):
+    project, headers = cut
+    form = {"project_id": project, "format": "txt"}
+    with session_scope() as db:
+        db.get(StudioProject, uuid.UUID(project)).edl = Edl(3000, (), ()).to_json()
+    response = client.post(URL, headers=headers, json=form)
+    assert response.status_code == 200 and not response.content.strip()
+    with session_scope() as db:
+        db.get(StudioProject, uuid.UUID(project)).transcript = None
+    assert client.post(URL, headers=headers, json=form).status_code == 400

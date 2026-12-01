@@ -32,6 +32,21 @@ Route reference: [API.md](API.md#studio-edit-media-by-editing-its-words). What t
 | Rate limits | per API key: reads, writes, uploads, and a separate small bucket for calls that queue studio work | done |
 | MCP server | `video-studio-mcp`: 31 tools over the same API | done |
 
+## Descript-compatible clients
+
+Set the API base URL to `/v1/descript` and send the same Studio bearer key. Native Studio and MCP clients continue to use their existing routes. This adapter reads the current Studio projects and edits.
+
+| Method and path under the base URL | Supported behavior |
+|---|---|
+| `GET /status` | Returns the authenticated workspace's UUID, name and adapter contract version. |
+| `GET /projects` | Lists this workspace's current projects, with name, direct folder and timestamp filters, sort direction and opaque keyset cursors. Supply the same filters and sort order on the next request. |
+| `GET /projects/{project_id}` | Returns the source inventory and current composition. A single-source Studio project exposes its project UUID as its composition UUID. |
+| `POST /export/transcript` | Downloads the edited composition in TXT, Markdown, HTML, RTF, DOCX or SRT. The attachment includes `X-Composition-Id`. |
+
+For example, send `{"project_id":"<Studio project UUID>","format":"docx","timecodes":{"on_paragraphs":true}}` to the transcript export route and save the response bytes. Omit `composition_id` to use the current cut or pass the full composition UUID, its five-character prefix, or the documented project/composition URL. Projects require a transcript before export. SRT cues use the edited timeline. Document timecodes can be added at paragraph breaks or at intervals.
+
+Project records currently have one composition and lack creator and last-viewed metadata. Creator filtering and last-viewed sorting return a validation error. Studio's current word records carry text and timing. Speaker labels and marker-specific options produce no entries on these records. Share-page history is empty until Studio has a compatible publishing service. The public Descript reference also describes imports, agent jobs, search, publishing and partner operations. [Official API reference](https://help.descript.com/developers)
+
 ## Auth, tenants, limits
 
 Send `Authorization: Bearer <api-key>` on every request. Another tenant's project, job or file is `404`. Rate limits
