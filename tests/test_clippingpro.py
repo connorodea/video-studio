@@ -80,3 +80,21 @@ def test_missing_captions_do_not_publish(tmp_path, engine):
     movie.touch()
     with pytest.raises(ValueError, match="did not return captions"):
         clippingpro._collect(work, tmp_path / "private-result", 1, 60)
+
+
+@pytest.mark.parametrize(
+    "stream", [{"duration": "1.021678"}, {"start_time": "3", "duration": "17"}, {"duration": "N/A"}]
+)
+def test_spoken_cues_need_audio_at_the_same_time(tmp_path, engine, stream):
+    engine[1]["streams"][1].update(stream)
+    assert cli.main(["repurpose", "https://example.org/video", "--engine", "clippingpro", "--out", str(tmp_path)]) == 1
+    assert not list(tmp_path.iterdir())
+
+
+def test_captions_follow_the_playback_origin_and_allow_one_encoder_frame(tmp_path, engine):
+    probe = engine[1]
+    probe["format"]["start_time"] = "3.0"
+    probe["streams"][0]["start_time"] = "3.0"
+    probe["streams"][1].update(start_time="3.212", duration="1.867", sample_rate="48000")
+    # Spoken cue spans 200..2100 ms; AAC starts 12 ms later and ends 21 ms sooner.
+    assert cli.main(["repurpose", "https://example.org/video", "--engine", "clippingpro", "--out", str(tmp_path)]) == 0
