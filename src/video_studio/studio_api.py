@@ -34,6 +34,7 @@ from video_studio.studio import textedit
 from video_studio.studio import transcript as tr
 from video_studio.studio import usage as meter
 from video_studio.studio.jobs import WHISPER_MODELS
+from video_studio.studio.project_media import ProjectSourceFile, project_uploads, source_file
 from video_studio.studio.soundtrack import Soundtrack
 from video_studio.studio.visuals import BrollPlacement
 
@@ -456,6 +457,17 @@ def list_folders(tenant_id: TenantId, db: DbSession) -> list[FolderOut]:
 @router.get("/v1/studio/projects/{project_id}", response_model=ProjectOut)
 def get_project(project_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> ProjectOut:
     return _out_project(db, owned_project(db, tenant_id, project_id))
+
+
+@router.get("/v1/studio/projects/{project_id}/sources/{asset_id}", response_model=ProjectSourceFile)
+def get_project_source(
+    project_id: uuid.UUID, asset_id: uuid.UUID, tenant_id: TenantId, db: DbSession
+) -> ProjectSourceFile:
+    stmt = project_uploads(tenant_id).where(StudioProject.id == project_id, Upload.id == asset_id)
+    row = db.execute(stmt).one_or_none()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "source not found")
+    return source_file(row)
 
 
 @router.patch("/v1/studio/projects/{project_id}", response_model=ProjectOut)

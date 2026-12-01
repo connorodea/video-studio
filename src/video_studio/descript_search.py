@@ -14,11 +14,11 @@ from sqlalchemy import JSON, String, case, cast, func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from video_studio.api import DbSession, TenantId
-from video_studio.db import StudioProject, Upload, UploadStatus
+from video_studio.db import StudioProject
 from video_studio.descript_http import DescriptRoute, error_responses, project_url
 from video_studio.descript_pagination import _utc_timestamp
 from video_studio.edit_ops import Edl
-from video_studio.ingest import clean_filename, upload_kind
+from video_studio.studio.project_media import project_uploads, source_file
 from video_studio.studio.transcript import Transcript, edited_words
 
 router = APIRouter(route_class=DescriptRoute)
@@ -117,35 +117,20 @@ def _projects(
 
 
 def _media(db: Session, tenant: UUID, term: str, kinds: set[str], after, before) -> Iterator[tuple[int, MediaHit]]:
-    p, u = StudioProject, Upload
-    modified = func.coalesce(u.completed_at, u.created_at)
-    stmt = (
-        select(p.id, u.id.label("asset_id"), u.filename, u.duration_ms, modified.label("updated_at"))
-        .join(u, u.id == p.upload_id)
-        .where(
-            p.tenant_id == tenant,
-            p.deleted_at.is_(None),
-            u.tenant_id == tenant,
-            u.status == UploadStatus.READY,
-            u.deleted_at.is_(None),
-            u.filename.icontains(term, autoescape=True),
-        )
-    )
-    for row in db.execute(_window(stmt, modified, after, before).execution_options(yield_per=64)):
-        name = clean_filename(row.filename)
-        kind = upload_kind(name)
-        if kind in kinds and term in name.lower():
+    stmt = project_uploads(tenant)
+    cols = stmt.selected_columns
+    stmt = stmt.where(func.coalesce(cols.retained_name, cols.filename).icontains(term, autoescape=True))
+    for row in db.execute(_window(stmt, cols.updated_at, after, before).execution_options(yield_per=64)):
+        source = source_file(row)
+        if source.type in kinds and term in source.name.lower():
             yield (
-                _rank(term, name),
+                _rank(term, source.name),
                 MediaHit(
-                    type=kind,
+                    **source.model_dump(),
                     location="project",
-                    project_id=row.id,
-                    asset_id=row.asset_id,
-                    name=name,
+                    project_id=row.project_id,
                     updated_at=row.updated_at,
-                    duration=row.duration_ms / 1000 if kind != "image" and row.duration_ms is not None else None,
-                    url=f"{project_url(row.id)}?asset={row.asset_id}",
+                    url=f"{project_url(row.project_id)}?asset={source.asset_id}",
                 ),
             )
 

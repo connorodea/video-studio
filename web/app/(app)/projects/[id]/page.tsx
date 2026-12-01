@@ -12,7 +12,6 @@ type Project = {
   folder: string;
   edited_duration_ms: number | null;
   active_edits: number;
-  upload_id: string | null;
   status: "needs_transcript" | "ready";
 };
 
@@ -59,16 +58,12 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
   const project: Project = await result.json();
   let selectedFile: string | undefined;
   if (asset !== undefined) {
-    if (typeof asset !== "string" || !isJobId(asset) || asset.toLowerCase() !== project.upload_id) notFound();
-    const detail = await api(`/v1/descript/projects/${id}`);
+    if (typeof asset !== "string" || !isJobId(asset)) notFound();
+    const detail = await api(`${path}/sources/${asset}`);
     if (detail.status === 401) redirect("/login");
     if (detail.status === 404) notFound();
     if (!detail.ok) throw new Error("The source file could not be loaded.");
-    const { media_files } = await detail.json();
-    // This project model has one attached source. Only highlight an unambiguous file.
-    const files = Object.keys(media_files);
-    if (files.length !== 1) notFound();
-    [selectedFile] = files;
+    selectedFile = (await detail.json()).name;
   }
 
   async function rename(_previous: string, data: FormData): Promise<string> {

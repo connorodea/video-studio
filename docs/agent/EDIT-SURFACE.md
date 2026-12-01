@@ -139,6 +139,7 @@ the model to send that caption's present words.
 | `GET /v1/studio/projects` | `list_projects` | |
 | `GET /v1/studio/folders` | none | a folder is where the user files a project; every project in the list shows its folder |
 | `GET /v1/studio/projects/{project_id}` | `get_project` | |
+| `GET /v1/studio/projects/{project_id}/sources/{asset_id}` | none | The dashboard opens the selected original file from a media search result. |
 | `PATCH /v1/studio/projects/{project_id}` | none | renaming and moving are the user's filing |
 | `DELETE /v1/studio/projects/{project_id}` | `delete_project` | |
 | `PUT /v1/studio/projects/{project_id}/editing-workflow` | `start_editing_workflow` | |

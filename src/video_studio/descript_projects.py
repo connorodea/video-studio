@@ -6,13 +6,13 @@ from uuid import UUID
 
 from fastapi import APIRouter
 from pydantic import BaseModel
-from sqlalchemy import and_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from video_studio.api import DbSession, TenantId
-from video_studio.db import Job, JobStatus, StudioProject, StudioProjectSource, Tenant, Upload, UploadStatus
+from video_studio.db import Job, JobStatus, StudioProject, StudioProjectSource, Tenant
 from video_studio.descript_http import DescriptRoute, error_responses
-from video_studio.ingest import clean_filename, upload_kind
+from video_studio.studio.project_media import project_uploads, source_file
 from video_studio.studio.sources import OUTPUT_NAMES
 from video_studio.studio_api import owned_project
 
@@ -66,50 +66,20 @@ class ProjectDetail(BaseModel):
     publishes: list[PublishedComposition]
 
 
-def _media_file(upload: Upload) -> MediaFile:
-    kind = upload_kind(upload.filename)
-    duration = upload.duration_ms / 1000 if upload.duration_ms is not None and kind != "image" else None
-    return MediaFile(type=kind, duration=duration)
-
-
 def _source_media(db: Session, project: StudioProject) -> dict[str, MediaFile]:
-    originals = db.execute(
-        select(StudioProjectSource.name, Upload)
-        .outerjoin(
-            Upload,
-            and_(
-                Upload.id == StudioProjectSource.upload_id,
-                Upload.tenant_id == project.tenant_id,
-                Upload.status == UploadStatus.READY,
-                Upload.deleted_at.is_(None),
-            ),
-        )
-        .where(StudioProjectSource.project_id == project.id, StudioProjectSource.pending_job_id.is_(None))
-        .order_by(StudioProjectSource.name)
-    ).all()
-    if originals:
-        return {name: _media_file(upload) for name, upload in originals if upload is not None}
-    if project.upload_id is not None:
-        upload = db.scalar(
-            select(Upload).where(
-                Upload.id == project.upload_id,
-                Upload.tenant_id == project.tenant_id,
-                Upload.status == UploadStatus.READY,
-                Upload.deleted_at.is_(None),
-            )
-        )
-        if upload is None:
-            return {}
-        return {clean_filename(upload.filename): _media_file(upload)}
-
-    if project.source_job_id is None:
-        return {}
+    stmt = project_uploads(project.tenant_id).where(StudioProject.id == project.id)
+    sources = [source_file(row) for row in db.execute(stmt.order_by(stmt.selected_columns.retained_name))]
+    if sources or project.upload_id is not None or project.source_job_id is None:
+        return {source.name: MediaFile(type=source.type, duration=source.duration) for source in sources}
     job = db.scalar(
         select(Job).where(
             Job.id == project.source_job_id,
             Job.tenant_id == project.tenant_id,
             Job.status == JobStatus.SUCCEEDED,
             Job.purged_at.is_(None),
+            ~select(StudioProjectSource.upload_id)
+            .where(StudioProjectSource.project_id == project.id, StudioProjectSource.pending_job_id.is_(None))
+            .exists(),
         )
     )
     if job is None or not job.result:

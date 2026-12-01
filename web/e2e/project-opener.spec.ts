@@ -5,7 +5,10 @@ import { expect, test, type Page } from "@playwright/test";
 // Run with the dashboard and API pointed at the same disposable, migrated PostgreSQL database.
 // E2E_PROJECT_PYTHON selects a Python with the Studio dependencies installed.
 test.skip(!process.env.E2E_PROJECT_TEST_DATABASE_URL, "Set E2E_PROJECT_TEST_DATABASE_URL for isolated project fixtures.");
-let fixture: { ready: string; pending: string; silent: string; ownerKey: string; otherKey: string };
+let fixture: {
+  ready: string; pending: string; silent: string; ownerKey: string; otherKey: string;
+  assembled: string; first: string; second: string; master: string; singleAsset: string;
+};
 
 test.beforeAll(() => {
   fixture = JSON.parse(execFileSync(process.env.E2E_PROJECT_PYTHON || "python3", ["e2e/project_opener_fixture.py"], {
@@ -81,6 +84,37 @@ test("a media search result opens its source file in the project", async ({ page
   await expect(page.getByRole("region", { name: "Selected media" }).getByText("Interview-source.wav")).toBeVisible();
   url.searchParams.set("asset", crypto.randomUUID());
   await page.goto(url.href);
+  await expect(page.getByRole("heading", { name: "Project not found" })).toBeVisible();
+});
+
+test("each retained search result selects its original in the assembled project", async ({ page, baseURL }) => {
+  const apiUrl = process.env.E2E_PROJECT_API_URL;
+  test.skip(!apiUrl, "Set E2E_PROJECT_API_URL and the Studio web origin to test search result links.");
+  const response = await page.request.get(`${apiUrl}/v1/descript/search`, {
+    headers: { Authorization: `Bearer ${fixture.ownerKey}` },
+    params: { query: "Field take", type: "video" },
+  });
+  expect(response.status()).toBe(200);
+  const { results }: { results: { asset_id: string; name: string; url: string }[] } = await response.json();
+  const names = new Map([[fixture.first, "Camera A/Field take.mov"], [fixture.second, "Camera B/Field take.mov"]]);
+  expect(results.map(hit => hit.asset_id).sort()).toEqual([...names.keys()].sort());
+  await login(page, fixture.ownerKey);
+  for (const hit of results) {
+    expect(hit.name).toBe(names.get(hit.asset_id));
+    expect(hit.url).toBe(new URL(`/projects/${fixture.assembled}?asset=${hit.asset_id}`, baseURL).href);
+    await page.goto(hit.url);
+    await expect(page.getByRole("heading", { name: "Field assembly" })).toBeVisible();
+    const selected = page.getByRole("region", { name: "Selected media" });
+    await expect(selected.getByText(hit.name, { exact: true })).toBeVisible();
+    await expect(selected.getByText(results.find(other => other.asset_id !== hit.asset_id)!.name)).toHaveCount(0);
+    await expect(page.getByText("Assembly-master.mp4")).toHaveCount(0);
+  }
+  for (const uid of [fixture.master, fixture.singleAsset]) {
+    await page.goto(`/projects/${fixture.assembled}?asset=${uid}`);
+    await expect(page.getByRole("heading", { name: "Project not found" })).toBeVisible();
+  }
+  await login(page, fixture.otherKey);
+  await page.goto(results[0].url);
   await expect(page.getByRole("heading", { name: "Project not found" })).toBeVisible();
 });
 

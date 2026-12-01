@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from video_studio.db import StudioProject, Upload, UploadStatus, session_scope
+from video_studio.db import Job, JobStatus, StudioProject, StudioProjectSource, Upload, UploadStatus, session_scope
 from video_studio.edit_ops import Edl, Segment
 
 PATH = "/v1/descript/search"
@@ -127,6 +127,96 @@ def test_ready_attached_source_ids_dates_and_mixed_media_filters(client, make_te
     assert {r["asset_id"] for r in mixed} == {str(assets[1]), str(assets[2])}
     assert "duration" not in next(r for r in mixed if r["type"] == "image")
     assert len(results(client, headers, "Day")) == 3
+
+
+def test_retained_originals_link_to_the_exact_owned_source(client, make_tenant):
+    owner, headers = make_tenant()
+    outsider, foreign_headers = make_tenant()
+    master = upload(owner, "generated-master.mp4")
+    first = upload(owner, "source-A.mov", duration_ms=1750)
+    second = upload(owner, "source-B.wav", duration_ms=2500)
+    pending = upload(owner, "not-ready.wav", status=UploadStatus.PENDING)
+    deleted = upload(owner, "deleted.wav", deleted_at=DAY)
+    foreign = upload(outsider, "foreign.wav")
+    reserved = upload(owner, "reserved.wav")
+    combined = project(owner, "Assembly", upload_id=master)
+    reused = project(owner, "Alternate")
+    removed = project(owner, "Discarded", deleted_at=DAY)
+    deleted_only = project(owner, "Lost original")
+    first_name, second_name = "Reels/Take 01.mov", "Field/Take 02.wav"
+    with session_scope() as db:
+        job = Job(tenant_id=UUID(owner), kind="owned_composition", topic="qualification")
+        db.add(job)
+        db.flush()
+        fallback = Job(
+            tenant_id=UUID(owner),
+            kind="video",
+            topic="Older import",
+            status=JobStatus.SUCCEEDED,
+            result={"duration_ms": 3000},
+        )
+        db.add(fallback)
+        db.flush()
+        db.get(StudioProject, UUID(deleted_only)).source_job_id = fallback.id
+        for pid, uid, name, reservation in (
+            (combined, first, first_name, None),
+            (combined, second, second_name, None),
+            (combined, foreign, "Take foreign.wav", None),
+            (combined, deleted, "Take deleted.wav", None),
+            (combined, pending, "Take pending.wav", None),
+            (combined, reserved, "Take reserved.wav", job.id),
+            (removed, second, "Take hidden.wav", None),
+            (deleted_only, deleted, "Take erased.wav", None),
+            (reused, first, "Other alias.mov", None),
+        ):
+            db.add(StudioProjectSource(project_id=UUID(pid), upload_id=uid, name=name, pending_job_id=reservation))
+
+    def source(pid, uid, auth=headers):
+        return client.get(f"/v1/studio/projects/{pid}/sources/{uid}", headers=auth)
+
+    hits = results(client, headers, "Take", type=["audio", "video"])
+    detail = client.get(f"/v1/descript/projects/{combined}", headers=headers).json()
+    assert set(detail["media_files"]) == {first_name, second_name} == {hit["name"] for hit in hits}
+    assert len(hits) == 2
+    for uid, name, kind, duration in [(first, first_name, "video", 1.75), (second, second_name, "audio", 2.5)]:
+        hit = next(hit for hit in hits if hit["asset_id"] == str(uid))
+        assert (hit["name"], hit["type"], hit["project_id"], hit["duration"]) == (name, kind, combined, duration)
+        assert hit["url"] == f"http://testserver/projects/{combined}?asset={uid}"
+        assert source(combined, uid).json() == {"asset_id": str(uid), "name": name, "type": kind, "duration": duration}
+    assert source(reused, first).json()["name"] == "Other alias.mov"
+    assert source(reused, second).status_code == 404
+    assert source(removed, second).status_code == 404
+    assert client.get(f"/v1/descript/projects/{deleted_only}", headers=headers).json()["media_files"] == {}
+    assert source(combined, first, foreign_headers).status_code == 404
+    assert source(combined, first, {}).status_code == 401
+    for uid in [master, foreign, deleted, pending, reserved]:
+        assert source(combined, uid).status_code == 404
+    for hidden in ("source-A", "source-B", "generated-master"):
+        assert results(client, headers, hidden) == []
+    assert results(client, foreign_headers, "Take") == []
+
+
+def test_no_recovered_originals_never_turn_the_rendered_master_into_a_search_hit(client, make_tenant):
+    owner, headers = make_tenant()
+    master = upload(owner, "composition.mp4")
+    compiled = project(owner, "Assembly", upload_id=master)
+    original = upload(owner, "composition.mp4")
+    ordinary = project(owner, "Untouched", upload_id=original)
+    with session_scope() as db:
+        db.add(
+            Job(
+                tenant_id=UUID(owner),
+                topic="historic assembly",
+                kind="owned_composition",
+                status=JobStatus.SUCCEEDED,
+                options={"project_id": compiled},
+                result={"project_id": compiled, "master_upload_id": str(master)},
+            )
+        )
+    assert client.get(f"/v1/descript/projects/{compiled}", headers=headers).json()["media_files"] == {}
+    assert client.get(f"/v1/studio/projects/{compiled}/sources/{master}", headers=headers).status_code == 404
+    hits = results(client, headers, "composition.mp4", type="video")
+    assert [(r["asset_id"], r["project_id"]) for r in hits] == [(str(original), ordinary)]
 
 
 def test_inclusive_utc_dates_sort_limit_and_ties(client, make_tenant):
