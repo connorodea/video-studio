@@ -48,6 +48,16 @@ class DescriptError(BaseModel):
     message: str
 
 
+class DescriptHTTPError(HTTPException):
+    """Propagates through request-scoped transactions before the public error body is sent."""
+
+
+async def descript_http_error(request: Request, exc: DescriptHTTPError) -> JSONResponse:
+    return JSONResponse(
+        {"error": _CODES[exc.status_code], "message": exc.detail}, status_code=exc.status_code, headers=exc.headers
+    )
+
+
 def error_responses(*codes: int) -> dict:
     """Describe the same error body used by the handler, including bearer and quota headers."""
     responses = {code: {"description": HTTPStatus(code).phrase, "model": DescriptError} for code in {401, 429, *codes}}
@@ -68,16 +78,10 @@ class DescriptRoute(APIRoute):
                 return await original(request)
             except RequestValidationError:
                 # Submitted values and extra field names can contain user data.
-                return JSONResponse(
-                    {"error": "invalid_input", "message": "Invalid request parameters."}, status_code=400
-                )
+                raise DescriptHTTPError(400, "Invalid request parameters.") from None
             except HTTPException as exc:
                 if exc.status_code not in _CODES:
                     raise
-                return JSONResponse(
-                    {"error": _CODES[exc.status_code], "message": exc.detail},
-                    status_code=exc.status_code,
-                    headers=exc.headers,
-                )
+                raise DescriptHTTPError(exc.status_code, exc.detail, headers=exc.headers) from None
 
         return handle

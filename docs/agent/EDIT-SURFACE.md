@@ -145,6 +145,10 @@ the model to send that caption's present words.
 | `POST /v1/studio/projects` | none | a project is made from an upload the user sent, or from a finished video: the user picks which |
 | `GET /v1/studio/projects` | `list_projects` | |
 | `GET /v1/studio/folders` | none | a folder is where the user files a project; every project in the list shows its folder |
+| `POST /v1/descript/jobs/import/drive_media` | none | A key holder attests the rights to each submitted media file. |
+| `GET /v1/studio/drive-media/imports/{job_id}/assets` | none | The owner retrieves the import manifest. |
+| `GET /v1/studio/drive-media/assets/{asset_id}` | none | The owner reads verified library metadata. |
+| `GET /v1/studio/drive-media/assets/{asset_id}/content` | none | The owner downloads original media. |
 | `GET /v1/studio/projects/{project_id}` | `get_project` | |
 | `GET /v1/studio/projects/{project_id}/sources/{asset_id}` | none | The dashboard opens the selected original file from a media search result. |
 | `PATCH /v1/studio/projects/{project_id}` | none | renaming and moving are the user's filing |

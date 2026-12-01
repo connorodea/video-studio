@@ -2,7 +2,7 @@
 
 Start a native conversation or continue an earlier editing job on the same project.
 Scoped tools read, edit or undo the cut.
-The native ledger records model charges. Media generation, sharing, new projects and callbacks are unavailable.
+The native ledger records model charges. Media generation, sharing and new projects are unavailable.
 """
 
 import hashlib
@@ -20,6 +20,7 @@ from sqlalchemy import select
 from video_studio.config import get_settings
 from video_studio.db import AgentConversation, AgentRun, Job, JobStatus, StudioProject, Tenant, utcnow
 from video_studio.descript_agent_models import resolve_agent_model
+from video_studio.descript_callbacks import CallbackUrl, attach_callback, check_callback_replay
 from video_studio.descript_http import DescriptRoute, OptionalField, error_responses, project_url
 from video_studio.observability import audit
 from video_studio.render import RenderError
@@ -30,6 +31,7 @@ from video_studio.usage import admit
 class AgentEditRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     project_id: UUID
+    callback_url: CallbackUrl = Field(default_factory=lambda: None)
     conversation_id: OptionalField[UUID] = Field(default_factory=lambda: None)
     composition_id: OptionalField[Annotated[str, Field(min_length=1, max_length=2048)]] = Field(
         default_factory=lambda: None
@@ -51,7 +53,6 @@ class AgentEditRequest(BaseModel):
             for key, message in (
                 ("project_name", "Creating a project with the editing agent is unavailable."),
                 ("team_access", "Sharing settings apply only when creating a project."),
-                ("callback_url", "Job-specific callbacks are unavailable."),
             ):
                 if key in data:
                     raise HTTPException(400, message)
@@ -223,6 +224,7 @@ def submit_agent(body, tenant_id, db, key):
     if existing:
         if existing.kind != KIND or (existing.options or {}).get("_request_digest") != digest:
             raise HTTPException(409, "Idempotency key reused with a different request.")
+        check_callback_replay(db, existing.id, tenant_id, body.callback_url)
         job = existing
         run = db.get_one(AgentRun, job.agent_run_id)
         conversation_id = run.conversation_id
@@ -257,6 +259,7 @@ def submit_agent(body, tenant_id, db, key):
         )
         db.add(job)
         db.flush()
+        attach_callback(db, job, body.callback_url)
     receipt = AgentReceipt(
         job_id=job.id,
         drive_id=tenant_id,

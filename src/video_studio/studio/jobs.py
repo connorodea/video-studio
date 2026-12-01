@@ -45,6 +45,7 @@ from video_studio.studio.sources import Source, locate
 
 log = logging.getLogger(__name__)
 KINDS = (
+    "studio_drive_import",
     "studio_publish",
     "studio_import",
     "studio_transcribe",

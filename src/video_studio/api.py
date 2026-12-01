@@ -1289,6 +1289,10 @@ def cancel_job(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> JobOut:
         from video_studio.studio.agent_job import interrupt_job
 
         confirmed = interrupt_job(db, get_settings(), job)
+    if job.kind == "studio_drive_import":
+        from video_studio.studio.drive_import import stop_pending
+
+        stop_pending(db, job)
     job.cancel_requested = True
     if job.status == JobStatus.QUEUED and confirmed:
         if (job.options or {}).get("_direct_artifact") and job.stage in {"awaiting_upload", "receiving_upload"}:
@@ -2187,9 +2191,11 @@ from video_studio.clips_api import router as _clips_router  # noqa: E402
 from video_studio.commissioning_api import router as _commissioning_router  # noqa: E402
 from video_studio.descript_agent_jobs import agent_job_router  # noqa: E402
 from video_studio.descript_agent_models import agent_models_router  # noqa: E402
+from video_studio.descript_drive_import import router as _drive_import_router  # noqa: E402
 from video_studio.descript_export import router as _descript_export_router  # noqa: E402
 from video_studio.descript_handoff import browser_router as _handoff_browser_router  # noqa: E402
 from video_studio.descript_handoff import router as _descript_handoff_router  # noqa: E402
+from video_studio.descript_http import DescriptHTTPError, descript_http_error  # noqa: E402
 from video_studio.descript_import import router as _descript_import_router  # noqa: E402
 from video_studio.descript_jobs import router as _descript_jobs_router  # noqa: E402
 from video_studio.descript_project_list import router as _descript_project_list_router  # noqa: E402
@@ -2203,6 +2209,7 @@ from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E4
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
+from video_studio.studio.drive_put import router as _drive_put_router  # noqa: E402
 from video_studio.studio_api import router as _studio_router  # noqa: E402
 from video_studio.studio_workflow_api import router as _studio_workflow_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
@@ -2230,10 +2237,13 @@ app.include_router(_studio_router)
 app.include_router(_studio_workflow_router)
 
 # Native job representations are already used by Studio clients. The compatibility API has its own base.
+app.add_exception_handler(DescriptHTTPError, descript_http_error)
 app.include_router(agent_models_router(), prefix="/v1/descript")
 app.include_router(_descript_projects_router, prefix="/v1/descript")
 app.include_router(_descript_project_list_router, prefix="/v1/descript")
 app.include_router(_descript_search_router, prefix="/v1/descript")
+app.include_router(_drive_import_router)
+app.include_router(_drive_put_router)
 app.include_router(_descript_publish_router)
 app.include_router(_descript_publish_jobs_router, prefix="/v1/descript")
 app.include_router(_descript_export_router, prefix="/v1/descript")

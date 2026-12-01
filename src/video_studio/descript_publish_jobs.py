@@ -5,11 +5,12 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import String, and_, cast, select
 
 from video_studio.api import DbSession, TenantId
 from video_studio.db import Job, JobStatus, StudioProject, Tenant, Upload, UploadStatus, utcnow
+from video_studio.descript_callbacks import CallbackUrl, check_callback_replay
 from video_studio.descript_export import _select_composition
 from video_studio.descript_http import DescriptRoute, OptionalField, error_responses, project_url
 from video_studio.descript_publish import _receipt, signed_media
@@ -26,18 +27,12 @@ SIZES = {"480p": 480, "720p": 720, "1080p": 1080}
 
 class PublishRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    callback_url: CallbackUrl = Field(default_factory=lambda: None)
     project_id: UUID
     composition_id: OptionalField[str] = Field(default_factory=lambda: None, max_length=2048)
     media_type: OptionalField[MediaType] = Field(default_factory=lambda: None)
     resolution: OptionalField[Literal["480p", "720p", "1080p", "1440p", "4K"]] = Field(default_factory=lambda: None)
     access_level: Literal["public", "unlisted", "drive", "private"] = "private"
-
-    @model_validator(mode="before")
-    @classmethod
-    def supported(cls, data):
-        if isinstance(data, dict) and "callback_url" in data:
-            raise HTTPException(400, "Job-specific callbacks are unavailable.")
-        return data
 
 
 class PublishReceipt(BaseModel):
@@ -126,7 +121,7 @@ def _snapshot(db, project, request):
             raise HTTPException(422, "The requested output exceeds the Studio renderer's 1920-pixel limit.") from None
     return {
         "project_id": str(project.id),
-        "_publish_request": request.model_dump(mode="json", exclude_none=True),
+        "_publish_request": request.model_dump(mode="json", exclude_none=True, exclude={"callback_url"}),
         "_publish_source": {
             "upload_id": str(project.upload_id or ""),
             "job_id": str(project.source_job_id or ""),
@@ -157,13 +152,16 @@ def create_publish(
         previous = db.scalar(select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key))
     if previous is not None:
         if previous.kind != "studio_publish" or previous.options.get("_publish_request") != body.model_dump(
-            mode="json", exclude_none=True
+            mode="json", exclude_none=True, exclude={"callback_url"}
         ):
             raise HTTPException(409, "Idempotency key was used for a different request.")
+        check_callback_replay(db, previous.id, tenant_id, body.callback_url)
         jid = previous.id
     else:
         options = _snapshot(db, project, body)
-        jid = queue(db, tenant_id, "studio_publish", project.name, options, idempotency_key).id
+        jid = queue(
+            db, tenant_id, "studio_publish", project.name, options, idempotency_key, callback_url=body.callback_url
+        ).id
     return PublishReceipt(
         job_id=jid,
         drive_id=tenant_id,

@@ -191,7 +191,10 @@ def make_project(db: Session, tenant_id: uuid.UUID, body: ProjectCreate) -> Stud
 # ---------- jobs ----------
 
 
-def _replay(db: Session, tenant_id: uuid.UUID, kind: str, options: dict, key: str | None) -> JobOut | None:
+def _replay(
+    db: Session, tenant_id: uuid.UUID, kind: str, options: dict, key: str | None, callback_url: str | None = None
+) -> JobOut | None:
+    from video_studio.descript_callbacks import check_callback_replay
     from video_studio.studio.import_reservation import RESERVATION
     from video_studio.studio.import_source import SEALED_SOURCE, source_url
     from video_studio.tenant_secrets import SecretError
@@ -212,6 +215,8 @@ def _replay(db: Session, tenant_id: uuid.UUID, kind: str, options: dict, key: st
             original.pop(SEALED_SOURCE)
     if existing.kind != kind or original != options:
         raise HTTPException(409, "idempotency key reused with a different request")
+    if callback_url is not None or kind in {"studio_import", "studio_publish"}:
+        check_callback_replay(db, existing.id, tenant_id, callback_url)
     return _out(existing)
 
 
@@ -222,11 +227,14 @@ def queue(
     topic: str,
     options: dict,
     idempotency_key: str | None = None,
+    *,
+    callback_url: str | None = None,
 ) -> JobOut:
     """Queue a studio job after the plan's quota says yes. A repeated idempotency key answers with the first job."""
     from kombu.exceptions import OperationalError as BrokerUnavailable
     from redis.exceptions import RedisError
 
+    from video_studio.descript_callbacks import attach_callback
     from video_studio.studio.import_reservation import RESERVATION, reserve
     from video_studio.studio.import_source import sealed_options
     from video_studio.usage import admit
@@ -234,7 +242,7 @@ def queue(
 
     # Admission takes the tenant row lock. Check for an existing request under that same lock.
     decision = admit(db, tenant_id, utcnow())
-    previous = _replay(db, tenant_id, kind, options, idempotency_key)
+    previous = _replay(db, tenant_id, kind, options, idempotency_key, callback_url)
     if previous is not None:
         return previous
     if not decision.allowed:
@@ -251,6 +259,7 @@ def queue(
         tenant_id=tenant_id, topic=topic[:500] or kind, kind=kind, options=options, idempotency_key=idempotency_key
     )
     db.add(job)
+    attach_callback(db, job, callback_url)
     db.commit()
     audit("studio.job_queued", job_id=str(job.id), kind=kind)
     try:
@@ -374,6 +383,7 @@ def submit_import(
     transcribe: bool = False,
     language: str | None = None,
     partner_id: uuid.UUID | None = None,
+    callback_url: str | None = None,
 ) -> JobOut:
     from video_studio.providers import netguard
     from video_studio.providers.base import ProviderError
@@ -384,14 +394,14 @@ def submit_import(
     if transcribe:
         options.update(_transcribe_import=True, language=language)
     # A retry of an accepted import must still work after its original host becomes unreachable.
-    previous = _replay(db, tenant_id, "studio_import", options, idempotency_key)
+    previous = _replay(db, tenant_id, "studio_import", options, idempotency_key, callback_url)
     if previous is not None:
         return previous
     try:
         netguard.require_public_https(body.url)
     except ProviderError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"cannot import that link: {exc}") from exc
-    return queue(db, tenant_id, "studio_import", "Media import", options, idempotency_key)
+    return queue(db, tenant_id, "studio_import", "Media import", options, idempotency_key, callback_url=callback_url)
 
 
 # ---------- projects ----------

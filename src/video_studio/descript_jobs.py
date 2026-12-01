@@ -13,6 +13,7 @@ from sqlalchemy import String, and_, cast, func, select, tuple_
 from video_studio.api import DbSession, TenantId, cancel_job
 from video_studio.db import Job, JobStatus, StudioProject, Upload, UploadStatus, utcnow
 from video_studio.descript_agent_jobs import AgentStatus, agent_query, public_agent_job
+from video_studio.descript_drive_jobs import DriveImportStatus, drive_query, public_drive_job
 from video_studio.descript_http import DescriptRoute, error_responses, project_url
 from video_studio.descript_pagination import Pagination, Timestamp, decode_cursor, encode_cursor
 from video_studio.descript_publish_jobs import PublishStatus, public_publish_job, publish_query
@@ -58,7 +59,7 @@ class ImportJob(BaseModel):
 
 
 class JobPage(BaseModel):
-    data: list[ImportJob | AgentStatus | PublishStatus]
+    data: list[ImportJob | AgentStatus | PublishStatus | DriveImportStatus]
     pagination: Pagination
 
 
@@ -170,10 +171,11 @@ def list_import_jobs(
     matches = []
     for family, build, serialize in (
         ("import/project_media", _imports, _public_job),
+        ("import/drive_media", drive_query, lambda row: public_drive_job(row, db)),
         ("agent", agent_query, lambda row: public_agent_job(row, db)),
         ("publish", publish_query, lambda row: public_publish_job(row, db)),
     ):
-        if job_type not in (None, family):
+        if job_type not in (None, family) or (project_id is not None and family == "import/drive_media"):
             continue
         query = build(tenant_id).where(Job.created_at > since, Job.created_at < until)
         if cursor is not None:
@@ -195,7 +197,12 @@ def list_import_jobs(
 @router.get(
     "/jobs/{job_id}", response_model_exclude_none=True, operation_id="getJob", responses=error_responses(400, 404)
 )
-def get_job(job_id: UUID, tenant_id: TenantId, db: DbSession) -> ImportJob | AgentStatus | PublishStatus:
+def get_job(
+    job_id: UUID, tenant_id: TenantId, db: DbSession
+) -> ImportJob | AgentStatus | PublishStatus | DriveImportStatus:
+    drive = db.execute(drive_query(tenant_id).where(Job.id == job_id)).one_or_none()
+    if drive is not None:
+        return public_drive_job(drive, db)
     publication = db.execute(publish_query(tenant_id).where(Job.id == job_id)).one_or_none()
     if publication is not None:
         return public_publish_job(publication, db)
@@ -224,13 +231,18 @@ def cancel_public_job(job_id: UUID, tenant_id: TenantId, db: DbSession) -> Respo
         .where(
             Job.id == job_id,
             Job.tenant_id == tenant_id,
-            Job.kind.in_(("studio_import", "studio_agent_edit", "studio_publish")),
+            Job.kind.in_(("studio_import", "studio_drive_import", "studio_agent_edit", "studio_publish")),
         )
         .with_for_update()
     ).one_or_none()
     if row is None:
         raise HTTPException(404, "Job not found.")
-    visible = {"studio_agent_edit": agent_query, "studio_publish": publish_query, "studio_import": _imports}[row.kind]
+    visible = {
+        "studio_drive_import": drive_query,
+        "studio_agent_edit": agent_query,
+        "studio_publish": publish_query,
+        "studio_import": _imports,
+    }[row.kind]
     if db.execute(visible(tenant_id).where(Job.id == job_id)).one_or_none() is None:
         raise HTTPException(404, "Job not found.")
     if row.status != JobStatus.CANCELLED:

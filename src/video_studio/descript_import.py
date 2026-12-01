@@ -1,7 +1,7 @@
 """Import one named sound or video file from HTTPS or a three-hour signed direct upload.
 
 Studio keeps one source per project. The file name and optional project name and folder are honored.
-Nested media references, existing projects, compositions, sharing and callbacks are unavailable.
+Nested media references, existing projects, compositions and sharing are unavailable.
 Public imports verify the media and transcribe it using a locally cached Whisper model.
 """
 
@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from video_studio.api import DbSession, TenantId
 from video_studio.db import Tenant
+from video_studio.descript_callbacks import CallbackUrl
 from video_studio.descript_http import DescriptRoute, OptionalField, error_responses
 from video_studio.descript_jobs import get_import_job
 from video_studio.direct_upload import MAX_DIRECT_BYTES, direct_receipt
@@ -64,6 +65,7 @@ class DirectSource(MediaInput):
 
 class ImportProjectMedia(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    callback_url: CallbackUrl = Field(default_factory=lambda: None)
     add_media: dict[str, ImportSource | DirectSource] = Field(min_length=1, max_length=1)
     project_name: OptionalField[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
         default_factory=lambda: None
@@ -79,7 +81,6 @@ class ImportProjectMedia(BaseModel):
                 ("project_id", "Import into an existing project is unavailable."),
                 ("workspace_name", "Named workspaces are unavailable."),
                 ("add_compositions", "Composition creation during import is unavailable."),
-                ("callback_url", "Job-specific callbacks are unavailable."),
             ):
                 if key in data:
                     raise HTTPException(400, message)
@@ -143,6 +144,7 @@ def create_import(
                 "name": body.project_name,
                 "folder": body.folder_name,
             },
+            callback_url=body.callback_url,
         )
         upload_urls = {name: SignedUpload(**target)}
     else:
@@ -151,7 +153,15 @@ def create_import(
         except ValidationError:
             raise HTTPException(400, "Invalid source URL or project folder.") from None
         try:
-            job = submit_import(native, tenant_id, db, idempotency_key, transcribe=True, language=source.language)
+            job = submit_import(
+                native,
+                tenant_id,
+                db,
+                idempotency_key,
+                transcribe=True,
+                language=source.language,
+                callback_url=body.callback_url,
+            )
         except HTTPException as exc:
             if exc.status_code == 422:
                 raise HTTPException(400, "The source must be a public HTTPS media URL.") from None

@@ -80,8 +80,11 @@ def _base_url() -> str:
     return base
 
 
-def direct_receipt(db: Session, tenant: UUID, key: str | None, spec: dict) -> tuple[Job, dict]:
+def direct_receipt(
+    db: Session, tenant: UUID, key: str | None, spec: dict, *, callback_url: str | None = None
+) -> tuple[Job, dict]:
     """Reserve source, job and project atomically. Replays keep the original IDs and expiration."""
+    from video_studio.descript_callbacks import attach_callback, check_callback_replay
     from video_studio.studio_api import clean_folder
     from video_studio.upload_api import UploadCreate, reserve_upload
 
@@ -102,6 +105,7 @@ def direct_receipt(db: Session, tenant: UUID, key: str | None, spec: dict) -> tu
     if job is not None:
         if (job.options or {}).get("_direct_request") != spec:
             raise HTTPException(409, "Idempotency key reused with a different request.")
+        check_callback_replay(db, job.id, tenant, callback_url)
     else:
         if not decision.allowed:
             raise HTTPException(429, decision.reason, headers={"Retry-After": str(decision.retry_after_s or 60)})
@@ -136,6 +140,7 @@ def direct_receipt(db: Session, tenant: UUID, key: str | None, spec: dict) -> tu
         )
         db.add(job)
         db.flush()
+        attach_callback(db, job, callback_url)
     artifact = UUID(job.options["_direct_artifact"])
     url = f"{base}{PUT_PATH}/{job.id}/{artifact}?signature={_signature(job, artifact)}"
     db.commit()
@@ -367,7 +372,7 @@ def _publish(t: Transfer, part: Path) -> None:
         audit("studio.import_dispatch_uncertain", job_id=str(t.job_id))
 
 
-async def _stream(request: Request, t: Transfer, out=None) -> str:
+async def stream_upload(request: Request, expected_size: int, out=None, heartbeat=None) -> str:
     size = 0
     digest = hashlib.sha256() if out is None else None
     last = time.monotonic()
@@ -380,16 +385,16 @@ async def _stream(request: Request, t: Transfer, out=None) -> str:
         except TimeoutError:
             raise HTTPException(400, "Upload stalled. PUT the complete file again.") from None
         size += len(data)
-        if size > t.size:
+        if size > expected_size:
             raise HTTPException(400, "The request exceeds the declared file size.")
         if digest is not None:
             digest.update(data)
         else:
             await run_in_threadpool(out.write, data)
-            if time.monotonic() - last >= LEASE.total_seconds() / 3:
-                await run_in_threadpool(_heartbeat, t)
+            if heartbeat is not None and time.monotonic() - last >= LEASE.total_seconds() / 3:
+                await run_in_threadpool(heartbeat)
                 last = time.monotonic()
-    if size != t.size:
+    if size != expected_size:
         raise HTTPException(400, "The request is shorter than the declared file size.")
     return digest.hexdigest() if digest is not None else ""
 
@@ -404,12 +409,12 @@ async def put_artifact(job_id: UUID, artifact_id: UUID, request: Request) -> Res
     try:
         async with asyncio.timeout(max(0, (t.deadline - utcnow()).total_seconds())):
             if t.accepted_sha is not None:
-                if not hmac.compare_digest(await _stream(request, t), t.accepted_sha):
+                if not hmac.compare_digest(await stream_upload(request, t.size), t.accepted_sha):
                     raise HTTPException(409, "A different file was already accepted.")
             else:
                 part = t.stage_dir() / "part"
                 with part.open("xb") as out:
-                    await _stream(request, t, out)
+                    await stream_upload(request, t.size, out, lambda: _heartbeat(t))
                 await run_in_threadpool(_publish, t, part)
     except FileNotFoundError:
         await run_in_threadpool(_heartbeat, t)

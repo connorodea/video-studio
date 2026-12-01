@@ -136,6 +136,36 @@ Every job endpoint returns `JobOut`, and `BatchOut.jobs` nests it.
 
 ## Endpoints
 
+### `POST /v1/descript/jobs/import/drive_media`
+
+Queue 1–100 audio, video or still files into the authenticated workspace media library. Send a bearer key and
+`X-Studio-Media-Rights` with `customer-owned`, `cleared-commercial-license` or `public-domain`. This declares
+that the authenticated key holder has the stated rights to every file in the request. Studio stores the key
+identifier, declaration and time with each verified asset. An optional `Idempotency-Key` replays the same batch.
+
+Provide `add_media` as a map from file names or relative folder paths to either `{"url":"https://…"}` or
+`{"content_type":"audio/wav","file_size":40044}`. The latter receives a private three-hour PUT URL. Send the entire
+file with `Content-Type: application/octet-stream`. Identical replays of an accepted PUT are safe. Mixed batches wait
+for all direct files, or for their deadline, before fetching URL sources. A successfully verified file stays in the
+library if a later file fails, expires or the user cancels the batch. The job reports individual outcomes and the
+exact sum of imported audio and video durations. Still images have no duration. A public HTTPS `callback_url` receives the signed terminal
+job status. Workspace media transcription is unavailable.
+
+Omit `folder_id`, pass `root`, or supply an owned folder UUID returned by an earlier import. Forward-slash paths
+create nested folders. All API and worker processes must share the media library catalog and configured data root.
+
+### `GET /v1/studio/drive-media/imports/{job_id}/assets`
+
+Find each submitted path, its folder, import state and any successfully imported library asset ID.
+
+### `GET /v1/studio/drive-media/assets/{asset_id}`
+
+Read an owned library asset's verified filename, content type, size, SHA-256 and optional duration in milliseconds.
+
+### `GET /v1/studio/drive-media/assets/{asset_id}/content`
+
+Download the owned original bytes after checking the stored digest. This endpoint requires a bearer key.
+
 ### `GET /health`
 
 Unauthenticated liveness probe. Parameters: none.

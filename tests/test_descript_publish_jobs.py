@@ -90,7 +90,7 @@ def test_publish_admission_cancellation_and_explicit_format_limits(client, media
     monkeypatch.setattr(worker, "enqueue", lambda _: None)
     for options, expected in [
         ({"access_level": "drive"}, 403),
-        ({"callback_url": "https://example.com/hook"}, 400),
+        ({"callback_url": "https://example.com/hook#fragment"}, 400),
         ({"media_type": "Audio", "resolution": "480p"}, 422),
         ({"resolution": "4K"}, 422),
         ({"resolution": "1440p"}, 422),

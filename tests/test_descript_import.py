@@ -155,7 +155,7 @@ def test_public_transcription_retry_reuses_the_verified_file_and_preserves_user_
         ({"workspace_name": "Personal"}, "workspaces"),
         ({"team_access": "view"}, "private"),
         ({"add_compositions": []}, "Composition"),
-        ({"callback_url": LINK}, "callbacks"),
+        ({"callback_url": "https://example.com/#fragment"}, "callback URL"),
         ({"add_media": {}}, "exactly one"),
         ({"add_media": {"one.wav": {"url": LINK}, "two.wav": {"url": LINK}}}, "exactly one"),
         ({"add_media": {"subdir/a.wav": {"url": LINK}}}, "filename"),

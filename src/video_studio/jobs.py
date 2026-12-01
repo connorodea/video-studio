@@ -67,6 +67,8 @@ def _claim(job_id: uuid.UUID) -> Job | None:
         if job.cancel_requested and job.agent_run_id is None:
             job.status, job.finished_at = JobStatus.CANCELLED, utcnow()
             return None
+        if job.kind == "studio_drive_import" and job.stage == "awaiting_drive_upload":
+            return None
         if job.stage in {"awaiting_upload", "receiving_upload"} and (job.options or {}).get("_direct_artifact"):
             return None  # The signed PUT publishes the source and dispatches its own message.
         if (
@@ -161,13 +163,16 @@ def requeue_lost(lost_after_s: int = LOST_QUEUED_AFTER_S) -> list[uuid.UUID]:
     cutoff = utcnow() - timedelta(seconds=lost_after_s)
     with session_scope() as db:
         from video_studio.direct_upload import expire_waiting_uploads
+        from video_studio.studio.drive_put import expire_waiting
 
         expire_waiting_uploads(db)
+        expire_waiting(db)
         rows = db.execute(
             update(Job)
             .where(
                 Job.status == JobStatus.QUEUED,
                 func.coalesce(Job.heartbeat_at, Job.created_at) < cutoff,
+                func.coalesce(Job.stage, "") != "awaiting_drive_upload",
                 or_(
                     Job.kind != "studio_import",
                     Job.options["_direct_artifact"].as_string().is_(None),
@@ -188,8 +193,10 @@ def requeue_lost(lost_after_s: int = LOST_QUEUED_AFTER_S) -> list[uuid.UUID]:
 class _Heartbeat:
     """Background thread stamping heartbeat_at while a job runs, independent of progress callbacks."""
 
-    def __init__(self, job_id: uuid.UUID) -> None:
+    def __init__(self, job_id: uuid.UUID, attempt: int | None = None) -> None:
         import threading
+
+        self._attempt = attempt
 
         self._job_id, self._stop = job_id, threading.Event()
         self._thread = threading.Thread(target=self._run, name=f"heartbeat-{job_id}", daemon=True)
@@ -197,7 +204,17 @@ class _Heartbeat:
     def _run(self) -> None:
         while not self._stop.wait(HEARTBEAT_S):
             try:
-                _set(self._job_id, heartbeat_at=utcnow())
+                if self._attempt is None:
+                    _set(self._job_id, heartbeat_at=utcnow())
+                else:
+                    with session_scope() as db:
+                        db.execute(
+                            update(Job)
+                            .where(
+                                Job.id == self._job_id, Job.status == JobStatus.RUNNING, Job.attempts == self._attempt
+                            )
+                            .values(heartbeat_at=utcnow())
+                        )
             except Exception:  # a missed beat is harmless; the next one retries
                 log.warning("heartbeat failed for %s", self._job_id, exc_info=True)
 
@@ -411,6 +428,12 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
     set_job_context(str(job.id), str(job.tenant_id))
     log.info("job started", extra={"attempt": job.attempts})
     from video_studio.templates import Look, get_template
+
+    if job.kind == "studio_drive_import":
+        from video_studio.studio.drive_import import run_claimed
+
+        with _Heartbeat(job.id, job.attempts):
+            return run_claimed(job, settings, final_attempt)
 
     directory = None
     last = {"t": 0.0, "p": -1.0}

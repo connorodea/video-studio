@@ -209,7 +209,7 @@ def test_worker_reconciles_native_state_without_replaying_tools(client, make_ten
     [
         {"project_name": "new"},
         {"team_access": "edit"},
-        {"callback_url": "https://example.org"},
+        {"callback_url": "https://example.org/#fragment"},
         {"conversation_id": "malformed"},
         {"model": "unknown"},
         {"prompt": "   "},
