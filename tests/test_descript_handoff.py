@@ -194,3 +194,67 @@ def test_worker_checks_each_partner_redirect_before_requesting_it(partner, tmp_p
     with pytest.raises(RenderError, match="partner source host is unavailable"):
         jobs._get(SOURCE, tmp_path / "download", 999, partner_id=UUID(partner[0]))
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize("outcome", ["arrived", "expired", "cancelled", "revoked", "exhausted"])
+def test_partner_storage_propagation_uses_the_same_durable_job(client, partner, make_tenant, monkeypatch, outcome):
+    from tests.test_descript_import import _asr, _wav
+    from video_studio.db import JobStatus, StudioUsage, Upload
+    from video_studio.jobs import RetryableJobError, execute, requeue_lost
+
+    token = issue(client, partner)
+    drive, auth = make_tenant("Delayed partner file")
+    receipt = client.post(REDEEM, headers=auth, json={**token, "drive_id": drive})
+    assert receipt.status_code == 201, receipt.text
+    project_id = UUID(receipt.json()["project_id"])
+    with session_scope() as db:
+        jid = db.scalars(select(Job.id).where(Job.tenant_id == UUID(drive))).one()
+
+    calls = []
+
+    def fetch(request):
+        calls.append(request.headers["host"])
+        return httpx.Response(200, content=_wav()) if outcome == "arrived" and len(calls) > 1 else httpx.Response(404)
+
+    monkeypatch.setattr(jobs, "fetch_transport", httpx.MockTransport(fetch))
+    _asr(monkeypatch, lambda *args: ([], "en"))
+    with pytest.raises(RetryableJobError, match="partner media file"):
+        execute(jid, get_settings(), None, False)
+    with session_scope() as db:
+        job = db.get_one(Job, jid)
+        assert job.status == JobStatus.QUEUED and job.stage == "awaiting_partner_source" and job.attempts == 1
+        assert "test-only-secret" not in job.error
+        assert db.get_one(StudioProject, project_id).upload_id is None
+        assert db.scalar(select(func.count()).select_from(StudioUsage).where(StudioUsage.job_id == jid)) == 0
+        if outcome == "expired":
+            job.started_at = utcnow() - timedelta(minutes=31)
+        # Recover a lost broker notification through the real queued-job sweep.
+        job.heartbeat_at = utcnow() - timedelta(minutes=12)
+        job.created_at = job.heartbeat_at
+    assert jid in requeue_lost()
+    assert client.post(REDEEM, headers=auth, json={**token, "drive_id": drive}).status_code == 404
+    if outcome == "revoked":
+        get_settings().descript_partner_hosts.clear()
+    if outcome == "cancelled":
+        assert client.delete(f"/v1/descript/jobs/{jid}", headers=auth).status_code == 204
+    expected_calls = 2 if outcome == "arrived" else 1
+    if outcome == "exhausted":
+        for _ in range(get_settings().max_retries - 1):
+            with pytest.raises(RetryableJobError):
+                execute(jid, get_settings(), None, False)
+        expected_calls = get_settings().max_retries + 1
+    expected = {"arrived": JobStatus.SUCCEEDED, "cancelled": JobStatus.CANCELLED}.get(outcome, JobStatus.FAILED)
+    assert execute(jid, get_settings(), None, True) == expected
+    assert execute(jid, get_settings(), None, True) == expected  # late broker redelivery
+    assert len(calls) == expected_calls
+    with session_scope() as db:
+        assert (
+            db.scalar(select(func.count()).select_from(StudioProject).where(StudioProject.tenant_id == UUID(drive)))
+            == 1
+        )
+        assert db.scalar(select(func.count()).select_from(Upload).where(Upload.tenant_id == UUID(drive))) == int(
+            outcome == "arrived"
+        )
+        assert db.scalar(select(func.count()).select_from(StudioUsage).where(StudioUsage.job_id == jid)) == int(
+            outcome == "arrived"
+        )

@@ -1,13 +1,30 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { button, card, input, Notice, PageHeader } from "@/app/components/ui";
 import { preview, redeem } from "./requests";
 
 type LinkState = { nonce: string; name: string; drive_id: string; drive_name: string };
 
+function watchLink(change: () => void) {
+  window.addEventListener("hashchange", change);
+  return () => window.removeEventListener("hashchange", change);
+}
+
 export default function PartnerImportPage() {
+  const hash = useSyncExternalStore(watchLink, () => window.location.hash, () => null);
+  return (
+    <div className="mx-auto w-full max-w-xl space-y-6">
+      <PageHeader title="Import project" />
+      {hash === null ? <p role="status" className="text-sm text-muted">Opening import link…</p> :
+        <ImportForm key={hash} hash={hash} />}
+    </div>
+  );
+}
+
+function ImportForm({ hash }: { hash: string }) {
+  const mounted = useRef(false);
   const [source, setSource] = useState<LinkState | null>(null);
   const [error, setError] = useState("");
   const [login, setLogin] = useState("");
@@ -16,7 +33,7 @@ export default function PartnerImportPage() {
 
   useEffect(() => {
     let current = true;
-    const hash = window.location.hash;
+    mounted.current = true;
     const nonce = /^#partner_import=([A-Za-z0-9_-]{43})$/.exec(hash)?.[1];
     async function load() {
       if (!nonce) {
@@ -25,27 +42,28 @@ export default function PartnerImportPage() {
       }
       try {
         const result = await preview(nonce);
-        if (!current) return;
+        if (!current || window.location.hash !== hash) return;
         if ("data" in result) setSource({ ...result.data, nonce });
         else {
           setError(result.error);
           if (result.login) setLogin(`/login${hash}`);
         }
       } catch {
-        if (current) setError("Studio could not open the import. Reload this page to try again.");
+        if (current && window.location.hash === hash) setError("Studio could not open the import. Reload this page to try again.");
       }
     }
     void load();
-    return () => { current = false; };
-  }, []);
+    return () => { current = false; mounted.current = false; };
+  }, [hash]);
 
   async function confirm(event: React.FormEvent) {
     event.preventDefault();
-    if (!source || busy) return;
+    if (!source || busy || window.location.hash !== hash) return;
     setBusy(true);
     setError("");
     try {
       const result = await redeem(source.nonce, source.drive_id, folder);
+      if (!mounted.current || window.location.hash !== hash) return;
       if ("data" in result) {
         // Replace the consumed capability so Back does not reopen it.
         window.location.replace(`/projects/${result.data.project_id}`);
@@ -54,15 +72,14 @@ export default function PartnerImportPage() {
         if (result.login) setLogin(`/login${window.location.hash}`);
       }
     } catch {
-      setError("Studio could not confirm the import. Check your projects before retrying.");
+      if (mounted.current && window.location.hash === hash) setError("Studio could not confirm the import. Check your projects before retrying.");
     } finally {
-      setBusy(false);
+      if (mounted.current && window.location.hash === hash) setBusy(false);
     }
   }
 
   return (
-    <div className="mx-auto w-full max-w-xl space-y-6">
-      <PageHeader title="Import project" />
+    <>
       {error && <Notice>{error}{login && <> <Link href={login} className="underline">Log in</Link></>}</Notice>}
       {!source && !error && <p role="status" className="text-sm text-muted">Opening import link…</p>}
       {source && (
@@ -78,6 +95,6 @@ export default function PartnerImportPage() {
           <button className={button.primary} type="submit" disabled={busy}>{busy ? "Importing…" : "Import project"}</button>
         </form>
       )}
-    </div>
+    </>
   );
 }

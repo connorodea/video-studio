@@ -25,6 +25,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 
 from sqlalchemy import select
@@ -816,6 +817,16 @@ def _import_trace(event: str, fields: dict) -> None:
         fields["exception"] = type(fields["exception"]).__name__
 
 
+# Storage propagation has no specified duration in the partner contract. Use the ordinary persisted
+# job retry budget and broker backoff, with a wall-clock limit even after a lost broker message.
+_PARTNER_STORAGE_WINDOW = timedelta(minutes=30)
+_PARTNER_WAIT_STAGE = "awaiting_partner_source"
+
+
+class _PartnerSourcePending(RenderError):
+    pass
+
+
 def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0, *, partner_id: uuid.UUID | None = None) -> str:
     """Download `url` to `dest` over the address netguard checked (the name is looked up once, so a second answer cannot
     point it inward), following at most MAX_REDIRECTS and checking each hop. Returns the final URL."""
@@ -858,6 +869,8 @@ def _get(url: str, dest: Path, max_bytes: int, redirects: int = 0, *, partner_id
                 return _get(
                     urljoin(url, resp.headers["location"]), dest, max_bytes, redirects + 1, partner_id=partner_id
                 )
+            if partner_id is not None and resp.status_code == 404:
+                raise _PartnerSourcePending("the partner media file is not available yet")
             if resp.status_code != 200:
                 raise RenderError(f"the link answered {resp.status_code}")
             length = resp.headers.get("content-length")
@@ -933,12 +946,20 @@ def _download_import(ctx: Context, got: Path) -> dict:
     with session_scope() as db:
         plan = upload_api._plan(db, ctx.job.tenant_id)
     limit = upload_api.max_bytes(plan, name)
+    deadline = ctx.job.started_at + _PARTNER_STORAGE_WINDOW if "_partner_drive" in o else None
+    if deadline and ctx.job.stage == _PARTNER_WAIT_STAGE and utcnow() >= deadline:
+        raise RenderError("the partner media file was not available before the import timed out")
     ctx.stage("download", 0.05, "downloading")
     try:
         if "_partner_drive" in o:
             _get(url, got, limit, partner_id=uuid.UUID(o["_partner_drive"]))
         else:
             _get(url, got, limit)
+    except _PartnerSourcePending as exc:
+        ctx.stage(_PARTNER_WAIT_STAGE, 0.05, "waiting for the partner media file")
+        if utcnow() >= deadline:
+            raise RenderError("the partner media file was not available before the import timed out") from None
+        raise ProviderError(str(exc), retryable=True) from None
     except (RenderError, ProviderError):
         raise
     except Exception:
