@@ -122,9 +122,79 @@ def model_input(spec):
     return [{"role": "user", "content": [{"type": "text", "text": instruction}]}]
 
 
+def local_design_response(client, settings, spec, timeout):
+    """Ollama enforces JSON Schema on Chat Completions. Keep its actual response ID, model and token usage."""
+    from anthropic.types import Message
+
+    title = (
+        {"type": "string", "enum": [spec["line"]]}
+        if spec["exact"]
+        else {"type": "string", "minLength": 1, "maxLength": 60}
+    )
+    schema = {
+        "type": "object",
+        "properties": {"title": title, "background": {"type": "string", "enum": list(COLORS)}},
+        "required": ["title", "background"],
+        "additionalProperties": False,
+    }
+    response = client.post(
+        "/v1/chat/completions",
+        cast_to=object,
+        options={"timeout": timeout},
+        body={
+            "model": settings.agent_model_id,
+            "max_tokens": settings.agent_max_output_tokens,
+            "messages": [
+                {"role": "system", "content": SYSTEM},
+                {"role": "user", "content": model_input(spec)[0]["content"][0]["text"]},
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "title_card", "strict": True, "schema": schema},
+            },
+        },
+    )
+    # Chat Completions counts cached input in prompt_tokens; native Studio records it separately.
+    usage = response["usage"]
+    total, output = usage["prompt_tokens"], usage["completion_tokens"]
+    cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
+    if any(type(count) is not int or count < 0 for count in (total, cached, output)) or cached > total:
+        raise ValueError("The local model returned invalid usage.")
+    choices = response.get("choices", [])
+    choice = choices[0] if isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict) else {}
+    message = choice.get("message") or {}
+    valid = (
+        choice.get("finish_reason") == "stop"
+        and isinstance(message, dict)
+        and message.get("role") == "assistant"
+        and isinstance(message.get("content"), str)
+        and not message.get("tool_calls")
+        and not message.get("refusal")
+    )
+    return Message.model_validate(
+        {
+            "type": "message",
+            "id": response["id"],
+            "model": response["model"],
+            "role": "assistant",
+            "content": [{"type": "text", "text": message["content"]}] if valid else [],
+            "stop_reason": "end_turn" if valid else "refusal",
+            "stop_sequence": None,
+            "usage": {"input_tokens": total - cached, "cache_read_input_tokens": cached, "output_tokens": output},
+        }
+    )
+
+
+def _unique_fields(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("Repeated design field.")
+    return data
+
+
 def design(reply, spec):
     try:
-        data = json.loads(reply)
+        data = json.loads(reply, object_pairs_hook=_unique_fields)
         if not isinstance(data, dict) or set(data) != {"title", "background"}:
             raise ValueError
         title, color = data["title"], data["background"]

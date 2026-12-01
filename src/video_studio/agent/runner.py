@@ -592,11 +592,17 @@ def _call(
     messages: list,
     timeout: float,
     system: str = SYSTEM,
+    *,
+    local_card: dict | None = None,
 ) -> Any:
     """One model call, with its reservation resolved however the call ends. Returns None when it failed."""
     import anthropic
 
     try:
+        if local_card is not None:
+            from video_studio.studio.title_card import local_design_response
+
+            return local_design_response(client, settings, local_card, timeout)
         response = client.messages.create(
             model=settings.agent_model_id,
             max_tokens=settings.agent_max_output_tokens,
@@ -764,7 +770,10 @@ def _loop(
         calls += 1
         limit = min(remaining, settings.agent_call_timeout_s)
         _emit_for(run_id, "model_call_started", call=calls)
-        response = _call(settings, client, entry_id, notes, tool_defs, prompt, limit, system)
+        if title_card and settings.agent_provider == "ollama":
+            response = _call(settings, client, entry_id, notes, tool_defs, prompt, limit, system, local_card=title_card)
+        else:
+            response = _call(settings, client, entry_id, notes, tool_defs, prompt, limit, system)
         if response is None:
             return stopped("failed", "failed")
         usage = _usage(response)

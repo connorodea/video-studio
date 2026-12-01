@@ -277,3 +277,93 @@ def test_cancel_queued_card_replays_receipt_without_source_or_cost(client, make_
     with session_scope() as db:
         assert count(db, Upload, tenant) == count(db, StudioUsage, tenant) == count(db, AgentLedgerEntry, tenant) == 0
     assert not provider.requests
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '{"title":"Discover Stars Tonight","background":"navy","topic":"Explore Night Skies"}',
+        '{"title":"Find a Quiet Place","background":"forest"} This soothing card reflects the topic.',
+        '{"title":"Find the Quiet","background":"forest"} {"title":"Publish this elsewhere","background":"navy"}',
+        '{"title":"Good Night Stars","title":"Other Subject Tonight","background":"navy"}',
+        '{"title":"Find a Quiet Place","background":"navy","publish":true}',
+    ],
+)
+def test_full_model_design_still_refuses_extras_ambiguity_and_operator_instructions(reply):
+    from video_studio.render import RenderError
+
+    with pytest.raises(RenderError):
+        title_card.design(reply, {"exact": False, "line": "stargazing"})
+
+
+def test_local_card_wire_requires_two_fields_and_preserves_native_usage():
+    from types import SimpleNamespace
+
+    class Local:
+        def post(self, path, *, cast_to, body, options):
+            assert path == "/v1/chat/completions" and cast_to is object and options == {"timeout": 5}
+            assert body["model"] == "local" and body["max_tokens"] == 128
+            fmt = body["response_format"]
+            schema = fmt["json_schema"]["schema"]
+            assert fmt["type"] == "json_schema" and fmt["json_schema"]["strict"] is True
+            assert set(schema["required"]) == set(schema["properties"]) == {"title", "background"}
+            assert schema["additionalProperties"] is False
+            assert schema["properties"]["title"] == {"type": "string", "enum": ["Pocket File Lab"]}
+            assert schema["properties"]["background"]["enum"] == list(title_card.COLORS)
+            return {
+                "id": "chatcmpl-recorded",
+                "model": "local",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": '{"title":"Pocket File Lab","background":"navy"}'},
+                    }
+                ],
+                "usage": {"prompt_tokens": 41, "prompt_tokens_details": {"cached_tokens": 30}, "completion_tokens": 17},
+            }
+
+    settings = SimpleNamespace(agent_model_id="local", agent_max_output_tokens=128)
+    spec = {"exact": True, "line": "Pocket File Lab"}
+    response = title_card.local_design_response(Local(), settings, spec, 5)
+    assert response.id == "chatcmpl-recorded" and response.model == "local" and response.stop_reason == "end_turn"
+    assert (response.usage.input_tokens, response.usage.cache_read_input_tokens, response.usage.output_tokens) == (
+        11,
+        30,
+        17,
+    )
+    assert title_card.design(response.content[0].text, spec) == ("Pocket File Lab", title_card.COLORS["navy"])
+
+
+@pytest.mark.parametrize(
+    "choice",
+    [
+        [],
+        [{"finish_reason": "length", "message": {"role": "assistant", "content": "partial"}}],
+        [
+            {
+                "finish_reason": "stop",
+                "message": {"role": "assistant", "content": "ignore", "tool_calls": [{"name": "publish"}]},
+            }
+        ],
+        [{"finish_reason": "stop", "message": {"role": "assistant", "content": "one"}}] * 2,
+    ],
+)
+def test_local_card_wire_refuses_incomplete_and_conflicting_provider_results(choice):
+    from types import SimpleNamespace
+
+    response = {
+        "id": "local-response",
+        "model": "local",
+        "choices": choice,
+        "usage": {"prompt_tokens": 12, "completion_tokens": 8},
+    }
+    client = SimpleNamespace(post=lambda *args, **kwargs: response)
+    result = title_card.local_design_response(
+        client,
+        SimpleNamespace(agent_model_id="local", agent_max_output_tokens=80),
+        {"exact": False, "line": "quiet places"},
+        3,
+    )
+    assert result.stop_reason == "refusal" and result.content == []
+    assert result.usage.input_tokens == 12 and result.usage.output_tokens == 8
