@@ -1,4 +1,4 @@
-"""Submit one composition of exactly two newly imported private video sources."""
+"""Submit one composition from newly imported private video sources."""
 
 import hashlib
 import json
@@ -41,11 +41,9 @@ def _validated(body):
 
     if get_settings().storage_backend != "local":
         raise HTTPException(400, "Composition imports require the local media store.")
-    if len(body.add_media) != 2 or len(body.add_compositions) != 1:
-        raise HTTPException(400, "Composition imports accept exactly two HTTPS videos and one composition.")
     composition = body.add_compositions[0]
-    if {clip.media for clip in composition.clips} != set(body.add_media):
-        raise HTTPException(400, "Every clip must name an imported video and both videos must appear.")
+    if any(clip.media not in body.add_media for clip in composition.clips):
+        raise HTTPException(400, "Every clip must name an imported video.")
     for title in (body.project_name, composition.name):
         if title is not None and (not title.strip() or not title.isprintable() or public_text(title, "") != title):
             raise HTTPException(400, "Invalid project or composition name.")
@@ -63,7 +61,7 @@ def _validated(body):
             raise HTTPException(400, "Invalid source URL or project folder.") from None
         languages.add(source.language)
     if len(languages) != 1:
-        raise HTTPException(400, "Use a single transcription language or omit it for both source videos.")
+        raise HTTPException(400, "Use a single transcription language or omit it for all source videos.")
     return composition, native.folder, languages.pop()
 
 

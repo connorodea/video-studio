@@ -1215,13 +1215,13 @@ Finds project names, attached source filenames and phrases present in the curren
 
 Creates a private project from one named audio or video file. Supply an HTTPS source or request a signed upload with its content type and byte length. HTTP 201 returns the project and job IDs. For direct uploads, send the bytes to the returned URL before it expires. Poll the job to retrieve verified media duration and completed transcription.
 
-With local media storage, `add_compositions` accepts one flat composition of two newly imported HTTPS
-videos. Set each clip's `media` to a plain filename from `add_media`. Both files must appear. The array
+With local media storage, `add_compositions` accepts one flat composition and up to 100 named HTTPS videos.
+Each clip references a plain filename from `add_media`. Files omitted from the timeline remain in the project. The clip array
 sets playback order and can repeat a source. The composition uses 30 fps and optional even canvas dimensions
 from 16 to 4096 pixels. A muted clip silences the whole script layer. Each source must contain a video track
 and an audio track, and the combined verified source bytes must fit within 150 MiB. The timeline accepts
-up to 64 full-source clips and four minutes within the workspace plan. Both sources can specify the same
-transcription language, or both can omit it. Studio transcribes the assembled timeline locally and retains
+up to 64 full-source clips and four minutes within the workspace plan. All sources can specify the same
+transcription language, or all can omit it. Studio transcribes the assembled timeline locally and retains
 the originals for project search and retrieval. The job result names the created composition and reports each
 original's duration. Media usage counts each source once. A failed composition publishes no files.
 

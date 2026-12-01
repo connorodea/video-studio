@@ -72,8 +72,11 @@ def _fetch(attempt, stage, plan):
 
     sources = {}
     remaining = MAX_STAGED_VIDEO_BYTES
-    for index, (name, item) in enumerate(attempt.options["_composition"]["inputs"].items()):
-        _progress(attempt, 0.02 + 0.08 * index, "download")
+    inputs = attempt.options["_composition"]["inputs"]
+    for index, (name, item) in enumerate(inputs.items()):
+        _progress(attempt, 0.02 + 0.16 * index / len(inputs), "download")
+        if remaining <= 0:
+            raise RenderError("Composition sources exceed the local staging limit.")
         raw, verified = stage / "download", stage / item["id"]
         url = source_url(attempt.tenant_id, {SEALED_SOURCE: item["sealed"]})
         try:

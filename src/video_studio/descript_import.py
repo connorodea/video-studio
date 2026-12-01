@@ -1,6 +1,6 @@
-"""Import one named file, or assemble two HTTPS videos into one new private project composition.
+"""Import one named file, or assemble named HTTPS videos into one new private project composition.
 
-Single sources support signed direct uploads. A composition retains both originals and an editable master.
+Single sources support signed direct uploads. A composition retains the originals and an editable master.
 The native offline speech engine transcribes the resulting timeline. A muted script layer has no spoken words.
 """
 
@@ -66,7 +66,7 @@ class DirectSource(MediaInput):
 class ImportProjectMedia(BaseModel):
     model_config = ConfigDict(extra="forbid")
     callback_url: CallbackUrl = Field(default_factory=lambda: None)
-    add_media: dict[str, ImportSource | DirectSource] = Field(min_length=1, max_length=2)
+    add_media: dict[str, ImportSource | DirectSource] = Field(min_length=1, max_length=100)
     add_compositions: OptionalField[list[ScriptComposition]] = Field(
         default_factory=lambda: None, min_length=1, max_length=1
     )
@@ -124,7 +124,7 @@ class CreatedMediaImport(BaseModel):
 def create_import(
     body: ImportProjectMedia, tenant_id: TenantId, db: DbSession, idempotency_key: IdempotencyKey = None
 ) -> CreatedMediaImport:
-    """Import one file, or create one composition from two named HTTPS videos."""
+    """Import one file, or create one composition from named HTTPS videos."""
     if body.add_compositions:
         job = submit_composition(db, tenant_id, body, idempotency_key)
         public = get_import_job(job.id, tenant_id, db)

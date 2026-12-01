@@ -1,4 +1,4 @@
-"""Two named sources and one ordered composition through the normal project import and worker."""
+"""Named sources and one ordered composition through the normal project import and worker."""
 
 import json
 from uuid import UUID
@@ -193,7 +193,6 @@ def test_changed_source_on_retry_refused_without_charges(client, owned, sources,
         {"add_compositions": []},
         {"add_compositions": [{"clips": [{"media": "missing.mp4"}]}]},
         {"add_compositions": [{"height": 119, "clips": [{"media": n} for n in FILES]}]},
-        {"add_compositions": [{"clips": [{"media": "Blue.mp4"}]}]},
         {
             "add_media": {
                 "Red.mp4": {"content_type": "video/mp4", "file_size": 300},
@@ -302,3 +301,91 @@ def test_store_change_between_admission_and_worker_never_installs_local_media(cl
     with session_scope() as db:
         assert db.get_one(Job, jid).error == "Composition imports require the local media store."
         assert db.scalar(select(func.count()).select_from(Upload).where(Upload.tenant_id == tenant)) == 0
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("single", [True, False], ids=["one-source", "four-sources"])
+def test_composition_keeps_all_inputs_and_plays_only_the_ordered_clips(client, owned, tmp_path, monkeypatch, single):
+    tenant, auth, _ = owned
+    colors = ("red",) if single else ("red", "lime", "blue", "white")
+    order = ("red",) if single else ("blue", "red", "lime", "blue")
+    files = {
+        c: _source(tmp_path, f"{c}.mp4", c, "size=160x120:rate=30", "libx264", 440, "1.0").path.read_bytes()
+        for c in colors
+    }
+    body = batch()
+    body["add_media"] = {f"{c}.mp4": {"url": f"https://fixture.example/{c}"} for c in colors}
+    clips = [{"media": f"{c}.mp4", "mute": True} for c in order]
+    body["add_compositions"][0]["clips"] = clips
+    requested = []
+
+    def fetch(request):
+        color = request.url.path[1:]
+        requested.append(color)
+        return httpx.Response(200, content=files[color])
+
+    monkeypatch.setattr(jobs, "fetch_transport", httpx.MockTransport(fetch))
+    submitted = client.post(POST, headers=auth, json=body)
+    assert submitted.status_code == 201, submitted.text
+    receipt = submitted.json()
+    jid, pid = UUID(receipt["job_id"]), UUID(receipt["project_id"])
+    assert execute(jid, get_settings(), None, True) == JobStatus.SUCCEEDED
+    assert client.post(POST, headers=auth, json=body).json() == receipt
+    assert execute(jid, get_settings(), None, True) == JobStatus.SUCCEEDED
+    assert sorted(requested) == sorted(colors)
+    result = client.get(f"{JOBS}/{jid}", headers=auth).json()["result"]
+    assert result["media_seconds_used"] == len(colors)
+    assert set(result["media_status"]) == set(body["add_media"])
+    project = client.get(f"/v1/descript/projects/{pid}", headers=auth).json()
+    assert set(project["media_files"]) == set(body["add_media"])
+    assert project["compositions"][0]["duration"] == len(order)
+    with session_scope() as db:
+        upload = db.get_one(StudioProject, pid).upload_id
+        master = source_path(get_settings().data_dir, tenant, upload)
+        members = db.scalars(select(StudioProjectSource).where(StudioProjectSource.project_id == pid)).all()
+        for member in members:
+            assert (
+                source_path(get_settings().data_dir, tenant, member.upload_id).read_bytes() == files[member.name[:-4]]
+            )
+        charges = db.scalars(select(StudioUsage).where(StudioUsage.job_id == jid)).all()
+        assert len(charges) == 2
+        assert {c.kind: c.quantity for c in charges} == {"renders": 1, "media_minutes": pytest.approx(len(colors) / 60)}
+    for i, color in enumerate(order):
+        pixels = _picture(master, i + 0.4)
+        selected = ("red", "lime", "blue").index(color)
+        assert pixels[selected] > 180 and all(value < 60 for c, value in enumerate(pixels) if c != selected)
+    assert _sound(master, 0.4)[1] == 0
+
+
+@pytest.mark.parametrize(("count", "status"), [(100, 201), (101, 400)])
+def test_composition_file_count_limit(client, owned, count, status):
+    _, auth, sent = owned
+    body = batch()
+    body["add_media"] = {f"{i}.mp4": {"url": f"https://fixture.example/{i}"} for i in range(count)}
+    body["add_compositions"][0]["clips"] = [{"media": "0.mp4"}]
+    assert client.post(POST, headers=auth, json=body).status_code == status
+    assert len(sent) == (1 if status == 201 else 0)
+
+
+@needs_ffmpeg
+def test_spare_sources_share_the_same_staging_budget(client, owned, sources, monkeypatch):
+    tenant, auth, _ = owned
+    body = batch()
+    body["add_compositions"][0]["clips"] = [{"media": "Blue.mp4"}]
+    receipt = client.post(POST, headers=auth, json=body).json()
+    jid = UUID(receipt["job_id"])
+    payload = sources["Red.mp4"].read_bytes()
+    requested = []
+
+    def fetch(request):
+        requested.append(request.url.path)
+        return httpx.Response(200, content=payload)
+
+    monkeypatch.setattr(jobs, "fetch_transport", httpx.MockTransport(fetch))
+    monkeypatch.setattr(comp_import, "MAX_STAGED_VIDEO_BYTES", len(payload))
+    assert execute(jid, get_settings(), None, True) == JobStatus.FAILED
+    assert len(requested) == 1
+    with session_scope() as db:
+        assert len(db.get_one(Job, jid).options["_composition_pins"]) == 1
+        assert db.scalar(select(func.count()).select_from(Upload).where(Upload.tenant_id == tenant)) == 0
+        assert db.scalar(select(func.count()).select_from(StudioUsage).where(StudioUsage.job_id == jid)) == 0
