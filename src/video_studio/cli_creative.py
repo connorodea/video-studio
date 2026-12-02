@@ -109,7 +109,7 @@ def _frame_ranges(selection: str, source_count: int) -> tuple[tuple[int, int], .
 
 def _render(args: argparse.Namespace) -> None:
     from video_studio.graphics.creative_design import compile_design
-    from video_studio.graphics.render import DEFAULT_TIMEOUT_S, render_scene
+    from video_studio.graphics.render import DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S, render_scene
 
     if args.destination is not None and args.output is not None:
         raise ValueError("supply the output as a positional argument or --output")
@@ -125,14 +125,15 @@ def _render(args: argparse.Namespace) -> None:
         raise ValueError("--transparent requires PNG output")
     if not args.overwrite and os.path.lexists(output):
         raise FileExistsError(f"output already exists: {output}")
+    if args.timeout_ms is not None and not 0 < args.timeout_ms <= int(MAX_TIMEOUT_S * 1000):
+        raise ValueError(f"--timeout-ms must be between 1 and {int(MAX_TIMEOUT_S * 1000)}")
 
     assets = _asset_files(args.asset)
     props_file = _props_file(args.props)
     inputs = [args.design, *assets.values()]
     if props_file is not None:
         inputs.append(props_file)
-    target = os.path.realpath(output)
-    if any(os.path.realpath(path) == target for path in inputs):
+    if output.exists() and any(path.exists() and output.samefile(path) for path in inputs):
         raise ValueError("output must differ from the design, props, and asset inputs")
 
     design, values = _read_inputs(args.design, args.props)

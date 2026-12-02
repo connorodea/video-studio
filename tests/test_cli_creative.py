@@ -94,6 +94,7 @@ def test_still_binds_final_frame_and_preserves_output(design_file, tmp_path, mon
         ("still", ".jpg", ["--transparent"], "requires PNG"),
         ("render", ".webm", [], "output extension"),
         ("render", ".mp4", ["--asset", "wrong"], "ID=FILE"),
+        ("render", ".mp4", ["--timeout-ms", "9" * 400], "--timeout-ms"),
         ("render", ".mp4", ["--props", '{"canvas":null,"canvas":null}'], "duplicate JSON key"),
     ],
 )
@@ -160,6 +161,24 @@ def test_explicit_overwrite_cannot_replace_source(design_file, tmp_path, monkeyp
     assert main(cmd) == 1
     assert "output must differ" in capsys.readouterr().err
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("alias_kind", ["case", "hardlink"])
+def test_overwrite_rejects_an_alias_of_the_source(design_file, tmp_path, monkeypatch, capsys, alias_kind):
+    from video_studio.graphics import render
+
+    source = design_file.rename(tmp_path / "report.MP4")
+    output = tmp_path / ("report.mp4" if alias_kind == "case" else "linked.mp4")
+    if alias_kind == "hardlink":
+        output.hardlink_to(source)
+    elif not output.exists():
+        pytest.skip("filesystem is case-sensitive")
+    assert output.samefile(source)
+    original = source.read_bytes()
+    monkeypatch.setattr(render, "render_scene", lambda *args, **kwargs: pytest.fail("unexpected render"))
+    assert main(["creative", "render", str(source), str(output), "--overwrite"]) == 1
+    assert "output must differ" in capsys.readouterr().err
+    assert source.read_bytes() == original
 
 
 @pytest.mark.parametrize(
