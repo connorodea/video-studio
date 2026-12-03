@@ -336,7 +336,7 @@ def compile_design(
     )
 
 
-def parse_json_data(payload: str | bytes, limit: int) -> object:
+def parse_json_data(payload: str | bytes, limit: int, *, preserve_number_text: bool = False) -> object:
     """Decode bounded JSON and reject ambiguous duplicate keys and nonfinite constants."""
     if type(payload) not in (str, bytes) or len(payload.encode() if isinstance(payload, str) else payload) > limit:
         raise ValueError("serialized design input exceeds budget or has invalid type")
@@ -353,7 +353,13 @@ def parse_json_data(payload: str | bytes, limit: int) -> object:
         raise ValueError("nonfinite JSON value")
 
     try:
-        return json.loads(payload, object_pairs_hook=unique, parse_constant=constant)
+        return json.loads(
+            payload,
+            object_pairs_hook=unique,
+            parse_constant=constant,
+            parse_int=str if preserve_number_text else int,
+            parse_float=str if preserve_number_text else float,
+        )
     except (UnicodeError, RecursionError) as exc:
         raise ValueError("invalid serialized design input") from exc
 

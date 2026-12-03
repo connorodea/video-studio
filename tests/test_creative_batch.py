@@ -74,6 +74,14 @@ def test_quoted_rows_and_json_scalars():
     ]
 
 
+@pytest.mark.parametrize("number", ["12.50", "9007199254740993.25", "-0", "1.250e-4", "1E+309"])
+def test_numeric_text_slot_preserves_input_digits_in_both_formats(number):
+    for extension, payload in ((".csv", f"count\n{number}"), (".json", f'[{{"count":{number}}}]')):
+        (row,) = batch._rows(payload.encode(), extension)
+        (override,) = batch._values(row, {"station": "count"}).overrides
+        assert override.value == number
+
+
 def test_failed_capture_never_exposes_partial_batch(tmp_path, monkeypatch):
     destination = tmp_path / "result"
 

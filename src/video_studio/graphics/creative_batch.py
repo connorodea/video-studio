@@ -33,7 +33,7 @@ MAX_ROWS = 100
 def _rows(payload: bytes, suffix: str) -> list[dict]:
     text = payload.decode("utf-8-sig")
     if suffix == ".json":
-        rows = parse_json_data(text, MAX_DATA_BYTES)
+        rows = parse_json_data(text, MAX_DATA_BYTES, preserve_number_text=True)
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise ValueError("JSON data must be an array of row objects")
     elif suffix == ".csv":
