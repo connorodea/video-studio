@@ -19,6 +19,9 @@ test("keeps data text and idempotency keys across Studio render operations", asy
   await client.listBatches(5, "2026-12-04T00:00:00Z");
   await client.getBatch("receipt");
   await client.cancelBatch("receipt");
+  await client.listElements("library", 3);
+  await client.getElement("library", "cards", 1);
+  await client.estimateRender(body.render);
 
   expect(calls.map(({ path, init }) => [init?.method ?? "GET", path])).toEqual([
     ["POST", "/v1/creative/batches"],
@@ -26,10 +29,15 @@ test("keeps data text and idempotency keys across Studio render operations", asy
     ["GET", "/v1/creative/batches?limit=5&before=2026-12-04T00%3A00%3A00Z"],
     ["GET", "/v1/creative/batches/receipt"],
     ["POST", "/v1/creative/batches/receipt/cancel"],
+    ["GET", "/v1/creative/elements?offset=3&limit=25&library_id=library"],
+    ["GET", "/v1/creative/elements/library/cards/1"],
+    ["POST", "/v1/creative/renders/estimate"],
   ]);
   expect(new Headers(calls[0].init?.headers).get("Idempotency-Key")).toBe("batch-key");
   expect(new Headers(calls[1].init?.headers).get("Idempotency-Key")).toBe("render-key");
   expect(JSON.parse(String(calls[0].init?.body))).toEqual(body);
+  expect(new Headers(calls[7].init?.headers).has("Idempotency-Key")).toBe(false);
+  expect(JSON.parse(String(calls[7].init?.body))).toEqual(body.render);
 });
 
 test("returns an HTTP error when a batch is denied", async () => {

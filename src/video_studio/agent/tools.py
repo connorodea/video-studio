@@ -20,6 +20,7 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException
@@ -31,6 +32,7 @@ from video_studio import (
     asset_api,
     caption_api,
     creative_batch_api,
+    creative_element_api,
     creative_render_api,
     draft_api,
     studio_api,
@@ -44,6 +46,7 @@ from video_studio.creative_render_job import RenderRequest
 from video_studio.db import AgentAction, AgentConversation, AgentOutcome, AgentRun, session_scope, utcnow
 from video_studio.draft_api import ScriptStyle
 from video_studio.edits import CaptionEdit, EditRequest
+from video_studio.graphics.creative_spec import Identifier
 from video_studio.observability import audit
 from video_studio.studio import editing_workflow as editing
 from video_studio.studio import textedit
@@ -393,14 +396,34 @@ _BATCH_SCHEMA = {
 }
 
 
-class CreativeRender(_Params):
+class EstimateCreativeRender(_Params):
     request: Annotated[RenderRequest, WithJsonSchema(_RENDER_SCHEMA)]
+
+
+class CreativeRender(EstimateCreativeRender):
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"^[!-~]+$")
 
 
 class CreativeBatch(_Params):
     request: Annotated[creative_batch_api.BatchInput, WithJsonSchema(_BATCH_SCHEMA)]
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"^[!-~]+$")
+
+
+class CreativeBatchPage(_Params):
+    limit: int = Field(default=20, ge=1, le=100)
+    before: datetime | None = None
+
+
+class CreativeElementPage(_Params):
+    library_id: Identifier | None = None
+    offset: int = Field(default=0, ge=0, le=creative_element_api.MAX_REVISIONS_PER_TENANT)
+    limit: int = Field(default=25, ge=1, le=50)
+
+
+class CreativeElementRef(_Params):
+    library_id: Identifier
+    design_id: Identifier
+    revision: creative_element_api.Revision
 
 
 @dataclass(frozen=True)
@@ -832,8 +855,39 @@ def _get_studio_usage(c: Context, p: UsageDays) -> dict:
     return studio_usage.summary(c.db, c.tenant_id, p.days)
 
 
-def _submit_creative_render(c: Context, p: CreativeRender) -> api.JobOut:
-    return creative_render_api.submit_render(c.tenant_id, c.db, p.idempotency_key or c.idempotency_key, p.request)
+def _creative_action(c: Context) -> AgentAction:
+    action = c.db.get(AgentAction, c.action_id) if c.action_id is not None else None
+    if action is None or action.tenant_id != c.tenant_id or action.run_id != c.run_id:
+        raise RuntimeError("missing authorized agent action")
+    return action
+
+
+def _submit_creative_render(c: Context, p: CreativeRender) -> dict:
+    action = _creative_action(c)
+
+    def record(job_id: uuid.UUID) -> None:
+        action.job_id = job_id
+
+    job = creative_render_api.queue_render(
+        c.tenant_id, c.db, p.idempotency_key or c.idempotency_key, p.request, on_admitted=record
+    )
+    return job.model_dump(mode="json")
+
+
+def _estimate_creative_render(c: Context, p: EstimateCreativeRender) -> creative_render_api.RenderEstimate:
+    return creative_render_api.estimate_render(c.tenant_id, c.db, p.request)
+
+
+def _list_creative_elements(c: Context, p: CreativeElementPage) -> list[creative_element_api.ElementCatalogEntry]:
+    rows = creative_element_api.list_elements(c.tenant_id, c.db, p.library_id, p.offset, p.limit)
+    return [creative_element_api.ElementCatalogEntry.model_validate(row.model_dump()) for row in rows]
+
+
+def _get_creative_element(c: Context, p: CreativeElementRef) -> creative_element_api.ElementCatalogEntry:
+    manifest = creative_element_api.export_element(p.library_id, p.design_id, p.revision, c.tenant_id, c.db)
+    return creative_element_api.ElementCatalogEntry.model_validate(
+        creative_element_api.summarize_element(manifest).model_dump()
+    )
 
 
 def _creative_receipt(batch: creative_batch_api.BatchOut) -> dict:
@@ -846,9 +900,7 @@ def _creative_receipt(batch: creative_batch_api.BatchOut) -> dict:
 
 
 def _submit_creative_batch(c: Context, p: CreativeBatch) -> dict:
-    action = c.db.get(AgentAction, c.action_id) if c.action_id is not None else None
-    if action is None or action.tenant_id != c.tenant_id or action.run_id != c.run_id:
-        raise RuntimeError("missing authorized agent action")
+    action = _creative_action(c)
 
     def record(batch_id: uuid.UUID) -> None:
         action.batch_id = batch_id
@@ -863,8 +915,8 @@ def _submit_creative_batch(c: Context, p: CreativeBatch) -> dict:
     return _creative_receipt(batch)
 
 
-def _list_creative_batches(c: Context, p: ListJobs) -> list:
-    return creative_batch_api.list_batches(c.tenant_id, c.db, p.limit)
+def _list_creative_batches(c: Context, p: CreativeBatchPage) -> list:
+    return creative_batch_api.list_batches(c.tenant_id, c.db, p.limit, p.before)
 
 
 def _get_creative_batch(c: Context, p: BatchRef) -> dict:
@@ -1125,7 +1177,30 @@ _TOOLS = (
         _submit_creative_batch,
         paid=True,
     ),
-    Tool("list_creative_batches", "List the workspace's saved creative batches.", ListJobs, _list_creative_batches),
+    Tool(
+        "list_creative_batches",
+        "List the workspace's saved creative batches.",
+        CreativeBatchPage,
+        _list_creative_batches,
+    ),
+    Tool(
+        "list_creative_elements",
+        "Find saved design revisions in the creative library.",
+        CreativeElementPage,
+        _list_creative_elements,
+    ),
+    Tool(
+        "get_creative_element",
+        "Read one pinned design revision and its variable types.",
+        CreativeElementRef,
+        _get_creative_element,
+    ),
+    Tool(
+        "estimate_creative_render",
+        "Validate saved render inputs and report duration and quota time before queuing.",
+        EstimateCreativeRender,
+        _estimate_creative_render,
+    ),
     Tool("get_creative_batch", "Read a batch's row status and render job IDs.", BatchRef, _get_creative_batch),
     Tool(
         "cancel_creative_batch",
@@ -1350,7 +1425,8 @@ def _end_action(action_id: uuid.UUID, outcome: str, status_code: int | None, job
     with session_scope() as db:
         action = db.get(AgentAction, action_id)
         action.outcome, action.status_code, action.finished_at = outcome, status_code, utcnow()
-        action.job_id = job_id
+        if job_id is not None:
+            action.job_id = job_id
 
 
 def _run_tool(

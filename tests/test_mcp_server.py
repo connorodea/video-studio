@@ -37,7 +37,7 @@ STUDIO_TOOLS = {
 }  # fmt: skip
 CREATIVE_TOOLS = {
     "submit_creative_render", "submit_creative_batch", "list_creative_batches", "get_creative_batch",
-    "cancel_creative_batch",
+    "cancel_creative_batch", "list_creative_elements", "get_creative_element", "estimate_creative_render",
 }  # fmt: skip
 TOOLS = VIDEO_TOOLS | STUDIO_TOOLS | CREATIVE_TOOLS
 
@@ -116,6 +116,13 @@ def test_creative_mcp_reuses_rest_receipt_and_tenant_checks(isolated_client, mak
         "bindings": ["headline=headline"],
     }
     server = _server(isolated_client, owner)
+    catalog = _json(_call(server, "list_creative_elements", library_id=ref["library_id"]))
+    assert catalog["reference"] == ref["reference"] and "source_url" not in catalog
+    pinned = {"library_id": ref["library_id"], **{k: ref["reference"][k] for k in ("design_id", "revision")}}
+    assert _json(_call(server, "get_creative_element", **pinned)) == catalog
+    estimate = _json(_call(server, "estimate_creative_render", request=render))
+    assert (estimate["width"], estimate["height"], estimate["duration_ms"]) == (1080, 1920, 1000)
+    assert dispatch.call_count == 0
     key = "mcp-creative"
     direct = isolated_client.post("/v1/creative/batches", json=body, headers={**owner, "Idempotency-Key": key})
     assert direct.status_code == 202, direct.text

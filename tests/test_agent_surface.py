@@ -377,3 +377,82 @@ def test_creative_batches_match_rest_and_count_each_agent_variant(
     assert variants == render(rest_ids) and len(set(variants)) == 3
     summary = client.get("/v1/agent/costs", headers=owner).json()["provider"]
     assert summary["jobs"] == 6 and summary["agent_jobs"] == 3
+    script = model(
+        tool_use("list_creative_batches", {"before": direct.json()["created_at"], "limit": 1}, id_="batch-page"),
+        text(),
+    )
+    _say(client, owner, conversation, "Show the batch before the last one.")
+    [page] = _results(script.requests[-1])
+    [prior] = json.loads(page["content"])["untrusted_data"]
+    assert prior["id"] == receipt["id"]
+
+
+def test_creative_catalog_and_render_estimate_are_private_read_only_tools(client, make_tenant, model, monkeypatch):  # noqa: F811
+    from tests.test_creative_element_api import ELEMENTS, manifest
+
+    _, owner = make_tenant()
+    _, other = make_tenant()
+    dispatch = []
+    monkeypatch.setattr("video_studio.worker.enqueue", dispatch.append)
+    entry = manifest() | {"source_url": "https://studio.example/v1/media/private-token"}
+    assert client.post(ELEMENTS, json=entry, headers=owner).status_code == 201
+    library_id = entry["library_id"]
+    ref = {"library_id": library_id, "reference": entry["reference"]}
+    request = ref | {"format": "png"}
+    path = "/v1/creative/renders/estimate"
+    estimate = client.post(path, json=request, headers=owner)
+    assert estimate.status_code == 200, estimate.text
+    assert estimate.json()["frame_count"] == 1 and estimate.json()["duration_ms"] == 0
+    assert client.post(path, json=request, headers=other).status_code == 404
+    bad_ref = entry["reference"] | {"sha256": "0" * 64}
+    assert client.post(path, json=request | {"reference": bad_ref}, headers=owner).status_code == 409
+
+    catalog = {"library_id": library_id, "limit": 1}
+    pinned = {"library_id": library_id, **{k: entry["reference"][k] for k in ("design_id", "revision")}}
+    script = model(
+        tool_use("list_creative_elements", catalog, id_="catalog"),
+        tool_use("get_creative_element", pinned, id_="pinned"),
+        tool_use("estimate_creative_render", {"request": request}, id_="estimate"),
+        text("Validated."),
+    )
+    conversation = _conversation(client, owner)
+    assert _say(client, owner, conversation)["reply"] == "Validated."
+
+    def result(index):
+        [block] = _results(script.requests[index])
+        assert not block["is_error"]
+        assert "private-token" not in block["content"]
+        return json.loads(block["content"])["untrusted_data"]
+
+    [summary] = result(1)
+    assert result(2) == summary and summary["reference"] == entry["reference"]
+    assert result(3) == estimate.json()
+    assert client.get("/v1/agent/costs", headers=owner).json()["provider"]["jobs"] == 0
+    assert not dispatch
+
+
+def test_creative_single_render_replays_do_not_claim_rest_or_reattribute_work(client, make_tenant, model, monkeypatch):  # noqa: F811
+    from tests.test_creative_render_api import publish
+
+    _, owner = make_tenant()
+    dispatch = []
+    monkeypatch.setattr("video_studio.worker.enqueue", dispatch.append)
+    request = publish(client, owner) | {"format": "png"}
+    rest = client.post("/v1/creative/renders", json=request, headers=owner | {"Idempotency-Key": "rest-original"})
+    assert rest.status_code == 202
+    assert list(map(str, dispatch)) == [rest.json()["id"]]
+    conversation = _conversation(client, owner)
+
+    for index, key in enumerate(("rest-original", "native-original", "native-original")):
+        model(
+            tool_use("submit_creative_render", {"request": request, "idempotency_key": key}, id_=f"one-{index}"), text()
+        )
+        _say(client, owner, conversation, "Render the saved design.")
+
+    rest_id, agent_id = map(str, dispatch)
+    actions = [_tool_events(run)[0] for run in reversed(_trace(client, owner, conversation))]
+    assert [action["outcome"] for action in actions] == ["ok", "ok", "ok"]
+    assert [action["job_id"] for action in actions] == [None, agent_id, None]
+    assert [json.loads(action["result"])["untrusted_data"]["id"] for action in actions] == [rest_id, agent_id, agent_id]
+    costs = client.get("/v1/agent/costs", headers=owner).json()["provider"]
+    assert costs["agent_jobs"] == 1 and costs["jobs"] == 2

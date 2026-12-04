@@ -1,8 +1,10 @@
 type StudioTransport = (path: string, init?: RequestInit) => Promise<Response>;
 
+type CreativeReference = { design_id: string; revision: number; sha256: string };
+
 export type CreativeRenderRequest = {
   library_id: string;
-  reference: { design_id: string; revision: number; sha256: string };
+  reference: CreativeReference;
   format: "png" | "jpeg" | "mp4";
   frame?: number | null;
   transparent?: boolean;
@@ -11,6 +13,31 @@ export type CreativeRenderRequest = {
     overrides?: { kind: "text" | "color" | "image" | "geometry" | "font"; name: string; value: unknown }[];
   };
   audio?: { asset_id: string; asset_sha256: string; start_frame?: number; end_frame: number; gain_db?: number }[];
+};
+
+export type CreativeElementSummary = {
+  library_id: string;
+  reference: CreativeReference;
+  title: string;
+  license: string;
+  source_url: string | null;
+  variables: Record<string, string>;
+};
+
+export type CreativeElement = Omit<CreativeElementSummary, "variables"> & {
+  format_version: 1;
+  design: Record<string, unknown>;
+  asset_bindings: Record<string, string>;
+};
+
+export type CreativeEstimate = {
+  format: CreativeRenderRequest["format"];
+  width: number;
+  height: number;
+  frame_count: number;
+  fps: number;
+  duration_ms: number;
+  quota_duration_ms: number;
 };
 
 export type CreativeBatchRequest = {
@@ -41,6 +68,8 @@ export type CreativeBatch = CreativeBatchSummary & {
 };
 
 const batches = "/v1/creative/batches";
+const elements = "/v1/creative/elements";
+const renders = "/v1/creative/renders";
 
 /** Uses the caller's authenticated Studio transport. The server validates requests and owns retries. */
 export function creativeRenderClient(request: StudioTransport) {
@@ -61,8 +90,24 @@ export function creativeRenderClient(request: StudioTransport) {
   }
 
   return {
+    listElements(libraryId?: string, offset = 0, limit = 25) {
+      const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+      if (libraryId !== undefined) params.set("library_id", libraryId);
+      return read<CreativeElementSummary[]>(`${elements}?${params}`);
+    },
+    getElement(libraryId: string, designId: string, revision: number) {
+      const path = [libraryId, designId, String(revision)].map(encodeURIComponent).join("/");
+      return read<CreativeElement>(`${elements}/${path}`);
+    },
+    estimateRender(body: CreativeRenderRequest) {
+      return read<CreativeEstimate>(`${renders}/estimate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    },
     submitRender(body: CreativeRenderRequest, idempotencyKey: string) {
-      return submit<CreativeJob>("/v1/creative/renders", body, idempotencyKey);
+      return submit<CreativeJob>(renders, body, idempotencyKey);
     },
     submitBatch(body: CreativeBatchRequest, idempotencyKey: string) {
       return submit<CreativeBatch>(batches, body, idempotencyKey);

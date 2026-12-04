@@ -91,10 +91,11 @@ the model to send that caption's present words.
 | `GET /v1/assets` | `list_broll_assets` | |
 | `DELETE /v1/assets/{name}` | none | not yet: asset library deletion stays on the dashboard |
 | `POST /v1/creative/elements` | none | publishing a revision records asset selections and license information supplied by the caller |
-| `GET /v1/creative/elements` | none | clients that build creative templates browse the tenant library through the API |
-| `GET /v1/creative/elements/{library_id}/{design_id}/{revision}` | none | clients export native manifests through the API |
+| `GET /v1/creative/elements` | `list_creative_elements` | |
+| `GET /v1/creative/elements/{library_id}/{design_id}/{revision}` | `get_creative_element` | |
 | `POST /v1/creative/elements/{library_id}/{design_id}/{revision}/resolve` | none | template authoring clients preview bindings through the API |
 | `POST /v1/creative/renders` | `submit_creative_render` | |
+| `POST /v1/creative/renders/estimate` | `estimate_creative_render` | |
 | `POST /v1/creative/batches` | `submit_creative_batch` | |
 | `GET /v1/creative/batches` | `list_creative_batches` | |
 | `GET /v1/creative/batches/{batch_id}` | `get_creative_batch` | |

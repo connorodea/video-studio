@@ -2283,6 +2283,14 @@ reference update when the project adopts a newer revision.
 
 ## Render a saved creative design
 
+### `POST /v1/creative/renders/estimate`
+
+Validate the same render request as the submission route. The estimate checks
+the pinned design and assets, render dimensions, frame options, audio cues, and
+plan duration limits. It returns the output format, dimensions, frame count,
+frame rate, duration, and quota duration in milliseconds. It creates no job and
+reserves no quota. Capacity is checked when you submit the render.
+
 ### `POST /v1/creative/renders`
 
 `POST /v1/creative/renders` accepts one published design revision. Send its
@@ -2441,12 +2449,15 @@ status = studio.creative_batch(batch["id"])
 ```
 
 ```sh
+video-studio creative remote elements --library-id departures
+video-studio creative remote estimate render-request.json
 video-studio creative remote batch batch-request.json --idempotency-key departure-cards-1
 video-studio creative remote status "$BATCH_ID"
 ```
 
-Use `creative remote render` to submit a single render, `batches` to list batch
-receipts, or `cancel` with a batch ID to stop unfinished jobs. The CLI prints JSON.
+Use `creative remote element` to fetch an exact revision and `render` to submit
+a single render. Use `batches` to list receipts or `cancel` with a batch ID to
+stop unfinished jobs. The CLI prints JSON.
 
 The TypeScript client in `web/lib/creativeRender.ts` accepts an authenticated
 request function. In the Studio web app, pass its server-side `api` function.

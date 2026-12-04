@@ -677,6 +677,7 @@ def test_every_destructive_tool_needs_a_grant_and_no_paid_one_does():
         assert tool.needs_grant == any(word in tool.name for word in risky), tool.name
         assert not (tool.needs_grant and tool.paid), tool.name
     assert tools.grantable() == [
+        "cancel_creative_batch",
         "cancel_job",
         "cancel_schedule",
         "create_schedule",
@@ -694,6 +695,7 @@ def test_every_destructive_tool_needs_a_grant_and_no_paid_one_does():
 @pytest.mark.parametrize(
     ("name", "args"),
     [
+        ("cancel_creative_batch", {"batch_id": str(uuid.uuid4())}),
         ("cancel_job", {"job_id": str(uuid.uuid4())}),
         ("purge_job", {"job_id": str(uuid.uuid4()), "confirm_downloaded": True}),
         ("delete_upload", {"upload_id": str(uuid.uuid4())}),

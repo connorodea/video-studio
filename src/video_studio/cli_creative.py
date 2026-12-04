@@ -236,6 +236,19 @@ def register(sub: argparse._SubParsersAction) -> None:
         command.add_argument("request", type=Path, help="JSON request body file")
         command.add_argument("--idempotency-key", required=True, help="Reuse this key to retry the same request")
         command.set_defaults(func=_submit_remote)
+    command = calls.add_parser("estimate", help="Validate render inputs and report dimensions and quota time")
+    command.add_argument("request", type=Path, help="JSON render request body file")
+    command.set_defaults(func=_submit_remote)
+    command = calls.add_parser("elements", help="List saved design revisions")
+    command.add_argument("--library-id")
+    command.add_argument("--offset", type=int, default=0)
+    command.add_argument("--limit", type=int, default=25)
+    command.set_defaults(func=_elements_remote)
+    command = calls.add_parser("element", help="Fetch one saved design revision")
+    command.add_argument("library_id")
+    command.add_argument("design_id")
+    command.add_argument("revision", type=int)
+    command.set_defaults(func=_element_remote)
     command = calls.add_parser("batches", help="List your creative render batches")
     command.add_argument("--limit", type=int, default=20)
     command.add_argument("--before", help="Show batches created before this ISO timestamp")
@@ -260,8 +273,28 @@ def _submit_remote(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     client = cli._client()
-    submit = client.submit_creative_batch if batch else client.submit_creative_render
-    print(json.dumps(submit(request, idempotency_key=args.idempotency_key), ensure_ascii=False))
+    if args.remote_cmd == "estimate":
+        result = client.estimate_creative_render(request)
+    else:
+        submit = client.submit_creative_batch if batch else client.submit_creative_render
+        result = submit(request, idempotency_key=args.idempotency_key)
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def _elements_remote(args: argparse.Namespace) -> int:
+    from video_studio import cli
+
+    result = cli._client().creative_elements(args.library_id, offset=args.offset, limit=args.limit)
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def _element_remote(args: argparse.Namespace) -> int:
+    from video_studio import cli
+
+    result = cli._client().creative_element(args.library_id, args.design_id, args.revision)
+    print(json.dumps(result, ensure_ascii=False))
     return 0
 
 

@@ -40,7 +40,15 @@ def build_server(client_factory: Callable[[], Client] | None = None):
     from mcp.server.fastmcp import FastMCP
 
     from video_studio.creative_batch_api import BatchInput
+    from video_studio.creative_element_api import (
+        MAX_REVISIONS_PER_TENANT,
+        ElementCatalogEntry,
+        ElementManifest,
+        Revision,
+        summarize_element,
+    )
     from video_studio.creative_render_job import RenderRequest
+    from video_studio.graphics.creative_spec import Identifier
 
     make_client = client_factory or (lambda: Client(ClientConfig.load()))
     server = FastMCP("video-studio")
@@ -85,6 +93,27 @@ def build_server(client_factory: Callable[[], Client] | None = None):
     def job_status(job_id: str) -> dict:
         """One job: status (queued, running, succeeded, failed, cancelled), progress, error and result."""
         return make_client().job(job_id)
+
+    @server.tool()
+    def list_creative_elements(
+        library_id: Identifier | None = None,
+        offset: Annotated[int, Field(ge=0, le=MAX_REVISIONS_PER_TENANT)] = 0,
+        limit: Annotated[int, Field(ge=1, le=50)] = 25,
+    ) -> list[ElementCatalogEntry]:
+        """Find saved design revisions in the creative library."""
+        rows = make_client().creative_elements(library_id, offset=offset, limit=limit)
+        return [ElementCatalogEntry.model_validate(row) for row in rows]
+
+    @server.tool()
+    def get_creative_element(library_id: Identifier, design_id: Identifier, revision: Revision) -> ElementCatalogEntry:
+        """Read one pinned design revision and its variable types."""
+        row = ElementManifest.model_validate(make_client().creative_element(library_id, design_id, revision))
+        return ElementCatalogEntry.model_validate(summarize_element(row).model_dump())
+
+    @server.tool()
+    def estimate_creative_render(request: RenderRequest) -> dict:
+        """Validate saved render inputs and report the output size, duration and quota time."""
+        return make_client().estimate_creative_render(request.model_dump(mode="json"))
 
     @server.tool()
     def submit_creative_render(
