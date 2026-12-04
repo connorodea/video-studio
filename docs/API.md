@@ -2422,3 +2422,41 @@ files while retaining the job and its usage record.
 Cancel queued variants and request cancellation of running variants. Poll the batch for
 final statuses. A repeated cancel returns the current state. Terminal jobs and their
 artifacts remain accessible through their own job and file endpoints.
+
+### Render clients
+
+Submit the JSON request bodies above with the Python client or CLI. Keep the saved
+design reference and idempotency key for each repeated request. Keep CSV or JSON
+row data as text in `data` so the server can preserve the original number spelling.
+
+```python
+import json
+from pathlib import Path
+from video_studio.client import Client, ClientConfig
+
+studio = Client(ClientConfig.load())
+request = json.loads(Path("batch-request.json").read_text())
+batch = studio.submit_creative_batch(request, idempotency_key="departure-cards-1")
+status = studio.creative_batch(batch["id"])
+```
+
+```sh
+video-studio creative remote batch batch-request.json --idempotency-key departure-cards-1
+video-studio creative remote status "$BATCH_ID"
+```
+
+Use `creative remote render` to submit a single render, `batches` to list batch
+receipts, or `cancel` with a batch ID to stop unfinished jobs. The CLI prints JSON.
+
+The TypeScript client in `web/lib/creativeRender.ts` accepts an authenticated
+request function. In the Studio web app, pass its server-side `api` function.
+
+```ts
+import { api } from "./api";
+import { creativeRenderClient, type CreativeBatchRequest } from "./creativeRender";
+
+export async function queueDepartureCards(body: CreativeBatchRequest) {
+  const studio = creativeRenderClient(api);
+  return studio.submitBatch(body, "departure-cards-1");
+}
+```

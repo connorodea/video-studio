@@ -1,6 +1,8 @@
 """The agent covers the API's create and edit surface, or says why not (docs/agent/EDIT-SURFACE.md), and a trace shows
 every way a tool call can end. Real Postgres and renders; the real SDK on a scripted transport."""
 
+import hashlib
+import json
 import re
 import subprocess
 import uuid
@@ -15,6 +17,7 @@ from tests.test_agent import (  # noqa: F401
     _data,
     _finished_job,
     _probe,
+    _results,
     _say,
     agent_on,
     model,
@@ -285,3 +288,92 @@ def test_trace_shows_an_ask_answered_yes_as_one_job(client, make_tenant, model):
     [done] = _trace(client, h, conversation)
     [tool] = _tool_events(done)
     assert tool["outcome"] == "ok" and tool["job_id"] and tool["job_id"] in tool["result"]
+
+
+@pytest.mark.render
+def test_creative_batches_match_rest_and_count_each_agent_variant(
+    client,
+    make_tenant,
+    data_dir,
+    chromium,
+    model,  # noqa: F811
+    monkeypatch,
+):
+    from tests.test_creative_motion_worker import _upload_tone
+    from tests.test_creative_render_api import charge_count, publish
+    from video_studio.db import JobStatus
+    from video_studio.jobs import execute
+
+    tenant, owner = make_tenant()
+    _, other = make_tenant()
+    ref = publish(client, owner, portrait=True)
+    with session_scope() as db:
+        audio_id, digest = _upload_tone(db, data_dir, uuid.UUID(tenant), 440)
+    dispatch = []
+    monkeypatch.setattr("video_studio.worker.enqueue", dispatch.append)
+    url = "/v1/creative/batches"
+    body = {
+        "name": "Three cards",
+        "render": ref
+        | {
+            "format": "mp4",
+            "audio": [{"asset_id": audio_id, "asset_sha256": digest, "start_frame": 2, "end_frame": 10}],
+        },
+        "data_format": "csv",
+        "data": "headline\nOne\nTwo\nThree\n",
+        "bindings": ["headline=headline"],
+    }
+    name = "submit_creative_batch"
+    args = {"request": body, "idempotency_key": "creative-agent-variants"}
+    conversation = _conversation(client, owner)
+    model(tool_use(name, {"request": body | {"data": body["data"] + "Four\n"}}), text())
+    _say(client, owner, conversation)
+    assert dispatch == []
+    _modes(client, owner, conversation, **{name: "ask"})
+    model(tool_use(name, args, id_="toolu_decline"), text())
+    run = _say(client, owner, conversation)["run"]
+    assert run["status"] == "waiting"
+    assert _answer(client, owner, conversation, run["id"], approve=False).status_code == 200
+    assert dispatch == []
+
+    approved = model(tool_use(name, args, id_="toolu_submit"), text())
+    run = _say(client, owner, conversation)["run"]
+    assert _answer(client, owner, conversation, run["id"]).status_code == 200
+    [result] = _results(approved.requests[-1])
+    assert not result["is_error"]
+    receipt = json.loads(result["content"])["untrusted_data"]
+    ids = [row["job_id"] for row in receipt["rows"]]
+    assert list(map(str, dispatch)) == ids and len(ids) == 3
+    trace = _tool_events(_trace(client, owner, conversation)[0])[0]
+    assert trace["batch_id"] == receipt["id"] and trace["outcome"] == "ok"
+    assert "https://" not in result["content"] and "/v1/media/" not in result["content"]
+    assert client.get(f"{url}/{receipt['id']}", headers=other).status_code == 404
+
+    retry = client.post(url, json=body, headers={**owner, "Idempotency-Key": args["idempotency_key"]})
+    assert retry.json()["id"] == receipt["id"] and len(dispatch) == 3
+    direct = client.post(url, json=body, headers={**owner, "Idempotency-Key": "creative-direct-variants"})
+    assert direct.status_code == 202 and len(dispatch) == 6
+    rest_ids = [row["job"]["id"] for row in direct.json()["rows"]]
+    settings = get_settings()
+
+    def render(ids):
+        decoded = []
+        for job_id in ids:
+            assert execute(uuid.UUID(job_id), settings, None, True) == JobStatus.SUCCEEDED
+            assert charge_count(job_id) == 1
+            job_url = f"/v1/jobs/{job_id}"
+            result = client.get(job_url, headers=owner).json()["result"]
+            link = client.get(job_url + "/files", headers=owner).json()["files"]["output.mp4"]
+            media = client.get(link)
+            assert media.status_code == 200 and hashlib.sha256(media.content).hexdigest() == result["sha256"]
+            assert (result["width"], result["height"], result["duration_ms"]) == (1080, 1920, 1000)
+            frames = subprocess.check_output(
+                ["ffmpeg", "-v", "error", "-xerror", "-i", "pipe:0", "-f", "framemd5", "pipe:1"], input=media.content
+            )
+            decoded.append(frames)
+        return decoded
+
+    variants = render(ids)
+    assert variants == render(rest_ids) and len(set(variants)) == 3
+    summary = client.get("/v1/agent/costs", headers=owner).json()["provider"]
+    assert summary["jobs"] == 6 and summary["agent_jobs"] == 3
