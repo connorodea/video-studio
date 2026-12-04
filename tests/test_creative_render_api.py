@@ -66,6 +66,7 @@ def test_render_admission_and_reservation_release(client, make_tenant, monkeypat
     body = ref | {"format": "mp4"}
     assert submit(client, body, {}).status_code == 401
     assert client.post(RENDERS, json=body, headers=owner).status_code == 422
+    assert submit(client, body, other, "bad key").status_code == 422
     assert submit(client, body, other).status_code == 404
     assert submit(client, body | {"html": "<script></script>"}, owner).status_code == 422
     assert submit(client, body | {"frame": 0}, owner).status_code == 422
@@ -75,6 +76,7 @@ def test_render_admission_and_reservation_release(client, make_tenant, monkeypat
     assert response.status_code == 202, response.text
     job_id = response.json()["id"]
     assert dispatched == [uuid.UUID(job_id)]
+    assert owned_job(client, "/v1/account", owner)["usage"]["render_seconds_used"] == 0
     assert submit(client, body, owner).json()["id"] == job_id
     assert submit(client, body | {"format": "png"}, owner).status_code == 409
     assert submit(client, body, owner, "render-two").status_code == 202
@@ -184,7 +186,8 @@ def test_real_portrait_render_with_pinned_audio(client, make_tenant, data_dir, c
 
 
 @pytest.mark.db
-def test_cancel_during_render_prevents_publication(client, make_tenant, monkeypatch):
+@pytest.mark.parametrize("storage_fails", [False, True])
+def test_cancel_during_render_prevents_publication(client, make_tenant, monkeypatch, storage_fails):
     from video_studio import creative_render_job
 
     tenant, owner = make_tenant()
@@ -200,9 +203,11 @@ def test_cancel_during_render_prevents_publication(client, make_tenant, monkeypa
         image.save(path)
         cancelled = client.post(url + "/cancel", headers=owner)
         assert cancelled.status_code == 200, cancelled.text
+        if storage_fails:
+            raise OSError("storage failed after the cancellation")
 
     monkeypatch.setattr(creative_render_job, "render_scene", finish_after_cancel)
-    assert execute(uuid.UUID(job_id), get_settings(), None, True).value == "cancelled"
+    assert execute(uuid.UUID(job_id), get_settings(), None, False).value == "cancelled"
     assert owned_job(client, url, owner)["status"] == "cancelled"
     assert client.get(url + "/files", headers=owner).status_code == 409
     assert not (job_dir(get_settings().data_dir, uuid.UUID(tenant), uuid.UUID(job_id)) / "output.png").exists()

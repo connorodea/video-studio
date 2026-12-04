@@ -22,7 +22,6 @@ from video_studio.graphics.creative_spec import CreativeSpec, Identifier, compil
 from video_studio.graphics.motion_audio import MAX_AUDIO_TRACKS, AudioCue, Frame
 from video_studio.graphics.motion_worker import render_creative_motion
 from video_studio.graphics.render import GraphicsRenderError, render_scene
-from video_studio.media_library import MediaLibraryTamperError
 from video_studio.objectstore import from_settings, object_key
 from video_studio.pipeline import Cancelled
 from video_studio.raster_asset import MAX_IMAGE_SOURCE_BYTES
@@ -89,10 +88,7 @@ def _inputs(db: Session, tenant_id: UUID, request: RenderRequest) -> RenderInput
         duration_ms = round(composition.frame_count * 1000 / composition.fps)
         validate_audio(db, tenant_id, request.audio, composition)
     pins = image_refs(composition)
-    try:
-        images = _verify_assets(tenant_id, resolved.assets, pins, pins)
-    except MediaLibraryTamperError:
-        raise HTTPException(422, "creative image failed verification") from None
+    images = _verify_assets(tenant_id, resolved.assets, pins, pins)
     return RenderInputs(composition, resolved.text, images, duration_ms)
 
 

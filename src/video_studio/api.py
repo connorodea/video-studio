@@ -1372,7 +1372,7 @@ def create_batch(body: BatchCreate, tenant_id: TenantId, db: DbSession) -> Batch
     _require_storage()
     _check_voice(db, tenant_id, body.voice)
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
-    plan, usage = plan_for(tenant), current_usage(db, tenant, utcnow())
+    plan, usage = plan_for(tenant), current_usage(db, tenant, utcnow(), include_reserved=True)
     if reason := bulk_rejection(plan, usage, len(body.topics)):
         db.rollback()
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, reason)
@@ -1965,7 +1965,7 @@ def create_experiment(body: ExperimentCreate, tenant_id: TenantId, db: DbSession
     except ValueError as exc:
         raise _unprocessable("templates", str(exc)) from exc
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
-    usage = current_usage(db, tenant, utcnow())
+    usage = current_usage(db, tenant, utcnow(), include_reserved=True)
     if reason := bulk_rejection(plan_for(tenant), usage, len(variants)):
         db.rollback()
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, reason)

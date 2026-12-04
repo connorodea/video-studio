@@ -48,7 +48,7 @@ def current_usage(db: Session, tenant: Tenant, now: datetime, *, include_reserve
             ),
         )
     )
-    running = 0
+    running = reserved = 0
     usage = Usage(period_start=start)
     for status, kind, reserved_ms, result in entries:
         if status == JobStatus.SUCCEEDED:
@@ -59,7 +59,10 @@ def current_usage(db: Session, tenant: Tenant, now: datetime, *, include_reserve
             running += 1
             if include_reserved and kind == CREATIVE_RENDER_KIND:
                 usage = charge(usage, reserved_ms or 0)
-    return Usage(period_start=start, render_seconds_used=usage.render_seconds_used, jobs_running=running)
+                reserved += 1
+    return Usage(
+        period_start=start, render_seconds_used=usage.render_seconds_used, jobs_running=running, jobs_reserved=reserved
+    )
 
 
 def admit(db: Session, tenant_id: uuid.UUID, now: datetime, *, requested_ms: int = 0) -> Decision:
@@ -90,6 +93,6 @@ def bulk_rejection(plan, usage, new_jobs: int) -> str | None:
             f"{plan.max_concurrent_jobs * QUEUE_DEPTH_PER_SLOT}"
         )
     estimate = min(plan.max_video_seconds, ESTIMATED_VIDEO_SECONDS)
-    if usage.render_seconds_used + pending * estimate > plan.monthly_render_seconds:
+    if usage.render_seconds_used + (pending - usage.jobs_reserved) * estimate > plan.monthly_render_seconds:
         return "these jobs would exceed the monthly render quota"
     return None

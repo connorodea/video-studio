@@ -12,7 +12,7 @@ from video_studio.studio_api import _replay, queue
 from video_studio.usage import CREATIVE_RENDER_KIND
 
 router = APIRouter(prefix="/v1/creative/renders")
-RenderKey = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128, pattern=r"\S")]
+RenderKey = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128, pattern=r"^[!-~]+$")]
 
 
 async def _read_render(request: Request, _tenant: TenantId) -> RenderRequest:

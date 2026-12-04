@@ -48,6 +48,7 @@ class Usage:
     period_start: date
     render_seconds_used: int = 0
     jobs_running: int = 0
+    jobs_reserved: int = 0
 
 
 @dataclass(frozen=True, slots=True)

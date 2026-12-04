@@ -2286,7 +2286,8 @@ reference update when the project adopts a newer revision.
 `POST /v1/creative/renders` accepts one published design revision. Send its
 `library_id` and complete `reference`, an output `format`, and optional
 `values.overrides` using the same values as the element resolve route. The
-`Idempotency-Key` header is required. Repeating the same request returns the
+`Idempotency-Key` header is required and accepts up to 128 visible ASCII characters.
+Repeating the same request returns the
 original job. Reusing its key with different inputs returns `409`.
 
 | Format | Options | Download |
