@@ -61,7 +61,7 @@ def _audible_bounds_ms(audio) -> tuple[int, int] | None:
     if not audio.size:
         return None
     peak = max(abs(float(audio.min())), abs(float(audio.max())))
-    threshold = min(0.004, peak * 0.25)
+    threshold = min(0.004, peak * 0.02)
     first = _first_audible_sample(audio, threshold)
     if first is None:
         return None
@@ -112,7 +112,6 @@ class WhisperAligner:
         """Word timings for `wav_path`. `language=None` lets Whisper detect it; see `self.language` afterwards.
 
         `deadline` (a time.monotonic() value) stops transcription between segments with TimeoutError."""
-        self.load()
         path = Path(wav_path)
         audio: object = str(path)
         bounds = None
@@ -127,6 +126,7 @@ class WhisperAligner:
                     return []
             except (wave.Error, EOFError):
                 pass  # not a PCM WAV we can read; let faster-whisper decode it
+        self.load()
         options = {"initial_prompt": initial_prompt} if initial_prompt else {}
         segments, info = self._model.transcribe(
             audio,

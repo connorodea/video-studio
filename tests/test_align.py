@@ -136,6 +136,39 @@ def test_whisper_words_cannot_start_in_leading_silence_or_end_after_audio(tmp_pa
     assert aligner.words(wav) == [align.Word("hello", 1500, 1750), align.Word("world", 1750, 2000)]
 
 
+def test_quiet_word_sets_the_leading_bound_before_a_louder_word(tmp_path):
+    import wave
+
+    wav = tmp_path / "quiet.wav"
+    with wave.open(str(wav), "wb") as track:
+        track.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        quiet = (16).to_bytes(2, "little", signed=True) * 4000
+        louder = (328).to_bytes(2, "little", signed=True) * 4000
+        track.writeframes(b"\0\0" * 8000 + quiet + louder)
+    aligner, _, _ = make_aligner(
+        [
+            [
+                FakeWhisperWord("soft", 0.4, 0.74),
+                FakeWhisperWord("voice", 0.75, 1.02),
+            ]
+        ]
+    )
+    assert aligner.words(wav) == [align.Word("soft", 500, 740), align.Word("voice", 750, 1000)]
+
+
+def test_silent_wav_does_not_load_the_speech_model(tmp_path):
+    import wave
+
+    wav = tmp_path / "silence.wav"
+    with wave.open(str(wav), "wb") as track:
+        track.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        track.writeframes(b"\0\0" * 16000)
+    aligner, _, factory = make_aligner([])
+    assert aligner.words(wav, language=None) == []
+    assert aligner.language is None
+    assert factory.calls == []
+
+
 def test_model_loaded_once_and_language_forwarded(tmp_path):
     one = tmp_path / "one.wav"
     two = tmp_path / "two.wav"
