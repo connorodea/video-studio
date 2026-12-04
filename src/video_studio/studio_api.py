@@ -285,7 +285,7 @@ def queue(
     return _out(job)
 
 
-def dispatch_job(job: Job) -> None:
+def dispatch_job(job: Job) -> bool:
     """Dispatch a committed Studio job and keep the queue receipt if delivery is uncertain."""
     from kombu.exceptions import OperationalError as BrokerUnavailable
     from redis.exceptions import RedisError
@@ -301,6 +301,8 @@ def dispatch_job(job: Job) -> None:
             raise
         # The queued-job sweep recovers a lost dispatch without making a second job.
         audit(f"{kind.replace('studio_', 'studio.')}_dispatch_uncertain", job_id=str(job.id))
+        return False
+    return True
 
 
 IdempotencyKey = Annotated[str | None, Header(min_length=1, max_length=128, pattern=r"\S")]

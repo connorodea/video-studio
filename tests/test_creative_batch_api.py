@@ -20,7 +20,8 @@ from tests.test_creative_render_api import charge_count, owned_job, publish
 from video_studio import creative_batch_api, creative_render_job, webhooks
 from video_studio.config import get_settings
 from video_studio.db import Batch, Job, JobStatus, WebhookDelivery, session_scope, utcnow
-from video_studio.jobs import execute, reap_stale
+from video_studio.graphics.creative_batch import MAX_DATA_BYTES
+from video_studio.jobs import execute, reap_stale, requeue_lost
 from video_studio.providers import netguard
 from video_studio.quotas import PLANS
 from video_studio.render import RenderError, probe
@@ -61,7 +62,7 @@ def test_partial_batch_renders_retries_and_cleans_up(client, make_tenant, data_d
     body = request_body(
         render,
         data_format="json",
-        data='[{"headline":"FIRST"},{"headline":0.000000000000000000123},{"headline":"FAIL"},{}]',
+        data=r'[{"headline":"FIRST"},{"headline":0.000000000000000000123},{"headline":"FAIL"},{},{"headline":"A\u0000B"}]',
     ) | {"webhook_url": CALLBACK}
     assert submit(client, owner, body).status_code == 422  # callback secret is required
     secret = client.post("/v1/webhooks/secret", headers=owner).json()["secret"]
@@ -82,16 +83,16 @@ def test_partial_batch_renders_retries_and_cleans_up(client, make_tenant, data_d
     batch = created.json()
     batch_id = batch["id"]
     url = f"{BATCHES}/{batch_id}"
-    assert batch["status"] == "queued" and batch["row_count"] == 4
-    assert [row["status"] for row in batch["rows"]] == ["queued", "queued", "queued", "rejected"]
-    assert batch["rows"][3]["job"] is None
+    assert batch["status"] == "queued" and batch["row_count"] == 5
+    assert [row["status"] for row in batch["rows"]] == ["queued", "queued", "queued", "rejected", "rejected"]
+    assert all(row["job"] is None for row in batch["rows"][3:])
     jobs = [row["job"]["id"] for row in batch["rows"][:3]]
-    assert [str(job_id) for job_id in dispatched] == jobs
+    assert [str(job_id) for job_id in dispatched] == jobs[:1]
     second = batch["rows"][1]["job"]["options"]["values"]["overrides"][0]["value"]
     assert second == "0.000000000000000000123"
     assert submit(client, owner, body).json()["id"] == batch_id
     assert submit(client, owner, body | {"data": body["data"].replace("FIRST", "OTHER")}).status_code == 409
-    assert len(dispatched) == 3
+    assert len(dispatched) == 1
     assert client.get(BATCHES, headers=other).json() == []
     assert client.get(url, headers=other).status_code == 404
     assert client.post(url + "/cancel", headers=other).status_code == 404
@@ -99,8 +100,15 @@ def test_partial_batch_renders_retries_and_cleans_up(client, make_tenant, data_d
     assert webhooks.deliver_due(settings) == 0
 
     # An abandoned attempt is reaped by the same production worker path.
+    ids = {uuid.UUID(job_id) for job_id in jobs}
+    with session_scope() as db:
+        db.execute(update(Job).where(Job.id.in_(ids)).values(created_at=utcnow() - timedelta(hours=1)))
+    assert set(requeue_lost()) >= ids
+    assert not (set(requeue_lost()) & ids)
+
     with session_scope() as db:
         failed_worker = db.get_one(Job, uuid.UUID(jobs[0]))
+        failed_worker.heartbeat_at = None
         failed_worker.status = JobStatus.RUNNING
         failed_worker.started_at = utcnow() - timedelta(hours=1)
         failed_worker.attempts = 1
@@ -119,7 +127,7 @@ def test_partial_batch_renders_retries_and_cleans_up(client, make_tenant, data_d
         assert execute(uuid.UUID(job_id), settings, None, True) == status
     complete = owned_job(client, url, owner)
     assert complete["status"] == "completed"
-    assert complete["counts"] == {"queued": 0, "running": 0, "succeeded": 2, "failed": 1, "cancelled": 0, "rejected": 1}
+    assert complete["counts"] == {"queued": 0, "running": 0, "succeeded": 2, "failed": 1, "cancelled": 0, "rejected": 2}
     assert [charge_count(job_id) for job_id in jobs] == [1, 1, 0]
 
     digests, links, frames = [], [], []
@@ -210,6 +218,7 @@ def test_batch_quota_replay_race_and_cancel(client, make_tenant, monkeypatch):
     assert submit(client, owner, body).status_code == 429
     assert submit(client, other, body).status_code == 404
     assert submit(client, owner, body | {"data": "other\nN/A\n"}).status_code == 422
+    assert submit(client, owner, body | {"data": "x" * (MAX_DATA_BYTES + 1)}).status_code == 413
     assert client.get(BATCHES, headers=owner).json() == []
     assert not dispatched
 
@@ -247,3 +256,6 @@ def test_batch_quota_replay_race_and_cancel(client, make_tenant, monkeypatch):
         assert db.get_one(Job, dispatched[1]).status == JobStatus.CANCELLED
         batches = db.scalars(select(Batch).where(Batch.tenant_id == uuid.UUID(tenant))).all()
         assert len(batches) == 1
+    assert publish(client, other, portrait=True) == ref
+    another = submit(client, other, body)
+    assert another.status_code == 202 and another.json()["id"] != batch_id

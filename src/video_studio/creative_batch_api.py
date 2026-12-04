@@ -14,12 +14,13 @@ from sqlalchemy import Select, select
 
 from video_studio import webhooks
 from video_studio.api import DbSession, JobOut, TenantId, _out, _require_storage
-from video_studio.creative_element_api import _get_revision, _read_json
+from video_studio.creative_element_api import ElementManifest, ResolveRequest, _get_revision, _read_json, bind_element
 from video_studio.creative_render_api import RenderKey
 from video_studio.creative_render_job import MAX_RENDER_REQUEST_BYTES, RenderRequest, validate_audio, validate_input
 from video_studio.db import TERMINAL, Batch, Job, JobStatus, WebhookDelivery, utcnow
 from video_studio.graphics.creative_batch import MAX_DATA_BYTES, _bindings, _rows, _values
-from video_studio.graphics.creative_design import MAX_VARIABLES, CreativeDesign, DesignValues, TextVariable
+from video_studio.graphics.creative_design import MAX_VARIABLES, DesignValues
+from video_studio.observability import audit
 from video_studio.studio_api import dispatch_job
 from video_studio.usage import (
     CREATIVE_RENDER_KIND,
@@ -41,7 +42,7 @@ class BatchRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     render: RenderRequest
     data_format: Literal["csv", "json"]
-    data: str = Field(min_length=1, max_length=MAX_DATA_BYTES)
+    data: str = Field(min_length=1)
     bindings: tuple[Annotated[str, Field(min_length=1, max_length=256)], ...] = Field(
         default=(), max_length=MAX_VARIABLES
     )
@@ -141,27 +142,31 @@ def _replay(db: DbSession, tenant_id: UUID, key: str, digest: str) -> BatchOut |
     return _batch_out(batch, list(db.scalars(_jobs(batch))))
 
 
-def _row_values(request: BatchRequest, design: CreativeDesign) -> list[DesignValues | None]:
+def _row_values(request: BatchRequest, element: ElementManifest) -> list[DesignValues | None]:
     data = request.data.encode()
     if len(data) > MAX_DATA_BYTES:
         raise HTTPException(413, "creative batch data is too large")
     try:
         rows = _rows(data, "." + request.data_format)
-        bindings = _bindings(design, list(request.bindings))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    limits = {variable.name: variable.max_length for variable in design.variables if isinstance(variable, TextVariable)}
+    try:
+        bindings = _bindings(element.design, list(request.bindings))
+    except ValueError:
+        raise HTTPException(422, "bind each declared text slot to a column with SLOT=COLUMN") from None
     common = request.render.values
     values = []
     for row in rows:
         try:
             bound = _values(row, bindings).overrides
-            if any(len(value.value) > limits[value.name] for value in bound):
-                raise ValueError("row exceeds the text slot limit")
+            if any("\0" in value.value for value in bound):
+                raise ValueError("row text contains a null character")
             overrides = {value.name: value for value in common.overrides}
             overrides.update({value.name: value for value in bound})
-            values.append(DesignValues(canvas=common.canvas, overrides=tuple(overrides.values())))
-        except ValueError:
+            resolved = DesignValues(canvas=common.canvas, overrides=tuple(overrides.values()))
+            bind_element(element, ResolveRequest(sha256=element.reference.sha256, values=resolved))
+            values.append(resolved)
+        except (ValueError, HTTPException):
             values.append(None)
     return values
 
@@ -198,7 +203,7 @@ def submit_batch(
         _require_storage()
         inputs = validate_input(db, tenant_id, render)
         element = _get_revision(db, tenant_id, render.library_id, ref.design_id, ref.revision)
-        values = _row_values(request, element.design)
+        values = _row_values(request, element)
     except (UnicodeEncodeError, PydanticSerializationError):
         raise HTTPException(422, "creative batch text must be UTF-8") from None
     valid = sum(value is not None for value in values)
@@ -247,8 +252,10 @@ def submit_batch(
         db.flush()
         db.add_all(WebhookDelivery(job_id=job.id, tenant_id=tenant_id, url=request.webhook_url) for job in jobs)
     db.commit()
+    audit("creative.batch_queued", batch_id=str(batch.id), jobs=valid, rejected=len(values) - valid)
     for job in jobs:
-        dispatch_job(job)
+        if not dispatch_job(job):
+            break  # The existing queued-job sweep recovers this and the remaining rows.
     return _batch_out(batch, list(db.scalars(_jobs(batch).execution_options(populate_existing=True))))
 
 
@@ -282,4 +289,5 @@ def cancel_batch(batch_id: UUID, tenant_id: TenantId, db: DbSession) -> BatchOut
             if job.status == JobStatus.QUEUED:
                 job.status, job.finished_at = JobStatus.CANCELLED, now
     db.commit()
+    audit("creative.batch_cancel_requested", batch_id=str(batch.id))
     return _batch_out(batch, jobs)
