@@ -92,8 +92,7 @@ def broken_exif_image(request):
     else:
         # Malformed TIFF field plus orientation 6 triggers EXIF reserialization.
         exif = bytes.fromhex(
-            "4578696600004d4d002a000000080002012000020000000500000026"
-            "01120003000000010006000000000000746573740000"
+            "4578696600004d4d002a00000008000201200002000000050000002601120003000000010006000000000000746573740000"
         )
     out = io.BytesIO()
     Image.new("RGB", (32, 24), "red").save(out, format=request.param, exif=exif)

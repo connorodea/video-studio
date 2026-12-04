@@ -103,9 +103,9 @@ def decode_image(source: bytes) -> Image.Image:
                 gray = ImageMath.lambda_eval(lambda a: a["pixels"] >> 8, pixels=pixels).convert("L")
                 rgba = gray.convert("RGBA")
                 if transparency is not None:
-                    alpha = ImageMath.lambda_eval(
-                        lambda a: (a["pixels"] != transparency) * 255, pixels=pixels
-                    ).convert("L")
+                    alpha = ImageMath.lambda_eval(lambda a: (a["pixels"] != transparency) * 255, pixels=pixels).convert(
+                        "L"
+                    )
                     rgba.putalpha(alpha)
             else:
                 rgba = oriented.convert("RGBA")
