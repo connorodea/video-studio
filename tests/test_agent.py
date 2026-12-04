@@ -451,12 +451,15 @@ def test_exhausted_budget_stops_before_any_call(client, make_tenant, model, agen
 
 
 def test_budget_running_out_mid_run_stops_the_next_call(client, make_tenant, model, agent_on):
-    agent_on.setenv("VS_AGENT_MAX_USD_PER_RUN", "0.004")  # the tool list is about 8k tokens, so a call reserves more
+    from video_studio.agent import budget
+
+    settings = get_settings()
+    allowance = budget.reservation_micros(settings, settings.agent_max_prompt_tokens)
+    agent_on.setenv("VS_AGENT_MAX_USD_PER_RUN", str(allowance / budget.MICROS))
     get_settings.cache_clear()
     _, h = make_tenant()
-    script = model(
-        *[tool_use("list_jobs", id_=f"t{i}", usage={"input_tokens": 1000, "output_tokens": 1000}) for i in range(5)]
-    )
+    usage = {"input_tokens": settings.agent_max_prompt_tokens // 2, "output_tokens": settings.agent_max_output_tokens}
+    script = model(*[tool_use("list_jobs", id_=f"t{i}", usage=usage) for i in range(5)])
     out = _say(client, h, _conversation(client, h))
     assert out["run"]["stop_reason"] == "budget"
     assert 0 < len(script.requests) < 5

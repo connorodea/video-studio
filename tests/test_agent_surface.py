@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import uuid
+from array import array
 from pathlib import Path
 
 import pytest
@@ -355,6 +356,9 @@ def test_creative_batches_match_rest_and_count_each_agent_variant(
     assert direct.status_code == 202 and len(dispatch) == 6
     rest_ids = [row["job"]["id"] for row in direct.json()["rows"]]
     settings = get_settings()
+    # The test title sits in this crop. Threshold the rendered glyphs so H.264
+    # encoder differences outside the title cannot masquerade as different text.
+    title_mask = bytes(int(value >= 180) for value in range(256))
 
     def render(ids):
         decoded = []
@@ -367,10 +371,24 @@ def test_creative_batches_match_rest_and_count_each_agent_variant(
             media = client.get(link)
             assert media.status_code == 200 and hashlib.sha256(media.content).hexdigest() == result["sha256"]
             assert (result["width"], result["height"], result["duration_ms"]) == (1080, 1920, 1000)
+            command = ["ffmpeg", "-v", "error", "-xerror", "-i", "pipe:0"]
             frames = subprocess.check_output(
-                ["ffmpeg", "-v", "error", "-xerror", "-i", "pipe:0", "-f", "framemd5", "pipe:1"], input=media.content
+                [*command, "-map", "0:v:0", "-vf", "crop=128:80:0:0,format=gray", "-f", "rawvideo", "pipe:1"],
+                input=media.content,
             )
-            decoded.append(frames)
+            audio = subprocess.check_output(
+                [*command, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"],
+                input=media.content,
+            )
+            assert len(frames) == 128 * 80 * 12
+            text_mask = frames.translate(title_mask)
+            assert all(any(text_mask[start : start + 128 * 80]) for start in range(0, len(text_mask), 128 * 80))
+            samples = array("h", audio)
+            assert len(samples) == 48000
+            assert max(map(abs, samples[2000:5500])) < 10
+            assert max(map(abs, samples[14000:33000])) > 1000
+            assert max(map(abs, samples[43000:46000])) < 10
+            decoded.append((text_mask, audio))
         return decoded
 
     variants = render(ids)
