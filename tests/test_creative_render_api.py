@@ -165,6 +165,7 @@ def test_real_portrait_render_with_pinned_audio(client, make_tenant, data_dir, c
     job_id = response.json()["id"]
     with session_scope() as db:
         assert db.scalar(select(Job.id).where(uses_upload(uuid.UUID(audio_id)))) == uuid.UUID(job_id)
+    assert client.delete(f"/v1/uploads/{audio_id}", headers=owner).status_code == 409
     assert execute(uuid.UUID(job_id), get_settings(), None, True).value == "succeeded"
     result = owned_job(client, f"/v1/jobs/{job_id}", owner)["result"]
     assert (result["width"], result["height"], result["duration_ms"]) == (1080, 1920, 1000)
@@ -202,3 +203,29 @@ def test_cancel_during_render_prevents_publication(client, make_tenant, monkeypa
     assert client.get(url + "/files", headers=owner).status_code == 409
     assert not (job_dir(get_settings().data_dir, uuid.UUID(tenant), uuid.UUID(job_id)) / "output.png").exists()
     assert charge_count(job_id) == 0
+
+
+@pytest.mark.db
+def test_removing_audio_during_admission_refuses_the_job(client, make_tenant, data_dir, monkeypatch):
+    from video_studio import creative_render_api
+
+    tenant, owner = make_tenant()
+    ref = publish(client, owner, portrait=True)
+    with session_scope() as db:
+        audio_id, digest = _upload_tone(db, data_dir, uuid.UUID(tenant), 440)
+    dispatched = []
+    monkeypatch.setattr("video_studio.worker.enqueue", dispatched.append)
+    validate = creative_render_api.validate_input
+
+    def remove_after_preflight(db, tenant_id, request):
+        inputs = validate(db, tenant_id, request)
+        removed = client.delete(f"/v1/uploads/{audio_id}", headers=owner)
+        assert removed.status_code == 200, removed.text
+        return inputs
+
+    monkeypatch.setattr(creative_render_api, "validate_input", remove_after_preflight)
+    cue = {"asset_id": audio_id, "asset_sha256": digest, "end_frame": 8}
+    assert submit(client, ref | {"format": "mp4", "audio": [cue]}, owner).status_code == 404
+    assert dispatched == []
+    with session_scope() as db:
+        assert db.scalar(select(Job.id).where(Job.tenant_id == uuid.UUID(tenant))) is None

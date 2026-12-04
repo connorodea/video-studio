@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -235,6 +236,7 @@ def queue(
     *,
     callback_url: str | None = None,
     reserved_render_ms: int = 0,
+    lock_inputs: Callable[[], None] | None = None,
 ) -> JobOut:
     """Queue a studio job after the plan's quota says yes. A repeated idempotency key answers with the first job."""
     from kombu.exceptions import OperationalError as BrokerUnavailable
@@ -268,6 +270,8 @@ def queue(
             raise HTTPException(
                 422, f"The complete cut exceeds the workspace edit export limit of {max_ms // 1000} seconds."
             )
+    if lock_inputs is not None:
+        lock_inputs()
     if kind == CREATIVE_RENDER_KIND:
         options = {**options, RESERVED_RENDER_MS: reserved_render_ms}
     job = Job(

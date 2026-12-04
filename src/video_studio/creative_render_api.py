@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from video_studio.api import DbSession, JobOut, TenantId
 from video_studio.creative_element_api import _read_json
-from video_studio.creative_render_job import MAX_RENDER_REQUEST_BYTES, RenderRequest, validate_input
+from video_studio.creative_render_job import MAX_RENDER_REQUEST_BYTES, RenderRequest, validate_audio, validate_input
 from video_studio.studio_api import _replay, queue
 from video_studio.usage import CREATIVE_RENDER_KIND
 
@@ -49,7 +49,11 @@ def submit_render(
     replay = _replay(db, tenant_id, CREATIVE_RENDER_KIND, options, idempotency_key)
     if replay is not None:
         return replay
-    reservation_ms = validate_input(db, tenant_id, request)
+    inputs = validate_input(db, tenant_id, request)
+
+    def lock_inputs() -> None:
+        validate_audio(db, tenant_id, request.audio, inputs.composition, lock=True)
+
     return queue(
         db,
         tenant_id,
@@ -57,5 +61,6 @@ def submit_render(
         f"Render {request.reference.design_id}",
         options,
         idempotency_key,
-        reserved_render_ms=reservation_ms,
+        reserved_render_ms=inputs.reservation_ms,
+        lock_inputs=lock_inputs if request.audio else None,
     )

@@ -2118,13 +2118,15 @@ def _purge_source_upload(db: Session, settings, tenant_id: uuid.UUID, job: Job, 
     from video_studio.db import Upload, UploadStatus
     from video_studio.ingest import delete_upload_files, uses_upload
 
+    upload = db.scalar(select(Upload).where(Upload.id == upload_id, Upload.tenant_id == tenant_id).with_for_update())
+    if upload is None or upload.status == UploadStatus.DELETED:
+        return
     busy = db.scalar(
         select(func.count())
         .select_from(Job)
         .where(uses_upload(upload_id), Job.id != job.id, Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING]))
     )
-    upload = db.get(Upload, upload_id)
-    if busy or upload is None or upload.tenant_id != tenant_id or upload.status == UploadStatus.DELETED:
+    if busy:
         return
     delete_upload_files(settings, tenant_id, upload.id)
     upload.status, upload.deleted_at = UploadStatus.DELETED, utcnow()

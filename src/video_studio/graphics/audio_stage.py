@@ -120,7 +120,7 @@ class AudioUploadUnavailable(AudioStageError):
 
 
 def motion_audio_sources(
-    db: Session, tenant_id: uuid.UUID, cues: Sequence[AudioCue]
+    db: Session, tenant_id: uuid.UUID, cues: Sequence[AudioCue], *, lock: bool = False
 ) -> tuple[dict[uuid.UUID, str], dict[uuid.UUID, Upload]]:
     """Validate tenant ownership, digests and bounds before staging audio bytes."""
     if len(cues) > MAX_AUDIO_TRACKS:
@@ -140,17 +140,16 @@ def motion_audio_sources(
     if not expected:
         return {}, {}
 
-    rows = (
-        db.execute(
-            select(Upload).where(
-                Upload.tenant_id == tenant_id,
-                Upload.id.in_(expected),
-                Upload.status == UploadStatus.READY,
-            )
-        )
-        .scalars()
-        .all()
+    query = select(Upload).where(
+        Upload.tenant_id == tenant_id,
+        Upload.id.in_(expected),
+        Upload.status == UploadStatus.READY,
     )
+    if lock:
+        query = (
+            query.order_by(Upload.id).with_for_update(read=True, of=Upload).execution_options(populate_existing=True)
+        )
+    rows = db.scalars(query).all()
     if {row.id for row in rows} != set(expected):
         raise AudioUploadUnavailable("audio upload unavailable")
     total = 0

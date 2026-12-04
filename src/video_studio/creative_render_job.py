@@ -87,16 +87,7 @@ def _inputs(db: Session, tenant_id: UUID, request: RenderRequest) -> RenderInput
         if min(composition.width, composition.height) < 240 or composition.fps < 12:
             raise HTTPException(422, "MP4 requires at least 240x240 pixels and 12 fps")
         duration_ms = round(composition.frame_count * 1000 / composition.fps)
-        try:
-            _, uploads = motion_audio_sources(db, tenant_id, request.audio)
-        except AudioUploadUnavailable:
-            raise HTTPException(404, "audio upload not found") from None
-        except AudioStageError:
-            raise HTTPException(422, "invalid pinned audio inputs") from None
-        for cue in request.audio:
-            length = round(cue.end_frame * 1000 / composition.fps) - round(cue.start_frame * 1000 / composition.fps)
-            if cue.end_frame > composition.frame_count or length > uploads[UUID(cue.asset_id)].duration_ms:
-                raise HTTPException(422, "audio cue exceeds the composition or upload duration")
+        validate_audio(db, tenant_id, request.audio, composition)
     pins = image_refs(composition)
     try:
         images = _verify_assets(tenant_id, resolved.assets, pins, pins)
@@ -105,12 +96,32 @@ def _inputs(db: Session, tenant_id: UUID, request: RenderRequest) -> RenderInput
     return RenderInputs(composition, resolved.text, images, duration_ms)
 
 
-def validate_input(db: Session, tenant_id: UUID, request: RenderRequest) -> int:
+def validate_audio(
+    db: Session,
+    tenant_id: UUID,
+    cues: tuple[AudioCue, ...],
+    composition: CreativeSpec,
+    *,
+    lock: bool = False,
+) -> None:
+    try:
+        _, uploads = motion_audio_sources(db, tenant_id, cues, lock=lock)
+    except AudioUploadUnavailable:
+        raise HTTPException(404, "audio upload not found") from None
+    except AudioStageError:
+        raise HTTPException(422, "invalid pinned audio inputs") from None
+    for cue in cues:
+        length = round(cue.end_frame * 1000 / composition.fps) - round(cue.start_frame * 1000 / composition.fps)
+        if cue.end_frame > composition.frame_count or length > uploads[UUID(cue.asset_id)].duration_ms:
+            raise HTTPException(422, "audio cue exceeds the composition or upload duration")
+
+
+def validate_input(db: Session, tenant_id: UUID, request: RenderRequest) -> RenderInputs:
     inputs = _inputs(db, tenant_id, request)
     plan = plan_for(db.get_one(Tenant, tenant_id))
     if inputs.duration_ms > plan.max_video_seconds * 1000:
         raise HTTPException(422, "render exceeds the workspace duration limit")
-    return inputs.reservation_ms
+    return inputs
 
 
 def _render(ctx: Context, request: RenderRequest, output: Path) -> RenderInputs:
