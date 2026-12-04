@@ -376,8 +376,22 @@ def test_creative_batches_match_rest_and_count_each_agent_variant(
                 [*command, "-map", "0:v:0", "-vf", "crop=128:80:0:0,format=gray", "-f", "rawvideo", "pipe:1"],
                 input=media.content,
             )
+            # AAC decoders can return padded samples after the declared timeline.
             audio = subprocess.check_output(
-                [*command, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"],
+                [
+                    *command,
+                    "-map",
+                    "0:a:0",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "48000",
+                    "-t",
+                    str(result["duration_ms"] / 1000),
+                    "-f",
+                    "s16le",
+                    "pipe:1",
+                ],
                 input=media.content,
             )
             assert len(frames) == 128 * 80 * 12
