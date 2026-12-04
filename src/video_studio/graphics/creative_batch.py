@@ -94,6 +94,8 @@ def _values(row: dict, mapping: dict[str, str]) -> DesignValues:
 def render_batch(
     design_path: Path, data_path: Path, output: Path, bindings: list[str], images: dict[str, bytes]
 ) -> dict:
+    # Resolve parent aliases but preserve the final entry for the no-overwrite check.
+    output = Path(os.path.normpath(Path(os.path.realpath(output.parent)) / output.name))
     if os.path.lexists(output):
         raise FileExistsError(f"output directory already exists: {output}")
     design = load_design_file(design_path)

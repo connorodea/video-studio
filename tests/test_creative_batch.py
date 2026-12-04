@@ -96,6 +96,17 @@ def test_failed_capture_never_exposes_partial_batch(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("tail", ["..", "../existing", "../broken-link"])
+def test_destination_alias_fails_before_capture_or_directory_creation(tmp_path, monkeypatch, tail):
+    (tmp_path / "existing").mkdir()
+    (tmp_path / "broken-link").symlink_to("missing")
+    unseen = tmp_path / "unused"
+    monkeypatch.setattr(batch, "render_scene", lambda *a: pytest.fail("unexpected render"))
+    assert main(["creative", "batch", str(DESIGN), str(EXAMPLE / "departures.csv"), str(unseen / tail)]) == 1
+    assert not unseen.exists()
+    assert (tmp_path / "broken-link").is_symlink()
+
+
 def test_reusable_element_digest_and_local_path(tmp_path):
     root = tmp_path / "template"
     shutil.copytree(EXAMPLE, root)
