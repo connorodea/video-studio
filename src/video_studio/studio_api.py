@@ -249,7 +249,11 @@ def queue(
     from video_studio.worker import enqueue
 
     # Admission takes the tenant row lock. Check for an existing request under that same lock.
-    decision = admit(db, tenant_id, utcnow(), requested_ms=reserved_render_ms)
+    now = utcnow()
+    if reserved_render_ms:
+        decision = admit(db, tenant_id, now, requested_ms=reserved_render_ms)
+    else:
+        decision = admit(db, tenant_id, now)
     previous = _replay(db, tenant_id, kind, options, idempotency_key, callback_url)
     if previous is not None:
         return previous
