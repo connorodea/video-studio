@@ -19,12 +19,12 @@ from .creative_design import (
     DesignValues,
     TextValue,
     TextVariable,
-    bind_design,
     compile_design,
     parse_json_data,
 )
 from .creative_files import load_design_file, read_bounded_file
 from .render import render_scene
+from .scene import SceneSpec
 
 MAX_DATA_BYTES = 1024 * 1024
 MAX_ROWS = 100
@@ -101,36 +101,40 @@ def render_batch(
     payload = read_bounded_file(data_path, MAX_DATA_BYTES, "data")
     rows = _rows(payload, data_path.suffix.lower())
     mapping = _bindings(design, bindings)
-    prepared = []
-    for index, row in enumerate(rows, 1):
-        try:
-            values = _values(row, mapping)
-            bind_design(design, reference, values)
-        except ValidationError as exc:
-            issue = exc.errors(include_input=False, include_context=False, include_url=False)[0]
-            raise ValueError(f"invalid data in row {index}: {issue['type']}") from exc
-        except ValueError as exc:
-            raise ValueError(f"invalid data in row {index}: {exc}") from exc
-        prepared.append(values)
+    # Validate every row before capture without retaining all compiled HTML in memory.
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as scenes:
+        for index, row in enumerate(rows, 1):
+            try:
+                values = _values(row, mapping)
+                spec = compile_design(design, reference, values, resolved_images=images)
+            except ValidationError as exc:
+                issue = exc.errors(include_input=False, include_context=False, include_url=False)[0]
+                raise ValueError(f"invalid data in row {index}: {issue['type']}") from exc
+            except ValueError as exc:
+                raise ValueError(f"invalid data in row {index}: {exc}") from exc
+            scenes.write(spec.model_dump_json() + "\n")
+        scenes.seek(0)
 
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".creative-batch-") as work:
-        stage = Path(work) / "result"
-        stage.mkdir()
-        files = []
-        for index, values in enumerate(prepared, 1):
-            name = f"row-{index:03d}.mp4"
-            spec = compile_design(design, reference, values, resolved_images=images)
-            render_scene(spec, stage / name)
-            with (stage / name).open("rb") as video:
-                digest = hashlib.file_digest(video, "sha256").hexdigest()
-            files.append({"row": index, "file": name, "sha256": digest})
-        receipt = {
-            "design": reference.model_dump(),
-            "data_sha256": hashlib.sha256(payload).hexdigest(),
-            "bindings": mapping,
-            "files": files,
-        }
-        (stage / "manifest.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        publish_project(stage, output)
-    return receipt
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=output.parent, prefix=".creative-batch-") as work:
+            stage = Path(work) / "result"
+            stage.mkdir()
+            files = []
+            for index, encoded in enumerate(scenes, 1):
+                name = f"row-{index:03d}.mp4"
+                spec = SceneSpec.model_validate_json(encoded)
+                render_scene(spec, stage / name)
+                with (stage / name).open("rb") as video:
+                    digest = hashlib.file_digest(video, "sha256").hexdigest()
+                files.append({"row": index, "file": name, "sha256": digest})
+            receipt = {
+                "design": reference.model_dump(),
+                "data_sha256": hashlib.sha256(payload).hexdigest(),
+                "bindings": mapping,
+                "files": files,
+            }
+            (stage / "manifest.json").write_text(
+                json.dumps(receipt, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+            publish_project(stage, output)
+        return receipt

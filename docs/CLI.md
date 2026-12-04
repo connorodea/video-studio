@@ -40,8 +40,8 @@ PNG and JPEG. `--transparent` preserves PNG alpha when authored in the design.
 Frame zero is the first frame and `-1` is the last. Video output is a picture-only
 H.264 MP4 at the design's original frame rate.
 
-Output must be separate from every input file. Existing files are protected by default. `--overwrite` replaces an output only
-after capture and validation succeed. Diagnostics go to stderr. Successful
+Output must be separate from every input file. Existing files are protected by default. `--overwrite` can replace a regular
+file after capture and validation succeed. Diagnostics go to stderr. Successful
 renders return a JSON receipt. `--timeout-ms` is the whole render deadline.
 
 

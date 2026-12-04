@@ -7,6 +7,7 @@ import pytest
 
 from video_studio.cli import main
 from video_studio.graphics import creative_batch as batch
+from video_studio.graphics import render
 from video_studio.graphics.creative_files import load_design_file
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "creative-batch"
@@ -118,3 +119,63 @@ def test_large_cell_reports_row_without_echoing_the_input(tmp_path, capsys):
     assert main(["creative", "batch", str(DESIGN), str(data), str(tmp_path / "out"), "--bind", "station=name"]) == 1
     err = capsys.readouterr().err
     assert "row 1" in err and "SENSITIVE_TEXT" not in err
+
+
+def test_later_row_compilation_failure_prevents_all_capture(tmp_path, capsys, monkeypatch):
+    fixture = load_design_file(DESIGN).model_dump(mode="json")
+    layer = next(layer for layer in fixture["composition"]["layers"] if layer.get("variable") == "station")
+    fixture["composition"]["layers"] = [{**layer, "id": f"label-{i}"} for i in range(12)]
+    fixture["variables"] = [slot for slot in fixture["variables"] if slot["name"] == "station"]
+    design = tmp_path / "design.json"
+    design.write_text(json.dumps(fixture))
+    data = tmp_path / "rows.json"
+    repeated_text = "🚆" * 1000
+    data.write_text(json.dumps([{"station": "Westport"}, {"station": repeated_text}]))
+    captured = []
+
+    def capture(scene, out):
+        captured.append(out.name)
+        out.write_bytes(b"fake frame")
+
+    monkeypatch.setattr(batch, "render_scene", capture)
+    output = tmp_path / "new-directory" / "result"
+    assert main(["creative", "batch", str(design), str(data), str(output)]) == 1
+    assert captured == []
+    assert not output.parent.exists()
+    assert "row 2: bound composition exceeds encoded size budget" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("alias_kind", ["file", "directory", "chain"])
+def test_still_overwrite_rejects_a_reusable_element_output_link(tmp_path, capsys, monkeypatch, alias_kind):
+    root = tmp_path / "template"
+    shutil.copytree(EXAMPLE, root)
+    design = root / DESIGN.name
+    element = root / "elements" / "station-header.json"
+    original = element.read_bytes()
+    alias = root / "shared.png"
+    if alias_kind == "directory":
+        alias.symlink_to("elements", target_is_directory=True)
+        element_reference = "shared.png/station-header.json"
+    else:
+        alias.symlink_to("elements/station-header.json")
+        element_reference = alias.name
+        if alias_kind == "chain":
+            element_reference = "header.json"
+            (root / element_reference).symlink_to(alias.name)
+    fixture = json.loads(design.read_bytes())
+    fixture["composition"]["layers"][0]["use"] = element_reference
+    design.write_text(json.dumps(fixture))
+    load_design_file(design)
+    captured = []
+
+    def capture(scene, out, **kwargs):
+        captured.append(out.name)
+        out.write_bytes(b"fake frame")
+        return render.RenderResult(out, 1, 720, 1280, 24)
+
+    monkeypatch.setattr(render, "render_scene", capture)
+    assert main(["creative", "still", str(design), str(alias), "--frame", "0", "--overwrite"]) == 1
+    assert "requires a regular output file" in capsys.readouterr().err
+    assert captured == []
+    assert alias.is_symlink()
+    assert element.read_bytes() == original

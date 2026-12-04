@@ -125,6 +125,8 @@ def _render(args: argparse.Namespace) -> None:
         inputs.append(props_file)
     if output.exists() and any(path.exists() and output.samefile(path) for path in inputs):
         raise ValueError("output must differ from the design, props, and asset inputs")
+    if args.overwrite and os.path.lexists(output) and (output.is_symlink() or not output.is_file()):
+        raise ValueError("--overwrite requires a regular output file")
 
     design, values = _read_inputs(args.design, args.props)
     source_count = design.composition.frame_count
