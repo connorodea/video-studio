@@ -3,20 +3,24 @@
 import hashlib
 import io
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import timedelta
+from threading import Barrier
 
 import pytest
 from kombu.exceptions import OperationalError
 from PIL import Image
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError as DatabaseUnavailable
 
 from tests.test_creative_design import GREEN, MAGENTA
 from tests.test_creative_element_api import ELEMENTS, manifest, upload
 from tests.test_creative_motion_worker import _upload_tone
 from video_studio.config import get_settings
-from video_studio.db import Job, StudioUsage, session_scope
+from video_studio.db import Job, StudioUsage, Upload, session_scope, utcnow
 from video_studio.graphics.creative_design import CreativeDesign
-from video_studio.ingest import uses_upload
+from video_studio.ingest import expire_uploads, uses_upload
 from video_studio.jobs import RetryableJobError, execute
 from video_studio.quotas import PLANS
 from video_studio.render import probe
@@ -229,3 +233,73 @@ def test_removing_audio_during_admission_refuses_the_job(client, make_tenant, da
     assert dispatched == []
     with session_scope() as db:
         assert db.scalar(select(Job.id).where(Job.tenant_id == uuid.UUID(tenant))) is None
+
+
+@pytest.mark.db
+def test_audio_lock_blocks_removal_until_the_queue_owns_it(client, make_tenant, data_dir, monkeypatch):
+    from video_studio import creative_render_api
+
+    tenant, owner = make_tenant()
+    ref = publish(client, owner, portrait=True)
+    with session_scope() as db:
+        audio_id, digest = _upload_tone(db, data_dir, uuid.UUID(tenant), 440)
+        db.get_one(Upload, uuid.UUID(audio_id)).completed_at = utcnow() - timedelta(days=8)
+    dispatched = []
+    monkeypatch.setattr("video_studio.worker.enqueue", dispatched.append)
+    validate = creative_render_api.validate_audio
+    checked = []
+
+    def check_reservation(db, tenant_id, cues, composition, *, lock=False):
+        validate(db, tenant_id, cues, composition, lock=lock)
+        assert lock is True
+        with pytest.raises(DatabaseUnavailable) as error, session_scope() as other:
+            other.scalar(select(Upload).where(Upload.id == uuid.UUID(audio_id)).with_for_update(nowait=True))
+        assert error.value.orig.sqlstate == "55P03"
+        with session_scope() as other:
+            assert expire_uploads(other, get_settings(), tenant_id) == 0
+        checked.append(audio_id)
+
+    monkeypatch.setattr(creative_render_api, "validate_audio", check_reservation)
+    cue = {"asset_id": audio_id, "asset_sha256": digest, "end_frame": 8}
+    body = ref | {"format": "mp4", "audio": [cue]}
+    created = submit(client, body, owner)
+    assert created.status_code == 202, created.text
+    job_id = created.json()["id"]
+    assert checked == [audio_id] and dispatched == [uuid.UUID(job_id)]
+    assert client.delete(f"/v1/uploads/{audio_id}", headers=owner).status_code == 409
+    assert submit(client, body, owner).json()["id"] == job_id
+    assert checked == [audio_id] and dispatched == [uuid.UUID(job_id)]
+    assert client.post(f"/v1/jobs/{job_id}/cancel", headers=owner).json()["status"] == "cancelled"
+    assert client.delete(f"/v1/uploads/{audio_id}", headers=owner).status_code == 200
+    assert submit(client, body, owner).json()["id"] == job_id
+
+
+@pytest.mark.db
+def test_concurrent_admission_reserves_once_and_replays(client, make_tenant, monkeypatch):
+    _, owner = make_tenant()
+    ref = publish(client, owner, portrait=True)
+    body = ref | {"format": "mp4"}
+    monkeypatch.setitem(PLANS, "business", replace(PLANS["business"], monthly_render_seconds=1))
+    dispatched = []
+    monkeypatch.setattr("video_studio.worker.enqueue", dispatched.append)
+
+    def simultaneous(keys):
+        barrier = Barrier(len(keys))
+
+        def send(key):
+            barrier.wait(timeout=10)
+            return submit(client, body, owner, key)
+
+        with ThreadPoolExecutor(max_workers=len(keys)) as pool:
+            return list(pool.map(send, keys))
+
+    replays = simultaneous(["same"] * 3)
+    assert [response.status_code for response in replays] == [202] * 3
+    ids = {response.json()["id"] for response in replays}
+    assert len(ids) == 1 and len(dispatched) == 1
+    job_id = ids.pop()
+    assert client.post(f"/v1/jobs/{job_id}/cancel", headers=owner).json()["status"] == "cancelled"
+
+    competing = simultaneous(["first", "second"])
+    assert sorted(response.status_code for response in competing) == [202, 429]
+    assert len(dispatched) == 2
