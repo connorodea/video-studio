@@ -116,6 +116,26 @@ def test_words_sorts_output_and_clamps_overlapping_timestamps(tmp_path):
     assert all(a.end_ms <= b.start_ms for a, b in zip(words, words[1:], strict=False))
 
 
+def test_whisper_words_cannot_start_in_leading_silence_or_end_after_audio(tmp_path):
+    import wave
+
+    wav = tmp_path / "speech.wav"
+    with wave.open(str(wav), "wb") as track:
+        track.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        track.writeframes(b"\0\0" * 24_000 + b"\0\x10" * 8_000 + b"\0\0" * 16_000)
+    aligner, _, _ = make_aligner(
+        [
+            [
+                FakeWhisperWord("early", 0.3, 0.6),
+                FakeWhisperWord("hello", 1.2, 1.75),
+                FakeWhisperWord("world", 1.75, 2.4),
+                FakeWhisperWord("late", 2.5, 2.7),
+            ]
+        ]
+    )
+    assert aligner.words(wav) == [align.Word("hello", 1500, 1750), align.Word("world", 1750, 2000)]
+
+
 def test_model_loaded_once_and_language_forwarded(tmp_path):
     one = tmp_path / "one.wav"
     two = tmp_path / "two.wav"

@@ -1,5 +1,6 @@
 """Word-level caption timing via faster-whisper (imported lazily)."""
 
+import math
 import threading
 import time
 import unicodedata
@@ -43,6 +44,29 @@ def _load_wav_16k(path: Path):
         n = int(round(pcm.size * 16000 / rate))
         pcm = np.interp(np.linspace(0, pcm.size - 1, n), np.arange(pcm.size), pcm).astype(np.float32)
     return pcm
+
+
+def _first_audible_sample(audio, threshold: float) -> int | None:
+    import numpy as np
+
+    for start in range(0, audio.size, 16_000):
+        audible = np.flatnonzero(np.abs(audio[start : start + 16_000]) > threshold)
+        if audible.size:
+            return start + int(audible[0])
+    return None
+
+
+def _audible_bounds_ms(audio) -> tuple[int, int] | None:
+    """Limit word timestamps to the audible part of decoded 16 kHz PCM."""
+    if not audio.size:
+        return None
+    peak = max(abs(float(audio.min())), abs(float(audio.max())))
+    threshold = min(0.004, peak * 0.25)
+    first = _first_audible_sample(audio, threshold)
+    if first is None:
+        return None
+    trailing = _first_audible_sample(audio[::-1], threshold)
+    return math.ceil(first / 16), math.floor((audio.size - trailing) / 16)
 
 
 def _default_model_factory(model_size: str, device: str, compute_type: str):
@@ -91,11 +115,16 @@ class WhisperAligner:
         self.load()
         path = Path(wav_path)
         audio: object = str(path)
+        bounds = None
         if path.suffix.lower() == ".wav" and path.is_file():
             import wave
 
             try:
                 audio = _load_wav_16k(path)
+                bounds = _audible_bounds_ms(audio)
+                if bounds is None:
+                    self.language = language
+                    return []
             except (wave.Error, EOFError):
                 pass  # not a PCM WAV we can read; let faster-whisper decode it
         options = {"initial_prompt": initial_prompt} if initial_prompt else {}
@@ -123,10 +152,16 @@ class WhisperAligner:
         raw.sort(key=lambda word: (word.start_ms, word.end_ms))
         clamped: list[Word] = []
         for word in raw:
-            start = word.start_ms
+            start, end = word.start_ms, word.end_ms
+            if bounds is not None:
+                start, end = max(start, bounds[0]), min(end, bounds[1])
+                if end <= start:
+                    continue
             if clamped and start < clamped[-1].end_ms:
                 start = clamped[-1].end_ms
-            end = max(start + 1, word.end_ms)
+            if bounds is not None and start >= bounds[1]:
+                break
+            end = max(start + 1, end)
             clamped.append(Word(word.text, start, end))
         return clamped
 
