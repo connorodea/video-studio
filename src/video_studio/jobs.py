@@ -540,7 +540,9 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
     from video_studio.studio.import_reservation import RESERVATION
 
     reserved_import = job.kind == "studio_import" and (job.options or {}).get(RESERVATION)
-    if job.kind == "studio_agent_edit" or reserved_import:
+    from video_studio.usage import CREATIVE_RENDER_KIND
+
+    if job.kind in {"studio_agent_edit", CREATIVE_RENDER_KIND} or reserved_import:
         with _Heartbeat(job.id, job.attempts):
             return _run_scoped_studio_job(job, settings, final_attempt)
     if job.kind == "studio_drive_import":
