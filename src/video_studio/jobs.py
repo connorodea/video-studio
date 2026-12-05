@@ -164,6 +164,19 @@ def reap_stale(stale_after_s: int = STALE_AFTER_S) -> list[uuid.UUID]:
     cutoff = utcnow() - timedelta(seconds=stale_after_s)
     limit = max_attempts()
     with session_scope() as db:
+        from video_studio.studio.owned_composition import discard_unpublished
+
+        pending_cleanup = (
+            select(Job)
+            .where(
+                Job.kind == "owned_composition",
+                Job.status.in_((JobStatus.FAILED, JobStatus.CANCELLED)),
+                Job.options["_cleanup_pending"].as_boolean().is_(True),
+            )
+            .with_for_update(skip_locked=True)
+        )
+        for job in db.scalars(pending_cleanup):
+            discard_unpublished(db, job, get_settings().data_dir)
         stale = or_(Job.heartbeat_at < cutoff, and_(Job.heartbeat_at.is_(None), Job.started_at < cutoff))
         failed = db.execute(
             update(Job)
@@ -177,8 +190,6 @@ def reap_stale(stale_after_s: int = STALE_AFTER_S) -> list[uuid.UUID]:
             .returning(Job.id)
         ).all()
         if failed:
-            from video_studio.studio.owned_composition import discard_unpublished
-
             for job in db.scalars(
                 select(Job).where(Job.id.in_([r[0] for r in failed]), Job.kind == "owned_composition")
             ):
@@ -544,18 +555,17 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
         from sqlalchemy.orm import sessionmaker
 
         from video_studio.db import get_engine
-        from video_studio.studio.owned_composition import CompositionError, OwnedCompositions
+        from video_studio.studio.owned_composition import CompositionError, CompositionRetry, OwnedCompositions
 
         service = OwnedCompositions(sessionmaker(get_engine()), settings.data_dir)
         try:
             with _Heartbeat(job.id, job.attempts):
                 service.run_claimed(job.tenant_id, job.id, job.attempts, job.options, final_attempt=final_attempt)
+        except CompositionRetry as exc:
+            raise RetryableJobError(str(exc)) from exc
         except CompositionError:
             with session_scope() as db:
-                state = db.get_one(Job, job.id).status
-            if state == JobStatus.QUEUED:
-                raise RetryableJobError("composition execution failed") from None
-            return state
+                return db.scalar(select(Job.status).where(Job.id == job.id)) or JobStatus.FAILED
         return JobStatus.SUCCEEDED
     if job.kind == "studio_publish":
         from video_studio.descript_publish_worker import run_claimed

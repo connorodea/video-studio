@@ -556,7 +556,9 @@ def compose_project_sources(
         raise HTTPException(400, "Compositions require local media storage.")
     service = OwnedCompositions(sessionmaker(db.get_bind()), settings.data_dir)
     try:
-        receipt = service.admit(tenant_id, body.name, body.graph, idempotency_key, source_project_id=project_id)
+        receipt = service.admit(
+            tenant_id, body.name, body.graph, idempotency_key, source_project_id=project_id, session=db
+        )
     except CompositionUnavailable as exc:
         raise HTTPException(404, str(exc)) from None
     except CompositionConflict as exc:
@@ -566,7 +568,9 @@ def compose_project_sources(
     except CompositionError as exc:
         raise HTTPException(400, str(exc)) from None
     if not receipt.replayed:
-        dispatch_job(db.get_one(Job, receipt.job_id))
+        job = db.get_one(Job, receipt.job_id)
+        db.commit()
+        dispatch_job(job)
     return CompositionReceipt(job_id=receipt.job_id, project_id=receipt.project_id)
 
 

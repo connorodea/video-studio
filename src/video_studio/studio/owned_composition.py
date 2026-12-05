@@ -6,11 +6,13 @@ Both direct qualification and the generic worker use the same fenced publication
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
 import tempfile
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -59,6 +61,10 @@ class CompositionUnavailable(CompositionError):
 
 class CompositionConflict(CompositionError):
     """Another request already used this idempotency key."""
+
+
+class CompositionRetry(CompositionError):
+    """The current attempt committed a retryable failure."""
 
 
 class CompositionQuota(CompositionError):
@@ -166,7 +172,8 @@ def _discard_attempts(db: Session, job: Job, data_dir: Path, through: int) -> No
         path = source_path(data_dir, job.tenant_id, master_id)
         if path.parent.exists() and db.get(Upload, master_id) is None:
             path.unlink(missing_ok=True)
-            path.parent.rmdir()
+            if not any(path.parent.iterdir()):
+                path.parent.rmdir()
         for work in root.glob(f"attempt-{number}-*"):
             if work.is_dir() and not work.is_symlink():
                 shutil.rmtree(work)
@@ -176,7 +183,14 @@ def discard_unpublished(db: Session, job: Job, data_dir: Path) -> None:
     """Retire only this locked job's uncommitted output and release its source reservations."""
     if job.kind != KIND or job.status == JobStatus.SUCCEEDED:
         return
-    _discard_attempts(db, job, data_dir, job.attempts)
+    try:
+        _discard_attempts(db, job, data_dir, job.attempts)
+    except OSError:
+        logging.getLogger(__name__).warning("Will retry composition file cleanup for %s", job.id, exc_info=True)
+        job.options = {**job.options, "_cleanup_pending": True}
+    else:
+        if "_cleanup_pending" in job.options:
+            job.options = {k: v for k, v in job.options.items() if k != "_cleanup_pending"}
     project = db.scalar(
         select(StudioProject)
         .where(
@@ -212,7 +226,9 @@ class OwnedCompositions:
         idempotency_key: str | None = None,
         *,
         source_project_id: UUID | None = None,
+        session: Session | None = None,
     ) -> Receipt:
+        """The owner of a supplied request session commits admission before dispatch."""
         name = name.strip()
         if not 1 <= len(name) <= 200 or (idempotency_key is not None and not 1 <= len(idempotency_key) <= 128):
             raise CompositionError("invalid project name or idempotency key")
@@ -221,7 +237,7 @@ class OwnedCompositions:
         if source_project_id is not None:
             request["source_project_id"] = str(source_project_id)
         request_digest = digest(request)
-        with self.sessions.begin() as db:
+        with self.sessions.begin() if session is None else nullcontext(session) as db:
             tenant = _tenant(db, tenant_id)
             if idempotency_key is not None:
                 prior = db.scalar(select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key))
@@ -251,13 +267,13 @@ class OwnedCompositions:
                     raise CompositionUnavailable("project source unavailable")
             pins = _pins(db, tenant_id, graph)
             duration_ms = sum(pins[str(clip.asset_id)]["duration_ms"] for clip in graph.clips)
-            decision = admit(db, tenant_id, utcnow(), requested_ms=duration_ms)
-            if not decision.allowed:
-                raise CompositionQuota(decision.reason or "job quota exceeded", decision.retry_after_s or 60)
             seconds = duration_ms / 1000
             plan = plan_for(tenant)
             if seconds > min(plan.max_video_seconds, MAX_FRAMES / FPS):
                 raise CompositionError("composition duration exceeds the limit")
+            decision = admit(db, tenant_id, utcnow(), requested_ms=duration_ms)
+            if not decision.allowed:
+                raise CompositionQuota(decision.reason or "job quota exceeded", decision.retry_after_s or 60)
             receipt = Receipt(uuid4(), uuid4())
             db.add(StudioProject(id=receipt.project_id, tenant_id=tenant_id, name=name))
             db.add(
@@ -388,6 +404,7 @@ class OwnedCompositions:
                 return self._publish(tenant_id, job_id, number, graph, candidate, summary, sha)
         except Exception as exc:
             retryable = isinstance(exc, (OSError, SQLAlchemyError))
+            retry_committed = False
             safe = "source unavailable" if isinstance(exc, AudioStageError) else "composition execution failed"
             with self.sessions.begin() as db:
                 job = _job(db, tenant_id, job_id)
@@ -396,19 +413,23 @@ class OwnedCompositions:
                         job.status, job.finished_at = JobStatus.CANCELLED, utcnow()
                     elif retryable and not final_attempt and number < max_attempts():
                         job.status, job.error = JobStatus.QUEUED, safe
+                        retry_committed = True
                     else:
                         job.status, job.error, job.finished_at = JobStatus.FAILED, safe, utcnow()
+                    job.detail = None
                     if job.status in TERMINAL:
                         discard_unpublished(db, job, self.data_dir)
+            if retry_committed:
+                raise CompositionRetry(safe) from exc
             if isinstance(exc, CompositionError):
                 raise
             raise CompositionError(safe) from exc
 
     def _publish(self, tenant_id, job_id, number, graph, candidate, summary, sha) -> dict:
         with self.sessions.begin() as db:
-            tenant = _tenant(db, tenant_id)
             job = _job(db, tenant_id, job_id)
             _current(job, number)
+            tenant = _tenant(db, tenant_id)
             project = _project(db, job)
             if project.upload_id or project.source_job_id or _pins(db, tenant_id, graph) != job.options["_source_pins"]:
                 raise CompositionError("project or source changed before publication")
@@ -482,6 +503,7 @@ class OwnedCompositions:
                 project.id,
             )
             job.result, job.status, job.progress, job.finished_at = result, JobStatus.SUCCEEDED, 1, utcnow()
+            job.detail = None
             db.flush()
             dest.parent.mkdir(parents=True, exist_ok=False)
             try:

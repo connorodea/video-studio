@@ -176,6 +176,8 @@ def test_changed_input_bytes_cannot_publish(inputs):
 
 
 def test_transient_settlement_failure_rolls_back_and_retries(inputs, monkeypatch):
+    from video_studio.jobs import RetryableJobError, execute
+
     service, tenant, graph = inputs
     receipt = service.admit(tenant, "Retry after storage failure", graph, "retry-storage")
     original = owned.os.link
@@ -185,8 +187,8 @@ def test_transient_settlement_failure_rolls_back_and_retries(inputs, monkeypatch
 
     with monkeypatch.context() as patch:
         patch.setattr(owned.os, "link", fail_link)
-        with pytest.raises(owned.CompositionError, match="execution failed"):
-            service.run(tenant, receipt.job_id)
+        with pytest.raises(RetryableJobError, match="execution failed"):
+            execute(receipt.job_id, get_settings(), None, final_attempt=False)
     assert owned.os.link == original
     with service.sessions() as db:
         job = db.get(Job, receipt.job_id)
@@ -205,7 +207,9 @@ def test_transient_settlement_failure_rolls_back_and_retries(inputs, monkeypatch
 def test_public_project_cut_uses_owned_sources_and_worker(inputs, client, make_tenant, monkeypatch):
     from dataclasses import replace
 
-    from video_studio.db import StudioProjectSource
+    from sqlalchemy import create_engine
+
+    from video_studio.db import StudioProjectSource, get_session
     from video_studio.jobs import execute
     from video_studio.quotas import CONCURRENCY_RETRY_S, PLANS
 
@@ -240,7 +244,20 @@ def test_public_project_cut_uses_owned_sources_and_worker(inputs, client, make_t
         for i, asset in enumerate(assets):
             db.add(StudioProjectSource(project_id=original, upload_id=asset, name=f"source-{i}.mp4"))
     headers = {**headers, "Idempotency-Key": "one-cut"}
-    response = client.post(path, headers=headers, json=body)
+    # Authentication and composition admission must fit in one pooled connection.
+    one_connection = create_engine(get_engine().url, pool_size=1, max_overflow=0, pool_timeout=1)
+    sessions = sessionmaker(one_connection, expire_on_commit=False)
+
+    def request_session():
+        with sessions() as db:
+            yield db
+
+    try:
+        with monkeypatch.context() as limited:
+            limited.setitem(client.app.dependency_overrides, get_session, request_session)
+            response = client.post(path, headers=headers, json=body)
+    finally:
+        one_connection.dispose()
     assert response.status_code == 202, response.text
     receipt = response.json()
     job_id = UUID(receipt["job_id"])
@@ -342,6 +359,75 @@ execute(UUID(sys.argv[1]), get_settings(), None, True)
         assert execute(cut.job_id, get_settings(), None, True) == JobStatus.SUCCEEDED
         assert execute(cut.job_id, get_settings(), None, True) == JobStatus.SUCCEEDED
         winner = service.verify(tenant, cut.job_id)
+        with service.sessions() as db:
+            assert db.get_one(Job, cut.job_id).detail is None
         assert source_path(service.data_dir, tenant, UUID(winner["master_upload_id"])).is_file()
     assert not orphan.parent.exists() and not list(root.glob("attempt-*"))
     assert len(list(orphan.parent.parent.glob("*/source"))) == (2 if last_attempt else 3)
+
+
+def test_stale_worker_does_not_schedule_another_workers_retry(inputs, monkeypatch):
+    from video_studio.jobs import execute
+
+    service, tenant, graph = inputs
+    cut = service.admit(tenant, "Fenced retry", graph)
+
+    def superseded(*args, **kwargs):
+        with service.sessions.begin() as db:
+            job = db.get_one(Job, cut.job_id)
+            job.status, job.attempts = JobStatus.QUEUED, job.attempts + 1
+        raise owned.CompositionError("composition attempt is no longer current")
+
+    monkeypatch.setattr(owned.OwnedCompositions, "run_claimed", superseded)
+    assert execute(cut.job_id, get_settings(), None, True) == JobStatus.QUEUED
+
+
+def test_file_cleanup_retries_after_terminal_state_commits(inputs, monkeypatch):
+    from video_studio.jobs import reap_stale
+
+    service, tenant, graph = inputs
+    cut = service.admit(tenant, "Cleanup retry", graph)
+    with service.sessions.begin() as db:
+        job = db.get_one(Job, cut.job_id)
+        job.attempts = 1
+        orphan = source_path(service.data_dir, tenant, owned._attempt_master(job, 1))
+        orphan.parent.mkdir(parents=True)
+        orphan.write_bytes(b"unpublished attempt")
+
+    with monkeypatch.context() as denied:
+
+        def refuse(*args):
+            raise PermissionError("storage temporarily read-only")
+
+        denied.setattr(owned, "_discard_attempts", refuse)
+        assert service.cancel(tenant, cut.job_id) == JobStatus.CANCELLED
+
+    with service.sessions() as db:
+        assert db.get_one(Job, cut.job_id).options["_cleanup_pending"]
+        assert db.get_one(StudioProject, cut.project_id).deleted_at is not None
+    assert orphan.exists()
+    reap_stale()
+    assert not orphan.exists()
+    with service.sessions() as db:
+        assert "_cleanup_pending" not in db.get_one(Job, cut.job_id).options
+
+
+def test_hard_duration_cap_takes_precedence_over_remaining_quota(inputs, monkeypatch):
+    from dataclasses import replace
+
+    from video_studio.quotas import PLANS
+
+    service, tenant, graph = inputs
+    monkeypatch.setitem(PLANS, "business", replace(PLANS["business"], max_video_seconds=1, monthly_render_seconds=1))
+    with pytest.raises(owned.CompositionError, match="composition duration exceeds the limit"):
+        service.admit(tenant, "Too long", graph)
+
+
+def test_fenced_publication_exits_before_acquiring_the_tenant_lock(inputs, monkeypatch):
+    service, tenant, graph = inputs
+    cut = service.admit(tenant, "Fenced publication", graph)
+    with service.sessions.begin() as db:
+        db.get_one(Job, cut.job_id).attempts = 2
+    monkeypatch.setattr(owned, "_tenant", lambda *args: pytest.fail("stale publication acquired the tenant lock"))
+    with pytest.raises(owned.CompositionError, match="no longer current"):
+        service._publish(tenant, cut.job_id, 1, graph, None, {}, "")
