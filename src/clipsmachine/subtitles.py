@@ -27,7 +27,7 @@ def normalize_cues(cues, lo: float = 0.0, hi: float | None = None):
     lo_ms = max(0, math.ceil(lo * 1000 - 1e-6))
     hi_ms = None if hi is None else math.floor(hi * 1000 + 1e-6)
     out, prev_end = [], lo_ms
-    for start, end, text in cues:
+    for start, end, text in sorted(cues, key=lambda c: (c[0], c[1])):
         text = (text or "").strip()
         start_ms = max(round(start * 1000), lo_ms, prev_end)
         end_ms = round(end * 1000)

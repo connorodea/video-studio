@@ -50,15 +50,29 @@ class VideoInfo:
     duration: float
 
 
-def _stream_seconds(stream: dict) -> float:
-    if stream.get("duration") not in (None, "N/A"):
-        return float(stream["duration"])
-    tags = stream.get("tags") or {}
-    hms = tags.get("DURATION") or tags.get("duration")
-    if hms:
-        h, m, sec = hms.split(":")
-        return int(h) * 3600 + int(m) * 60 + float(sec)
-    return 0.0
+def _stream_ms(stream: dict) -> int:
+    """A stream's length in ms, read like video_studio.ingest.stream_duration_ms."""
+    try:
+        if stream.get("duration") not in (None, "", "N/A"):
+            return round(float(stream["duration"]) * 1000)
+        tags = {k.upper(): v for k, v in (stream.get("tags") or {}).items()}
+        h, m, sec = str(tags["DURATION"]).split(":")
+        return round((int(h) * 3600 + int(m) * 60 + float(sec)) * 1000)
+    except (KeyError, TypeError, ValueError):
+        return 0
+
+
+def _fps(stream: dict) -> float:
+    """Frame rate as video_studio.ingest reads it: avg, then r_frame_rate, 1-240."""
+    for key in ("avg_frame_rate", "r_frame_rate"):
+        num, _, den = str(stream.get(key, "0/1")).partition("/")
+        try:
+            value = float(num) / float(den or 1)
+        except (ValueError, ZeroDivisionError):
+            continue
+        if 1 <= value <= 240:
+            return round(value, 3)
+    return 30.0
 
 
 def playback_window(path: str) -> tuple[float, float]:
@@ -71,18 +85,22 @@ def playback_window(path: str) -> tuple[float, float]:
         _run(["ffprobe", "-v", "error", "-show_entries", "format=start_time:stream", "-of", "json", path]).stdout
     )
     streams = data.get("streams") or []
-    video = next(s for s in streams if s.get("codec_type") == "video")
-    audio = next(s for s in streams if s.get("codec_type") == "audio")
-    num, _, den = (video.get("avg_frame_rate") or "30/1").partition("/")
-    fps = float(num) / float(den or 1) if float(num or 0) else 30.0
-    frame = round(1000 / fps) / 1000
-    rate = int(audio.get("sample_rate") or 0)
-    pad = max(frame, round(1024000 / rate) / 1000) if rate > 0 else frame
+    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if video is None:
+        raise MediaError(f"no video stream in {path}")
+    # Whole milliseconds, each part rounded before summing, exactly like the bridge.
+    frame = round(1000 / _fps(video))
     origin = float((data.get("format") or {}).get("start_time") or 0)
-    v0 = float(video.get("start_time") or 0) - origin
-    a0 = float(audio.get("start_time") or 0) - origin
-    first = max(0.0, v0 - frame, a0 - pad)
-    last = min(v0 + _stream_seconds(video) + frame, a0 + _stream_seconds(audio) + pad)
+    v0 = round(1000 * (float(video.get("start_time") or 0) - origin))
+    first, last = max(0, v0 - frame), v0 + _stream_ms(video) + frame
+    if audio is not None:  # silent clips are bounded by the picture alone
+        rate = int(audio.get("sample_rate") or 0)
+        pad = max(frame, round(1024000 / rate)) if rate > 0 else frame
+        a0 = round(1000 * (float(audio.get("start_time") or 0) - origin))
+        first = max(first, a0 - pad)
+        last = min(last, a0 + _stream_ms(audio) + pad)
+    first, last = first / 1000, last / 1000
     return first, last
 
 

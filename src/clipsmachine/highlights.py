@@ -252,7 +252,9 @@ def pick_llm(transcript, n, min_dur, max_dur, *, base_url, api_key, model, retri
             continue
         data = _extract_json(content)
         raw = data.get("clips") if isinstance(data, dict) else data
-        clips = _validate_llm_clips(raw, transcript.duration or _dur(transcript), min_dur, max_dur, n)
+        valid = _validate_llm_clips(raw, transcript.duration or _dur(transcript), min_dur, max_dur, len(raw or []))
+        spoken = [c for c in valid if any(seg.end > c.start and seg.start < c.end for seg in transcript.segments)]
+        clips = _select_non_overlapping(spoken, n)
         if clips:
             return clips
     return []

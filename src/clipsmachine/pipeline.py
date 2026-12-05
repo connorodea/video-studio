@@ -107,14 +107,20 @@ def run(source: str, opts: Options) -> Result:
         else:  # simple
             overlays = captions.render_overlays(cues, media.VERTICAL_W, png_dir)
 
-        out = os.path.join(clip_dir, f"clip_{i:02d}_{safe}.mp4")
-        media.cut_vertical_clip(video_path, c.start, c.end - c.start, out, overlays=overlays, reframe=opts.reframe)
+        name = f"clip_{i:02d}_{safe}"
+        # Render into scratch first; a clip reaches clips/ only with valid captions.
+        scratch = os.path.join(audio_dir, f"{name}.mp4")
+        media.cut_vertical_clip(video_path, c.start, c.end - c.start, scratch, overlays=overlays, reframe=opts.reframe)
 
         # Keep the SRT inside the span where the encoded clip has both picture and sound.
-        first, last = media.playback_window(out)
+        first, last = media.playback_window(scratch)
         cues = subtitles.normalize_cues(cues, first, last)
-        srt = os.path.join(sub_dir, f"clip_{i:02d}_{safe}.srt")
-        subtitles.write_srt(cues, srt)
+        if not cues:
+            _log(f"      - skipped {c.start:.1f}-{c.end:.1f}s: no captions inside the encoded clip")
+            continue
+        subtitles.write_srt(cues, os.path.join(sub_dir, f"{name}.srt"))
+        out = os.path.join(clip_dir, f"{name}.mp4")
+        os.replace(scratch, out)
         clip_files.append(out)
         _log(f"      ✓ {out}  ({len(cues)} captions)")
 

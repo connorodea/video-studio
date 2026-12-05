@@ -145,4 +145,119 @@ def test_playback_window_matches_the_bridge_arithmetic(monkeypatch):
     monkeypatch.setattr(media, "_run", lambda cmd: SimpleNamespace(stdout=__import__("json").dumps(probe)))
     first, last = media.playback_window("clip.mp4")
     assert first == 0.0
-    assert last == round(0.02322 + 12.7 + 0.033, 6) or abs(last - (0.02322 + 12.7 + 0.033)) < 1e-6
+    assert round(last * 1000) == 12756  # bridge: round(23.22) + 12700 + 33
+
+
+# Second review round (agy re-check, 2026-12-05).
+
+
+def _fake_probe(monkeypatch, probe):
+    import json
+    from types import SimpleNamespace
+
+    from clipsmachine import media
+
+    monkeypatch.setattr(media, "_run", lambda cmd: SimpleNamespace(stdout=json.dumps(probe)))
+    return media
+
+
+def test_playback_window_handles_silent_video(monkeypatch):
+    media = _fake_probe(
+        monkeypatch,
+        {
+            "format": {"start_time": "0"},
+            "streams": [{"codec_type": "video", "start_time": "0", "duration": "10", "avg_frame_rate": "30/1"}],
+        },
+    )
+    assert media.playback_window("x.mp4") == (0.0, 10.033)
+
+
+def test_playback_window_uses_studio_frame_rate_rule(monkeypatch):
+    video = {
+        "codec_type": "video",
+        "start_time": "0",
+        "duration": "10",
+        "avg_frame_rate": "30/0",
+        "r_frame_rate": "60/1",
+    }
+    media = _fake_probe(monkeypatch, {"format": {"start_time": "0"}, "streams": [video]})
+    assert media.playback_window("x.mp4") == (0.0, 10.017)  # 60 fps frame, no ZeroDivisionError
+
+
+def test_unsorted_cues_are_ordered_not_dropped():
+    cues = subtitles.normalize_cues([(2.0, 3.0, "b"), (0.5, 1.5, "a")], 0.0, 10.0)
+    assert [c[2] for c in cues] == ["a", "b"]
+
+
+def test_clip_whose_captions_fall_outside_the_encoded_file_is_not_published(monkeypatch, tmp_path):
+    from clipsmachine import download, media, pipeline, transcribe
+
+    src = tmp_path / "talk.mp4"
+    src.write_bytes(b"x")
+    monkeypatch.setattr(download, "resolve_source", lambda source, raw: (str(src), "talk"))
+    monkeypatch.setattr(media, "probe_duration", lambda path: 30.0)
+    monkeypatch.setattr(media, "extract_audio", lambda video, wav: wav)
+    monkeypatch.setattr(transcribe, "transcribe", lambda wav, model_name: _transcript())
+    monkeypatch.setattr(media, "cut_vertical_clip", lambda *a, **k: Path(a[3]).write_bytes(b"mp4"))
+    monkeypatch.setattr(media, "playback_window", lambda path: (0.0, 0.0001))  # captions cannot fit
+
+    opts = pipeline.Options(num_clips=2, min_duration=5, max_duration=12, output_root=str(tmp_path / "out"))
+    result = pipeline.run(str(src), opts)
+
+    assert result.clip_files == []
+    out = tmp_path / "out" / "talk"
+    assert not list((out / "clips").glob("*.mp4"))
+    assert not list((out / "subtitles").glob("*.srt"))
+
+
+def test_silent_llm_windows_fall_back_to_heuristic(monkeypatch):
+    import httpx
+
+    class Reply:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "choices": [{"message": {"content": '{"clips": [{"start": 500, "end": 520, "title": "silence"}]}'}}]
+            }
+
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: Reply())
+    tx = _transcript()
+    tx.duration = 600.0
+    clips = highlights.pick_clips(tx, 2, 5, 12, picker="llm", base_url="http://x", api_key="", model="m")
+    assert clips and all(c.end <= 40 for c in clips)  # heuristic picks inside the speech
+
+
+# Third review round (agy, 2026-12-05).
+
+
+def test_playback_window_rounds_like_the_bridge_on_half_millisecond_ties(monkeypatch):
+    video = {"codec_type": "video", "start_time": "0.0", "duration": "10.001", "avg_frame_rate": "30/1"}
+    audio = {"codec_type": "audio", "start_time": "0.0005", "duration": "10.0005", "sample_rate": "44100"}
+    media = _fake_probe(monkeypatch, {"format": {"start_time": "0.0"}, "streams": [video, audio]})
+    first, last = media.playback_window("x.mp4")
+    assert round(last * 1000) == 10033  # bridge: 0 + 10000 + 33
+
+
+def test_silent_llm_windows_do_not_crowd_out_spoken_ones(monkeypatch):
+    import httpx
+
+    picks = [
+        {"start": 500, "end": 510, "title": "Silent 1", "score": 0.9},
+        {"start": 520, "end": 530, "title": "Silent 2", "score": 0.8},
+        {"start": 0, "end": 10, "title": "Real Speech", "score": 0.7},
+    ]
+
+    class Reply:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": __import__("json").dumps({"clips": picks})}}]}
+
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: Reply())
+    tx = _transcript()
+    tx.duration = 600.0
+    clips = highlights.pick_llm(tx, 2, 5, 12, base_url="http://x", api_key="", model="m")
+    assert [c.title for c in clips] == ["Real Speech"]
