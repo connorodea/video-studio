@@ -261,3 +261,26 @@ def test_silent_llm_windows_do_not_crowd_out_spoken_ones(monkeypatch):
     tx.duration = 600.0
     clips = highlights.pick_llm(tx, 2, 5, 12, base_url="http://x", api_key="", model="m")
     assert [c.title for c in clips] == ["Real Speech"]
+
+
+def test_overlapping_silent_pick_does_not_evict_spoken_pick(monkeypatch):
+    import json
+
+    import httpx
+
+    picks = [
+        {"start": 5.0, "end": 20.0, "title": "Silent Tail", "score": 0.9},
+        {"start": 0.0, "end": 15.0, "title": "Spoken Clip", "score": 0.7},
+    ]
+
+    class Reply:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": json.dumps({"clips": picks})}}]}
+
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: Reply())
+    tx = Transcript([Segment(0.0, 5.0, "Important speech here.", [])], "en", duration=30.0)
+    clips = highlights.pick_llm(tx, 2, 5, 20, base_url="http://x", api_key="", model="m")
+    assert [c.title for c in clips] == ["Spoken Clip"]

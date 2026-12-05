@@ -217,7 +217,7 @@ def _validate_llm_clips(raw, duration, min_dur, max_dur, n):
                 score=float(_coerce_float(item.get("score")) or 1.0),
             )
         )
-    return _select_non_overlapping(clips, n)
+    return clips  # callers filter, then pick the top n once
 
 
 def pick_llm(transcript, n, min_dur, max_dur, *, base_url, api_key, model, retries=3):
@@ -252,7 +252,8 @@ def pick_llm(transcript, n, min_dur, max_dur, *, base_url, api_key, model, retri
             continue
         data = _extract_json(content)
         raw = data.get("clips") if isinstance(data, dict) else data
-        valid = _validate_llm_clips(raw, transcript.duration or _dur(transcript), min_dur, max_dur, len(raw or []))
+        valid = _validate_llm_clips(raw, transcript.duration or _dur(transcript), min_dur, max_dur, n)
+        # Drop silent windows before resolving overlaps, so they cannot evict spoken ones.
         spoken = [c for c in valid if any(seg.end > c.start and seg.start < c.end for seg in transcript.segments)]
         clips = _select_non_overlapping(spoken, n)
         if clips:
