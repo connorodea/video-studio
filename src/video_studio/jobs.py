@@ -92,6 +92,10 @@ def _claim(job_id: uuid.UUID) -> Job | None:
             return None
         # A requeued editing job must observe confirmation from its already-started native turn.
         if job.cancel_requested and job.agent_run_id is None:
+            if job.kind == "owned_composition":
+                from video_studio.studio.owned_composition import discard_unpublished as discard_cut
+
+                discard_cut(db, job, get_settings().data_dir)
             if job.kind == "studio_import" and (job.options or {}).get("_composition"):
                 from video_studio.studio.comp_import import discard_unpublished
 
@@ -115,6 +119,10 @@ def _claim(job_id: uuid.UUID) -> Job | None:
             job.error = job.error or WORKER_LOST_ERROR
             job.detail = "attempt limit reached"
             attempts = job.attempts
+            if job.kind == "owned_composition":
+                from video_studio.studio.owned_composition import discard_unpublished as discard_cut
+
+                discard_cut(db, job, get_settings().data_dir)
         else:
             if job.status == JobStatus.QUEUED:
                 from video_studio.db import Tenant
@@ -168,6 +176,13 @@ def reap_stale(stale_after_s: int = STALE_AFTER_S) -> list[uuid.UUID]:
             )
             .returning(Job.id)
         ).all()
+        if failed:
+            from video_studio.studio.owned_composition import discard_unpublished
+
+            for job in db.scalars(
+                select(Job).where(Job.id.in_([r[0] for r in failed]), Job.kind == "owned_composition")
+            ):
+                discard_unpublished(db, job, get_settings().data_dir)
         rows = db.execute(
             update(Job)
             .where(Job.status == JobStatus.RUNNING, stale)
@@ -525,6 +540,23 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
     log.info("job started", extra={"attempt": job.attempts})
     from video_studio.templates import Look, get_template
 
+    if job.kind == "owned_composition":
+        from sqlalchemy.orm import sessionmaker
+
+        from video_studio.db import get_engine
+        from video_studio.studio.owned_composition import CompositionError, OwnedCompositions
+
+        service = OwnedCompositions(sessionmaker(get_engine()), settings.data_dir)
+        try:
+            with _Heartbeat(job.id, job.attempts):
+                service.run_claimed(job.tenant_id, job.id, job.attempts, job.options, final_attempt=final_attempt)
+        except CompositionError:
+            with session_scope() as db:
+                state = db.get_one(Job, job.id).status
+            if state == JobStatus.QUEUED:
+                raise RetryableJobError("composition execution failed") from None
+            return state
+        return JobStatus.SUCCEEDED
     if job.kind == "studio_publish":
         from video_studio.descript_publish_worker import run_claimed
 

@@ -1,28 +1,22 @@
-"""Private local qualification of source compositions on an isolated PostgreSQL DB without generic workers.
+"""Compose verified original uploads into a separate editable project.
 
-Construct OwnedCompositions(sessionmaker(isolated_engine), isolated_data_directory). Call admit with the
-authenticated tenant ID and READY upload UUIDs in a CompositionPlan, then run and verify by tenant/job ID.
-The caller provisions the database and storage. This module never enqueues work or registers an HTTP route.
-The generic lost-job worker must not run against this database. Named source reservations use the native
-ready-upload TTL while a job awaits publication. A live published project keeps its original uploads and
-master. Explicit native deletion can still remove the bytes. Crash-orphaned bytes belong to the disposable store.
-
-One or two distinct videos, at most 150 MiB of distinct input bytes, filesystem storage, one flat composition.
-The compiler limits the output to 64 full-source clips and four minutes at 30 fps. Tenant quotas also apply.
+The Studio endpoint restricts admission to the source project inventory.
+Both direct qualification and the generic worker use the same fenced publication.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import shutil
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -47,9 +41,10 @@ from video_studio.quotas import check_upload, check_upload_storage
 from video_studio.storage import job_dir
 from video_studio.studio import usage as meter
 from video_studio.studio.editing_workflow import digest
+from video_studio.studio.project_media import project_uploads, source_file
 from video_studio.studio.source_composition import FPS, MAX_FRAMES, CompositionPlan, render_composition
 from video_studio.studio.sources import probe
-from video_studio.usage import admit, current_usage, plan_for
+from video_studio.usage import RESERVED_RENDER_MS, admit, current_usage, plan_for
 
 KIND = "owned_composition"
 
@@ -58,10 +53,23 @@ class CompositionError(ValueError):
     """A safe failure message for this private operator service."""
 
 
+class CompositionUnavailable(CompositionError):
+    """The project or requested source is unavailable."""
+
+
+class CompositionConflict(CompositionError):
+    """Another request already used this idempotency key."""
+
+
+class CompositionQuota(CompositionError):
+    """The tenant cannot admit another composition."""
+
+
 @dataclass(frozen=True)
 class Receipt:
     job_id: UUID
     project_id: UUID
+    replayed: bool = field(default=False, compare=False)
 
 
 def _tenant(db: Session, tenant_id: UUID) -> Tenant:
@@ -142,6 +150,48 @@ def _current(job: Job, number: int) -> None:
         raise CompositionError("composition attempt is no longer current")
 
 
+def _attempt_master(job: Job, number: int) -> UUID:
+    # The persisted job ID and attempt identify the storage path even after transaction rollback.
+    return uuid5(job.id, f"master-{number}")
+
+
+def _discard_attempts(db: Session, job: Job, data_dir: Path, through: int) -> None:
+    root = job_dir(data_dir, job.tenant_id, job.id)
+    for number in range(1, through + 1):
+        master_id = _attempt_master(job, number)
+        path = source_path(data_dir, job.tenant_id, master_id)
+        if path.parent.exists() and db.get(Upload, master_id) is None:
+            path.unlink(missing_ok=True)
+            path.parent.rmdir()
+        for work in root.glob(f"attempt-{number}-*"):
+            if work.is_dir() and not work.is_symlink():
+                shutil.rmtree(work)
+
+
+def discard_unpublished(db: Session, job: Job, data_dir: Path) -> None:
+    """Retire only this locked job's uncommitted output and release its source reservations."""
+    if job.kind != KIND or job.status == JobStatus.SUCCEEDED:
+        return
+    _discard_attempts(db, job, data_dir, job.attempts)
+    project = db.scalar(
+        select(StudioProject)
+        .where(
+            StudioProject.id == UUID(job.options["project_id"]),
+            StudioProject.tenant_id == job.tenant_id,
+            StudioProject.upload_id.is_(None),
+            StudioProject.source_job_id.is_(None),
+        )
+        .with_for_update()
+    )
+    if project is not None:
+        project.deleted_at = project.deleted_at or utcnow()
+        db.execute(
+            delete(StudioProjectSource).where(
+                StudioProjectSource.project_id == project.id, StudioProjectSource.pending_job_id == job.id
+            )
+        )
+
+
 class OwnedCompositions:
     def __init__(self, sessions: sessionmaker[Session], data_dir: Path):
         self.sessions = sessions
@@ -150,33 +200,60 @@ class OwnedCompositions:
             if db.get_bind().dialect.name != "postgresql":
                 raise CompositionError("qualification requires PostgreSQL row locks")
 
-    def admit(self, tenant_id: UUID, name: str, graph: CompositionPlan, idempotency_key: str | None = None) -> Receipt:
+    def admit(
+        self,
+        tenant_id: UUID,
+        name: str,
+        graph: CompositionPlan,
+        idempotency_key: str | None = None,
+        *,
+        source_project_id: UUID | None = None,
+    ) -> Receipt:
         name = name.strip()
         if not 1 <= len(name) <= 200 or (idempotency_key is not None and not 1 <= len(idempotency_key) <= 128):
             raise CompositionError("invalid project name or idempotency key")
         plan_json = graph.model_dump(mode="json")
-        request_digest = digest({"name": name, "graph": plan_json})
+        request = {"name": name, "graph": plan_json}
+        if source_project_id is not None:
+            request["source_project_id"] = str(source_project_id)
+        request_digest = digest(request)
         with self.sessions.begin() as db:
             tenant = _tenant(db, tenant_id)
             if idempotency_key is not None:
                 prior = db.scalar(select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key))
                 if prior is not None:
                     if prior.kind != KIND or (prior.options or {}).get("_request_digest") != request_digest:
-                        raise CompositionError("idempotency key already used for a different request")
-                    return Receipt(prior.id, UUID(prior.options["project_id"]))
-            decision = admit(db, tenant_id, utcnow())
-            if not decision.allowed:
-                raise CompositionError(decision.reason or "job quota exceeded")
+                        raise CompositionConflict("idempotency key already used for a different request")
+                    return Receipt(prior.id, UUID(prior.options["project_id"]), replayed=True)
+            source_names = {}
+            if source_project_id is not None:
+                project = db.scalar(
+                    select(StudioProject)
+                    .where(
+                        StudioProject.id == source_project_id,
+                        StudioProject.tenant_id == tenant_id,
+                        StudioProject.deleted_at.is_(None),
+                    )
+                    .with_for_update()
+                )
+                if project is None:
+                    raise CompositionUnavailable("source project unavailable")
+                wanted = {clip.asset_id for clip in graph.clips}
+                rows = db.execute(
+                    project_uploads(tenant_id).where(StudioProject.id == project.id, Upload.id.in_(wanted))
+                )
+                source_names = {row.asset_id: source_file(row).name for row in rows}
+                if source_names.keys() != wanted:
+                    raise CompositionUnavailable("project source unavailable")
             pins = _pins(db, tenant_id, graph)
-            seconds = sum(pins[str(clip.asset_id)]["duration_ms"] for clip in graph.clips) / 1000
+            duration_ms = sum(pins[str(clip.asset_id)]["duration_ms"] for clip in graph.clips)
+            decision = admit(db, tenant_id, utcnow(), requested_ms=duration_ms)
+            if not decision.allowed:
+                raise CompositionQuota(decision.reason or "job quota exceeded")
+            seconds = duration_ms / 1000
             plan = plan_for(tenant)
             if seconds > min(plan.max_video_seconds, MAX_FRAMES / FPS):
                 raise CompositionError("composition duration exceeds the limit")
-            if (
-                current_usage(db, tenant, utcnow(), include_reserved=True).render_seconds_used + seconds
-                > plan.monthly_render_seconds
-            ):
-                raise CompositionError("composition exceeds remaining render quota")
             receipt = Receipt(uuid4(), uuid4())
             db.add(StudioProject(id=receipt.project_id, tenant_id=tenant_id, name=name))
             db.add(
@@ -189,7 +266,9 @@ class OwnedCompositions:
                     options={
                         "project_id": str(receipt.project_id),
                         "_request_digest": request_digest,
+                        RESERVED_RENDER_MS: duration_ms,
                         "_graph": plan_json,
+                        **({"source_project_id": str(source_project_id)} if source_project_id else {}),
                         "_source_pins": pins,
                     },
                 )
@@ -198,7 +277,7 @@ class OwnedCompositions:
             names = set()
             for ref in pins:
                 upload = db.get_one(Upload, UUID(ref))
-                display_name = clean_filename(upload.filename)
+                display_name = source_names.get(upload.id) or clean_filename(upload.filename)
                 if display_name in names:
                     raise CompositionError("source filenames conflict in this project")
                 names.add(display_name)
@@ -217,6 +296,7 @@ class OwnedCompositions:
             job = _job(db, tenant_id, job_id)
             if job.status not in TERMINAL:
                 job.cancel_requested, job.status, job.finished_at = True, JobStatus.CANCELLED, utcnow()
+                discard_unpublished(db, job, self.data_dir)
             return job.status
 
     def _claim(self, tenant_id: UUID, job_id: UUID) -> tuple[int, dict] | None:
@@ -244,6 +324,7 @@ class OwnedCompositions:
             else:
                 reason = "composition attempt limit reached"
                 job.status, job.error, job.finished_at = JobStatus.FAILED, reason, now
+            discard_unpublished(db, job, self.data_dir)
         raise CompositionError(reason)
 
     def run(self, tenant_id: UUID, job_id: UUID, *, timeout_s: int = 900) -> dict:
@@ -254,6 +335,10 @@ class OwnedCompositions:
         if claim is None:
             return self.verify(tenant_id, job_id)
         number, options = claim
+        return self.run_claimed(tenant_id, job_id, number, options, timeout_s=timeout_s)
+
+    def run_claimed(self, tenant_id, job_id, number, options, *, timeout_s=900, final_attempt=False):
+        """Render the attempt already claimed by the caller."""
         next_update = 0.0
 
         def heartbeat(fraction: float, *, force: bool = False) -> None:
@@ -268,11 +353,15 @@ class OwnedCompositions:
         try:
             graph = CompositionPlan.model_validate(options["_graph"])
             with self.sessions.begin() as db:
+                job = _job(db, tenant_id, job_id)
+                _current(job, number)
+                _discard_attempts(db, job, self.data_dir, number - 1)
                 if _pins(db, tenant_id, graph) != options["_source_pins"]:
                     raise CompositionError("source changed since admission")
-            root = job_dir(self.data_dir, tenant_id, job_id)
-            root.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(prefix=f"attempt-{number}-", dir=root) as work:
+                root = job_dir(self.data_dir, tenant_id, job_id)
+                root.mkdir(parents=True, exist_ok=True)
+                scratch = tempfile.TemporaryDirectory(prefix=f"attempt-{number}-", dir=root)
+            with scratch as work:
                 directory = Path(work)
                 sources = {}
                 for ref, pin in options["_source_pins"].items():
@@ -301,10 +390,12 @@ class OwnedCompositions:
                 if job.status == JobStatus.RUNNING and job.attempts == number:
                     if job.cancel_requested:
                         job.status, job.finished_at = JobStatus.CANCELLED, utcnow()
-                    elif retryable and number < max_attempts():
+                    elif retryable and not final_attempt and number < max_attempts():
                         job.status, job.error = JobStatus.QUEUED, safe
                     else:
                         job.status, job.error, job.finished_at = JobStatus.FAILED, safe, utcnow()
+                    if job.status in TERMINAL:
+                        discard_unpublished(db, job, self.data_dir)
             if isinstance(exc, CompositionError):
                 raise
             raise CompositionError(safe) from exc
@@ -333,12 +424,15 @@ class OwnedCompositions:
             seconds = summary["duration_ms"] / 1000
             if (
                 seconds > plan.max_video_seconds
-                or current_usage(db, tenant, utcnow(), include_reserved=True).render_seconds_used + seconds
+                or current_usage(
+                    db, tenant, utcnow(), include_reserved=True, exclude_reservation=job.id
+                ).render_seconds_used
+                + seconds
                 > plan.monthly_render_seconds
             ):
                 raise CompositionError("master exceeds render quota")
             # A new immutable address for every winning attempt. The DB is the single publication pointer.
-            artifact_id = uuid4()
+            artifact_id = _attempt_master(job, number)
             dest = source_path(self.data_dir, tenant_id, artifact_id)
             db.add(
                 Upload(
@@ -391,6 +485,8 @@ class OwnedCompositions:
             except OSError:
                 dest.parent.rmdir()
                 raise
+            # A crash after commit must not strand pinned input copies.
+            shutil.rmtree(candidate.parent)
             return result
 
     def verify(self, tenant_id: UUID, job_id: UUID) -> dict:

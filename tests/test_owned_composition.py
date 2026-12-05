@@ -171,7 +171,7 @@ def test_changed_input_bytes_cannot_publish(inputs):
         service.run(tenant, receipt.job_id)
     with service.sessions() as db:
         assert db.get(Job, receipt.job_id).status == JobStatus.FAILED
-        assert db.get(StudioProject, receipt.project_id).upload_id is None
+        assert db.get(StudioProject, receipt.project_id).deleted_at is not None
         assert not db.scalars(select(StudioUsage).where(StudioUsage.job_id == receipt.job_id)).all()
 
 
@@ -200,3 +200,140 @@ def test_transient_settlement_failure_rolls_back_and_retries(inputs, monkeypatch
     with service.sessions() as db:
         assert db.get(Job, receipt.job_id).attempts == 2
         assert len(db.scalars(select(StudioUsage).where(StudioUsage.job_id == receipt.job_id)).all()) == 2
+
+
+def test_public_project_cut_uses_owned_sources_and_worker(inputs, client, make_tenant, monkeypatch):
+    from video_studio.db import StudioProjectSource
+    from video_studio.jobs import execute
+
+    service, tenant, graph = inputs
+    _, foreign_headers = make_tenant("foreign")
+    # Give the public client its own tenant and identical real input bytes.
+    caller, headers = make_tenant("public cut", plan="business")
+    caller = UUID(caller)
+    assets = []
+    for clip in graph.clips[:2]:
+        with service.sessions() as db:
+            name = db.get_one(Upload, clip.asset_id).filename
+        raw = source_path(service.data_dir, tenant, clip.asset_id).read_bytes()
+        assets.append(UUID(upload(client, headers, raw, name)["id"]))
+    source, other = assets
+    with service.sessions.begin() as db:
+        project = StudioProject(tenant_id=caller, upload_id=source, name="Original")
+        db.add(project)
+        db.flush()
+        original = project.id
+    path = f"/v1/studio/projects/{original}/compositions"
+    body = {
+        "name": "Cut",
+        "graph": {"width": 128, "height": 96, "clips": [{"asset_id": str(x)} for x in (other, source, other)]},
+    }
+    dispatched = []
+    monkeypatch.setattr("video_studio.worker.enqueue", dispatched.append)
+    assert client.post(path, headers=foreign_headers, json=body).status_code == 404
+    assert client.post(path, headers=headers, json=body).status_code == 404
+    assert not dispatched
+    with service.sessions.begin() as db:
+        for i, asset in enumerate(assets):
+            db.add(StudioProjectSource(project_id=original, upload_id=asset, name=f"source-{i}.mp4"))
+    headers = {**headers, "Idempotency-Key": "one-cut"}
+    response = client.post(path, headers=headers, json=body)
+    assert response.status_code == 202, response.text
+    receipt = response.json()
+    job_id = UUID(receipt["job_id"])
+    assert UUID(receipt["project_id"]) != original
+    assert client.post(path, headers=headers, json=body).json() == receipt
+    assert client.post(path, headers=headers, json={**body, "name": "Different"}).status_code == 409
+    assert dispatched == [job_id]
+    assert execute(job_id, get_settings(), None, final_attempt=True) == JobStatus.SUCCEEDED
+    assert execute(job_id, get_settings(), None, final_attempt=True) == JobStatus.SUCCEEDED
+    result = service.verify(caller, job_id)
+    assert [item["asset_id"] for item in result["graph"]["clips"]] == [str(x) for x in (other, source, other)]
+    with service.sessions() as db:
+        assert db.get_one(StudioProject, original).upload_id == source
+
+    # A submitted receipt remains recoverable when its original project disappears.
+    cancel_headers = {**headers, "Idempotency-Key": "cancel-cut"}
+    cancelled = client.post(path, headers=cancel_headers, json=body)
+    assert cancelled.status_code == 202
+    pending = cancelled.json()
+    assert client.post(f"/v1/jobs/{pending['job_id']}/cancel", headers=headers).status_code == 200
+    assert client.get(f"/v1/studio/projects/{pending['project_id']}", headers=headers).status_code == 404
+    with service.sessions.begin() as db:
+        assert db.get_one(StudioProject, original).deleted_at is None
+        assert not db.scalars(
+            select(StudioProjectSource).where(StudioProjectSource.pending_job_id == UUID(pending["job_id"]))
+        ).all()
+        db.get_one(StudioProject, original).deleted_at = utcnow()
+    assert client.post(path, headers=headers, json=body).json() == receipt
+    assert client.post(path, headers=headers, json={**body, "name": "different"}).status_code == 409
+
+
+def test_queued_cuts_reserve_capacity_and_settle_once(inputs, monkeypatch):
+    from dataclasses import replace
+
+    from video_studio.quotas import PLANS
+
+    service, tenant, graph = inputs
+    monkeypatch.setitem(PLANS, "business", replace(PLANS["business"], monthly_render_seconds=4))
+    cut = service.admit(tenant, "First", graph)
+    with pytest.raises(owned.CompositionQuota, match="monthly render quota"):
+        service.admit(tenant, "Over capacity", graph)
+    service.cancel(tenant, cut.job_id)
+    winner = service.admit(tenant, "Uses freed capacity", graph)
+    assert service.run(tenant, winner.job_id) == service.verify(tenant, winner.job_id)
+    with pytest.raises(owned.CompositionQuota, match="monthly render quota"):
+        service.admit(tenant, "Already used", graph)
+
+
+@pytest.mark.parametrize("last_attempt", [False, True])
+def test_process_exit_during_master_publication(inputs, last_attempt):
+    import subprocess
+    import sys
+
+    from video_studio.jobs import execute, max_attempts, reap_stale
+    from video_studio.storage import job_dir
+
+    service, tenant, graph = inputs
+    cut = service.admit(tenant, "Crash", graph)
+    if last_attempt:
+        with service.sessions.begin() as db:
+            db.get_one(Job, cut.job_id).attempts = max_attempts() - 1
+    # Exit after link succeeds and before PostgreSQL can commit the publication.
+    child = """
+import os, sys
+from uuid import UUID
+from video_studio.config import get_settings
+from video_studio.jobs import execute
+from video_studio.studio import owned_composition
+link = os.link
+def crash_after_link(source, target):
+    link(source, target)
+    os._exit(73)
+owned_composition.os.link = crash_after_link
+execute(UUID(sys.argv[1]), get_settings(), None, True)
+"""
+    proc = subprocess.run([sys.executable, "-c", child, str(cut.job_id)], capture_output=True, timeout=75)
+    assert proc.returncode == 73, proc.stderr
+    root = job_dir(service.data_dir, tenant, cut.job_id)
+    with service.sessions.begin() as db:
+        job = db.get_one(Job, cut.job_id)
+        orphan = source_path(service.data_dir, tenant, owned._attempt_master(job, job.attempts))
+        assert orphan.is_file() and list(root.glob("attempt-*"))
+        assert job.status == JobStatus.RUNNING and db.get_one(StudioProject, cut.project_id).upload_id is None
+        job.heartbeat_at = utcnow() - timedelta(seconds=STALE_AFTER_S + 5)
+    redelivery = reap_stale()
+    if last_attempt:
+        assert cut.job_id not in redelivery
+        with service.sessions() as db:
+            assert db.get_one(Job, cut.job_id).status == JobStatus.FAILED
+            assert db.get_one(StudioProject, cut.project_id).deleted_at is not None
+            assert not db.scalars(select(StudioUsage).where(StudioUsage.job_id == cut.job_id)).all()
+    else:
+        assert cut.job_id in redelivery
+        assert execute(cut.job_id, get_settings(), None, True) == JobStatus.SUCCEEDED
+        assert execute(cut.job_id, get_settings(), None, True) == JobStatus.SUCCEEDED
+        winner = service.verify(tenant, cut.job_id)
+        assert source_path(service.data_dir, tenant, UUID(winner["master_upload_id"])).is_file()
+    assert not orphan.parent.exists() and not list(root.glob("attempt-*"))
+    assert len(list(orphan.parent.parent.glob("*/source"))) == (2 if last_attempt else 3)
