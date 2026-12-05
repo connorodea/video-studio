@@ -203,8 +203,11 @@ def test_transient_settlement_failure_rolls_back_and_retries(inputs, monkeypatch
 
 
 def test_public_project_cut_uses_owned_sources_and_worker(inputs, client, make_tenant, monkeypatch):
+    from dataclasses import replace
+
     from video_studio.db import StudioProjectSource
     from video_studio.jobs import execute
+    from video_studio.quotas import CONCURRENCY_RETRY_S, PLANS
 
     service, tenant, graph = inputs
     _, foreign_headers = make_tenant("foreign")
@@ -242,6 +245,11 @@ def test_public_project_cut_uses_owned_sources_and_worker(inputs, client, make_t
     receipt = response.json()
     job_id = UUID(receipt["job_id"])
     assert UUID(receipt["project_id"]) != original
+    with monkeypatch.context() as limited:
+        limited.setitem(PLANS, "business", replace(PLANS["business"], max_concurrent_jobs=1))
+        denied = client.post(path, headers={**headers, "Idempotency-Key": "second-cut"}, json=body)
+        assert denied.status_code == 429
+        assert denied.headers["Retry-After"] == str(CONCURRENCY_RETRY_S)
     assert client.post(path, headers=headers, json=body).json() == receipt
     assert client.post(path, headers=headers, json={**body, "name": "Different"}).status_code == 409
     assert dispatched == [job_id]

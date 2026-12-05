@@ -562,7 +562,7 @@ def compose_project_sources(
     except CompositionConflict as exc:
         raise HTTPException(409, str(exc)) from None
     except CompositionQuota as exc:
-        raise HTTPException(429, str(exc)) from None
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after_s)}) from None
     except CompositionError as exc:
         raise HTTPException(400, str(exc)) from None
     if not receipt.replayed:

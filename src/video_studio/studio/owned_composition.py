@@ -64,6 +64,10 @@ class CompositionConflict(CompositionError):
 class CompositionQuota(CompositionError):
     """The tenant cannot admit another composition."""
 
+    def __init__(self, reason: str, retry_after_s: int):
+        super().__init__(reason)
+        self.retry_after_s = retry_after_s
+
 
 @dataclass(frozen=True)
 class Receipt:
@@ -249,7 +253,7 @@ class OwnedCompositions:
             duration_ms = sum(pins[str(clip.asset_id)]["duration_ms"] for clip in graph.clips)
             decision = admit(db, tenant_id, utcnow(), requested_ms=duration_ms)
             if not decision.allowed:
-                raise CompositionQuota(decision.reason or "job quota exceeded")
+                raise CompositionQuota(decision.reason or "job quota exceeded", decision.retry_after_s or 60)
             seconds = duration_ms / 1000
             plan = plan_for(tenant)
             if seconds > min(plan.max_video_seconds, MAX_FRAMES / FPS):
