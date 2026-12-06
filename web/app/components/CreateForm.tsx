@@ -1102,7 +1102,8 @@ export function CreateForm({
               role="tabpanel"
               aria-labelledby={`settings-tab-${t.id}`}
               hidden={current !== t.id}
-              className="p-4 sm:p-6"
+              tabIndex={0}
+              className="p-4 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring sm:p-6"
             >
               {t.content}
             </div>
@@ -1189,12 +1190,6 @@ export function CreateForm({
               <button type="button" onClick={() => relayAbort.current?.abort()} className={`${button.ghost} mt-3 w-full text-xs`}>
                 Cancel
               </button>
-            ) : null}
-
-            {error ? (
-              <div className="mt-4">
-                <Notice title="Video not created">{error}</Notice>
-              </div>
             ) : null}
           </div>
         </div>
