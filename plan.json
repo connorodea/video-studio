@@ -3032,6 +3032,25 @@
         "Publication requires explicit human approval (existing approve step); the scorecard is shown in the dashboard job page",
         "Quality over volume: no batch or schedule path can bypass the gate"
       ]
+    },
+    {
+      "id": "VS-17-001",
+      "phase": "P12",
+      "title": "Source shorts: checked short scripts from one source document, routed to a channel network",
+      "status": "In Progress",
+      "priority": "P1",
+      "owner": "",
+      "dependencies": [],
+      "points": 5,
+      "linear_id": "",
+      "todoist_id": "6j8Pr26p5Xf6g7qC",
+      "evidence": "Slice 1 (script batch): src/video_studio/sourcecast.py, tests/test_sourcecast.py, docs/SOURCE_SHORTS.md, `video-studio source-shorts`. Stays In Progress: batch render and per-channel scheduling are later slices.",
+      "acceptance": [
+        "Working implementation or documented decision",
+        "Automated positive/negative tests",
+        "Security and licensing reviewed",
+        "Reproducible evidence and docs"
+      ]
     }
   ],
   "integration": {

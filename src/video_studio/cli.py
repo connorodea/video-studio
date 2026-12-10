@@ -81,6 +81,70 @@ def _render(args: argparse.Namespace) -> int:
     return 0
 
 
+def _source_shorts(args: argparse.Namespace) -> int:
+    from pydantic import ValidationError
+
+    from video_studio import sourcecast
+    from video_studio.config import get_settings
+    from video_studio.providers.base import ProviderError
+    from video_studio.research.llm import Budget, OpenRouterChat
+
+    settings = get_settings()
+    if not settings.openrouter_api_key:
+        raise SystemExit("source-shorts: set VS_OPENROUTER_API_KEY (the script writer runs on OpenRouter)")
+    try:
+        network = sourcecast.Network.model_validate_json(Path(args.network).read_text(encoding="utf-8"))
+        source = sourcecast.clean_source(Path(args.source).read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValidationError) as exc:
+        raise SystemExit(f"source-shorts: {exc}") from exc
+    if len(source) > sourcecast.MAX_SOURCE_CHARS:
+        print(f"warning: only the first {sourcecast.MAX_SOURCE_CHARS} characters are read", file=sys.stderr)
+        source = source[: sourcecast.MAX_SOURCE_CHARS]
+    budget = Budget(settings.research_max_usd_per_job, settings.research_max_seconds)
+    try:
+        checked = sourcecast.extract(
+            source,
+            network,
+            OpenRouterChat(settings.openrouter_api_key),
+            args.model or settings.research_model or settings.openrouter_model,
+            budget,
+            args.count,
+        )
+    except ProviderError as exc:
+        raise SystemExit(f"source-shorts: {exc}") from exc
+    manifest = sourcecast.write_shorts(checked, Path(args.out))
+    manifest["cost_usd"] = budget.spent_usd
+    print(json.dumps(manifest, indent=2))
+    return 0 if manifest["accepted"] else 1
+
+
+def _source_shorts_publish(args: argparse.Namespace) -> int:
+    from video_studio import sourcecast_publish as sp
+    from video_studio import youtube
+    from video_studio.config import get_settings
+    from video_studio.providers.base import ProviderError
+
+    settings = get_settings()
+    token = Path(args.token).expanduser() if args.token else YT_DIR / YT_TOKEN
+    try:
+        creds = sp.load_token(token)
+        result = sp.publish_next(
+            Path(args.queue),
+            Path(args.work),
+            render_fn=lambda item, job_dir: sp.render(
+                item, job_dir, settings, on_stage=lambda s: print(f"stage: {s}", file=sys.stderr)
+            ),
+            upload_fn=lambda video, body: youtube.upload(creds, video, body),
+            privacy=args.privacy,
+            limit=args.limit,
+            channel=args.channel,
+        )
+    except (youtube.PublishError, sp.PublishRefused, ProviderError) as exc:
+        raise SystemExit(f"source-shorts-publish: {exc}") from exc
+    print(json.dumps(result, indent=2))
+    return 1 if result["outcome_unknown"] else 0
+
+
 def _pilot(args: argparse.Namespace) -> int:
     from video_studio.channels import ChannelConfig
     from video_studio.config import get_settings
@@ -1997,6 +2061,29 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("visuals", help="Show the visuals choices (ai | stock), the default and what each costs")
     p.set_defaults(func=_visuals)
+
+    p = sub.add_parser(
+        "source-shorts",
+        help="[server] Write checked short scripts from one source document (docs/SOURCE_SHORTS.md)",
+    )
+    p.add_argument("source", help="the document: a text or HTML file")
+    p.add_argument("--network", required=True, help="network JSON: the subject and the channels to write for")
+    p.add_argument("--out", required=True, help="directory for <channel>/<slug>.txt scripts and manifest.json")
+    p.add_argument("--count", type=int, default=8, choices=range(1, 41), metavar="N", help="shorts to ask for")
+    p.add_argument("--model", help="OpenRouter model (default: the research model)")
+    p.set_defaults(func=_source_shorts)
+
+    p = sub.add_parser(
+        "source-shorts-publish",
+        help="[server] Render the next checked source short and upload it to YouTube (docs/SOURCE_SHORTS.md)",
+    )
+    p.add_argument("--queue", required=True, help="directory that holds source-shorts runs (each with manifest.json)")
+    p.add_argument("--work", required=True, help="directory for render job directories")
+    p.add_argument("--token", help="YouTube token file (default: the one `youtube login` saves)")
+    p.add_argument("--privacy", default="private", choices=["private", "unlisted", "public"])
+    p.add_argument("--limit", type=int, default=1, choices=range(1, 11), metavar="N", help="shorts to upload")
+    p.add_argument("--channel", help="only scripts for this network channel id")
+    p.set_defaults(func=_source_shorts_publish)
 
     p = sub.add_parser(
         "pilot", help="[server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md)"
