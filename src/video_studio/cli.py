@@ -118,6 +118,33 @@ def _source_shorts(args: argparse.Namespace) -> int:
     return 0 if manifest["accepted"] else 1
 
 
+def _source_shorts_publish(args: argparse.Namespace) -> int:
+    from video_studio import sourcecast_publish as sp
+    from video_studio import youtube
+    from video_studio.config import get_settings
+    from video_studio.providers.base import ProviderError
+
+    settings = get_settings()
+    token = Path(args.token).expanduser() if args.token else YT_DIR / YT_TOKEN
+    try:
+        creds = sp.load_token(token)
+        result = sp.publish_next(
+            Path(args.queue),
+            Path(args.work),
+            render_fn=lambda item, job_dir: sp.render(
+                item, job_dir, settings, on_stage=lambda s: print(f"stage: {s}", file=sys.stderr)
+            ),
+            upload_fn=lambda video, body: youtube.upload(creds, video, body),
+            privacy=args.privacy,
+            limit=args.limit,
+            channel=args.channel,
+        )
+    except (youtube.PublishError, sp.PublishRefused, ProviderError) as exc:
+        raise SystemExit(f"source-shorts-publish: {exc}") from exc
+    print(json.dumps(result, indent=2))
+    return 1 if result["outcome_unknown"] else 0
+
+
 def _pilot(args: argparse.Namespace) -> int:
     from video_studio.channels import ChannelConfig
     from video_studio.config import get_settings
@@ -2045,6 +2072,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--count", type=int, default=8, choices=range(1, 41), metavar="N", help="shorts to ask for")
     p.add_argument("--model", help="OpenRouter model (default: the research model)")
     p.set_defaults(func=_source_shorts)
+
+    p = sub.add_parser(
+        "source-shorts-publish",
+        help="[server] Render the next checked source short and upload it to YouTube (docs/SOURCE_SHORTS.md)",
+    )
+    p.add_argument("--queue", required=True, help="directory that holds source-shorts runs (each with manifest.json)")
+    p.add_argument("--work", required=True, help="directory for render job directories")
+    p.add_argument("--token", help="YouTube token file (default: the one `youtube login` saves)")
+    p.add_argument("--privacy", default="private", choices=["private", "unlisted", "public"])
+    p.add_argument("--limit", type=int, default=1, choices=range(1, 11), metavar="N", help="shorts to upload")
+    p.add_argument("--channel", help="only scripts for this network channel id")
+    p.set_defaults(func=_source_shorts_publish)
 
     p = sub.add_parser(
         "pilot", help="[server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md)"

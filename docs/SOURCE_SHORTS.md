@@ -36,7 +36,7 @@ the research cost and time caps. Each proposal is then checked with no model inv
 | Markup | the script parses as Studio script markup |
 
 These checks prove that the cited passage and the numbers are real. They do not prove that the paraphrase is
-fair to the passage: read `manifest.json` before publishing. Nothing here publishes anything.
+fair to the passage: read `manifest.json` before publishing. `source-shorts` itself publishes nothing.
 
 ## Outputs
 
@@ -44,6 +44,31 @@ fair to the passage: read `manifest.json` before publishing. Nothing here publis
   beat, the beat's stock-footage query as the scene `[note]`. Render it with `make --script-file` or the API.
 - `<out>/manifest.json`: every short, accepted or not, with its title, channel, word count, source quote,
   problems, script path, and the run's `cost_usd` on stdout.
+
+## Publishing
+
+```bash
+video-studio source-shorts-publish --queue var/source-shorts --work var/source-shorts-jobs \
+  --privacy private --limit 1
+```
+
+Renders the next accepted script under `--queue` (every `manifest.json` below it, oldest run first) with the
+configured voice and visuals (`VS_TTS_PROVIDER`, `VS_MEDIA_PROVIDER`), checks that the file is a Short (taller
+than wide, at most 180 s), and uploads it to the channel of the token (`--token`, default: the file
+`video-studio youtube login` saves). Needs the `publish` extra. Code: `src/video_studio/sourcecast_publish.py`.
+
+- `--privacy` defaults to `private`. A person reads the paraphrase before a video goes public, unless the
+  operator chooses `public`.
+- `<queue>/published.json` is the ledger, keyed by the hash of the script text. A script is uploaded once. The
+  same script in two runs is one short.
+- The ledger entry is written as `uploading` before the upload starts. If the process dies or YouTube's answer is
+  lost, the entry stays `uploading`, the script is not retried, the command lists it under `outcome_unknown` and
+  exits 1: check the channel, then set the entry to `uploaded` or delete it.
+- `--channel ID` takes only scripts for one network channel, so one queue can feed several YouTube channels, each
+  with its own token.
+- The description quotes the source passage and says that the narration is a paraphrase.
+
+Scheduling is outside the package: run the command from cron, launchd or a systemd timer.
 
 ## Rights
 
