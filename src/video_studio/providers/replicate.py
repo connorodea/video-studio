@@ -35,6 +35,8 @@ VIDEO_PROMPT = "{query}, smooth slow camera motion, natural movement, high detai
 
 IMAGE_LICENSE = "AI-generated; FLUX.1 [schnell] Apache-2.0 (via Replicate)"
 VIDEO_LICENSE = "AI-generated; Wan 2.2 Apache-2.0 (via Replicate)"
+DEFAULT_VIDEO_MODEL = "wan-video/wan-2.2-i2v-fast"
+WIRED_VIDEO_MODELS: frozenset[str] = frozenset({DEFAULT_VIDEO_MODEL})
 
 # Aspect ratios FLUX models on Replicate accept.
 ASPECT_RATIOS = ("1:1", "16:9", "21:9", "3:2", "2:3", "4:5", "5:4", "3:4", "4:3", "9:16", "9:21")

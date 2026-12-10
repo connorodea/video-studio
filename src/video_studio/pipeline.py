@@ -550,6 +550,10 @@ def _ai_media(settings: Settings, budgets: list | None = None) -> MediaProvider:
                 f_budget,
                 video_scenes=settings.fal_video_scenes,
                 model=settings.fal_video_model,
+                quality=settings.fal_video_quality,
+                high_model=settings.fal_high_video_model,
+                duration_s=settings.fal_high_video_duration_s,
+                price_per_second=settings.fal_high_video_price_per_second_usd,
             )
             if settings.fal_video_scenes
             else None

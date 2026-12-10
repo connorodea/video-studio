@@ -52,7 +52,8 @@ Never commit it.
   `VS_TTS_PROVIDER=espeak`.
 - **Optional providers:** `VS_OPENROUTER_API_KEY` with `VS_SCRIPT_PROVIDER=openrouter`; `VS_PEXELS_API_KEY` or
   `VS_PIXABAY_API_KEY` with `VS_MEDIA_PROVIDER=pexels` or `pixabay`; `VS_REPLICATE_API_TOKEN` with
-  `VS_MEDIA_PROVIDER=replicate` (`fal` uses `VS_FAL_API_KEY`); `VS_FISH_API_KEY` with `VS_TTS_PROVIDER=fish_audio`
+  `VS_MEDIA_PROVIDER=replicate` (`fal` uses `VS_FAL_API_KEY`, with `VS_FAL_VIDEO_QUALITY=high` for Google Gemini Omni
+  Flash clips with sound); `VS_FISH_API_KEY` with `VS_TTS_PROVIDER=fish_audio`
   (Deepgram narrates when Fish fails if `VS_DEEPGRAM_API_KEY` is set; see [docs/NARRATION.md](docs/NARRATION.md));
   `VS_LLM_BASE_URL`, `VS_LLM_API_KEY`, `VS_LLM_MODEL` with `VS_SCRIPT_PROVIDER=openai_compatible`.
   Every key and its cost cap is commented in [`.env.example`](.env.example).

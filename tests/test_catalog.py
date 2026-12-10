@@ -34,7 +34,33 @@ def test_wired_video_models_are_exactly_the_ones_the_providers_call():
     # Replicate and fal are the only AI-video providers; their model ids are the settings defaults.
     fields = Settings.model_fields
     wired_video = {m.id for m in catalog.MODELS if m.kind == "ai-video" and m.wired}
-    assert wired_video == {fields["replicate_video_model"].default, fields["fal_video_model"].default}
+    assert wired_video == {
+        fields["replicate_video_model"].default,
+        fields["fal_video_model"].default,
+        fields["fal_high_video_model"].default,
+    }
+    assert wired_video == catalog.wired_video_models()
+
+
+def test_gemini_omni_flash_is_wired_only_through_provider_check():
+    listed = {row["id"]: row for row in catalog.list_models()}
+    omni = listed["google/gemini-omni-flash"]
+    assert omni["name"] == "Gemini Omni Flash"
+    assert omni["kind"] == "ai-video"
+    assert omni["wired"] is True
+    assert "sound" in omni["strengths"].lower()
+    assert "9:16" in omni["strengths"] and "16:9" in omni["strengths"]
+    assert "10" in omni["strengths"]
+    assert "follow-up" not in omni["strengths"].lower()
+    assert "refine" not in omni["strengths"].lower()
+    assert not JARGON.search(omni["strengths"])
+    assert catalog.is_wired_video_model("google/gemini-omni-flash") is True
+    assert catalog.is_wired_video_model("unwired/model-id") is False
+    derived_without_omni = {
+        m.id: m for m in catalog.derive_models(catalog.MODEL_SPECS, frozenset({"fal-ai/ltx-video"}))
+    }
+    assert derived_without_omni["google/gemini-omni-flash"].wired is False
+    assert derived_without_omni["fal-ai/ltx-video"].wired is True
 
 
 def test_unwired_models_are_marked_not_wired():
