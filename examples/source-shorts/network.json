@@ -1,0 +1,9 @@
+{
+  "subject": "Warren Buffett",
+  "channels": [
+    {"id": "investing", "topic": "investing and index funds"},
+    {"id": "debt", "topic": "debt, credit cards and car loans"},
+    {"id": "frugal", "topic": "what very rich people refuse to spend money on"},
+    {"id": "big-buys", "topic": "houses and other big purchases"}
+  ]
+}
