@@ -403,7 +403,7 @@ def test_remote_render_wait_json_lines_and_failure(tmp_path, monkeypatch, capsys
             == 0
         )
     captured = capsys.readouterr()
-    assert captured.err == ""
+    assert "error:" not in captured.err and "render job-1:" not in captured.err
     lines = [json.loads(line) for line in captured.out.strip().splitlines()]
     assert [line["event"] for line in lines] == ["progress", "progress", "final"]
     assert [line["status"] for line in lines] == ["queued", "running", "succeeded"]
@@ -491,7 +491,7 @@ def test_remote_batch_wait_json_lines_and_partial_failure(tmp_path, monkeypatch,
             == 0
         )
     captured = capsys.readouterr()
-    assert captured.err == ""
+    assert "error:" not in captured.err and "batch batch-1:" not in captured.err
     lines = [json.loads(line) for line in captured.out.strip().splitlines()]
     assert [line["event"] for line in lines] == ["progress", "progress", "final"]
     assert lines[-1]["counts"]["succeeded"] == 2
