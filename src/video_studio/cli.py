@@ -611,10 +611,28 @@ def _make(args: argparse.Namespace) -> int:
         extra["transition"] = args.transition
     if getattr(args, "no_effects", False):
         extra["effects"] = False
-    if getattr(args, "voiceover", None):
-        extra["voiceover_upload_id"] = _upload_voiceover(c, Path(args.voiceover).expanduser(), console)
+    if getattr(args, "preset_id", None):
+        extra["preset_id"] = args.preset_id
+    if getattr(args, "brand_kit_id", None):
+        extra["brand_kit_id"] = args.brand_kit_id
+    if getattr(args, "webhook_url", None):
+        extra["webhook_url"] = args.webhook_url
     if args.visuals:
         extra["visuals"] = args.visuals
+    if getattr(args, "dry_run", False):
+        if getattr(args, "voiceover", None):
+            print(
+                "error: --dry-run does not upload --voiceover; upload first with `video-studio uploads add` "
+                "and run `video-studio estimate --voiceover-upload-id <id>`",
+                file=sys.stderr,
+            )
+            return 2
+        from video_studio.cli_core_extra import render_estimate
+
+        est = c.estimate_job(args.topic, args.template, **extra, **_voice_kwargs(args), **_caption_kwargs(args))
+        return render_estimate(est, as_json=bool(getattr(args, "json", False)))
+    if getattr(args, "voiceover", None):
+        extra["voiceover_upload_id"] = _upload_voiceover(c, Path(args.voiceover).expanduser(), console)
     job = c.create_job(
         args.topic, args.idempotency_key, args.template, **extra, **_voice_kwargs(args), **_caption_kwargs(args)
     )
@@ -637,6 +655,8 @@ def _make(args: argparse.Namespace) -> int:
         files = _download_files(c, job, Path(args.out))
         payload = {**job, "files": {name: str(path) for name, path in files.items()}}
         cli_output.emit(payload, args=args, quiet_value=job["id"])
+    if getattr(args, "json", False):
+        print(json.dumps(job, ensure_ascii=False))
         return 0
     console.print(f"created job [magenta]{job['id']}[/] with template [bold]{job['template']}[/]")
     return finish_job(c, job["id"], console, Path(args.out), args.open)
@@ -1894,6 +1914,7 @@ def subcommands(
 def _register_groups(sub: argparse._SubParsersAction) -> None:
     for name in GROUP_MODULES:
         importlib.import_module(f"video_studio.cli_{name}").register(sub)
+    importlib.import_module("video_studio.cli_core_extra").register(sub)
 
 
 _COMMAND_ALIASES: dict[str, str] = {
@@ -2128,6 +2149,15 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="narrate with your own recording (.wav/.mp3/.m4a/.flac) instead of TTS; captions and scenes follow it",
     )
+    p.add_argument("--preset-id", help="saved preset id from `video-studio presets list`")
+    p.add_argument("--brand-kit-id", help="saved brand kit id from `video-studio presets list --kind brand_kit`")
+    p.add_argument("--webhook-url", help="HTTPS URL to receive a signed POST when the job finishes")
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="validate and estimate quota, duration and cost via POST /v1/jobs/estimate without creating a job",
+    )
+    p.add_argument("--json", action="store_true", help="print raw JSON (job or --dry-run estimate)")
     p.set_defaults(func=_make)
 
     p = sub.add_parser("caption", help="Caption your own talking-head video: cuts pauses, zooms, animated captions")

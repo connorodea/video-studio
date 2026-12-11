@@ -717,3 +717,123 @@ video-studio studio timeline export <project-id> --format otio --output edit.oti
 | `POST /v1/studio/projects/{project_id}/editing-workflow/stages` | `video-studio studio workflow run PROJECT_ID (--stage STAGE ... \| --stage-json JSON \| --stage-file FILE) [--wait]` |
 | `POST /v1/studio/projects/{project_id}/editing-workflow/stages/{stage}/approve` | `video-studio studio workflow approve PROJECT_ID (look\|motion\|qa) --expected-revision N --artifact-sha256 HASH` |
 | `GET /v1/studio/projects/{project_id}/editing-workflow/previews/{stage_hash}/{name}` | `video-studio studio workflow preview PROJECT_ID STAGE_HASH NAME --output FILE` |
+## Core API Parity Commands
+
+All commands below call the HTTP API via `Client`, support `--json` (one JSON document on stdout, nothing else), never prompt in non-TTY / `--yes` / `--no-input` mode, and exit non-zero on error.
+
+### Presets and brand kits (`presets`)
+
+Manage saved production presets and brand kits (`/v1/presets`), then pass `--preset-id` or `--brand-kit-id` to `video-studio make` or `video-studio estimate`:
+
+```bash
+video-studio presets list [--kind preset|brand_kit] [--json]
+video-studio presets show <preset_id> [--json]
+video-studio presets create "Fast Stock" --template minimal --visuals stock --speed 1.1 [--json]
+video-studio presets create "Acme Brand" --kind brand_kit --caption-style neon --primary-color "#112233" --accent-color "#ffaa00" --logo-url "https://cdn.example.com/logo.png" [--json]
+video-studio presets update <preset_id> --name "New Name" --config @preset.json [--json]
+video-studio presets delete <preset_id> --yes [--json]
+```
+
+### Scripts (`scripts`)
+
+Generate or normalize narration sentences via `POST /v1/scripts` without starting a job:
+
+```bash
+video-studio scripts create "How tides work" [--json]
+video-studio scripts create "How tides work" --script-file script.txt [--json]
+```
+
+### Job edits and translations (`jobs edit`, `jobs translate`, `jobs list`)
+
+Re-render a finished job with edited captions (`POST /v1/jobs/{id}/edits`) or translated captions (`POST /v1/jobs/{id}/translations`):
+
+```bash
+video-studio jobs list --limit 20 [--before ISO] [--json]
+video-studio jobs edit <job_id> --caption "0=New opening line" --caption "2=Fixed typo" [--watch] [--json]
+video-studio jobs edit <job_id> --edits-file edits.json [--json]
+video-studio jobs translate <job_id> --language es [--captions-file es.txt] [--hook "Mira esto"] [--watch] [--json]
+```
+
+### Batches (`batches show`)
+
+Inspect a batch campaign and every job in it (`GET /v1/batches/{batch_id}`):
+
+```bash
+video-studio batches show <batch_id> [--json]
+```
+
+### Voicebox (`voicebox`)
+
+Configure, inspect, test, or disconnect a tenant-hosted Voicebox server (`/v1/integrations/voicebox`):
+
+```bash
+video-studio voicebox show [--json]
+video-studio voicebox set https://voicebox.example.com --token-env VOICEBOX_TOKEN [--json]
+video-studio voicebox set https://voicebox.example.com --clear-token [--json]
+video-studio voicebox test [--json]
+video-studio voicebox delete --yes [--json]
+```
+
+### Billing (`billing`)
+
+Create Stripe checkout and customer portal URLs (`/v1/billing/checkout`, `/v1/billing/portal`). Prints the URL and never opens a browser when `--no-input`, `--json`, or non-TTY (pass `--open` in an interactive TTY to open in your browser):
+
+```bash
+video-studio billing checkout --plan pro [--open] [--no-input] [--json]
+video-studio billing portal [--open] [--no-input] [--json]
+```
+
+### Remote clip suggestions (`clips suggest`)
+
+Score clip windows against the HTTP API (`POST /v1/clips/suggest`) from an SRT file, inline SRT text, or JSON segments file:
+
+```bash
+video-studio clips suggest talk.srt --min 20 --max 60 --count 5 [--json]
+video-studio clips suggest --segments-file segments.json --count 3 [--json]
+```
+
+### Dry-run job estimation (`estimate` and `make --dry-run`)
+
+Validate a job request and estimate quota, expected duration, and provider cost (`POST /v1/jobs/estimate`) without creating a job. `make` also accepts `--preset-id`, `--brand-kit-id`, `--webhook-url`, `--dry-run`, and `--json`:
+
+```bash
+video-studio estimate "How tides work" --preset-id <id> --brand-kit-id <id> [--json]
+video-studio make "How tides work" --preset-id <id> --brand-kit-id <id> --webhook-url https://hooks.example.com/done --dry-run [--json]
+```
+
+### Core API route -> CLI coverage
+
+| Method & Route | CLI Command |
+|---|---|
+| `GET /health`, `GET /ready` | `video-studio doctor` |
+| `GET /v1/account` | `video-studio account [--json]` |
+| `GET /v1/analytics` | `video-studio stats [--days N]` |
+| `GET /v1/keys`, `POST /v1/keys`, `POST /v1/keys/{id}/revoke`, `POST /v1/keys/{id}/rotate` | `video-studio keys list\|create\|revoke\|rotate` |
+| `POST /v1/jobs` | `video-studio make` (`--preset-id`, `--brand-kit-id`, `--webhook-url`, `--dry-run`, `--json`), `video-studio caption` |
+| `POST /v1/jobs/estimate` | `video-studio estimate [--json]`, `video-studio make --dry-run [--json]` |
+| `GET /v1/jobs` | `video-studio jobs`, `video-studio jobs list [--json]` |
+| `GET /v1/jobs/{job_id}` | `video-studio watch`, `video-studio show` |
+| `POST /v1/jobs/{job_id}/cancel` | `video-studio cancel` |
+| `POST /v1/jobs/{job_id}/purge` | `video-studio purge` |
+| `GET /v1/jobs/{job_id}/files` | `video-studio show`, `video-studio watch --download` |
+| `POST /v1/jobs/{job_id}/edits` | `video-studio jobs edit <job_id> [--json]` |
+| `POST /v1/jobs/{job_id}/translations` | `video-studio jobs translate <job_id> --language CODE [--json]` |
+| `POST /v1/jobs/{job_id}/exports` | `video-studio export <job_id> --preset ...` |
+| `POST /v1/scripts` | `video-studio scripts create <topic> [--json]` |
+| `POST /v1/batches` | `video-studio batch <file>` |
+| `GET /v1/batches/{batch_id}` | `video-studio batches show <batch_id> [--json]` |
+| `GET /v1/presets` | `video-studio presets list [--kind ...] [--json]` |
+| `POST /v1/presets` | `video-studio presets create <name> [--json]` |
+| `GET /v1/presets/{preset_id}` | `video-studio presets show <preset_id> [--json]` |
+| `PATCH /v1/presets/{preset_id}` | `video-studio presets update <preset_id> [--json]` |
+| `DELETE /v1/presets/{preset_id}` | `video-studio presets delete <preset_id> --yes [--json]` |
+| `POST /v1/clips/suggest` | `video-studio clips suggest <srt> [--json]` |
+| `GET /v1/integrations/voicebox` | `video-studio voicebox show [--json]` |
+| `PUT /v1/integrations/voicebox` | `video-studio voicebox set <url> [--json]` |
+| `DELETE /v1/integrations/voicebox` | `video-studio voicebox delete --yes [--json]` |
+| `POST /v1/integrations/voicebox/test` | `video-studio voicebox test [--json]` |
+| `POST /v1/billing/checkout` | `video-studio billing checkout --plan pro\|business [--json]` |
+| `POST /v1/billing/portal` | `video-studio billing portal [--json]` |
+| `POST /v1/experiments`, `POST /v1/experiments/{id}/observations`, `GET /v1/experiments/{id}` | `video-studio experiment create\|record\|show` |
+| `GET /v1/recommendations` | `video-studio recommend` |
+| `GET /v1/templates`, `GET /v1/transitions`, `GET /v1/visuals`, `GET /v1/voices`, `GET /v1/voices/{id}/preview` | `video-studio templates`, `transitions`, `visuals`, `voices` |

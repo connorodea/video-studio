@@ -821,3 +821,106 @@ class Client:
     def agent_alert_read(self, alert_id: str) -> dict:
         aid = quote(alert_id, safe="")
         return self._check(self.http.post(f"/v1/agent/alerts/{aid}/read"))
+    # ---------- core extra parity (presets, scripts, translations, voicebox, billing, estimate) ----------
+
+    def preset(self, preset_id: str) -> dict:
+        return self._check(self._get(f"/v1/presets/{quote(preset_id, safe='')}"))
+
+    def update_preset(self, preset_id: str, *, name: str | None = None, config: dict | None = None) -> dict:
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if config is not None:
+            body["config"] = config
+        return self._check(self.http.patch(f"/v1/presets/{quote(preset_id, safe='')}", json=body))
+
+    def create_script(self, topic: str, script: str | None = None) -> dict:
+        body: dict = {"topic": topic}
+        if script is not None:
+            body["script"] = script
+        return self._check(self.http.post("/v1/scripts", json=body, timeout=120))
+
+    def translate_job(
+        self,
+        job_id: str,
+        language: str,
+        captions: list[str] | None = None,
+        hook: str | None = None,
+    ) -> dict:
+        body: dict = {"language": language}
+        if captions is not None:
+            body["captions"] = captions
+        if hook is not None:
+            body["hook"] = hook
+        return self._check(self.http.post(f"/v1/jobs/{quote(job_id, safe='')}/translations", json=body, timeout=120))
+
+    def voicebox(self) -> dict:
+        return self._check(self._get("/v1/integrations/voicebox"))
+
+    def set_voicebox(self, base_url: str, *, token: str | None = None, clear_token: bool = False) -> dict:
+        body: dict = {"base_url": base_url}
+        if clear_token:
+            body["token"] = ""
+        elif token is not None:
+            body["token"] = token
+        return self._check(self.http.put("/v1/integrations/voicebox", json=body))
+
+    def delete_voicebox(self) -> None:
+        r = self.http.delete("/v1/integrations/voicebox")
+        if r.is_error:
+            self._check(r)
+
+    def test_voicebox(self) -> dict:
+        return self._check(self.http.post("/v1/integrations/voicebox/test", timeout=60))
+
+    def billing_checkout(self, plan: str) -> dict:
+        return self._check(self.http.post("/v1/billing/checkout", json={"plan": plan}))
+
+    def billing_portal(self) -> dict:
+        return self._check(self.http.post("/v1/billing/portal"))
+
+    def estimate_job(
+        self,
+        topic: str | None = None,
+        template: str = "bold",
+        script: str | None = None,
+        voice: str | None = None,
+        speed: float | None = None,
+        transition: str | None = None,
+        effects: bool | None = None,
+        voiceover_upload_id: str | None = None,
+        source_upload_id: str | None = None,
+        captions: dict | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        visuals: str | None = None,
+        channel_id: str | None = None,
+        webhook_url: str | None = None,
+        preset_id: str | None = None,
+        brand_kit_id: str | None = None,
+    ) -> dict:
+        """Dry-run validation and quota/duration/cost estimate via POST /v1/jobs/estimate."""
+        options = {
+            "topic": topic,
+            "visuals": visuals,
+            "script": script,
+            "voice": voice,
+            "speed": speed,
+            "transition": transition,
+            "effects": effects,
+            "voiceover_upload_id": voiceover_upload_id,
+            "source_upload_id": source_upload_id,
+            "captions": captions,
+            "caption_style": caption_style,
+            "caption_font": caption_font,
+            "caption_emoji": caption_emoji,
+            "channel_id": channel_id,
+            "webhook_url": webhook_url,
+            "preset_id": preset_id,
+            "brand_kit_id": brand_kit_id,
+        }
+        body = {k: v for k, v in options.items() if v is not None}
+        if source_upload_id is None and not ((preset_id or brand_kit_id or channel_id) and template == "bold"):
+            body["template"] = template
+        return self._check(self.http.post("/v1/jobs/estimate", json=body))
