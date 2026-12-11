@@ -680,3 +680,13 @@ class Client:
             dest.write_bytes(r.content)
             return dest
         return r.content
+
+    def wait_for_render(self, render_id: str, timeout_s: float = 600.0) -> dict:
+        """Hold on GET /v1/renders/{id}?wait_s=... until terminal or `timeout_s` passes."""
+        deadline = time.monotonic() + timeout_s
+        while True:
+            left = deadline - time.monotonic()
+            wait_s = min(25, max(1, int(left + 0.999))) if left > 0 else 0
+            job = self.render_job(render_id, wait_s=wait_s)
+            if job["status"] in ("succeeded", "failed", "cancelled") or left <= 0:
+                return job

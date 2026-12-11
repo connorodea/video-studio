@@ -424,6 +424,24 @@ def build_server(client_factory: Callable[[], Client] | None = None):
         """What this server offers: speech models, edit operations, caption styles, timeline formats, animation."""
         return api("GET", "/v1/studio/capabilities")
 
+    @server.tool()
+    def validate_render_spec(spec: dict) -> dict:
+        """Validate a declarative RenderSpec v1 JSON document and return all errors with RFC 6901 JSON pointers."""
+        return make_client().validate_render(spec)
+
+    @server.tool()
+    def estimate_render_spec(spec: dict) -> dict:
+        """Estimate duration, frame count, quota impact, and provider cost for a RenderSpec v1 without queuing a job."""
+        return make_client().estimate_render(spec)
+
+    @server.tool()
+    def create_render(
+        spec: dict,
+        idempotency_key: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[!-~]+$")] | None = None,
+    ) -> dict:
+        """Validate and enqueue a deterministic RenderSpec v1 render job (POST /v1/renders). Uses workspace quota."""
+        return make_client().submit_render(spec, idempotency_key=idempotency_key)
+
     return server
 
 

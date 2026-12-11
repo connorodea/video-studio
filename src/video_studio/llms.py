@@ -30,6 +30,7 @@ Long work is a job: GET /v1/jobs/<id> with wait_s=25 waits up to 25 s. POST .../
 
 Fetch the v1 schema at GET /v1/schemas/render-spec/1. Validate a multi-track JSON spec (video, image, audio, caption, text, motion clips with start_ms/in_ms/out_ms, transitions, output) with POST /v1/renders/validate (returns all errors with RFC 6901 JSON pointers) and estimate duration, quota and provider cost with POST /v1/renders/estimate.
 Queue a deterministic render with POST /v1/renders (supports Idempotency-Key), poll GET /v1/renders/{{id}} (?wait_s=0..30), and inspect any timestamp with GET /v1/renders/{{id}}/frame?t=<seconds> (returns image/png).
+CLI: `video-studio renders init [--preset vertical|landscape|square] -o spec.json`, `renders schema [-o file]`, `renders validate <spec.json>` (exits 7 if invalid), `renders estimate <spec.json>`, `renders create <spec.json> [--idempotency-key] [--wait] [--download PATH]`, `renders show <id>`, `renders frame <id> --t SECONDS -o out.png` (all support `--json`).
 
 ## Webhooks
 
@@ -39,7 +40,7 @@ Delivery state: GET /v1/jobs/{{id}}/webhook.
 
 ## MCP
 
-The stdio MCP server has the video tools (create_job, job_status, job_files, list_templates, list_voices) and the studio tools (upload_media, transcribe, edit_transcript, render, make_clips, wait_for_job ...).
+The stdio MCP server has the video tools (create_job, job_status, job_files, list_templates, list_voices), the declarative render tools (validate_render_spec, estimate_render_spec, create_render), and the studio tools (upload_media, transcribe, edit_transcript, render, make_clips, wait_for_job ...).
 Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_KEY, and run `video-studio-mcp`.
 
 ## Docs

@@ -21,6 +21,28 @@ running, succeeded, with storyboard, the caption editor, the purge confirmation,
 in a browser; some SVG rasterizers (e.g. `rsvg-convert`) collapse leading spaces and misplace chart columns.
 
 
+## Declarative timeline renders (`renders`)
+
+Drive the declarative multi-track render API (`/v1/renders`, see [RENDER_SPEC.md](RENDER_SPEC.md)) directly from the CLI or an agent. Every command supports `--json` (a single JSON document on stdout, nothing else) and returns a non-zero exit code on failure.
+
+```bash
+video-studio renders init --preset vertical -o spec.json            # starter 9:16 RenderSpec v1 (or landscape | square)
+video-studio renders schema -o render-spec-v1.schema.json           # fetch GET /v1/schemas/render-spec/1
+video-studio renders validate spec.json                             # POST /v1/renders/validate (exits 7 on invalid)
+video-studio renders estimate spec.json                             # POST /v1/renders/estimate (duration, quota, cost)
+video-studio renders create spec.json --idempotency-key r1 --wait --download out.mp4
+video-studio renders show <render_id> [--wait] [--download out.mp4] # GET /v1/renders/{id}
+video-studio renders frame <render_id> --t 1.5 -o frame.png         # GET /v1/renders/{id}/frame?t=1.5
+```
+
+- `renders validate <spec.json>` (or `-` for stdin) prints every schema, semantic, asset, and plan error with its RFC 6901 JSON pointer and exits **7** when `valid` is `false` (both with and without `--json`).
+- `renders estimate <spec.json>` prints duration, frame count, live tenant quota impact, and provider cost breakdown.
+- `renders create <spec.json>` enqueues a deterministic render job. Pass `--idempotency-key` for safe retries, `--wait` (with optional `--timeout SECONDS`) to poll until terminal status, and `--download PATH` (file or directory) to save the finished video. Exits non-zero if the render fails, is cancelled, or times out.
+- `renders show <id>` prints render status, output metadata, result digest, and signed download links.
+- `renders frame <id> --t SECONDS -o out.png` fetches a single-frame PNG preview at timestamp `t` (even while queued or running).
+- `renders schema [-o file]` fetches the published Draft 2020-12 JSON Schema from the server.
+- `renders init [--preset vertical|landscape|square] -o spec.json` writes a self-contained deterministic starter spec with visual, audio, caption, and text tracks plus a fade transition. Refuses to overwrite an existing file unless `--force` or `--yes` is passed.
+
 ## Creative design commands
 
 Use `video-studio creative compositions DESIGN... [-q] [--props JSON_OR_FILE]`

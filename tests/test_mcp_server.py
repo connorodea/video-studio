@@ -41,7 +41,8 @@ CREATIVE_TOOLS = {
     "submit_creative_render", "submit_creative_batch", "list_creative_batches", "get_creative_batch",
     "cancel_creative_batch", "list_creative_elements", "get_creative_element", "estimate_creative_render",
 }  # fmt: skip
-TOOLS = VIDEO_TOOLS | STUDIO_TOOLS | CREATIVE_TOOLS
+RENDER_SPEC_TOOLS = {"validate_render_spec", "estimate_render_spec", "create_render"}
+TOOLS = VIDEO_TOOLS | STUDIO_TOOLS | CREATIVE_TOOLS | RENDER_SPEC_TOOLS
 
 
 def _server(client, headers):
