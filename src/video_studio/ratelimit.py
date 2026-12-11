@@ -1,4 +1,4 @@
-"""Per-API-key token-bucket rate limiting (Redis-backed, with in-memory fallback)."""
+"""Per-API-key token-bucket rate limiting (Redis-backed, with bounded in-memory fallback)."""
 
 import logging
 import re
@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 
 _MIN_TTL_MS = 1000
 _FAIL_OPEN_LOG_INTERVAL_S = 60.0
+DEFAULT_FALLBACK_MAX_KEYS = 10_000
 
 # Refill a bucket to full; then allow capacity tokens at once, then deny with
 # a retry_after that accounts for the cost being requested.
@@ -91,62 +92,54 @@ class RateLimiter(Protocol):
     def hit(self, key: str, limit: Limit, cost: int = 1) -> Verdict: ...
 
 
-class _FailOpen:
-    _last_warning_ts: float = 0.0
-    _lock = threading.Lock()
-
-    @classmethod
-    def warn(cls) -> Verdict:
-        now = time.monotonic()
-        with cls._lock:
-            if now - cls._last_warning_ts >= _FAIL_OPEN_LOG_INTERVAL_S:
-                cls._last_warning_ts = now
-                logger.warning("RateLimiter unavailable; failing open", exc_info=True)
-        return Verdict(allowed=True, remaining=-1, retry_after_s=0)
-
-
-class RedisRateLimiter:
-    def __init__(self, client: redis.Redis, prefix: str = "vs:rl:") -> None:
-        self._client = client
-        self._prefix = prefix
-        self._script = client.register_script(_REFILL_LUA)
-
-    def hit(self, key: str, limit: Limit, cost: int = 1) -> Verdict:
-        try:
-            allowed, remaining, retry_after_ms = self._script(
-                keys=[self._prefix + key],
-                args=[limit.capacity, limit.refill_per_s, cost],
-                client=self._client,
-            )
-        except redis.exceptions.RedisError:
-            return _FailOpen.warn()
-        allowed_b = bool(int(allowed))
-        retry_ms = int(retry_after_ms)
-        retry_s = -1 if retry_ms < 0 else -(-retry_ms // 1000)  # ceil div
-        return Verdict(allowed_b, int(remaining), retry_s)
-
-
 class MemoryRateLimiter:
-    """Thread-safe in-memory bucket, clock injectable for deterministic tests."""
+    """Thread-safe bounded in-memory bucket, clock injectable for deterministic tests."""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
-        self._clock = clock
+    def __init__(
+        self,
+        clock: Callable[[], float] | None = None,
+        max_keys: int = DEFAULT_FALLBACK_MAX_KEYS,
+    ) -> None:
+        if max_keys < 1:
+            raise ValueError("max_keys must be >= 1")
+        self._clock: Callable[[], float] = (lambda: time.monotonic()) if clock is None else clock
+        self._max_keys = max_keys
         self._lock = threading.Lock()
         self._tokens: dict[str, float] = {}
         self._ts: dict[str, float] = {}
+        self._limits: dict[str, Limit] = {}
 
-    def _state(self, key: str, limit: Limit) -> tuple[float, float]:
-        now = self._clock()
+    def _state(self, key: str, limit: Limit, now: float) -> float:
         tokens = self._tokens.get(key)
         ts = self._ts.get(key)
-        if tokens is None:
-            return float(limit.capacity), now
+        if tokens is None or ts is None:
+            return float(limit.capacity)
         elapsed = max(0.0, now - ts)
-        return min(float(limit.capacity), tokens + elapsed * limit.refill_per_s), now
+        return min(float(limit.capacity), tokens + elapsed * limit.refill_per_s)
+
+    def _evict_if_needed(self, incoming_key: str, now: float) -> None:
+        if incoming_key in self._tokens or len(self._tokens) < self._max_keys:
+            return
+        refilled = [
+            k
+            for k, tok in self._tokens.items()
+            if tok + max(0.0, now - self._ts[k]) * self._limits[k].refill_per_s >= self._limits[k].capacity
+        ]
+        for k in refilled:
+            self._tokens.pop(k, None)
+            self._ts.pop(k, None)
+            self._limits.pop(k, None)
+        while len(self._tokens) >= self._max_keys and self._ts:
+            oldest = min(self._ts, key=self._ts.__getitem__)
+            self._tokens.pop(oldest, None)
+            self._ts.pop(oldest, None)
+            self._limits.pop(oldest, None)
 
     def hit(self, key: str, limit: Limit, cost: int = 1) -> Verdict:
         with self._lock:
-            tokens, now = self._state(key, limit)
+            now = self._clock()
+            self._evict_if_needed(key, now)
+            tokens = self._state(key, limit, now)
             if cost <= tokens:
                 tokens -= cost
                 allowed = True
@@ -159,7 +152,48 @@ class MemoryRateLimiter:
                     retry_after_s = -1
             self._tokens[key] = tokens
             self._ts[key] = now
+            self._limits[key] = limit
             return Verdict(allowed, int(tokens), retry_after_s)
+
+
+class RedisRateLimiter:
+    def __init__(
+        self,
+        client: redis.Redis,
+        prefix: str = "vs:rl:",
+        *,
+        clock: Callable[[], float] | None = None,
+        fallback_max_keys: int = DEFAULT_FALLBACK_MAX_KEYS,
+    ) -> None:
+        self._client = client
+        self._prefix = prefix
+        self._script = client.register_script(_REFILL_LUA)
+        self._clock: Callable[[], float] = (lambda: time.monotonic()) if clock is None else clock
+        self._fallback = MemoryRateLimiter(clock=self._clock, max_keys=fallback_max_keys)
+        self._warn_lock = threading.Lock()
+        self._last_warning_ts: float | None = None
+
+    def _warn_fallback(self) -> None:
+        now = self._clock()
+        with self._warn_lock:
+            if self._last_warning_ts is None or now - self._last_warning_ts >= _FAIL_OPEN_LOG_INTERVAL_S:
+                self._last_warning_ts = now
+                logger.warning("RateLimiter Redis unavailable; falling back to in-memory bucket", exc_info=True)
+
+    def hit(self, key: str, limit: Limit, cost: int = 1) -> Verdict:
+        try:
+            allowed, remaining, retry_after_ms = self._script(
+                keys=[self._prefix + key],
+                args=[limit.capacity, limit.refill_per_s, cost],
+                client=self._client,
+            )
+        except redis.exceptions.RedisError:
+            self._warn_fallback()
+            return self._fallback.hit(key, limit, cost)
+        allowed_b = bool(int(allowed))
+        retry_ms = int(retry_after_ms)
+        retry_s = -1 if retry_ms < 0 else -(-retry_ms // 1000)  # ceil div
+        return Verdict(allowed_b, int(remaining), retry_s)
 
 
 # Upload chunks (PATCH /v1/uploads/{id}) have their own bucket: a 1 GB file is ~250 chunks, far past the write burst.

@@ -1,11 +1,13 @@
+import logging
 import os
 import threading
 import time
 
 import pytest
 import redis
+import redis.exceptions
 
-from video_studio.ratelimit import LIMITS, Limit, MemoryRateLimiter, RedisRateLimiter
+from video_studio.ratelimit import LIMITS, Limit, MemoryRateLimiter, RedisRateLimiter, Verdict
 
 REDIS_URL = os.environ.get("VS_TEST_REDIS_URL")
 
@@ -109,10 +111,106 @@ class TestRedis:
     def test_fail_open(self):
         client = redis.Redis(host="127.0.0.1", port=1, socket_timeout=0.2)
         rl = RedisRateLimiter(client)
-        v = rl.hit("k", Limit(10, 1.0))
-        assert v.allowed
-        v2 = rl.hit("k", Limit(10, 1.0))
-        assert v2.allowed
+        limit = Limit(2, 0.5)
+        assert rl.hit("k", limit).allowed
+        assert rl.hit("k", limit).allowed
+        denied = rl.hit("k", limit)
+        assert not denied.allowed and denied.remaining == 0 and denied.retry_after_s >= 1
+
+
+class _ToggleRedisScript:
+    def __init__(self) -> None:
+        self.down = True
+        self.calls = 0
+
+    def __call__(self, *, keys, args, client):
+        self.calls += 1
+        if self.down:
+            raise redis.exceptions.ConnectionError("redis unreachable")
+        return [1, 9, 0]
+
+
+class _FakeRedisClient:
+    def __init__(self, script: _ToggleRedisScript) -> None:
+        self._script = script
+
+    def register_script(self, _lua: str) -> _ToggleRedisScript:
+        return self._script
+
+
+def test_redis_outage_default_constructor_denies_past_capacity():
+    script = _ToggleRedisScript()
+    rl = RedisRateLimiter(_FakeRedisClient(script))
+    limit = Limit(capacity=2, refill_per_s=0.1)
+    assert rl.hit("key-default", limit).allowed
+    assert rl.hit("key-default", limit).allowed
+    denied = rl.hit("key-default", limit)
+    assert not denied.allowed and denied.remaining == 0 and denied.retry_after_s >= 1
+
+
+def test_redis_outage_falls_back_to_bounded_memory_bucket_and_recovers(caplog):
+    clock = FakeClock()
+    script = _ToggleRedisScript()
+    rl = RedisRateLimiter(_FakeRedisClient(script), prefix="test:rl:", clock=clock, fallback_max_keys=8)
+    limit = Limit(capacity=2, refill_per_s=0.5)
+
+    with caplog.at_level(logging.WARNING, logger="video_studio.ratelimit"):
+        v1 = rl.hit("key-a", limit)
+        assert v1 == Verdict(True, 1, 0)
+
+        clock.advance(1.0)  # +0.5 token -> 1.5 tokens before hit, 0.5 after; inside 60s log window
+        v2 = rl.hit("key-a", limit)
+        assert v2 == Verdict(True, 0, 0)
+
+        v3 = rl.hit("key-a", limit)
+        assert v3 == Verdict(False, 0, 1)
+
+        clock.advance(1.0)  # +0.5 -> 1.0 token
+        assert rl.hit("key-a", limit) == Verdict(True, 0, 0)
+        assert not rl.hit("key-a", limit).allowed
+
+        clock.advance(60.0)
+        assert rl.hit("key-a", limit).allowed
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 2
+
+    # Once Redis recovers, hits go back through the Redis Lua script.
+    script.down = False
+    recovered = rl.hit("key-a", limit)
+    assert recovered == Verdict(True, 9, 0)
+
+
+def test_memory_limiter_bounds_key_cardinality_with_idle_sweep_and_lru_eviction():
+    clock = FakeClock()
+    rl = MemoryRateLimiter(clock, max_keys=3)
+    limit = Limit(capacity=2, refill_per_s=1.0)
+
+    assert rl.hit("k1", limit).allowed
+    clock.advance(0.1)
+    assert rl.hit("k2", limit).allowed
+    clock.advance(0.1)
+    assert rl.hit("k3", limit).allowed
+    assert set(rl._tokens) == {"k1", "k2", "k3"}
+
+    # All 3 buckets still below capacity -> inserting k4 evicts oldest-touched k1.
+    clock.advance(0.1)
+    assert rl.hit("k4", limit).allowed
+    assert len(rl._tokens) == 3 and len(rl._ts) == 3
+    assert set(rl._tokens) == {"k2", "k3", "k4"}
+
+    # Advance so k2 and k3 fully refill, drain k4 to 0, then add k5 -> refilled keys swept, k4 preserved!
+    clock.advance(5.0)
+    assert rl.hit("k4", limit, cost=2) == Verdict(True, 0, 0)
+    assert rl.hit("k5", limit).allowed
+    assert "k4" in rl._tokens
+    assert not rl.hit("k4", limit).allowed
+
+    # Flood 200 distinct keys -> table never exceeds max_keys=3.
+    for i in range(200):
+        clock.advance(0.01)
+        rl.hit(f"flood-{i}", limit)
+        assert len(rl._tokens) <= 3 and len(rl._ts) <= 3
 
 
 @pytest.mark.db
