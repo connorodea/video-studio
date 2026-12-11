@@ -17,8 +17,13 @@ Requests and responses are JSON. A 429 carries Retry-After. Another tenant's res
 3. GET /v1/jobs/{{id}}/files returns download links for the video and its captions.
 
 Options: GET /v1/templates, GET /v1/voices, GET /v1/visuals, GET /v1/transitions, GET /v1/caption-styles.
-Review a script first: POST /v1/drafts, PATCH /v1/drafts/{{id}}, POST /v1/drafts/{{id}}/render.
+Dry-run estimate (quota, duration, provider cost): POST /v1/jobs/estimate (or `video-studio estimate` / `video-studio make --dry-run`).
+Presets & brand kits: GET/POST /v1/presets, GET/PATCH/DELETE /v1/presets/{{id}} (`video-studio presets list|create|show|update|delete`).
+Review a script first: POST /v1/scripts (`video-studio scripts create`), or POST /v1/drafts, PATCH /v1/drafts/{{id}}, POST /v1/drafts/{{id}}/render.
+Edit or translate finished captions: POST /v1/jobs/{{id}}/edits (`video-studio jobs edit`), POST /v1/jobs/{{id}}/translations (`video-studio jobs translate`).
 Caption your own video: POST /v1/uploads, then POST /v1/jobs with source_upload_id.
+Suggest clips from a transcript: POST /v1/clips/suggest (`video-studio clips suggest`).
+Voicebox & billing: `video-studio voicebox show|set|delete|test`, `video-studio billing checkout|portal`, `video-studio batches show`.
 
 ## Edit your own media
 
