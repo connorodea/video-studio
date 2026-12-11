@@ -516,3 +516,129 @@ shot with an unknown charge. The service can omit its generation ID. The local d
 Studio stores legacy job receipts in `media/` and Director receipts in `director/candidates/`.
 
 [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
+
+## Creative remote commands (`creative remote`)
+
+Publish immutable element revisions, resolve typed overrides, estimate quota, and queue or wait on creative renders and data-bound batches on the connected Studio server. Every `creative remote` subcommand accepts `--json`.
+
+```bash
+video-studio creative remote upload manifest.json --json
+video-studio creative remote elements --library-id brand --limit 25 --json
+video-studio creative remote element brand card 1 --json
+video-studio creative remote resolve brand card 1 --sha256 <64-hex> --values @values.json --json
+video-studio creative remote estimate render-request.json --json
+video-studio creative remote render render-request.json --idempotency-key r1 --wait --json
+video-studio creative remote batch batch-request.json --idempotency-key b1 --wait --json
+video-studio creative remote batches --limit 20 --json
+video-studio creative remote status <batch-id> --json
+video-studio creative remote cancel <batch-id> --json
+```
+
+With `--wait`, `render` and `batch` poll until terminal state (`--poll-interval` default `2.0` s, `--timeout` default `3600` s). Pass `--json` alongside `--wait` to stream one JSON object per progress update (JSON lines / NDJSON) ending with `{"event": "final", ...}`. Failed, cancelled, or timed-out runs exit non-zero.
+
+### Creative route coverage
+
+| Method & Route | CLI Command |
+|---|---|
+| `POST /v1/creative/elements` | `video-studio creative remote upload <manifest.json> [--json]` |
+| `GET /v1/creative/elements` | `video-studio creative remote elements [--library-id ID] [--offset N] [--limit N] [--json]` |
+| `GET /v1/creative/elements/{library_id}/{design_id}/{revision}` | `video-studio creative remote element <library_id> <design_id> <revision> [--json]` |
+| `POST /v1/creative/elements/{library_id}/{design_id}/{revision}/resolve` | `video-studio creative remote resolve <library_id> <design_id> <revision> (--sha256 HEX [--values JSON_OR_@FILE] \| --request FILE) [--json]` |
+| `POST /v1/creative/renders` | `video-studio creative remote render <request.json> --idempotency-key KEY [--wait] [--poll-interval S] [--timeout S] [--json]` |
+| `POST /v1/creative/renders/estimate` | `video-studio creative remote estimate <request.json> [--json]` |
+| `POST /v1/creative/batches` | `video-studio creative remote batch <request.json> --idempotency-key KEY [--wait] [--poll-interval S] [--timeout S] [--json]` |
+| `GET /v1/creative/batches` | `video-studio creative remote batches [--limit N] [--before ISO] [--json]` |
+| `GET /v1/creative/batches/{batch_id}` | `video-studio creative remote status <batch_id> [--json]` |
+| `POST /v1/creative/batches/{batch_id}/cancel` | `video-studio creative remote cancel <batch_id> [--json]` |
+
+## Uploads (`uploads`)
+
+Manage resumable chunked uploads (`/v1/uploads`) and signed direct PUT transfers (`/v1/studio/import-uploads/...`, `/v1/studio/drive-media/uploads/...`).
+
+```bash
+video-studio uploads list --limit 20 --json
+video-studio uploads show <upload-id> --json
+video-studio uploads add interview.mp4 --json
+video-studio uploads add interview.mp4 --resume <upload-id> --json
+video-studio uploads put "<signed-upload-url>" interview.mp4 --retries 5 --json
+video-studio uploads delete <upload-id> --yes --json
+```
+
+`uploads put` streams the file as `application/octet-stream` with exact `Content-Length`, omits the `Authorization` header (signed URL capability), and retries transient network/5xx/409 interruptions with exponential backoff.
+
+### Uploads route coverage
+
+| Method & Route | CLI Command |
+|---|---|
+| `POST /v1/uploads` | `video-studio uploads add <file> [--json]` |
+| `GET /v1/uploads` | `video-studio uploads list [--limit N] [--json]` |
+| `GET /v1/uploads/{upload_id}` | `video-studio uploads show <upload_id> [--json]` |
+| `PATCH /v1/uploads/{upload_id}` | `video-studio uploads add <file> [--resume <upload_id>] [--json]` |
+| `POST /v1/uploads/{upload_id}/complete` | `video-studio uploads add <file> [--resume <upload_id>] [--json]` |
+| `DELETE /v1/uploads/{upload_id}` | `video-studio uploads delete <upload_id> [--yes] [--json]` |
+| `PUT /v1/studio/import-uploads/{job_id}/{artifact_id}` | `video-studio uploads put <upload_url> <file> [--retries N] [--json]` |
+| `PUT /v1/studio/drive-media/uploads/{job_id}/{artifact_id}` | `video-studio uploads put <upload_url> <file> [--retries N] [--json]` |
+
+## Descript-compatible API (`descript`)
+
+Drive every Descript adapter endpoint (`docs/AGENT_API.md#descript-compatible-clients`) from the CLI. All commands support `--json`; long-running job commands also support `--wait` (streaming JSON lines with `--wait --json`).
+
+```bash
+video-studio descript status --json
+video-studio descript projects list --sort updated_at --limit 20 --json
+video-studio descript projects show <project-id> --json
+video-studio descript search "interview" --type project --match content --json
+video-studio descript jobs list --type import/project_media --json
+video-studio descript jobs show <job-id> --wait --json
+video-studio descript jobs cancel <job-id> --yes --json
+video-studio descript import project --project-name "Field study" --file interview.mp4=./interview.mp4 --upload --wait --json
+video-studio descript import drive --rights customer-owned --file clips/a.mp4=./a.mp4 --upload --wait --json
+video-studio descript drive folder <folder-id> --json
+video-studio descript drive import-assets <job-id> --json
+video-studio descript drive asset <asset-id> --json
+video-studio descript drive download <asset-id> --out ./a.mp4 --json
+video-studio descript agent models --json
+video-studio descript agent run --project-id <project-id> --prompt "Remove filler words" --wait --json
+video-studio descript export transcript <project-id> --format srt --out transcript.srt --json
+video-studio descript publish create <project-id> --media-type Video --resolution 1080p --access-level unlisted --wait --json
+video-studio descript publish private <project-id> --render-job-id <job-id> --json
+video-studio descript publish show <slug> --json
+video-studio descript publish shared <slug> --json
+video-studio descript publish download <slug> --token <token> --out out.mp4 [--shared] [--captions] --json
+video-studio descript publish playback <slug> <revision> --out out.mp4 [--shared] [--captions] --json
+video-studio descript handoff issue --partner-drive-id <uuid> --uri https://media.example.com/clip.mp4 --json
+video-studio descript handoff preview <nonce> --json
+video-studio descript handoff redeem <nonce> --drive-id <uuid> --folder /inbox --json
+```
+
+### Descript route coverage
+
+| Method & Route | CLI Command |
+|---|---|
+| `GET /v1/descript/status` | `video-studio descript status [--json]` |
+| `GET /v1/descript/projects` | `video-studio descript projects list [filters...] [--json]` |
+| `GET /v1/descript/projects/{project_id}` | `video-studio descript projects show <project_id> [--json]` |
+| `GET /v1/descript/search` | `video-studio descript search <query> [--type ...] [--match ...] [--json]` |
+| `GET /v1/descript/jobs` | `video-studio descript jobs list [--project-id ID] [--type TYPE] [--json]` |
+| `GET /v1/descript/jobs/{job_id}` | `video-studio descript jobs show <job_id> [--wait] [--json]` |
+| `DELETE /v1/descript/jobs/{job_id}` | `video-studio descript jobs cancel <job_id> [--yes] [--json]` |
+| `POST /v1/descript/jobs/import/project_media` | `video-studio descript import project [--request FILE \| --url/--file/--composition ...] [--upload] [--wait] [--json]` |
+| `POST /v1/descript/jobs/import/drive_media` | `video-studio descript import drive --rights RIGHTS [--request FILE \| --url/--file ...] [--upload] [--wait] [--json]` |
+| `GET /v1/studio/drive-media/folders/{folder_id}` | `video-studio descript drive folder <folder_id> [--json]` |
+| `GET /v1/studio/drive-media/imports/{job_id}/assets` | `video-studio descript drive import-assets <job_id> [--json]` |
+| `GET /v1/studio/drive-media/assets/{asset_id}` | `video-studio descript drive asset <asset_id> [--json]` |
+| `GET /v1/studio/drive-media/assets/{asset_id}/content` | `video-studio descript drive download <asset_id> --out PATH [--json]` |
+| `GET /v1/descript/agent/models` | `video-studio descript agent models [--json]` |
+| `POST /v1/descript/jobs/agent` | `video-studio descript agent run --prompt TEXT (--project-id ID \| --project-name NAME) [--wait] [--json]` |
+| `POST /v1/descript/export/transcript` | `video-studio descript export transcript <project_id> --format FMT [--out PATH] [--json]` |
+| `POST /v1/descript/jobs/publish` | `video-studio descript publish create <project_id> [--media-type ...] [--resolution ...] [--access-level ...] [--wait] [--json]` |
+| `POST /v1/studio/projects/{project_id}/private-publications` | `video-studio descript publish private <project_id> --render-job-id JOB_ID [--json]` |
+| `GET /v1/descript/published_projects/{publishedProjectSlug}` | `video-studio descript publish show <slug> [--json]` |
+| `GET /v1/studio/published/{slug}/media/{token}` | `video-studio descript publish download <slug> --token TOKEN --out PATH [--captions] [--json]` |
+| `GET /v1/studio/shared/{slug}` | `video-studio descript publish shared <slug> [--json]` |
+| `GET /v1/studio/shared/{slug}/media/{token}` | `video-studio descript publish download <slug> --token TOKEN --shared --out PATH [--captions] [--json]` |
+| `GET /v1/studio/shared/{slug}/playback/{revision}` | `video-studio descript publish playback <slug> <revision> --shared --out PATH [--captions] [--json]` |
+| `GET /v1/studio/published/{slug}/playback/{revision}` | `video-studio descript publish playback <slug> <revision> --out PATH [--captions] [--json]` |
+| `POST /v1/descript/edit_in_descript/schema` | `video-studio descript handoff issue [--request FILE \| --partner-drive-id ID --uri URL] [--json]` |
+| `POST /v1/studio/partner-handoffs/preview` | `video-studio descript handoff preview <nonce> [--json]` |
+| `POST /v1/studio/partner-handoffs/import` | `video-studio descript handoff redeem <nonce> --drive-id ID [--folder PATH] [--json]` |
