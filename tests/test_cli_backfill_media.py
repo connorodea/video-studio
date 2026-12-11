@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from tests.test_cli_more import _out, console  # noqa: F401  (pytest fixture)
-from video_studio import cli
+from video_studio import cli, cli_output
 from video_studio.client import Client, ClientConfig
 
 WAV = b"RIFF\x00\x00\x00\x00WAVEfmt "
@@ -48,9 +48,9 @@ def test_transitions_lists_every_transition(api, console):  # noqa: F811
         assert tr["id"] in out and tr["name"] in out
 
 
-def test_transitions_server_error_exits_1_with_a_message(api, capsys):
+def test_transitions_server_error_exits_with_server_code_and_a_message(api, capsys):
     api["routes"]["/v1/transitions"] = (503, {"detail": "catalog is warming up"})
-    assert cli.main(["transitions"]) == 1
+    assert cli.main(["transitions"]) == cli_output.EXIT_SERVER
     assert "error: HTTP 503: catalog is warming up" in capsys.readouterr().err
 
 
@@ -79,8 +79,8 @@ def test_voices_preview_saves_the_wav_under_out(api, console, tmp_path):  # noqa
     assert f"saved preview to {dest}" in _out(console)
 
 
-def test_voices_preview_unknown_voice_exits_1_and_writes_nothing(api, tmp_path, capsys):
+def test_voices_preview_unknown_voice_exits_with_not_found_and_writes_nothing(api, tmp_path, capsys):
     api["routes"]["/v1/voices/nope/preview"] = (404, {"detail": "no such voice"})
-    assert cli.main(["voices", "--preview", "nope", "--out", str(tmp_path)]) == 1
+    assert cli.main(["voices", "--preview", "nope", "--out", str(tmp_path)]) == cli_output.EXIT_NOT_FOUND
     assert "error: HTTP 404: no such voice" in capsys.readouterr().err
     assert list(tmp_path.iterdir()) == []

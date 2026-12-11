@@ -1,8 +1,9 @@
-"""Backfill for the top-level `pilot` command (cli.py `_pilot`) and for `agent`, the alias of `ask` (cli_agent.py).
+"""Backfill for the top-level `pilot` command (cli.py `_pilot`), conversational `ask` (cli_agent.py), and the
+`agent` control suite (cli_agent_admin.py).
 
 `pilot` renders an episode through the real pipeline, so the loaders and the package builder are replaced: these tests
-check what the command passes in, what it prints and which exit code it returns. `agent` is checked as the same
-command as `ask`, over the same scripted agent API that test_cli_agent.py uses."""
+check what the command passes in, what it prints and which exit code it returns. `ask` and `agent` are checked over
+the same scripted agent API that test_cli_agent.py uses."""
 
 import json
 
@@ -100,17 +101,25 @@ def test_pilot_requires_its_three_paths(pilot, capsys):
     assert pilot["builds"] == []
 
 
-def test_agent_is_the_same_command_as_ask():
+def test_agent_is_the_control_suite_distinct_from_ask(capsys):
     parser = build_parser()
     ask = parser.parse_args(["ask", "write a script about tides"])
-    agent = parser.parse_args(["agent", "write a script about tides"])
-    assert agent.func is ask.func
-    assert agent.text == ask.text == ["write a script about tides"]
+    agent_status = parser.parse_args(["agent", "status"])
+    assert ask.text == ["write a script about tides"]
+    assert agent_status.agent_cmd == "status"
+    assert agent_status.func is not ask.func
+    with pytest.raises(SystemExit) as exc:
+        parser.parse_args(["agent", "write a script about tides"])
+    assert exc.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
 
 
-def test_agent_sends_its_text_to_the_agent(use_client, console, read_lines):  # noqa: F811
+def test_ask_sends_its_text_to_the_agent_and_agent_status_works(use_client, console, read_lines, capsys):  # noqa: F811
     c = use_client(FakeAgent())
     read_lines()
-    assert cli.main(["agent", "write a script about tides"]) == 0
+    assert cli.main(["ask", "write a script about tides"]) == 0
     assert c.sent == [(CONV, "write a script about tides")]
     assert c.started_titles == ["write a script about tides"]
+    capsys.readouterr()
+    assert cli.main(["agent", "status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == c.status

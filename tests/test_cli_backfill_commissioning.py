@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from tests.test_cli_more import _out, console  # noqa: F401  (pytest fixture)
-from video_studio import cli
+from video_studio import cli, cli_output
 from video_studio.client import Client, ClientConfig
 
 COMMISSION = "c0ffee00-0000-0000-0000-000000000001"
@@ -96,10 +96,14 @@ def test_reject_needs_the_revision_and_its_hash(api, capsys):
     assert api["requests"] == []
 
 
-def test_a_stale_hash_is_refused_with_exit_1_and_an_error_line(api, capsys):
+def test_a_stale_hash_is_refused_with_conflict_exit_and_an_error_line(api, capsys):
     api["status"] = 409
     api["body"] = {"detail": {"code": "stale_revision", "message": "revision 1 changed; show it again"}}
-    assert cli.main(["commissioning", "reject", COMMISSION, "--revision", "1", "--hash", HASH]) == 1
+    assert (
+        cli.main(["commissioning", "reject", COMMISSION, "--revision", "1", "--hash", HASH]) == cli_output.EXIT_CONFLICT
+    )
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err.startswith("error: HTTP 409: revision 1 changed; show it again")
+    assert any(
+        line.startswith("error: HTTP 409: revision 1 changed; show it again") for line in captured.err.splitlines()
+    )
