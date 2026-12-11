@@ -27,6 +27,7 @@ interactive prompts or ANSI formatting. Global flags work both before and after 
 | `--url URL` | Override `VS_API_URL` and the saved config URL. |
 | `--api-key KEY` | Override `VS_API_KEY` and the saved config API key. |
 | `--idempotency-key KEY` | Pass `Idempotency-Key: KEY` on POST-creating commands (`make`, `batch`, `export`, `drafts create/render`, `channels create`, `publications create`, `experiment create`, `keys create`, etc.). |
+| `--timeout SECONDS` | Set the HTTP client request timeout in seconds (default `30`). Works before or after any subcommand; for subcommands with their own wait/deadline `--timeout` (`ask`, `studio`, `descript`, `creative remote`, `desktop proxy`), pass the HTTP request timeout before the subcommand. |
 | `--wait` / `--no-wait` | Supported on `make`, `batch`, and `export` (default `--wait`). `--no-wait` returns immediately after queuing; combined with `--json`, emits the job/batch JSON right away. |
 | `--quiet` | Suppress tables and progress chatter; print minimal IDs where applicable. |
 
@@ -53,8 +54,8 @@ When `--json` is active, errors are written as one JSON object to `stderr` (with
 | `5` | Conflict — HTTP `409` (state conflict or idempotency mismatch) |
 | `6` | Rate limited — HTTP `429` (rate limit, concurrency limit, or quota) |
 | `7` | Validation error — HTTP `422` |
-| `8` | Server error — HTTP `5xx` |
-| `9` | Timeout — HTTP request timeout or job wait timeout |
+| `8` | Server or network error — HTTP `5xx` (`server_error`) or HTTP connection/transport failure (`network_error`, `retryable: true`) |
+| `9` | Timeout — HTTP request timeout (`timeout`, `retryable: true`) or job wait timeout |
 | `130` | Interrupted — SIGINT / Ctrl-C |
 
 ### Version and shell completion

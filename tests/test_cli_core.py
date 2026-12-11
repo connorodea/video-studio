@@ -354,6 +354,63 @@ def test_demo_all_pass(fake_client_factory, capsys, monkeypatch, tmp_path):
     assert "11/11 passed" in out
 
 
+@pytest.mark.parametrize("initial_status", ["queued", "running", "succeeded"])
+def test_demo_accepts_queued_running_or_succeeded_initial_status(
+    fake_client_factory, capsys, monkeypatch, tmp_path, initial_status
+):
+    _patch_demo_guts(monkeypatch)
+
+    class C(FakeClient):
+        def create_job(self, topic, key=None, template="bold"):
+            self.calls.append(("create", topic, key, template))
+            return _ok_job("job-abc", status=initial_status, progress=1.0 if initial_status == "succeeded" else 0.0)
+
+        def job(self, job_id):
+            self.calls.append(("job", job_id))
+            return _ok_job("job-abc", status="succeeded", progress=1.0)
+
+    fake_client_factory(C())
+    assert cli.main(["--json", "demo", "--out", str(tmp_path)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["passed"] is True
+    accepted = next(c for c in payload["checks"] if c["name"] == "job accepted")
+    assert accepted["ok"] is True
+
+
+def test_demo_rejects_failed_initial_status(fake_client_factory, capsys, monkeypatch, tmp_path):
+    _patch_demo_guts(monkeypatch)
+
+    class C(FakeClient):
+        def create_job(self, topic, key=None, template="bold"):
+            return _ok_job("job-abc", status="failed", progress=0.0, error="boom")
+
+        def job(self, job_id):
+            return _ok_job("job-abc", status="failed", progress=0.0, error="boom")
+
+    fake_client_factory(C())
+    assert cli.main(["--json", "demo", "--out", str(tmp_path)]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["passed"] is False
+    accepted = next(c for c in payload["checks"] if c["name"] == "job accepted")
+    assert accepted["ok"] is False
+
+
+@pytest.mark.parametrize("exc", [httpx.ReadTimeout("timed out"), httpx.ConnectError("connection refused")])
+def test_demo_handles_httpx_transport_errors_without_traceback(fake_client_factory, capsys, exc):
+    class C(FakeClient):
+        def health(self):
+            raise exc
+
+    fake_client_factory(C())
+    rc = cli.main(["--json", "demo", "--topic", "x"])
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    payload = json.loads(captured.out)
+    assert payload["passed"] is False
+    assert any(c["name"] == "no client errors" and not c["ok"] for c in payload["checks"])
+
+
 def test_demo_client_error_fails(fake_client_factory, capsys):
     class C(FakeClient):
         def health(self):

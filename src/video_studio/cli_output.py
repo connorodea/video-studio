@@ -24,6 +24,7 @@ EXIT_CONFLICT = 5
 EXIT_RATE_LIMITED = 6
 EXIT_VALIDATION = 7
 EXIT_SERVER = 8
+EXIT_NETWORK = EXIT_SERVER
 EXIT_TIMEOUT = 9
 EXIT_INTERRUPTED = 130
 
@@ -36,7 +37,7 @@ EXIT_CODES_TABLE: tuple[tuple[int, str, str], ...] = (
     (EXIT_CONFLICT, "conflict", "State conflict or idempotency mismatch (HTTP 409)"),
     (EXIT_RATE_LIMITED, "rate_limited", "Rate limit, concurrency limit, or quota exceeded (HTTP 429)"),
     (EXIT_VALIDATION, "validation", "Request validation failed (HTTP 422)"),
-    (EXIT_SERVER, "server", "Server or upstream error (HTTP 5xx)"),
+    (EXIT_SERVER, "server", "Server or network/connection error (HTTP 5xx or transport failure)"),
     (EXIT_TIMEOUT, "timeout", "Request or job wait timed out"),
     (EXIT_INTERRUPTED, "interrupted", "Interrupted by user (SIGINT / Ctrl-C)"),
 )
@@ -69,6 +70,7 @@ class CliContext:
     url: str | None = None
     api_key: str | None = None
     idempotency_key: str | None = None
+    timeout: float | None = None
 
 
 _CTX = CliContext()
@@ -94,6 +96,7 @@ def set_context(
     url: str | None = None,
     api_key: str | None = None,
     idempotency_key: str | None = None,
+    timeout: float | None = None,
 ) -> CliContext:
     global _CTX
     _CTX = CliContext(
@@ -104,6 +107,7 @@ def set_context(
         url=url,
         api_key=api_key,
         idempotency_key=idempotency_key,
+        timeout=timeout,
     )
     return _CTX
 
@@ -235,6 +239,25 @@ def _is_transport_exc(exc: BaseException) -> bool:
         return False
 
 
+def _is_httpx_exc(exc: BaseException) -> bool:
+    try:
+        import httpx
+
+        return isinstance(exc, httpx.HTTPError)
+    except Exception:
+        return False
+
+
+def _exc_status(exc: BaseException, status: int | None = None) -> int | None:
+    if status is not None:
+        return status
+    st = getattr(exc, "status", None)
+    if st is not None:
+        return st
+    resp = getattr(exc, "response", None)
+    return getattr(resp, "status_code", None)
+
+
 def exit_code_for_error(exc: BaseException, *, status: int | None = None) -> int:
     """Map an exception (or HTTP status) to the documented semantic CLI exit code."""
     if isinstance(exc, KeyboardInterrupt):
@@ -244,7 +267,7 @@ def exit_code_for_error(exc: BaseException, *, status: int | None = None) -> int
     if _is_timeout_exc(exc):
         return EXIT_TIMEOUT
 
-    st = status if status is not None else getattr(exc, "status", None)
+    st = _exc_status(exc, status)
     code = getattr(exc, "code", None)
     if st in (401, 403):
         return EXIT_AUTH
@@ -271,10 +294,15 @@ def exit_code_for_error(exc: BaseException, *, status: int | None = None) -> int
         return EXIT_RATE_LIMITED
     if code == "validation_error":
         return EXIT_VALIDATION
+    if code in ("server_error", "network_error"):
+        return EXIT_SERVER
     if code == "timeout":
         return EXIT_TIMEOUT
     if code == "usage_error":
         return EXIT_USAGE
+
+    if _is_httpx_exc(exc):
+        return EXIT_SERVER
 
     # PublishError duck-typing (youtube.py)
     kind = getattr(exc, "kind", None)
@@ -295,7 +323,7 @@ def error_payload(
     request_id: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build the canonical structured error envelope for stderr under --json."""
-    st = status if status is not None else getattr(exc, "status", None)
+    st = _exc_status(exc, status)
     req_id = request_id if request_id is not None else getattr(exc, "request_id", None)
 
     resolved_code = code or getattr(exc, "code", None)
@@ -306,7 +334,7 @@ def error_payload(
             resolved_code = _STATUS_TO_CODE[st]
         elif st is not None and 500 <= st <= 599:
             resolved_code = "server_error"
-        elif _is_transport_exc(exc):
+        elif _is_transport_exc(exc) or _is_httpx_exc(exc):
             resolved_code = "network_error"
         elif isinstance(exc, NoInputError):
             resolved_code = "no_input"
@@ -317,7 +345,9 @@ def error_payload(
         resolved_retryable = bool(retryable)
     elif hasattr(exc, "retryable") and isinstance(exc.retryable, bool):
         resolved_retryable = exc.retryable
-    elif _is_timeout_exc(exc) or _is_transport_exc(exc):
+    elif _is_timeout_exc(exc) or _is_transport_exc(exc) or (_is_httpx_exc(exc) and st is None):
+        resolved_retryable = True
+    elif resolved_code in ("timeout", "network_error"):
         resolved_retryable = True
     elif st is not None and (st in (408, 429) or 500 <= st <= 599):
         resolved_retryable = True
@@ -354,7 +384,8 @@ def emit_error(
         sys.stderr.write(json.dumps(payload, ensure_ascii=False) + "\n")
         sys.stderr.flush()
     else:
-        sys.stderr.write(f"error: {exc}\n")
+        message = str(exc) or type(exc).__name__
+        sys.stderr.write(f"error: {message}\n")
         sys.stderr.flush()
     return rc
 
@@ -465,7 +496,7 @@ def _bash_completion(root_flags: list[str], commands: dict[str, tuple[str, list[
         "    local i\n"
         "    for ((i = 1; i < COMP_CWORD; i++)); do\n"
         '        case "${COMP_WORDS[i]}" in\n'
-        "            --url|--api-key|--idempotency-key) ((i++)) ;;\n"
+        "            --url|--api-key|--idempotency-key|--timeout) ((i++)) ;;\n"
         "            -*) ;;\n"
         '            *) cmd="${COMP_WORDS[i]}"; cmd_idx=$i; break ;;\n'
         "        esac\n"

@@ -622,7 +622,13 @@ def test_no_input_refuses_every_interactive_prompt(use_client, console, monkeypa
             "req-500",
         ),
         (httpx.ReadTimeout("timed out"), 9, "timeout", None, True, None),
+        (httpx.ConnectTimeout("connect timed out"), 9, "timeout", None, True, None),
+        (httpx.ConnectError("connection refused"), 8, "network_error", None, True, None),
+        (httpx.RemoteProtocolError("server disconnected"), 8, "network_error", None, True, None),
+        (httpx.RequestError("transport broke"), 8, "network_error", None, True, None),
+        (httpx.HTTPError("http transport failure"), 8, "network_error", None, True, None),
         (ClientError("job j1 still running after 10s", code="timeout"), 9, "timeout", None, True, None),
+        (ClientError("connection failed", code="network_error"), 8, "network_error", None, True, None),
         (ClientError("generic failure"), 1, "error", None, False, None),
     ],
 )
@@ -710,3 +716,219 @@ def test_free_text_disabled_for_multiword_sentence_with_no_input_or_json(monkeyp
         assert captured.out == ""
         if "--json" in prefix:
             assert json.loads(captured.err)["error"]["code"] == "usage_error"
+
+
+# ------------------------------------------------------------------ httpx transport errors & --timeout
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected_rc", "expected_code"),
+    [
+        (httpx.ReadTimeout("read timed out"), cli_output.EXIT_TIMEOUT, "timeout"),
+        (httpx.ConnectTimeout("connect timed out"), cli_output.EXIT_TIMEOUT, "timeout"),
+        (httpx.ConnectError("connection refused"), cli_output.EXIT_SERVER, "network_error"),
+        (httpx.RemoteProtocolError("peer closed"), cli_output.EXIT_SERVER, "network_error"),
+        (httpx.HTTPError("generic httpx error"), cli_output.EXIT_SERVER, "network_error"),
+    ],
+)
+def test_httpx_transport_errors_caught_centrally_in_main(monkeypatch, capsys, exc, expected_rc, expected_code):
+    monkeypatch.setenv("VS_API_URL", "http://api.example")
+    monkeypatch.setenv("VS_API_KEY", "vs_test")
+    monkeypatch.setattr("video_studio.client.time.sleep", lambda *_: None)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise exc
+
+    _mock_client_factory(monkeypatch, handler)
+
+    # JSON mode: structured error envelope on stderr, empty stdout, retryable=True
+    rc = cli.main(["--json", "jobs"])
+    assert rc == expected_rc
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    err = json.loads(captured.err)["error"]
+    assert err["code"] == expected_code
+    assert err["status"] is None
+    assert err["retryable"] is True
+    assert err["request_id"] is None
+    assert err["message"]
+
+    # Plain mode: clean error line on stderr, no Python traceback
+    rc_plain = cli.main(["jobs"])
+    assert rc_plain == expected_rc
+    captured_plain = capsys.readouterr()
+    assert captured_plain.out == ""
+    assert "Traceback" not in captured_plain.err
+    assert captured_plain.err.startswith("error: ")
+
+
+def test_httpx_empty_message_uses_exception_class_name(use_client, console, capsys):  # noqa: F811
+    use_client(FakeClient(jobs=httpx.ReadTimeout("")))
+    assert cli.main(["jobs"]) == cli_output.EXIT_TIMEOUT
+    captured = capsys.readouterr()
+    assert "error: ReadTimeout" in captured.err
+
+
+def test_httpx_status_error_maps_via_response_status(use_client, console, capsys):  # noqa: F811
+    req = httpx.Request("GET", "http://api.example/v1/jobs")
+    exc_404 = httpx.HTTPStatusError("not found", request=req, response=httpx.Response(404, request=req))
+    use_client(FakeClient(jobs=exc_404))
+    assert cli.main(["--json", "jobs"]) == cli_output.EXIT_NOT_FOUND
+    err = json.loads(capsys.readouterr().err)["error"]
+    assert err["code"] == "not_found"
+    assert err["status"] == 404
+    assert err["retryable"] is False
+
+    exc_503 = httpx.HTTPStatusError("unavailable", request=req, response=httpx.Response(503, request=req))
+    use_client(FakeClient(jobs=exc_503))
+    assert cli.main(["--json", "jobs"]) == cli_output.EXIT_SERVER
+    err503 = json.loads(capsys.readouterr().err)["error"]
+    assert err503["code"] == "server_error"
+    assert err503["status"] == 503
+    assert err503["retryable"] is True
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected_rc", "expected_code"),
+    [
+        (httpx.ReadTimeout("timed out"), cli_output.EXIT_TIMEOUT, "timeout"),
+        (httpx.ConnectError("connection refused"), cli_output.EXIT_SERVER, "network_error"),
+        (httpx.HTTPError("bad transport"), cli_output.EXIT_SERVER, "network_error"),
+    ],
+)
+def test_login_catches_httpx_errors_json_and_plain(
+    monkeypatch, tmp_path, console, capsys, exc, expected_rc, expected_code
+):  # noqa: F811
+    cfg_path = tmp_path / "cfg.json"
+    monkeypatch.setattr("video_studio.client.CONFIG_PATH", cfg_path)
+
+    class BrokenClient:
+        def __init__(self, cfg, timeout=None):
+            self.cfg = cfg
+            self.timeout = timeout
+
+        def health(self):
+            raise exc
+
+    monkeypatch.setattr("video_studio.client.Client", BrokenClient)
+
+    # JSON mode
+    rc = cli.main(["--json", "login", "--url", "http://api.example", "--key", "vs_k"])
+    assert rc == expected_rc
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    err = json.loads(captured.err)["error"]
+    assert err["code"] == expected_code
+    assert err["retryable"] is True
+    assert err["status"] is None
+    assert not cfg_path.exists()
+
+    # Plain mode
+    rc_plain = cli.main(["login", "--url", "http://api.example", "--key", "vs_k"])
+    assert rc_plain == expected_rc
+    assert "login failed:" in console.file.getvalue()
+    assert not cfg_path.exists()
+
+
+def test_global_timeout_sets_client_timeout_before_and_after_subcommand(monkeypatch, capsys):
+    monkeypatch.setenv("VS_API_URL", "http://api.example")
+    monkeypatch.setenv("VS_API_KEY", "vs_test")
+    created: list[Client] = []
+
+    real_client = Client
+
+    def spy_client(cfg, http=None, idempotency_key=None, timeout=None):
+        c = real_client(cfg, http=http, idempotency_key=idempotency_key, timeout=timeout)
+        c.http.close()
+        c.http = httpx.Client(
+            base_url=cfg.url,
+            timeout=c.timeout,
+            headers={"Authorization": f"Bearer {cfg.api_key}"},
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, json=[])),
+        )
+        created.append(c)
+        return c
+
+    monkeypatch.setattr("video_studio.client.Client", spy_client)
+
+    assert cli.main(["--timeout", "45.5", "jobs", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+    assert created[-1].timeout == 45.5
+    assert created[-1].http.timeout == httpx.Timeout(45.5)
+
+    assert cli.main(["jobs", "--timeout", "12", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+    assert created[-1].timeout == 12.0
+    assert created[-1].http.timeout == httpx.Timeout(12.0)
+
+    # Default remains 30s when --timeout is omitted
+    assert cli.main(["jobs", "--json"]) == 0
+    capsys.readouterr()
+    assert created[-1].timeout == 30.0
+    assert created[-1].http.timeout == httpx.Timeout(30.0)
+
+
+def test_global_timeout_forwarded_to_login_and_client_set_timeout(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr("video_studio.client.CONFIG_PATH", tmp_path / "cfg.json")
+    seen_timeouts: list[float | None] = []
+
+    class SpyLoginClient:
+        def __init__(self, cfg, timeout=None):
+            seen_timeouts.append(timeout)
+
+        def health(self):
+            return {"status": "ok"}
+
+        def jobs(self, limit=1):
+            return []
+
+    monkeypatch.setattr("video_studio.client.Client", SpyLoginClient)
+    assert cli.main(["--timeout", "9.5", "login", "--url", "http://api.example", "--key", "vs_k", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["logged_in"] is True
+    assert seen_timeouts == [9.5]
+
+    assert cli.main(["login", "--url", "http://api.example", "--key", "vs_k", "--timeout", "15", "--json"]) == 0
+    capsys.readouterr()
+    assert seen_timeouts == [9.5, 15.0]
+
+    # Direct Client.set_timeout updates httpx.Client timeout too
+    c = Client(ClientConfig("http://api.example", "vs_k"), timeout=20.0)
+    try:
+        assert c.timeout == 20.0
+        assert c.http.timeout == httpx.Timeout(20.0)
+        c.set_timeout(75.0)
+        assert c.timeout == 75.0
+        assert c.http.timeout == httpx.Timeout(75.0)
+    finally:
+        c.http.close()
+
+
+def test_global_timeout_does_not_collide_with_subcommand_wait_timeout():
+    parser = cli.build_parser()
+    args = parser.parse_args(["--timeout", "15", "ask", "--once", "--timeout", "90", "hello"])
+    assert args.client_timeout == 15.0
+    assert args.timeout == 90.0
+
+    args2 = parser.parse_args(
+        ["--timeout", "20", "desktop", "proxy", "in.mp4", "out.mp4", "--host", "mac", "--timeout", "1800"]
+    )
+    assert args2.client_timeout == 20.0
+    assert args2.timeout == 1800
+
+
+@pytest.mark.parametrize("bad_val", ["0", "-5", "abc", "nan", "inf"])
+def test_global_timeout_rejects_invalid_values(capsys, bad_val):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--json", "--timeout", bad_val, "jobs"])
+    assert exc.value.code == cli_output.EXIT_USAGE
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    err = json.loads(captured.err)["error"]
+    assert err["code"] == "usage_error"
+
+
+@pytest.mark.parametrize("shell", ["bash", "zsh", "fish"])
+def test_completion_includes_global_timeout_flag(shell, capsys):
+    assert cli.main(["completion", shell]) == 0
+    script = capsys.readouterr().out
+    assert ("-l timeout" if shell == "fish" else "--timeout") in script

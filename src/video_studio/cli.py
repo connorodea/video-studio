@@ -467,10 +467,15 @@ def _client():
 
     ctx = cli_output.current_context()
     cfg = ClientConfig.load(url=ctx.url, api_key=ctx.api_key)
-    return Client(cfg, idempotency_key=ctx.idempotency_key)
+    kw: dict = {"idempotency_key": ctx.idempotency_key}
+    if ctx.timeout is not None:
+        kw["timeout"] = ctx.timeout
+    return Client(cfg, **kw)
 
 
 def _login(args: argparse.Namespace) -> int:
+    import httpx
+
     from video_studio import cli_output
     from video_studio.client import Client, ClientConfig, ClientError
 
@@ -482,14 +487,16 @@ def _login(args: argparse.Namespace) -> int:
         key = getpass.getpass("API key: ").strip()
     url = (args.url or "http://localhost:8080").rstrip("/")
     cfg = ClientConfig(url, key)
+    timeout = cli_output.current_context().timeout
     try:
-        c = Client(cfg)
+        c = Client(cfg, timeout=timeout) if timeout is not None else Client(cfg)
         c.health()
         c.jobs(limit=1)
-    except (ClientError, OSError) as exc:
+    except (ClientError, httpx.HTTPError, TimeoutError, OSError) as exc:
         if cli_output.is_json(args):
             return cli_output.emit_error(exc, args=args)
-        _console().print(f"[red]login failed:[/] {exc}")
+        msg = str(exc) or type(exc).__name__
+        _console().print(f"[red]login failed:[/] {msg}")
         return cli_output.exit_code_for_error(exc)
     path = cfg.save()
     cli_output.emit(
@@ -1789,9 +1796,12 @@ def _purge(args: argparse.Namespace) -> int:
 
 
 def _client_for(url: str, key: str):
+    from video_studio import cli_output
     from video_studio.client import Client, ClientConfig
 
-    return Client(ClientConfig(url, key))
+    timeout = cli_output.current_context().timeout
+    cfg = ClientConfig(url, key)
+    return Client(cfg, timeout=timeout) if timeout is not None else Client(cfg)
 
 
 def _confirm(prompt: str, word: str) -> bool:
@@ -1983,7 +1993,7 @@ def _demo(args: argparse.Namespace) -> int:
     try:
         check("API health", c.health()["status"] == "ok", c.cfg.url)
         job = c.create_job(args.topic)
-        check("job accepted", job["status"] == "queued", job["id"])
+        check("job accepted", job["status"] in ("queued", "running", "succeeded"), job["id"])
         job = _poll_quiet(c, job["id"]) if headless else _watch(c, job["id"], console)
         check("job succeeded", job["status"] == "succeeded", job.get("error") or "")
         check("progress reached 100%", job["progress"] >= 1.0, f"{job['progress']:.0%}")
@@ -2010,14 +2020,15 @@ def _demo(args: argparse.Namespace) -> int:
             Timeline.model_validate_json(files["timeline.json"].read_text())
             check("timeline.json validates", True)
             link = c.files(job["id"])["output.mp4"]
-            forged = httpx.get(link[:-3] + ("AAA" if not link.endswith("AAA") else "BBB"), timeout=30)
+            req_timeout = getattr(c, "timeout", 30)
+            forged = httpx.get(link[:-3] + ("AAA" if not link.endswith("AAA") else "BBB"), timeout=req_timeout)
             check("tampered download link rejected", forged.status_code == 403, f"HTTP {forged.status_code}")
             other = httpx.get(
-                f"{c.cfg.url}/v1/jobs/{job['id']}", headers={"Authorization": "Bearer vs_invalid"}, timeout=30
+                f"{c.cfg.url}/v1/jobs/{job['id']}", headers={"Authorization": "Bearer vs_invalid"}, timeout=req_timeout
             )
             check("invalid API key rejected", other.status_code == 401, f"HTTP {other.status_code}")
-    except (ClientError, OSError) as exc:
-        check("no client errors", False, str(exc))
+    except (ClientError, httpx.HTTPError, TimeoutError, OSError) as exc:
+        check("no client errors", False, str(exc) or type(exc).__name__)
 
     passed = all(ok for _, ok, _ in checks)
     from video_studio import cli_output
@@ -2102,12 +2113,25 @@ def _has_extra_words(parser: argparse.ArgumentParser, argv: list[str]) -> bool:
     return bool(extras) and not any(token.startswith("-") for token in extras)
 
 
-_ROOT_VALUE_OPTIONS = frozenset({"--url", "--api-key", "--idempotency-key"})
+def _positive_float(value: str) -> float:
+    import math
+
+    try:
+        n = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive number of seconds") from exc
+    if not math.isfinite(n) or n <= 0:
+        raise argparse.ArgumentTypeError("must be a positive number of seconds")
+    return n
+
+
+_ROOT_VALUE_OPTIONS = frozenset({"--url", "--api-key", "--idempotency-key", "--timeout"})
 _GLOBAL_BOOL_FLAGS = ("--json", "--no-input", "--quiet", "--no-color")
 _GLOBAL_VALUE_FLAGS = (
-    ("--url", "url"),
-    ("--api-key", "api_key"),
-    ("--idempotency-key", "idempotency_key"),
+    ("--url", "url", None),
+    ("--api-key", "api_key", None),
+    ("--idempotency-key", "idempotency_key", None),
+    ("--timeout", "client_timeout", _positive_float),
 )
 
 
@@ -2267,13 +2291,16 @@ def _attach_global_options(root: argparse.ArgumentParser) -> None:
             else:
                 p.add_argument(flag, action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
-        for flag, dest in _GLOBAL_VALUE_FLAGS:
+        for flag, dest, conv in _GLOBAL_VALUE_FLAGS:
             if flag in existing_opts:
                 act = existing_opts[flag]
                 if not act.required and act.dest == dest:
                     act.default = argparse.SUPPRESS
             else:
-                p.add_argument(flag, dest=dest, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+                kw: dict = {"dest": dest, "default": argparse.SUPPRESS, "help": argparse.SUPPRESS}
+                if conv is not None:
+                    kw["type"] = conv
+                p.add_argument(flag, **kw)
 
 
 def _menu(args: argparse.Namespace) -> int:
@@ -2315,6 +2342,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="KEY",
         help="Idempotency-Key header sent on POST-creating commands",
+    )
+    parser.add_argument(
+        "--timeout",
+        dest="client_timeout",
+        type=_positive_float,
+        default=None,
+        metavar="SECONDS",
+        help="HTTP client request timeout in seconds (default: 30)",
     )
     parser.add_argument("--quiet", action="store_true", default=False, help="suppress non-essential output")
     sub = parser.add_subparsers(dest="cmd")
@@ -2766,6 +2801,7 @@ def main(argv: list[str] | None = None) -> int:
             url=getattr(args, "url", None),
             api_key=getattr(args, "api_key", None),
             idempotency_key=getattr(args, "idempotency_key", None),
+            timeout=getattr(args, "client_timeout", None),
         )
         if args.no_color:
             import os

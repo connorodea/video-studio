@@ -70,12 +70,17 @@ class Client:
         cfg: ClientConfig,
         http: httpx.Client | None = None,
         idempotency_key: str | None = None,
+        timeout: float | None = None,
     ) -> None:
         self.cfg = cfg
         self.idempotency_key = idempotency_key
+        self._explicit_timeout: float | None = float(timeout) if timeout is not None else None
+        self.timeout: float = 30.0 if timeout is None else float(timeout)
         self.http = http or httpx.Client(
-            base_url=cfg.url, timeout=30, headers={"Authorization": f"Bearer {cfg.api_key}"}
+            base_url=cfg.url, timeout=self.timeout, headers={"Authorization": f"Bearer {cfg.api_key}"}
         )
+        if timeout is not None and http is not None:
+            self.set_timeout(self.timeout)
         if idempotency_key:
             self.set_idempotency_key(idempotency_key)
 
@@ -573,7 +578,8 @@ class Client:
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(dest.suffix + ".part")
         # Signed URLs carry their own auth; never send the API key to them.
-        with httpx.stream("GET", url, timeout=120) as r:
+        dl_timeout = self._explicit_timeout if self._explicit_timeout is not None else 120
+        with httpx.stream("GET", url, timeout=dl_timeout) as r:
             if r.is_error:
                 raise ClientError(f"download failed: HTTP {r.status_code}")
             with tmp.open("wb") as f:
@@ -1411,3 +1417,10 @@ class Client:
         if operation_name is not None:
             body["operationName"] = operation_name
         return self._check(self.http.post("/v1/graphql", json=body))
+
+    def set_timeout(self, timeout: float) -> None:
+        """Update the HTTP client's default request timeout in seconds."""
+        self._explicit_timeout = float(timeout)
+        self.timeout = self._explicit_timeout
+        if hasattr(self.http, "timeout"):
+            self.http.timeout = httpx.Timeout(self.timeout)
