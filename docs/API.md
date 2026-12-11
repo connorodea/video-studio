@@ -11,8 +11,9 @@ KEY=your-api-key             # an API key issued to you
 
 ## Authentication
 
-All endpoints except `GET /health`, `GET /llms.txt` and `GET /v1/media/{token}` require an API key sent
-as a Bearer token:
+All `/v1` endpoints except `GET /v1/media/{token}` require a tenant API key sent as a Bearer token.
+`GET /health`, `GET /ready` and `GET /llms.txt` are unauthenticated probes; `GET /metrics` takes the server's
+`VS_METRICS_TOKEN`, not a tenant key:
 
 ```http
 Authorization: Bearer <api-key>
@@ -26,13 +27,23 @@ the credential.
 
 ## Rate limits
 
-Requests draw from two per-key buckets: **read** (every `GET`) and **write** (every
-`POST`). Reads never consume write budget and vice versa, so polling job status cannot
-starve job creation. When a bucket is exhausted the server answers `429 Too Many
-Requests` with a `Retry-After: <seconds>` header: wait the indicated time, then replay
-the identical request. Rate-limit 429s are safe to retry after the pause; pair retries
-of `POST /v1/jobs` with an `Idempotency-Key` so a replay cannot double-create. Bucket
-sizes scale with your plan.
+Requests draw from six per-key token buckets with a fixed shape (not scaled by plan):
+
+| Bucket | Burst | Refill | Charged by |
+|---|---|---|---|
+| `read` | 240 | 4/s | every `GET` |
+| `write` | 30 | 0.5/s | other `POST`, `PUT`, `PATCH` and `DELETE` routes |
+| `upload` | 300 | 10/s | `PATCH /v1/uploads/{id}` chunks |
+| `export` | 10 | 0.1/s | `POST /v1/jobs/{id}/{edits,exports,translations}`, `POST /v1/drafts/{id}/render`, `POST /v1/batches` |
+| `studio` | 10 | 0.2/s | Studio job actions (`transcribe`, `render`, `clips`, `cleanup`, `revoice`, `animations`, `animate`, `instructions`, `import`, `compositions`), `POST /v1/creative/renders`, `POST /v1/creative/renders/estimate`, `POST /v1/creative/batches`, and the Descript `agent`, `import/*` and `publish` jobs |
+| `llm` | 10 | 0.1/s | `POST /v1/scripts`, `POST /v1/research` |
+
+Reads never consume write budget and vice versa, so polling job status cannot starve job
+creation. When a bucket is exhausted the server answers `429 Too Many Requests`. Most 429s
+carry a `Retry-After: <seconds>` header: wait the indicated time, then replay the identical
+request. The batch and experiment queue-cap 429s do not carry `Retry-After`. Rate-limit 429s
+are safe to retry after the pause; pair retries of `POST /v1/jobs` with an `Idempotency-Key`
+so a replay cannot double-create.
 
 ## Quotas
 
@@ -88,7 +99,9 @@ characters), scoped to your API key. Choose a fresh key for each logical job (a 
 works) and reuse it only for retries of that same request: a replay of a known key
 returns the job originally created for it instead of queueing a duplicate. A replay
 with a different `topic`, explicit `template`, `source_upload_id`, `captions` options,
-`script`, `voice`, `speed` or `visuals` answers `409`. Only `POST /v1/jobs` honors the header.
+`script`, `voice`, `speed` or `visuals` answers `409`. In the core `/v1/jobs` family only `POST /v1/jobs` honors the
+header. The Studio job routes, `POST /v1/creative/renders`, `POST /v1/creative/batches` and the Descript job routes
+each accept their own `Idempotency-Key`; see their sections.
 
 ## Errors
 
@@ -120,7 +133,8 @@ Every job endpoint returns `JobOut`, and `BatchOut.jobs` nests it.
 | `id` | string (uuid) | Job identifier used in job paths |
 | `topic` | string | Requested topic |
 | `template` | string | Template used for rendering |
-| `source_job_id` | string (uuid) or null | Set when this job came from the edits endpoint, otherwise null |
+| `kind` | string | Job family: `video` for topic jobs, or a Studio kind such as `studio_transcribe`, `studio_render`, `studio_clips`, `studio_cleanup`, `studio_revoice`, `studio_animate`, `studio_import` |
+| `source_job_id` | string (uuid) or null | Set on child jobs created from another job: edits, exports, translations and re-renders. Otherwise null |
 | `status` | string | `queued`, `running`, `succeeded`, `failed` or `cancelled` |
 | `stage` | string or null | Current pipeline stage while the job runs: `research`, `script`, `media`, `narration`, `timeline`, `render`; director jobs (docs/pipeline/PIPELINE.md): `brief`, `research`, `angle`, `outline`, `script`, `critic`, `verify`, `shots`, `assets`, `vision`, `voice`, `timing`, `assembly`, `final_qa`, `publish` |
 | `progress` | number | Worker-reported progress value |
@@ -131,8 +145,9 @@ Every job endpoint returns `JobOut`, and `BatchOut.jobs` nests it.
 | `created_at` | string (date-time) | When the job was queued |
 | `started_at` | string (date-time) or null | When processing began |
 | `finished_at` | string (date-time) or null | When the job reached a terminal status |
+| `purged_at` | string (date-time) or null | Set after `POST /v1/jobs/{job_id}/purge` removes the job's files |
 | `source_upload_id` | string (uuid) or null | The upload a captioning job was made from |
-| `options` | object or null | That job's `CaptionOptions` for a captioning job; for a topic job, only the options the caller set: `script`, `voice`, `speed`, `visuals`, and `transition`/`effects` when not the default (null when none), plus the values a channel profile filled in and `channel` (see `channel_id`) |
+| `options` | object or null | That job's `CaptionOptions` for a captioning job; for a topic job, only the options the caller set: `script`, `voice`, `speed`, `visuals`, and `transition`/`effects` when not the default (null when none), plus `captions`, `caption_style`, `caption_font`, `caption_emoji`, `voiceover_upload_id`, `preset` and `brand_kit` when set, the values a channel profile filled in, and `channel` (see `channel_id`) |
 
 ## Endpoints
 
@@ -808,7 +823,8 @@ def verified(secret: str, header: str, raw_body: bytes) -> bool:
 followed. After a failure the delivery is sent again after 30 s, 2 min, 10 min, 1 h and 6 h (6 attempts), then it is
 marked `failed`. A host that resolves to a non-public address when sending is refused and not retried. Delivery is
 at-least-once, so dedupe on `X-VS-Delivery`. A sweep runs every 10 s, so a call arrives up to about 10 s after the job
-ends. Only `POST /v1/jobs` takes a `webhook_url`; batches, draft renders, edits and exports do not.
+ends. Only `POST /v1/jobs` takes a `webhook_url`; draft renders, edits and exports do not. The one other exception is
+`POST /v1/creative/batches`, which takes its own `webhook_url`.
 
 ### `POST /v1/webhooks/secret`
 
@@ -841,7 +857,8 @@ included.
 
 ### `POST /v1/agent/conversations`
 
-Body: `{"title": string?}` (at most 200 characters). 201 with `{id, title, granted_tools, created_at, updated_at}`.
+Body: `{"title": string?, "project_id": uuid?}` (`title` at most 200 characters). 201 with `{id, title, granted_tools, created_at, updated_at}`.
+A `project_id` binds the conversation to that Studio project. A project-bound conversation can use only `get_transcript`, `edit_transcript`, `undo_edit` and `list_edits`.
 
 ### `GET /v1/agent/conversations`
 
@@ -966,43 +983,53 @@ while the agent is off.
 
 ### `GET /v1/agent/tools`
 
-What the agent can do: `[{name, description, paid, needs_grant}]`.
+What the agent can do: `[{name, description, paid, needs_grant}]`. Query `conversation_id` returns the tools for that
+conversation; a project-bound conversation gets its four project tools.
 
 ### `POST /v1/agent/schedules`
 
-Run a prompt at set times. Body: `{name, prompt, cron, time_zone, missed_policy?, granted_tools?, max_usd_per_run?,
-max_paid_actions?}`. `missed_policy` is `skip` (default) or `run_once`. 201 with the schedule. 422 for a bad cron or time
+Run a prompt at set times. Body: `{name, prompt, mode?, cron, time_zone, missed_policy?, granted_tools?, max_usd_per_run?,
+max_paid_actions?}`. `mode` is `cron` (default) or `continuous`. A cron schedule needs `cron` and `time_zone`. A
+continuous schedule takes `delay_seconds` (wait after each run ends) and `max_runs` instead, and no `cron` or `time_zone`.
+`missed_policy` is `skip` (default) or `run_once`. 201 with the schedule. 422 for a bad cron or time
 zone, a cron that never runs or runs too often, or a tool a schedule cannot be given. 409 at the account's limit of
 schedules. 503 while the agent is off. See [AGENT.md](AGENT.md#schedules).
 
 ### `GET /v1/agent/schedules`
 
-### `GET /v1/agent/schedules/{schedule_id}`
-
-`{id, name, prompt, cron, time_zone, missed_policy, status, pause_reason, granted_tools, max_usd_per_run, max_paid_actions,
-next_run_at, consecutive_failures, created_at, updated_at}`. `status` is `active`, `paused` or `cancelled`. `limit` on the
-list: 1 to 100, default 50.
-
-### `POST /v1/agent/schedules/{schedule_id}/pause`
-
-### `POST /v1/agent/schedules/{schedule_id}/resume`
-
-### `POST /v1/agent/schedules/{schedule_id}/cancel`
-
-200 with the schedule. 409 if it is cancelled, which is final. Pause and cancel work while the agent is off; resume answers
-503 then. Resume runs from the next time after now, and clears `pause_reason` and the failure count.
+This tenant's schedules. `limit` is 1 to 100, default 50.
 
 A continuous schedule has `"mode": "continuous"`, `delay_seconds` and `max_runs`, and no `cron` or `time_zone`. The answer
 also has `mode`, `delay_seconds`, `max_runs` and `runs_done`, and `status` can be `finished`, which `pause` and `resume`
 answer with 409. See [AGENT.md](AGENT.md#continuous-mode).
 
+### `GET /v1/agent/schedules/{schedule_id}`
+
+`{id, name, prompt, cron, time_zone, missed_policy, status, pause_reason, granted_tools, max_usd_per_run, max_paid_actions,
+next_run_at, consecutive_failures, created_at, updated_at}`. `status` is `active`, `paused` or `cancelled`.
+
+### `POST /v1/agent/schedules/{schedule_id}/pause`
+
+200 with the schedule. Works while the agent is off. 409 if the schedule is cancelled or finished.
+
+### `POST /v1/agent/schedules/{schedule_id}/resume`
+
+200 with the schedule. 503 while the agent is off. Resume runs from the next time after now, and clears `pause_reason` and
+the failure count. 409 if the schedule is cancelled or finished, or a cron has no more times to run.
+
+### `POST /v1/agent/schedules/{schedule_id}/cancel`
+
+200 with the schedule. 409 if it is cancelled, which is final. Pause and cancel work while the agent is off; resume answers
+503 then.
+
 ### `GET /v1/agent/alerts`
+
+Schedules the server stopped, newest first: `id`, `schedule_id`, `schedule_name`, `reason`, `created_at`, `read_at`.
+`?unread=true` leaves out those already read. Both work while the agent is off. `limit` is 1 to 100, default 50.
 
 ### `POST /v1/agent/alerts/{alert_id}/read`
 
-Schedules the server stopped, newest first: `id`, `schedule_id`, `schedule_name`, `reason`, `created_at`, `read_at`.
-`?unread=true` leaves out those already read. Both work while the agent is off; another tenant's alert is 404. See
-[AGENT.md](AGENT.md#alerts).
+Marks an alert read. Another tenant's alert is 404. See [AGENT.md](AGENT.md#alerts).
 
 ### `GET /v1/agent/schedules/{schedule_id}/occurrences`
 
@@ -1038,7 +1065,7 @@ measurements do not establish visual review, listening, lip sync, full decode or
 ### `GET /v1/studio/audio-effects`
 
 List music and sound-effect IDs from the configured effects pack, with duration, license and file-presence data.
-Use `kind=music` or `kind=sfx` to filter. A listed file is hash-checked again when it is rendered.
+Use `kind=music` or `kind=sfx` to filter. `limit` is 1 to 100, default 100. A listed file is hash-checked again when it is rendered.
 
 ### `POST /v1/studio/projects/{project_id}/editing-workflow/stages/{stage}/approve`
 
@@ -1060,7 +1087,7 @@ header. All answers are tenant-scoped: another tenant's project is 404.
 
 ### `POST /v1/studio/media`
 
-`multipart/form-data` with `file` (mp4, mov, mkv, webm, wav, mp3 or m4a; at most 512 MB, and the plan's upload limits
+`multipart/form-data` with `file` (mp4, mov, m4v, mkv or webm for video; wav, mp3, m4a or flac for audio; at most 512 MB, and the plan's upload limits
 apply), and optional `name` and `folder`. Checks the file like an upload and answers `201` with the project. Larger files:
 `POST /v1/uploads` in chunks, then `POST /v1/studio/projects`.
 
@@ -1156,7 +1183,7 @@ on the project. `{conversation_id, run_id, status, reply, edits, diff, jobs}`: t
 
 ### `POST /v1/studio/projects/{project_id}/render`
 
-Body `{aspect: source|9:16, caption_style?, normalize, soundtrack?, broll?}`. B-roll placements name an uploaded
+Body `{aspect: source|9:16, caption_style?, normalize, soundtrack?, broll? (max 8), editing_look_sha256?, editing_workflow_project_id?}`. B-roll placements name an uploaded
 `asset_name`, `start_ms`, `end_ms` and `layout`. A workflow render requires each placement to fit a beat with a
 graphic reason. The worker validates and hashes each tenant-owned clip, composes it below captions, and records the
 clip and its supplied license. The exported desktop timelines do not include these placements.
@@ -1213,7 +1240,7 @@ Query `days` (1 to 366). `{totals: {kind: {unit, quantity}}, daily}`; kinds `med
 ### `GET /v1/studio/capabilities`
 
 What the server offers: speech models, edit operations, caption styles, timeline and transcript formats, clip limit, and
-whether animation is ready.
+whether animation is ready. The response also carries `limits` (`multipart_max_bytes`, `wait_s_max`).
 
 ### `GET /v1/studio/projects/{project_id}/sources/{asset_id}`
 
@@ -1221,7 +1248,7 @@ Returns metadata for the selected original media file in an accessible project. 
 
 ### `POST /v1/studio/projects/{project_id}/private-publications`
 
-Pins a finished, owned render and its captions as a private Studio share. Repeating this operation on a shared page immediately makes the selected current render private and withdraws anonymous media tickets.
+Pins a finished, owned render and its captions as a private Studio share. Body `{"render_job_id": uuid}` names a succeeded, owned `studio_render` job. Answers `201` with the page receipt. Repeating this operation on a shared page immediately makes the selected current render private and withdraws anonymous media tickets.
 
 ### `GET /v1/studio/shared/{slug}`
 
@@ -1239,6 +1266,8 @@ Returns the workspace ID, workspace name and compatibility API version for the a
 
 Lists accessible projects. Filter by name, direct folder or creation and update timestamps. Pass the returned cursor with the same filters and sort order to read another page.
 
+Query: `name`, `folder_path`, `created_after`, `created_before`, `updated_after`, `updated_before`, `sort` (`name`, `created_at` or `updated_at`; default `created_at`), `direction` (`asc` or `desc`), `cursor` and `limit` (1 to 100, default 20). `created_by` and `sort=last_viewed_at` return `400`, because Studio does not keep creator or viewing history.
+
 ### `GET /v1/descript/projects/{project_id}`
 
 Returns project metadata, source file inventory and available compositions. Single-composition projects use their project UUID as their composition ID.
@@ -1248,6 +1277,8 @@ Returns project metadata, source file inventory and available compositions. Sing
 Finds project names, phrases in the current edited transcript, filenames and folder names. A `project_folder` result opens the folder's direct projects and child folders. The name filter matches the final path component. The date filter uses changes to direct project membership or to the set of visible child folders. For paths that existed before folder tracking began, the initial timestamp records when Studio registered them. Folders appear while they contain a live project at any depth. Reusing a path in the same workspace restores its folder ID.
 
 A library file links to its original in the signed-in workspace. A `media_library_folder` result opens the media folder and supplies its ID for further drive imports. Its date reflects changes to the folder, its direct child folders and its file membership. Project media links open the containing project with the matching source selected.
+
+Query: `query` (required), `updated_after`, `updated_before`, `owner` (repeatable UUID), `type` (repeatable: `project`, `video`, `image`, `audio`, `project_folder`, `media_library_folder`, `layout_pack`), `match` (repeatable: `name`, `content`, `visual`), `sort` (`relevance`, `newest` or `oldest`) and `limit` (1 to 100, default 30).
 
 ### `GET /v1/studio/project-folders/{folder_id}`
 
@@ -1260,6 +1291,8 @@ Returns the owned folder path, immediate child folders and ready files. Removed 
 ### `POST /v1/descript/jobs/import/project_media`
 
 Creates a private project from one named audio or video file. Supply an HTTPS source or request a signed upload with its content type and byte length. HTTP 201 returns the project and job IDs. For direct uploads, send the bytes to the returned URL before it expires. Poll the job to retrieve verified media duration and completed transcription.
+
+Body fields: `add_media` (map from filename to `{"url"}` or `{"content_type", "file_size"}`, up to 100 entries), `add_compositions` (1 to 16 named compositions; a new project accepts exactly one), `project_id` (add to an existing project), `project_name`, `folder_name`, `team_access` (must be `none` for a new project), and `callback_url`. `workspace_name` returns `400`, because named workspaces are unavailable.
 
 To add originals to an existing project, supply its `project_id` and 1–100 plain filenames in `add_media`, each with
 an HTTPS URL and optional transcription language. The project must have a ready uploaded master in the local store.
@@ -1289,6 +1322,8 @@ original's duration. Media usage counts each source once. A failed composition p
 
 Lists recent workspace jobs with optional type, project and UTC time filters. Continue with the returned cursor. The default lookback is seven days and the maximum is 30 days.
 
+Query: `project_id`, `type` (`import/project_media`, `import/drive_media`, `agent` or `publish`), `created_after`, `created_before`, `cursor` and `limit` (1 to 100, default 20).
+
 ### `GET /v1/descript/jobs/{job_id}`
 
 Returns a single job with its state, timing and type-specific result. Completed editing jobs report whether the composition changed. Successful publication jobs include the share and expiring file links.
@@ -1300,6 +1335,8 @@ Cancels queued work or requests a stop at the next worker checkpoint. A repeated
 ### `POST /v1/descript/export/transcript`
 
 Exports the selected composition's transcript with the edit timing applied. Choose text, Markdown, HTML, RTF, DOCX or SRT. The response carries the document bytes and composition ID.
+
+Body: `project_id` (uuid, required), `composition_id` (optional), `format` (`txt`, `markdown`, `html`, `rtf`, `docx` or `srt`), `include_speaker_labels` (`off`, `changes` (default) or `every_paragraph`), `include_markers` (boolean, default false) and `timecodes` (`frequency_seconds`, `on_paragraphs`, `on_speakers`, `on_markers`, `offset_seconds`).
 
 Set `include_markers` to include the labels from the project's editorial markers. Set `timecodes.on_markers` to include their times. Either option can be used alone. A cut hides markers in removed footage. Moving or repeating a source segment moves or repeats its markers in the export. Undo restores markers with their footage. The configured offset applies to the displayed times.
 
@@ -1313,15 +1350,21 @@ Lists models and aliases a workspace can request. An unavailable editing agent r
 
 Queues a prompt against a private project. A successful submission returns HTTP 201 with a project URL, job ID, conversation ID and model selection. Poll the job to retrieve the response and the effect on the composition.
 
+Body: `prompt` (required, at most 8000 characters), exactly one of `project_id` and `project_name`, and optional `composition_id`, `conversation_id`, `model`, `team_access` (`none`, `edit`, `comment` or `view`) and `callback_url`.
+
 Use exactly one of `project_id` and `project_name`. With `project_name`, the local media store supports a private, silent 720 × 1280 title card lasting 1–10 whole seconds. For example, send `Create a 3-second title card that says "Welcome home".` for exact text or `Create a 3-second title card about "spring hiking".` for a model-written headline. Ordinary card requests also work, such as `I need a 4 second opening card reading “Pocket File Lab”.` Give one opening, closing or title card, one integer duration, and one quoted line or topic. The displayed line uses 1–60 printable ASCII characters. The title is part of the video image. Omit `team_access` or set it to `none`. New projects start their own composition and conversation. The request reserves the project ID. Job success confirms its verified H.264 master is ready for time-range edits, renders and private publication. A failed or cancelled creation can leave the reserved project without media. Other creation prompts return HTTP 400. Model calls use the configured agent budget. A successful creation uses one render and its actual duration.
 
 ### `POST /v1/descript/edit_in_descript/schema`
 
 Creates a single-use partner link for one approved HTTPS media source. The recipient signs in and confirms the import into their workspace. The link expires after three hours.
 
+Body: `partner_drive_id` (uuid) and `project_schema` with `schema_version` `"1.0.0"` and exactly one entry in `files`, each with an HTTPS `uri`, and optional `name` and `start_offset`.
+
 ### `POST /v1/descript/jobs/publish`
 
 Queues an immutable render of the selected project composition. Choose video or audio and poll the returned job. For video, 1440p and 4K select a 1440- or 2160-pixel short side, up to 3840 pixels on the long side. Omitting `access_level` makes the share private. Explicit public and unlisted links support anonymous playback and byte ranges. Unlisted pages request no indexing. A later publication updates the stable page for that composition and media type.
+
+Body: `project_id` (uuid, required), `composition_id`, `media_type` (`Audio` or `Video`), `resolution` (`480p`, `720p`, `1080p`, `1440p` or `4K`), `access_level` (`public`, `unlisted`, `drive` or `private`, default `private`) and `callback_url`.
 
 ### `GET /v1/descript/published_projects/{publishedProjectSlug}`
 
@@ -1853,7 +1896,9 @@ content check is running.
 
 Fetch one job.
 
-Parameters: `Authorization` header; path `job_id` (string, uuid).
+Parameters: `Authorization` header; path `job_id` (string, uuid); query `wait_s` (integer, 0 to 30, default 0): hold
+the request until the job reaches a terminal status, up to this many seconds. At most 4 requests can wait at once; past
+that the current state is returned at once.
 
 Responses: `200` — `JobOut`; `422` — validation error (e.g. malformed uuid).
 

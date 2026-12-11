@@ -29,7 +29,7 @@ Route reference: [API.md](API.md#studio-edit-media-by-editing-its-words). What t
 | Voice clean-up | `POST .../cleanup`: high-pass, denoise, speech EQ, two-pass loudness; a new project | done |
 | Phrase re-voice | `POST .../revoice`: the new text spoken by a TTS voice and spliced in with a crossfade | partial (see below) |
 | Usage metering | `GET /v1/studio/usage`; one row per charge: minutes, renders, images, animated minutes, TTS characters | done (recorded; no invoicing) |
-| Rate limits | per API key: reads, writes, uploads, and a separate small bucket for calls that queue studio work | done |
+| Rate limits | per API key: reads, writes, uploads, exports, studio work and LLM calls, each with its own bucket | done |
 | MCP server | `video-studio-mcp`: local tools over the same API | done |
 
 ## Descript-compatible clients
@@ -44,7 +44,7 @@ Set the API base URL to `/v1/descript` and send the same Studio bearer key. Nati
 | `GET /search` | Finds projects by name or edited transcript, media by filename, and project or media library folders by name. A project folder opens its child folders and projects. A media library folder also supplies the `folder_id` for a later drive import. |
 | `POST /jobs/import/project_media` | Creates a private project from one audio or video file, builds a composition from HTTPS videos with an optional single signed upload, or adds HTTPS originals to an existing project. Poll the returned job ID. |
 | `POST /jobs/import/drive_media` | Imports 1–100 named files to a workspace folder from HTTPS sources or signed uploads. Send `X-Studio-Media-Rights` for the batch. |
-| `GET /jobs` | Lists this workspace's recent media imports and editing jobs. Filters include type, project and UTC creation bounds. The default lookback is seven days and the maximum is 30. Each cursor preserves the first page's time window. |
+| `GET /jobs` | Lists this workspace's recent media imports and editing jobs. Filters include type (`import/project_media`, `import/drive_media`, `agent` or `publish`), project and UTC creation bounds. The default lookback is seven days and the maximum is 30. Each cursor preserves the first page's time window. |
 | `GET /jobs/{job_id}` | Returns the job state, project UUID and a link that opens the project in Studio. Completed editing jobs include the agent response and whether the timeline changed. Completed imports include the file name and verified media duration when available. |
 | `DELETE /jobs/{job_id}` | Cancels a queued import or editing job, or requests cancellation at the running worker's next checkpoint. A repeated cancellation returns 204. A completed or failed job returns 409. |
 | `GET /agent/models` | Lists available Studio editing models and aliases with relative cost tiers for the authenticated workspace. An unavailable agent returns an empty catalog. |
@@ -126,9 +126,12 @@ Project detail lists each current audio or video share page, with its access lev
 ## Auth, tenants, limits
 
 Send `Authorization: Bearer <api-key>` on every request. Another tenant's project, job or file is `404`. Rate limits
-are per key: `read` 240 burst (4/s), `write` 30 (0.5/s), `upload` 300 (10/s), and `studio` 10 (one every 5 s) for the
-calls that queue work (`transcribe`, `render`, `clips`, `cleanup`, `revoice`, `animate`, `instructions`, `import`). A `429`
-carries `Retry-After`. Studio jobs count against the plan's concurrent jobs and monthly render seconds like any video; a
+are per key: `read` 240 burst (4/s), `write` 30 (0.5/s), `upload` 300 (10/s), `export` 10 (0.1/s), `studio` 10 (one every
+5 s) and `llm` 10 (one every 10 s). The `studio` bucket covers the calls that queue work: `transcribe`, `render`, `clips`,
+`cleanup`, `revoice`, `animations`, `animate`, `instructions`, `import`, `compositions`, the Descript `agent`, `import/*` and
+`publish` jobs, and creative render, estimate and batch submission. The `export` bucket covers `POST /v1/jobs/{id}/{edits,
+exports,translations}`, draft renders and `POST /v1/batches`. The `llm` bucket covers `POST /v1/scripts` and
+`POST /v1/research`. A `429` carries `Retry-After`, except the batch and experiment queue-cap rejections. Studio jobs count against the plan's concurrent jobs and monthly render seconds like any video; a
 transcription is metered in `media_minutes` but does not spend render seconds.
 
 ## The job model
@@ -145,7 +148,7 @@ curl -s $URL/v1/jobs/$JOB/files -H "Authorization: Bearer $KEY"                 
 curl -s -X POST $URL/v1/jobs/$JOB/cancel -H "Authorization: Bearer $KEY"
 ```
 
-`wait_s` is at most 30. The server lets 16 requests wait at once; past that a request gets the job's state at once, so
+`wait_s` is at most 30. The server lets 4 requests wait at once; past that a request gets the job's state at once, so
 a client asks again. An `Idempotency-Key` makes a retry the same job (a different body with the same key is `409`).
 
 ## Editing by words
@@ -251,6 +254,8 @@ For Codex or any client that takes a config file: `{"mcpServers": {"video-studio
 | Output | `render`, `make_clips`, `clean_audio`, `revoice_phrase`, `export_timeline`, `make_animated_video` |
 | Jobs | `list_jobs`, `wait_for_job`, `cancel_job`, `download_job_files` |
 | Account | `get_studio_usage`, `get_studio_capabilities` |
+| Presets and assets | `list_presets`, `create_preset`, `delete_preset`, `list_assets`, `upload_asset`, `delete_asset` |
+| Clip suggestions | `suggest_clips` |
 | Videos from a topic | `create_job`, `job_status`, `job_files`, `list_templates`, `list_voices` |
 | Saved creative designs | `list_creative_elements`, `get_creative_element`, `estimate_creative_render`, `submit_creative_render`, `submit_creative_batch`, `list_creative_batches`, `get_creative_batch`, `cancel_creative_batch` |
 
