@@ -149,6 +149,100 @@ video-studio ask make a video about tides        # unquoted words also work
 - A single bare word is never sent to the agent. `video-studio mkae` gets the usual command error with
   `Did you mean 'make'?`. For a one-word request, use `video-studio ask tides`.
 
+### Headless / scripted `ask`
+
+For scripts and AI agents, run one turn without interactive prompts:
+
+```bash
+video-studio ask --once "write a 30s script about ocean tides"
+video-studio ask --once --json "make a 30s video about ocean tides"
+video-studio ask --once --json --conversation <conv_id> "add karaoke captions"
+video-studio ask --once --json --project-id <project_id> "tighten the intro"
+video-studio ask --once --yes --json "delete my oldest draft"
+```
+
+- `--once` sends one message, follows the run until it finishes, and exits without asking for follow-up input. Non-TTY stdin implies `--once` automatically.
+- `--json` implies `--once` and emits a single JSON document on stdout (`conversation_id`, `run_id`, `status`, `stop_reason`, `reply`, `asks`, `events`, `videos`) with nothing else on stdout; errors go to stderr and exit non-zero.
+- When a run pauses for tool approval (`waiting`) in headless mode, pass `--yes`/`--approve` to approve or `--deny` to refuse without prompting. Without either flag, `ask` exits non-zero and prints the `video-studio agent answer ...` command (or `status: "waiting"` with `asks` in `--json` mode).
+
+### Agent control suite (`video-studio agent`)
+
+Every route in `agent_api.py`, `agent_cost_api.py`, `agent_memory_api.py`, and `agent_schedule_api.py` is available over HTTP under `video-studio agent`. Every subcommand supports `--json` (one JSON document on stdout), never prompts with `--yes` / `--json` / non-TTY, and exits non-zero on error.
+
+```bash
+video-studio agent status --json
+video-studio agent tools --json
+video-studio agent conversations list --limit 20 --json
+video-studio agent conversations create --title "Tides series" --json
+video-studio agent conversations show <conv_id> --json
+video-studio agent send <conv_id> "make a video about tides" --no-wait --json
+video-studio agent events <conv_id> --after 0 --limit 200 --json
+video-studio agent runs list <conv_id> --json
+video-studio agent runs show <conv_id> <run_id> --json
+video-studio agent runs cancel <conv_id> <run_id> --json
+video-studio agent interrupt <conv_id> <run_id> --json
+video-studio agent steer <conv_id> <run_id> "use calm template instead" --json
+video-studio agent answer <conv_id> <run_id> --approve --json
+video-studio agent actions <conv_id> --run-id <run_id> --json
+video-studio agent outcomes list <conv_id> --json
+video-studio agent outcomes cancel <conv_id> <outcome_id> --json
+video-studio agent trace <conv_id> --limit 10 --json
+video-studio agent grants list <conv_id> --json
+video-studio agent grants set <conv_id> cancel_job delete_draft --json
+video-studio agent grants set <conv_id> --clear --json
+video-studio agent tool-modes list <conv_id> --json
+video-studio agent tool-modes set <conv_id> create_job=ask cancel_job=check_first --json
+video-studio agent tool-modes set <conv_id> --clear --json
+video-studio agent memory list --json
+video-studio agent memory add "Keep videos under 30 seconds" --json
+video-studio agent memory delete <note_id> --yes --json
+video-studio agent schedules list --json
+video-studio agent schedules show <schedule_id> --json
+video-studio agent schedules create --name "Morning tides" --prompt "Make a tides video" --cron "0 9 * * 1-5" --time-zone America/Denver --json
+video-studio agent schedules pause <schedule_id> --json
+video-studio agent schedules resume <schedule_id> --json
+video-studio agent schedules delete <schedule_id> --yes --json
+video-studio agent schedules occurrences <schedule_id> --json
+video-studio agent alerts list --unread --json
+video-studio agent alerts read <alert_id> --json
+video-studio agent costs --month 2026-12 --json
+```
+
+#### Agent API route coverage
+
+| HTTP Route | CLI Command |
+|---|---|
+| `GET /v1/agent/status` | `video-studio agent status [--json]` |
+| `POST /v1/agent/conversations` | `video-studio agent conversations create [--title TEXT] [--project-id ID] [--json]`, `video-studio ask` |
+| `GET /v1/agent/conversations` | `video-studio agent conversations list [--limit N] [--json]` |
+| `GET /v1/agent/conversations/{conversation_id}` | `video-studio agent conversations show ID [--json]`, `video-studio agent grants list ID`, `video-studio agent tool-modes list ID` |
+| `POST /v1/agent/conversations/{conversation_id}/messages` | `video-studio ask [--once] [--json]`, `video-studio agent send ID TEXT... [--wait\|--no-wait] [--json]` |
+| `GET /v1/agent/conversations/{conversation_id}/events` | `video-studio agent events ID [--after SEQ] [--limit N] [--json]` |
+| `POST /v1/agent/conversations/{conversation_id}/runs/{run_id}/interrupt` | `video-studio agent interrupt CONV_ID RUN_ID [--json]`, `video-studio agent runs cancel CONV_ID RUN_ID [--json]` |
+| `POST /v1/agent/conversations/{conversation_id}/runs/{run_id}/steer` | `video-studio agent steer CONV_ID RUN_ID TEXT... [--json]` |
+| `POST /v1/agent/conversations/{conversation_id}/runs/{run_id}/answer` | `video-studio agent answer CONV_ID RUN_ID (--approve\|--deny) [--wait\|--no-wait] [--json]` |
+| `GET /v1/agent/conversations/{conversation_id}/outcomes` | `video-studio agent outcomes list ID [--limit N] [--json]` |
+| `POST /v1/agent/conversations/{conversation_id}/outcomes/{outcome_id}/cancel` | `video-studio agent outcomes cancel CONV_ID OUTCOME_ID [--json]` |
+| `GET /v1/agent/conversations/{conversation_id}/runs` | `video-studio agent runs list ID [--limit N] [--json]`, `video-studio agent runs show CONV_ID RUN_ID [--json]` |
+| `GET /v1/agent/conversations/{conversation_id}/actions` | `video-studio agent actions ID [--run-id RUN_ID] [--limit N] [--json]` |
+| `PUT /v1/agent/conversations/{conversation_id}/grants` | `video-studio agent grants set ID [TOOL...] [--clear] [--json]` |
+| `PUT /v1/agent/conversations/{conversation_id}/tool-modes` | `video-studio agent tool-modes set ID [TOOL=MODE...] [--clear] [--json]` |
+| `GET /v1/agent/tools` | `video-studio agent tools [--conversation ID] [--json]` |
+| `GET /v1/agent/costs` | `video-studio agent costs [--month YYYY-MM] [--json]` |
+| `GET /v1/agent/conversations/{conversation_id}/trace` | `video-studio agent trace ID [--limit N] [--json]` |
+| `GET /v1/agent/memory` | `video-studio agent memory list [--json]` |
+| `POST /v1/agent/memory` | `video-studio agent memory add TEXT... [--json]` |
+| `DELETE /v1/agent/memory/{note_id}` | `video-studio agent memory delete NOTE_ID [--yes] [--json]` |
+| `POST /v1/agent/schedules` | `video-studio agent schedules create --name NAME --prompt PROMPT ... [--json]` |
+| `GET /v1/agent/schedules` | `video-studio agent schedules list [--limit N] [--json]` |
+| `GET /v1/agent/schedules/{schedule_id}` | `video-studio agent schedules show ID [--json]` |
+| `POST /v1/agent/schedules/{schedule_id}/pause` | `video-studio agent schedules pause ID [--json]` |
+| `POST /v1/agent/schedules/{schedule_id}/resume` | `video-studio agent schedules resume ID [--json]` |
+| `POST /v1/agent/schedules/{schedule_id}/cancel` | `video-studio agent schedules delete ID [--yes] [--json]` (alias `cancel`) |
+| `GET /v1/agent/schedules/{schedule_id}/occurrences` | `video-studio agent schedules occurrences ID [--limit N] [--json]` |
+| `GET /v1/agent/alerts` | `video-studio agent alerts list [--unread] [--limit N] [--json]` |
+| `POST /v1/agent/alerts/{alert_id}/read` | `video-studio agent alerts read ID [--json]` |
+
 ## Plan a sequence with production agents
 
 `video-studio production plan` creates an editable sequence before recording or rendering. A local LangGraph runs its five roles in order. The roles share an episode brief and write a checkpoint after each step. LangSmith tracing is disabled for the graph, and retries still require `--retry-stage`.
