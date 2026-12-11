@@ -1031,6 +1031,7 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("descript handoff redeem", lambda f: ["descript", "handoff", "redeem", "n1", "--drive-id", "d1", "--json"]),
     ("version", lambda f: ["version", "--json"]),
     ("completion", lambda f: ["completion", "bash", "--json"]),
+    ("commands", lambda f: ["commands", "--json"]),
     ("presets list", lambda f: ["presets", "list", "--json"]),
     ("presets show", lambda f: ["presets", "show", "pr1", "--json"]),
     ("presets create", lambda f: ["presets", "create", "Bold", "--template", "bold", "--json"]),

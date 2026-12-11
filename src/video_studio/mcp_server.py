@@ -424,6 +424,23 @@ def build_server(client_factory: Callable[[], Client] | None = None):
         """What this server offers: speech models, edit operations, caption styles, timeline formats, animation."""
         return api("GET", "/v1/studio/capabilities")
 
+    @server.resource(
+        "video-studio://cli/catalog",
+        name="cli_catalog",
+        description=(
+            "Machine-readable JSON catalog of every video-studio CLI command, argument schema, "
+            "global flag, exit code, and example."
+        ),
+        mime_type="application/json",
+    )
+    def cli_catalog() -> str:
+        """JSON catalog of every video-studio CLI command."""
+        import json
+
+        from video_studio.cli_catalog import build_catalog
+
+        return json.dumps(build_catalog(), ensure_ascii=False)
+
     return server
 
 

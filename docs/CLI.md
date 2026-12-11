@@ -1007,3 +1007,19 @@ Security notes:
 
 - `fish-agent session` and `fish-agent preview-session` mask bearer session tokens in terminal table output by default; pass `--show-token` to display the unredacted token (or `--json` for machine output).
 - `fish-agent webhook-inbound` and `fish-agent webhook-events` accept the HMAC signing secret via `--secret-stdin`, `--webhook-secret-env VAR`, or the `VS_FISH_WEBHOOK_SECRET` environment variable (preferred). Passing `--webhook-secret` in argv emits a warning on stderr.
+
+## Command catalog (`video-studio commands`)
+
+Agents can discover every CLI command path, argument schema, global flag, semantic exit code, and usage example without parsing `--help` text (implemented in `src/video_studio/cli_catalog.py`). The command introspects the live `argparse` tree locally and requires no API credentials.
+
+```bash
+video-studio commands                         # Rich table of every command
+video-studio commands --json                  # single JSON catalog document on stdout
+video-studio commands --group studio --json   # filter catalog to one top-level group
+video-studio commands --markdown              # print full docs/CLI_REFERENCE.md to stdout
+video-studio commands --markdown --write      # regenerate docs/CLI_REFERENCE.md in place
+video-studio commands --markdown --check      # exit non-zero if docs/CLI_REFERENCE.md is stale
+video-studio commands --json --out cli.json   # save the JSON catalog to a file
+```
+
+The same catalog powers the CLI section of `GET /llms.txt` (`src/video_studio/llms.py`), the `cli_catalog` MCP resource (`video-studio://cli/catalog` in `src/video_studio/mcp_server.py`), and the auto-generated full reference in [`docs/CLI_REFERENCE.md`](CLI_REFERENCE.md).
