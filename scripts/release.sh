@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
 # Ship a Video Studio release: server images to the VPS and the signed Mac app to GitHub Releases.
-#   scripts/release.sh <X.Y.Z> [--skip-gate] [--server-only | --app-only]
+#   scripts/release.sh <X.Y.Z> [--reuse-verified-gate] [--server-only | --app-only]
 # Server: builds linux/arm64 images, streams them over SSH (`docker load`), then runs vs-deploy.sh, which
 # health-checks and rolls back on failure. Every user gets the server update immediately.
 # App: builds, signs and notarizes the DMG and publishes it to the public releases-only repo; installed apps see
 # the new version through their update check. Run from a clean checkout of main.
 set -euo pipefail
 
-VERSION="${1:?usage: release.sh <X.Y.Z> [--skip-gate] [--server-only | --app-only]}"
+VERSION="${1:?usage: release.sh <X.Y.Z> [--reuse-verified-gate] [--server-only | --app-only]}"
 shift
-SKIP_GATE=0 DO_SERVER=1 DO_APP=1
+REUSE_VERIFIED_GATE=0 DO_SERVER=1 DO_APP=1
 for arg in "$@"; do
   case "$arg" in
-    --skip-gate) SKIP_GATE=1 ;;
+    --skip-gate)
+      echo "error: --skip-gate is forbidden; unverified releases are not permitted (use --reuse-verified-gate when HEAD has local-gate=success)" >&2
+      exit 2
+      ;;
+    --reuse-verified-gate) REUSE_VERIFIED_GATE=1 ;;
     --server-only) DO_APP=0 ;;
     --app-only) DO_SERVER=0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
@@ -23,8 +27,9 @@ done
 SSH_HOST="${VS_SSH_HOST:-HetznerVS}"
 SERVER_URL="${VS_SERVER_URL:-https://studio.medicalrxlab.com}"
 RELEASES_REPO="${VS_RELEASES_REPO:-connorodea/video-studio-releases}"
-REMOTE_DIR=/opt/video-studio
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SOURCE_REPO="${VS_SOURCE_REPO:-connorodea/video-studio}"
+REMOTE_DIR="${VS_REMOTE_DIR:-/opt/video-studio}"
+ROOT="${VS_RELEASE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 cd "$ROOT"
 
 [[ "$(git branch --show-current)" == "main" ]] || { echo "release from main" >&2; exit 1; }
@@ -45,7 +50,45 @@ if (( DO_APP )); then
     || { echo "notarytool profile not usable (missing, or an Apple agreement is pending)" >&2; exit 1; }
 fi
 
-(( SKIP_GATE )) || scripts/gate.sh --web
+verify_reused_gate() {
+  local head_sha status_json
+  head_sha="$(git rev-parse HEAD)"
+  if ! status_json="$(env -u GITHUB_TOKEN gh api "repos/$SOURCE_REPO/commits/$head_sha/status")"; then
+    echo "error: failed to query GitHub commit status for $SOURCE_REPO@$head_sha; cannot reuse verified gate" >&2
+    exit 1
+  fi
+  if ! STATUS_JSON="$status_json" EXPECTED_SHA="$head_sha" python3 -c '
+import json, os, sys
+try:
+    data = json.loads(os.environ["STATUS_JSON"])
+except Exception as exc:
+    sys.stderr.write(f"error: invalid GitHub commit status JSON: {exc}\n")
+    sys.exit(1)
+expected_sha = os.environ["EXPECTED_SHA"]
+resp_sha = data.get("sha")
+if resp_sha and resp_sha != expected_sha:
+    sys.stderr.write(f"error: commit status SHA mismatch (expected {expected_sha}, got {resp_sha})\n")
+    sys.exit(1)
+statuses = data.get("statuses") or []
+match = next((s for s in statuses if isinstance(s, dict) and s.get("context") == "local-gate"), None)
+if match is None:
+    sys.stderr.write(f"error: no local-gate commit status on HEAD {expected_sha}; run scripts/gate.sh --web --post-status first\n")
+    sys.exit(1)
+state = match.get("state")
+if state != "success":
+    sys.stderr.write(f"error: local-gate commit status on HEAD {expected_sha} is {state!r} (must be '\''success'\'')\n")
+    sys.exit(1)
+'; then
+    exit 1
+  fi
+  echo "verified local-gate=success on $head_sha"
+}
+
+if (( REUSE_VERIFIED_GATE )); then
+  verify_reused_gate
+else
+  "$ROOT/scripts/gate.sh" --web
+fi
 
 if (( DO_SERVER )); then
   for name in api web; do
