@@ -241,6 +241,54 @@ def test_estimate_quota_denial_for_concurrency_and_budget():
     assert over_budget.quota.retry_after_s and over_budget.quota.retry_after_s > 0
 
 
+def test_estimate_route_via_fastapi_testclient(monkeypatch):
+    """Exercise the FastAPI POST /v1/jobs/estimate route directly without requiring Postgres."""
+    import types
+    import uuid
+
+    from fastapi.testclient import TestClient
+
+    from video_studio import api as api_mod
+    from video_studio.db import get_session
+
+    tenant_id = uuid.uuid4()
+    fake_tenant = types.SimpleNamespace(id=tenant_id, name="t1", plan="free", created_at=NOW)
+
+    class _FakeDB:
+        def get(self, model, pk):
+            return fake_tenant
+
+        def execute(self, *a, **kw):
+            raise AssertionError("unexpected DB write/query")
+
+    # 1. Missing bearer token -> 401 (with dummy session override so no Postgres needed).
+    api_mod.app.dependency_overrides[get_session] = lambda: _FakeDB()
+    try:
+        with TestClient(api_mod.app) as tc:
+            assert tc.post("/v1/jobs/estimate", json={"topic": "How tides work"}).status_code == 401
+
+        # 2. Authenticated requests -> 200 dry-run estimate, 422 on invalid body.
+        api_mod.app.dependency_overrides[api_mod.current_tenant] = lambda: tenant_id
+        monkeypatch.setattr("video_studio.usage.current_usage", lambda db, t, now, **kw: _usage(used=30, running=0))
+        monkeypatch.setattr(api_mod, "get_settings", lambda: _settings())
+
+        with TestClient(api_mod.app) as tc:
+            r = tc.post("/v1/jobs/estimate", json={"topic": "How tides work", "template": "bold"})
+            assert r.status_code == 200, r.text
+            data = r.json()
+            assert data["resolved"]["template"] == "bold"
+            assert data["quota"]["allowed"] is True
+            assert data["quota"]["render_seconds_used"] == 30
+            assert data["quota"]["render_seconds_remaining"] == 270
+            assert data["cost"]["estimated_usd"] == 0.0
+            assert data["duration"]["expected_seconds"] > 0
+
+            bad = tc.post("/v1/jobs/estimate", json={"topic": "x"})
+            assert bad.status_code == 422
+    finally:
+        api_mod.app.dependency_overrides.clear()
+
+
 @pytest.mark.db
 def test_estimate_endpoint_is_dry_run_and_tenant_isolated(client, make_tenant):
     _, h1 = make_tenant("est-t1", plan="free")
