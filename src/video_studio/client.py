@@ -640,3 +640,43 @@ class Client:
             )
             if job["status"] in ("succeeded", "failed", "cancelled") or left <= 0:
                 return job
+
+    # ---------- declarative timeline renders (/v1/renders) ----------
+
+    def render_spec_schema(self, version: str = "1") -> dict:
+        """Fetch the published JSON Schema for declarative render specs."""
+        return self._check(self._get(f"/v1/schemas/render-spec/{quote(str(version), safe='')}"))
+
+    def validate_render(self, spec: dict) -> dict:
+        """Validate a declarative render spec; returns all errors with RFC 6901 JSON pointers."""
+        return self._check(self.http.post("/v1/renders/validate", json=spec))
+
+    def estimate_render(self, spec: dict) -> dict:
+        """Estimate duration, quota impact, and provider cost for a declarative render spec."""
+        return self._check(self.http.post("/v1/renders/estimate", json=spec))
+
+    def submit_render(self, spec: dict, *, idempotency_key: str | None = None) -> dict:
+        """Validate and enqueue a declarative render job (returns 202 job receipt)."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        return self._check(self.http.post("/v1/renders", json=spec, headers=headers))
+
+    def render_job(self, render_id: str, *, wait_s: int | None = None) -> dict:
+        """Fetch status, metadata, and signed download URLs for a declarative render job."""
+        params = {"wait_s": wait_s} if wait_s is not None else None
+        timeout = max(30, wait_s + 15) if wait_s else 30
+        return self._check(self._get(f"/v1/renders/{quote(str(render_id), safe='')}", params=params, timeout=timeout))
+
+    def render_frame(self, render_id: str, t: float = 0.0, dest: Path | None = None) -> bytes | Path:
+        """Fetch a single-frame preview PNG at timestamp `t` (seconds); writes to `dest` when given."""
+        r = self._get(
+            f"/v1/renders/{quote(str(render_id), safe='')}/frame",
+            params={"t": t},
+            timeout=60,
+        )
+        if r.is_error:
+            self._check(r)
+        if dest is not None:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(r.content)
+            return dest
+        return r.content

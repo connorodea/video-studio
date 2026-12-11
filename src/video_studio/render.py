@@ -52,13 +52,38 @@ def cpu_limits(timeout: int):
     return apply
 
 
-def _threads() -> list[str]:
+def _threads(*, deterministic: bool = False) -> list[str]:
     from video_studio.config import get_settings
 
     # FFmpeg chooses filter workers separately from codec threads. On a many-caption
     # graph its automatic choice can exhaust the worker's process limit.
-    limit = str(max(1, get_settings().render_threads))
+    limit = "1" if deterministic else str(max(1, get_settings().render_threads))
     return ["-threads", limit, "-filter_threads", limit, "-filter_complex_threads", limit]
+
+
+_X264_DETERMINISTIC = "threads=1:sliced-threads=0:non-deterministic=0"
+_BITEXACT_VIDEO = [
+    "-fflags",
+    "+bitexact",
+    "-flags:v",
+    "+bitexact",
+    "-map_metadata",
+    "-1",
+    "-sws_flags",
+    "accurate_rnd+bitexact",
+]
+_BITEXACT_AV = [
+    "-fflags",
+    "+bitexact",
+    "-flags:v",
+    "+bitexact",
+    "-flags:a",
+    "+bitexact",
+    "-map_metadata",
+    "-1",
+    "-sws_flags",
+    "accurate_rnd+bitexact",
+]
 
 
 class RenderError(RuntimeError):
@@ -230,17 +255,19 @@ def _segment_cmd(
     demuxer: str,
     *,
     strict_source: bool = False,
+    deterministic: bool = False,
 ) -> list[str]:
     w, h, fps = tl.width, tl.height, tl.fps
     local = ["-protocol_whitelist", "file", "-f", demuxer]
     if strict_source and (kind != "video" or demuxer != "mov"):
         raise RenderError("strict footage requires staged MP4/MOV video")
+    det_flags = [*_BITEXACT_VIDEO, "-x264-params", _X264_DETERMINISTIC] if deterministic else []
     common_out = [
         *BT709_OUT,
         "-frames:v",
         str(frames),
         "-an",
-        *_threads(),
+        *_threads(deterministic=deterministic),
         "-c:v",
         "libx264",
         "-preset",
@@ -249,6 +276,7 @@ def _segment_cmd(
         "18",
         "-pix_fmt",
         "yuv420p",
+        *det_flags,
         "-r",
         str(fps),
         str(out),
@@ -459,6 +487,8 @@ def _xfade_base_cmd(
     d: list[int],
     lengths: list[int],
     out: Path,
+    *,
+    deterministic: bool = False,
 ) -> list[str]:
     """Join the scene segments with xfade transitions. Segment i holds its scene plus the second half of the next
     transition; `heads[i]` frames of its first picture are held in front for the first half of the previous one.
@@ -491,6 +521,7 @@ def _xfade_base_cmd(
     filters.append(f"[{cur}]{BT709}[base]")
     graph = out.parent / "base_filters.txt"
     graph.write_text(";\n".join(filters))
+    det_flags = [*_BITEXACT_VIDEO, "-x264-params", _X264_DETERMINISTIC] if deterministic else []
     return [
         _ffmpeg(),
         "-hide_banner",
@@ -502,7 +533,7 @@ def _xfade_base_cmd(
         "[base]",
         *BT709_OUT,
         "-an",
-        *_threads(),
+        *_threads(deterministic=deterministic),
         "-c:v",
         "libx264",
         "-preset",
@@ -511,6 +542,7 @@ def _xfade_base_cmd(
         "18",
         "-pix_fmt",
         "yuv420p",
+        *det_flags,
         "-r",
         str(fps),
         str(out),
@@ -574,6 +606,9 @@ def render(
     *,
     strict_video_assets: frozenset[str] = frozenset(),
     creative_overlay: Path | None = None,
+    deterministic: bool = False,
+    audio_sample_rate: int = 44100,
+    audio_channels: int = 2,
 ) -> Path:
     """Render `tl` to `out_path`. Asset paths in the timeline are relative to `asset_root`; effect asset paths
     (tl.effects) are relative to `effects_root`, and an effect whose file is missing is left out.
@@ -650,7 +685,12 @@ def render(
                 tl, clip, sources[i], asset.kind, frames + tails[i], seg, demuxers[i], timeout_s
             )
         else:
-            _run(_segment_cmd(tl, clip, sources[i], asset.kind, frames + tails[i], seg, demuxers[i]), timeout_s)
+            _run(
+                _segment_cmd(
+                    tl, clip, sources[i], asset.kind, frames + tails[i], seg, demuxers[i], deterministic=deterministic
+                ),
+                timeout_s,
+            )
         segments.append(seg)
         lengths.append(heads[i] + frames + tails[i])
     progress(SEGMENT_SHARE, "compositing captions and audio")
@@ -659,10 +699,11 @@ def render(
     if any(d):
         by_at = {c.at_ms: c for c in tl.cuts}
         cuts = [by_at.get(v.start_ms) for v in visuals[1:]]
-        _run(_xfade_base_cmd(tl, segments, heads, cuts, d, lengths, base), timeout_s)
+        _run(_xfade_base_cmd(tl, segments, heads, cuts, d, lengths, base, deterministic=deterministic), timeout_s)
     else:
         concat_list = work_dir / "segments.txt"
         concat_list.write_text("".join(f"file '{s.name}'\n" for s in segments))
+        concat_det = ["-fflags", "+bitexact", "-map_metadata", "-1"] if deterministic else []
         _run(
             [
                 _ffmpeg(),
@@ -674,6 +715,7 @@ def render(
                 "0",
                 "-i",
                 str(concat_list),
+                *concat_det,
                 "-c",
                 "copy",
                 str(base),
@@ -751,12 +793,14 @@ def render(
         v_label = nxt
 
     total_s = tl.duration_ms / 1000
+    cl_layout = "mono" if audio_channels == 1 else "stereo"
     a_labels = []
     for i, a in enumerate(audio):
         delay = a.start_ms
+        delay_arg = f"{delay}" if audio_channels == 1 else f"{delay}|{delay}"
         filters.append(
-            f"[{1 + i}:a]aresample=44100,aformat=channel_layouts=stereo,"
-            f"atrim=0:{a.duration_ms / 1000:.3f},adelay={delay}|{delay},volume={a.gain_db}dB[a{i}]"
+            f"[{1 + i}:a]aresample={audio_sample_rate},aformat=channel_layouts={cl_layout},"
+            f"atrim=0:{a.duration_ms / 1000:.3f},adelay={delay_arg},volume={a.gain_db}dB[a{i}]"
         )
         a_labels.append(f"[a{i}]")
     if fx is not None and effects_root is not None and fxmod.has_audio(fx):
@@ -764,7 +808,7 @@ def render(
             mix = f"amix=inputs={len(a_labels)}:normalize=0" if len(a_labels) > 1 else "anull"
             filters.append(f"{''.join(a_labels)}{mix}[speech]")
         else:
-            filters.append(f"anullsrc=r=44100:cl=stereo,atrim=0:{total_s:.3f}[speech]")
+            filters.append(f"anullsrc=r={audio_sample_rate}:cl={cl_layout},atrim=0:{total_s:.3f}[speech]")
         # Graph input numbers continue after the video effects' inputs, so the base index is the same.
         mixed = fxmod.audio_graph(tl, fx, effects_root, "speech", first_fx, fx_graph)
         filters += fx_graph.filters
@@ -777,7 +821,7 @@ def render(
         )
         filters.append(f"{mix},apad,atrim=0:{total_s:.3f}[aout]")
     else:
-        filters.append(f"anullsrc=r=44100:cl=stereo,atrim=0:{total_s:.3f}[aout]")
+        filters.append(f"anullsrc=r={audio_sample_rate}:cl={cl_layout},atrim=0:{total_s:.3f}[aout]")
     inputs += fx_graph.inputs
 
     maps = ["-map", f"[{v_label}]" if v_label != "0:v" else "0:v", "-map", "[aout]"]
@@ -785,6 +829,7 @@ def render(
     filter_file.write_text(";\n".join(filters))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_out = out_path.with_suffix(".partial.mp4")
+    det_final = [*_BITEXACT_AV, "-x264-params", _X264_DETERMINISTIC] if deterministic else []
     _run_with_progress(
         [
             _ffmpeg(),
@@ -794,7 +839,7 @@ def render(
             "-/filter_complex",
             str(filter_file),
             *maps,
-            *_threads(),
+            *_threads(deterministic=deterministic),
             "-c:v",
             "libx264",
             "-preset",
@@ -803,6 +848,7 @@ def render(
             "20",
             "-pix_fmt",
             "yuv420p",
+            *det_final,
             "-r",
             str(fps),
             "-c:a",
@@ -810,7 +856,9 @@ def render(
             "-b:a",
             "160k",
             "-ar",
-            "44100",
+            str(audio_sample_rate),
+            "-ac",
+            str(audio_channels),
             "-t",
             f"{total_s:.3f}",
             "-movflags",

@@ -2500,3 +2500,49 @@ List the saved revision with `GET /v1/creative/elements`. Submit its `library_id
 ### `POST /v1/studio/projects/{project_id}/compositions/{composition_id}/render`
 
 `POST /v1/studio/projects/{project_id}/compositions/{composition_id}/render` queues a private MP4 from a saved named cut. Use its full composition UUID and an optional `Idempotency-Key`. The job uses the saved canvas, scene order and mute settings and up to 64 ordered clip references to retained local videos, including repeats. The total duration must fit four minutes and the workspace export limit. Distinct source bytes must fit the shared staging budget. Poll the returned job and use its signed `output.mp4` link from `GET /v1/jobs/{id}/files`.
+
+## Declarative timeline renders
+
+Agents can submit a versioned, multi-track declarative render specification (`schema_version: "1"`) describing `video`, `image`, `audio`, `caption`, `text`, and `motion` tracks with `start_ms`, `in_ms`, and `out_ms` trim points, FFmpeg `xfade` transitions, and output settings (`width`, `height`, `fps`, `format`). Specs adapt `video_studio.timeline.Timeline` and `video_studio.graphics.creative_spec.CreativeSpec` and render deterministically (`-fflags +bitexact`, fixed seeds). Full contract: [docs/RENDER_SPEC.md](RENDER_SPEC.md).
+
+### `GET /v1/schemas/render-spec/1`
+
+Return the published JSON Schema (Draft 2020-12) for declarative render spec version `"1"`.
+
+Parameters: `Authorization` header.
+Responses: `200` — JSON Schema object; `401` — missing or invalid key.
+
+### `POST /v1/renders/validate`
+
+Validate a declarative render specification without queuing a job or spending quota. Collects every structural, semantic, motion-spec, tenant upload/asset, and plan-limit error in one pass and reports each with an RFC 6901 JSON pointer (`{"valid": bool, "schema_version": "1", "errors": [{"pointer", "code", "message"}], "warnings": [...], "summary": {...}}`).
+
+Parameters: `Authorization` header; JSON body (`RenderSpec`).
+Responses: `200` — `ValidationResult`; `413` — body exceeds 256 KiB; `422` — malformed JSON.
+
+### `POST /v1/renders/estimate`
+
+Compute output `duration_ms`, `frame_count`, tenant `quota` impact (from live usage and plan limits), and `provider_cost_usd` dynamically from the spec and server pricing settings. When any clip references a provider whose unit pricing is not configured on the server, `provider_cost_usd` is `null` and `provider_cost_reason` explains why.
+
+Parameters: `Authorization` header; JSON body (`RenderSpec`).
+Responses: `200` — `RenderEstimateOut`; `413` — body exceeds 256 KiB; `422` — invalid render spec (errors include RFC 6901 JSON pointers).
+
+### `POST /v1/renders`
+
+Validate a declarative render specification and enqueue a deterministic FFmpeg render job (`kind: "timeline_render"`). Send an optional `Idempotency-Key` header (1–128 printable ASCII characters) so retries return the original job instead of double-enqueueing; reusing a key with a different spec returns `409`. Missing or cross-tenant uploads/assets answer `404`; pinned digest mismatches answer `409`; quota or concurrency limits answer `429` with `Retry-After`.
+
+Parameters: `Authorization` header; optional `Idempotency-Key` header; JSON body (`RenderSpec`).
+Responses: `202` — `RenderJobOut`; `404` — referenced upload or asset not found; `409` — digest or idempotency conflict; `413` — body exceeds 256 KiB; `422` — validation errors with JSON pointers; `429` — quota/concurrency/rate limit; `503` — storage unavailable.
+
+### `GET /v1/renders/{render_id}`
+
+Fetch status, progress, output metadata, result, and (once succeeded) signed download `files` URLs for a declarative render job owned by the authenticated tenant. Pass `?wait_s=0..30` to long-poll until terminal state.
+
+Parameters: `Authorization` header; path `render_id` (UUID); optional query `wait_s` (0–30).
+Responses: `200` — `RenderJobOut`; `404` — render job not found or belongs to another tenant.
+
+### `GET /v1/renders/{render_id}/frame`
+
+Return a single-frame preview PNG (`image/png`) at timestamp `t` seconds (`?t=0.0`, default `0.0`). For succeeded jobs, extracts the exact frame from the rendered output with `-bitexact`; for queued or running jobs, renders a deterministic preview frame directly from the stored spec.
+
+Parameters: `Authorization` header; path `render_id` (UUID); query `t` (float >= 0, seconds).
+Responses: `200` — `image/png` bytes with `X-Frame-Timestamp` header; `404` — render job not found or belongs to another tenant; `409` — render job failed or was cancelled; `410` — render files were purged; `422` — timestamp `t` exceeds render duration.

@@ -26,6 +26,11 @@ POST /v1/studio/media (multipart) or POST /v1/studio/media/import (a public http
 POST /v1/studio/projects/<id>/edits with a list of ops (delete_words, keep_words, move_words, remove_fillers, remove_silences ...) edits by word number and returns a diff; POST .../edits/undo takes it back. Nothing is rendered until POST .../render (or .../clips, .../cleanup, .../revoice).
 Long work is a job: GET /v1/jobs/<id> with wait_s=25 waits up to 25 s. POST .../instructions with plain words ("tighten the intro") lets the server's agent do the edit. POST /v1/studio/animations makes a whole animated video from a topic when the operator enabled it. Details: docs/AGENT_API.md.
 
+## Declarative timeline renders
+
+Fetch the v1 schema at GET /v1/schemas/render-spec/1. Validate a multi-track JSON spec (video, image, audio, caption, text, motion clips with start_ms/in_ms/out_ms, transitions, output) with POST /v1/renders/validate (returns all errors with RFC 6901 JSON pointers) and estimate duration, quota and provider cost with POST /v1/renders/estimate.
+Queue a deterministic render with POST /v1/renders (supports Idempotency-Key), poll GET /v1/renders/{{id}} (?wait_s=0..30), and inspect any timestamp with GET /v1/renders/{{id}}/frame?t=<seconds> (returns image/png).
+
 ## Webhooks
 
 POST /v1/webhooks/secret once and store the secret; it is shown one time. A job with webhook_url gets one signed POST when it finishes.
