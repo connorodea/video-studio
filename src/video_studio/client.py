@@ -924,3 +924,372 @@ class Client:
         if source_upload_id is None and not ((preset_id or brand_kit_id or channel_id) and template == "bold"):
             body["template"] = template
         return self._check(self.http.post("/v1/jobs/estimate", json=body))
+    # ---------- creative elements, uploads resume/direct PUT, and descript API ----------
+
+    def upload_creative_element(self, manifest: dict) -> dict:
+        """Publish an immutable creative element revision (POST /v1/creative/elements)."""
+        return self._check(self.http.post("/v1/creative/elements", json=manifest))
+
+    def resolve_creative_element(self, library_id: str, design_id: str, revision: int, body: dict) -> dict:
+        """Resolve a saved creative element revision with optional overrides."""
+        path = "/".join(quote(str(part), safe="") for part in (library_id, design_id, revision))
+        return self._check(self.http.post(f"/v1/creative/elements/{path}/resolve", json=body))
+
+    def get_upload(self, upload_id: str) -> dict:
+        """Read one upload's state, including received_bytes for resuming (GET /v1/uploads/{id})."""
+        return self._check(self._get(f"/v1/uploads/{quote(upload_id, safe='')}"))
+
+    def resume_upload(self, upload_id: str, path: Path, on_progress=lambda sent, total: None) -> dict:
+        """Resume an existing chunked upload from the server's received_bytes offset, then complete it."""
+        total = path.stat().st_size
+        up = self.get_upload(upload_id)
+        if up.get("size_bytes") != total:
+            raise ClientError(
+                f"file size ({total} bytes) does not match upload {upload_id} ({up.get('size_bytes')} bytes)"
+            )
+        if up.get("status") == "ready":
+            on_progress(total, total)
+            return up
+        offset = int(up.get("received_bytes") or 0)
+        chunk_size = int(up.get("chunk_size") or (4 * 1024 * 1024))
+        on_progress(offset, total)
+        failures = 0
+        encoded_id = quote(upload_id, safe="")
+        with path.open("rb") as f:
+            while offset < total:
+                f.seek(offset)
+                chunk = f.read(chunk_size)
+                try:
+                    r = self.http.patch(
+                        f"/v1/uploads/{encoded_id}",
+                        content=chunk,
+                        headers={"Upload-Offset": str(offset)},
+                        timeout=120,
+                    )
+                except httpx.TransportError:
+                    failures += 1
+                    if failures > 5:
+                        raise
+                    time.sleep(min(10, 2**failures))
+                    offset = int(self.get_upload(upload_id)["received_bytes"])
+                    continue
+                if r.status_code == 409 and r.headers.get("Upload-Offset", "").isdigit():
+                    offset = int(r.headers["Upload-Offset"])
+                    continue
+                offset = int(self._check(r)["received_bytes"])
+                on_progress(offset, total)
+        return self._check(self.http.post(f"/v1/uploads/{encoded_id}/complete", timeout=300))
+
+    def put_direct_upload(
+        self,
+        upload_url: str,
+        path: Path,
+        *,
+        retries: int = 5,
+        on_progress=lambda sent, total: None,
+        sleep=time.sleep,
+    ) -> dict:
+        """Stream a file to a signed direct PUT URL (import-uploads or drive-media/uploads) with retries.
+
+        Signed PUT URLs carry their own signature query parameter; never send the tenant Bearer API key.
+        """
+        total = path.stat().st_size
+        retryable_statuses = {408, 429, 500, 502, 503, 504}
+        last_exc: Exception | None = None
+        for attempt in range(max(0, retries) + 1):
+            sent = 0
+
+            def _chunks():
+                nonlocal sent
+                sent = 0
+                with path.open("rb") as fh:
+                    while True:
+                        chunk = fh.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        sent += len(chunk)
+                        on_progress(sent, total)
+                        yield chunk
+
+            req = self.http.build_request(
+                "PUT",
+                upload_url,
+                content=_chunks(),
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(total),
+                },
+                timeout=600,
+            )
+            req.headers.pop("authorization", None)
+            try:
+                r = self.http.send(req)
+            except httpx.TransportError as exc:
+                last_exc = exc
+                if attempt >= retries:
+                    raise ClientError(f"direct PUT failed after {attempt + 1} attempts: {exc}") from exc
+                sleep(min(10.0, float(2**attempt)))
+                continue
+
+            if not r.is_error:
+                return {
+                    "ok": True,
+                    "status": r.status_code,
+                    "filename": path.name,
+                    "size_bytes": total,
+                    "attempts": attempt + 1,
+                }
+
+            detail_lower = r.text.lower()
+            transient_409 = r.status_code == 409 and any(
+                token in detail_lower for token in ("interrupted", "another put", "retry")
+            )
+            if (r.status_code in retryable_statuses or transient_409) and attempt < retries:
+                retry_hdr = r.headers.get("Retry-After")
+                delay = (
+                    float(retry_hdr)
+                    if retry_hdr and retry_hdr.replace(".", "", 1).isdigit()
+                    else min(10.0, float(2**attempt))
+                )
+                sleep(delay)
+                continue
+            self._check_descript(r)
+        raise ClientError(f"direct PUT failed: {last_exc}")
+
+    def _check_descript(self, r: httpx.Response):
+        """Parse Descript-style error bodies ({error, message}) as well as standard FastAPI ({detail})."""
+        if r.is_error:
+            code = None
+            try:
+                body = r.json()
+                if isinstance(body, dict):
+                    code = body.get("error") or body.get("code")
+                    detail = body.get("message") or body.get("detail") or body
+                    if isinstance(detail, dict):
+                        code = code or detail.get("code")
+                        detail = detail.get("message") or detail.get("detail") or detail
+                else:
+                    detail = body
+            except ValueError:
+                detail = r.text[:200]
+            retry = r.headers.get("Retry-After")
+            raise ClientError(
+                f"HTTP {r.status_code}: {detail}",
+                status=r.status_code,
+                retry_after=float(retry) if retry and retry.replace(".", "", 1).isdigit() else None,
+                code=code if isinstance(code, str) else None,
+            )
+        if r.status_code == 204 or not r.content:
+            return None
+        return r.json()
+
+    def _descript_download(
+        self, path: str, dest: Path, *, params: dict | None = None, authenticated: bool = True
+    ) -> dict:
+        req = self.http.build_request("GET", path, params=params, timeout=300)
+        if not authenticated:
+            req.headers.pop("authorization", None)
+        r = self.http.send(req)
+        if r.is_error:
+            self._check_descript(r)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(r.content)
+        return {
+            "path": str(dest),
+            "bytes": len(r.content),
+            "content_type": r.headers.get("content-type", ""),
+        }
+
+    def descript_status(self) -> dict:
+        return self._check_descript(self._get("/v1/descript/status"))
+
+    def descript_projects(
+        self,
+        *,
+        name: str | None = None,
+        folder_path: str | None = None,
+        created_after: str | None = None,
+        created_before: str | None = None,
+        updated_after: str | None = None,
+        updated_before: str | None = None,
+        sort: str | None = None,
+        direction: str | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> dict:
+        raw = {
+            "name": name,
+            "folder_path": folder_path,
+            "created_after": created_after,
+            "created_before": created_before,
+            "updated_after": updated_after,
+            "updated_before": updated_before,
+            "sort": sort,
+            "direction": direction,
+            "cursor": cursor,
+            "limit": limit,
+        }
+        params = {k: v for k, v in raw.items() if v is not None}
+        return self._check_descript(self._get("/v1/descript/projects", params=params))
+
+    def descript_project(self, project_id: str) -> dict:
+        return self._check_descript(self._get(f"/v1/descript/projects/{quote(project_id, safe='')}"))
+
+    def descript_search(
+        self,
+        query: str,
+        *,
+        types: list[str] | None = None,
+        match: list[str] | None = None,
+        updated_after: str | None = None,
+        updated_before: str | None = None,
+        sort: str | None = None,
+        limit: int | None = None,
+    ) -> dict:
+        params: list[tuple[str, str | int]] = [("query", query)]
+        for item in types or []:
+            params.append(("type", item))
+        for item in match or []:
+            params.append(("match", item))
+        if updated_after is not None:
+            params.append(("updated_after", updated_after))
+        if updated_before is not None:
+            params.append(("updated_before", updated_before))
+        if sort is not None:
+            params.append(("sort", sort))
+        if limit is not None:
+            params.append(("limit", limit))
+        return self._check_descript(self._get("/v1/descript/search", params=params))
+
+    def descript_jobs(
+        self,
+        *,
+        project_id: str | None = None,
+        job_type: str | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+        created_after: str | None = None,
+        created_before: str | None = None,
+    ) -> dict:
+        raw = {
+            "project_id": project_id,
+            "type": job_type,
+            "cursor": cursor,
+            "limit": limit,
+            "created_after": created_after,
+            "created_before": created_before,
+        }
+        params = {k: v for k, v in raw.items() if v is not None}
+        return self._check_descript(self._get("/v1/descript/jobs", params=params))
+
+    def descript_job(self, job_id: str) -> dict:
+        return self._check_descript(self._get(f"/v1/descript/jobs/{quote(job_id, safe='')}"))
+
+    def descript_cancel_job(self, job_id: str) -> None:
+        r = self.http.delete(f"/v1/descript/jobs/{quote(job_id, safe='')}")
+        self._check_descript(r)
+
+    def descript_import_project_media(self, body: dict, *, idempotency_key: str | None = None) -> dict:
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        return self._check_descript(
+            self.http.post("/v1/descript/jobs/import/project_media", json=body, headers=headers)
+        )
+
+    def descript_import_drive_media(self, body: dict, *, rights: str, idempotency_key: str | None = None) -> dict:
+        headers = {"X-Studio-Media-Rights": rights}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
+        return self._check_descript(self.http.post("/v1/descript/jobs/import/drive_media", json=body, headers=headers))
+
+    def descript_drive_folder(self, folder_id: str) -> dict:
+        return self._check_descript(self._get(f"/v1/studio/drive-media/folders/{quote(folder_id, safe='')}"))
+
+    def descript_drive_import_assets(self, job_id: str) -> list:
+        return self._check_descript(self._get(f"/v1/studio/drive-media/imports/{quote(job_id, safe='')}/assets"))
+
+    def descript_drive_asset(self, asset_id: str) -> dict:
+        return self._check_descript(self._get(f"/v1/studio/drive-media/assets/{quote(asset_id, safe='')}"))
+
+    def descript_drive_asset_download(self, asset_id: str, dest: Path) -> dict:
+        return self._descript_download(
+            f"/v1/studio/drive-media/assets/{quote(asset_id, safe='')}/content", dest, authenticated=True
+        )
+
+    def descript_agent_models(self) -> dict:
+        return self._check_descript(self._get("/v1/descript/agent/models"))
+
+    def descript_agent_job(self, body: dict, *, idempotency_key: str | None = None) -> dict:
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        return self._check_descript(self.http.post("/v1/descript/jobs/agent", json=body, headers=headers))
+
+    def descript_export_transcript(self, body: dict) -> tuple[bytes, str, str | None]:
+        r = self.http.post("/v1/descript/export/transcript", json=body, timeout=120)
+        if r.is_error:
+            self._check_descript(r)
+        return r.content, r.headers.get("content-type", ""), r.headers.get("x-composition-id")
+
+    def descript_publish(self, body: dict, *, idempotency_key: str | None = None) -> dict:
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        return self._check_descript(self.http.post("/v1/descript/jobs/publish", json=body, headers=headers))
+
+    def descript_private_publish(self, project_id: str, render_job_id: str) -> dict:
+        return self._check_descript(
+            self.http.post(
+                f"/v1/studio/projects/{quote(project_id, safe='')}/private-publications",
+                json={"render_job_id": render_job_id},
+            )
+        )
+
+    def descript_published_project(self, slug: str) -> dict:
+        r = self._get(f"/v1/descript/published_projects/{quote(slug, safe='')}")
+        data = self._check_descript(r)
+        if isinstance(data, dict) and (rev := r.headers.get("x-studio-playback-revision")):
+            data["playback_revision"] = rev
+        return data
+
+    def descript_shared_project(self, slug: str) -> dict:
+        req = self.http.build_request("GET", f"/v1/studio/shared/{quote(slug, safe='')}")
+        req.headers.pop("authorization", None)
+        r = self.http.send(req)
+        data = self._check_descript(r)
+        if isinstance(data, dict) and (rev := r.headers.get("x-studio-playback-revision")):
+            data["playback_revision"] = rev
+        return data
+
+    def descript_published_download(
+        self, slug: str, token: str, dest: Path, *, shared: bool = False, captions: bool = False
+    ) -> dict:
+        scope = "shared" if shared else "published"
+        params = {"captions": "true"} if captions else None
+        return self._descript_download(
+            f"/v1/studio/{scope}/{quote(slug, safe='')}/media/{quote(token, safe='')}",
+            dest,
+            params=params,
+            authenticated=not shared,
+        )
+
+    def descript_published_playback(
+        self, slug: str, revision: str, dest: Path, *, shared: bool = False, captions: bool = False
+    ) -> dict:
+        scope = "shared" if shared else "published"
+        params = {"captions": "true"} if captions else None
+        return self._descript_download(
+            f"/v1/studio/{scope}/{quote(slug, safe='')}/playback/{quote(revision, safe='')}",
+            dest,
+            params=params,
+            authenticated=not shared,
+        )
+
+    def descript_handoff_issue(self, body: dict) -> dict:
+        return self._check_descript(self.http.post("/v1/descript/edit_in_descript/schema", json=body))
+
+    def descript_handoff_preview(self, nonce: str) -> dict:
+        return self._check_descript(self.http.post("/v1/studio/partner-handoffs/preview", json={"nonce": nonce}))
+
+    def descript_handoff_redeem(self, nonce: str, drive_id: str, folder: str = "/") -> dict:
+        return self._check_descript(
+            self.http.post(
+                "/v1/studio/partner-handoffs/import",
+                json={"nonce": nonce, "drive_id": drive_id, "folder": folder},
+            )
+        )
