@@ -582,9 +582,12 @@ def test_agent_memory_list_add_delete(use_client, console, capsys, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("must not prompt with --yes or non-TTY"))
     assert cli.main(["agent", "memory", "delete", NOTE_ID, "--yes", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == NOTE_OBJ
-    # Non-TTY without --yes also never prompts
+    # Non-TTY without --yes never prompts and refuses to delete
     monkeypatch.setattr(cli_agent_admin, "_is_tty", lambda: False)
-    assert cli.main(["agent", "memory", "delete", NOTE_ID]) == 0
+    deletes = sum(1 for call in c.calls if call[0] == "agent_memory_delete")
+    assert cli.main(["agent", "memory", "delete", NOTE_ID]) == 1
+    assert "pass --yes" in capsys.readouterr().err
+    assert sum(1 for call in c.calls if call[0] == "agent_memory_delete") == deletes
 
 
 def test_agent_schedules_full_lifecycle(use_client, console, capsys, monkeypatch):  # noqa: F811

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections.abc import Callable
 
 TOOL_MODES = ("auto", "ask", "check_first")
@@ -59,7 +60,7 @@ def _is_tty() -> bool:
 
 
 def _confirm_destructive(question: str, *, yes: bool, json_mode: bool) -> bool:
-    """Never prompt when --yes, --json, or stdin is non-TTY; honor explicit --no-input."""
+    """Destructive actions need --yes unless a person confirms at a TTY; never prompt otherwise."""
     from video_studio import cli, cli_output
 
     if yes:
@@ -67,7 +68,8 @@ def _confirm_destructive(question: str, *, yes: bool, json_mode: bool) -> bool:
     if cli_output.current_context().explicit_no_input:
         cli_output.require_interactive("confirmation required: pass --yes when running with --no-input")
     if json_mode or not _is_tty():
-        return True
+        print("error: confirmation required; pass --yes in non-interactive mode", file=sys.stderr)
+        return False
     answer = input(f"{question} Type 'delete' to confirm: ")
     if answer.strip().lower() != "delete":
         cli._console().print("not deleted")
