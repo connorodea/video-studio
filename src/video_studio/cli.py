@@ -107,28 +107,52 @@ def _pilot(args: argparse.Namespace) -> int:
 
 
 def _chart(args: argparse.Namespace) -> int:
-    from video_studio import config
+    from video_studio import cli_output, config
     from video_studio.graphics import chart_agent
 
     settings = config.get_settings()
     if not settings.openrouter_api_key:
+        if cli_output.is_json(args):
+            return cli_output.emit_error(
+                RuntimeError("Charts need a model key; set VS_OPENROUTER_API_KEY, then try again."),
+                args=args,
+                code="missing_api_key",
+            )
         print("error: Charts need a model key; set VS_OPENROUTER_API_KEY, then try again.", file=sys.stderr)
         return 1
     try:
         data = Path(args.data).read_bytes().decode("utf-8-sig")
-    except OSError:
+    except OSError as exc:
+        if cli_output.is_json(args):
+            return cli_output.emit_error(exc, args=args, code="file_not_found")
         print(f"error: Could not read {args.data}; check the file name and try again.", file=sys.stderr)
         return 1
-    except UnicodeDecodeError:
+    except UnicodeDecodeError as exc:
+        if cli_output.is_json(args):
+            return cli_output.emit_error(exc, args=args, code="invalid_file")
         print("error: The data file must be plain text; save it as CSV (UTF-8) and try again.", file=sys.stderr)
         return 1
     chat = chart_agent.OpenRouterChat(settings.openrouter_api_key)
     try:
         result = chart_agent.make_chart_video(args.request, data, args.out, chat=chat, model=settings.openrouter_model)
     except chart_agent.ChartError as exc:
+        if cli_output.is_json(args):
+            return cli_output.emit_error(exc, args=args, code="chart_error")
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(f"Saved {result.path} ({result.width}x{result.height}, {result.frames / result.fps:g} seconds).")
+    cli_output.emit(
+        {
+            "path": str(result.path),
+            "width": result.width,
+            "height": result.height,
+            "frames": result.frames,
+            "fps": result.fps,
+            "duration_s": result.frames / result.fps,
+        },
+        lambda: print(f"Saved {result.path} ({result.width}x{result.height}, {result.frames / result.fps:g} seconds)."),
+        args=args,
+        quiet_value=str(result.path),
+    )
     return 0
 
 
@@ -426,6 +450,17 @@ def _console():
     return _CONSOLE
 
 
+def _status_console(args: argparse.Namespace | None = None):
+    """Console for progress/status lines: uses stderr when --json is active so stdout stays pure JSON."""
+    from rich.console import Console
+
+    from video_studio import cli_output
+
+    if cli_output.is_json(args):
+        return Console(stderr=True)
+    return _console()
+
+
 def _client():
     from video_studio import cli_output
     from video_studio.client import Client, ClientConfig
@@ -475,7 +510,7 @@ def _poll_quiet(client, job_id: str) -> dict:
 
 
 def _download_files(client, job: dict, out_root: Path) -> dict[str, Path]:
-    out = out_root / f"{job['id'][:8]}-{_slug(job['topic'])}"
+    out = out_root / f"{job['id'][:8]}-{_slug(job.get('topic') or 'video')}"
     links = client.files(job["id"])
     return {name: client.download(url, out / name) for name, url in links.items()}
 
@@ -634,7 +669,7 @@ def _make(args: argparse.Namespace) -> int:
         est = c.estimate_job(args.topic, args.template, **extra, **_voice_kwargs(args), **_caption_kwargs(args))
         return render_estimate(est, as_json=cli_output.is_json(args))
     if getattr(args, "voiceover", None):
-        extra["voiceover_upload_id"] = _upload_voiceover(c, Path(args.voiceover).expanduser(), console)
+        extra["voiceover_upload_id"] = _upload_voiceover(c, Path(args.voiceover).expanduser(), _status_console(args))
     job = c.create_job(
         args.topic, args.idempotency_key, args.template, **extra, **_voice_kwargs(args), **_caption_kwargs(args)
     )
@@ -703,15 +738,39 @@ def _caption_options(args: argparse.Namespace) -> dict:
 
 def _caption(args: argparse.Namespace) -> int:
     """Uploaded talking-head video -> captioned, tightened 9:16 short. Via the API, or in-process with --local."""
+    from video_studio import cli_output
+
     console = _console()
+    status_console = _status_console(args)
     src = Path(args.video)
     if not src.is_file():
+        if cli_output.is_json(args):
+            return cli_output.emit_error(FileNotFoundError(f"no such file: {src}"), args=args, code="file_not_found")
         console.print(f"[red]no such file:[/] {src}")
         return 1
     options = _caption_options(args)
     if args.local:
-        return _caption_local(src, options, Path(args.out), console, args.open)
+        return _caption_local(src, options, Path(args.out), status_console, args.open, args=args)
     c = _client()
+    if cli_output.is_json(args) or cli_output.is_quiet(args):
+        up = c.upload(src)
+        size = f"{up['width']}x{up['height']}, {up['duration_ms'] / 1000:.1f} s"
+        if cli_output.is_json(args):
+            status_console.print(f"upload [magenta]{up['id']}[/] ready: {size}")
+        job = c.create_caption_job(up["id"], options)
+        if cli_output.is_json(args):
+            status_console.print(f"created job [magenta]{job['id']}[/] with style [bold]{job['template']}[/]")
+        job = _poll_quiet(c, job["id"])
+        if job["status"] != "succeeded":
+            return cli_output.emit_error(
+                RuntimeError(f"job {job['status']}: {job.get('error') or ''}"),
+                args=args,
+                code="job_failed",
+            )
+        files = _download_files(c, job, Path(args.out))
+        payload = {**job, "upload": up, "files": {name: str(path) for name, path in files.items()}}
+        cli_output.emit(payload, args=args, quiet_value=job["id"])
+        return 0
     up = upload_with_progress(c, src, console)
     size = f"{up['width']}x{up['height']}, {up['duration_ms'] / 1000:.1f} s"
     console.print(f"upload [magenta]{up['id']}[/] ready: {size}")
@@ -725,7 +784,10 @@ def _caption(args: argparse.Namespace) -> int:
     return 0
 
 
-def _caption_local(src: Path, options: dict, out_root: Path, console, open_after: bool) -> int:
+def _caption_local(
+    src: Path, options: dict, out_root: Path, console, open_after: bool, *, args: argparse.Namespace | None = None
+) -> int:
+    from video_studio import cli_output
     from video_studio.caption_pipeline import CaptionOptions, run_caption_pipeline
     from video_studio.config import get_settings
     from video_studio.ingest import UploadRejected, ffprobe, sniff, validate_probe
@@ -733,6 +795,8 @@ def _caption_local(src: Path, options: dict, out_root: Path, console, open_after
     try:
         media = validate_probe(ffprobe(src), 24 * 3600, sniff(src))
     except UploadRejected as exc:
+        if cli_output.is_json(args):
+            return cli_output.emit_error(exc, args=args, code="upload_rejected")
         console.print(f"[red]not usable:[/] {exc}")
         return 1
     out = out_root / _slug(src.stem)
@@ -749,6 +813,9 @@ def _caption_local(src: Path, options: dict, out_root: Path, console, open_after
     from video_studio.caption_pipeline import clean_work
 
     clean_work(out)
+    if cli_output.is_json(args):
+        cli_output.emit_json(summary)
+        return 0
     console.print_json(data=summary)
     console.print(f"[green]done[/] {out / 'output.mp4'}  (captions: {out / 'captions.srt'})")
     if open_after and sys.platform == "darwin":
@@ -907,6 +974,9 @@ def _scenes(args: argparse.Namespace) -> int:
 
 def _scout(args: argparse.Namespace) -> int:
     """Print ranked faceless niche ideas as plain lines, each with the evidence it came from (UPS-692)."""
+    import dataclasses
+
+    from video_studio import cli_output
     from video_studio.config import get_settings
     from video_studio.scout import ScoutError, format_report_lines, load_evidence, run_scout
 
@@ -920,8 +990,21 @@ def _scout(args: argparse.Namespace) -> int:
             evidence=evidence,
         )
     except ScoutError as exc:
+        if cli_output.is_json(args):
+            return cli_output.emit_error(exc, args=args, code="scout_error")
         print(str(exc), file=sys.stderr)
         return 1
+    if cli_output.is_json(args):
+        if dataclasses.is_dataclass(report) and not isinstance(report, type):
+            payload = dataclasses.asdict(report)
+        elif hasattr(report, "model_dump"):
+            payload = report.model_dump()
+        elif isinstance(report, dict):
+            payload = report
+        else:
+            payload = {"lines": list(format_report_lines(report, limit=max(1, args.limit)))}
+        cli_output.emit_json(payload)
+        return 0
     for line in format_report_lines(report, limit=max(1, args.limit)):
         print(line)
     return 0
@@ -963,6 +1046,7 @@ def _clips(args: argparse.Namespace) -> int:
 def _repurpose(args: argparse.Namespace) -> int:
     """Long video -> transcript (Whisper) -> best clips -> vertical MP4s with SRT sidecars. Runs locally."""
     if args.engine == "clippingpro":
+        from video_studio import cli_output
         from video_studio.clippingpro import repurpose
 
         if args.snap_scenes:
@@ -978,7 +1062,12 @@ def _repurpose(args: argparse.Namespace) -> int:
         except (ValueError, OSError) as exc:
             print(f"ClippingPro: {exc}", file=sys.stderr)
             return 1
-        print(destination)
+        cli_output.emit(
+            {"engine": "clippingpro", "output": str(destination)},
+            lambda: print(destination),
+            args=args,
+            quiet_value=str(destination),
+        )
         return 0
     if args.picker != "heuristic":
         print("--picker llm requires --engine clippingpro.", file=sys.stderr)
@@ -1048,10 +1137,17 @@ YT_TOKEN = "youtube_token.json"  # noqa: S105  (a file name: the token file `you
 
 
 def _youtube_login(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
     from video_studio.youtube import login
 
-    login(Path(args.client_secrets).expanduser(), YT_DIR / YT_TOKEN, open_browser=not args.no_browser)
-    _console().print(f"[green]YouTube connected[/] — token saved to {YT_DIR / YT_TOKEN} (mode 600)")
+    token_path = YT_DIR / YT_TOKEN
+    login(Path(args.client_secrets).expanduser(), token_path, open_browser=not args.no_browser)
+    cli_output.emit(
+        {"connected": True, "token_path": str(token_path)},
+        lambda: _console().print(f"[green]YouTube connected[/] — token saved to {token_path} (mode 600)"),
+        args=args,
+        quiet_value=str(token_path),
+    )
     return 0
 
 
@@ -1089,13 +1185,21 @@ def _publish(args: argparse.Namespace) -> int:
 
     from rich.progress import Progress
 
+    from video_studio import cli_output
     from video_studio.render import probe
     from video_studio.youtube import VideoMeta, build_metadata, classify, load_credentials, upload
 
     console = _console()
+    status_console = _status_console(args)
     c = _client()
     job = c.job(args.job_id)
     if job["status"] != "succeeded":
+        if cli_output.is_json(args):
+            return cli_output.emit_error(
+                RuntimeError(f"job is {job['status']}; only succeeded jobs can be published"),
+                args=args,
+                code="job_not_succeeded",
+            )
         console.print(f"[red]job is {job['status']}; only succeeded jobs can be published[/]")
         return 1
     creds = load_credentials(YT_DIR / YT_TOKEN)
@@ -1107,12 +1211,17 @@ def _publish(args: argparse.Namespace) -> int:
         kind = args.kind if args.kind != "auto" else classify(meta)
         title, description, tags = publish_fields(job, _job_metadata(c, files, Path(tmp)), args)
         body = build_metadata(kind, title, description, tags, args.privacy)
-        with Progress(console=console) as bar:
+        with Progress(console=status_console) as bar:
             task = bar.add_task(f"uploading {kind}", total=1.0)
             video_id = upload(creds, video, body, progress=lambda f: bar.update(task, completed=f))
     url = f"https://youtube.com/shorts/{video_id}" if kind == "short" else f"https://youtu.be/{video_id}"
     record_publication(YT_DIR / "publications.jsonl", job["id"], video_id, kind, args.privacy, url)
-    console.print(f"[green]published as {kind}[/] ({args.privacy}): {url}")
+    cli_output.emit(
+        {"job_id": job["id"], "video_id": video_id, "kind": kind, "privacy": args.privacy, "url": url},
+        lambda: console.print(f"[green]published as {kind}[/] ({args.privacy}): {url}"),
+        args=args,
+        quiet_value=url,
+    )
     return 0
 
 
@@ -1747,11 +1856,20 @@ def _keys_rotate(args: argparse.Namespace) -> int:
 
     import httpx
 
+    from video_studio import cli_output
     from video_studio.client import CONFIG_PATH, ClientConfig, ClientError
 
     console = _console()
+    json_mode = cli_output.is_json(args)
     if os.environ.get("VS_API_KEY"):
         # The env var overrides the config, so a rotated key saved there would leave this CLI on a revoked key.
+        msg = (
+            "VS_API_KEY is set and overrides the CLI config; not rotated. Unset VS_API_KEY and run "
+            "`video-studio keys rotate`, or run `video-studio keys create`, set VS_API_KEY to the new key, then "
+            "`video-studio keys revoke <old key id>`."
+        )
+        if json_mode:
+            return cli_output.emit_error(RuntimeError(msg), args=args, code="env_override")
         console.print(
             "[red]VS_API_KEY is set and overrides the CLI config; not rotated.[/] Unset VS_API_KEY and run "
             "`video-studio keys rotate`, or run `video-studio keys create`, set VS_API_KEY to the new key, then "
@@ -1761,6 +1879,8 @@ def _keys_rotate(args: argparse.Namespace) -> int:
     old_client = _client()
     old = next((k for k in old_client.keys() if k["current"]), None)
     if old is None:
+        if json_mode:
+            return cli_output.emit_error(RuntimeError("cannot find the key in use"), args=args, code="not_found")
         console.print("[red]cannot find the key in use[/]")
         return 1
     if not args.yes and not _confirm(
@@ -1777,23 +1897,37 @@ def _keys_rotate(args: argparse.Namespace) -> int:
         try:
             path = ClientConfig(old_client.cfg.url, made["api_key"]).save()
         except OSError as save_exc:
-            console.print(
-                f"[red]old key {old['id']} was revoked, and saving new key {made['id']} to {CONFIG_PATH} failed:[/] "
-                f"{save_exc}"
-            )
+            if not json_mode:
+                console.print(
+                    f"[red]old key {old['id']} was revoked, and saving new key {made['id']} "
+                    f"to {CONFIG_PATH} failed:[/] {save_exc}"
+                )
             print(
                 f"error: could not save {CONFIG_PATH} ({save_exc}); old key {old['id']} is already revoked. "
                 f"Store new key {made['id']} now (shown once):\n{made['api_key']}",
                 file=sys.stderr,
             )
             return 1
-        console.print(f"[green]new key[/] {made['id']} saved to {path} (mode 600)")
-        console.print(f"old key {old['id']} revoked")
         try:
             _client_for(old_client.cfg.url, made["api_key"]).keys()
         except (ClientError, httpx.HTTPError) as verify_exc:
+            if json_mode:
+                return cli_output.emit_error(verify_exc, args=args, code="verify_failed")
+            console.print(f"[green]new key[/] {made['id']} saved to {path} (mode 600)")
+            console.print(f"old key {old['id']} revoked")
             console.print(f"[red]could not verify new key {made['id']}:[/] {verify_exc}")
             return 1
+
+        def _render_rotated_cap() -> None:
+            console.print(f"[green]new key[/] {made['id']} saved to {path} (mode 600)")
+            console.print(f"old key {old['id']} revoked")
+
+        cli_output.emit(
+            {"id": made["id"], "revoked_key_id": old["id"], "config_path": str(path), "rotated": True},
+            _render_rotated_cap,
+            args=args,
+            quiet_value=made["id"],
+        )
         return 0
     new_client = _client_for(old_client.cfg.url, made["api_key"])
     try:
@@ -1804,16 +1938,26 @@ def _keys_rotate(args: argparse.Namespace) -> int:
             old_client.revoke_key(made["id"])
         except (ClientError, httpx.HTTPError):
             pass
+        if json_mode:
+            return cli_output.emit_error(exc, args=args, code="rotate_failed")
         console.print(f"[red]could not finish rotating key:[/] {exc}")
         return 1
-    console.print(f"[green]new key[/] {made['id']} saved to {path} (mode 600)")
+    if not json_mode:
+        console.print(f"[green]new key[/] {made['id']} saved to {path} (mode 600)")
     try:
         new_client.revoke_key(old["id"])
     except (ClientError, httpx.HTTPError) as exc:
+        if json_mode:
+            return cli_output.emit_error(exc, args=args, code="revoke_failed")
         console.print(f"[red]could not revoke the old key {old['id']}; it is still active:[/] {exc}")
         console.print(f"run `video-studio keys revoke {old['id']}` to finish")
         return 1
-    console.print(f"old key {old['id']} revoked")
+    cli_output.emit(
+        {"id": made["id"], "revoked_key_id": old["id"], "config_path": str(path), "rotated": True},
+        lambda: console.print(f"old key {old['id']} revoked"),
+        args=args,
+        quiet_value=made["id"],
+    )
     return 0
 
 
@@ -1822,11 +1966,13 @@ def _demo(args: argparse.Namespace) -> int:
     import httpx
     from rich.table import Table
 
+    from video_studio import cli_output
     from video_studio.client import ClientError
     from video_studio.render import probe
     from video_studio.timeline import Timeline
 
     console = _console()
+    headless = cli_output.is_json(args) or cli_output.is_quiet(args)
     checks: list[tuple[str, bool, str]] = []
 
     def check(name: str, ok: bool, detail: str = "") -> bool:
@@ -1838,11 +1984,13 @@ def _demo(args: argparse.Namespace) -> int:
         check("API health", c.health()["status"] == "ok", c.cfg.url)
         job = c.create_job(args.topic)
         check("job accepted", job["status"] == "queued", job["id"])
-        job = _watch(c, job["id"], console)
+        job = _poll_quiet(c, job["id"]) if headless else _watch(c, job["id"], console)
         check("job succeeded", job["status"] == "succeeded", job.get("error") or "")
         check("progress reached 100%", job["progress"] >= 1.0, f"{job['progress']:.0%}")
         if job["status"] == "succeeded":
-            files = _report(c, job, Path(args.out), console, False)
+            files = (
+                _download_files(c, job, Path(args.out)) if headless else _report(c, job, Path(args.out), console, False)
+            )
             info = probe(files["output.mp4"])
             v = next(s for s in info["streams"] if s["codec_type"] == "video")
             a = [s for s in info["streams"] if s["codec_type"] == "audio"]
@@ -2023,7 +2171,66 @@ def _route_free_text(
     return [*argv[:first], "ask", *argv[first:]], None
 
 
+_ASK_BOOL_FLAGS = frozenset({"--once", "--yes", "--approve", "--deny"})
+_ASK_VALUE_FLAGS = frozenset({"--conversation", "--project-id", "--timeout"})
+
+
+def _agent_subcommands(parser: argparse.ArgumentParser) -> set[str]:
+    sub = next((a for a in parser._actions if isinstance(a, argparse._SubParsersAction)), None)
+    if sub is None:
+        return set()
+    agent_parser = sub.choices.get("agent")
+    if agent_parser is None:
+        return set()
+    agent_sub = next((a for a in agent_parser._actions if isinstance(a, argparse._SubParsersAction)), None)
+    return set(agent_sub.choices) if agent_sub is not None else set()
+
+
+def _rewrite_agent_argv(argv: list[str], parser: argparse.ArgumentParser) -> list[str]:
+    """Backward compatibility: `video-studio agent <free text>` was an alias for `ask`.
+    When the first token after `agent` is not a known `agent` control-suite subcommand (or when
+    `ask`-only flags such as `--once` or `--conversation` follow `agent`), route to `ask`."""
+    first = _first_positional_index(argv)
+    if first is None or argv[first] != "agent":
+        return argv
+    rest = argv[first + 1 :]
+    if not rest:
+        return argv
+    known = _agent_subcommands(parser)
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if tok in ("-h", "--help"):
+            return argv
+        if tok == "--":
+            return [*argv[:first], "ask", *rest]
+        if tok in _ASK_BOOL_FLAGS:
+            return [*argv[:first], "ask", *rest]
+        if tok in _ASK_VALUE_FLAGS or any(tok.startswith(f"{flag}=") for flag in _ASK_VALUE_FLAGS):
+            return [*argv[:first], "ask", *rest]
+        if tok in _ROOT_VALUE_OPTIONS:
+            i += 2
+            continue
+        if any(tok.startswith(f"{flag}=") for flag in _ROOT_VALUE_OPTIONS) or tok in _GLOBAL_BOOL_FLAGS:
+            i += 1
+            continue
+        if tok.startswith("-"):
+            return argv
+        if tok in known:
+            return argv
+        return [*argv[:first], "ask", *rest]
+    return argv
+
+
 class _StudioArgumentParser(argparse.ArgumentParser):
+    _is_root_parser: bool = False
+
+    def parse_known_args(self, args=None, namespace=None):
+        if self._is_root_parser:
+            raw = list(sys.argv[1:] if args is None else args)
+            args = _rewrite_agent_argv(raw, self)
+        return super().parse_known_args(args, namespace)
+
     def error(self, message: str):
         from video_studio import cli_output
 
@@ -2088,6 +2295,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=MAIN_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    parser._is_root_parser = True
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--no-color", action="store_true", help="no colors (same as NO_COLOR=1)")
     parser.add_argument("--json", action="store_true", default=False, help="machine-readable JSON output on stdout")
@@ -2546,7 +2754,8 @@ def main(argv: list[str] | None = None) -> int:
         parser = build_parser()
         sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
         allow_free_text = not (pre_json or pre_no_input or not cli_output.stdin_is_tty())
-        routed_argv, hint = _route_free_text(raw_argv, set(sub.choices), parser, allow_free_text=allow_free_text)
+        routed_argv = _rewrite_agent_argv(raw_argv, parser)
+        routed_argv, hint = _route_free_text(routed_argv, set(sub.choices), parser, allow_free_text=allow_free_text)
         if hint:
             parser.error(hint)
         args = parser.parse_args(routed_argv)

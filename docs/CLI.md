@@ -169,6 +169,8 @@ video-studio ask --once --yes --json "delete my oldest draft"
 
 Every route in `agent_api.py`, `agent_cost_api.py`, `agent_memory_api.py`, and `agent_schedule_api.py` is available over HTTP under `video-studio agent`. Every subcommand supports `--json` (one JSON document on stdout), never prompts with `--yes` / `--json` / non-TTY, and exits non-zero on error.
 
+For backward compatibility with earlier versions where `agent` was an alias for `ask`, if the first token after `video-studio agent` is not a known `agent` control-suite subcommand (or uses `ask`-only flags such as `--once` or `--conversation`), it routes directly to `ask` with the same flags (for example, `video-studio agent "write a script about tides"` or `video-studio agent --once --json "make a video"`).
+
 ```bash
 video-studio agent status --json
 video-studio agent tools --json
@@ -986,13 +988,13 @@ video-studio graphql '{ account { plan } }' --json
 | Source module | HTTP route | CLI command | Client method |
 |---|---|---|---|
 | `fish_agent_api.py` | `GET /v1/fish-agent/status` | `video-studio fish-agent api-status [--json]` | `fish_agent_status()` |
-| `fish_agent_api.py` | `POST /v1/fish-agent/session` | `video-studio fish-agent session [--agent-id ID] [--timezone TZ] [--json]` | `fish_agent_session()` |
+| `fish_agent_api.py` | `POST /v1/fish-agent/session` | `video-studio fish-agent session [--agent-id ID] [--timezone TZ] [--show-token] [--json]` | `fish_agent_session()` |
 | `fish_agent_api.py` | `POST /v1/fish-agent/action` | `video-studio fish-agent action ACTION [--args JSON \| --args-file FILE] [--confirm \| --yes] [--json]` | `fish_agent_action()` |
 | `fish_agent_api.py` | `POST /v1/research` | `video-studio research TOPIC [--mode auto\|general\|medical] [--json]` | `research()` |
-| `fish_agent_api.py` | `POST /v1/fish-agent/webhooks/inbound` | `video-studio fish-agent webhook-inbound [--payload JSON \| --payload-file FILE] [--from-number N] [--to-number N] [--channel CH] [--session-id ID] [--signature SIG \| --webhook-secret SECRET] [--json]` | `fish_agent_webhook_inbound()` |
-| `fish_agent_api.py` | `POST /v1/fish-agent/webhooks/events` | `video-studio fish-agent webhook-events [--payload JSON \| --payload-file FILE] [--event-id ID] [--event-type TYPE] [--session-id ID] [--channel CH] [--signature SIG \| --webhook-secret SECRET] [--json]` | `fish_agent_webhook_events()` |
+| `fish_agent_api.py` | `POST /v1/fish-agent/webhooks/inbound` | `video-studio fish-agent webhook-inbound [--payload JSON \| --payload-file FILE] [--from-number N] [--to-number N] [--channel CH] [--session-id ID] [--signature SIG \| --secret-stdin \| --webhook-secret-env VAR \| --webhook-secret SECRET] [--json]` | `fish_agent_webhook_inbound()` |
+| `fish_agent_api.py` | `POST /v1/fish-agent/webhooks/events` | `video-studio fish-agent webhook-events [--payload JSON \| --payload-file FILE] [--event-id ID] [--event-type TYPE] [--session-id ID] [--channel CH] [--signature SIG \| --secret-stdin \| --webhook-secret-env VAR \| --webhook-secret SECRET] [--json]` | `fish_agent_webhook_events()` |
 | `fish_agent_api.py` | `GET /fish-agent/preview` | `video-studio fish-agent preview-page [--out FILE] [--json]` | `fish_agent_preview_page()` |
-| `fish_agent_api.py` | `POST /fish-agent/preview/session` | `video-studio fish-agent preview-session [--agent-id ID] [--timezone TZ] [--csrf TOKEN] [--cookie COOKIE] [--json]` | `fish_agent_preview_session()` |
+| `fish_agent_api.py` | `POST /fish-agent/preview/session` | `video-studio fish-agent preview-session [--agent-id ID] [--timezone TZ] [--csrf TOKEN] [--cookie COOKIE] [--show-token] [--json]` | `fish_agent_preview_session()` |
 | `fish_agent_api.py` | `GET /fish-agent/preview/feed` | `video-studio fish-agent preview-feed [--csrf TOKEN] [--cookie COOKIE] [--json]` | `fish_agent_preview_feed()` |
 | `catalog_api.py` | `GET /v1/catalog/models` | `video-studio catalog models [--wired-only] [--json]` | `catalog_models()` |
 | `catalog_api.py` | `GET /v1/catalog/types` | `video-studio catalog types [--json]` | `catalog_types()` |
@@ -1000,3 +1002,8 @@ video-studio graphql '{ account { plan } }' --json
 | `catalog_api.py` | `POST /v1/catalog/types/{id}/make-like` | `video-studio catalog make-like ID [--topic TEXT] [--json]` | `make_like()` |
 | `clips_api.py` | `POST /v1/clips/suggest` | `video-studio clip-suggest (--srt FILE \| --srt-text TEXT \| --segments-file FILE \| --segments JSON) [--min-seconds 20] [--max-seconds 60] [--count 5] [--json]` | `suggest_clips()` |
 | `graphql_api.py` | `POST /v1/graphql` | `video-studio graphql [QUERY] [--query TEXT \| --query-file FILE] [--variables JSON \| --variables-file FILE] [--operation-name NAME] [--json]` | `graphql()` |
+
+Security notes:
+
+- `fish-agent session` and `fish-agent preview-session` mask bearer session tokens in terminal table output by default; pass `--show-token` to display the unredacted token (or `--json` for machine output).
+- `fish-agent webhook-inbound` and `fish-agent webhook-events` accept the HMAC signing secret via `--secret-stdin`, `--webhook-secret-env VAR`, or the `VS_FISH_WEBHOOK_SECRET` environment variable (preferred). Passing `--webhook-secret` in argv emits a warning on stderr.

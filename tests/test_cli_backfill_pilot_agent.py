@@ -101,25 +101,51 @@ def test_pilot_requires_its_three_paths(pilot, capsys):
     assert pilot["builds"] == []
 
 
-def test_agent_is_the_control_suite_distinct_from_ask(capsys):
+def test_agent_routes_free_text_to_ask_and_keeps_control_suite_subcommands():
     parser = build_parser()
     ask = parser.parse_args(["ask", "write a script about tides"])
+    agent_free = parser.parse_args(["agent", "write a script about tides"])
     agent_status = parser.parse_args(["agent", "status"])
-    assert ask.text == ["write a script about tides"]
+    assert agent_free.func is ask.func
+    assert agent_free.text == ask.text == ["write a script about tides"]
     assert agent_status.agent_cmd == "status"
     assert agent_status.func is not ask.func
-    with pytest.raises(SystemExit) as exc:
-        parser.parse_args(["agent", "write a script about tides"])
-    assert exc.value.code == 2
-    assert "invalid choice" in capsys.readouterr().err
 
 
-def test_ask_sends_its_text_to_the_agent_and_agent_status_works(use_client, console, read_lines, capsys):  # noqa: F811
+def test_agent_sends_its_text_to_the_agent_and_agent_status_works(use_client, console, read_lines, capsys):  # noqa: F811
     c = use_client(FakeAgent())
     read_lines()
-    assert cli.main(["ask", "write a script about tides"]) == 0
+    assert cli.main(["agent", "write a script about tides"]) == 0
     assert c.sent == [(CONV, "write a script about tides")]
     assert c.started_titles == ["write a script about tides"]
     capsys.readouterr()
     assert cli.main(["agent", "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == c.status
+
+
+def test_agent_free_text_supports_ask_flags_and_json_mode(use_client, console, read_lines, capsys):  # noqa: F811
+    c = use_client(FakeAgent())
+    read_lines()
+    assert cli.main(["agent", "--once", "--json", "write", "a", "script", "about", "tides"]) == 0
+    assert c.sent == [(CONV, "write a script about tides")]
+    data = json.loads(capsys.readouterr().out)
+    assert data["conversation_id"] == CONV
+    assert data["status"] == "succeeded"
+
+    c2 = use_client(FakeAgent())
+    assert cli.main(["--json", "agent", "--conversation", CONV, "--yes", "--timeout", "30", "follow up"]) == 0
+    assert c2.sent == [(CONV, "follow up")]
+    data2 = json.loads(capsys.readouterr().out)
+    assert data2["conversation_id"] == CONV
+
+    # Control-suite subcommands with global flags before or after `agent` still stay on control suite.
+    capsys.readouterr()
+    assert cli.main(["agent", "--json", "status"]) == 0
+    assert json.loads(capsys.readouterr().out) == c2.status
+
+    # `agent --help` prints the control-suite help rather than routing to `ask`.
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["agent", "--help"])
+    assert exc.value.code == 0
+    help_out = capsys.readouterr().out
+    assert "conversations" in help_out and "schedules" in help_out

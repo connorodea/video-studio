@@ -13,9 +13,59 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
+
+_DEFAULT_WEBHOOK_SECRET_ENV = "VS_FISH_WEBHOOK_SECRET"  # noqa: S105  (env var name, not a secret)
+
+
+def _redact_token(value: Any) -> Any:
+    if not isinstance(value, str) or not value:
+        return value
+    if len(value) <= 8:
+        return "****"
+    return f"****{value[-4:]}"
+
+
+def _session_rows(data: dict[str, Any], *, show_token: bool) -> list[tuple[str, Any]]:
+    rows: list[tuple[str, Any]] = []
+    for key, value in data.items():
+        if not show_token and "token" in key.lower():
+            rows.append((key, _redact_token(value)))
+        else:
+            rows.append((key, value))
+    return rows
+
+
+def _resolve_webhook_secret(args: argparse.Namespace) -> str | None:
+    if getattr(args, "secret_stdin", False):
+        if getattr(args, "payload_file", None) == "-":
+            raise ValueError("cannot combine --secret-stdin with --payload-file -")
+        secret = sys.stdin.read().strip()
+        if not secret:
+            raise ValueError("--secret-stdin received an empty secret")
+        return secret
+    env_name = getattr(args, "webhook_secret_env", None)
+    if env_name is not None:
+        var = env_name.strip()
+        if not var:
+            raise ValueError("--webhook-secret-env must name an environment variable")
+        secret = os.environ.get(var, "").strip()
+        if not secret:
+            raise ValueError(f"environment variable {var} is not set or empty")
+        return secret
+    if getattr(args, "webhook_secret", None) is not None:
+        print(
+            "warning: passing --webhook-secret in argv exposes it in process listings and shell history; "
+            f"prefer --secret-stdin, --webhook-secret-env, or {_DEFAULT_WEBHOOK_SECRET_ENV}",
+            file=sys.stderr,
+        )
+        return args.webhook_secret
+    if getattr(args, "signature", None):
+        return None
+    return os.environ.get(_DEFAULT_WEBHOOK_SECRET_ENV, "").strip() or None
 
 
 def _emit_json(data: object) -> None:
@@ -131,7 +181,8 @@ def _fish_session(args: argparse.Namespace) -> int:
     if args.json:
         _emit_json(data)
         return 0
-    cli._console().print(_kv_table("Fish Agent Session", list(data.items())))
+    rows = _session_rows(data, show_token=bool(getattr(args, "show_token", False)))
+    cli._console().print(_kv_table("Fish Agent Session", rows))
     return 0
 
 
@@ -203,6 +254,7 @@ def _fish_webhook_inbound(args: argparse.Namespace) -> int:
     from video_studio.client import ClientError
 
     try:
+        webhook_secret = _resolve_webhook_secret(args)
         payload = _load_json_object(args.payload, args.payload_file, "payload") or {}
     except ValueError as exc:
         return _fail(str(exc), code=2)
@@ -219,7 +271,7 @@ def _fish_webhook_inbound(args: argparse.Namespace) -> int:
         data = cli._client().fish_agent_webhook_inbound(
             payload,
             signature=args.signature,
-            webhook_secret=args.webhook_secret,
+            webhook_secret=webhook_secret,
         )
     except ClientError as exc:
         return _fail(str(exc))
@@ -236,6 +288,7 @@ def _fish_webhook_events(args: argparse.Namespace) -> int:
     from video_studio.client import ClientError
 
     try:
+        webhook_secret = _resolve_webhook_secret(args)
         payload = _load_json_object(args.payload, args.payload_file, "payload") or {}
     except ValueError as exc:
         return _fail(str(exc), code=2)
@@ -252,7 +305,7 @@ def _fish_webhook_events(args: argparse.Namespace) -> int:
         data = cli._client().fish_agent_webhook_events(
             payload,
             signature=args.signature,
-            webhook_secret=args.webhook_secret,
+            webhook_secret=webhook_secret,
         )
     except ClientError as exc:
         return _fail(str(exc))
@@ -315,7 +368,8 @@ def _fish_preview_session(args: argparse.Namespace) -> int:
     if args.json:
         _emit_json(data)
         return 0
-    cli._console().print(_kv_table("Fish Agent Preview Session", list(data.items())))
+    rows = _session_rows(data, show_token=bool(getattr(args, "show_token", False)))
+    cli._console().print(_kv_table("Fish Agent Preview Session", rows))
     return 0
 
 
@@ -605,6 +659,11 @@ def register(sub: argparse._SubParsersAction) -> None:
     p = fa.add_parser("session", help="Mint a Fish Agent LiveKit voice session token")
     p.add_argument("--agent-id", help="Override Fish Audio agent ID")
     p.add_argument("--timezone", help="Client IANA timezone (e.g. America/New_York)")
+    p.add_argument(
+        "--show-token",
+        action="store_true",
+        help="Show the unredacted session token in terminal output (redacted by default)",
+    )
     p.add_argument("--json", action="store_true", help="Output raw JSON")
     p.set_defaults(func=_fish_session)
 
@@ -625,7 +684,21 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--channel", help="Channel name (e.g. whatsapp)")
     p.add_argument("--session-id", help="Call session ID")
     p.add_argument("--signature", help="Explicit X-Fish-Webhook-Signature header value")
-    p.add_argument("--webhook-secret", help="HMAC secret used to sign the webhook payload")
+    secret_grp = p.add_mutually_exclusive_group()
+    secret_grp.add_argument(
+        "--secret-stdin",
+        action="store_true",
+        help="Read HMAC webhook secret from stdin (preferred over --webhook-secret)",
+    )
+    secret_grp.add_argument(
+        "--webhook-secret-env",
+        metavar="VAR",
+        help=f"Read HMAC webhook secret from env var VAR (fallback: {_DEFAULT_WEBHOOK_SECRET_ENV})",
+    )
+    secret_grp.add_argument(
+        "--webhook-secret",
+        help=f"HMAC secret in argv (deprecated; warns; prefer --secret-stdin or {_DEFAULT_WEBHOOK_SECRET_ENV})",
+    )
     p.add_argument("--json", action="store_true", help="Output raw JSON")
     p.set_defaults(func=_fish_webhook_inbound)
 
@@ -637,7 +710,21 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--session-id", help="Call session ID")
     p.add_argument("--channel", help="Channel name (e.g. whatsapp)")
     p.add_argument("--signature", help="Explicit X-Fish-Webhook-Signature header value")
-    p.add_argument("--webhook-secret", help="HMAC secret used to sign the webhook payload")
+    secret_grp = p.add_mutually_exclusive_group()
+    secret_grp.add_argument(
+        "--secret-stdin",
+        action="store_true",
+        help="Read HMAC webhook secret from stdin (preferred over --webhook-secret)",
+    )
+    secret_grp.add_argument(
+        "--webhook-secret-env",
+        metavar="VAR",
+        help=f"Read HMAC webhook secret from env var VAR (fallback: {_DEFAULT_WEBHOOK_SECRET_ENV})",
+    )
+    secret_grp.add_argument(
+        "--webhook-secret",
+        help=f"HMAC secret in argv (deprecated; warns; prefer --secret-stdin or {_DEFAULT_WEBHOOK_SECRET_ENV})",
+    )
     p.add_argument("--json", action="store_true", help="Output raw JSON")
     p.set_defaults(func=_fish_webhook_events)
 
@@ -651,6 +738,11 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--timezone", help="Client IANA timezone")
     p.add_argument("--csrf", help="X-Preview-CSRF header value for loopback cookie auth")
     p.add_argument("--cookie", help="Cookie header value for loopback cookie auth")
+    p.add_argument(
+        "--show-token",
+        action="store_true",
+        help="Show the unredacted session token in terminal output (redacted by default)",
+    )
     p.add_argument("--json", action="store_true", help="Output raw JSON")
     p.set_defaults(func=_fish_preview_session)
 

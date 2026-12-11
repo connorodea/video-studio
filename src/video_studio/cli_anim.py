@@ -71,6 +71,7 @@ def _given(**options) -> dict:
 
 def _run(args: argparse.Namespace, name: str, work) -> int:
     """Run one stage: `work(job_dir, ask)` returns the stage output, which is written to DIR/`name`."""
+    from video_studio import cli_output
     from video_studio.providers.base import ProviderError
 
     job_dir = Path(args.job_dir).expanduser()
@@ -78,9 +79,16 @@ def _run(args: argparse.Namespace, name: str, work) -> int:
         director = build_director()
         path = _write(job_dir, name, work(job_dir, director.ask))
     except (Stop, ProviderError) as exc:
+        if cli_output.is_json(args):
+            return cli_output.emit_error(exc, args=args, code="anim_error")
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(f"wrote {path} (model cost ${director.spent:.4f})")
+    cli_output.emit(
+        {"path": str(path), "cost_usd": director.spent},
+        lambda: print(f"wrote {path} (model cost ${director.spent:.4f})"),
+        args=args,
+        quiet_value=str(path),
+    )
     return 0
 
 

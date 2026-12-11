@@ -116,6 +116,133 @@ def test_fish_agent_session_human_and_json(console, mock_http, capsys):
     assert json.loads(capsys.readouterr().out) == resp
 
 
+def test_fish_agent_session_redacts_token_unless_show_token(console, mock_http, capsys):
+    token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.supersecretpayload.sig9876"
+    resp = {"session_id": "sess_red", "token": token, "url": "wss://lk.example.com"}
+    mock_http(lambda req: httpx.Response(200, json=resp))
+
+    # Default human output masks the bearer token (last 4 chars only)
+    assert cli.main(["fish-agent", "session"]) == 0
+    out_redacted = console.export_text()
+    assert "sess_red" in out_redacted
+    assert token not in out_redacted
+    assert "supersecretpayload" not in out_redacted
+    assert "****9876" in out_redacted
+
+    # --show-token reveals the full token in terminal output
+    assert cli.main(["fish-agent", "session", "--show-token"]) == 0
+    out_shown = console.export_text()
+    assert token in out_shown
+
+    # Short token (<= 8 chars) is fully masked as ****
+    mock_http(lambda req: httpx.Response(200, json={"session_id": "sess_short", "token": "lk_tok"}))
+    assert cli.main(["fish-agent", "session"]) == 0
+    out_short = console.export_text()
+    assert "lk_tok" not in out_short
+    assert "****" in out_short
+
+    # preview-session also redacts by default and reveals with --show-token
+    mock_http(lambda req: httpx.Response(200, json={"session_id": "ps_red", "token": token}))
+    assert cli.main(["fish-agent", "preview-session"]) == 0
+    out_prev = console.export_text()
+    assert token not in out_prev
+    assert "****9876" in out_prev
+    assert cli.main(["fish-agent", "preview-session", "--show-token"]) == 0
+    assert token in console.export_text()
+
+
+def test_fish_agent_webhook_secret_from_stdin_env_and_argv_warning(console, mock_http, capsys, monkeypatch):
+    import io
+
+    resp = {"dynamic_variables": {"channel": "whatsapp"}}
+    _, seen = mock_http(lambda req: httpx.Response(200, json=resp))
+    monkeypatch.delenv("VS_FISH_WEBHOOK_SECRET", raising=False)
+
+    # 1) --webhook-secret in argv still works, warns on stderr, keeps --json stdout pure JSON
+    secret_argv = "whsec_argv_secret"
+    assert (
+        cli.main(["fish-agent", "webhook-inbound", "--channel", "whatsapp", "--webhook-secret", secret_argv, "--json"])
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == resp
+    assert "warning:" in captured.err
+    assert "--webhook-secret" in captured.err
+    sig = seen[-1].headers["x-fish-webhook-signature"]
+    ts, v1 = sig.split(",")
+    expected = hmac.new(
+        secret_argv.encode(), f"{ts.removeprefix('t=')}.".encode() + seen[-1].content, hashlib.sha256
+    ).hexdigest()
+    assert v1 == f"v1={expected}"
+
+    # 2) --secret-stdin reads secret cleanly without warning
+    secret_stdin = "whsec_stdin_secret"
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"{secret_stdin}\n"))
+    assert cli.main(["fish-agent", "webhook-inbound", "--channel", "whatsapp", "--secret-stdin", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == resp
+    assert "warning:" not in captured.err
+    sig = seen[-1].headers["x-fish-webhook-signature"]
+    ts, v1 = sig.split(",")
+    expected = hmac.new(
+        secret_stdin.encode(), f"{ts.removeprefix('t=')}.".encode() + seen[-1].content, hashlib.sha256
+    ).hexdigest()
+    assert v1 == f"v1={expected}"
+
+    # 3) --webhook-secret-env reads secret from named env var without warning
+    secret_env = "whsec_custom_env_secret"
+    monkeypatch.setenv("MY_CUSTOM_FISH_SECRET", secret_env)
+    assert (
+        cli.main(
+            [
+                "fish-agent",
+                "webhook-events",
+                "--event-type",
+                "call.ended",
+                "--webhook-secret-env",
+                "MY_CUSTOM_FISH_SECRET",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == resp
+    assert "warning:" not in captured.err
+    sig = seen[-1].headers["x-fish-webhook-signature"]
+    ts, v1 = sig.split(",")
+    expected = hmac.new(
+        secret_env.encode(), f"{ts.removeprefix('t=')}.".encode() + seen[-1].content, hashlib.sha256
+    ).hexdigest()
+    assert v1 == f"v1={expected}"
+
+    # 4) Default VS_FISH_WEBHOOK_SECRET env var fallback works without warning
+    secret_default = "whsec_vs_env_secret"
+    monkeypatch.setenv("VS_FISH_WEBHOOK_SECRET", secret_default)
+    assert cli.main(["fish-agent", "webhook-inbound", "--channel", "whatsapp", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == resp
+    assert "warning:" not in captured.err
+    sig = seen[-1].headers["x-fish-webhook-signature"]
+    ts, v1 = sig.split(",")
+    expected = hmac.new(
+        secret_default.encode(), f"{ts.removeprefix('t=')}.".encode() + seen[-1].content, hashlib.sha256
+    ).hexdigest()
+    assert v1 == f"v1={expected}"
+
+    # 5) Error cases: empty --secret-stdin, unset env var, or combining --secret-stdin with --payload-file -
+    monkeypatch.setattr("sys.stdin", io.StringIO("   \n"))
+    assert cli.main(["fish-agent", "webhook-inbound", "--secret-stdin"]) == 2
+    assert "empty secret" in capsys.readouterr().err
+
+    assert cli.main(["fish-agent", "webhook-inbound", "--payload-file", "-", "--secret-stdin"]) == 2
+    assert "cannot combine" in capsys.readouterr().err
+
+    monkeypatch.delenv("UNSET_SECRET_VAR", raising=False)
+    assert cli.main(["fish-agent", "webhook-events", "--webhook-secret-env", "UNSET_SECRET_VAR"]) == 2
+    assert "not set or empty" in capsys.readouterr().err
+
+
 def test_fish_agent_action_inline_and_file_and_confirm(console, mock_http, capsys, tmp_path):
     resp = {"ok": True, "action": "list_jobs", "result": {"jobs": []}}
     _, seen = mock_http(lambda req: httpx.Response(200, json=resp))

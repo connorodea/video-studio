@@ -77,7 +77,9 @@ def _compositions(args: argparse.Namespace) -> None:
                 "frame_count": composition.frame_count,
             }
         )
-    if args.quiet:
+    from video_studio import cli_output
+
+    if args.quiet and not cli_output.is_json(args):
         print(" ".join(row["reference"]["design_id"] for row in rows))
     else:
         print(json.dumps(rows, ensure_ascii=False))
