@@ -640,3 +640,115 @@ class Client:
             )
             if job["status"] in ("succeeded", "failed", "cancelled") or left <= 0:
                 return job
+
+    # ---------- fish agent, research & graphql (cli_misc_api.py) ----------
+
+    def fish_agent_status(self) -> dict:
+        """Return the Fish Audio Voice Agent API configuration and supported Studio actions."""
+        return self._check(self._get("/v1/fish-agent/status"))
+
+    def fish_agent_session(self, *, client_timezone: str | None = None, agent_id: str | None = None) -> dict:
+        """Mint a LiveKit WebRTC voice session token via POST /v1/fish-agent/session."""
+        body = {k: v for k, v in (("client_timezone", client_timezone), ("agent_id", agent_id)) if v is not None}
+        return self._check(self.http.post("/v1/fish-agent/session", json=body))
+
+    def fish_agent_action(self, action: str, arguments: dict | str | None = None, *, confirm: bool = False) -> dict:
+        """Dispatch a Studio action through POST /v1/fish-agent/action."""
+        body: dict = {"action": action, "confirm": confirm}
+        if arguments is not None:
+            body["arguments"] = arguments
+        return self._check(self.http.post("/v1/fish-agent/action", json=body, timeout=120))
+
+    def research(self, topic: str, mode: str = "auto") -> dict:
+        """Research a video topic or medical subject via POST /v1/research."""
+        return self._check(self.http.post("/v1/research", json={"topic": topic, "mode": mode}, timeout=120))
+
+    def _fish_webhook_post(
+        self, path: str, payload: dict, *, signature: str | None = None, webhook_secret: str | None = None
+    ) -> dict:
+        raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if signature:
+            headers["X-Fish-Webhook-Signature"] = signature
+        elif webhook_secret:
+            import hashlib
+            import hmac
+
+            ts = int(time.time())
+            digest = hmac.new(
+                webhook_secret.encode("utf-8"),
+                f"{ts}.".encode("ascii") + raw,
+                hashlib.sha256,
+            ).hexdigest()
+            headers["X-Fish-Webhook-Signature"] = f"t={ts},v1={digest}"
+        return self._check(self.http.post(path, content=raw, headers=headers))
+
+    def fish_agent_webhook_inbound(
+        self, payload: dict, *, signature: str | None = None, webhook_secret: str | None = None
+    ) -> dict:
+        """Send a call.inbound webhook payload to POST /v1/fish-agent/webhooks/inbound."""
+        return self._fish_webhook_post(
+            "/v1/fish-agent/webhooks/inbound", payload, signature=signature, webhook_secret=webhook_secret
+        )
+
+    def fish_agent_webhook_events(
+        self, payload: dict, *, signature: str | None = None, webhook_secret: str | None = None
+    ) -> dict:
+        """Send a post-call webhook event to POST /v1/fish-agent/webhooks/events."""
+        return self._fish_webhook_post(
+            "/v1/fish-agent/webhooks/events", payload, signature=signature, webhook_secret=webhook_secret
+        )
+
+    def fish_agent_preview_page(self) -> dict:
+        """Fetch GET /fish-agent/preview and return metadata alongside the HTML document."""
+        r = self._get("/fish-agent/preview")
+        if r.is_error:
+            self._check(r)
+        import re
+
+        html = r.text
+        auto_m = re.search(r'data-auto-connected="([^"]*)"', html)
+        csrf_m = re.search(r'data-preview-csrf="([^"]*)"', html)
+        return {
+            "status_code": r.status_code,
+            "content_type": r.headers.get("content-type", ""),
+            "auto_connected": (auto_m.group(1) == "true") if auto_m else False,
+            "csrf_token": csrf_m.group(1) if csrf_m and csrf_m.group(1) else None,
+            "cookie": r.headers.get("set-cookie"),
+            "html": html,
+        }
+
+    def fish_agent_preview_session(
+        self,
+        *,
+        client_timezone: str | None = None,
+        agent_id: str | None = None,
+        csrf_token: str | None = None,
+        cookie: str | None = None,
+    ) -> dict:
+        """Mint a preview voice session via POST /fish-agent/preview/session."""
+        body = {k: v for k, v in (("client_timezone", client_timezone), ("agent_id", agent_id)) if v is not None}
+        headers: dict[str, str] = {}
+        if csrf_token:
+            headers["X-Preview-CSRF"] = csrf_token
+        if cookie:
+            headers["Cookie"] = cookie
+        return self._check(self.http.post("/fish-agent/preview/session", json=body, headers=headers))
+
+    def fish_agent_preview_feed(self, *, csrf_token: str | None = None, cookie: str | None = None) -> dict:
+        """Fetch the preview jobs & drafts feed via GET /fish-agent/preview/feed."""
+        headers: dict[str, str] = {}
+        if csrf_token:
+            headers["X-Preview-CSRF"] = csrf_token
+        if cookie:
+            headers["Cookie"] = cookie
+        return self._check(self._get("/fish-agent/preview/feed", headers=headers))
+
+    def graphql(self, query: str, variables: dict | None = None, operation_name: str | None = None) -> dict:
+        """Execute a GraphQL query or mutation via POST /v1/graphql."""
+        body: dict = {"query": query}
+        if variables is not None:
+            body["variables"] = variables
+        if operation_name is not None:
+            body["operationName"] = operation_name
+        return self._check(self.http.post("/v1/graphql", json=body))
