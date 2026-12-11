@@ -717,6 +717,7 @@ video-studio studio timeline export <project-id> --format otio --output edit.oti
 | `POST /v1/studio/projects/{project_id}/editing-workflow/stages` | `video-studio studio workflow run PROJECT_ID (--stage STAGE ... \| --stage-json JSON \| --stage-file FILE) [--wait]` |
 | `POST /v1/studio/projects/{project_id}/editing-workflow/stages/{stage}/approve` | `video-studio studio workflow approve PROJECT_ID (look\|motion\|qa) --expected-revision N --artifact-sha256 HASH` |
 | `GET /v1/studio/projects/{project_id}/editing-workflow/previews/{stage_hash}/{name}` | `video-studio studio workflow preview PROJECT_ID STAGE_HASH NAME --output FILE` |
+
 ## Core API Parity Commands
 
 All commands below call the HTTP API via `Client`, support `--json` (one JSON document on stdout, nothing else), never prompt in non-TTY / `--yes` / `--no-input` mode, and exit non-zero on error.
@@ -837,6 +838,7 @@ video-studio make "How tides work" --preset-id <id> --brand-kit-id <id> --webhoo
 | `POST /v1/experiments`, `POST /v1/experiments/{id}/observations`, `GET /v1/experiments/{id}` | `video-studio experiment create\|record\|show` |
 | `GET /v1/recommendations` | `video-studio recommend` |
 | `GET /v1/templates`, `GET /v1/transitions`, `GET /v1/visuals`, `GET /v1/voices`, `GET /v1/voices/{id}/preview` | `video-studio templates`, `transitions`, `visuals`, `voices` |
+
 ## Creative remote commands (`creative remote`)
 
 Publish immutable element revisions, resolve typed overrides, estimate quota, and queue or wait on creative renders and data-bound batches on the connected Studio server. Every `creative remote` subcommand accepts `--json`.

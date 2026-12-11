@@ -38,7 +38,6 @@ GROUP_MODULES: tuple[str, ...] = (
     "anim",
     "production",
     "creative",
-    "output",
     "studio",
     "descript",
 )
@@ -622,16 +621,18 @@ def _make(args: argparse.Namespace) -> int:
         extra["visuals"] = args.visuals
     if getattr(args, "dry_run", False):
         if getattr(args, "voiceover", None):
-            print(
-                "error: --dry-run does not upload --voiceover; upload first with `video-studio uploads add` "
-                "and run `video-studio estimate --voiceover-upload-id <id>`",
-                file=sys.stderr,
+            return cli_output.emit_error(
+                ValueError(
+                    "--dry-run does not upload --voiceover; upload first with `video-studio uploads add` "
+                    "and run `video-studio estimate --voiceover-upload-id <id>`"
+                ),
+                args=args,
+                code="usage_error",
             )
-            return 2
         from video_studio.cli_core_extra import render_estimate
 
         est = c.estimate_job(args.topic, args.template, **extra, **_voice_kwargs(args), **_caption_kwargs(args))
-        return render_estimate(est, as_json=bool(getattr(args, "json", False)))
+        return render_estimate(est, as_json=cli_output.is_json(args))
     if getattr(args, "voiceover", None):
         extra["voiceover_upload_id"] = _upload_voiceover(c, Path(args.voiceover).expanduser(), console)
     job = c.create_job(
@@ -656,8 +657,6 @@ def _make(args: argparse.Namespace) -> int:
         files = _download_files(c, job, Path(args.out))
         payload = {**job, "files": {name: str(path) for name, path in files.items()}}
         cli_output.emit(payload, args=args, quiet_value=job["id"])
-    if getattr(args, "json", False):
-        print(json.dumps(job, ensure_ascii=False))
         return 0
     console.print(f"created job [magenta]{job['id']}[/] with template [bold]{job['template']}[/]")
     return finish_job(c, job["id"], console, Path(args.out), args.open)
@@ -1915,6 +1914,7 @@ def subcommands(
 def _register_groups(sub: argparse._SubParsersAction) -> None:
     for name in GROUP_MODULES:
         importlib.import_module(f"video_studio.cli_{name}").register(sub)
+    importlib.import_module("video_studio.cli_output").register(sub)
     importlib.import_module("video_studio.cli_core_extra").register(sub)
 
 
@@ -2063,7 +2063,7 @@ def _attach_global_options(root: argparse.ArgumentParser) -> None:
         for flag, dest in _GLOBAL_VALUE_FLAGS:
             if flag in existing_opts:
                 act = existing_opts[flag]
-                if not act.required:
+                if not act.required and act.dest == dest:
                     act.default = argparse.SUPPRESS
             else:
                 p.add_argument(flag, dest=dest, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
@@ -2158,7 +2158,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="validate and estimate quota, duration and cost via POST /v1/jobs/estimate without creating a job",
     )
-    p.add_argument("--json", action="store_true", help="print raw JSON (job or --dry-run estimate)")
+    p.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help="print raw JSON (job or --dry-run estimate)"
+    )
     p.set_defaults(func=_make)
 
     p = sub.add_parser("caption", help="Caption your own talking-head video: cuts pauses, zooms, animated captions")

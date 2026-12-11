@@ -290,7 +290,8 @@ def test_estimate_route_via_fastapi_testclient(monkeypatch):
 
 
 @pytest.mark.db
-def test_estimate_endpoint_is_dry_run_and_tenant_isolated(client, make_tenant):
+def test_estimate_endpoint_is_dry_run_and_tenant_isolated(client, make_tenant, monkeypatch):
+    monkeypatch.setattr("video_studio.api.get_settings", lambda: _settings())
     _, h1 = make_tenant("est-t1", plan="free")
     _, h2 = make_tenant("est-t2", plan="pro")
 

@@ -17,10 +17,21 @@ from typing import Any
 
 
 def _emit_json(data: object) -> None:
-    print(json.dumps(data, ensure_ascii=False))
+    from video_studio import cli_output
+
+    cli_output.emit_json(data)
 
 
 def _err(message: str, code: int = 1) -> int:
+    from video_studio import cli_output
+
+    if cli_output.is_json():
+        cli_output.emit_error(
+            RuntimeError(message),
+            json_mode=True,
+            code="usage_error" if code == cli_output.EXIT_USAGE else "error",
+        )
+        return code
     print(f"error: {message}", file=sys.stderr)
     return code
 
@@ -30,12 +41,14 @@ def _is_interactive_tty() -> bool:
 
 
 def _confirm_action(console, question: str, *, yes: bool, no_input: bool) -> bool:
-    from video_studio import cli
+    from video_studio import cli, cli_output
 
     if yes:
         return True
-    if no_input or not sys.stdin.isatty():
-        print("error: confirmation required; pass --yes in non-interactive mode", file=sys.stderr)
+    if no_input or cli_output.current_context().explicit_no_input:
+        cli_output.require_interactive("confirmation required; pass --yes in non-interactive mode")
+    if not sys.stdin.isatty():
+        _err("confirmation required; pass --yes in non-interactive mode", 1)
         return False
     return cli.confirm_delete(console, question, False)
 
@@ -65,7 +78,16 @@ def _load_json_arg(raw: str, label: str) -> Any:
 
 
 def _maybe_open_browser(url: str, *, open_browser: bool, no_input: bool, as_json: bool) -> bool:
-    if not open_browser or no_input or as_json or not _is_interactive_tty():
+    from video_studio import cli_output
+
+    if (
+        not open_browser
+        or no_input
+        or as_json
+        or cli_output.is_json()
+        or cli_output.current_context().explicit_no_input
+        or not _is_interactive_tty()
+    ):
         return False
     return bool(webbrowser.open(url))
 

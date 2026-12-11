@@ -134,15 +134,23 @@ uv run video-studio login --url http://localhost:8080     # prompts for the key;
 uv run video-studio account                               # plan, limits and usage (--json for raw JSON)
 uv run video-studio doctor                                # check API, clock, /ready, key, latency, ffmpeg/ffprobe
 uv run video-studio make "How tides work" --open          # live progress, then downloads and preview
-uv run video-studio ask "How tides work"                  # talk to the agent (or pass quoted free text)
-uv run video-studio agent "How tides work"                # same (`agent` is an alias for `ask`)
+uv run video-studio ask "How tides work"                  # talk to the agent (--once --json for headless)
+uv run video-studio agent status --json                   # agent control suite: status | tools | conversations | runs | memory | schedules | alerts | costs
+uv run video-studio studio projects list --json           # Studio media, transcript, text-based edits, render, clips, timeline, workflow
+uv run video-studio descript status --json                # Descript-compatible adapter: projects | search | jobs | import | drive | agent | export | publish | handoff
+uv run video-studio presets list --json                   # saved presets and brand kits: list | show | create | update | delete
+uv run video-studio scripts create "How tides work"       # generate a script without starting a job
+uv run video-studio estimate "How tides work" --json      # dry-run quota, duration and cost estimate
+uv run video-studio voicebox show --json                  # tenant Voicebox server: show | set | test | delete
+uv run video-studio billing portal --no-input --json      # Stripe billing checkout | portal URLs
+uv run video-studio version --json                        # CLI version (also: video-studio completion bash|zsh|fish)
 uv run video-studio drafts create "How tides work"        # script drafts: create | list | show | edit | render | delete
-uv run video-studio jobs                                  # recent jobs
+uv run video-studio jobs                                  # recent jobs (also: jobs list | edit | translate; batches show)
 uv run video-studio commissioning list                   # video concepts to review and approve (Spectanda)
 uv run video-studio styles                                # video types and AI models; styles show | make-like
 uv run video-studio watch <id> | show <id> | cancel <id>
 uv run video-studio caption talk.mp4 --style pop --open   # captions for your own video (styles: video-studio caption-styles)
-uv run video-studio uploads list                          # source/voiceover files: list | add | delete
+uv run video-studio uploads list                          # source/voiceover files: list | show | add | put | delete
 uv run video-studio desktop proxy master.mov review.mp4 --host M1Desktop   # encode a review copy on the Mac desktop
 uv run video-studio record                                  # record yourself with Cap and send it to FilmFusion (import: record import <file>)
 uv run video-studio assets list                           # B-roll clip library: list | upload | delete

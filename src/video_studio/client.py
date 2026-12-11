@@ -675,12 +675,14 @@ class Client:
 
         _inject._vs_idempotency_hook = True  # type: ignore[attr-defined]
         hooks.append(_inject)
+
     def studio_bytes(self, path: str, params: dict | None = None) -> bytes:
         """A studio GET whose answer is raw bytes (e.g. an editing-workflow preview PNG)."""
         r = self._get(path, params=params)
         if r.is_error:
             self._check(r)
         return r.content
+
     # ---------- full agent suite (agent_api, agent_cost_api, agent_memory_api, agent_schedule_api) ----------
 
     def agent_create_conversation(self, title: str | None = None, project_id: str | None = None) -> dict:
@@ -821,6 +823,7 @@ class Client:
     def agent_alert_read(self, alert_id: str) -> dict:
         aid = quote(alert_id, safe="")
         return self._check(self.http.post(f"/v1/agent/alerts/{aid}/read"))
+
     # ---------- core extra parity (presets, scripts, translations, voicebox, billing, estimate) ----------
 
     def preset(self, preset_id: str) -> dict:
@@ -924,6 +927,7 @@ class Client:
         if source_upload_id is None and not ((preset_id or brand_kit_id or channel_id) and template == "bold"):
             body["template"] = template
         return self._check(self.http.post("/v1/jobs/estimate", json=body))
+
     # ---------- creative elements, uploads resume/direct PUT, and descript API ----------
 
     def upload_creative_element(self, manifest: dict) -> dict:
@@ -1073,11 +1077,13 @@ class Client:
             except ValueError:
                 detail = r.text[:200]
             retry = r.headers.get("Retry-After")
+            request_id = r.headers.get("X-Request-Id") or (body.get("request_id") if isinstance(body, dict) else None)
             raise ClientError(
                 f"HTTP {r.status_code}: {detail}",
                 status=r.status_code,
                 retry_after=float(retry) if retry and retry.replace(".", "", 1).isdigit() else None,
                 code=code if isinstance(code, str) else None,
+                request_id=request_id if isinstance(request_id, str) else None,
             )
         if r.status_code == 204 or not r.content:
             return None

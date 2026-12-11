@@ -6,7 +6,6 @@ or Ctrl-D ends it. Pass `--once` or `--json` (or pipe stdin / run non-TTY) for h
 prompts. The main parser routes free text here; see cli._route_free_text."""
 
 import argparse
-import json
 import sys
 import time
 from urllib.parse import urlsplit
@@ -67,7 +66,9 @@ def _tool_label(name: object) -> str:
 
 
 def _is_tty() -> bool:
-    return bool(getattr(sys.stdin, "isatty", lambda: False)())
+    from video_studio import cli_output
+
+    return cli_output.stdin_is_tty()
 
 
 def _default_read_line(prompt: str) -> str:
@@ -106,6 +107,7 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument(
         "--json",
         action="store_true",
+        default=argparse.SUPPRESS,
         help="print the final result as one JSON document on stdout (implies --once)",
     )
     p.add_argument("--conversation", metavar="ID", help="continue an existing conversation instead of starting one")
@@ -138,12 +140,13 @@ def register(sub: argparse._SubParsersAction) -> None:
     cli_agent_admin.register(sub)
 
 
-def _fail(console, msg: str, *, json_mode: bool) -> int:
+def _fail(console, msg: str, *, json_mode: bool, code: str | None = None, exc: BaseException | None = None) -> int:
+    from video_studio import cli_output
+
     if json_mode:
-        print(f"error: {msg}", file=sys.stderr)
-    else:
-        _say(console, msg)
-    return 1
+        return cli_output.emit_error(exc or RuntimeError(msg), json_mode=True, code=code)
+    _say(console, msg)
+    return cli_output.EXIT_ERROR
 
 
 def _ask(args: argparse.Namespace) -> int:
@@ -151,16 +154,10 @@ def _ask(args: argparse.Namespace) -> int:
     from video_studio.client import ClientError
 
     console = cli._console()
-    text = " ".join(args.text).strip()
-    if not text:
-        cli_output.require_interactive(
-            'prompt text is required in non-interactive mode: video-studio ask "<text>"', args=args
-        )
-        text = _read_line("you> ")
-    if not text:
-        _say(console, 'Nothing to ask. Usage: video-studio ask "<text>"')
-    json_mode = bool(getattr(args, "json", False))
-    interactive = _is_interactive()
+    json_mode = cli_output.is_json(args)
+    quiet = cli_output.is_quiet(args)
+    explicit_no_input = bool(getattr(args, "no_input", False)) or cli_output.current_context().explicit_no_input
+    interactive = _is_interactive() and not explicit_no_input
     once = bool(getattr(args, "once", False) or json_mode or not interactive)
     conversation_id = getattr(args, "conversation", None)
     project_id = getattr(args, "project_id", None)
@@ -168,36 +165,43 @@ def _ask(args: argparse.Namespace) -> int:
     timeout_s = float(getattr(args, "timeout", RUN_TIMEOUT_S))
 
     if conversation_id and project_id:
-        print("error: --conversation and --project-id cannot be combined", file=sys.stderr)
-        return 1
+        return cli_output.emit_error(
+            ValueError("--conversation and --project-id cannot be combined"),
+            args=args,
+            code="invalid_arguments",
+        )
     if timeout_s <= 0:
-        print("error: --timeout must be greater than 0", file=sys.stderr)
-        return 1
+        return cli_output.emit_error(
+            ValueError("--timeout must be greater than 0"),
+            args=args,
+            code="invalid_arguments",
+        )
 
     text = " ".join(args.text).strip()
     if not text:
         if not once and interactive:
             text = _read_line("you> ")
-        elif not _is_tty():
+        elif not explicit_no_input and not _is_tty():
             text = _read_piped_stdin()
     if not text:
+        cli_output.require_interactive(
+            'prompt text is required in non-interactive mode: video-studio ask "<text>"', args=args
+        )
         return _fail(console, 'Nothing to ask. Usage: video-studio ask "<text>"', json_mode=json_mode)
     try:
         client = cli._client()
     except ClientError as exc:
-        if cli_output.is_json(args):
+        if json_mode:
             return cli_output.emit_error(exc, args=args)
         _say(console, SIGN_IN)
-        return 1
-    return converse(client, console, text)
-    except ClientError:
-        return _fail(console, SIGN_IN, json_mode=json_mode)
+        return cli_output.EXIT_ERROR
     return converse(
         client,
         console,
         text,
         once=once,
         json_mode=json_mode,
+        quiet=quiet,
         conversation_id=conversation_id,
         project_id=project_id,
         auto_approve=auto_approve,
@@ -222,34 +226,31 @@ def _is_busy_503(exc, session_started: bool) -> bool:
     return session_started
 
 
-def converse(c, console, first: str) -> int:
-    """One conversation: send `first`, follow the reply, then each follow-up line until an empty one."""
-    from video_studio import cli_output
 def converse(
     c,
     console,
     first: str,
     *,
     once: bool = False,
-    json_mode: bool = False,
+    json_mode: bool | None = None,
+    quiet: bool | None = None,
     conversation_id: str | None = None,
     project_id: str | None = None,
     auto_approve: bool | None = None,
     timeout_s: float = RUN_TIMEOUT_S,
 ) -> int:
     """One conversation: send `first`, follow the reply, then follow-up lines unless `once` or `json_mode`."""
+    from video_studio import cli_output
     from video_studio.client import ClientError
 
-    headless = bool(once or json_mode)
+    effective_json = cli_output.is_json() if json_mode is None else bool(json_mode)
+    effective_quiet = cli_output.is_quiet() if quiet is None else bool(quiet)
+    explicit_no_input = cli_output.current_context().explicit_no_input
+    headless = bool(once or effective_json or explicit_no_input)
     started = False
     try:
         if not c.agent_status().get("available"):
-            if cli_output.is_json():
-                return cli_output.emit_error(RuntimeError(AGENT_OFF), code="agent_off")
-            _say(console, AGENT_OFF)
-            return 1
-        conversation_id = c.agent_start(title=_title(first))["id"]
-            return _fail(console, AGENT_OFF, json_mode=json_mode)
+            return _fail(console, AGENT_OFF, json_mode=effective_json, code="agent_off")
         if conversation_id is None:
             if project_id is not None:
                 conversation_id = c.agent_create_conversation(title=_title(first), project_id=project_id)["id"]
@@ -258,18 +259,12 @@ def converse(
         started = True
         seen_videos: set[str] = set()
         run_ids: list[str] = []
-        collected_events: list[dict] = []
         after, message = 0, first
         last_result: dict | None = None
         while message:
             turn = c.agent_send(conversation_id, message)
             run_id = str(turn["run"]["id"])
             run_ids.append(run_id)
-            after = _follow(c, console, conversation_id, run_id, after, collected=collected_events)
-            if not cli_output.is_json():
-                _report_videos(c, console, conversation_id, seen_videos, run_id=run_ids)
-            if cli_output.is_no_input() or cli_output.is_json():
-                break
             after, last_result = _follow(
                 c,
                 console,
@@ -277,11 +272,12 @@ def converse(
                 run_id,
                 after,
                 headless=headless,
-                json_mode=json_mode,
+                json_mode=effective_json,
+                quiet=effective_quiet,
                 auto_approve=auto_approve,
                 timeout_s=timeout_s,
             )
-            if json_mode:
+            if effective_json:
                 videos = _collect_videos(c, conversation_id, run_id=run_ids)
                 payload = {
                     "conversation_id": conversation_id,
@@ -293,41 +289,32 @@ def converse(
                     "events": last_result["events"],
                     "videos": videos,
                 }
-                print(json.dumps(payload, indent=2, ensure_ascii=False))
-                return 0 if last_result["status"] == "succeeded" else 1
-            _report_videos(c, console, conversation_id, seen_videos, run_id=run_ids)
+                cli_output.emit_json(payload)
+                if last_result["status"] == "succeeded":
+                    return cli_output.EXIT_OK
+                if last_result["status"] == "timed_out":
+                    return cli_output.EXIT_TIMEOUT
+                return cli_output.EXIT_ERROR
+            if not effective_quiet:
+                _report_videos(c, console, conversation_id, seen_videos, run_id=run_ids)
             if headless:
-                return 0 if last_result["status"] == "succeeded" else 1
+                if last_result["status"] == "succeeded":
+                    return cli_output.EXIT_OK
+                if last_result["status"] == "timed_out":
+                    return cli_output.EXIT_TIMEOUT
+                return cli_output.EXIT_ERROR
             message = _read_line("you> ")
-        if cli_output.is_json():
-            videos = [
-                {"id": vid, "status": st, "url": _video_link(c, vid) if st == "succeeded" else None}
-                for vid, st in _conversation_videos(c, conversation_id, run_id=run_ids)
-            ]
-            cli_output.emit_json(
-                {
-                    "conversation_id": conversation_id,
-                    "run_ids": run_ids,
-                    "events": collected_events,
-                    "videos": videos,
-                }
-            )
     except ClientError as exc:
-        if cli_output.is_json():
-            return cli_output.emit_error(exc)
+        if effective_json:
+            return cli_output.emit_error(exc, json_mode=True)
         if exc.status == 401 or "not logged in" in str(exc).lower():
-            return _fail(console, SIGN_IN, json_mode=json_mode)
+            return _fail(console, SIGN_IN, json_mode=False)
         if exc.status == 503:
-            return _fail(console, AGENT_BUSY if _is_busy_503(exc, started) else AGENT_OFF, json_mode=json_mode)
+            return _fail(console, AGENT_BUSY if _is_busy_503(exc, started) else AGENT_OFF, json_mode=False)
         raise
-    return 0
+    return cli_output.EXIT_OK
 
 
-def _follow(c, console, conversation_id: str, run_id: str, after: int, *, collected: list[dict] | None = None) -> int:
-    """Prints this turn's events as they arrive, until its run_finished. Returns the last seq seen."""
-    from video_studio import cli_output
-
-    deadline = time.monotonic() + RUN_TIMEOUT_S
 def _follow(
     c,
     console,
@@ -337,6 +324,7 @@ def _follow(
     *,
     headless: bool = False,
     json_mode: bool = False,
+    quiet: bool = False,
     auto_approve: bool | None = None,
     timeout_s: float = RUN_TIMEOUT_S,
 ) -> tuple[int, dict]:
@@ -348,54 +336,6 @@ def _follow(
         events = c.agent_events(conversation_id, after=after)
         for event in events:
             after = event["seq"]
-            if event["run_id"] == run_id:
-                if collected is not None:
-                    collected.append(event)
-                if _show(c, console, conversation_id, run_id, event):
-                    return after
-        if time.monotonic() >= deadline:
-            if not cli_output.is_json():
-                _say(
-                    console,
-                    "Stopped waiting after 30 minutes. "
-                    "Your request keeps going on the server; check `video-studio menu` later.",
-                )
-            return after
-        time.sleep(POLL_S)
-
-
-def _show(c, console, conversation_id: str, run_id: str, event: dict) -> bool:
-    """Prints one event. True once the turn has finished."""
-    from video_studio import cli_output
-
-    kind, data = event["kind"], event.get("data") or {}
-    if kind == "assistant_text":
-        if not cli_output.is_json():
-            _say(console, data.get("text", ""))
-    elif kind == "tool_started":
-        if not cli_output.is_json():
-            _say(console, f"  running {_tool_label(data.get('tool'))}...", style="dim")
-    elif kind == "tool_finished":
-        if not cli_output.is_json():
-            _say(console, f"  {_tool_label(data.get('tool'))}: {'done' if data.get('ok') else 'failed'}", style="dim")
-    elif kind == "waiting":
-        names = ", ".join(_tool_label(ask.get("name")) for ask in data.get("asks") or [])
-        cli_output.require_interactive(f"agent approval prompt ({names}) cannot run with --no-input or without a TTY")
-        _say(console, f"The agent wants to {names}.")
-        approve = _read_line("Allow it? [y/N] ").lower() in ("y", "yes")
-        c.agent_answer(conversation_id, run_id, approve)
-    elif kind == "run_finished":
-        if data.get("status") != "succeeded" and not cli_output.is_json():
-            msg = (
-                data.get("reply")
-                or _STOP_MESSAGES.get(str(data.get("stop_reason") or ""))
-                or "This request did not finish. Try again or send another message."
-            )
-            _say(console, msg)
-        return True
-    return False
-
-
             if event["run_id"] != run_id:
                 continue
             turn_events.append(event)
@@ -406,10 +346,10 @@ def _show(c, console, conversation_id: str, run_id: str, event: dict) -> bool:
                 if not json_mode:
                     _say(console, text)
             elif kind == "tool_started":
-                if not json_mode:
+                if not json_mode and not quiet:
                     _say(console, f"  running {_tool_label(data.get('tool'))}...", style="dim")
             elif kind == "tool_finished":
-                if not json_mode:
+                if not json_mode and not quiet:
                     _say(
                         console,
                         f"  {_tool_label(data.get('tool'))}: {'done' if data.get('ok') else 'failed'}",

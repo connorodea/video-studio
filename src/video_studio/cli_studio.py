@@ -35,10 +35,16 @@ def _project_path(project_id: str, suffix: str = "") -> str:
 
 
 def _emit_json(data: object) -> None:
-    print(json.dumps(data, ensure_ascii=False))
+    from video_studio import cli_output
+
+    cli_output.emit_json(data)
 
 
-def _fail(message: str) -> int:
+def _fail(message: str, *, code: str | None = None) -> int:
+    from video_studio import cli_output
+
+    if cli_output.is_json():
+        return cli_output.emit_error(RuntimeError(message), code=code)
     print(f"error: {message}", file=sys.stderr)
     return 1
 
@@ -389,6 +395,10 @@ def _projects_delete(args: argparse.Namespace) -> int:
     from video_studio import cli
 
     if not args.yes:
+        from video_studio import cli_output
+
+        if cli_output.current_context().explicit_no_input:
+            cli_output.require_interactive("confirmation required: pass --yes when running with --no-input", args=args)
         if not sys.stdin.isatty():
             return _fail("refusing to delete without --yes in non-interactive mode")
         question = f"Delete studio project {args.project_id[:8]}? Its transcript and edit history will be removed."

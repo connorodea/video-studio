@@ -667,7 +667,8 @@ def test_http_response_request_id_flows_into_structured_error(monkeypatch, capsy
     _mock_client_factory(monkeypatch, handler)
     rc = cli.main(["--json", "jobs"])
     assert rc == cli_output.EXIT_RATE_LIMITED
-    err = json.loads(capsys.readouterr().err)["error"]
+    err_lines = [json.loads(line) for line in capsys.readouterr().err.splitlines() if line.strip()]
+    err = next(obj["error"] for obj in reversed(err_lines) if "error" in obj)
     assert err["code"] == "rate_limited"
     assert err["status"] == 429
     assert err["retryable"] is True

@@ -4,7 +4,6 @@ GET/POST/PATCH/DELETE /v1/uploads and signed direct PUT URLs. `add` uses the sam
 import or drive-media PUT URL with automatic retries."""
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
@@ -17,19 +16,6 @@ def _list(args: argparse.Namespace) -> int:
         rows,
         ("id", "kind", "filename", "status", "size_bytes", "duration_s", "created_at"),
         lambda u: (
-    if args.json:
-        print(json.dumps(rows, ensure_ascii=False))
-        return 0
-    console = cli._console()
-    if not rows:
-        console.print("no uploads")
-        return 0
-    t = Table(title="Uploads")
-    for col in ("id", "kind", "filename", "status", "size_bytes", "duration_s", "created_at"):
-        t.add_column(col)
-    for u in rows:
-        ms = u.get("duration_ms")
-        t.add_row(
             str(u.get("id", "")),
             str(u.get("kind") or ""),
             str(u.get("filename", "")),
@@ -48,39 +34,40 @@ def _list(args: argparse.Namespace) -> int:
 def _show(args: argparse.Namespace) -> int:
     from rich.table import Table
 
-    from video_studio import cli
+    from video_studio import cli, cli_output
 
     up = cli._client().get_upload(args.upload_id)
-    if args.json:
-        print(json.dumps(up, ensure_ascii=False))
-        return 0
-    console = cli._console()
-    t = Table(title=f"Upload {up.get('id', args.upload_id)}")
-    t.add_column("field")
-    t.add_column("value")
-    fields = (
-        "id",
-        "kind",
-        "filename",
-        "status",
-        "content_type",
-        "size_bytes",
-        "received_bytes",
-        "duration_ms",
-        "width",
-        "height",
-        "sha256",
-        "chunk_size",
-        "max_bytes",
-        "max_duration_s",
-        "created_at",
-        "completed_at",
-        "error",
-    )
-    for key in fields:
-        if key in up and up[key] is not None:
-            t.add_row(key, str(up[key]))
-    console.print(t)
+
+    def _render() -> None:
+        console = cli._console()
+        t = Table(title=f"Upload {up.get('id', args.upload_id)}")
+        t.add_column("field")
+        t.add_column("value")
+        fields = (
+            "id",
+            "kind",
+            "filename",
+            "status",
+            "content_type",
+            "size_bytes",
+            "received_bytes",
+            "duration_ms",
+            "width",
+            "height",
+            "sha256",
+            "chunk_size",
+            "max_bytes",
+            "max_duration_s",
+            "created_at",
+            "completed_at",
+            "error",
+        )
+        for key in fields:
+            if key in up and up[key] is not None:
+                t.add_row(key, str(up[key]))
+        console.print(t)
+
+    cli_output.emit(up, _render, args=args, quiet_value=str(up.get("id", args.upload_id)))
     return 0
 
 
@@ -102,10 +89,16 @@ def _add(args: argparse.Namespace) -> int:
             return cli_output.emit_error(FileNotFoundError(f"no such file: {src}"), args=args, code="file_not_found")
         console.print(f"[red]no such file:[/] {src}")
         return 1
-    if cli_output.is_json(args) or cli_output.is_quiet(args):
-        up = cli._client().upload(src)
+    client = cli._client()
+    headless = cli_output.is_json(args) or cli_output.is_quiet(args)
+    if args.resume:
+        up = (
+            client.resume_upload(args.resume, src)
+            if headless
+            else _resume_with_progress(client, args.resume, src, console)
+        )
     else:
-        up = cli.upload_with_progress(cli._client(), src, console)
+        up = client.upload(src) if headless else cli.upload_with_progress(client, src, console)
     if up.get("status") != "ready":
         if cli_output.is_json(args):
             return cli_output.emit_error(
@@ -114,48 +107,27 @@ def _add(args: argparse.Namespace) -> int:
         console.print(f"[red]upload rejected:[/] {up.get('error') or up}")
         return 1
     cli_output.emit(up, lambda: console.print(f"upload [magenta]{up['id']}[/] ready"), args=args, quiet_value=up["id"])
-        if args.json:
-            print(f"error: no such file: {src}", file=sys.stderr)
-        else:
-            console.print(f"[red]no such file:[/] {src}")
-        return 1
-    client = cli._client()
-    if args.resume:
-        up = (
-            client.resume_upload(args.resume, src)
-            if args.json
-            else _resume_with_progress(client, args.resume, src, console)
-        )
-    else:
-        up = client.upload(src) if args.json else cli.upload_with_progress(client, src, console)
-    if up.get("status") != "ready":
-        if args.json:
-            print(json.dumps(up, ensure_ascii=False))
-            print(f"error: upload rejected: {up.get('error') or up.get('status')}", file=sys.stderr)
-        else:
-            console.print(f"[red]upload rejected:[/] {up.get('error') or up}")
-        return 1
-    if args.json:
-        print(json.dumps(up, ensure_ascii=False))
-    else:
-        console.print(f"upload [magenta]{up['id']}[/] ready")
     return 0
 
 
 def _put(args: argparse.Namespace) -> int:
-    from video_studio import cli
+    from video_studio import cli, cli_output
 
     src = Path(args.file).expanduser()
     if not src.is_file():
+        if cli_output.is_json(args):
+            return cli_output.emit_error(FileNotFoundError(f"no such file: {src}"), args=args, code="file_not_found")
         print(f"error: no such file: {src}", file=sys.stderr)
         return 1
     if args.retries < 0:
+        if cli_output.is_json(args):
+            return cli_output.emit_error(ValueError("--retries must be >= 0"), args=args, code="usage_error")
         print("error: --retries must be >= 0", file=sys.stderr)
-        return 1
+        return cli_output.EXIT_USAGE
     client = cli._client()
-    if args.json:
+    if cli_output.is_json(args) or cli_output.is_quiet(args):
         result = client.put_direct_upload(args.upload_url, src, retries=args.retries)
-        print(json.dumps(result, ensure_ascii=False))
+        cli_output.emit(result, args=args, quiet_value=str(result.get("status", "")))
         return 0
     console = cli._console()
     from rich.progress import BarColumn, DownloadColumn, Progress, TransferSpeedColumn
@@ -179,24 +151,17 @@ def _delete(args: argparse.Namespace) -> int:
     from video_studio import cli, cli_output
 
     console = cli._console()
-    if args.json and not args.yes and not sys.stdin.isatty():
-        print("error: pass --yes to delete in non-interactive --json mode", file=sys.stderr)
-        return 1
     question = f"Delete upload {args.upload_id[:8]} from the server? It cannot be recovered."
     if not cli.confirm_delete(console, question, args.yes):
         return 1
-    cli._client().delete_upload(args.upload_id)
+    deleted = cli._client().delete_upload(args.upload_id)
+    payload = deleted if isinstance(deleted, dict) else {"id": args.upload_id, "deleted": True}
     cli_output.emit(
-        {"id": args.upload_id, "deleted": True},
+        payload,
         lambda: console.print(f"upload {args.upload_id[:8]} deleted"),
         args=args,
         quiet_value=args.upload_id,
     )
-    deleted = cli._client().delete_upload(args.upload_id)
-    if args.json:
-        print(json.dumps(deleted, ensure_ascii=False))
-    else:
-        console.print(f"upload {args.upload_id[:8]} deleted")
     return 0
 
 
@@ -206,16 +171,16 @@ def register(sub: argparse._SubParsersAction) -> None:
     g = subcommands(sub, "uploads", help="Your uploaded source and voiceover files: list, show, add, put or delete")
     p = g.add_parser("list", help="List your uploads")
     p.add_argument("--limit", type=limit_1_100, default=20, help="how many to show (1-100, default 20)")
-    p.add_argument("--json", action="store_true", help="output JSON")
+    p.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
     p.set_defaults(func=_list)
     p = g.add_parser("show", help="Show one upload's metadata and received byte offset")
     p.add_argument("upload_id")
-    p.add_argument("--json", action="store_true", help="output JSON")
+    p.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
     p.set_defaults(func=_show)
     p = g.add_parser("add", help="Upload a video or .wav/.mp3/.m4a/.flac voiceover and print its id")
     p.add_argument("file")
     p.add_argument("--resume", metavar="UPLOAD_ID", help="resume an existing pending upload from its received offset")
-    p.add_argument("--json", action="store_true", help="output JSON")
+    p.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
     p.set_defaults(func=_add)
     p = g.add_parser("put", help="Stream a file to a signed direct PUT URL (import-uploads / drive-media) with retries")
     p.add_argument("upload_url", help="signed upload_url returned by a direct import request")
@@ -223,10 +188,10 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument(
         "--retries", type=int, default=5, help="retry attempts on transient network/5xx/409 errors (default 5)"
     )
-    p.add_argument("--json", action="store_true", help="output JSON")
+    p.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
     p.set_defaults(func=_put)
     p = g.add_parser("delete", help="Delete an upload (refused while a job is using it)")
     p.add_argument("upload_id")
     p.add_argument("--yes", action="store_true", help="do not ask")
-    p.add_argument("--json", action="store_true", help="output JSON")
+    p.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
     p.set_defaults(func=_delete)

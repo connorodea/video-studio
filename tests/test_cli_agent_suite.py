@@ -717,10 +717,12 @@ def test_agent_costs_via_http(use_client, console, capsys):  # noqa: F811
 )
 def test_agent_commands_return_nonzero_on_client_error(use_client, console, capsys, argv, method):  # noqa: F811
     use_client(FakeClient(**{method: ClientError("HTTP 503: agent unavailable", status=503)}))
-    assert cli.main(argv) == 1
+    assert cli.main(argv) == 8
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "HTTP 503: agent unavailable" in captured.err
+    err = json.loads(captured.err)["error"]
+    assert err["status"] == 503
+    assert "HTTP 503: agent unavailable" in err["message"]
 
 
 # ---------- Client HTTP request shape verification ----------

@@ -1054,7 +1054,7 @@ def test_workflow_start_status_run_approve_reject_and_preview(studio_env, tmp_pa
 
 def test_http_error_returns_nonzero_and_keeps_stdout_clean(studio_env, capsys):
     studio_env(lambda req: httpx.Response(404, json={"detail": "project not found"}))
-    assert cli.main(["studio", "projects", "show", PID, "--json"]) == 1
+    assert cli.main(["studio", "projects", "show", PID, "--json"]) == 4
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "HTTP 404: project not found" in captured.err
@@ -1168,9 +1168,9 @@ def test_aliases_file_inputs_and_human_mode(studio_env, tmp_path, capsys):
     assert cli.main(["studio", "timeline", "show", PID, "--format", "edl"]) == 0
     assert capsys.readouterr().out == "TITLE: Plain EDL\n"
 
-    # studio_bytes HTTP 404 returns exit 1
+    # studio_bytes HTTP 404 returns semantic exit 4 (not_found)
     assert (
-        cli.main(["studio", "workflow", "preview", PID, SHA_HASH, "missing", "--output", str(tmp_path / "x.png")]) == 1
+        cli.main(["studio", "workflow", "preview", PID, SHA_HASH, "missing", "--output", str(tmp_path / "x.png")]) == 4
     )
     assert "HTTP 404: preview not found" in capsys.readouterr().err
 

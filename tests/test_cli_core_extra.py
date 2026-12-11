@@ -554,7 +554,7 @@ def test_make_preset_brand_kit_webhook_and_dry_run(mock_api, capsys):
     assert calls[-1][2]["webhook_url"] == "https://hooks.example.com/done"
     assert "template" not in calls[-1][2]  # default bold omitted so preset template applies
 
-    # make --json sends preset_id, brand_kit_id, webhook_url to POST /v1/jobs
+    # make --no-wait --json sends preset_id, brand_kit_id, webhook_url to POST /v1/jobs
     assert (
         cli.main(
             [
@@ -566,6 +566,7 @@ def test_make_preset_brand_kit_webhook_and_dry_run(mock_api, capsys):
                 BRAND_KIT["id"],
                 "--webhook-url",
                 "https://hooks.example.com/done",
+                "--no-wait",
                 "--json",
             ]
         )
@@ -592,7 +593,7 @@ def test_estimate_command_json_and_human(mock_api, capsys):
 
 def test_api_errors_return_nonzero_and_write_stderr(mock_api, capsys):
     mock_api(lambda req: httpx.Response(404, json={"detail": "preset not found"}))
-    assert cli.main(["presets", "show", PRESET["id"], "--json"]) == 1
+    assert cli.main(["presets", "show", PRESET["id"], "--json"]) == 4
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "HTTP 404: preset not found" in captured.err

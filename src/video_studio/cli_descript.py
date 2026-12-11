@@ -29,7 +29,19 @@ _DESCRIPT_TERMINAL = {"stopped", "cancelled"}
 
 
 def _emit_json(data: object) -> None:
-    print(json.dumps(data, ensure_ascii=False))
+    from video_studio import cli_output
+
+    cli_output.emit_json(data)
+
+
+def _fail(message: str, *, code: str | None = None, rc: int = 1) -> int:
+    from video_studio import cli_output
+
+    if cli_output.is_json():
+        emitted_rc = cli_output.emit_error(RuntimeError(message), json_mode=True, code=code)
+        return emitted_rc if code is not None else rc
+    print(f"error: {message}", file=sys.stderr)
+    return rc
 
 
 def _load_json_arg(raw: str) -> dict:
@@ -75,8 +87,7 @@ def _wait_descript_job(client, job_id: str, *, poll_s: float, timeout_s: float, 
     from video_studio import cli
 
     if poll_s < 0 or timeout_s <= 0:
-        print("error: --poll-interval must be >= 0 and --timeout must be > 0", file=sys.stderr)
-        return 1
+        return _fail("--poll-interval must be >= 0 and --timeout must be > 0")
     deadline = cli.time.monotonic() + timeout_s
     last_key: tuple | None = None
     while True:
@@ -296,7 +307,7 @@ def _import_project(args: argparse.Namespace) -> int:
             if args.callback_url is not None:
                 body["callback_url"] = args.callback_url
             add_media: dict[str, dict] = {}
-            for name, url in _parse_kv_pairs(args.url, "--url").items():
+            for name, url in _parse_kv_pairs(args.media_urls, "--url").items():
                 entry: dict = {"url": url}
                 if args.language:
                     entry["language"] = args.language
@@ -329,8 +340,7 @@ def _import_project(args: argparse.Namespace) -> int:
                     raise ValueError(f"no such file: {p}")
                 local_files[name] = p
     except (OSError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+        return _fail(str(exc))
 
     client = cli._client()
     receipt = client.descript_import_project_media(body, idempotency_key=args.idempotency_key)
@@ -338,8 +348,7 @@ def _import_project(args: argparse.Namespace) -> int:
         uploads_done: dict[str, dict] = {}
         for name, target in receipt["upload_urls"].items():
             if name not in local_files:
-                print(f"error: --upload requested but no local --file provided for {name!r}", file=sys.stderr)
-                return 1
+                return _fail(f"--upload requested but no local --file provided for {name!r}")
             uploads_done[name] = client.put_direct_upload(target["upload_url"], local_files[name])
         receipt = {**receipt, "uploaded": uploads_done}
     if args.wait:
@@ -371,7 +380,7 @@ def _import_drive(args: argparse.Namespace) -> int:
             if args.callback_url is not None:
                 body["callback_url"] = args.callback_url
             add_media: dict[str, dict] = {}
-            for ref, url in _parse_kv_pairs(args.url, "--url").items():
+            for ref, url in _parse_kv_pairs(args.media_urls, "--url").items():
                 add_media[ref] = {"url": url}
             ct_overrides = _parse_kv_pairs(args.content_type, "--content-type")
             for ref, raw_path in _parse_kv_pairs(args.file, "--file").items():
@@ -395,8 +404,7 @@ def _import_drive(args: argparse.Namespace) -> int:
                     raise ValueError(f"no such file: {p}")
                 local_files[ref] = p
     except (OSError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+        return _fail(str(exc))
 
     client = cli._client()
     receipt = client.descript_import_drive_media(body, rights=args.rights, idempotency_key=args.idempotency_key)
@@ -404,8 +412,7 @@ def _import_drive(args: argparse.Namespace) -> int:
         uploads_done: dict[str, dict] = {}
         for ref, target in receipt["upload_urls"].items():
             if ref not in local_files:
-                print(f"error: --upload requested but no local --file provided for {ref!r}", file=sys.stderr)
-                return 1
+                return _fail(f"--upload requested but no local --file provided for {ref!r}")
             uploads_done[ref] = client.put_direct_upload(target["upload_url"], local_files[ref])
         receipt = {**receipt, "uploaded": uploads_done}
     if args.wait:
@@ -518,8 +525,7 @@ def _agent_run(args: argparse.Namespace) -> int:
     from video_studio import cli
 
     if bool(args.project_id) == bool(args.project_name):
-        print("error: specify exactly one of --project-id or --project-name", file=sys.stderr)
-        return 1
+        return _fail("specify exactly one of --project-id or --project-name")
     body: dict = {"prompt": args.prompt}
     if args.project_id is not None:
         body["project_id"] = args.project_id
@@ -556,8 +562,7 @@ def _export_transcript(args: argparse.Namespace) -> int:
     from video_studio import cli
 
     if args.format == "docx" and not args.out:
-        print("error: --out PATH is required for binary docx export", file=sys.stderr)
-        return 1
+        return _fail("--out PATH is required for binary docx export")
     body: dict = {
         "project_id": args.project_id,
         "format": args.format,
@@ -727,8 +732,7 @@ def _handoff_issue(args: argparse.Namespace) -> int:
                 "project_schema": {"schema_version": "1.0.0", "files": [file_entry]},
             }
     except (OSError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+        return _fail(str(exc))
     data = cli._client().descript_handoff_issue(body)
     if args.json:
         _emit_json(data)
@@ -861,7 +865,12 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--project-name", help="name for a new private project")
     p.add_argument("--folder-name", help="project folder path (default /)")
     p.add_argument(
-        "--url", action="append", default=[], metavar="NAME=HTTPS_URL", help="HTTPS media source (repeatable)"
+        "--url",
+        dest="media_urls",
+        action="append",
+        default=[],
+        metavar="NAME=HTTPS_URL",
+        help="HTTPS media source (repeatable)",
     )
     p.add_argument(
         "--file", action="append", default=[], metavar="NAME=PATH", help="local file for direct PUT (repeatable)"
@@ -896,7 +905,12 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--request", type=Path, help="full DriveImport JSON file")
     p.add_argument("--folder-id", help="target folder UUID or 'root'")
     p.add_argument(
-        "--url", action="append", default=[], metavar="REF=HTTPS_URL", help="HTTPS media source (repeatable)"
+        "--url",
+        dest="media_urls",
+        action="append",
+        default=[],
+        metavar="REF=HTTPS_URL",
+        help="HTTPS media source (repeatable)",
     )
     p.add_argument(
         "--file", action="append", default=[], metavar="REF=PATH", help="local file for direct PUT (repeatable)"

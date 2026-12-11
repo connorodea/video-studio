@@ -138,7 +138,7 @@ def test_list_and_delete_json(use_client, console, capsys, monkeypatch):  # noqa
     assert json.loads(capsys.readouterr().out) == [UP]
 
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
-    assert cli.main(["uploads", "delete", UP["id"], "--json"]) == 1
+    assert cli.main(["uploads", "delete", UP["id"], "--json"]) == 2
     assert "--yes" in capsys.readouterr().err
 
     assert cli.main(["uploads", "delete", UP["id"], "--yes", "--json"]) == 0

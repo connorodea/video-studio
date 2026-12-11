@@ -642,7 +642,7 @@ def test_descript_error_body_surfaces_message_and_exits_1(monkeypatch, capsys):
         return httpx.Response(404, json={"error": "not_found", "message": "Job not found."})
 
     with _mock_client(monkeypatch, reply):
-        assert cli.main(["descript", "jobs", "show", "missing", "--json"]) == 1
+        assert cli.main(["descript", "jobs", "show", "missing", "--json"]) == 4
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "HTTP 404: Job not found." in captured.err

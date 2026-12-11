@@ -374,8 +374,17 @@ def _wait_remote_batch(client, initial: dict, *, poll_s: float, timeout_s: float
         batch = client.creative_batch(str(batch["id"]))
 
 
+def _fail_remote(message: str) -> int:
+    from video_studio import cli_output
+
+    if cli_output.is_json():
+        return cli_output.emit_error(RuntimeError(message), json_mode=True)
+    print(f"error: {message}", file=sys.stderr)
+    return 1
+
+
 def _submit_remote(args: argparse.Namespace) -> int:
-    from video_studio import cli
+    from video_studio import cli, cli_output
     from video_studio.graphics.creative_design import MAX_BATCH_BYTES, MAX_RENDER_REQUEST_BYTES, parse_json_object
 
     batch = args.remote_cmd == "batch"
@@ -383,32 +392,30 @@ def _submit_remote(args: argparse.Namespace) -> int:
     try:
         request = parse_json_object(read_bounded_file(args.request, limit, "render request"), limit)
     except (OSError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+        return _fail_remote(str(exc))
     client = cli._client()
     if args.remote_cmd == "estimate":
         result = client.estimate_creative_render(request)
-        print(json.dumps(result, ensure_ascii=False))
+        cli_output.emit_json(result)
         return 0
     submit = client.submit_creative_batch if batch else client.submit_creative_render
     result = submit(request, idempotency_key=args.idempotency_key)
     if args.wait:
         if args.poll_interval < 0 or args.timeout <= 0:
-            print("error: --poll-interval must be >= 0 and --timeout must be > 0", file=sys.stderr)
-            return 1
+            return _fail_remote("--poll-interval must be >= 0 and --timeout must be > 0")
         if batch:
             return _wait_remote_batch(
-                client, result, poll_s=args.poll_interval, timeout_s=args.timeout, json_lines=bool(args.json)
+                client, result, poll_s=args.poll_interval, timeout_s=args.timeout, json_lines=cli_output.is_json(args)
             )
         return _wait_remote_render(
-            client, result, poll_s=args.poll_interval, timeout_s=args.timeout, json_lines=bool(args.json)
+            client, result, poll_s=args.poll_interval, timeout_s=args.timeout, json_lines=cli_output.is_json(args)
         )
-    print(json.dumps(result, ensure_ascii=False))
+    cli_output.emit_json(result)
     return 0
 
 
 def _upload_remote(args: argparse.Namespace) -> int:
-    from video_studio import cli
+    from video_studio import cli, cli_output
     from video_studio.graphics.creative_design import parse_json_object
     from video_studio.graphics.creative_spec import MAX_SPEC_BYTES
 
@@ -416,15 +423,14 @@ def _upload_remote(args: argparse.Namespace) -> int:
     try:
         manifest = parse_json_object(read_bounded_file(args.manifest, limit, "element manifest"), limit)
     except (OSError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+        return _fail_remote(str(exc))
     result = cli._client().upload_creative_element(manifest)
-    print(json.dumps(result, ensure_ascii=False))
+    cli_output.emit_json(result)
     return 0
 
 
 def _resolve_remote(args: argparse.Namespace) -> int:
-    from video_studio import cli
+    from video_studio import cli, cli_output
     from video_studio.graphics.creative_design import MAX_VALUES_BYTES, parse_json_object
 
     try:
@@ -443,10 +449,9 @@ def _resolve_remote(args: argparse.Namespace) -> int:
                 raw = read_bounded_file(vfile, MAX_VALUES_BYTES, "values") if vfile is not None else args.values
                 body["values"] = parse_json_object(raw, MAX_VALUES_BYTES)
     except (OSError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+        return _fail_remote(str(exc))
     result = cli._client().resolve_creative_element(args.library_id, args.design_id, args.revision, body)
-    print(json.dumps(result, ensure_ascii=False))
+    cli_output.emit_json(result)
     return 0
 
 

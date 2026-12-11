@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 from collections.abc import Callable
 
 TOOL_MODES = ("auto", "ask", "check_first")
@@ -19,12 +18,15 @@ MISSED_POLICIES = ("skip", "run_once")
 
 
 def _emit_json(data: object) -> None:
-    print(json.dumps(data, indent=2, ensure_ascii=False))
+    from video_studio import cli_output
+
+    cli_output.emit_json(data)
 
 
-def _failed(exc: Exception) -> int:
-    print(f"error: {exc}", file=sys.stderr)
-    return 1
+def _failed(exc: BaseException, *, code: str | None = None) -> int:
+    from video_studio import cli_output
+
+    return cli_output.emit_error(exc, code=code)
 
 
 def _bounded_int(low: int, high: int) -> Callable[[str], int]:
@@ -51,16 +53,26 @@ def _non_negative_int(raw: str) -> int:
 
 
 def _is_tty() -> bool:
-    return bool(getattr(sys.stdin, "isatty", lambda: False)())
+    from video_studio import cli_output
+
+    return cli_output.stdin_is_tty()
 
 
 def _confirm_destructive(question: str, *, yes: bool, json_mode: bool) -> bool:
-    """Never prompt when --yes, --json, or stdin is non-TTY."""
-    if yes or json_mode or not _is_tty():
-        return True
-    from video_studio import cli
+    """Never prompt when --yes, --json, or stdin is non-TTY; honor explicit --no-input."""
+    from video_studio import cli, cli_output
 
-    return cli.confirm_delete(cli._console(), question, False)
+    if yes:
+        return True
+    if cli_output.current_context().explicit_no_input:
+        cli_output.require_interactive("confirmation required: pass --yes when running with --no-input")
+    if json_mode or not _is_tty():
+        return True
+    answer = input(f"{question} Type 'delete' to confirm: ")
+    if answer.strip().lower() != "delete":
+        cli._console().print("not deleted")
+        return False
+    return True
 
 
 def _format_message_content(content: object) -> str:
@@ -233,8 +245,7 @@ def _send(args: argparse.Namespace) -> int:
 
     text = " ".join(args.text).strip()
     if not text:
-        print("error: message text cannot be empty", file=sys.stderr)
-        return 1
+        return _failed(ValueError("message text cannot be empty"))
     try:
         turn = cli._client().agent_send_message(args.conversation_id, text, wait=args.wait)
     except ClientError as exc:
@@ -326,8 +337,10 @@ def _runs_show(args: argparse.Namespace) -> int:
         return _failed(exc)
     match = next((r for r in rows if str(r.get("id")) == args.run_id), None)
     if match is None:
-        print(f"error: run {args.run_id} not found in conversation {args.conversation_id}", file=sys.stderr)
-        return 1
+        return _failed(
+            LookupError(f"run {args.run_id} not found in conversation {args.conversation_id}"),
+            code="not_found",
+        )
     if args.json:
         _emit_json(match)
         return 0
@@ -381,8 +394,7 @@ def _steer(args: argparse.Namespace) -> int:
 
     text = " ".join(args.text).strip()
     if not text:
-        print("error: steer text cannot be empty", file=sys.stderr)
-        return 1
+        return _failed(ValueError("steer text cannot be empty"))
     try:
         run = cli._client().agent_steer_run(args.conversation_id, args.run_id, text)
     except ClientError as exc:
@@ -561,11 +573,9 @@ def _grants_set(args: argparse.Namespace) -> int:
     from video_studio.client import ClientError
 
     if args.clear and args.tools:
-        print("error: do not pass tool names together with --clear", file=sys.stderr)
-        return 1
+        return _failed(ValueError("do not pass tool names together with --clear"))
     if not args.clear and not args.tools:
-        print("error: specify one or more tool names, or pass --clear to revoke all grants", file=sys.stderr)
-        return 1
+        return _failed(ValueError("specify one or more tool names, or pass --clear to revoke all grants"))
     tool_list = [] if args.clear else list(args.tools)
     try:
         conv = cli._client().agent_set_grants(args.conversation_id, tool_list)
@@ -630,11 +640,9 @@ def _tool_modes_set(args: argparse.Namespace) -> int:
     from video_studio.client import ClientError
 
     if args.clear and args.modes:
-        print("error: do not pass TOOL=MODE pairs together with --clear", file=sys.stderr)
-        return 1
+        return _failed(ValueError("do not pass TOOL=MODE pairs together with --clear"))
     if not args.clear and not args.modes:
-        print("error: specify one or more TOOL=MODE pairs, or pass --clear to reset all to auto", file=sys.stderr)
-        return 1
+        return _failed(ValueError("specify one or more TOOL=MODE pairs, or pass --clear to reset all to auto"))
     try:
         parsed = {} if args.clear else _parse_tool_modes(args.modes)
     except ValueError as exc:
@@ -688,8 +696,7 @@ def _memory_add(args: argparse.Namespace) -> int:
 
     text = " ".join(args.text).strip()
     if not text:
-        print("error: note text cannot be empty", file=sys.stderr)
-        return 1
+        return _failed(ValueError("note text cannot be empty"))
     try:
         note = cli._client().agent_memory_add(text)
     except ClientError as exc:
