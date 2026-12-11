@@ -516,3 +516,58 @@ shot with an unknown charge. The service can omit its generation ID. The local d
 Studio stores legacy job receipts in `media/` and Director receipts in `director/candidates/`.
 
 [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
+
+## Studio commands (`video-studio studio`)
+
+`video-studio studio` exposes the complete HTTP Studio editing API (`src/video_studio/studio_api.py` and
+`src/video_studio/studio_workflow_api.py`, 34 routes). Every command calls the API through `Client`, supports
+`--json` (one valid JSON document on stdout, nothing else), never prompts when `--yes` is set or stdin is not a TTY,
+and exits non-zero on error.
+
+```bash
+video-studio studio media add interview.mp4 --name "Interview" --folder /calls --json
+video-studio studio transcribe <project-id> --model base --wait --json
+video-studio studio transcript show <project-id> --format json --json
+video-studio studio edits apply <project-id> --delete-words 0:8 --remove-fillers --remove-silences --json
+video-studio studio render start <project-id> --aspect 9:16 --caption-style pop --wait --download ./out --json
+video-studio studio timeline export <project-id> --format otio --output edit.otio --json
+```
+
+### Studio API route coverage
+
+| Route | CLI command |
+|---|---|
+| `POST /v1/studio/media` | `video-studio studio media add FILE [--name NAME] [--folder FOLDER]` (alias `upload`) |
+| `POST /v1/studio/media/import` | `video-studio studio media import URL [--filename NAME] [--name NAME] [--folder FOLDER] [--wait]` |
+| `POST /v1/studio/projects` | `video-studio studio projects create (--upload-id ID \| --job-id ID) [--name NAME] [--folder FOLDER]` |
+| `GET /v1/studio/projects` | `video-studio studio projects list [--folder FOLDER] [--recursive] [--query Q] [--limit N] [--before ISO]` (also `studio media list`) |
+| `GET /v1/studio/project-folders/{folder_id}` | `video-studio studio folders show FOLDER_ID [--cursor CURSOR] [--limit N]` |
+| `GET /v1/studio/folders` | `video-studio studio folders list` |
+| `GET /v1/studio/projects/{project_id}` | `video-studio studio projects show PROJECT_ID` |
+| `POST /v1/studio/projects/{project_id}/compositions` | `video-studio studio compositions create PROJECT_ID --name NAME (--graph-json JSON \| --graph-file FILE \| --clip ASSET_ID[:mute]...) [--wait]` |
+| `GET /v1/studio/projects/{project_id}/markers` | `video-studio studio markers list PROJECT_ID` (alias `show`) |
+| `PUT /v1/studio/projects/{project_id}/markers` | `video-studio studio markers set PROJECT_ID (--markers-json JSON \| --file FILE)` (also `markers add`, `markers clear`) |
+| `GET /v1/studio/projects/{project_id}/sources/{asset_id}` | `video-studio studio media source PROJECT_ID ASSET_ID` |
+| `PATCH /v1/studio/projects/{project_id}` | `video-studio studio projects update PROJECT_ID [--name NAME] [--folder FOLDER]` |
+| `DELETE /v1/studio/projects/{project_id}` | `video-studio studio projects delete PROJECT_ID [--yes]` |
+| `POST /v1/studio/projects/{project_id}/transcribe` | `video-studio studio transcribe PROJECT_ID [--model MODEL] [--language LANG] [--reference-text TEXT \| --reference-file FILE] [--wait]` |
+| `GET /v1/studio/projects/{project_id}/transcript` | `video-studio studio transcript show PROJECT_ID [--format json\|txt\|srt\|vtt] [--edited]` and `studio transcript export PROJECT_ID [--output FILE]` |
+| `POST /v1/studio/projects/{project_id}/edits` | `video-studio studio edits apply PROJECT_ID (...)` (also `edits redo`, `cleanup fillers`, `cleanup silence`, `cleanup all`) |
+| `GET /v1/studio/projects/{project_id}/edits` | `video-studio studio edits list PROJECT_ID` (also used by `edits redo`) |
+| `POST /v1/studio/projects/{project_id}/edits/undo` | `video-studio studio edits undo PROJECT_ID` |
+| `POST /v1/studio/projects/{project_id}/render` | `video-studio studio render start PROJECT_ID [--aspect source\|9:16] [--caption-style STYLE] [--wait] [--download DIR]` (plus `render status JOB_ID`, `render download JOB_ID`) |
+| `POST /v1/studio/projects/{project_id}/compositions/{composition_id}/render` | `video-studio studio compositions render PROJECT_ID COMPOSITION_ID [--wait] [--download DIR]` |
+| `GET /v1/studio/audio-effects` | `video-studio studio audio-effects [--kind music\|sfx] [--limit N]` |
+| `POST /v1/studio/projects/{project_id}/clips` | `video-studio studio clips PROJECT_ID [--count N] [--min-seconds N] [--max-seconds N] [--caption-style STYLE \| --no-captions] [--wait] [--download DIR]` |
+| `POST /v1/studio/projects/{project_id}/cleanup` | `video-studio studio cleanup audio PROJECT_ID [--no-denoise] [--no-eq] [--target-lufs FLOAT] [--wait]` |
+| `POST /v1/studio/projects/{project_id}/revoice` | `video-studio studio revoice PROJECT_ID --from-word N --to-word N --text TEXT [--voice VOICE] [--speed FLOAT] [--wait]` |
+| `GET /v1/studio/projects/{project_id}/timeline` | `video-studio studio timeline show PROJECT_ID [--format otio\|fcpxml\|edl]` and `studio timeline export PROJECT_ID [--output FILE]` |
+| `POST /v1/studio/projects/{project_id}/instructions` | `video-studio studio instructions PROJECT_ID INSTRUCTION... [--render]` |
+| `POST /v1/studio/animations` | `video-studio studio animate TOPIC [--format ...] [--aspect 16:9\|9:16] [--name NAME] [--folder FOLDER] [--wait]` |
+| `GET /v1/studio/usage` | `video-studio studio usage [--days N]` |
+| `GET /v1/studio/capabilities` | `video-studio studio capabilities` |
+| `PUT /v1/studio/projects/{project_id}/editing-workflow` | `video-studio studio workflow start PROJECT_ID --brief BRIEF [--expected-revision N]` and `studio workflow reject PROJECT_ID (--reason TEXT \| --brief TEXT)` |
+| `GET /v1/studio/projects/{project_id}/editing-workflow` | `video-studio studio workflow status PROJECT_ID` |
+| `POST /v1/studio/projects/{project_id}/editing-workflow/stages` | `video-studio studio workflow run PROJECT_ID (--stage STAGE ... \| --stage-json JSON \| --stage-file FILE) [--wait]` |
+| `POST /v1/studio/projects/{project_id}/editing-workflow/stages/{stage}/approve` | `video-studio studio workflow approve PROJECT_ID (look\|motion\|qa) --expected-revision N --artifact-sha256 HASH` |
+| `GET /v1/studio/projects/{project_id}/editing-workflow/previews/{stage_hash}/{name}` | `video-studio studio workflow preview PROJECT_ID STAGE_HASH NAME --output FILE` |

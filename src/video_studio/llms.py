@@ -25,6 +25,7 @@ Caption your own video: POST /v1/uploads, then POST /v1/jobs with source_upload_
 POST /v1/studio/media (multipart) or POST /v1/studio/media/import (a public https url) makes a project. POST /v1/studio/projects/<id>/transcribe, then GET /v1/studio/projects/<id>/transcript gives numbered words.
 POST /v1/studio/projects/<id>/edits with a list of ops (delete_words, keep_words, move_words, remove_fillers, remove_silences ...) edits by word number and returns a diff; POST .../edits/undo takes it back. Nothing is rendered until POST .../render (or .../clips, .../cleanup, .../revoice).
 Long work is a job: GET /v1/jobs/<id> with wait_s=25 waits up to 25 s. POST .../instructions with plain words ("tighten the intro") lets the server's agent do the edit. POST /v1/studio/animations makes a whole animated video from a topic when the operator enabled it. Details: docs/AGENT_API.md.
+CLI: `video-studio studio` wraps every Studio and editing-workflow route (projects, folders, media, transcribe, transcript, edits, render, clips, cleanup, revoice, timeline, instructions, markers, compositions, audio-effects, animate, usage, capabilities, workflow) with `--json` output (docs/CLI.md).
 
 ## Webhooks
 

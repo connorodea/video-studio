@@ -640,3 +640,10 @@ class Client:
             )
             if job["status"] in ("succeeded", "failed", "cancelled") or left <= 0:
                 return job
+
+    def studio_bytes(self, path: str, params: dict | None = None) -> bytes:
+        """A studio GET whose answer is raw bytes (e.g. an editing-workflow preview PNG)."""
+        r = self._get(path, params=params)
+        if r.is_error:
+            self._check(r)
+        return r.content
