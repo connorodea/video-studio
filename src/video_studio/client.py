@@ -1299,6 +1299,7 @@ class Client:
                 json={"nonce": nonce, "drive_id": drive_id, "folder": folder},
             )
         )
+
     # ---------- fish agent, research & graphql (cli_misc_api.py) ----------
 
     def fish_agent_status(self) -> dict:
