@@ -6,58 +6,67 @@ from pathlib import Path
 
 
 def _list(args: argparse.Namespace) -> int:
-    from rich.table import Table
-
-    from video_studio import cli
+    from video_studio import cli, cli_output
 
     rows = cli._client().uploads(limit=args.limit)
-    console = cli._console()
-    if not rows:
-        console.print("no uploads")
-        return 0
-    t = Table(title="Uploads")
-    for col in ("id", "kind", "filename", "status", "size_bytes", "duration_s", "created_at"):
-        t.add_column(col)
-    for u in rows:
-        ms = u.get("duration_ms")
-        t.add_row(
+    cli_output.emit_table(
+        rows,
+        ("id", "kind", "filename", "status", "size_bytes", "duration_s", "created_at"),
+        lambda u: (
             str(u.get("id", "")),
             str(u.get("kind") or ""),
             str(u.get("filename", "")),
             str(u.get("status", "")),
             str(u.get("size_bytes", "")),
-            f"{ms / 1000:.1f}" if ms else "",
+            f"{u['duration_ms'] / 1000:.1f}" if u.get("duration_ms") else "",
             str(u.get("created_at") or ""),
-        )
-    console.print(t)
+        ),
+        title="Uploads",
+        empty_message="no uploads",
+        args=args,
+    )
     return 0
 
 
 def _add(args: argparse.Namespace) -> int:
-    from video_studio import cli
+    from video_studio import cli, cli_output
 
     console = cli._console()
     src = Path(args.file).expanduser()
     if not src.is_file():
+        if cli_output.is_json(args):
+            return cli_output.emit_error(FileNotFoundError(f"no such file: {src}"), args=args, code="file_not_found")
         console.print(f"[red]no such file:[/] {src}")
         return 1
-    up = cli.upload_with_progress(cli._client(), src, console)
+    if cli_output.is_json(args) or cli_output.is_quiet(args):
+        up = cli._client().upload(src)
+    else:
+        up = cli.upload_with_progress(cli._client(), src, console)
     if up.get("status") != "ready":
+        if cli_output.is_json(args):
+            return cli_output.emit_error(
+                RuntimeError(f"upload rejected: {up.get('error') or up}"), args=args, code="upload_rejected"
+            )
         console.print(f"[red]upload rejected:[/] {up.get('error') or up}")
         return 1
-    console.print(f"upload [magenta]{up['id']}[/] ready")
+    cli_output.emit(up, lambda: console.print(f"upload [magenta]{up['id']}[/] ready"), args=args, quiet_value=up["id"])
     return 0
 
 
 def _delete(args: argparse.Namespace) -> int:
-    from video_studio import cli
+    from video_studio import cli, cli_output
 
     console = cli._console()
     question = f"Delete upload {args.upload_id[:8]} from the server? It cannot be recovered."
     if not cli.confirm_delete(console, question, args.yes):
         return 1
     cli._client().delete_upload(args.upload_id)
-    console.print(f"upload {args.upload_id[:8]} deleted")
+    cli_output.emit(
+        {"id": args.upload_id, "deleted": True},
+        lambda: console.print(f"upload {args.upload_id[:8]} deleted"),
+        args=args,
+        quiet_value=args.upload_id,
+    )
     return 0
 
 

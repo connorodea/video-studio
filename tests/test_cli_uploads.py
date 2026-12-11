@@ -57,6 +57,7 @@ def test_add_missing_file(use_client, console, tmp_path):  # noqa: F811
 
 
 def test_delete_asks_and_declines(use_client, console, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("video_studio.cli_output.stdin_is_tty", lambda: True)
     c = use_client(FakeClient(delete_upload=UP))
     monkeypatch.setattr("builtins.input", lambda _p: "no")
     assert cli.main(["uploads", "delete", UP["id"]]) == 1
@@ -65,6 +66,7 @@ def test_delete_asks_and_declines(use_client, console, monkeypatch):  # noqa: F8
 
 
 def test_delete_confirmed_interactively(use_client, console, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("video_studio.cli_output.stdin_is_tty", lambda: True)
     c = use_client(FakeClient(delete_upload=UP))
     monkeypatch.setattr("builtins.input", lambda _p: "delete")
     assert cli.main(["uploads", "delete", UP["id"]]) == 0
@@ -81,7 +83,7 @@ def test_delete_yes_skips_prompt(use_client, console, monkeypatch):  # noqa: F81
 
 def test_client_error_exits_1(use_client, console, capsys):  # noqa: F811
     use_client(FakeClient(delete_upload=ClientError("a job is using this upload", 409)))
-    assert cli.main(["uploads", "delete", UP["id"], "--yes"]) == 1
+    assert cli.main(["uploads", "delete", UP["id"], "--yes"]) == 5
     assert "a job is using this upload" in capsys.readouterr().err
 
 
@@ -99,7 +101,7 @@ def test_add_client_error_exits_1_with_message(use_client, console, capsys, tmp_
     f = tmp_path / "bad.mp4"
     f.write_bytes(b"x")
     use_client(FakeClient(upload=ClientError("not a video", 422)))
-    assert cli.main(["uploads", "add", str(f)]) == 1
+    assert cli.main(["uploads", "add", str(f)]) == 7
     assert "not a video" in capsys.readouterr().err
 
 

@@ -3,7 +3,6 @@ period from GET /v1/account. `doctor` runs the same checks as the menu's doctor 
 clock, /ready, API key, latency, ffmpeg/ffprobe) and exits 1 when any fails."""
 
 import argparse
-import json
 
 # usage field -> the limit it counts against; any other field prints as-is
 USAGE_LIMITS = {"render_seconds_used": "monthly_render_seconds", "jobs_running": "max_concurrent_jobs"}
@@ -38,12 +37,14 @@ def _fmt(key: str, value) -> str:
 def _account(args: argparse.Namespace) -> int:
     from rich.table import Table
 
-    from video_studio import cli
+    from video_studio import cli, cli_output
 
     acct = cli._client().account()
     console = cli._console()
-    if args.json:
-        console.print_json(json.dumps(acct))
+    if cli_output.is_json(args):
+        cli_output.emit_json(acct)
+        return 0
+    if cli_output.is_quiet(args):
         return 0
     console.print(
         f"[bold]{acct.get('name', '')}[/]  plan [magenta]{acct.get('plan', '')}[/]  ({acct.get('tenant_id', '')})"
@@ -63,7 +64,7 @@ def _account(args: argparse.Namespace) -> int:
 
 
 def _doctor(args: argparse.Namespace) -> int:
-    from video_studio import cli
+    from video_studio import cli, cli_output
     from video_studio.client import ClientError
     from video_studio.menu.logic import run_doctor
 
@@ -72,12 +73,23 @@ def _doctor(args: argparse.Namespace) -> int:
     except ClientError:
         client = None  # run_doctor reports "logged in" as a failed check
     checks = run_doctor(client)
-    console = cli._console()
-    for c in checks:
-        mark = "[green]PASS[/]" if c.ok else "[red]FAIL[/]"
-        console.print(f"{mark}  {c.name}  [dim]{c.detail}[/]")
     failed = [c for c in checks if not c.ok]
-    console.print(f"{len(checks) - len(failed)}/{len(checks)} checks passed")
+    if cli_output.is_json(args):
+        cli_output.emit_json(
+            {
+                "ok": not failed,
+                "passed": len(checks) - len(failed),
+                "total": len(checks),
+                "checks": [{"name": c.name, "ok": c.ok, "detail": c.detail} for c in checks],
+            }
+        )
+        return 1 if failed else 0
+    if not cli_output.is_quiet(args):
+        console = cli._console()
+        for c in checks:
+            mark = "[green]PASS[/]" if c.ok else "[red]FAIL[/]"
+            console.print(f"{mark}  {c.name}  [dim]{c.detail}[/]")
+        console.print(f"{len(checks) - len(failed)}/{len(checks)} checks passed")
     return 1 if failed else 0
 
 

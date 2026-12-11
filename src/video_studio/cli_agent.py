@@ -70,17 +70,24 @@ def register(sub: argparse._SubParsersAction) -> None:
 
 
 def _ask(args: argparse.Namespace) -> int:
-    from video_studio import cli
+    from video_studio import cli, cli_output
     from video_studio.client import ClientError
 
     console = cli._console()
-    text = " ".join(args.text).strip() or _read_line("you> ")
+    text = " ".join(args.text).strip()
+    if not text:
+        cli_output.require_interactive(
+            'prompt text is required in non-interactive mode: video-studio ask "<text>"', args=args
+        )
+        text = _read_line("you> ")
     if not text:
         _say(console, 'Nothing to ask. Usage: video-studio ask "<text>"')
         return 1
     try:
         client = cli._client()
-    except ClientError:
+    except ClientError as exc:
+        if cli_output.is_json(args):
+            return cli_output.emit_error(exc, args=args)
         _say(console, SIGN_IN)
         return 1
     return converse(client, console, text)
@@ -105,26 +112,48 @@ def _is_busy_503(exc, session_started: bool) -> bool:
 
 def converse(c, console, first: str) -> int:
     """One conversation: send `first`, follow the reply, then each follow-up line until an empty one."""
+    from video_studio import cli_output
     from video_studio.client import ClientError
 
     started = False
     try:
         if not c.agent_status().get("available"):
+            if cli_output.is_json():
+                return cli_output.emit_error(RuntimeError(AGENT_OFF), code="agent_off")
             _say(console, AGENT_OFF)
             return 1
         conversation_id = c.agent_start(title=_title(first))["id"]
         started = True
         seen_videos: set[str] = set()
         run_ids: list[str] = []
+        collected_events: list[dict] = []
         after, message = 0, first
         while message:
             turn = c.agent_send(conversation_id, message)
             run_id = str(turn["run"]["id"])
             run_ids.append(run_id)
-            after = _follow(c, console, conversation_id, run_id, after)
-            _report_videos(c, console, conversation_id, seen_videos, run_id=run_ids)
+            after = _follow(c, console, conversation_id, run_id, after, collected=collected_events)
+            if not cli_output.is_json():
+                _report_videos(c, console, conversation_id, seen_videos, run_id=run_ids)
+            if cli_output.is_no_input() or cli_output.is_json():
+                break
             message = _read_line("you> ")
+        if cli_output.is_json():
+            videos = [
+                {"id": vid, "status": st, "url": _video_link(c, vid) if st == "succeeded" else None}
+                for vid, st in _conversation_videos(c, conversation_id, run_id=run_ids)
+            ]
+            cli_output.emit_json(
+                {
+                    "conversation_id": conversation_id,
+                    "run_ids": run_ids,
+                    "events": collected_events,
+                    "videos": videos,
+                }
+            )
     except ClientError as exc:
+        if cli_output.is_json():
+            return cli_output.emit_error(exc)
         if exc.status == 401 or "not logged in" in str(exc).lower():
             _say(console, SIGN_IN)
             return 1
@@ -135,41 +164,53 @@ def converse(c, console, first: str) -> int:
     return 0
 
 
-def _follow(c, console, conversation_id: str, run_id: str, after: int) -> int:
+def _follow(c, console, conversation_id: str, run_id: str, after: int, *, collected: list[dict] | None = None) -> int:
     """Prints this turn's events as they arrive, until its run_finished. Returns the last seq seen."""
+    from video_studio import cli_output
+
     deadline = time.monotonic() + RUN_TIMEOUT_S
     while True:
         events = c.agent_events(conversation_id, after=after)
         for event in events:
             after = event["seq"]
-            if event["run_id"] == run_id and _show(c, console, conversation_id, run_id, event):
-                return after
+            if event["run_id"] == run_id:
+                if collected is not None:
+                    collected.append(event)
+                if _show(c, console, conversation_id, run_id, event):
+                    return after
         if time.monotonic() >= deadline:
-            _say(
-                console,
-                "Stopped waiting after 30 minutes. "
-                "Your request keeps going on the server; check `video-studio menu` later.",
-            )
+            if not cli_output.is_json():
+                _say(
+                    console,
+                    "Stopped waiting after 30 minutes. "
+                    "Your request keeps going on the server; check `video-studio menu` later.",
+                )
             return after
         time.sleep(POLL_S)
 
 
 def _show(c, console, conversation_id: str, run_id: str, event: dict) -> bool:
     """Prints one event. True once the turn has finished."""
+    from video_studio import cli_output
+
     kind, data = event["kind"], event.get("data") or {}
     if kind == "assistant_text":
-        _say(console, data.get("text", ""))
+        if not cli_output.is_json():
+            _say(console, data.get("text", ""))
     elif kind == "tool_started":
-        _say(console, f"  running {_tool_label(data.get('tool'))}...", style="dim")
+        if not cli_output.is_json():
+            _say(console, f"  running {_tool_label(data.get('tool'))}...", style="dim")
     elif kind == "tool_finished":
-        _say(console, f"  {_tool_label(data.get('tool'))}: {'done' if data.get('ok') else 'failed'}", style="dim")
+        if not cli_output.is_json():
+            _say(console, f"  {_tool_label(data.get('tool'))}: {'done' if data.get('ok') else 'failed'}", style="dim")
     elif kind == "waiting":
         names = ", ".join(_tool_label(ask.get("name")) for ask in data.get("asks") or [])
+        cli_output.require_interactive(f"agent approval prompt ({names}) cannot run with --no-input or without a TTY")
         _say(console, f"The agent wants to {names}.")
         approve = _read_line("Allow it? [y/N] ").lower() in ("y", "yes")
         c.agent_answer(conversation_id, run_id, approve)
     elif kind == "run_finished":
-        if data.get("status") != "succeeded":
+        if data.get("status") != "succeeded" and not cli_output.is_json():
             msg = (
                 data.get("reply")
                 or _STOP_MESSAGES.get(str(data.get("stop_reason") or ""))
