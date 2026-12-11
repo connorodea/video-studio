@@ -23,11 +23,13 @@ class ClientError(RuntimeError):
         status: int | None = None,
         retry_after: float | None = None,
         code: str | None = None,
+        request_id: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
         self.code = code
+        self.request_id = request_id
 
 
 @dataclass
@@ -36,15 +38,19 @@ class ClientConfig:
     api_key: str
 
     @classmethod
-    def load(cls) -> "ClientConfig":
-        url = os.environ.get("VS_API_URL")
-        key = os.environ.get("VS_API_KEY")
+    def load(cls, url: str | None = None, api_key: str | None = None) -> "ClientConfig":
+        resolved_url = url or os.environ.get("VS_API_URL")
+        resolved_key = api_key or os.environ.get("VS_API_KEY")
         if CONFIG_PATH.exists():
             data = json.loads(CONFIG_PATH.read_text())
-            url, key = url or data.get("url"), key or data.get("api_key")
-        if not url or not key:
-            raise ClientError("not logged in: run `video-studio login --url <api> ` or set VS_API_URL and VS_API_KEY")
-        return cls(url.rstrip("/"), key)
+            resolved_url = resolved_url or data.get("url")
+            resolved_key = resolved_key or data.get("api_key")
+        if not resolved_url or not resolved_key:
+            raise ClientError(
+                "not logged in: run `video-studio login --url <api> ` or set VS_API_URL and VS_API_KEY",
+                code="not_logged_in",
+            )
+        return cls(resolved_url.rstrip("/"), resolved_key)
 
     def save(self) -> Path:
         CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -59,11 +65,19 @@ class ClientConfig:
 
 
 class Client:
-    def __init__(self, cfg: ClientConfig, http: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        cfg: ClientConfig,
+        http: httpx.Client | None = None,
+        idempotency_key: str | None = None,
+    ) -> None:
         self.cfg = cfg
+        self.idempotency_key = idempotency_key
         self.http = http or httpx.Client(
             base_url=cfg.url, timeout=30, headers={"Authorization": f"Bearer {cfg.api_key}"}
         )
+        if idempotency_key:
+            self.set_idempotency_key(idempotency_key)
 
     def _get(self, path: str, **kw) -> httpx.Response:
         """GETs are idempotent, so retry transport errors (e.g. a keep-alive connection the server just closed)."""
@@ -79,6 +93,7 @@ class Client:
     def _check(self, r: httpx.Response) -> dict | list:
         if r.is_error:
             code = None
+            body = None
             try:
                 body = r.json()
                 detail = body.get("detail") if isinstance(body, dict) else body
@@ -90,11 +105,13 @@ class Client:
             except ValueError:
                 detail = r.text[:200]
             retry = r.headers.get("Retry-After")
+            request_id = r.headers.get("X-Request-Id") or (body.get("request_id") if isinstance(body, dict) else None)
             raise ClientError(
                 f"HTTP {r.status_code}: {detail}",
                 status=r.status_code,
                 retry_after=float(retry) if retry and retry.replace(".", "", 1).isdigit() else None,
                 code=code if isinstance(code, str) else None,
+                request_id=request_id if isinstance(request_id, str) else None,
             )
         return r.json()
 
@@ -534,7 +551,7 @@ class Client:
             if job["status"] in ("failed", "cancelled"):
                 raise ClientError(f"job {job_id} {job['status']}: {job.get('error') or job.get('detail') or ''}")
             if time.monotonic() >= deadline:
-                raise ClientError(f"job {job_id} still {job['status']} after {timeout_s:.0f}s")
+                raise ClientError(f"job {job_id} still {job['status']} after {timeout_s:.0f}s", code="timeout")
             sleep(poll_s)
 
     def jobs(self, limit: int = 20, before: str | None = None) -> list:
@@ -640,3 +657,21 @@ class Client:
             )
             if job["status"] in ("succeeded", "failed", "cancelled") or left <= 0:
                 return job
+
+    def set_idempotency_key(self, idempotency_key: str | None) -> None:
+        """Attach (or clear) a default Idempotency-Key header on POST requests that do not already send one."""
+        self.idempotency_key = idempotency_key
+        if not hasattr(self.http, "event_hooks"):
+            return
+        hooks = self.http.event_hooks.setdefault("request", [])
+        hooks[:] = [h for h in hooks if not getattr(h, "_vs_idempotency_hook", False)]
+        if not idempotency_key:
+            return
+        key = idempotency_key
+
+        def _inject(request: httpx.Request) -> None:
+            if request.method == "POST" and "Idempotency-Key" not in request.headers:
+                request.headers["Idempotency-Key"] = key
+
+        _inject._vs_idempotency_hook = True  # type: ignore[attr-defined]
+        hooks.append(_inject)

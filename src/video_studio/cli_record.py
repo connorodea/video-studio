@@ -108,9 +108,12 @@ def _send(mp4: Path, console) -> int:
 
 
 def _record(args: argparse.Namespace) -> int:
-    from video_studio import cli
+    from video_studio import cli, cli_output
 
     console = cli._console()
+    cli_output.require_interactive(
+        "interactive screen/camera recording requires a TTY (cannot run with --no-input)", args=args
+    )
     binary = cap_binary()
     if binary is None:
         return _no_cap(console)

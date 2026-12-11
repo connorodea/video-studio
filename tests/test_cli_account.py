@@ -62,15 +62,15 @@ def test_account_unknown_fields_print_as_is(use_client, console):  # noqa: F811
     assert "max_widgets" in out and "7" in out and "gizmos" in out
 
 
-def test_account_json_prints_raw_body(use_client, console):  # noqa: F811
+def test_account_json_prints_raw_body(use_client, console, capsys):  # noqa: F811
     use_client(FakeClient(account=ACCOUNT))
     assert cli.main(["account", "--json"]) == 0
-    assert json.loads(_out(console)) == ACCOUNT
+    assert json.loads(capsys.readouterr().out) == ACCOUNT
 
 
 def test_account_client_error_exits_one(use_client, console, capsys):  # noqa: F811
     use_client(FakeClient(account=ClientError("bad key", 401)))
-    assert cli.main(["account"]) == 1
+    assert cli.main(["account"]) == 3
     assert "bad key" in capsys.readouterr().err
 
 

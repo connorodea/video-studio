@@ -37,6 +37,10 @@ Delivery state: GET /v1/jobs/{{id}}/webhook.
 The stdio MCP server has the video tools (create_job, job_status, job_files, list_templates, list_voices) and the studio tools (upload_media, transcribe, edit_transcript, render, make_clips, wait_for_job ...).
 Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_KEY, and run `video-studio-mcp`.
 
+## CLI
+
+Agents can drive all commands via `video-studio` with global flags `--json` (one JSON doc on stdout, structured `{{"error":{{"code","message","status","retryable","request_id"}}}}` on stderr), `--no-input` (auto when stdin is not a TTY), `--url`, `--api-key`, `--idempotency-key` (forwarded on POST-creating commands), `--quiet`, and `--wait`/`--no-wait` on `make`, `batch`, and `export`. Semantic exit codes: 0 ok, 1 generic, 2 usage, 3 auth (401/403), 4 not found, 5 conflict (409), 6 rate limited (429), 7 validation (422), 8 server (5xx), 9 timeout, 130 interrupted. Also available: `video-studio version --json` and `video-studio completion bash|zsh|fish`.
+
 ## Docs
 
 Full route reference: docs/API.md in the Video Studio source. Ask the operator for a copy.

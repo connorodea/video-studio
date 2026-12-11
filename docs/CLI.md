@@ -15,6 +15,58 @@ VS_DOWNLOAD_DIR=~/Movies/vs video-studio   # where downloads go (default ./video
 The app reads the same config file as `video-studio login` (`~/.config/video-studio/config.json`, mode 600; the
 `VS_CLI_CONFIG` env var moves it). `VS_API_URL` and `VS_API_KEY` override the file, as for the other commands.
 
+## Agent harness, global flags, and exit codes
+
+Every CLI command supports machine-friendly flags so AI agents and scripts can drive the entire video pipeline without
+interactive prompts or ANSI formatting. Global flags work both before and after any subcommand:
+
+| Flag | Effect |
+|---|---|
+| `--json` | Emit exactly one valid JSON document on stdout (no tables, spinners, or ANSI codes). Every table-printing command emits JSON when set. |
+| `--no-input` | Never prompt interactively; fail with exit code `2` instead. Automatically active when stdin is not a TTY. Bare `video-studio` without a TTY prints help instead of opening the TUI menu. |
+| `--url URL` | Override `VS_API_URL` and the saved config URL. |
+| `--api-key KEY` | Override `VS_API_KEY` and the saved config API key. |
+| `--idempotency-key KEY` | Pass `Idempotency-Key: KEY` on POST-creating commands (`make`, `batch`, `export`, `drafts create/render`, `channels create`, `publications create`, `experiment create`, `keys create`, etc.). |
+| `--wait` / `--no-wait` | Supported on `make`, `batch`, and `export` (default `--wait`). `--no-wait` returns immediately after queuing; combined with `--json`, emits the job/batch JSON right away. |
+| `--quiet` | Suppress tables and progress chatter; print minimal IDs where applicable. |
+
+When `--no-input` or `--json` is set (or stdin is not a TTY), free-text routing to `ask` is disabled so mistyped
+subcommands are never hijacked: they exit `2` with a `Did you mean` hint.
+
+### Structured errors (`--json`)
+
+When `--json` is active, errors are written as one JSON object to `stderr` (with nothing written to `stdout`):
+
+```json
+{"error":{"code":"not_found","message":"HTTP 404: job not found","status":404,"retryable":false,"request_id":"req_123"}}
+```
+
+### Semantic exit codes
+
+| Exit code | Meaning |
+|---|---|
+| `0` | OK — command succeeded |
+| `1` | Generic / unclassified error |
+| `2` | Usage error — invalid flags, mistyped command, or interactive prompt refused under `--no-input` |
+| `3` | Auth error — HTTP `401` / `403`, or missing credentials |
+| `4` | Not found — HTTP `404` |
+| `5` | Conflict — HTTP `409` (state conflict or idempotency mismatch) |
+| `6` | Rate limited — HTTP `429` (rate limit, concurrency limit, or quota) |
+| `7` | Validation error — HTTP `422` |
+| `8` | Server error — HTTP `5xx` |
+| `9` | Timeout — HTTP request timeout or job wait timeout |
+| `130` | Interrupted — SIGINT / Ctrl-C |
+
+### Version and shell completion
+
+```bash
+video-studio version                 # plain version string
+video-studio version --json          # {"name":"video-studio","version":"...","python":"..."}
+video-studio completion bash         # print bash completion script
+video-studio completion zsh          # print zsh completion script
+video-studio completion fish         # print fish completion script
+```
+
 Screenshots of every screen, recorded by `scripts/cli_tour.py` against a local server with real renders, are in
 [`docs/cli/screenshots/`](cli/screenshots/) (`01-dashboard.svg` … `09-doctor.svg`, then the job view while
 running, succeeded, with storyboard, the caption editor, the purge confirmation, after purge, and help). Open them

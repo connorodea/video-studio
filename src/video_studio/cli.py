@@ -38,6 +38,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "anim",
     "production",
     "creative",
+    "output",
 )
 # fmt: on
 
@@ -425,26 +426,57 @@ def _console():
 
 
 def _client():
+    from video_studio import cli_output
     from video_studio.client import Client, ClientConfig
 
-    return Client(ClientConfig.load())
+    ctx = cli_output.current_context()
+    cfg = ClientConfig.load(url=ctx.url, api_key=ctx.api_key)
+    return Client(cfg, idempotency_key=ctx.idempotency_key)
 
 
 def _login(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
     from video_studio.client import Client, ClientConfig, ClientError
 
-    key = args.key or getpass.getpass("API key: ").strip()
-    cfg = ClientConfig(args.url.rstrip("/"), key)
+    key = args.key
+    if not key:
+        cli_output.require_interactive(
+            "API key required: pass --key when running with --no-input or without a TTY", args=args
+        )
+        key = getpass.getpass("API key: ").strip()
+    url = (args.url or "http://localhost:8080").rstrip("/")
+    cfg = ClientConfig(url, key)
     try:
         c = Client(cfg)
         c.health()
         c.jobs(limit=1)
     except (ClientError, OSError) as exc:
+        if cli_output.is_json(args):
+            return cli_output.emit_error(exc, args=args)
         _console().print(f"[red]login failed:[/] {exc}")
-        return 1
+        return cli_output.exit_code_for_error(exc)
     path = cfg.save()
-    _console().print(f"[green]logged in[/] to {cfg.url} — saved to {path} (mode 600)")
+    cli_output.emit(
+        {"url": cfg.url, "config_path": str(path), "logged_in": True},
+        lambda: _console().print(f"[green]logged in[/] to {cfg.url} — saved to {path} (mode 600)"),
+        args=args,
+        quiet_value=str(path),
+    )
     return 0
+
+
+def _poll_quiet(client, job_id: str) -> dict:
+    job = client.job(job_id)
+    while job["status"] not in TERMINAL:
+        time.sleep(0.4)
+        job = client.job(job_id)
+    return job
+
+
+def _download_files(client, job: dict, out_root: Path) -> dict[str, Path]:
+    out = out_root / f"{job['id'][:8]}-{_slug(job['topic'])}"
+    links = client.files(job["id"])
+    return {name: client.download(url, out / name) for name, url in links.items()}
 
 
 def _watch(client, job_id: str, console) -> dict:
@@ -521,6 +553,9 @@ def confirm_delete(console, question: str, yes: bool) -> bool:
     """True on --yes or a typed 'delete'; otherwise says so and returns False. `question` is the whole question."""
     if yes:
         return True
+    from video_studio import cli_output
+
+    cli_output.require_interactive("confirmation required: pass --yes when running with --no-input or without a TTY")
     answer = input(f"{question} Type 'delete' to confirm: ")
     if answer.strip().lower() != "delete":
         console.print("not deleted")
@@ -565,6 +600,8 @@ def finish_job(c, job_id: str, console, out: Path, open_after: bool = False) -> 
 
 
 def _make(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
+
     console = _console()
     c = _client()
     script = read_script_file(args.script_file) if getattr(args, "script_file", None) else None
@@ -580,6 +617,26 @@ def _make(args: argparse.Namespace) -> int:
     job = c.create_job(
         args.topic, args.idempotency_key, args.template, **extra, **_voice_kwargs(args), **_caption_kwargs(args)
     )
+    if not getattr(args, "wait", True):
+        cli_output.emit(
+            job,
+            lambda: console.print(f"created job [magenta]{job['id']}[/] with template [bold]{job['template']}[/]"),
+            args=args,
+            quiet_value=job["id"],
+        )
+        return 0
+    if cli_output.is_json(args) or cli_output.is_quiet(args):
+        job = _poll_quiet(c, job["id"])
+        if job["status"] != "succeeded":
+            return cli_output.emit_error(
+                RuntimeError(f"job {job['status']}: {job.get('error') or ''}"),
+                args=args,
+                code="job_failed",
+            )
+        files = _download_files(c, job, Path(args.out))
+        payload = {**job, "files": {name: str(path) for name, path in files.items()}}
+        cli_output.emit(payload, args=args, quiet_value=job["id"])
+        return 0
     console.print(f"created job [magenta]{job['id']}[/] with template [bold]{job['template']}[/]")
     return finish_job(c, job["id"], console, Path(args.out), args.open)
 
@@ -679,8 +736,18 @@ def _caption_local(src: Path, options: dict, out_root: Path, console, open_after
 
 
 def _watch_cmd(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
+
     console = _console()
     c = _client()
+    if cli_output.is_json(args) or cli_output.is_quiet(args):
+        job = _poll_quiet(c, args.job_id)
+        payload = dict(job)
+        if job["status"] == "succeeded" and args.download:
+            files = _download_files(c, job, Path(args.out))
+            payload["files"] = {name: str(path) for name, path in files.items()}
+        cli_output.emit(payload, args=args, quiet_value=job["id"])
+        return 0 if job["status"] == "succeeded" else 1
     job = _watch(c, args.job_id, console)
     if job["status"] == "succeeded" and args.download:
         _report(c, job, Path(args.out), console, False)
@@ -688,42 +755,55 @@ def _watch_cmd(args: argparse.Namespace) -> int:
 
 
 def _show(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
+
     console = _console()
     c = _client()
     job = c.job(args.job_id)
     if job["status"] != "succeeded":
+        if cli_output.is_json(args):
+            return cli_output.emit_error(
+                RuntimeError(f"job is {job['status']}: {job.get('error') or job.get('detail') or ''}"),
+                args=args,
+                code="job_not_succeeded",
+            )
         console.print(f"job is {job['status']}: {job.get('error') or job.get('detail') or ''}")
         return 1
+    if cli_output.is_json(args) or cli_output.is_quiet(args):
+        files = _download_files(c, job, Path(args.out))
+        payload = {**job, "files": {name: str(path) for name, path in files.items()}}
+        cli_output.emit(payload, args=args, quiet_value=job["id"])
+        return 0
     _report(c, job, Path(args.out), console, args.open)
     return 0
 
 
 def _jobs(args: argparse.Namespace) -> int:
-    from rich.table import Table
+    from video_studio import cli_output
 
-    console = _console()
     rows = _client().jobs(limit=args.limit)
-    t = Table(title=f"Jobs ({len(rows)})")
-    for col in ("id", "status", "progress", "topic", "created", "duration"):
-        t.add_column(col)
     colors = {"succeeded": "green", "failed": "red", "cancelled": "yellow", "running": "cyan"}
-    for j in rows:
-        dur = f"{j['result']['duration_ms'] / 1000:.1f}s" if j.get("result") else ""
-        t.add_row(
+    cli_output.emit_table(
+        rows,
+        ("id", "status", "progress", "topic", "created", "duration"),
+        lambda j: (
             j["id"][:8],
             f"[{colors.get(j['status'], 'white')}]{j['status']}[/]",
             f"{j['progress']:.0%}",
             j["topic"][:40],
             j["created_at"][:19].replace("T", " "),
-            dur,
-        )
-    console.print(t)
+            f"{j['result']['duration_ms'] / 1000:.1f}s" if j.get("result") else "",
+        ),
+        title=f"Jobs ({len(rows)})",
+        args=args,
+    )
     return 0
 
 
 def _batch(args: argparse.Namespace) -> int:
     from rich.live import Live
 
+    from video_studio import cli_output
     from video_studio.tui import batch_table
 
     console = _console()
@@ -731,6 +811,27 @@ def _batch(args: argparse.Namespace) -> int:
     c = _client()
     visuals = {"visuals": args.visuals} if args.visuals else {}
     batch = c.create_batch(args.name or Path(args.file).stem, topics, args.template, **_voice_kwargs(args), **visuals)
+    if not getattr(args, "wait", True):
+        cli_output.emit(
+            batch,
+            lambda: console.print(f"created batch [magenta]{batch['id']}[/] with {len(batch['jobs'])} jobs"),
+            args=args,
+            quiet_value=batch["id"],
+        )
+        return 0
+    if cli_output.is_json(args) or cli_output.is_quiet(args):
+        while any(j["status"] not in TERMINAL for j in batch["jobs"]):
+            time.sleep(1)
+            batch = c.batch(batch["id"])
+        ok = batch["counts"]["succeeded"]
+        if args.download:
+            for j in batch["jobs"]:
+                if j["status"] == "succeeded":
+                    out = Path(args.out) / f"{j['id'][:8]}-{_slug(j['topic'])}"
+                    for name, url in c.files(j["id"]).items():
+                        c.download(url, out / name)
+        cli_output.emit(batch, args=args, quiet_value=batch["id"])
+        return 0 if ok == len(batch["jobs"]) else 1
     console.print(f"created batch [magenta]{batch['id']}[/] with {len(batch['jobs'])} jobs")
     started = time.monotonic()
     with Live(batch_table(batch, started), console=console, refresh_per_second=4) as live:
@@ -765,13 +866,19 @@ def _scene_cuts_or_error(video: str | None) -> list[int] | None:
 
 def _scenes(args: argparse.Namespace) -> int:
     """Print each scene of a video as a plain line: 'Scene 1: 0:00 to 0:07'."""
+    from video_studio import cli_output
     from video_studio.scenes import SceneError, detect_scenes, format_scene_lines
 
     try:
         scenes = detect_scenes(args.video)
     except SceneError as exc:
+        if cli_output.is_json(args):
+            return cli_output.emit_error(exc, args=args, code="scene_error")
         print(str(exc), file=sys.stderr)
         return 1
+    if cli_output.is_json(args):
+        cli_output.emit_json([{"scene": i, "start_s": s, "end_s": e} for i, (s, e) in enumerate(scenes, 1)])
+        return 0
     for line in format_scene_lines(scenes):
         print(line)
     return 0
@@ -800,8 +907,7 @@ def _scout(args: argparse.Namespace) -> int:
 
 
 def _clips(args: argparse.Namespace) -> int:
-    from rich.table import Table
-
+    from video_studio import cli_output
     from video_studio.clips import find_clips, parse_srt
 
     cuts = _scene_cuts_or_error(args.video)
@@ -814,23 +920,22 @@ def _clips(args: argparse.Namespace) -> int:
         args.count,
         scene_cuts_ms=cuts,
     )
-    t = Table(title=f"Top {len(clips)} clips")
-    for col in ("start", "end", "len", "score", "text", "why"):
-        t.add_column(col, overflow="fold")
-    for c in clips:
-        t.add_row(
+    cli_output.emit_table(
+        clips,
+        ("start", "end", "len", "score", "text", "why"),
+        lambda c: (
             f"{c.start_ms / 1000:.1f}s",
             f"{c.end_ms / 1000:.1f}s",
             f"{(c.end_ms - c.start_ms) / 1000:.0f}s",
             f"{c.score:.2f}",
             c.text[:90],
             ", ".join(c.reasons),
-        )
-    if args.json:
-        # stdout carries only the JSON so it can be piped (e.g. into jq).
-        print(json.dumps([c.as_dict() for c in clips]))
-    else:
-        _console().print(t)
+        ),
+        title=f"Top {len(clips)} clips",
+        raw_data=[c.as_dict() for c in clips],
+        column_kwargs={col: {"overflow": "fold"} for col in ("start", "end", "len", "score", "text", "why")},
+        args=args,
+    )
     return 0
 
 
@@ -857,8 +962,7 @@ def _repurpose(args: argparse.Namespace) -> int:
     if args.picker != "heuristic":
         print("--picker llm requires --engine clippingpro.", file=sys.stderr)
         return 2
-    from rich.table import Table
-
+    from video_studio import cli_output
     from video_studio.align import WhisperAligner
     from video_studio.captions import Cue
     from video_studio.clips import find_clips
@@ -868,28 +972,53 @@ def _repurpose(args: argparse.Namespace) -> int:
     src, out = Path(args.video), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     info = probe_media(src)
-    console.print(f"source: {info['width']}x{info['height']}, {info['duration_ms'] / 1000:.1f} s")
+    cli_output.status_print(f"source: {info['width']}x{info['height']}, {info['duration_ms'] / 1000:.1f} s", args=args)
     if not info["has_audio"]:
+        if cli_output.is_json(args):
+            return cli_output.emit_error(
+                RuntimeError("source has no audio track; nothing to transcribe"), args=args, code="no_audio"
+            )
         console.print("[red]source has no audio track; nothing to transcribe[/]")
         return 1
     wav = extract_audio_wav(src, out / "audio.wav")
-    with console.status("transcribing with Whisper…"):
+    if cli_output.is_json(args) or cli_output.is_quiet(args):
         words = WhisperAligner(model_size=args.whisper_model).words(wav)
+    else:
+        with console.status("transcribing with Whisper…"):
+            words = WhisperAligner(model_size=args.whisper_model).words(wav)
     segments = segments_from_words([(w.text, w.start_ms, w.end_ms) for w in words])
-    console.print(f"{len(words)} words, {len(segments)} segments")
+    cli_output.status_print(f"{len(words)} words, {len(segments)} segments", args=args)
     cuts = _scene_cuts_or_error(str(src)) if args.snap_scenes else None
     if args.snap_scenes and cuts is None:
         return 1
     snap_kwargs = {"scene_cuts_ms": cuts} if cuts is not None else {}
     clips = find_clips(segments, args.min, args.max, args.count, **snap_kwargs)
     cues = [Cue(s.text, s.start_ms, s.end_ms - s.start_ms) for s in segments]
-    t = Table(title=f"{len(clips)} clips")
-    for col in ("#", "range", "score", "file"):
-        t.add_column(col)
+    cut_rows: list[dict] = []
     for i, clip in enumerate(clips, 1):
         path = cut_vertical(src, clip, out / f"clip_{i:02d}.mp4", srt_cues=cues)
-        t.add_row(str(i), f"{clip.start_ms / 1000:.1f}-{clip.end_ms / 1000:.1f}s", f"{clip.score:.2f}", str(path))
-    console.print(t)
+        cut_rows.append(
+            {
+                "index": i,
+                "start_ms": clip.start_ms,
+                "end_ms": clip.end_ms,
+                "score": clip.score,
+                "file": str(path),
+            }
+        )
+    cli_output.emit_table(
+        cut_rows,
+        ("#", "range", "score", "file"),
+        lambda r: (
+            str(r["index"]),
+            f"{r['start_ms'] / 1000:.1f}-{r['end_ms'] / 1000:.1f}s",
+            f"{r['score']:.2f}",
+            r["file"],
+        ),
+        title=f"{len(clips)} clips",
+        id_key="file",
+        args=args,
+    )
     return 0 if clips else 1
 
 
@@ -986,9 +1115,31 @@ def record_publication(path: Path, job_id: str, video_id: str, kind: str, privac
 
 
 def _export(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
+
     console = _console()
     c = _client()
     job = c.export(args.job_id, args.preset)
+    if not getattr(args, "wait", True):
+        cli_output.emit(
+            job,
+            lambda: console.print(f"export job [magenta]{job['id']}[/] ({args.preset})"),
+            args=args,
+            quiet_value=job["id"],
+        )
+        return 0
+    if cli_output.is_json(args) or cli_output.is_quiet(args):
+        job = _poll_quiet(c, job["id"])
+        if job["status"] != "succeeded":
+            return cli_output.emit_error(
+                RuntimeError(f"export {job['status']}: {job.get('error') or ''}"),
+                args=args,
+                code="job_failed",
+            )
+        files = _download_files(c, job, Path(args.out))
+        payload = {**job, "files": {name: str(path) for name, path in files.items()}}
+        cli_output.emit(payload, args=args, quiet_value=job["id"])
+        return 0
     console.print(f"export job [magenta]{job['id']}[/] ({args.preset})")
     job = _watch(c, job["id"], console)
     if job["status"] != "succeeded":
@@ -1000,6 +1151,8 @@ def _export(args: argparse.Namespace) -> int:
 
 def _experiment(args: argparse.Namespace) -> int:
     from rich.table import Table
+
+    from video_studio import cli_output
 
     c, console = _client(), _console()
     if args.ecmd == "create":
@@ -1015,47 +1168,57 @@ def _experiment(args: argparse.Namespace) -> int:
         )
     else:
         exp = c.experiment(args.experiment_id)
-    res = exp["results"]
-    t = Table(title=f"Experiment {exp['id']} — {exp['topic']}")
-    for col in ("variant", "template", "job", "impressions", "views", "view rate", "avg watch s"):
-        t.add_column(col)
-    stats = res.get("variants") or {}
-    for v in exp["variants"]:
-        s = stats.get(v["key"], {})
-        rate = s.get("view_rate")
-        t.add_row(
-            v["key"],
-            v["template"],
-            f"{v['job_id'][:8]} {v['status']}",
-            str(s.get("impressions", 0)),
-            str(s.get("views", 0)),
-            "-" if rate is None else f"{rate:.1%}",
-            "-" if s.get("avg_watch_s") is None else f"{s['avg_watch_s']:.1f}",
+
+    def _render_human() -> None:
+        res = exp["results"]
+        t = Table(title=f"Experiment {exp['id']} — {exp['topic']}")
+        for col in ("variant", "template", "job", "impressions", "views", "view rate", "avg watch s"):
+            t.add_column(col)
+        stats = res.get("variants") or {}
+        for v in exp["variants"]:
+            s = stats.get(v["key"], {})
+            rate = s.get("view_rate")
+            t.add_row(
+                v["key"],
+                v["template"],
+                f"{v['job_id'][:8]} {v['status']}",
+                str(s.get("impressions", 0)),
+                str(s.get("views", 0)),
+                "-" if rate is None else f"{rate:.1%}",
+                "-" if s.get("avg_watch_s") is None else f"{s['avg_watch_s']:.1f}",
+            )
+        console.print(t)
+        console.print(
+            f"winner: [bold]{res.get('winner') or '-'}[/]"
+            + (f"  ({res['reason']})" if res.get("reason") else "")
+            + (f"  z={res['z']:.2f} p={res['p']:.4f}" if res.get("p") is not None else "")
         )
-    console.print(t)
-    console.print(
-        f"winner: [bold]{res.get('winner') or '-'}[/]"
-        + (f"  ({res['reason']})" if res.get("reason") else "")
-        + (f"  z={res['z']:.2f} p={res['p']:.4f}" if res.get("p") is not None else "")
-    )
+
+    cli_output.emit(exp, _render_human, args=args, quiet_value=str(exp.get("id", "")))
     return 0
 
 
 def _recommend(args: argparse.Namespace) -> int:
     from rich.table import Table
 
+    from video_studio import cli_output
+
     r = _client().recommendation(args.half_life_days)
     console = _console()
-    console.print(f"[bold]Recommended template:[/bold] {r['template']}  (confidence: {r['confidence']})")
-    if r["reason"]:
-        console.print(f"[dim]{r['reason']}[/dim]")
-    t = Table(title="Evidence from A/B experiments")
-    for col in ("template", "win weight", "wins", "lost", "view rate"):
-        t.add_column(col)
-    for name, v in sorted(r["scores"].items(), key=lambda kv: -kv[1]["win_weight"]):
-        rate = "n/a" if v["pooled_view_rate"] is None else f"{v['pooled_view_rate']:.1%}"
-        t.add_row(name, f"{v['win_weight']:.2f}", str(v["wins"]), str(v["tried"]), rate)
-    console.print(t)
+
+    def _render_human() -> None:
+        console.print(f"[bold]Recommended template:[/bold] {r['template']}  (confidence: {r['confidence']})")
+        if r["reason"]:
+            console.print(f"[dim]{r['reason']}[/dim]")
+        t = Table(title="Evidence from A/B experiments")
+        for col in ("template", "win weight", "wins", "lost", "view rate"):
+            t.add_column(col)
+        for name, v in sorted(r["scores"].items(), key=lambda kv: -kv[1]["win_weight"]):
+            rate = "n/a" if v["pooled_view_rate"] is None else f"{v['pooled_view_rate']:.1%}"
+            t.add_row(name, f"{v['win_weight']:.2f}", str(v["wins"]), str(v["tried"]), rate)
+        console.print(t)
+
+    cli_output.emit(r, _render_human, args=args, quiet_value=str(r.get("template", "")))
     return 0
 
 
@@ -1063,87 +1226,100 @@ def _stats(args: argparse.Namespace) -> int:
     from rich.table import Table
     from rich.text import Text
 
+    from video_studio import cli_output
     from video_studio.tui import SPARK
 
     s = _client().analytics(args.days)
     console = _console()
-    t = Table(title=f"Last {s['window_days']} days", show_header=False, box=None, padding=(0, 2))
-    rate = "n/a" if s["success_rate"] is None else f"{s['success_rate']:.0%}"
-    rows = [
-        ("jobs", s["jobs_total"]),
-        ("success rate", rate),
-        ("rendered", f"{s['rendered_seconds']} s"),
-        ("median turnaround", f"{s['median_turnaround_s']} s"),
-        ("p95 turnaround", f"{s['p95_turnaround_s']} s"),
-        ("retries", s["retries"]),
-        ("edits", s["edits"]),
-        ("batch jobs", s["batch_jobs"]),
-    ]
-    for k, v in rows:
-        t.add_row(Text(k, style="bold"), str(v))
-    console.print(t)
-    counts = [d["created"] for d in s["daily"]]
-    top = max(counts) or 1
-    console.print(
-        Text("jobs/day ", style="bold")
-        + Text("".join(SPARK[min(7, c * 8 // (top + 1))] for c in counts), style="cyan")
-        + Text(f"  (max {max(counts)})", style="dim")
-    )
-    by = Table(title="By template")
-    for col in ("template", "jobs", "succeeded", "rendered s"):
-        by.add_column(col)
-    for name, v in sorted(s["by_template"].items()):
-        by.add_row(name, str(v["jobs"]), str(v["succeeded"]), f"{v['rendered_seconds']:.0f}")
-    console.print(by)
+
+    def _render_human() -> None:
+        t = Table(title=f"Last {s['window_days']} days", show_header=False, box=None, padding=(0, 2))
+        rate = "n/a" if s["success_rate"] is None else f"{s['success_rate']:.0%}"
+        rows = [
+            ("jobs", s["jobs_total"]),
+            ("success rate", rate),
+            ("rendered", f"{s['rendered_seconds']} s"),
+            ("median turnaround", f"{s['median_turnaround_s']} s"),
+            ("p95 turnaround", f"{s['p95_turnaround_s']} s"),
+            ("retries", s["retries"]),
+            ("edits", s["edits"]),
+            ("batch jobs", s["batch_jobs"]),
+        ]
+        for k, v in rows:
+            t.add_row(Text(k, style="bold"), str(v))
+        console.print(t)
+        counts = [d["created"] for d in s["daily"]]
+        top = max(counts) or 1
+        console.print(
+            Text("jobs/day ", style="bold")
+            + Text("".join(SPARK[min(7, c * 8 // (top + 1))] for c in counts), style="cyan")
+            + Text(f"  (max {max(counts)})", style="dim")
+        )
+        by = Table(title="By template")
+        for col in ("template", "jobs", "succeeded", "rendered s"):
+            by.add_column(col)
+        for name, v in sorted(s["by_template"].items()):
+            by.add_row(name, str(v["jobs"]), str(v["succeeded"]), f"{v['rendered_seconds']:.0f}")
+        console.print(by)
+
+    cli_output.emit(s, _render_human, args=args)
     return 0
 
 
 def _transitions(args: argparse.Namespace) -> int:
-    from rich.table import Table
+    from video_studio import cli_output
 
-    t = Table(title="Transitions")
-    for col in ("id", "kind", "name"):
-        t.add_column(col)
-    for tr in _client().transitions():
-        t.add_row(tr["id"], tr["kind"], tr["name"])
-    _console().print(t)
+    rows = _client().transitions()
+    cli_output.emit_table(
+        rows,
+        ("id", "kind", "name"),
+        lambda tr: (tr["id"], tr["kind"], tr["name"]),
+        title="Transitions",
+        args=args,
+    )
     return 0
 
 
 def _templates(args: argparse.Namespace) -> int:
-    from rich.table import Table
+    from video_studio import cli_output
 
-    t = Table(title="Templates")
-    for col in ("id", "name", "description"):
-        t.add_column(col)
-    for tpl in _client().templates():
-        t.add_row(tpl["id"], tpl["name"], tpl["description"])
-    _console().print(t)
+    rows = _client().templates()
+    cli_output.emit_table(
+        rows,
+        ("id", "name", "description"),
+        lambda tpl: (tpl["id"], tpl["name"], tpl["description"]),
+        title="Templates",
+        args=args,
+    )
     return 0
 
 
 def _voices(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
+
     c = _client()
     if args.preview:
         dest = c.voice_preview(args.preview, Path(args.out) / f"voice-{args.preview}.wav")
-        _console().print(f"saved preview to {dest}")
-        if args.play and sys.platform == "darwin":
+        cli_output.emit(
+            {"voice": args.preview, "path": str(dest)},
+            lambda: _console().print(f"saved preview to {dest}"),
+            args=args,
+            quiet_value=str(dest),
+        )
+        if args.play and sys.platform == "darwin" and not cli_output.is_json(args):
             import subprocess
 
             subprocess.run(["afplay", str(dest)], check=False)
         return 0
-    from rich.table import Table
-
     voices = c.voices()
-    if not voices:
-        _console().print("No selectable voices: the server narrates with espeak (set VS_TTS_PROVIDER=kokoro).")
-        return 0
-    t = Table(title="Voices")
-    for col in ("id", "name", "language", "gender"):
-        t.add_column(col)
-    for v in voices:
-        t.add_row(v["id"], v["name"], v["language_name"], v["gender"])
-    _console().print(t)
+    cli_output.emit_table(
+        voices,
+        ("id", "name", "language", "gender"),
+        lambda v: (v["id"], v["name"], v["language_name"], v["gender"]),
+        title="Voices",
+        empty_message="No selectable voices: the server narrates with espeak (set VS_TTS_PROVIDER=kokoro).",
+        args=args,
+    )
     return 0
 
 
@@ -1176,12 +1352,18 @@ def _add_visuals_arg(p: argparse.ArgumentParser) -> None:
 
 
 def _visuals(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
+
     console = _console()
     info = _client().visuals()
-    for o in info["options"]:
-        mark = " (default)" if o["id"] == info["default"] else ""
-        state = "" if o["available"] else " [dim]not available[/]"
-        console.print(f"[bold]{o['id']}[/]{mark}  {o['name']}{state}  ·  {o['cost_note']}")
+
+    def _render_human() -> None:
+        for o in info["options"]:
+            mark = " (default)" if o["id"] == info["default"] else ""
+            state = "" if o["available"] else " [dim]not available[/]"
+            console.print(f"[bold]{o['id']}[/]{mark}  {o['name']}{state}  ·  {o['cost_note']}")
+
+    cli_output.emit(info, _render_human, args=args, quiet_value=str(info.get("default", "")))
     return 0
 
 
@@ -1207,48 +1389,76 @@ def _add_caption_args(p: argparse.ArgumentParser, local: bool = False) -> None:
 
 
 def _caption_styles(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
+
     c = _client()
     if args.preview:
         dest = c.caption_style_preview(args.preview, Path(args.out) / f"caption-style-{args.preview}.png")
-        _console().print(f"saved preview to {dest}")
+        cli_output.emit(
+            {"style": args.preview, "path": str(dest)},
+            lambda: _console().print(f"saved preview to {dest}"),
+            args=args,
+            quiet_value=str(dest),
+        )
         return 0
-    from rich.table import Table
-
-    t = Table(title="Caption styles")
-    for col in ("id", "name", "animation", "position", "box", "emoji", "description"):
-        t.add_column(col)
-    for s in c.caption_styles():
-        t.add_row(
-            s["id"], s["name"], s["animation"], s["position"], "yes" if s["box"] else "", "yes" if s["emoji"] else "",
+    rows = c.caption_styles()
+    cli_output.emit_table(
+        rows,
+        ("id", "name", "animation", "position", "box", "emoji", "description"),
+        lambda s: (
+            s["id"],
+            s["name"],
+            s["animation"],
+            s["position"],
+            "yes" if s["box"] else "",
+            "yes" if s["emoji"] else "",
             s["description"],
-        )  # fmt: skip
-    _console().print(t)
+        ),  # fmt: skip
+        title="Caption styles",
+        args=args,
+    )
     return 0
 
 
 def _fonts(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
+
     c, console = _client(), _console()
     if args.fcmd == "upload":
         font = c.upload_caption_font(Path(args.file).expanduser(), args.license, args.name or "")
-        console.print(f"uploaded font [magenta]{font['id']}[/] ({font['family']}); use --caption-font {font['id']}")
+        cli_output.emit(
+            font,
+            lambda: console.print(
+                f"uploaded font [magenta]{font['id']}[/] ({font['family']}); use --caption-font {font['id']}"
+            ),
+            args=args,
+            quiet_value=font["id"],
+        )
         return 0
     if args.fcmd == "delete":
         font = c.delete_caption_font(args.font_id)
-        console.print(f"deleted font {font['id']} ({font['name']})")
+        cli_output.emit(
+            font,
+            lambda: console.print(f"deleted font {font['id']} ({font['name']})"),
+            args=args,
+            quiet_value=font["id"],
+        )
         return 0
-    from rich.table import Table
-
-    t = Table(title="Caption fonts")
-    for col in ("id", "name", "family", "format", "size", "license"):
-        t.add_column(col)
-    for f in c.caption_fonts():
-        t.add_row(f["id"], f["name"], f["family"], f["format"], str(f["size_bytes"]), f["license_attestation"][:40])
-    console.print(t)
+    rows = c.caption_fonts()
+    cli_output.emit_table(
+        rows,
+        ("id", "name", "family", "format", "size", "license"),
+        lambda f: (f["id"], f["name"], f["family"], f["format"], str(f["size_bytes"]), f["license_attestation"][:40]),
+        title="Caption fonts",
+        args=args,
+    )
     return 0
 
 
 def _channels(args: argparse.Namespace) -> int:
     import json
+
+    from video_studio import cli_output
 
     c, console = _client(), _console()
     config = json.loads(Path(args.config).expanduser().read_text()) if getattr(args, "config", None) else None
@@ -1260,20 +1470,32 @@ def _channels(args: argparse.Namespace) -> int:
             ch = c.create_channel({"slug": args.slug, "name": args.name or args.slug, **body})
         else:
             ch = c.update_channel(args.profile_id, body)
-        console.print(f"channel [magenta]{ch['id']}[/] {ch['slug']} version {ch['version']}")
+        cli_output.emit(
+            ch,
+            lambda: console.print(f"channel [magenta]{ch['id']}[/] {ch['slug']} version {ch['version']}"),
+            args=args,
+            quiet_value=ch["id"],
+        )
         return 0
     if args.ccmd == "show":
-        console.print_json(json.dumps(c.channel(args.profile_id)))
+        ch = c.channel(args.profile_id)
+        cli_output.emit(ch, lambda: console.print_json(json.dumps(ch)), args=args, quiet_value=ch.get("id"))
         return 0
-    from rich.table import Table
-
-    t = Table(title="Channels")
-    for col in ("id", "slug", "name", "version", "youtube channel", "credential"):
-        t.add_column(col)
-    for ch in c.channels():
-        connected = "connected" if ch["credential"]["connected"] else ""
-        t.add_row(ch["id"], ch["slug"], ch["name"], str(ch["version"]), ch["youtube_channel_id"] or "", connected)
-    console.print(t)
+    rows = c.channels()
+    cli_output.emit_table(
+        rows,
+        ("id", "slug", "name", "version", "youtube channel", "credential"),
+        lambda ch: (
+            ch["id"],
+            ch["slug"],
+            ch["name"],
+            str(ch["version"]),
+            ch["youtube_channel_id"] or "",
+            "connected" if ch["credential"]["connected"] else "",
+        ),
+        title="Channels",
+        args=args,
+    )
     return 0
 
 
@@ -1315,16 +1537,16 @@ def _publication_metadata(args: argparse.Namespace) -> dict:
 def _publications(args: argparse.Namespace) -> int:
     import json
 
+    from video_studio import cli_output
+
     c, console = _client(), _console()
     cmd = args.pcmd
     if cmd == "list":
-        from rich.table import Table
-
-        t = Table(title="Publications")
-        for col in ("id", "state", "title", "version", "publish at (channel time)", "video", "last error"):
-            t.add_column(col)
-        for pub in c.publications(channel_id=args.channel, state=args.state, limit=args.limit):
-            t.add_row(
+        rows = c.publications(channel_id=args.channel, state=args.state, limit=args.limit)
+        cli_output.emit_table(
+            rows,
+            ("id", "state", "title", "version", "publish at (channel time)", "video", "last error"),
+            lambda pub: (
                 pub["id"],
                 pub["state"],
                 str(pub["metadata"].get("title", ""))[:40],
@@ -1332,12 +1554,17 @@ def _publications(args: argparse.Namespace) -> int:
                 pub.get("publish_at_local") or "",
                 pub.get("external_video_id") or "",
                 (pub.get("last_error") or "")[:40],
-            )
-        console.print(t)
+            ),
+            title="Publications",
+            args=args,
+        )
         return 0
     if cmd == "show":
-        console.print_json(json.dumps(c.publication(args.pub_id)))
+        pub = c.publication(args.pub_id)
+        cli_output.emit(pub, lambda: console.print_json(json.dumps(pub)), args=args, quiet_value=pub.get("id"))
         return 0
+    out_payload: dict | None = None
+    note: str | None = None
     if cmd == "create":
         body = {"job_id": args.job_id, **_publication_metadata(args)}
         if args.channel:
@@ -1356,10 +1583,16 @@ def _publications(args: argparse.Namespace) -> int:
         # Approve exactly the video and metadata version shown here; a later edit makes the server refuse it.
         pub = c.publication(args.pub_id)
         meta = pub["metadata"]
-        console.print(f"title: {meta.get('title', '')}")
-        console.print(f"privacy: {meta.get('privacy', '')}  publish at: {pub.get('publish_at_local') or 'on upload'}")
-        console.print(f"metadata version {pub['metadata_version']}, video sha256 {pub['artifact_sha256']}")
+        if not cli_output.is_json(args) and not cli_output.is_quiet(args):
+            console.print(f"title: {meta.get('title', '')}")
+            console.print(
+                f"privacy: {meta.get('privacy', '')}  publish at: {pub.get('publish_at_local') or 'on upload'}"
+            )
+            console.print(f"metadata version {pub['metadata_version']}, video sha256 {pub['artifact_sha256']}")
         if not args.yes:
+            cli_output.require_interactive(
+                "confirmation required: pass --yes when running with --no-input or without a TTY", args=args
+            )
             answer = input("Type 'approve' to let the worker upload this exact video and metadata: ")
             if answer.strip().lower() != "approve":
                 console.print("not approved")
@@ -1367,10 +1600,9 @@ def _publications(args: argparse.Namespace) -> int:
         body = {"metadata_version": pub["metadata_version"], "artifact_sha256": pub["artifact_sha256"]}
         pub = c.publication_action(args.pub_id, "approve", body)
     elif cmd == "cancel":
-        out = c.publication_action(args.pub_id, "cancel")
-        pub = out["publication"]
-        if out.get("note"):
-            console.print(out["note"])
+        out_payload = c.publication_action(args.pub_id, "cancel")
+        pub = out_payload["publication"]
+        note = out_payload.get("note")
     elif cmd == "resolve":
         if bool(args.video_id) == bool(args.confirmed_absent):
             raise SystemExit("give exactly one of --video-id or --confirmed-absent")
@@ -1378,19 +1610,34 @@ def _publications(args: argparse.Namespace) -> int:
         pub = c.publication_action(args.pub_id, "resolve", body)
     else:  # submit, reconcile
         pub = c.publication_action(args.pub_id, cmd)
-    console.print(_publication_line(pub))
-    if pub.get("last_error"):
-        console.print(f"last error: {pub['last_error']}")
+
+    def _render_human() -> None:
+        if note:
+            console.print(note)
+        console.print(_publication_line(pub))
+        if pub.get("last_error"):
+            console.print(f"last error: {pub['last_error']}")
+
+    cli_output.emit(out_payload if out_payload is not None else pub, _render_human, args=args, quiet_value=pub["id"])
     return 0
 
 
 def _cancel(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
+
     job = _client().cancel(args.job_id)
-    _console().print(f"job {job['id'][:8]} -> {job['status']}")
+    cli_output.emit(
+        job,
+        lambda: _console().print(f"job {job['id'][:8]} -> {job['status']}"),
+        args=args,
+        quiet_value=job["id"],
+    )
     return 0
 
 
 def _purge(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
+
     console = _console()
     question = (
         f"Have you downloaded and saved job {args.job_id[:8]}? Its video will be deleted from the "
@@ -1399,7 +1646,12 @@ def _purge(args: argparse.Namespace) -> int:
     if not confirm_delete(console, question, args.yes):
         return 1
     job = _client().purge(args.job_id)
-    console.print(f"job {job['id'][:8]}: files deleted from the server at {job['purged_at']}")
+    cli_output.emit(
+        job,
+        lambda: console.print(f"job {job['id'][:8]}: files deleted from the server at {job['purged_at']}"),
+        args=args,
+        quiet_value=job["id"],
+    )
     return 0
 
 
@@ -1413,35 +1665,58 @@ def _client_for(url: str, key: str):
 
 
 def _confirm(prompt: str, word: str) -> bool:
+    from video_studio import cli_output
+
+    cli_output.require_interactive("confirmation required: pass --yes when running with --no-input or without a TTY")
     return input(f"{prompt} Type '{word}' to confirm: ").strip().lower() == word
 
 
 def _keys_list(args: argparse.Namespace) -> int:
-    from rich.table import Table
+    from video_studio import cli_output
 
-    table = Table("id", "created", "status")
-    for k in _client().keys():
-        state = "revoked " + k["revoked_at"][:19] if k["revoked_at"] else "active"
-        table.add_row(k["id"], k["created_at"][:19], state + (" (in use)" if k["current"] else ""))
-    _console().print(table)
+    rows = _client().keys()
+    cli_output.emit_table(
+        rows,
+        ("id", "created", "status"),
+        lambda k: (
+            k["id"],
+            k["created_at"][:19],
+            ("revoked " + k["revoked_at"][:19] if k["revoked_at"] else "active")
+            + (" (in use)" if k["current"] else ""),
+        ),
+        args=args,
+    )
     return 0
 
 
 def _keys_create(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
+
     made = _client().create_key()
     console = _console()
-    console.print(f"[green]created key[/] {made['id']} — the key is shown once, store it now:")
-    console.print(made["api_key"], markup=False, highlight=False, soft_wrap=True)
+
+    def _render_human() -> None:
+        console.print(f"[green]created key[/] {made['id']} — the key is shown once, store it now:")
+        console.print(made["api_key"], markup=False, highlight=False, soft_wrap=True)
+
+    cli_output.emit(made, _render_human, args=args, quiet_value=made["api_key"])
     return 0
 
 
 def _keys_revoke(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
+
     console = _console()
     if not args.yes and not _confirm(f"Revoke API key {args.key_id}? Calls made with it will fail at once.", "revoke"):
         console.print("not revoked")
         return 1
     key = _client().revoke_key(args.key_id, confirm_self=args.confirm_self)
-    console.print(f"key {key['id']} revoked at {key['revoked_at']}")
+    cli_output.emit(
+        key,
+        lambda: console.print(f"key {key['id']} revoked at {key['revoked_at']}"),
+        args=args,
+        quiet_value=key["id"],
+    )
     return 0
 
 
@@ -1575,15 +1850,27 @@ def _demo(args: argparse.Namespace) -> int:
     except (ClientError, OSError) as exc:
         check("no client errors", False, str(exc))
 
-    t = Table(title="End-to-end check")
-    t.add_column("check")
-    t.add_column("result")
-    t.add_column("detail", style="dim")
-    for name, ok, detail in checks:
-        t.add_row(name, "[green]PASS[/]" if ok else "[red]FAIL[/]", detail)
-    console.print(t)
     passed = all(ok for _, ok, _ in checks)
-    console.print(f"[bold {'green' if passed else 'red'}]{sum(ok for _, ok, _ in checks)}/{len(checks)} passed[/]")
+    from video_studio import cli_output
+
+    def _render_human() -> None:
+        t = Table(title="End-to-end check")
+        t.add_column("check")
+        t.add_column("result")
+        t.add_column("detail", style="dim")
+        for name, ok, detail in checks:
+            t.add_row(name, "[green]PASS[/]" if ok else "[red]FAIL[/]", detail)
+        console.print(t)
+        console.print(f"[bold {'green' if passed else 'red'}]{sum(ok for _, ok, _ in checks)}/{len(checks)} passed[/]")
+
+    cli_output.emit(
+        {
+            "passed": passed,
+            "checks": [{"name": name, "ok": ok, "detail": detail} for name, ok, detail in checks],
+        },
+        _render_human,
+        args=args,
+    )
     return 0 if passed else 1
 
 
@@ -1644,23 +1931,61 @@ def _has_extra_words(parser: argparse.ArgumentParser, argv: list[str]) -> bool:
     return bool(extras) and not any(token.startswith("-") for token in extras)
 
 
+_ROOT_VALUE_OPTIONS = frozenset({"--url", "--api-key", "--idempotency-key"})
+_GLOBAL_BOOL_FLAGS = ("--json", "--no-input", "--quiet", "--no-color")
+_GLOBAL_VALUE_FLAGS = (
+    ("--url", "url"),
+    ("--api-key", "api_key"),
+    ("--idempotency-key", "idempotency_key"),
+)
+
+
+def _first_positional_index(argv: list[str]) -> int | None:
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--":
+            return i + 1 if i + 1 < len(argv) else None
+        if arg in _ROOT_VALUE_OPTIONS:
+            i += 2
+            continue
+        if arg.startswith("-"):
+            i += 1
+            continue
+        return i
+    return None
+
+
 def _route_free_text(
-    argv: list[str], commands: set[str], parser: argparse.ArgumentParser | None = None
+    argv: list[str],
+    commands: set[str],
+    parser: argparse.ArgumentParser | None = None,
+    *,
+    allow_free_text: bool = True,
 ) -> tuple[list[str], str | None]:
     """Free text is a request to the agent. A sentence starts with the agent when its first word is not a command and
     more than one word follows (or it is quoted), and when its first word is a command or alias that does not parse
     with the words after it (`show me my videos`, `download the last video`): the whole sentence runs as `ask`. A
     single bare word or a command typo (`mkae`, `download`, `lsit`) is never a prompt: it stays a command error, with a
-    did-you-mean hint when close to a command name. Returns (argv, hint)."""
-    first = next((i for i, token in enumerate(argv) if not token.startswith("-")), None)
+    did-you-mean hint when close to a command name. When `allow_free_text` is False (`--no-input`, `--json`, or non-TTY
+    stdin), mistyped or unknown subcommands are never hijacked into `ask`. Returns (argv, hint)."""
+    first = _first_positional_index(argv)
     if first is None:
         return argv, None
     word = argv[first]
     words_after = sum(1 for token in argv[first + 1 :] if not token.startswith("-"))
     if word in commands:
-        if parser is None or words_after < 2 or not _has_extra_words(parser, argv):
+        if not allow_free_text or parser is None or words_after < 2 or not _has_extra_words(parser, argv):
             return argv, None
         return [*argv[:first], "ask", *argv[first:]], None
+    if not allow_free_text:
+        if word in _COMMAND_ALIASES:
+            return argv, f"invalid choice: '{word}'. Did you mean '{_COMMAND_ALIASES[word]}'?"
+        near = difflib.get_close_matches(word, sorted(commands | set(_COMMAND_ALIASES)), n=1, cutoff=0.5)
+        if near:
+            target = _COMMAND_ALIASES.get(near[0], near[0])
+            return argv, f"invalid choice: '{word}'. Did you mean '{target}'?"
+        return argv, None
     if " " not in word:
         if word in _COMMAND_ALIASES:
             if words_after >= 2:
@@ -1675,7 +2000,58 @@ def _route_free_text(
     return [*argv[:first], "ask", *argv[first:]], None
 
 
+class _StudioArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str):
+        from video_studio import cli_output
+
+        if cli_output.current_context().json_mode:
+            cli_output.emit_usage_error(message, json_mode=True)
+            self.exit(cli_output.EXIT_USAGE)
+        super().error(message)
+
+
+def _attach_global_options(root: argparse.ArgumentParser) -> None:
+    """Attach global harness flags to every subparser with default=SUPPRESS so flags work before or after commands."""
+    stack: list[argparse.ArgumentParser] = []
+    for action in root._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            stack.extend(action.choices.values())
+
+    seen: set[int] = set()
+    while stack:
+        p = stack.pop()
+        if id(p) in seen:
+            continue
+        seen.add(id(p))
+
+        existing_opts: dict[str, argparse.Action] = {}
+        for action in p._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                stack.extend(action.choices.values())
+            for opt in action.option_strings:
+                existing_opts[opt] = action
+
+        for flag in _GLOBAL_BOOL_FLAGS:
+            if flag in existing_opts:
+                existing_opts[flag].default = argparse.SUPPRESS
+            else:
+                p.add_argument(flag, action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+
+        for flag, dest in _GLOBAL_VALUE_FLAGS:
+            if flag in existing_opts:
+                act = existing_opts[flag]
+                if not act.required:
+                    act.default = argparse.SUPPRESS
+            else:
+                p.add_argument(flag, dest=dest, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+
+
 def _menu(args: argparse.Namespace) -> int:
+    from video_studio import cli_output
+
+    cli_output.require_interactive(
+        "interactive menu requires a TTY (cannot run with --no-input or without a TTY)", args=args
+    )
     from video_studio.menu.app import run
 
     return run(no_color=args.no_color)
@@ -1683,7 +2059,7 @@ def _menu(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     """The whole CLI parser: built-in commands and every group module. `main` runs it; tests parse with it."""
-    parser = argparse.ArgumentParser(
+    parser = _StudioArgumentParser(
         prog="video-studio",
         description="Video Studio CLI. Run with no command for the interactive app.",
         epilog=MAIN_EPILOG,
@@ -1691,13 +2067,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--no-color", action="store_true", help="no colors (same as NO_COLOR=1)")
+    parser.add_argument("--json", action="store_true", default=False, help="machine-readable JSON output on stdout")
+    parser.add_argument(
+        "--no-input",
+        action="store_true",
+        default=False,
+        help="never prompt interactively; fail instead (also automatic when stdin is not a TTY)",
+    )
+    parser.add_argument("--url", default=None, metavar="URL", help="override API URL (VS_API_URL / config)")
+    parser.add_argument(
+        "--api-key", dest="api_key", default=None, metavar="KEY", help="override API key (VS_API_KEY / config)"
+    )
+    parser.add_argument(
+        "--idempotency-key",
+        dest="idempotency_key",
+        default=None,
+        metavar="KEY",
+        help="Idempotency-Key header sent on POST-creating commands",
+    )
+    parser.add_argument("--quiet", action="store_true", default=False, help="suppress non-essential output")
     sub = parser.add_subparsers(dest="cmd")
 
     p = sub.add_parser("menu", help="Open the interactive full-screen app (the default with no command)")
     p.set_defaults(func=_menu)
 
     p = sub.add_parser("login", help="Save API URL and key")
-    p.add_argument("--url", default="http://localhost:8080")
+    p.add_argument("--url", default=argparse.SUPPRESS, help="API URL (default: http://localhost:8080)")
     p.add_argument("--key", help="API key (prompted if omitted)")
     p.set_defaults(func=_login)
 
@@ -1705,7 +2100,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("topic")
     p.add_argument("--out", default="videos")
     p.add_argument("--open", action="store_true", help="Open the MP4 when done (macOS)")
-    p.add_argument("--idempotency-key")
+    p.add_argument("--idempotency-key", default=argparse.SUPPRESS)
+    p.add_argument(
+        "--wait",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="wait for the job to finish (use --no-wait to return immediately)",
+    )
     p.add_argument("--script-file", help="narrate this UTF-8 text file instead of a written script; topic = title")
     p.add_argument(
         "--template",
@@ -1765,6 +2166,12 @@ def build_parser() -> argparse.ArgumentParser:
     _add_visuals_arg(p)
     p.add_argument("--download", action="store_true")
     p.add_argument("--out", default="videos")
+    p.add_argument(
+        "--wait",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="wait for the batch to finish (use --no-wait to return immediately)",
+    )
     p.set_defaults(func=_batch)
 
     p = sub.add_parser("clips", help="Find the best short clips in a long video's SRT transcript")
@@ -1819,6 +2226,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--preset", required=True, choices=["vertical", "square", "landscape"])
     p.add_argument("--out", default="videos")
     p.add_argument("--open", action="store_true")
+    p.add_argument(
+        "--wait",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="wait for the export to finish (use --no-wait to return immediately)",
+    )
     p.set_defaults(func=_export)
 
     p = sub.add_parser("experiment", help="A/B test templates on one topic")
@@ -2082,35 +2495,61 @@ def build_parser() -> argparse.ArgumentParser:
     fa_bind.set_defaults(func=_fish_agent)
 
     _register_groups(sub)
+    _attach_global_options(parser)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
-    argv, hint = _route_free_text(list(sys.argv[1:] if argv is None else argv), set(sub.choices), parser)
-    if hint:
-        parser.error(hint)
-    args = parser.parse_args(argv)
-    if args.no_color:
-        import os
+    from video_studio import cli_output
 
-        os.environ["NO_COLOR"] = "1"
-    if args.cmd is None:
-        args.func = _menu
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    pre_json = "--json" in raw_argv
+    pre_no_input = "--no-input" in raw_argv
+    cli_output.set_context(json_mode=pre_json, explicit_no_input=pre_no_input)
+
     try:
-        return args.func(args)
-    except KeyboardInterrupt:
-        return 130
-    except Exception as exc:
-        from video_studio.client import ClientError
-        from video_studio.fish_agent import FishAgentError
-        from video_studio.youtube import PublishError
+        parser = build_parser()
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        allow_free_text = not (pre_json or pre_no_input or not cli_output.stdin_is_tty())
+        routed_argv, hint = _route_free_text(raw_argv, set(sub.choices), parser, allow_free_text=allow_free_text)
+        if hint:
+            parser.error(hint)
+        args = parser.parse_args(routed_argv)
+        cli_output.set_context(
+            json_mode=bool(getattr(args, "json", False)),
+            explicit_no_input=bool(getattr(args, "no_input", False)),
+            quiet=bool(getattr(args, "quiet", False)),
+            url=getattr(args, "url", None),
+            api_key=getattr(args, "api_key", None),
+            idempotency_key=getattr(args, "idempotency_key", None),
+        )
+        if args.no_color:
+            import os
 
-        if isinstance(exc, ClientError | PublishError | FishAgentError):
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-        raise
+            os.environ["NO_COLOR"] = "1"
+        if args.cmd is None:
+            if cli_output.is_no_input(args) or cli_output.is_json(args):
+                parser.print_help()
+                return cli_output.EXIT_OK
+            args.func = _menu
+        try:
+            return args.func(args)
+        except KeyboardInterrupt:
+            return cli_output.EXIT_INTERRUPTED
+        except cli_output.NoInputError as exc:
+            return cli_output.emit_error(exc, args=args)
+        except Exception as exc:
+            import httpx
+
+            from video_studio.client import ClientError
+            from video_studio.fish_agent import FishAgentError
+            from video_studio.youtube import PublishError
+
+            if isinstance(exc, ClientError | PublishError | FishAgentError | httpx.HTTPError | TimeoutError):
+                return cli_output.emit_error(exc, args=args)
+            raise
+    finally:
+        cli_output.reset_context()
 
 
 if __name__ == "__main__":

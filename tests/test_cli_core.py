@@ -386,6 +386,7 @@ def test_main_no_args_opens_the_interactive_app(monkeypatch):
     from video_studio.menu import app as menu_app
 
     opened = []
+    monkeypatch.setattr("video_studio.cli_output.stdin_is_tty", lambda: True)
     monkeypatch.setattr(menu_app, "run", lambda no_color=False: opened.append(no_color) or 0)
     assert cli.main([]) == 0
     assert opened == [False]
@@ -592,6 +593,7 @@ def test_publications_list_show_create_edit(fake_client_factory, capsys):
 
 
 def test_publications_approve_sends_the_shown_version(fake_client_factory, capsys, monkeypatch):
+    monkeypatch.setattr("video_studio.cli_output.stdin_is_tty", lambda: True)
     c = PubClient()
     fake_client_factory(c)
     monkeypatch.setattr("builtins.input", lambda prompt: "no")
