@@ -12,6 +12,7 @@ Routes:
 from __future__ import annotations
 
 import json
+import logging
 import tempfile
 import time
 import uuid
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -28,6 +30,7 @@ from video_studio.api import DbSession, TenantId
 from video_studio.config import get_settings
 from video_studio.db import TERMINAL, Job, JobStatus
 from video_studio.objectstore import from_settings, object_key
+from video_studio.observability import _REQUEST_ID_RE, request_id_var
 from video_studio.render import RenderError
 from video_studio.render_spec import (
     MAX_RENDER_SPEC_BYTES,
@@ -47,6 +50,18 @@ from video_studio.studio_api import _replay, queue
 from video_studio.usage import TIMELINE_RENDER_KIND
 
 router = APIRouter()
+log = logging.getLogger(__name__)
+
+
+def _resolve_request_id(request: Request) -> str:
+    rid = request_id_var.get()
+    if rid:
+        return rid
+    candidate = request.headers.get("x-request-id")
+    if candidate and _REQUEST_ID_RE.fullmatch(candidate):
+        return candidate
+    return uuid.uuid4().hex
+
 
 RenderIdempotencyKey = Annotated[
     str | None,
@@ -296,6 +311,7 @@ def get_render(
 )
 def get_render_frame(
     render_id: uuid.UUID,
+    request: Request,
     tenant_id: TenantId,
     db: DbSession,
     t: Annotated[float, Query(ge=0.0, description="Timestamp in seconds for the preview frame")] = 0.0,
@@ -337,8 +353,30 @@ def get_render_frame(
             png = render_preview_frame_png(
                 spec, t, db=db, tenant_id=tenant_id, data_dir=settings.data_dir, object_store=store
             )
-    except RenderError as exc:
-        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, str(exc)) from exc
+    except RenderError:
+        rid = _resolve_request_id(request)
+        log.exception(
+            "render frame preview failed (render_id=%s, t=%.3f, request_id=%s)",
+            render_id,
+            t,
+            rid,
+            extra={"render_id": str(render_id), "frame_t": t, "request_id": rid},
+        )
+        safe_message = "frame preview failed"
+        return JSONResponse(
+            {
+                "detail": safe_message,
+                "error": {
+                    "code": "render_failed",
+                    "message": safe_message,
+                    "status": status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    "retryable": True,
+                    "request_id": rid,
+                },
+            },
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            headers={"X-Request-ID": rid},
+        )
 
     return Response(
         content=png,

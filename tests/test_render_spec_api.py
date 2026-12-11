@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import io
+import logging
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -650,6 +652,66 @@ def test_http_frame_refuses_failed_job(api_env):
     assert api_env.client.get(f"/v1/renders/{failed.id}/frame?t=0.5").status_code == 409
 
 
+def test_http_frame_render_error_hides_stderr_and_logs_with_request_id(api_env, monkeypatch, caplog):
+    from video_studio import render_spec_api
+    from video_studio.render import RenderError
+
+    spec = _valid_spec(duration_ms=2000, width=320, height=480)
+    queued = _make_job_obj(api_env.owner.id, spec, job_status=JobStatus.QUEUED)
+    api_env.db.jobs.append(queued)
+
+    secret_stderr = "ffmpeg exited 1: /var/private/tenant-42/secret.mp4: Invalid filter graph"
+
+    def _boom(*_a, **_kw):
+        raise RenderError(secret_stderr)
+
+    monkeypatch.setattr(render_spec_api, "render_preview_frame_png", _boom)
+
+    with caplog.at_level(logging.ERROR, logger="video_studio.render_spec_api"):
+        r = api_env.client.get(
+            f"/v1/renders/{queued.id}/frame",
+            params={"t": 0.5},
+            headers={"X-Request-ID": "req-frame-err-1234"},
+        )
+
+    assert r.status_code == 500
+    assert r.headers["x-request-id"] == "req-frame-err-1234"
+    assert "/var/private/tenant-42" not in r.text
+    assert "Invalid filter graph" not in r.text
+    assert "ffmpeg exited 1" not in r.text
+
+    body = r.json()
+    assert body == {
+        "detail": "frame preview failed",
+        "error": {
+            "code": "render_failed",
+            "message": "frame preview failed",
+            "status": 500,
+            "retryable": True,
+            "request_id": "req-frame-err-1234",
+        },
+    }
+
+    err_records = [rec for rec in caplog.records if rec.name == "video_studio.render_spec_api"]
+    assert len(err_records) == 1
+    assert "req-frame-err-1234" in err_records[0].getMessage()
+    assert getattr(err_records[0], "request_id", None) == "req-frame-err-1234"
+    assert err_records[0].exc_info is not None
+    assert secret_stderr in str(err_records[0].exc_info[1])
+
+    # Without caller X-Request-ID, the generated request ID matches header and envelope.
+    caplog.clear()
+    with caplog.at_level(logging.ERROR, logger="video_studio.render_spec_api"):
+        r2 = api_env.client.get(f"/v1/renders/{queued.id}/frame", params={"t": 0.5})
+    assert r2.status_code == 500
+    body2 = r2.json()
+    generated_rid = r2.headers["x-request-id"]
+    assert generated_rid
+    assert body2["error"]["code"] == "render_failed"
+    assert body2["error"]["request_id"] == generated_rid
+    assert any(generated_rid in rec.getMessage() for rec in caplog.records)
+
+
 # ---------- Client methods tests ----------
 
 
@@ -689,3 +751,21 @@ def test_client_render_methods(tmp_path):
     assert cli.render_frame("r-1", t=1.5, dest=dest) == dest
     assert dest.read_bytes() == png_bytes
     assert len(calls) == 7
+
+
+def test_client_render_spec_schema_uses_fixed_v1_route():
+    seen: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        return httpx.Response(200, json={"schema_version": "1", "type": "object"})
+
+    http = httpx.Client(base_url="http://api.test", transport=httpx.MockTransport(handler))
+    cli = Client(ClientConfig("http://api.test", "k"), http=http)
+
+    sig = inspect.signature(Client.render_spec_schema)
+    assert list(sig.parameters) == ["self"]
+    assert cli.render_spec_schema()["schema_version"] == "1"
+    assert seen == [("GET", "/v1/schemas/render-spec/1")]
+    with pytest.raises(TypeError):
+        cli.render_spec_schema("2")  # type: ignore[call-arg]

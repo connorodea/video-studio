@@ -643,9 +643,9 @@ class Client:
 
     # ---------- declarative timeline renders (/v1/renders) ----------
 
-    def render_spec_schema(self, version: str = "1") -> dict:
-        """Fetch the published JSON Schema for declarative render specs."""
-        return self._check(self._get(f"/v1/schemas/render-spec/{quote(str(version), safe='')}"))
+    def render_spec_schema(self) -> dict:
+        """Fetch the published JSON Schema for declarative render spec v1."""
+        return self._check(self._get("/v1/schemas/render-spec/1"))
 
     def validate_render(self, spec: dict) -> dict:
         """Validate a declarative render spec; returns all errors with RFC 6901 JSON pointers."""
