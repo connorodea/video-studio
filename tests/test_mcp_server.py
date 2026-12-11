@@ -223,7 +223,7 @@ def test_creative_mcp_never_returns_the_signed_download_link():
     api = mock.Mock()
     api.job.return_value = {"kind": "studio_creative_render"}
     api.files.return_value = {"output.mp4": "https://studio.example/v1/media/secret-capability"}
-    receipt = _json(_call(build_server(lambda: api), "job_files", job_id="rendered"))
+    receipt = _json(_call(build_server(lambda: api), "job_files", job_id="11111111-1111-4111-8111-111111111111"))
     assert receipt == {"files": ["output.mp4"]}
 
 
@@ -280,7 +280,7 @@ def test_main_exits_with_a_message_without_credentials(monkeypatch):
     monkeypatch.delenv("VS_API_KEY", raising=False)
     monkeypatch.setattr("video_studio.client.CONFIG_PATH", Path("/nonexistent/config.json"))
     with pytest.raises(SystemExit, match="VS_API_KEY"):
-        main()
+        main(argv=[])
 
 
 def test_suggest_clips_through_the_api(isolated_client, make_tenant):
@@ -448,11 +448,12 @@ def test_every_other_tool_answers_through_the_api(studio, isolated_client, monke
 
 @pytest.mark.parametrize("bad_name", ["../escape.mp4", "nested/escape.mp4", "..", "."])
 def test_download_job_files_refuses_path_traversal_and_symlinks(tmp_path, bad_name):
+    jid = "11111111-1111-4111-8111-111111111111"
     api = mock.Mock()
     api.files.return_value = {bad_name: "https://example.com/file"}
     server = build_server(lambda: api)
     dest = tmp_path / "downloads"
-    res = _call(server, "download_job_files", job_id="j1", dest_dir=str(dest))
+    res = _call(server, "download_job_files", job_id=jid, dest_dir=str(dest))
     assert res.isError and "unsafe download file name" in res.content[0].text
     api.download.assert_not_called()
 
@@ -461,6 +462,6 @@ def test_download_job_files_refuses_path_traversal_and_symlinks(tmp_path, bad_na
     outside.write_bytes(b"keep")
     (dest / "output.mp4").symlink_to(outside)
     api.files.return_value = {"output.mp4": "https://example.com/file"}
-    sym_res = _call(server, "download_job_files", job_id="j1", dest_dir=str(dest))
+    sym_res = _call(server, "download_job_files", job_id=jid, dest_dir=str(dest))
     assert sym_res.isError and "outside destination" in sym_res.content[0].text
     api.download.assert_not_called()

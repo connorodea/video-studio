@@ -16,7 +16,18 @@ pytest.importorskip("mcp")
 from mcp.shared.memory import create_connected_server_and_client_session  # noqa: E402
 
 from video_studio.client import Client, ClientConfig, ClientError  # noqa: E402
-from video_studio.mcp_server import _parse_args, build_server, format_tool_error, main  # noqa: E402
+from video_studio.mcp_server import (  # noqa: E402
+    _build_api_path,
+    _parse_args,
+    _validate_asset_name,
+    _validate_choice,
+    _validate_identifier,
+    _validate_slug_id,
+    _validate_uuid,
+    build_server,
+    format_tool_error,
+    main,
+)
 
 
 def _server(client, headers):
@@ -107,7 +118,7 @@ def test_mcp_tool_error_envelope_over_session():
     api = mock.Mock()
     api.job.side_effect = ClientError("HTTP 429: concurrency limit reached", status=429, retry_after=30.0)
     server = build_server(lambda: api)
-    err = _err(_call(server, "job_status", job_id="j1"))
+    err = _err(_call(server, "job_status", job_id="11111111-1111-4111-8111-111111111111"))
     assert err == {
         "code": "concurrency_limit",
         "message": "HTTP 429: concurrency limit reached",
@@ -411,43 +422,57 @@ def test_agent_and_remaining_tools_delegate_to_client(tmp_path):
     font_file = tmp_path / "demo.ttf"
     font_file.write_bytes(b"font-bytes")
 
-    assert _json(_call(server, "edit_job_captions", job_id="j1", captions=[{"index": 0, "text": "Hi"}])) == {"id": "j2"}
-    assert _json(_call(server, "translate_job_captions", job_id="j1", language="es")) == {"id": "j3"}
-    assert _json(_call(server, "export_job", job_id="j1", preset="square")) == {"id": "j4"}
-    assert _json(_call(server, "purge_job", job_id="j1"))["purged"] is True
-    assert _json(_call(server, "get_job_webhook", job_id="j1"))["status"] == "delivered"
-    assert _json(_call(server, "get_caption_font", font_id="f1"))["id"] == "f1"
+    jid = "11111111-1111-4111-8111-111111111101"
+    fid1 = "11111111-1111-4111-8111-111111111102"
+    fid2 = "11111111-1111-4111-8111-111111111103"
+    pid = "11111111-1111-4111-8111-111111111104"
+    ncid = "11111111-1111-4111-8111-111111111105"
+    cid = "11111111-1111-4111-8111-111111111106"
+    rid = "11111111-1111-4111-8111-111111111107"
+    oid = "11111111-1111-4111-8111-111111111108"
+    sid = "11111111-1111-4111-8111-111111111109"
+    aid = "11111111-1111-4111-8111-111111111110"
+    pubid = "11111111-1111-4111-8111-111111111111"
+    chid = "11111111-1111-4111-8111-111111111112"
+    cmid = "11111111-1111-4111-8111-111111111113"
+
+    assert _json(_call(server, "edit_job_captions", job_id=jid, captions=[{"index": 0, "text": "Hi"}])) == {"id": "j2"}
+    assert _json(_call(server, "translate_job_captions", job_id=jid, language="es")) == {"id": "j3"}
+    assert _json(_call(server, "export_job", job_id=jid, preset="square")) == {"id": "j4"}
+    assert _json(_call(server, "purge_job", job_id=jid))["purged"] is True
+    assert _json(_call(server, "get_job_webhook", job_id=jid))["status"] == "delivered"
+    assert _json(_call(server, "get_caption_font", font_id=fid1))["id"] == "f1"
     assert _json(
         _call(server, "upload_caption_font", file_path=str(font_file), license_attestation="SIL Open Font License 1.1")
     ) == {"id": "f2"}
-    assert _json(_call(server, "delete_caption_font", font_id="f2"))["id"] == "f2"
+    assert _json(_call(server, "delete_caption_font", font_id=fid2))["id"] == "f2"
 
     assert _json(
         _call(
             server,
             "compose_project_sources",
-            project_id="p1",
+            project_id=pid,
             name="Cut",
             graph={"width": 1080, "height": 1920, "clips": [{"asset_id": "a1"}]},
             idempotency_key="comp-1",
         )
     ) == {"ok": True}
     assert _json(
-        _call(server, "render_named_composition", project_id="p1", composition_id="nc1", idempotency_key="nc-1")
+        _call(server, "render_named_composition", project_id=pid, composition_id=ncid, idempotency_key="nc-1")
     ) == {"ok": True}
     assert _json(
         _call(
             server,
             "submit_editing_workflow_stage",
-            project_id="p1",
-            stage_input={"stage": "cut", "expected_revision": 1, "render_job_id": "j1"},
+            project_id=pid,
+            stage_input={"stage": "cut", "expected_revision": 1, "render_job_id": jid},
         )
     ) == {"ok": True}
     assert _json(
         _call(
             server,
             "approve_editing_workflow_stage",
-            project_id="p1",
+            project_id=pid,
             stage="look",
             expected_revision=2,
             artifact_sha256="a" * 64,
@@ -455,28 +480,23 @@ def test_agent_and_remaining_tools_delegate_to_client(tmp_path):
     ) == {"ok": True}
 
     assert _json(_call(server, "create_agent_conversation", title="Daily"))["id"] == "c1"
-    assert _json(_call(server, "get_agent_conversation", conversation_id="c1"))["id"] == "c1"
-    assert _json(_call(server, "send_agent_message", conversation_id="c1", text="Make a video"))["run"]["id"] == "r1"
-    assert _json_list(_call(server, "list_agent_events", conversation_id="c1", after=0)) == [{"seq": 1}]
-    assert _json_list(_call(server, "list_agent_runs", conversation_id="c1")) == [{"id": "r1"}]
-    assert _json(_call(server, "interrupt_agent_run", conversation_id="c1", run_id="r1"))["status"] == "stopping"
+    assert _json(_call(server, "get_agent_conversation", conversation_id=cid))["id"] == "c1"
+    assert _json(_call(server, "send_agent_message", conversation_id=cid, text="Make a video"))["run"]["id"] == "r1"
+    assert _json_list(_call(server, "list_agent_events", conversation_id=cid, after=0)) == [{"seq": 1}]
+    assert _json_list(_call(server, "list_agent_runs", conversation_id=cid)) == [{"id": "r1"}]
+    assert _json(_call(server, "interrupt_agent_run", conversation_id=cid, run_id=rid))["status"] == "stopping"
     assert (
-        _json(_call(server, "steer_agent_run", conversation_id="c1", run_id="r1", text="Shorter"))["steers_waiting"]
-        == 1
+        _json(_call(server, "steer_agent_run", conversation_id=cid, run_id=rid, text="Shorter"))["steers_waiting"] == 1
     )
-    assert (
-        _json(_call(server, "answer_agent_run", conversation_id="c1", run_id="r1", approve=True))["run"]["id"] == "r1"
-    )
-    assert _json_list(_call(server, "list_agent_actions", conversation_id="c1", run_id="r1")) == [
-        {"tool": "create_job"}
-    ]
-    assert _json_list(_call(server, "get_agent_trace", conversation_id="c1")) == [{"run": {"id": "r1"}, "events": []}]
-    assert _json_list(_call(server, "list_agent_outcomes", conversation_id="c1")) == [{"id": "o1"}]
-    assert _json(_call(server, "cancel_agent_outcome", conversation_id="c1", outcome_id="o1"))["status"] == "cancelled"
-    assert _json(_call(server, "set_agent_grants", conversation_id="c1", tools=["purge_job"]))["granted_tools"] == [
+    assert _json(_call(server, "answer_agent_run", conversation_id=cid, run_id=rid, approve=True))["run"]["id"] == "r1"
+    assert _json_list(_call(server, "list_agent_actions", conversation_id=cid, run_id=rid)) == [{"tool": "create_job"}]
+    assert _json_list(_call(server, "get_agent_trace", conversation_id=cid)) == [{"run": {"id": "r1"}, "events": []}]
+    assert _json_list(_call(server, "list_agent_outcomes", conversation_id=cid)) == [{"id": "o1"}]
+    assert _json(_call(server, "cancel_agent_outcome", conversation_id=cid, outcome_id=oid))["status"] == "cancelled"
+    assert _json(_call(server, "set_agent_grants", conversation_id=cid, tools=["purge_job"]))["granted_tools"] == [
         "purge_job"
     ]
-    assert _json(_call(server, "set_agent_tool_modes", conversation_id="c1", modes={"create_job": "ask"}))[
+    assert _json(_call(server, "set_agent_tool_modes", conversation_id=cid, modes={"create_job": "ask"}))[
         "tool_modes"
     ] == {"create_job": "ask"}
     assert _json(
@@ -490,18 +510,18 @@ def test_agent_and_remaining_tools_delegate_to_client(tmp_path):
             time_zone="UTC",
         )
     ) == {"id": "s1"}
-    assert _json(_call(server, "get_agent_schedule", schedule_id="s1"))["id"] == "s1"
-    assert _json(_call(server, "pause_agent_schedule", schedule_id="s1"))["status"] == "paused"
-    assert _json(_call(server, "resume_agent_schedule", schedule_id="s1"))["id"] == "s1"
-    assert _json(_call(server, "cancel_agent_schedule", schedule_id="s1"))["id"] == "s1"
-    assert _json_list(_call(server, "list_agent_schedule_occurrences", schedule_id="s1")) == [{"id": "occ1"}]
-    assert _json(_call(server, "mark_agent_alert_read", alert_id="a1"))["id"] == "a1"
+    assert _json(_call(server, "get_agent_schedule", schedule_id=sid))["id"] == "s1"
+    assert _json(_call(server, "pause_agent_schedule", schedule_id=sid))["status"] == "paused"
+    assert _json(_call(server, "resume_agent_schedule", schedule_id=sid))["id"] == "s1"
+    assert _json(_call(server, "cancel_agent_schedule", schedule_id=sid))["id"] == "s1"
+    assert _json_list(_call(server, "list_agent_schedule_occurrences", schedule_id=sid)) == [{"id": "occ1"}]
+    assert _json(_call(server, "mark_agent_alert_read", alert_id=aid))["id"] == "a1"
 
-    assert _json(_call(server, "get_publication", pub_id="p1"))["id"] == "p1"
-    assert _json(_call(server, "create_publication", job_id="j1", channel_id="ch1"))["id"] == "p1"
-    assert _json(_call(server, "update_publication", pub_id="p1", title="Updated"))["title"] == "Updated"
-    assert _json(_call(server, "publication_action", pub_id="p1", action="submit"))["state"] == "submitted"
-    assert _json(_call(server, "get_commission", commission_id="cm1"))["id"] == "cm1"
+    assert _json(_call(server, "get_publication", pub_id=pubid))["id"] == "p1"
+    assert _json(_call(server, "create_publication", job_id=jid, channel_id=chid))["id"] == "p1"
+    assert _json(_call(server, "update_publication", pub_id=pubid, title="Updated"))["title"] == "Updated"
+    assert _json(_call(server, "publication_action", pub_id=pubid, action="submit"))["state"] == "submitted"
+    assert _json(_call(server, "get_commission", commission_id=cmid))["id"] == "cm1"
 
 
 # ---------- Streamable HTTP transport & CLI args ----------
@@ -601,7 +621,10 @@ def test_streamable_http_transport_serves_list_call_and_structured_errors():
                         "jsonrpc": "2.0",
                         "id": 4,
                         "method": "tools/call",
-                        "params": {"name": "job_status", "arguments": {"job_id": "missing"}},
+                        "params": {
+                            "name": "job_status",
+                            "arguments": {"job_id": "00000000-0000-0000-0000-000000000000"},
+                        },
                     },
                 )
                 assert err_call.status_code == 200, err_call.text
@@ -626,3 +649,230 @@ def test_every_mcp_tool_is_documented_in_docs_mcp_md():
     missing = [t.name for t in tools if f"`{t.name}`" not in doc]
     assert missing == [], f"MCP tools missing from docs/MCP.md: {missing}"
     assert f"**{len(tools)} tools**" in doc
+
+
+# ---------- security: path injection prevention & argv regression ----------
+
+
+def test_path_validation_helpers_reject_traversal_and_encode_segments():
+    valid_uuid = "12345678-1234-4321-8234-123456789abc"
+    assert _validate_uuid(valid_uuid.upper(), "project_id") == valid_uuid
+    assert _validate_uuid(uuid.UUID(valid_uuid), "project_id") == valid_uuid
+    for bad in (
+        "",
+        "../../keys?x",
+        "../keys",
+        f"{valid_uuid}/../../keys",
+        f"{valid_uuid}?x=1",
+        f"{valid_uuid}#frag",
+        f" {valid_uuid} ",
+        "12345678123443218234123456789abc",  # non-hyphenated rejected
+        "%2e%2e%2fkeys",
+        "not-a-uuid",
+    ):
+        with pytest.raises(ValueError, match="expected UUID"):
+            _validate_uuid(bad, "project_id")
+
+    assert _validate_slug_id("vintage-film", "type_id") == "vintage-film"
+    for bad in ("", "../keys", "../../keys?x", "UPPER", "a/b", "a..b", "a?x", "a" * 65):
+        with pytest.raises(ValueError, match="lowercase slug"):
+            _validate_slug_id(bad, "type_id")
+
+    assert _validate_identifier("Lib_1-a", "library_id") == "Lib_1-a"
+    for bad in ("", "../keys", "../../keys?x", "1starts-digit", "a/b", "a?x"):
+        with pytest.raises(ValueError, match="identifier"):
+            _validate_identifier(bad, "library_id")
+
+    assert _validate_asset_name("ocean-wave_1.mp4", "name") == "ocean-wave_1.mp4"
+    for bad in ("", "../keys", "../../keys?x", "../clip.mp4", "a/b.mp4", "a..b.mp4", "clip.mp4?x", "notes.txt"):
+        with pytest.raises(ValueError, match="video asset filename"):
+            _validate_asset_name(bad, "name")
+
+    assert _validate_choice("look", frozenset({"look", "motion", "qa"}), "stage") == "look"
+    with pytest.raises(ValueError, match="must be one of"):
+        _validate_choice("../keys?x", frozenset({"look", "motion", "qa"}), "stage")
+
+    assert _build_api_path("/v1/studio/projects", valid_uuid, "compositions") == (
+        f"/v1/studio/projects/{valid_uuid}/compositions"
+    )
+    assert _build_api_path("/v1/studio/projects", "../keys?x") == "/v1/studio/projects/..%2Fkeys%3Fx"
+
+
+def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_path):
+    """Every MCP tool that interpolates an ID into an API path rejects traversal/query injection before any HTTP."""
+    valid_uuid = "11111111-1111-4111-8111-111111111111"
+    valid_sha = "a" * 64
+    recorded: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        recorded.append((request.method, str(request.url.raw_path, "ascii")))
+        return httpx.Response(200, json={"api_key": "should-never-be-reached"})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://testserver")
+    server = build_server(lambda: Client(ClientConfig("http://testserver", "vs_test_key"), http=http))
+
+    # Every (tool_name, base_args, injected_param_name) across ALL path-building tools in mcp_server.py.
+    cases: list[tuple[str, dict, str]] = [
+        # Jobs, batches, experiments
+        ("job_status", {}, "job_id"),
+        ("wait_for_job", {}, "job_id"),
+        ("cancel_job", {}, "job_id"),
+        ("purge_job", {}, "job_id"),
+        ("job_files", {}, "job_id"),
+        ("download_job_files", {"dest_dir": str(tmp_path / "mcp-noop")}, "job_id"),
+        ("edit_job_captions", {"captions": [{"index": 0, "text": "x"}]}, "job_id"),
+        ("translate_job_captions", {"language": "es"}, "job_id"),
+        ("export_job", {"preset": "vertical"}, "job_id"),
+        ("get_job_webhook", {}, "job_id"),
+        ("get_batch", {}, "batch_id"),
+        ("get_experiment", {}, "experiment_id"),
+        (
+            "record_experiment_observation",
+            {"variant": "A", "impressions": 10, "views": 5, "watch_seconds": 10.0, "likes": 1},
+            "experiment_id",
+        ),
+        # Drafts
+        ("get_draft", {}, "draft_id"),
+        ("update_draft", {"title": "Updated title"}, "draft_id"),
+        ("delete_draft", {}, "draft_id"),
+        ("render_draft", {}, "draft_id"),
+        # Uploads
+        ("get_upload", {}, "upload_id"),
+        ("delete_upload", {}, "upload_id"),
+        # Creative library & batches
+        ("get_creative_element", {"design_id": "Card", "revision": 1}, "library_id"),
+        ("get_creative_element", {"library_id": "Lib", "revision": 1}, "design_id"),
+        ("resolve_creative_element", {"design_id": "Card", "revision": 1, "sha256": valid_sha}, "library_id"),
+        ("resolve_creative_element", {"library_id": "Lib", "revision": 1, "sha256": valid_sha}, "design_id"),
+        ("get_creative_batch", {}, "batch_id"),
+        ("cancel_creative_batch", {}, "batch_id"),
+        # Presets, fonts, catalog, assets
+        ("get_preset", {}, "preset_id"),
+        ("update_preset", {"name": "New"}, "preset_id"),
+        ("delete_preset", {}, "preset_id"),
+        ("get_caption_font", {}, "font_id"),
+        ("delete_caption_font", {}, "font_id"),
+        ("get_catalog_type", {}, "type_id"),
+        ("make_like_style", {"topic": "Tides"}, "type_id"),
+        ("delete_asset", {}, "name"),
+        # Studio projects, sources, markers, compositions, edits, workflow
+        ("get_project", {}, "project_id"),
+        ("update_project", {"name": "Renamed"}, "project_id"),
+        ("delete_project", {}, "project_id"),
+        ("get_project_source", {"asset_id": valid_uuid}, "project_id"),
+        ("get_project_source", {"project_id": valid_uuid}, "asset_id"),
+        ("get_project_markers", {}, "project_id"),
+        ("set_project_markers", {"expected_revision": valid_sha, "markers": []}, "project_id"),
+        ("compose_project_sources", {"name": "Cut", "graph": {"clips": []}}, "project_id"),
+        ("render_named_composition", {"composition_id": valid_uuid}, "project_id"),
+        ("render_named_composition", {"project_id": valid_uuid}, "composition_id"),
+        ("transcribe", {}, "project_id"),
+        ("get_transcript", {}, "project_id"),
+        ("edit_transcript", {"ops": [{"op": "reset"}]}, "project_id"),
+        ("list_edits", {}, "project_id"),
+        ("undo_edit", {}, "project_id"),
+        ("edit_with_instruction", {"instruction": "tighten intro"}, "project_id"),
+        ("render", {}, "project_id"),
+        ("make_clips", {}, "project_id"),
+        ("clean_audio", {}, "project_id"),
+        ("revoice_phrase", {"from_word": 0, "to_word": 1, "text": "hi"}, "project_id"),
+        ("export_timeline", {}, "project_id"),
+        ("start_editing_workflow", {"brief": "Tight 5s edit"}, "project_id"),
+        ("get_editing_workflow", {}, "project_id"),
+        ("submit_editing_workflow_stage", {"stage_input": {"stage": "cut", "expected_revision": 1}}, "project_id"),
+        (
+            "approve_editing_workflow_stage",
+            {"stage": "look", "expected_revision": 1, "artifact_sha256": valid_sha},
+            "project_id",
+        ),
+        (
+            "approve_editing_workflow_stage",
+            {"project_id": valid_uuid, "expected_revision": 1, "artifact_sha256": valid_sha},
+            "stage",
+        ),
+        # Conversational agent
+        ("get_agent_conversation", {}, "conversation_id"),
+        ("send_agent_message", {"text": "hello"}, "conversation_id"),
+        ("list_agent_events", {}, "conversation_id"),
+        ("list_agent_runs", {}, "conversation_id"),
+        ("interrupt_agent_run", {"run_id": valid_uuid}, "conversation_id"),
+        ("interrupt_agent_run", {"conversation_id": valid_uuid}, "run_id"),
+        ("steer_agent_run", {"run_id": valid_uuid, "text": "shorter"}, "conversation_id"),
+        ("steer_agent_run", {"conversation_id": valid_uuid, "text": "shorter"}, "run_id"),
+        ("answer_agent_run", {"run_id": valid_uuid, "approve": True}, "conversation_id"),
+        ("answer_agent_run", {"conversation_id": valid_uuid, "approve": True}, "run_id"),
+        ("list_agent_actions", {}, "conversation_id"),
+        ("get_agent_trace", {}, "conversation_id"),
+        ("list_agent_outcomes", {}, "conversation_id"),
+        ("cancel_agent_outcome", {"outcome_id": valid_uuid}, "conversation_id"),
+        ("cancel_agent_outcome", {"conversation_id": valid_uuid}, "outcome_id"),
+        ("set_agent_grants", {"tools": []}, "conversation_id"),
+        ("set_agent_tool_modes", {"modes": {}}, "conversation_id"),
+        ("delete_agent_memory", {}, "note_id"),
+        ("get_agent_schedule", {}, "schedule_id"),
+        ("pause_agent_schedule", {}, "schedule_id"),
+        ("resume_agent_schedule", {}, "schedule_id"),
+        ("cancel_agent_schedule", {}, "schedule_id"),
+        ("list_agent_schedule_occurrences", {}, "schedule_id"),
+        ("mark_agent_alert_read", {}, "alert_id"),
+        # Channels, publications, commissioning
+        ("get_channel", {}, "profile_id"),
+        ("update_channel", {"name": "Renamed"}, "profile_id"),
+        ("get_channel_version", {"version": 1}, "profile_id"),
+        ("get_publication", {}, "pub_id"),
+        ("update_publication", {"title": "New"}, "pub_id"),
+        ("publication_action", {"action": "submit"}, "pub_id"),
+        ("publication_action", {"pub_id": valid_uuid}, "action"),
+        ("get_commission", {}, "commission_id"),
+    ]
+
+    # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.
+    import ast
+
+    mcp_src = (Path(__file__).resolve().parents[1] / "src" / "video_studio" / "mcp_server.py").read_text()
+    tree = ast.parse(mcp_src)
+    expected_tools: set[str] = set()
+    validator_funcs = {
+        "project",
+        "_validate_uuid",
+        "_validate_slug_id",
+        "_validate_identifier",
+        "_validate_asset_name",
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and any(
+            isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "tool"
+            for d in node.decorator_list
+        ):
+            called = {
+                sub.func.id for sub in ast.walk(node) if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
+            }
+            if (called & validator_funcs) and node.name != "list_agent_tools":
+                expected_tools.add(node.name)
+    covered_tools = {tool_name for tool_name, _, _ in cases}
+    assert expected_tools <= covered_tools, f"Uncovered path-building tools: {sorted(expected_tools - covered_tools)}"
+
+    payloads = ("../../keys?x", "../keys")
+
+    async def run_all():
+        async with create_connected_server_and_client_session(server._mcp_server) as session:
+            for tool_name, base_args, param_name in cases:
+                for payload in payloads:
+                    res = await session.call_tool(tool_name, {**base_args, param_name: payload})
+                    assert res.isError, f"{tool_name}({param_name}={payload!r}) should be rejected"
+                    err = json.loads(res.content[0].text)["error"]
+                    assert err["code"] == "invalid_input", f"{tool_name}({param_name}={payload!r}) -> {err}"
+                    assert err["retryable"] is False
+
+    anyio.run(run_all)
+    assert recorded == [], f"Traversal payloads triggered unexpected HTTP requests: {recorded}"
+
+
+def test_main_explicit_empty_argv_ignores_pytest_sys_argv(monkeypatch):
+    """Regression for P2: main(argv=[]) reaches credential check even when sys.argv has pytest flags."""
+    monkeypatch.setattr("sys.argv", ["__main__.py", "-q", "-x", "tests/test_mcp_server.py"])
+    monkeypatch.delenv("VS_API_URL", raising=False)
+    monkeypatch.delenv("VS_API_KEY", raising=False)
+    monkeypatch.setattr("video_studio.client.CONFIG_PATH", Path("/nonexistent/config.json"))
+    with pytest.raises(SystemExit, match="VS_API_KEY"):
+        main(argv=[])

@@ -8,10 +8,12 @@ so quotas and tenant isolation apply unchanged.
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 from uuid import UUID
 
 import httpx
@@ -114,6 +116,60 @@ def format_tool_error(exc: BaseException) -> dict[str, Any]:
     }
 
 
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_SLUG_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_IDENTIFIER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+_ASSET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:mp4|mov|webm|mkv)$", re.IGNORECASE)
+_WORKFLOW_STAGES = frozenset({"look", "motion", "qa"})
+_PUBLICATION_ACTIONS = frozenset({"submit", "approve", "cancel", "reconcile", "resolve"})
+
+
+def _validate_uuid(value: str | UUID, name: str = "id") -> str:
+    """Validate a strict hyphenated UUID (or UUID instance) and return its canonical lowercase string."""
+    if isinstance(value, UUID):
+        return str(value)
+    if not isinstance(value, str) or not _UUID_RE.fullmatch(value):
+        raise ValueError(f"invalid {name}: expected UUID")
+    return str(UUID(value))
+
+
+def _validate_slug_id(value: str, name: str = "id") -> str:
+    """Validate a lowercase hyphenated slug identifier (e.g. catalog type id)."""
+    if not isinstance(value, str) or len(value) > 64 or not _SLUG_ID_RE.fullmatch(value):
+        raise ValueError(f"invalid {name}: expected lowercase slug identifier")
+    return value
+
+
+def _validate_identifier(value: str, name: str = "id") -> str:
+    """Validate a creative library or design identifier."""
+    if not isinstance(value, str) or not _IDENTIFIER_RE.fullmatch(value):
+        raise ValueError(f"invalid {name}: expected identifier")
+    return value
+
+
+def _validate_asset_name(value: str, name: str = "name") -> str:
+    """Validate a B-roll video asset filename with no path traversal, separators, query, or fragment characters."""
+    if not isinstance(value, str) or ".." in value or not _ASSET_NAME_RE.fullmatch(value):
+        raise ValueError(f"invalid {name}: expected video asset filename")
+    return value
+
+
+def _validate_choice(value: str, allowed: frozenset[str], name: str) -> str:
+    """Validate an enumerated path segment against an explicit allowlist."""
+    if not isinstance(value, str) or value not in allowed:
+        raise ValueError(f"invalid {name}: must be one of {sorted(allowed)}")
+    return value
+
+
+def _build_api_path(prefix: str, *segments: str) -> str:
+    """Build an API path from a fixed prefix and validated segments, URL-encoding every segment."""
+    base = prefix.rstrip("/")
+    if not segments:
+        return base
+    encoded = "/".join(quote(seg, safe="") for seg in segments)
+    return f"{base}/{encoded}"
+
+
 def _safe_download_target(folder: Path, file_name: str) -> Path:
     if file_name in {"", ".", ".."} or "/" in file_name or "\\" in file_name or Path(file_name).name != file_name:
         raise ValueError(f"unsafe download file name: {file_name!r}")
@@ -207,11 +263,13 @@ def build_server(
         params: dict | None = None,
         headers: dict[str, str] | None = None,
     ):
+        if not path.startswith("/v1/studio/") or "?" in path or "#" in path or "\\" in path or ".." in path.split("/"):
+            raise ValueError(f"unsafe studio API path: {path!r}")
         kw = {"headers": headers} if headers else {}
         return make_client().studio(method, path, json=body, params=params, **kw)
 
-    def project(project_id: str) -> str:
-        return f"/v1/studio/projects/{project_id}"
+    def project(project_id: str, *tail: str) -> str:
+        return _build_api_path("/v1/studio/projects", _validate_uuid(project_id, "project_id"), *tail)
 
     # ---------- videos, jobs, scripts, batches & experiments ----------
 
@@ -274,7 +332,7 @@ def build_server(
     @server.tool()
     def job_status(job_id: Annotated[str, Field(description="Job UUID.")]) -> dict:
         """One job: status (queued, running, succeeded, failed, cancelled), progress, error and result."""
-        return make_client().job(job_id)
+        return make_client().job(_validate_uuid(job_id, "job_id"))
 
     @server.tool()
     def list_jobs(
@@ -290,26 +348,27 @@ def build_server(
         timeout_seconds: Annotated[int, Field(ge=1, le=900, description="Max seconds to wait (1-900).")] = 120,
     ) -> dict:
         """Hold on a job until it succeeds, fails or is cancelled, or the time is up (then it still shows running)."""
-        return make_client().wait_for_job(job_id, min(max(timeout_seconds, 1), 900))
+        return make_client().wait_for_job(_validate_uuid(job_id, "job_id"), min(max(timeout_seconds, 1), 900))
 
     @server.tool()
     def cancel_job(job_id: Annotated[str, Field(description="Job UUID to cancel.")]) -> dict:
         """Stop a queued or running job."""
-        return make_client().cancel(job_id)
+        return make_client().cancel(_validate_uuid(job_id, "job_id"))
 
     @server.tool()
     def purge_job(
         job_id: Annotated[str, Field(description="Finished job UUID whose stored files should be purged.")],
     ) -> dict:
         """Delete a finished job's rendered media files from storage (confirming you already downloaded them)."""
-        return make_client().purge(job_id)
+        return make_client().purge(_validate_uuid(job_id, "job_id"))
 
     @server.tool()
     def job_files(job_id: Annotated[str, Field(description="Succeeded job UUID.")]) -> dict:
         """List finished job files. For creative renders, use download_job_files to save the listed files."""
+        jid = _validate_uuid(job_id, "job_id")
         client = make_client()
-        kind = client.job(job_id).get("kind")
-        files = client.files(job_id)
+        kind = client.job(jid).get("kind")
+        files = client.files(jid)
         return {"files": sorted(files)} if kind == CREATIVE_RENDER_KIND else files
 
     @server.tool()
@@ -319,8 +378,9 @@ def build_server(
         names: Annotated[list[str] | None, Field(description="Optional subset of file names to download.")] = None,
     ) -> dict:
         """Save a finished job's files (the video, transcripts, edit files, clips) into a folder on this computer."""
+        jid = _validate_uuid(job_id, "job_id")
         client, folder = make_client(), Path(dest_dir)
-        links = client.files(job_id)
+        links = client.files(jid)
         saved = {}
         for file_name, url in links.items():
             if names is None or file_name in names:
@@ -347,7 +407,7 @@ def build_server(
         caption_style: Annotated[dict | None, Field(description="Optional caption style overrides.")] = None,
     ) -> dict:
         """Re-render a finished video job with edited captions as a new child job, reusing media and narration."""
-        return make_client().edit(job_id, captions, caption_style=caption_style)
+        return make_client().edit(_validate_uuid(job_id, "job_id"), captions, caption_style=caption_style)
 
     @server.tool()
     def translate_job_captions(
@@ -359,7 +419,7 @@ def build_server(
         hook: Annotated[str | None, Field(max_length=80, description="Optional translated hook title.")] = None,
     ) -> dict:
         """Re-render a finished job with translated captions in another language as a new child job."""
-        return make_client().translate_job(job_id, language, captions=captions, hook=hook)
+        return make_client().translate_job(_validate_uuid(job_id, "job_id"), language, captions=captions, hook=hook)
 
     @server.tool()
     def export_job(
@@ -370,7 +430,7 @@ def build_server(
         ],
     ) -> dict:
         """Re-render a finished video job at another aspect ratio ('vertical', 'square', or 'landscape')."""
-        return make_client().export(job_id, preset)
+        return make_client().export(_validate_uuid(job_id, "job_id"), preset)
 
     @server.tool()
     def create_batch(
@@ -387,7 +447,7 @@ def build_server(
     @server.tool()
     def get_batch(batch_id: Annotated[str, Field(description="Batch UUID from create_batch.")]) -> dict:
         """Read a batch campaign and the status of every job in it."""
-        return make_client().batch(batch_id)
+        return make_client().batch(_validate_uuid(batch_id, "batch_id"))
 
     @server.tool()
     def create_experiment(
@@ -402,7 +462,7 @@ def build_server(
     @server.tool()
     def get_experiment(experiment_id: Annotated[str, Field(description="Experiment UUID.")]) -> dict:
         """Read an A/B experiment's variants, job statuses, and statistical comparison results."""
-        return make_client().experiment(experiment_id)
+        return make_client().experiment(_validate_uuid(experiment_id, "experiment_id"))
 
     @server.tool()
     def record_experiment_observation(
@@ -415,7 +475,7 @@ def build_server(
     ) -> dict:
         """Record performance metrics for one variant of an A/B experiment and return updated results."""
         return make_client().record_observation(
-            experiment_id,
+            _validate_uuid(experiment_id, "experiment_id"),
             variant=variant,
             impressions=impressions,
             views=views,
@@ -461,7 +521,7 @@ def build_server(
     @server.tool()
     def get_draft(draft_id: Annotated[str, Field(description="Draft UUID.")]) -> dict:
         """Read one script draft's title, script markup, style, provider, and linked job_id."""
-        return make_client().draft(draft_id)
+        return make_client().draft(_validate_uuid(draft_id, "draft_id"))
 
     @server.tool()
     def update_draft(
@@ -470,13 +530,14 @@ def build_server(
         script: Annotated[str | None, Field(max_length=5000, description="New script markup.")] = None,
     ) -> dict:
         """Update a draft's title and/or script before rendering (give at least one)."""
-        return make_client().update_draft(draft_id, title=title, script=script)
+        return make_client().update_draft(_validate_uuid(draft_id, "draft_id"), title=title, script=script)
 
     @server.tool()
     def delete_draft(draft_id: Annotated[str, Field(description="Draft UUID to delete.")]) -> dict:
         """Delete a script draft. Any video job already rendered from it is kept."""
-        make_client().delete_draft(draft_id)
-        return {"deleted": True, "draft_id": draft_id}
+        did = _validate_uuid(draft_id, "draft_id")
+        make_client().delete_draft(did)
+        return {"deleted": True, "draft_id": did}
 
     @server.tool()
     def render_draft(
@@ -495,7 +556,7 @@ def build_server(
     ) -> dict:
         """Render a saved draft into a video job (202). Charges render quota; poll with job_status or wait_for_job."""
         return make_client().render_draft(
-            draft_id,
+            _validate_uuid(draft_id, "draft_id"),
             template=template,
             transition=transition,
             effects=effects,
@@ -532,12 +593,12 @@ def build_server(
     @server.tool()
     def get_upload(upload_id: Annotated[str, Field(description="Upload UUID.")]) -> dict:
         """Inspect one upload's status, byte progress, media kind, duration, dimensions and SHA-256."""
-        return make_client().get_upload(upload_id)
+        return make_client().get_upload(_validate_uuid(upload_id, "upload_id"))
 
     @server.tool()
     def delete_upload(upload_id: Annotated[str, Field(description="Upload UUID to delete.")]) -> dict:
         """Delete an uploaded file (refused while a queued or running job uses it)."""
-        return make_client().delete_upload(upload_id)
+        return make_client().delete_upload(_validate_uuid(upload_id, "upload_id"))
 
     @server.tool()
     def create_caption_job(
@@ -591,7 +652,9 @@ def build_server(
     @server.tool()
     def get_creative_element(library_id: Identifier, design_id: Identifier, revision: Revision) -> ElementCatalogEntry:
         """Read one pinned design revision and its variable types."""
-        row = ElementManifest.model_validate(make_client().creative_element(library_id, design_id, revision))
+        lid = _validate_identifier(library_id, "library_id")
+        did = _validate_identifier(design_id, "design_id")
+        row = ElementManifest.model_validate(make_client().creative_element(lid, did, revision))
         return ElementCatalogEntry.model_validate(summarize_element(row).model_dump())
 
     @server.tool()
@@ -615,9 +678,11 @@ def build_server(
         ] = None,
     ) -> dict:
         """Resolve a saved creative element revision with optional variable overrides and verify pinned assets."""
+        lid = _validate_identifier(library_id, "library_id")
+        did = _validate_identifier(design_id, "design_id")
         return make_client().resolve_creative_element(
-            library_id,
-            design_id,
+            lid,
+            did,
             revision,
             sha256,
             values=values.model_dump(mode="json") if values is not None else None,
@@ -651,12 +716,12 @@ def build_server(
     @server.tool()
     def get_creative_batch(batch_id: UUID) -> dict:
         """Read the row statuses and job IDs for a creative render batch."""
-        return make_client().creative_batch(str(batch_id))
+        return make_client().creative_batch(_validate_uuid(batch_id, "batch_id"))
 
     @server.tool()
     def cancel_creative_batch(batch_id: UUID) -> dict:
         """Cancel unfinished jobs in a creative render batch. Finished jobs keep their files."""
-        return make_client().cancel_creative_batch(str(batch_id))
+        return make_client().cancel_creative_batch(_validate_uuid(batch_id, "batch_id"))
 
     # ---------- presets & brand kits ----------
 
@@ -669,7 +734,7 @@ def build_server(
     @server.tool()
     def get_preset(preset_id: Annotated[str, Field(description="Preset or brand kit UUID.")]) -> dict:
         """Read one saved preset or brand kit by id."""
-        return make_client().preset(preset_id)
+        return make_client().preset(_validate_uuid(preset_id, "preset_id"))
 
     @server.tool()
     def create_preset(kind: Literal["preset", "brand_kit"], name: str, config: dict) -> dict:
@@ -685,12 +750,12 @@ def build_server(
         config: Annotated[dict | None, Field(description="Replacement config object.")] = None,
     ) -> dict:
         """Rename a preset/brand kit or replace its config."""
-        return make_client().update_preset(preset_id, name=name, config=config)
+        return make_client().update_preset(_validate_uuid(preset_id, "preset_id"), name=name, config=config)
 
     @server.tool()
     def delete_preset(preset_id: Annotated[str, Field(description="Preset or brand kit UUID.")]) -> dict:
         """Delete a preset or brand kit. Jobs already made from it keep their values."""
-        return make_client().delete_preset(preset_id)
+        return make_client().delete_preset(_validate_uuid(preset_id, "preset_id"))
 
     # ---------- catalog, options, fonts, assets, account & webhooks ----------
 
@@ -739,7 +804,7 @@ def build_server(
     @server.tool()
     def get_caption_font(font_id: Annotated[str, Field(description="Caption font UUID.")]) -> dict:
         """Read metadata for one uploaded caption font."""
-        return make_client().get_font(font_id)
+        return make_client().get_font(_validate_uuid(font_id, "font_id"))
 
     @server.tool()
     def upload_caption_font(
@@ -760,7 +825,7 @@ def build_server(
     @server.tool()
     def delete_caption_font(font_id: Annotated[str, Field(description="Caption font UUID.")]) -> dict:
         """Delete an uploaded caption font. Finished videos retain their copied font."""
-        return make_client().delete_caption_font(font_id)
+        return make_client().delete_caption_font(_validate_uuid(font_id, "font_id"))
 
     @server.tool()
     def list_catalog_models() -> list:
@@ -777,7 +842,7 @@ def build_server(
         type_id: Annotated[str, Field(description="Video style type id from list_catalog_types.")],
     ) -> dict:
         """Read one video style type with templates, reference clips, and related clips."""
-        return make_client().catalog_type(type_id)
+        return make_client().catalog_type(_validate_slug_id(type_id, "type_id"))
 
     @server.tool()
     def make_like_style(
@@ -787,7 +852,7 @@ def build_server(
         ] = None,
     ) -> dict:
         """Build a ready-to-send prompt and default template id for a new video matching a catalog style type."""
-        return make_client().make_like(type_id, topic=topic)
+        return make_client().make_like(_validate_slug_id(type_id, "type_id"), topic=topic)
 
     @server.tool()
     def get_webhook_secret_state() -> dict:
@@ -797,7 +862,7 @@ def build_server(
     @server.tool()
     def get_job_webhook(job_id: Annotated[str, Field(description="Job UUID.")]) -> dict:
         """Inspect webhook delivery state, attempts and last status code for a job."""
-        return make_client().job_webhook(job_id)
+        return make_client().job_webhook(_validate_uuid(job_id, "job_id"))
 
     @server.tool()
     def suggest_clips(
@@ -831,7 +896,7 @@ def build_server(
     @server.tool()
     def delete_asset(name: str) -> dict:
         """Remove a clip from the B-roll library by the name list_assets shows."""
-        return make_client().delete_asset(name)
+        return make_client().delete_asset(_validate_asset_name(name, "name"))
 
     # ---------- studio: media, transcripts, word edits, compositions, workflow & output ----------
 
@@ -894,12 +959,12 @@ def build_server(
         asset_id: Annotated[str, Field(description="Source upload asset UUID attached to the project.")],
     ) -> dict:
         """Read metadata for one source asset belonging to a Studio project."""
-        return api("GET", project(project_id) + f"/sources/{asset_id}")
+        return api("GET", project(project_id, "sources", _validate_uuid(asset_id, "asset_id")))
 
     @server.tool()
     def get_project_markers(project_id: Annotated[str, Field(description="Studio project UUID.")]) -> dict:
         """Read a project's editorial point markers and their current revision hash."""
-        return api("GET", project(project_id) + "/markers")
+        return api("GET", project(project_id, "markers"))
 
     @server.tool()
     def set_project_markers(
@@ -914,9 +979,7 @@ def build_server(
         ],
     ) -> dict:
         """Replace a project's editorial markers atomically using optimistic locking (`expected_revision`)."""
-        return api(
-            "PUT", project(project_id) + "/markers", {"expected_revision": expected_revision, "markers": markers}
-        )
+        return api("PUT", project(project_id, "markers"), {"expected_revision": expected_revision, "markers": markers})
 
     @server.tool()
     def compose_project_sources(
@@ -934,7 +997,7 @@ def build_server(
     ) -> dict:
         """Create a new editable Studio project composed from ordered source assets of an existing project (202)."""
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        return api("POST", project(project_id) + "/compositions", {"name": name, "graph": graph}, headers=headers)
+        return api("POST", project(project_id, "compositions"), {"name": name, "graph": graph}, headers=headers)
 
     @server.tool()
     def render_named_composition(
@@ -946,7 +1009,8 @@ def build_server(
     ) -> dict:
         """Queue a render job for a saved named composition within a Studio project."""
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        return api("POST", project(project_id) + f"/compositions/{composition_id}/render", headers=headers)
+        cid = _validate_uuid(composition_id, "composition_id")
+        return api("POST", project(project_id, "compositions", cid, "render"), headers=headers)
 
     @server.tool()
     def list_studio_audio_effects(
@@ -979,7 +1043,7 @@ def build_server(
             if v is not None
         }
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        return api("POST", project(project_id) + "/transcribe", body, headers=headers)
+        return api("POST", project(project_id, "transcribe"), body, headers=headers)
 
     @server.tool()
     def get_transcript(
@@ -988,7 +1052,7 @@ def build_server(
         """The transcript. json lists numbered words with times; edit operations use those numbers. `edited` gives the
         words of the current cut, retimed."""
         return make_client().studio_text(
-            project(project_id) + "/transcript", {"format": format, "edited": str(edited).lower()}
+            project(project_id, "transcript"), {"format": format, "edited": str(edited).lower()}
         )
 
     @server.tool()
@@ -999,24 +1063,24 @@ def build_server(
         {"op":"delete_range","start_ms":0,"end_ms":5000}, {"op":"keep_range",...},
         {"op":"remove_fillers","words":["like"]}, {"op":"remove_silences","min_silence_ms":700,"keep_ms":250},
         {"op":"reset"}. Returns what was cut, put back or moved. Nothing is rendered."""
-        return api("POST", project(project_id) + "/edits", {"ops": ops, **({"label": label} if label else {})})
+        return api("POST", project(project_id, "edits"), {"ops": ops, **({"label": label} if label else {})})
 
     @server.tool()
     def list_edits(project_id: str) -> list:
         """A project's edit history: who made each edit, what it changed, whether it was undone."""
-        return api("GET", project(project_id) + "/edits")
+        return api("GET", project(project_id, "edits"))
 
     @server.tool()
     def undo_edit(project_id: str) -> dict:
         """Take back the latest edit still in force."""
-        return api("POST", project(project_id) + "/edits/undo")
+        return api("POST", project(project_id, "edits", "undo"))
 
     @server.tool()
     def edit_with_instruction(project_id: str, instruction: str, render: bool = False) -> dict:
         """Say what you want in plain words ("tighten the intro", "cut the first minute"). The server's editing agent
         edits the cut and answers with the edits it made and their diff. Needs the agent switched on; it spends from
         the account's agent budget."""
-        return api("POST", project(project_id) + "/instructions", {"instruction": instruction, "render": render})
+        return api("POST", project(project_id, "instructions"), {"instruction": instruction, "render": render})
 
     @server.tool()
     def render(
@@ -1054,7 +1118,7 @@ def build_server(
         if editing_workflow_project_id is not None:
             body["editing_workflow_project_id"] = editing_workflow_project_id
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        return api("POST", project(project_id) + "/render", body, headers=headers)
+        return api("POST", project(project_id, "render"), body, headers=headers)
 
     @server.tool()
     def make_clips(
@@ -1070,12 +1134,12 @@ def build_server(
         """Pick the strongest 9:16 highlights from the current cut and render each with captions (a job)."""
         body = {"count": count, "min_seconds": min_seconds, "max_seconds": max_seconds, "caption_style": caption_style}
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        return api("POST", project(project_id) + "/clips", body, headers=headers)
+        return api("POST", project(project_id, "clips"), body, headers=headers)
 
     @server.tool()
     def clean_audio(project_id: str, denoise: bool = True, eq: bool = True, target_lufs: float = -16.0) -> dict:
         """Denoise, equalise and level the sound (a job). The result is a new project with the same words and cut."""
-        return api("POST", project(project_id) + "/cleanup", {"denoise": denoise, "eq": eq, "target_lufs": target_lufs})
+        return api("POST", project(project_id, "cleanup"), {"denoise": denoise, "eq": eq, "target_lufs": target_lufs})
 
     @server.tool()
     def revoice_phrase(project_id: str, from_word: int, to_word: int, text: str, voice: str | None = None) -> dict:
@@ -1083,7 +1147,7 @@ def build_server(
         and spliced in (a job). Needs `voice` unless the project was made from a generated video. New project."""
         return api(
             "POST",
-            project(project_id) + "/revoice",
+            project(project_id, "revoice"),
             {"from_word": from_word, "to_word": to_word, "text": text, **({"voice": voice} if voice else {})},
         )
 
@@ -1092,7 +1156,7 @@ def build_server(
         project_id: str, format: Literal["otio", "fcpxml", "edl"] = "otio", save_to: str | None = None
     ) -> str:
         """The current cut as a timeline for a desktop editor. Returns the text, or saves it to `save_to`."""
-        text = make_client().studio_text(project(project_id) + "/timeline", {"format": format})
+        text = make_client().studio_text(project(project_id, "timeline"), {"format": format})
         if save_to:
             _safe_save_path(save_to).write_text(text, encoding="utf-8")
             return f"saved {len(text)} characters to {save_to}"
@@ -1126,14 +1190,14 @@ def build_server(
         """Start or revise the six-stage recorded-editing workflow on a Studio project."""
         return api(
             "PUT",
-            project(project_id) + "/editing-workflow",
+            project(project_id, "editing-workflow"),
             {"brief": brief, "expected_revision": expected_revision},
         )
 
     @server.tool()
     def get_editing_workflow(project_id: Annotated[str, Field(description="Studio project UUID.")]) -> dict:
         """Read the six-stage editing workflow status, revisions, artifacts and preview URLs for a Studio project."""
-        return api("GET", project(project_id) + "/editing-workflow")
+        return api("GET", project(project_id, "editing-workflow"))
 
     @server.tool()
     def submit_editing_workflow_stage(
@@ -1151,7 +1215,7 @@ def build_server(
     ) -> dict:
         """Queue one stage of the six-stage editing workflow (returns a `studio_editing_stage` job)."""
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        return api("POST", project(project_id) + "/editing-workflow/stages", stage_input, headers=headers)
+        return api("POST", project(project_id, "editing-workflow", "stages"), stage_input, headers=headers)
 
     @server.tool()
     def approve_editing_workflow_stage(
@@ -1175,7 +1239,8 @@ def build_server(
             "audio_listened": audio_listened,
             "lip_sync_reviewed": lip_sync_reviewed,
         }
-        return api("POST", project(project_id) + f"/editing-workflow/stages/{stage}/approve", body)
+        valid_stage = _validate_choice(stage, _WORKFLOW_STAGES, "stage")
+        return api("POST", project(project_id, "editing-workflow", "stages", valid_stage, "approve"), body)
 
     @server.tool()
     def get_studio_usage(days: int = 30) -> dict:
@@ -1216,7 +1281,7 @@ def build_server(
         conversation_id: Annotated[str, Field(description="Agent conversation UUID.")],
     ) -> dict:
         """Read one agent conversation with its grants, tool modes and full message history."""
-        return make_client().agent_conversation(conversation_id)
+        return make_client().agent_conversation(_validate_uuid(conversation_id, "conversation_id"))
 
     @server.tool()
     def send_agent_message(
@@ -1228,7 +1293,7 @@ def build_server(
         ] = False,
     ) -> dict:
         """Send a message in an agent conversation, starting an agent run."""
-        return make_client().agent_send_message(conversation_id, text, wait=wait)
+        return make_client().agent_send_message(_validate_uuid(conversation_id, "conversation_id"), text, wait=wait)
 
     @server.tool()
     def list_agent_events(
@@ -1237,7 +1302,9 @@ def build_server(
         limit: Annotated[int, Field(ge=1, le=500, description="Max events to return (1-500).")] = 200,
     ) -> list:
         """Poll ordered events (replies, tool calls, run status) in an agent conversation after `after`."""
-        return make_client().agent_events_page(conversation_id, after=after, limit=limit)
+        return make_client().agent_events_page(
+            _validate_uuid(conversation_id, "conversation_id"), after=after, limit=limit
+        )
 
     @server.tool()
     def list_agent_runs(
@@ -1245,7 +1312,7 @@ def build_server(
         limit: Annotated[int, Field(ge=1, le=100, description="Max runs to return (1-100).")] = 50,
     ) -> list:
         """List runs in an agent conversation with status, stop reason, token counts, and USD cost."""
-        return make_client().agent_runs(conversation_id, limit=limit)
+        return make_client().agent_runs(_validate_uuid(conversation_id, "conversation_id"), limit=limit)
 
     @server.tool()
     def interrupt_agent_run(
@@ -1253,7 +1320,9 @@ def build_server(
         run_id: Annotated[str, Field(description="Active agent run UUID.")],
     ) -> dict:
         """Request that a running agent turn stop at its next step."""
-        return make_client().agent_interrupt(conversation_id, run_id)
+        return make_client().agent_interrupt(
+            _validate_uuid(conversation_id, "conversation_id"), _validate_uuid(run_id, "run_id")
+        )
 
     @server.tool()
     def steer_agent_run(
@@ -1262,7 +1331,9 @@ def build_server(
         text: Annotated[str, Field(min_length=1, max_length=8000, description="Guidance for the agent's next step.")],
     ) -> dict:
         """Queue a steering message for an active agent run to read on its next step."""
-        return make_client().agent_steer(conversation_id, run_id, text)
+        return make_client().agent_steer(
+            _validate_uuid(conversation_id, "conversation_id"), _validate_uuid(run_id, "run_id"), text
+        )
 
     @server.tool()
     def answer_agent_run(
@@ -1274,7 +1345,9 @@ def build_server(
         ] = False,
     ) -> dict:
         """Approve or decline a waiting agent run's confirmation request."""
-        return make_client().agent_answer_run(conversation_id, run_id, approve, wait=wait)
+        return make_client().agent_answer_run(
+            _validate_uuid(conversation_id, "conversation_id"), _validate_uuid(run_id, "run_id"), approve, wait=wait
+        )
 
     @server.tool()
     def list_agent_actions(
@@ -1283,7 +1356,9 @@ def build_server(
         limit: Annotated[int, Field(ge=1, le=200, description="Max actions to return (1-200).")] = 100,
     ) -> list:
         """List tool calls requested by the agent in a conversation and their outcomes."""
-        return make_client().agent_actions(conversation_id, run_id=run_id, limit=limit)
+        cid = _validate_uuid(conversation_id, "conversation_id")
+        rid = _validate_uuid(run_id, "run_id") if run_id is not None else None
+        return make_client().agent_actions(cid, run_id=rid, limit=limit)
 
     @server.tool()
     def get_agent_trace(
@@ -1291,7 +1366,7 @@ def build_server(
         limit: Annotated[int, Field(ge=1, le=50, description="Max recent runs to trace (1-50).")] = 20,
     ) -> list:
         """Read full per-run traces (model calls, tool calls, token counts, costs, job IDs) for a conversation."""
-        return make_client().agent_trace_page(conversation_id, limit=limit)
+        return make_client().agent_trace_page(_validate_uuid(conversation_id, "conversation_id"), limit=limit)
 
     @server.tool()
     def list_agent_outcomes(
@@ -1299,7 +1374,7 @@ def build_server(
         limit: Annotated[int, Field(ge=1, le=100, description="Max outcomes to return (1-100).")] = 50,
     ) -> list:
         """List video quality checks (outcomes) and their revision history in a conversation."""
-        return make_client().agent_outcomes_page(conversation_id, limit=limit)
+        return make_client().agent_outcomes_page(_validate_uuid(conversation_id, "conversation_id"), limit=limit)
 
     @server.tool()
     def cancel_agent_outcome(
@@ -1307,7 +1382,9 @@ def build_server(
         outcome_id: Annotated[str, Field(description="Outcome UUID to cancel.")],
     ) -> dict:
         """Cancel further automated checks and revisions for an agent outcome."""
-        return make_client().agent_cancel_outcome(conversation_id, outcome_id)
+        return make_client().agent_cancel_outcome(
+            _validate_uuid(conversation_id, "conversation_id"), _validate_uuid(outcome_id, "outcome_id")
+        )
 
     @server.tool()
     def list_agent_tools(
@@ -1316,7 +1393,8 @@ def build_server(
         ] = None,
     ) -> list:
         """List tools available to the server's conversational agent, with paid/grant/always_ask flags."""
-        return make_client().agent_tools(conversation_id=conversation_id)
+        cid = _validate_uuid(conversation_id, "conversation_id") if conversation_id is not None else None
+        return make_client().agent_tools(conversation_id=cid)
 
     @server.tool()
     def set_agent_grants(
@@ -1326,7 +1404,7 @@ def build_server(
         ],
     ) -> dict:
         """Replace the set of destructive/grantable tools permitted in an agent conversation."""
-        return make_client().agent_set_grants(conversation_id, tools)
+        return make_client().agent_set_grants(_validate_uuid(conversation_id, "conversation_id"), tools)
 
     @server.tool()
     def set_agent_tool_modes(
@@ -1337,7 +1415,7 @@ def build_server(
         ],
     ) -> dict:
         """Configure per-tool confirmation modes for an agent conversation."""
-        return make_client().agent_set_tool_modes(conversation_id, modes)
+        return make_client().agent_set_tool_modes(_validate_uuid(conversation_id, "conversation_id"), modes)
 
     @server.tool()
     def get_agent_costs(
@@ -1363,7 +1441,7 @@ def build_server(
     @server.tool()
     def delete_agent_memory(note_id: Annotated[str, Field(description="Memory note UUID.")]) -> dict:
         """Delete one persistent memory note."""
-        return make_client().agent_delete_memory(note_id)
+        return make_client().agent_delete_memory(_validate_uuid(note_id, "note_id"))
 
     @server.tool()
     def create_agent_schedule(
@@ -1417,22 +1495,22 @@ def build_server(
     @server.tool()
     def get_agent_schedule(schedule_id: Annotated[str, Field(description="Agent schedule UUID.")]) -> dict:
         """Read one agent schedule's config, status, run count, and next run time."""
-        return make_client().agent_schedule(schedule_id)
+        return make_client().agent_schedule(_validate_uuid(schedule_id, "schedule_id"))
 
     @server.tool()
     def pause_agent_schedule(schedule_id: Annotated[str, Field(description="Agent schedule UUID.")]) -> dict:
         """Pause an active agent schedule so no further runs dispatch until resumed."""
-        return make_client().agent_schedule_action(schedule_id, "pause")
+        return make_client().agent_schedule_action(_validate_uuid(schedule_id, "schedule_id"), "pause")
 
     @server.tool()
     def resume_agent_schedule(schedule_id: Annotated[str, Field(description="Agent schedule UUID.")]) -> dict:
         """Resume a paused agent schedule from the next upcoming run time."""
-        return make_client().agent_schedule_action(schedule_id, "resume")
+        return make_client().agent_schedule_action(_validate_uuid(schedule_id, "schedule_id"), "resume")
 
     @server.tool()
     def cancel_agent_schedule(schedule_id: Annotated[str, Field(description="Agent schedule UUID.")]) -> dict:
         """Permanently cancel an agent schedule (history is preserved)."""
-        return make_client().agent_schedule_action(schedule_id, "cancel")
+        return make_client().agent_schedule_action(_validate_uuid(schedule_id, "schedule_id"), "cancel")
 
     @server.tool()
     def list_agent_schedule_occurrences(
@@ -1440,7 +1518,7 @@ def build_server(
         limit: Annotated[int, Field(ge=1, le=200, description="Max occurrences to return (1-200).")] = 50,
     ) -> list:
         """List past and scheduled occurrences for an agent schedule."""
-        return make_client().agent_schedule_occurrences(schedule_id, limit=limit)
+        return make_client().agent_schedule_occurrences(_validate_uuid(schedule_id, "schedule_id"), limit=limit)
 
     @server.tool()
     def list_agent_alerts(
@@ -1453,7 +1531,7 @@ def build_server(
     @server.tool()
     def mark_agent_alert_read(alert_id: Annotated[str, Field(description="Agent alert UUID.")]) -> dict:
         """Mark one agent schedule alert as read."""
-        return make_client().agent_read_alert(alert_id)
+        return make_client().agent_read_alert(_validate_uuid(alert_id, "alert_id"))
 
     # ---------- channels, publications & commissioning ----------
 
@@ -1465,7 +1543,7 @@ def build_server(
     @server.tool()
     def get_channel(profile_id: Annotated[str, Field(description="Channel profile UUID.")]) -> dict:
         """Read one channel profile and its current versioned config."""
-        return make_client().channel(profile_id)
+        return make_client().channel(_validate_uuid(profile_id, "profile_id"))
 
     @server.tool()
     def create_channel(
@@ -1499,7 +1577,7 @@ def build_server(
             body["config"] = config
         if youtube_channel_id is not None:
             body["youtube_channel_id"] = youtube_channel_id
-        return make_client().update_channel(profile_id, body)
+        return make_client().update_channel(_validate_uuid(profile_id, "profile_id"), body)
 
     @server.tool()
     def get_channel_version(
@@ -1507,7 +1585,7 @@ def build_server(
         version: Annotated[int, Field(ge=1, description="Historical version number.")],
     ) -> dict:
         """Read a historical version of a channel profile's config."""
-        return make_client().channel_version(profile_id, version)
+        return make_client().channel_version(_validate_uuid(profile_id, "profile_id"), version)
 
     @server.tool()
     def list_publications(
@@ -1521,7 +1599,7 @@ def build_server(
     @server.tool()
     def get_publication(pub_id: Annotated[str, Field(description="Publication UUID.")]) -> dict:
         """Read one publication record's state, metadata, version, and artifact SHA-256."""
-        return make_client().publication(pub_id)
+        return make_client().publication(_validate_uuid(pub_id, "pub_id"))
 
     @server.tool()
     def create_publication(
@@ -1574,7 +1652,7 @@ def build_server(
             )
             if v is not None
         }
-        return make_client().update_publication(pub_id, body)
+        return make_client().update_publication(_validate_uuid(pub_id, "pub_id"), body)
 
     @server.tool()
     def publication_action(
@@ -1604,7 +1682,11 @@ def build_server(
             body["video_id"] = video_id
         if confirmed_absent is not None:
             body["confirmed_absent"] = confirmed_absent
-        return make_client().publication_action(pub_id, action, body or None)
+        return make_client().publication_action(
+            _validate_uuid(pub_id, "pub_id"),
+            _validate_choice(action, _PUBLICATION_ACTIONS, "action"),
+            body or None,
+        )
 
     @server.tool()
     def list_commissions(
@@ -1617,7 +1699,7 @@ def build_server(
     @server.tool()
     def get_commission(commission_id: Annotated[str, Field(description="Commission UUID.")]) -> dict:
         """Read one commission with its revisions, decisions, and approved brief."""
-        return make_client().commission(commission_id)
+        return make_client().commission(_validate_uuid(commission_id, "commission_id"))
 
     return server
 
@@ -1658,9 +1740,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Return application/json instead of SSE streams for Streamable HTTP responses.",
     )
-    if argv is None:
-        prog = Path(sys.argv[0]).name if sys.argv else ""
-        argv = [] if prog.startswith("pytest") else sys.argv[1:]
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
