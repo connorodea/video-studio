@@ -2529,6 +2529,7 @@ def build_parser() -> argparse.ArgumentParser:
     fa_bind.set_defaults(func=_fish_agent)
 
     _register_groups(sub)
+    importlib.import_module("video_studio.cli_misc_api").register(sub)
     _attach_global_options(parser)
     return parser
 

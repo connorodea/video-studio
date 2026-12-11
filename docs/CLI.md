@@ -964,3 +964,39 @@ video-studio descript handoff redeem <nonce> --drive-id <uuid> --folder /inbox -
 | `POST /v1/descript/edit_in_descript/schema` | `video-studio descript handoff issue [--request FILE \| --partner-drive-id ID --uri URL] [--json]` |
 | `POST /v1/studio/partner-handoffs/preview` | `video-studio descript handoff preview <nonce> [--json]` |
 | `POST /v1/studio/partner-handoffs/import` | `video-studio descript handoff redeem <nonce> --drive-id ID [--folder PATH] [--json]` |
+## Misc API
+
+Machine-friendly HTTP CLI commands covering `fish_agent_api.py`, `catalog_api.py`, `clips_api.py`, and `graphql_api.py` (implemented in `src/video_studio/cli_misc_api.py`). Every command calls the live HTTP API through `Client`, supports `--json` (a single JSON document on stdout), never prompts interactively, and exits non-zero on error.
+
+```bash
+video-studio fish-agent api-status --json
+video-studio fish-agent session --timezone America/New_York --json
+video-studio fish-agent action list_jobs --args '{"limit": 5}' --json
+video-studio research "How ocean tides work" --mode auto --json
+video-studio catalog models --wired-only --json
+video-studio catalog types --json
+video-studio catalog show shorts --json
+video-studio catalog make-like shorts --topic "How bees make honey" --json
+video-studio clip-suggest --srt talk.srt --min-seconds 20 --max-seconds 60 --count 5 --json
+video-studio graphql '{ account { plan } }' --json
+```
+
+### Coverage table
+
+| Source module | HTTP route | CLI command | Client method |
+|---|---|---|---|
+| `fish_agent_api.py` | `GET /v1/fish-agent/status` | `video-studio fish-agent api-status [--json]` | `fish_agent_status()` |
+| `fish_agent_api.py` | `POST /v1/fish-agent/session` | `video-studio fish-agent session [--agent-id ID] [--timezone TZ] [--json]` | `fish_agent_session()` |
+| `fish_agent_api.py` | `POST /v1/fish-agent/action` | `video-studio fish-agent action ACTION [--args JSON \| --args-file FILE] [--confirm \| --yes] [--json]` | `fish_agent_action()` |
+| `fish_agent_api.py` | `POST /v1/research` | `video-studio research TOPIC [--mode auto\|general\|medical] [--json]` | `research()` |
+| `fish_agent_api.py` | `POST /v1/fish-agent/webhooks/inbound` | `video-studio fish-agent webhook-inbound [--payload JSON \| --payload-file FILE] [--from-number N] [--to-number N] [--channel CH] [--session-id ID] [--signature SIG \| --webhook-secret SECRET] [--json]` | `fish_agent_webhook_inbound()` |
+| `fish_agent_api.py` | `POST /v1/fish-agent/webhooks/events` | `video-studio fish-agent webhook-events [--payload JSON \| --payload-file FILE] [--event-id ID] [--event-type TYPE] [--session-id ID] [--channel CH] [--signature SIG \| --webhook-secret SECRET] [--json]` | `fish_agent_webhook_events()` |
+| `fish_agent_api.py` | `GET /fish-agent/preview` | `video-studio fish-agent preview-page [--out FILE] [--json]` | `fish_agent_preview_page()` |
+| `fish_agent_api.py` | `POST /fish-agent/preview/session` | `video-studio fish-agent preview-session [--agent-id ID] [--timezone TZ] [--csrf TOKEN] [--cookie COOKIE] [--json]` | `fish_agent_preview_session()` |
+| `fish_agent_api.py` | `GET /fish-agent/preview/feed` | `video-studio fish-agent preview-feed [--csrf TOKEN] [--cookie COOKIE] [--json]` | `fish_agent_preview_feed()` |
+| `catalog_api.py` | `GET /v1/catalog/models` | `video-studio catalog models [--wired-only] [--json]` | `catalog_models()` |
+| `catalog_api.py` | `GET /v1/catalog/types` | `video-studio catalog types [--json]` | `catalog_types()` |
+| `catalog_api.py` | `GET /v1/catalog/types/{id}` | `video-studio catalog show ID [--json]` | `catalog_type()` |
+| `catalog_api.py` | `POST /v1/catalog/types/{id}/make-like` | `video-studio catalog make-like ID [--topic TEXT] [--json]` | `make_like()` |
+| `clips_api.py` | `POST /v1/clips/suggest` | `video-studio clip-suggest (--srt FILE \| --srt-text TEXT \| --segments-file FILE \| --segments JSON) [--min-seconds 20] [--max-seconds 60] [--count 5] [--json]` | `suggest_clips()` |
+| `graphql_api.py` | `POST /v1/graphql` | `video-studio graphql [QUERY] [--query TEXT \| --query-file FILE] [--variables JSON \| --variables-file FILE] [--operation-name NAME] [--json]` | `graphql()` |
