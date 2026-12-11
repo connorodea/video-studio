@@ -675,3 +675,9 @@ class Client:
 
         _inject._vs_idempotency_hook = True  # type: ignore[attr-defined]
         hooks.append(_inject)
+    def studio_bytes(self, path: str, params: dict | None = None) -> bytes:
+        """A studio GET whose answer is raw bytes (e.g. an editing-workflow preview PNG)."""
+        r = self._get(path, params=params)
+        if r.is_error:
+            self._check(r)
+        return r.content
