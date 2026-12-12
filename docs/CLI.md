@@ -141,6 +141,39 @@ Use the terminal’s **Episode agents** screen to run a plan or open its costs. 
 
 The saved packet is ready for editorial review. Image generation, recording and rendering are separate Studio operations.
 
+## Motion engine commands
+
+Use `video-studio motion` to inspect pluggable motion engines, list their templates, validate declarative specs, and
+render deterministic videos:
+
+```sh
+video-studio motion engines --json
+video-studio motion templates filmstyles --json
+video-studio motion validate filmstyles spec.json --json
+video-studio motion render filmstyles spec.json -o out.mp4 --json
+```
+
+The `filmstyles` engine provides 12 self-contained HTML/Canvas/JS film-style templates rendered in the sandboxed
+headless-Chromium renderer (`src/video_studio/graphics/render.py`) under its deterministic virtual clock:
+`ascii-crt`, `blueprint`, `swiss-motion`, `bauhaus-shapes`, `dark-keynote`, `hologram-hud`, `risograph`, `pop-art`,
+`silkscreen-poster`, `halftone-dossier`, `text-flash-cuts`, and `art-deco`.
+
+Each `filmstyles` spec is pure JSON data (`template`, `title`, `lines`, optional `palette`, `duration_s`, and optional
+`width`, `height`, `fps`):
+
+```json
+{
+  "template": "art-deco",
+  "title": "The Midnight Express",
+  "lines": ["Platform nine at dusk", "Departure in three minutes"],
+  "duration_s": 3.0
+}
+```
+
+Pass `--json` to any `motion` subcommand for single-document machine-readable stdout (`render --json` includes an
+`ffprobe` summary of the output file).
+
+
 
 ## Layout
 

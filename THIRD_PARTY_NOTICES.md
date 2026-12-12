@@ -156,3 +156,41 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Lemo-Opuscar (MIT code techniques adapted for `filmstyles` motion engine)
+
+- Source: https://github.com/lemomo-ai/lemo-opuscar at commit `439b98af08b04400f8fd8a8dd19cd773c0c96532`,
+  Copyright (c) 2026 SecondFirst Pty Ltd, trading as LemoLab (MIT License for repository code per `LICENSE` rule 4
+  and `REUSE.toml`).
+- Adapted into: `src/video_studio/motion/engines/filmstyles.py` and
+  `src/video_studio/motion/engines/filmstyles_templates/` (easing/PRNG helpers from `core/lib.js` and procedural
+  Canvas 2D visual techniques from the MIT demo code of `ascii-crt`, `blueprint`, `swiss-motion`, `bauhaus-shapes`,
+  `dark-keynote`, `hologram-hud`, `risograph`, `pop-art`, `silkscreen-poster`, `halftone-dossier`, `text-flash-cuts`,
+  and `art-deco`).
+- Excluded / NOT included: no Markdown documentation (`*.md`, `STYLE.md`, `DEMO.md`), no image-generation prompts
+  (CC BY-NC 4.0), no Clawd character assets or third-party marks, no demo films/stills, no voice tracks, no fonts,
+  and no third-party media.
+
+```text
+MIT License
+
+Copyright (c) 2026 Lemomo (LemoLab) / SecondFirst Pty Ltd
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
