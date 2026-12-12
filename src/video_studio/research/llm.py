@@ -1,5 +1,6 @@
 """OpenRouter chat calls for the research agents, with a per-job cost and time budget and per-step usage logs."""
 
+import hashlib
 import json
 import logging
 import threading
@@ -114,7 +115,11 @@ class OpenRouterChat:
         budget: Budget,
         *,
         idempotency_key: str | None = None,
+        reserve_usd: float = 0.05,
     ) -> str:
+        ledger = budget.ledger
+        if ledger is not None and ledger.persistent:
+            return self._persistent_call(step, model, messages, temperature, budget, idempotency_key, reserve_usd)
         last = "no attempt"
         headers = {**self._headers, **({"Idempotency-Key": idempotency_key} if idempotency_key else {})}
         for attempt in range(3):
@@ -169,6 +174,108 @@ class OpenRouterChat:
             last = "empty completion"  # some models occasionally return nothing; retrying usually works
         raise ProviderError(f"OpenRouter failed during {step}: {last}", retryable=True)
 
+    def _persistent_call(
+        self,
+        step: str,
+        model: str,
+        messages: list[dict],
+        temperature: float,
+        budget: Budget,
+        key: str | None,
+        reserve_usd: float,
+    ) -> str:
+        """One paid dispatch per reservation; unknown outcomes require reconciliation, never a blind POST."""
+        ledger = budget.ledger
+        assert ledger is not None
+        digest = hashlib.sha256(
+            json.dumps({"model": model, "messages": messages, "temperature": temperature}, sort_keys=True).encode()
+        ).hexdigest()
+        key = ledger.make_key(key or "research", step, digest)
+        res = ledger.reserve(
+            reserve_usd,
+            f"openrouter:{step}",
+            idempotency_key=key,
+            provider="openrouter",
+            model=model,
+            input_hash=digest,
+        )
+        if res.reused:
+            cached = (res.provider_meta or {}).get("content")
+            if res.state == "settled" and isinstance(cached, str):
+                return cached
+            ledger.mark_uncertain(res, "interrupted OpenRouter call; reconcile before retrying")
+            raise ProviderError(
+                f"OpenRouter {step}: reconcile reservation {res.entry_id} before retrying", retryable=False
+            )
+        budget.set_thread_reserved(res.reserved_usd)
+        try:
+            budget.check(step)
+        except ProviderError:
+            ledger.release(res, "budget refused before dispatch")
+            budget.set_thread_reserved(0)
+            raise
+        t0 = time.monotonic()
+        try:
+            resp = self._client.post(
+                self._url,
+                headers={**self._headers, "Idempotency-Key": res.idempotency_key},
+                json={
+                    "model": model,
+                    "messages": messages,
+                    "temperature": temperature,
+                    "response_format": {"type": "json_object"},
+                    "usage": {"include": True},
+                },
+                timeout=max(5.0, min(120.0, budget.seconds_left())),
+            )
+            # Save a header ID even when the body is malformed or parsing is interrupted.
+            req_id = resp.headers.get("x-request-id") or resp.headers.get("x-openrouter-request-id")
+            if req_id:
+                ledger.record_request(res, req_id)
+            if resp.is_error:
+                if resp.status_code in (400, 401, 402, 403, 404, 422, 429):
+                    ledger.release(res, f"OpenRouter rejected HTTP {resp.status_code}")
+                else:
+                    ledger.mark_uncertain(res, f"OpenRouter HTTP {resp.status_code}")
+                raise ProviderError(f"OpenRouter responded with HTTP {resp.status_code} during {step}", retryable=False)
+            body = resp.json()
+            req_id = body.get("id") or req_id
+            if req_id:
+                ledger.record_request(res, str(req_id))
+            usage = body.get("usage") or {}
+            content = body["choices"][0]["message"]["content"] or ""
+            # Missing cost is unknown, not a free call. Keep the reservation until reconciled.
+            if usage.get("cost") is None:
+                raise ValueError("OpenRouter response has no cost")
+            u = Usage(
+                step,
+                model,
+                int(usage.get("prompt_tokens") or 0),
+                int(usage.get("completion_tokens") or 0),
+                float(usage["cost"]),
+                round(time.monotonic() - t0, 2),
+                str(req_id) if req_id else None,
+            )
+            ledger.settle(
+                res,
+                u.cost_usd,
+                provider_request_id=u.provider_request_id,
+                provider_meta={"content": content},
+                input_tokens=u.prompt_tokens,
+                output_tokens=u.completion_tokens,
+            )
+            budget.usage.append(u)
+            return content
+        except ProviderError:
+            raise
+        except Exception as exc:
+            ledger.mark_uncertain(res, f"OpenRouter outcome unknown: {type(exc).__name__}")
+            raise ProviderError(
+                f"OpenRouter {step}: unknown outcome; reconcile before retrying", retryable=False
+            ) from exc
+        finally:
+            budget.set_thread_reserved(0)
+
     def structured(
         self,
         step: str,
@@ -179,6 +286,9 @@ class OpenRouterChat:
         budget: Budget,
         temperature: float = 0.2,
         images: list[bytes] | None = None,
+        *,
+        idempotency_key: str | None = None,
+        reserve_usd: float = 0.05,
     ) -> M:
         """One JSON call validated against `schema`; one corrective retry on invalid output.
 
@@ -190,7 +300,9 @@ class OpenRouterChat:
                 for img in images
             ]
         messages = [{"role": "system", "content": system}, {"role": "user", "content": content}]
-        content = self._call(step, model, messages, temperature, budget)
+        content = self._call(
+            step, model, messages, temperature, budget, idempotency_key=idempotency_key, reserve_usd=reserve_usd
+        )
         for attempt in range(2):
             try:
                 return schema.model_validate(json.loads(_unfence(content)))
@@ -206,5 +318,13 @@ class OpenRouterChat:
                         "Reply again with strict JSON only.",
                     },
                 ]
-                content = self._call(f"{step}:retry", model, messages, temperature, budget)
+                content = self._call(
+                    f"{step}:retry",
+                    model,
+                    messages,
+                    temperature,
+                    budget,
+                    idempotency_key=idempotency_key,
+                    reserve_usd=reserve_usd,
+                )
         raise AssertionError("unreachable")

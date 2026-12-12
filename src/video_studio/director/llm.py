@@ -4,7 +4,6 @@ Every LLM call in the director goes through `Director.ask`, which picks the stag
 and records per-stage tokens, cost and latency (the `Usage` rows of research.llm, shared with research).
 """
 
-import hashlib
 import json
 import logging
 from dataclasses import dataclass
@@ -48,6 +47,7 @@ class Chat(Protocol):
         budget: Budget,
         temperature: float = 0.2,
         images: list[bytes] | None = None,
+        **kwargs,
     ) -> M: ...
 
 
@@ -124,93 +124,28 @@ class Director:
         temperature: float = 0.3,
         images: list[bytes] | None = None,
     ) -> M:
-        if not self.can_afford(role):
+        ledger = self.budget.ledger
+        persistent = ledger is not None and ledger.persistent
+        # Persistent HTTP calls reserve atomically in OpenRouterChat, including corrective retries.
+        # Do not pre-check here: a cached reply remains usable when the cap is fully spent.
+        if not persistent and not self.can_afford(role):
             raise CapReached(
                 f"the per-job cost cap (${self.config.max_usd:.2f}) was reached before {step} (${self.spent:.3f} spent)"
             )
         model = self.config.models[role]
         mark = len(self.budget.usage)
-        ledger = self.budget.ledger
-        reservation = None
-        if ledger is not None and ledger.persistent:
-            digest = hashlib.sha256(
-                json.dumps(
-                    {
-                        "step": step,
-                        "role": role,
-                        "model": model,
-                        "system": system,
-                        "user": user,
-                        "images": len(images or []),
-                    },
-                    sort_keys=True,
-                ).encode()
-            ).hexdigest()
-            key = ledger.make_key("director", step, digest[:16])
-            try:
-                reservation = ledger.reserve(
-                    self.expected(role),
-                    f"director:{step}",
-                    idempotency_key=key,
-                    provider="openrouter",
-                    model=model,
-                    input_hash=digest,
-                )
-            except BudgetCapExceeded as exc:
-                raise CapReached(str(exc)) from exc
-            if reservation.reused and reservation.state == "settled":
-                cached = (reservation.provider_meta or {}).get("reply")
-                if cached is not None:
-                    return schema.model_validate(cached)
-            if reservation.reused and reservation.state == "uncertain":
-                raise ProviderError(
-                    f"director step {step} has an unknown outcome; "
-                    f"reconcile reservation {reservation.entry_id} before retrying",
-                    retryable=False,
-                )
+        kwargs = (
+            {"reserve_usd": self.expected(role), "idempotency_key": ledger.make_key("director", step)}
+            if persistent
+            else {}
+        )
         try:
-            if reservation is not None:
-                self.budget.set_thread_reserved(reservation.reserved_usd)
-            out = self.chat.structured(step, model, system, user, schema, self.budget, temperature, images=images)
-        except ProviderError as exc:
-            if ledger is not None and reservation is not None:
-                added = self.budget.usage[mark:]
-                if added:
-                    actual = sum(u.cost_usd for u in added)
-                    req_id = next((u.provider_request_id for u in reversed(added) if u.provider_request_id), None)
-                    ledger.settle(
-                        reservation,
-                        actual,
-                        provider_request_id=req_id,
-                        input_tokens=sum(u.prompt_tokens for u in added),
-                        output_tokens=sum(u.completion_tokens for u in added),
-                        note=f"failed after response: {exc}"[:100],
-                    )
-                elif not exc.retryable:
-                    ledger.release(reservation, str(exc)[:100])
-                else:
-                    ledger.mark_uncertain(reservation, str(exc)[:100])
-            raise
-        except Exception as exc:
-            if ledger is not None and reservation is not None:
-                ledger.mark_uncertain(reservation, f"unexpected {type(exc).__name__}"[:100])
-            raise
-        else:
-            if ledger is not None and reservation is not None:
-                added = self.budget.usage[mark:]
-                actual = sum(u.cost_usd for u in added)
-                req_id = next((u.provider_request_id for u in reversed(added) if u.provider_request_id), None)
-                ledger.settle(
-                    reservation,
-                    actual,
-                    provider_request_id=req_id,
-                    provider_meta={"reply": out.model_dump(mode="json")},
-                    input_tokens=sum(u.prompt_tokens for u in added),
-                    output_tokens=sum(u.completion_tokens for u in added),
-                )
-            return out
+            return self.chat.structured(
+                step, model, system, user, schema, self.budget, temperature, images=images, **kwargs
+            )
+        except BudgetCapExceeded as exc:
+            raise CapReached(str(exc)) from exc
         finally:
-            self.budget.set_thread_reserved(0.0)
             cost = sum(u.cost_usd for u in self.budget.usage[mark:])
             self._largest[role] = max(self._largest.get(role, 0.0), cost)
 
@@ -246,8 +181,8 @@ class RecordingChat:
         self.inner, self.path = inner, path
         path.parent.mkdir(parents=True, exist_ok=True)
 
-    def structured(self, step, model, system, user, schema, budget, temperature=0.2, images=None):
-        out = self.inner.structured(step, model, system, user, schema, budget, temperature, images=images)
+    def structured(self, step, model, system, user, schema, budget, temperature=0.2, images=None, **kwargs):
+        out = self.inner.structured(step, model, system, user, schema, budget, temperature, images=images, **kwargs)
         with self.path.open("a") as f:
             f.write(json.dumps({"step": step, "reply": out.model_dump(mode="json")}) + "\n")
         return out
@@ -271,7 +206,7 @@ class ReplayChat:
     def from_file(cls, path: Path, **kw) -> "ReplayChat":
         return cls([json.loads(line) for line in path.read_text().splitlines() if line.strip()], **kw)
 
-    def structured(self, step, model, system, user, schema, budget, temperature=0.2, images=None):
+    def structured(self, step, model, system, user, schema, budget, temperature=0.2, images=None, **kwargs):
         budget.check(step)
         self.calls.append(step)
         self.last_user[step] = user

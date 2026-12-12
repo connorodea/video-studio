@@ -14,6 +14,7 @@ from video_studio.config import Settings, get_settings
 from video_studio.db import TERMINAL, Job, JobStatus, session_scope, utcnow
 from video_studio.pipeline import Cancelled, Providers, run_pipeline
 from video_studio.providers.base import ProviderError
+from video_studio.providers.budget import ReconcileOutcome, Reservation
 from video_studio.render import RenderError
 from video_studio.storage import DOWNLOADABLE, available_downloads, job_dir
 from video_studio.usage import CREATIVE_RENDER_KIND
@@ -548,6 +549,55 @@ def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, 
         return copy_context().run(_execute, job_id, settings, providers, final_attempt)
 
 
+def _probe_budget(reservation: Reservation, settings: Settings) -> ReconcileOutcome:
+    """Read provider state only. Never create paid work during restart reconciliation."""
+    if not reservation.provider_request_id:
+        return ReconcileOutcome(status="unknown", note="missing provider request id; operator reconciliation required")
+    if reservation.provider == "replicate" and settings.replicate_api_token:
+        from video_studio.pipeline import _replicate_client
+
+        with _replicate_client(settings) as client:
+            return client.probe_prediction(reservation.provider_request_id, price_usd=reservation.reserved_usd)
+    if reservation.provider == "fal" and settings.fal_api_key:
+        from video_studio.providers.fal import FalClient
+
+        meta = reservation.provider_meta or {}
+        if meta.get("status_url") and meta.get("response_url"):
+            try:
+                with FalClient(settings.fal_api_key) as client:
+                    result = client.run(
+                        reservation.model or "",
+                        {},
+                        resume=(reservation.provider_request_id, meta["status_url"], meta["response_url"]),
+                    )
+                return ReconcileOutcome(
+                    status="succeeded", actual_usd=reservation.reserved_usd, provider_meta={"result": result}
+                )
+            except ProviderError:
+                return ReconcileOutcome(
+                    status="unknown", note="fal outcome unconfirmed; operator reconciliation required"
+                )
+    if reservation.provider == "openrouter" and settings.openrouter_api_key:
+        import httpx
+
+        try:
+            with httpx.Client(timeout=15) as client:
+                response = client.get(
+                    "https://openrouter.ai/api/v1/generation",
+                    params={"id": reservation.provider_request_id},
+                    headers={"Authorization": f"Bearer {settings.openrouter_api_key}"},
+                )
+                response.raise_for_status()
+                cost = response.json()["data"]["total_cost"]
+            if cost is not None:
+                return ReconcileOutcome(
+                    status="succeeded", actual_usd=float(cost), note="OpenRouter generation cost recovered"
+                )
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            pass
+    return ReconcileOutcome(status="unknown", note="provider outcome unconfirmed; operator reconciliation required")
+
+
 def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
     job = claim(job_id)
     if job is None:
@@ -644,6 +694,14 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
             elif uploaded:
                 summary = _run_upload_job(job, settings, directory, on_progress)
             else:
+                from video_studio.providers.budget import reconcile_job_entries
+
+                reconcile_job_entries(
+                    job.tenant_id,
+                    job.id,
+                    lambda res: _probe_budget(res, settings),
+                    stale_after_s=settings.provider_reservation_stale_seconds,
+                )
                 summary = run_pipeline(
                     job.topic,
                     directory,

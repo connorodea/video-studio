@@ -35,7 +35,6 @@ from video_studio.providers.budget import (
 from video_studio.providers.fal import FalClient, FalImageProvider
 from video_studio.providers.replicate import ReplicateClient, ReplicateImageProvider
 from video_studio.research.llm import Budget as ResearchBudget
-from video_studio.research.llm import Usage
 
 API_REPLICATE = "https://api.replicate.com/v1"
 CREATE_REPLICATE_IMAGE = f"{API_REPLICATE}/models/black-forest-labs/flux-schnell/predictions"
@@ -147,11 +146,19 @@ def test_concurrent_director_workers_enforce_shared_tenant_cap(database, make_te
     class Out(BaseModel):
         value: str
 
-    class SlowChat:
-        def structured(self, step, model, system, user, schema, budget, temperature=0.2, images=None):
-            budget.check(step)
-            budget.usage.append(Usage(step, model, 100, 50, 0.04, 0.01, provider_request_id=f"gen-{step}"))
-            return schema.model_validate({"value": step})
+    from video_studio.research.llm import OpenRouterChat
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "id": "gen-concurrent",
+                "choices": [{"message": {"content": '{"value": "ok"}'}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 50, "cost": 0.04},
+            },
+        )
+
+    chat = OpenRouterChat("test", httpx.Client(transport=httpx.MockTransport(handler)))
 
     tenant_id, _ = make_tenant("concurrent-director")
     tid = uuid.UUID(tenant_id)
@@ -164,7 +171,7 @@ def test_concurrent_director_workers_enforce_shared_tenant_cap(database, make_te
 
     def run_worker(job_id: uuid.UUID, step: str) -> None:
         ledger = CostBudget(0.50, tenant_id=tid, job_id=job_id, tenant_max_usd=0.06, provider="director")
-        director = Director(SlowChat(), cfg, ResearchBudget(0.50, 60.0, ledger=ledger))
+        director = Director(chat, cfg, ResearchBudget(0.50, 60.0, ledger=ledger))
         barrier.wait()
         try:
             director.ask(step, "writer", "sys", f"prompt-{step}", Out)
@@ -332,7 +339,7 @@ def test_reconcile_job_entries_resolves_unknown_outcomes_on_restart(database, ma
             return ReconcileOutcome(status="succeeded", actual_usd=0.04, provider_request_id="pred_done_1")
         return ReconcileOutcome(status="failed_unbilled", note="provider canceled")
 
-    reconciled = reconcile_job_entries(tid, job_id, probe)
+    reconciled = reconcile_job_entries(tid, job_id, probe, now=utcnow() + timedelta(seconds=601))
     assert [r.state for r in reconciled] == ["settled", "released"]
     assert budget.spent_usd == pytest.approx(0.04)
 
@@ -341,15 +348,23 @@ def test_director_restart_reuses_settled_call_without_billing_twice(database, ma
     class Out(BaseModel):
         headline: str
 
-    calls: list[str] = []
+    from video_studio.research.llm import OpenRouterChat
 
-    class CountingChat:
-        def structured(self, step, model, system, user, schema, budget, temperature=0.2, images=None):
-            calls.append(step)
-            budget.check(step)
-            budget.usage.append(Usage(step, model, 80, 20, 0.012, 0.05, provider_request_id="or_gen_123"))
-            return schema.model_validate({"headline": "Tides"})
+    calls = []
 
+    def handler(request):
+        calls.append(request)
+        assert request.headers["Idempotency-Key"]
+        return httpx.Response(
+            200,
+            json={
+                "id": "or_gen_123",
+                "choices": [{"message": {"content": '{"headline": "Tides"}'}}],
+                "usage": {"prompt_tokens": 80, "completion_tokens": 20, "cost": 0.012},
+            },
+        )
+
+    chat = OpenRouterChat("test", httpx.Client(transport=httpx.MockTransport(handler)))
     tenant_id, _ = make_tenant("director-restart")
     tid = uuid.UUID(tenant_id)
     job_id = _make_job(tenant_id, "Director Restart")
@@ -357,14 +372,14 @@ def test_director_restart_reuses_settled_call_without_billing_twice(database, ma
 
     # First worker completes the LLM call and persists reply + provider_request_id.
     ledger1 = CostBudget(0.20, tenant_id=tid, job_id=job_id, provider="director")
-    dir1 = Director(CountingChat(), cfg, ResearchBudget(0.20, 60.0, ledger=ledger1))
+    dir1 = Director(chat, cfg, ResearchBudget(0.20, 60.0, ledger=ledger1))
     out1 = dir1.ask("script", "writer", "sys", "write about tides", Out)
     assert out1.headline == "Tides"
     assert len(calls) == 1
 
     # Second worker restarts with empty in-memory state and runs the same step -> reuses settled ledger entry.
     ledger2 = CostBudget(0.20, tenant_id=tid, job_id=job_id, provider="director")
-    dir2 = Director(CountingChat(), cfg, ResearchBudget(0.20, 60.0, ledger=ledger2))
+    dir2 = Director(chat, cfg, ResearchBudget(0.20, 60.0, ledger=ledger2))
     out2 = dir2.ask("script", "writer", "sys", "write about tides", Out)
     assert out2.headline == "Tides"
     assert len(calls) == 1
@@ -377,7 +392,7 @@ def test_director_restart_reuses_settled_call_without_billing_twice(database, ma
 # ---------- Exit Gate 3: Retries reuse the reservation and the idempotency key ----------
 
 
-def test_retry_reuses_reservation_and_idempotency_key_within_exact_cap(database, make_tenant, tmp_path):
+def test_replicate_unknown_dispatch_never_reposts_within_exact_cap(database, make_tenant, tmp_path):
     tenant_id, _ = make_tenant("retry-reuse")
     tid = uuid.UUID(tenant_id)
     job_id = _make_job(tenant_id, "Retry Job")
@@ -415,7 +430,7 @@ def test_retry_reuses_reservation_and_idempotency_key_within_exact_cap(database,
 
     mid_rows = _provider_rows(tenant_id, job_id)
     assert len(mid_rows) == 1
-    assert mid_rows[0].state == "reserved"
+    assert mid_rows[0].state == "uncertain"
     assert mid_rows[0].attempts == 1
     assert mid_rows[0].provider_request_id is None
 
@@ -427,19 +442,15 @@ def test_retry_reuses_reservation_and_idempotency_key_within_exact_cap(database,
         budget2,
         price_per_image=0.003,
     )
-    result = provider2.fetch("desert dunes", 0, tmp_path, 1080, 1920)
+    with pytest.raises(ProviderError, match="reconcile before retrying") as exc:
+        provider2.fetch("desert dunes", 0, tmp_path, 1080, 1920)
     http2.close()
-
-    assert result.path.exists()
-    assert len(seen_keys) == 2
-    assert seen_keys[0] is not None and seen_keys[0] == seen_keys[1]
-
+    assert not exc.value.retryable
+    assert len(seen_keys) == 1
     final_rows = _provider_rows(tenant_id, job_id)
     assert len(final_rows) == 1
     assert final_rows[0].id == mid_rows[0].id
-    assert final_rows[0].attempts == 2
-    assert final_rows[0].state == "settled"
-    assert final_rows[0].provider_request_id == "pred_retry_ok"
+    assert final_rows[0].state == "uncertain"
     assert budget2.spent_usd == pytest.approx(0.003)
 
 
@@ -603,3 +614,361 @@ def test_budget_api_validation_errors(client, make_tenant):
         ).status_code
         == 422
     )
+
+
+# ---------- Cold-review regressions: real HTTP boundaries, no paid provider calls ----------
+
+
+class _Reply(BaseModel):
+    answer: str
+
+
+def _completion(content='{"answer": "ok"}', cost=0.01, request_id="gen-recovery"):
+    return {
+        "id": request_id,
+        "choices": [{"message": {"content": content}}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost": cost},
+    }
+
+
+@pytest.mark.parametrize("crash_at", ["before_response", "header_parse", "settlement"])
+def test_director_interrupted_call_never_posts_again(database, make_tenant, monkeypatch, crash_at):
+    from video_studio.research.llm import OpenRouterChat
+
+    tenant_id, _ = make_tenant()
+    ledger = CostBudget(0.05, tenant_id=uuid.UUID(tenant_id), job_id=_make_job(tenant_id))
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if crash_at == "before_response":
+            raise SystemExit("worker killed after provider accepted")
+        response = httpx.Response(200, json=_completion(), headers={"X-Request-Id": "header-id"})
+        if crash_at == "header_parse":
+            monkeypatch.setattr(response, "json", lambda: (_ for _ in ()).throw(SystemExit("parse crash")))
+        return response
+
+    chat = OpenRouterChat("test", httpx.Client(transport=httpx.MockTransport(handler)))
+    cfg = DirectorConfig(models={"writer": "model"}, max_usd=0.05)
+    if crash_at == "settlement":
+        monkeypatch.setattr(ledger, "settle", lambda *a, **k: (_ for _ in ()).throw(SystemExit("settle crash")))
+    director = Director(chat, cfg, ResearchBudget(0.05, 60, ledger=ledger))
+    with pytest.raises(SystemExit):
+        director.ask("script", "writer", "sys", "user", _Reply)
+    row = _provider_rows(tenant_id)[0]
+    expected = {"before_response": None, "header_parse": "header-id", "settlement": "gen-recovery"}
+    assert row.provider_request_id == expected[crash_at]
+    assert row.state == "reserved"
+    # A restart at an exactly full cap must reach the existing reservation, not issue a new POST.
+    with pytest.raises(ProviderError, match="reconcile reservation") as exc:
+        Director(chat, cfg, ResearchBudget(0.05, 60, ledger=ledger)).ask("script", "writer", "sys", "user", _Reply)
+    assert not exc.value.retryable
+    assert len(seen) == 1
+    assert _provider_rows(tenant_id)[0].state == "uncertain"
+
+
+@pytest.mark.parametrize("failure", ["timeout", "http503", "malformed", "missing_cost"])
+def test_research_unknown_response_stays_charged_and_never_reposts(database, make_tenant, failure):
+    from video_studio.research.llm import OpenRouterChat
+
+    tenant_id, _ = make_tenant()
+    job_id = _make_job(tenant_id)
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if failure == "timeout":
+            raise httpx.ReadTimeout("accepted but no response")
+        if failure == "http503":
+            return httpx.Response(503)
+        if failure == "malformed":
+            return httpx.Response(200, text="bad", headers={"X-Request-Id": "header-id"})
+        body = _completion()
+        body["usage"].pop("cost")
+        return httpx.Response(200, json=body)
+
+    chat = OpenRouterChat(
+        "test", httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda _: pytest.fail("retry")
+    )
+    for _ in range(2):
+        ledger = CostBudget(0.05, tenant_id=uuid.UUID(tenant_id), job_id=job_id)
+        with pytest.raises(ProviderError) as exc:
+            chat.structured("research", "model", "sys", "user", _Reply, ResearchBudget(0.05, 60, ledger=ledger))
+        assert not exc.value.retryable
+    assert len(seen) == 1
+    assert _provider_rows(tenant_id)[0].state == "uncertain"
+    assert ledger.spent_usd == 0.05
+
+
+def test_research_factory_attaches_shared_tenant_ledger_and_enforces_cap(database, make_tenant, tmp_path):
+    from video_studio.config import Settings
+    from video_studio.pipeline import build_providers
+    from video_studio.research import from_settings
+    from video_studio.research.llm import OpenRouterChat
+
+    tenant_id, _ = make_tenant()
+    tid = uuid.UUID(tenant_id)
+    settings = Settings(
+        _env_file=None,
+        script_provider="openrouter",
+        openrouter_api_key="test",
+        research="on",
+        director="off",
+        data_dir=tmp_path,
+        provider_tenant_monthly_budget_usd=0.06,
+    )
+    job_a, job_b = _make_job(tenant_id), _make_job(tenant_id)
+    providers = build_providers(settings, tenant_id=tid, job_id=job_a)
+    a = providers.research
+    b = from_settings(settings, tenant_id=tid, job_id=job_b)
+    assert a.budget().ledger.job_id == job_a
+    assert b.budget().ledger.tenant_id == tid
+    barrier = threading.Barrier(2)
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json=_completion(cost=0.04))
+
+    def run(researcher):
+        researcher.chat = OpenRouterChat("test", httpx.Client(transport=httpx.MockTransport(handler)))
+        barrier.wait()
+        try:
+            researcher.chat.structured("identify", "model", "sys", "topic", _Reply, researcher.budget())
+            return "ok"
+        except BudgetCapExceeded:
+            return "cap"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(run, [a, b]))
+    assert sorted(outcomes) == ["cap", "ok"]
+    assert len(seen) == 1
+    rows = _provider_rows(tenant_id)
+    assert len(rows) == 1 and rows[0].actual_micros == 40_000
+
+
+def test_research_corrective_retry_has_own_reservation_and_cached_reply(database, make_tenant):
+    from video_studio.research.llm import OpenRouterChat
+
+    tenant_id, _ = make_tenant()
+    ledger = CostBudget(0.10, tenant_id=uuid.UUID(tenant_id), job_id=_make_job(tenant_id))
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json=_completion(content="invalid" if len(seen) == 1 else '{"answer": "ok"}'))
+
+    chat = OpenRouterChat("test", httpx.Client(transport=httpx.MockTransport(handler)))
+    for _ in range(2):
+        assert (
+            chat.structured("facts", "model", "sys", "user", _Reply, ResearchBudget(0.10, 60, ledger=ledger)).answer
+            == "ok"
+        )
+    assert len(seen) == 2
+    assert len({r.headers["Idempotency-Key"] for r in seen}) == 2
+    rows = _provider_rows(tenant_id)
+    assert len(rows) == 2 and all(r.state == "settled" for r in rows)
+    assert ledger.spent_usd == 0.02
+
+
+def test_restart_sweep_skips_live_reservations_and_other_tenants(database, make_tenant):
+    tenant_id, _ = make_tenant()
+    tid = uuid.UUID(tenant_id)
+    now = utcnow()
+    job_id = _make_job(tenant_id)
+    ledger = CostBudget(1, tenant_id=tid, job_id=job_id)
+    live = ledger.reserve(0.01, "live", idempotency_key="live")
+    stale = ledger.reserve(0.01, "stale", idempotency_key="stale")
+    uncertain = ledger.reserve(0.01, "unknown", idempotency_key="unknown")
+    ledger.mark_uncertain(uncertain, "timeout")
+    other_id, _ = make_tenant()
+    other = CostBudget(1, tenant_id=uuid.UUID(other_id), job_id=_make_job(other_id))
+    other.mark_uncertain(other.reserve(0.01, "other"), "timeout")
+    with session_scope() as db:
+        db.get(AgentLedgerEntry, stale.entry_id).updated_at = now - timedelta(seconds=601)
+    seen = []
+
+    def probe(res):
+        seen.append(res.entry_id)
+        return ReconcileOutcome("succeeded", actual_usd=0.01)
+
+    result = reconcile_job_entries(tid, job_id, probe, stale_after_s=600, now=now)
+    assert {r.entry_id for r in result} == {stale.entry_id, uncertain.entry_id}
+    assert live.entry_id not in seen
+    rows = {r.id: r for r in _provider_rows(tenant_id)}
+    assert rows[live.entry_id].state == "reserved"
+    assert _provider_rows(other_id)[0].state == "uncertain"
+
+
+def test_worker_reconciles_before_pipeline(database, make_tenant, monkeypatch, tmp_path):
+    from video_studio import jobs
+    from video_studio.config import Settings
+    from video_studio.db import JobStatus
+    from video_studio.pipeline import Providers
+
+    tenant_id, _ = make_tenant()
+    tid = uuid.UUID(tenant_id)
+    job_id = _make_job(tenant_id)
+    ledger = CostBudget(1, tenant_id=tid, job_id=job_id)
+    res = ledger.reserve(0.01, "prior", idempotency_key="prior")
+    ledger.mark_uncertain(res, "prior worker interrupted")
+    order = []
+
+    def probe(reservation, settings):
+        order.append("reconcile")
+        return ReconcileOutcome("succeeded", actual_usd=0.01)
+
+    def pipeline(*args, **kwargs):
+        order.append("pipeline")
+        assert _provider_rows(tenant_id)[0].state == "settled"
+        raise ProviderError("stop before render", retryable=False)
+
+    monkeypatch.setattr(jobs, "_probe_budget", probe)
+    monkeypatch.setattr(jobs, "run_pipeline", pipeline)
+    monkeypatch.setattr(jobs, "_voiceover", lambda *a: None)
+    settings = Settings(_env_file=None, data_dir=tmp_path)
+    assert jobs._execute(job_id, settings, Providers(script=None, media=None, tts=None), True) == JobStatus.FAILED
+    assert order == ["reconcile", "pipeline"]
+
+
+@pytest.mark.parametrize("status", [500, 503, "crash", "malformed"])
+def test_replicate_ambiguous_post_never_reposts(database, make_tenant, tmp_path, status):
+    tenant_id, _ = make_tenant()
+    ledger = CostBudget(1, tenant_id=uuid.UUID(tenant_id), job_id=_make_job(tenant_id))
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if status == "crash":
+            raise SystemExit("worker killed after accepted POST")
+        if status == "malformed":
+            return httpx.Response(201, text="bad")
+        return httpx.Response(status)
+
+    client = ReplicateClient(
+        "test", httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda _: pytest.fail("unsafe retry")
+    )
+    provider = ReplicateImageProvider(client, ledger)
+    with pytest.raises(SystemExit if status == "crash" else ProviderError):
+        provider.fetch("topic", 0, tmp_path, 1080, 1920)
+    with pytest.raises(ProviderError, match="reconcile before retrying"):
+        provider.fetch("topic", 0, tmp_path, 1080, 1920)
+    assert len(seen) == 1
+    assert _provider_rows(tenant_id)[0].state == "uncertain"
+
+
+def test_settlement_records_overage_alert_and_blocks_next_reservation(database, make_tenant, caplog):
+    tenant_id, _ = make_tenant()
+    ledger = CostBudget(0.05, tenant_id=uuid.UUID(tenant_id), job_id=_make_job(tenant_id))
+    res = ledger.reserve(0.01, "estimate")
+    ledger.settle(res, 0.06)
+    row = _provider_rows(tenant_id)[0]
+    assert row.actual_micros == 60_000
+    assert row.provider_meta["cap_scope"] == "job"
+    assert "settlement exceeded" in caplog.text
+    with pytest.raises(BudgetCapExceeded):
+        ledger.reserve(0.001, "next")
+
+
+def test_non_postgres_tenant_cap_is_refused(monkeypatch):
+    from contextlib import contextmanager
+    from unittest.mock import Mock
+
+    @contextmanager
+    def factory():
+        db = Mock()
+        db.get_bind.return_value.dialect.name = "sqlite"
+        yield db
+
+    ledger = CostBudget(1, tenant_id=uuid.uuid4(), tenant_max_usd=1, session_factory=factory)
+    with pytest.raises(ProviderError, match="require PostgreSQL"):
+        ledger.reserve(0.01, "unsafe")
+
+
+def test_historical_job_summary_uses_requested_month_tenant_total(database, make_tenant):
+    from datetime import UTC, datetime
+
+    from video_studio.config import Settings
+    from video_studio.providers.budget import budget_summary
+
+    tenant_id, _ = make_tenant()
+    tid = uuid.UUID(tenant_id)
+    past = datetime(2026, 10, 15, tzinfo=UTC)
+    now = datetime(2026, 12, 15, tzinfo=UTC)
+    job_a, job_b = _make_job(tenant_id), _make_job(tenant_id)
+    for job_id, when, cost in [(job_a, past, 0.02), (job_b, past, 0.03), (job_b, now, 0.20)]:
+        ledger = CostBudget(1, tenant_id=tid, job_id=job_id, clock=lambda when=when: when)
+        res = ledger.reserve(cost, "historical")
+        ledger.settle(res, cost)
+    with session_scope() as db:
+        summary = budget_summary(
+            db,
+            Settings(_env_file=None, provider_tenant_monthly_budget_usd=1),
+            tid,
+            month="2026-10",
+            job_id=job_a,
+            now=now,
+        )
+    assert summary["charged_usd"] == 0.02
+    assert summary["remaining_tenant_usd"] == 0.95
+
+
+def test_budget_task_id_has_no_showrunner_collision_and_has_todoist_mapping():
+    import json
+    from pathlib import Path
+
+    tasks = json.loads((Path(__file__).parents[1] / "plan.json").read_text())["tasks"]
+    task = next(t for t in tasks if t["title"].startswith("Persistent budget reservations"))
+    assert task["id"] == "VS-16-007"
+    assert sum(t["id"] == task["id"] for t in tasks) == 1
+    assert task["todoist_id"]
+    status = json.loads((Path(__file__).parents[1] / "tracker/status.json").read_text())["tasks"]
+    assert task["id"] in status
+
+
+@pytest.mark.parametrize("provider", ["replicate", "fal", "openrouter"])
+def test_worker_provider_probe_uses_existing_request_only(monkeypatch, provider):
+    from video_studio import jobs, pipeline
+    from video_studio.config import Settings
+
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        assert request.method == "GET"
+        if provider == "replicate":
+            assert request.url.path.endswith("/predictions/pred-existing")
+            return httpx.Response(200, json={"status": "succeeded", "output": [REPLICATE_IMG_URL]})
+        if provider == "fal":
+            return httpx.Response(
+                200, json={"status": "COMPLETED"} if request.url.path.endswith("/status") else {"images": []}
+            )
+        assert request.url.path == "/api/v1/generation"
+        assert request.url.params["id"] == "gen-existing"
+        return httpx.Response(200, json={"data": {"total_cost": 0.012}})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(pipeline, "_replicate_client", lambda settings: ReplicateClient("test", client=http))
+    monkeypatch.setattr("video_studio.providers.fal.FalClient", lambda key: FalClient(key, client=http))
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: http)
+    settings = Settings(_env_file=None, replicate_api_token="test", fal_api_key="test", openrouter_api_key="test")
+    res = Reservation(
+        None,
+        "key",
+        "uncertain",
+        50_000,
+        provider=provider,
+        provider_request_id="gen-existing" if provider == "openrouter" else "pred-existing",
+        provider_meta={"status_url": FAL_STATUS, "response_url": FAL_RESULT},
+    )
+    result = jobs._probe_budget(res, settings)
+    assert result.status == "succeeded"
+    assert result.actual_usd == (0.012 if provider == "openrouter" else 0.05)
+    assert seen
+    # No ID is always unresolved and cannot send even a GET.
+    http_count = len(seen)
+    assert (
+        jobs._probe_budget(Reservation(None, "key2", "reserved", 50_000, provider=provider), settings).status
+        == "unknown"
+    )
+    assert len(seen) == http_count

@@ -530,3 +530,8 @@ video-studio budget reconcile <reservation-id> --release --note "confirmed unbil
 ```
 
 See [docs/BUDGET_RECOVERY.md](BUDGET_RECOVERY.md) for the reservation lifecycle, concurrency locking, crash recovery, and what existing components were reused.
+
+Budget recovery keeps unknown OpenRouter and Replicate calls charged until the provider result is confirmed.
+A restart does not resend an unknown paid call. Use `budget list --state uncertain --json`, then inspect
+`budget show <reservation-id> --json`. Use `budget reconcile --release` only after confirming no charge.
+See [Budget recovery](BUDGET_RECOVERY.md) for restart limits and estimate-overage alerts.

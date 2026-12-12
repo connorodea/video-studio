@@ -407,7 +407,7 @@ def build_providers(
         tts = EspeakTTS(words_per_minute=round(ESPEAK_BASE_WPM * speed) if speed is not None else wpm)
     from video_studio.research import from_settings
 
-    research = from_settings(settings)
+    research = from_settings(settings, tenant_id=tenant_id, job_id=job_id)
     director = None
     if uses_director(settings):
         if settings.media_provider == "doodle":

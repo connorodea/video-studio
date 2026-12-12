@@ -187,12 +187,14 @@ def job_charged_micros(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> 
 
 def tenant_charged_micros(db: Session, tenant_id: uuid.UUID, now: datetime) -> int:
     """Aggregate provider spend for one tenant in the current UTC calendar month."""
+    start, end = agent_costs.month_range(now.strftime("%Y-%m"), now)
     return int(
         db.scalar(
             select(_charged_expr()).where(
                 AgentLedgerEntry.entry_kind == PROVIDER_ENTRY_KIND,
                 AgentLedgerEntry.tenant_id == tenant_id,
-                AgentLedgerEntry.created_at >= month_start(now),
+                AgentLedgerEntry.created_at >= start,
+                AgentLedgerEntry.created_at < end,
             )
         )
         or 0
@@ -444,6 +446,10 @@ class CostBudget:
         key = idempotency_key[:160] if idempotency_key else None
 
         with self._session_factory() as db:
+            if (self._tenant_max_micros is not None or self._deployment_max_micros is not None) and not _is_postgres(
+                db
+            ):
+                raise ProviderError("persistent tenant/deployment caps require PostgreSQL", retryable=False)
             _lock_scope(
                 db,
                 self._tenant_id,
@@ -495,7 +501,7 @@ class CostBudget:
                         existing.attempts = int(existing.attempts or 1) + 1
                         existing.updated_at = now
                         db.flush()
-                        return _to_reservation(existing, reused=True)
+                        return _to_reservation(existing, reused=False)
 
             self._check_caps_locked(db, amount_micros, what, now)
             entry = AgentLedgerEntry(
@@ -692,6 +698,7 @@ class CostBudget:
         assert self._tenant_id is not None
         now = self._clock()
         with self._session_factory() as db:
+            _lock_scope(db, self._tenant_id, self._job_id, lock_deployment=self._deployment_max_micros is not None)
             entry = db.execute(
                 select(AgentLedgerEntry)
                 .where(
@@ -704,6 +711,15 @@ class CostBudget:
                 raise ReservationNotFound("reservation not found for tenant")
             if entry.state == "settled":
                 return _to_reservation(entry, reused=reservation.reused)
+            delta = actual_micros - _to_reservation(entry).charged_micros
+            if delta > 0:
+                try:
+                    self._check_caps_locked(db, delta, entry.operation or "settlement", now)
+                except BudgetCapExceeded as exc:
+                    entry.provider_meta = _merge_meta(
+                        entry.provider_meta, {"cap_overage": str(exc), "cap_scope": exc.scope}
+                    )
+                    logging.getLogger(__name__).error("provider settlement exceeded %s cap: %s", exc.scope, exc)
             entry.state = "settled"
             entry.actual_micros = actual_micros
             entry.settled_at = now
@@ -1037,7 +1053,7 @@ def budget_summary(
     tenant_cap = settings.provider_tenant_monthly_budget_usd
     remaining_tenant = None
     if tenant_cap is not None:
-        tenant_total = tenant_charged_micros(db, tenant_id, cur) if job_id is not None else charged_micros
+        tenant_total = tenant_charged_micros(db, tenant_id, start) if job_id is not None else charged_micros
         remaining_tenant = round(max(0.0, tenant_cap - tenant_total / MICROS), 6)
 
     stale_s = settings.provider_reservation_stale_seconds
@@ -1067,22 +1083,13 @@ def reconcile_job_entries(
     probe: Callable[[Reservation], ReconcileOutcome],
     *,
     session_factory: Callable[[], AbstractContextManager[Session]] | None = None,
+    stale_after_s: int = 600,
+    now: datetime | None = None,
 ) -> list[Reservation]:
     """Reconcile all unresolved (`reserved`/`uncertain`) provider reservations for one job on worker restart."""
     factory = session_factory or session_scope
     with factory() as db:
-        entries = list(
-            db.execute(
-                select(AgentLedgerEntry)
-                .where(
-                    AgentLedgerEntry.entry_kind == PROVIDER_ENTRY_KIND,
-                    AgentLedgerEntry.tenant_id == tenant_id,
-                    AgentLedgerEntry.job_id == job_id,
-                    AgentLedgerEntry.state.in_(("reserved", "uncertain")),
-                )
-                .order_by(AgentLedgerEntry.created_at)
-            ).scalars()
-        )
+        entries = unresolved_provider_entries(db, tenant_id, job_id=job_id, stale_after_s=stale_after_s, now=now)
         reservations = [_to_reservation(e, reused=True) for e in entries]
     if not reservations:
         return []

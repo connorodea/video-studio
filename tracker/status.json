@@ -342,7 +342,7 @@
       "title": "Implement feedback optimization and public API",
       "updated": "2026-10-22"
     },
-    "VS-16-001": {
+    "VS-16-007": {
       "evidence": "migrations/versions/budget_recovery_01.py, docs/BUDGET_RECOVERY.md; ruff check/format clean; pytest tests/test_budget_recovery_migration.py tests/test_budget_recovery.py tests/test_cli_budget.py tests/test_agent_costs.py tests/test_docs.py (65 passed), tests/test_cli_groups.py tests/test_replicate.py (34 passed)",
       "linear_id": "",
       "note": "Extended existing agent_ledger + CostBudget + Replicate/fal/Director/jobs with DB-locked reservations, provider request IDs, restart reconciliation, /v1/budget/* API, and `video-studio budget` CLI. Awaiting PR review and full local-gate.",

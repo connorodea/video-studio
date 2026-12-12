@@ -1,6 +1,6 @@
 # Persistent Budget Reservations and Crash Recovery
 
-This document describes the P0 Budget/recovery layer for paid video-production providers (Replicate, fal.ai, OpenRouter/director).
+This document describes the P0 Budget/recovery layer for paid video-production providers (Replicate, fal.ai, OpenRouter research/director).
 
 ## What was reused (no parallel cost system)
 
@@ -17,11 +17,11 @@ Every persistent `CostBudget.reserve()` call executes inside a single PostgreSQL
 
 1. Acquires deterministic transaction-scoped locks (`pg_advisory_xact_lock` on deployment when a global cap is configured, then per-tenant advisory lock, then `SELECT ... FOR UPDATE` on `tenants` and `jobs` rows) so deadlocks are impossible and concurrent workers are strictly serialized.
 2. Computes current spend directly from `agent_ledger` (never from in-memory counters): `settled` rows contribute `actual_micros`, `released` rows contribute `0`, and `reserved`/`uncertain` rows contribute `reserved_micros` (fail-closed).
-3. Enforces aggregate per-job (`VS_REPLICATE_MAX_USD_PER_JOB`, `VS_FAL_MAX_USD_PER_JOB`, `VS_DIRECTOR_MAX_USD_PER_JOB`), per-tenant monthly (`VS_PROVIDER_TENANT_MONTHLY_BUDGET_USD`), and optional deployment monthly (`VS_PROVIDER_MONTHLY_BUDGET_USD`) caps atomically before inserting the `reserved` row.
+3. Enforces aggregate per-job (`VS_REPLICATE_MAX_USD_PER_JOB`, `VS_FAL_MAX_USD_PER_JOB`, `VS_DIRECTOR_MAX_USD_PER_JOB`, `VS_RESEARCH_MAX_USD_PER_JOB`), per-tenant monthly (`VS_PROVIDER_TENANT_MONTHLY_BUDGET_USD`), and optional deployment monthly (`VS_PROVIDER_MONTHLY_BUDGET_USD`) caps atomically before inserting the `reserved` row.
 
 ## Crash Recovery, Retries, and Reconciliation
 
-- **Pre-dispatch retryable failure** (e.g., connection error / HTTP 429 / 503 before the provider accepts a request): the reservation stays `reserved` with `provider_request_id = NULL`. Retrying with the same `(tenant_id, idempotency_key)` reuses the existing reservation row (incrementing `attempts` without double-counting against caps) and resends the identical `Idempotency-Key`.
+- **Interrupted dispatch without an ID**: OpenRouter and Replicate retain the full reservation as `uncertain`. A timeout or server error does not prove the provider rejected the call. A restarted worker also marks a reused `reserved` row without a recoverable reply as uncertain. It stops before a second POST. An operator must confirm the cost, or confirm no charge and release the reservation. No automatic retry allowance applies to an unknown dispatch.
 - **Crash after provider dispatch before settlement**: `record_request()` commits `provider_request_id` (and status/result URLs) immediately when the provider accepts the request. On restart, calling the provider with the same `idempotency_key` finds the existing row and polls/reconciles the existing `provider_request_id` instead of issuing a second `POST`, settling the single ledger entry once.
 - **Unknown outcome without a provider request ID**: marked `uncertain` so `reserved_micros` continues counting fail-closed against caps until reconciled via `POST /v1/budget/reservations/{id}/reconcile` or `video-studio budget reconcile`.
 
@@ -29,3 +29,45 @@ Every persistent `CostBudget.reserve()` call executes inside a single PostgreSQL
 
 - All caps, idempotency keys (`uq_agent_ledger_tenant_idempotency`), queries, and reconciliation routes are strictly scoped to `tenant_id`.
 - Another tenant's reservation returns `404` on both `GET` and `POST .../reconcile`.
+
+
+## OpenRouter research and director calls
+
+`build_providers` gives research a job- and tenant-scoped `CostBudget`. Each OpenRouter HTTP call reserves
+before dispatch; research uses a conservative $0.05 estimate, and the director passes its per-role estimate.
+Corrective JSON retries have separate reservations and keys derived from their complete messages, model and
+temperature. The key is sent in `Idempotency-Key`; safety does not depend on provider support for that header.
+
+Header response IDs are committed before body parsing. Body generation IDs are committed before reading
+completion content or usage. Confirmed cost and raw content are committed before schema validation. A restart
+replays the content without another paid call, including when spend exactly equals the cap. Missing cost,
+malformed responses, transport failures and server errors keep their reservation charged for reconciliation.
+Definitive HTTP rejections release it; a new attempt can then reserve the same row again.
+
+## Restart reconciliation
+
+`jobs._execute` calls `reconcile_job_entries` before `run_pipeline`. It selects only this tenant and job's
+uncertain entries and reserved entries older than `VS_PROVIDER_RESERVATION_STALE_SECONDS` (default 600 s).
+Live reservations are not probed. The worker reads an existing Replicate prediction, resumes an existing fal
+request using saved URLs, or reads OpenRouter generation cost. It never creates work during recovery.
+An unsupported or unconfirmed result stops the job and keeps the reservation charged.
+
+OpenRouter generation statistics recover billing, not a lost completion. If no reply was committed before
+a crash, cost can be reconciled, but the worker will not regenerate the missing reply automatically. Use
+`video-studio budget list --state uncertain --json` and verify provider records before an operator correction.
+
+## Estimate overages and storage requirements
+
+A provider can report an actual cost above the estimate. Settlement records the full actual cost under the
+same budget locks, logs an error, and stores `cap_overage` and `cap_scope` in the ledger metadata. Further
+reservations use the higher actual total. Recording the actual charge is required even when the cap is exceeded.
+Persistent tenant or deployment caps require PostgreSQL; other dialects are refused before dispatch.
+Historical job-filtered summaries calculate tenant remaining funds for the requested month across all jobs.
+
+## Replicate retry guarantee audit (2026-12-12)
+
+The [official HTTP reference](https://replicate.com/docs/reference/http) documents retrieving a prediction by
+ID. Its prediction-create header list does not promise `Idempotency-Key` deduplication. This is a documentation
+check, not a live paid experiment. The client sends the header but does not rely on it: ambiguous POST failures
+are not re-dispatched. Saved IDs are used for GET recovery; missing IDs require operator reconciliation.
+No upstream code or assets were added.

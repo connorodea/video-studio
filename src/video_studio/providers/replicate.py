@@ -265,6 +265,8 @@ class ReplicateClient:
                 raise ProviderError(f"Replicate {method} {url} failed: {exc}", retryable=True) from exc
             code = response.status_code
             if code == 429 or code >= 500:
+                if method == "POST" and code >= 500:
+                    raise ProviderError(f"Replicate POST outcome unknown after HTTP {code}", retryable=True)
                 if self._clock() >= deadline:
                     raise ProviderError(f"Replicate {method} {url} kept failing with HTTP {code}", retryable=True)
                 retry_after = response.headers.get("Retry-After", "")
@@ -287,9 +289,11 @@ class ReplicateClient:
             try:
                 data = response.json()
             except ValueError as exc:
-                raise ProviderError(f"Replicate {method} {url} returned malformed JSON", retryable=False) from exc
+                raise ProviderError(
+                    f"Replicate {method} {url} returned malformed JSON", retryable=method == "POST"
+                ) from exc
             if not isinstance(data, dict):
-                raise ProviderError(f"Replicate {method} {url} returned an unexpected body", retryable=False)
+                raise ProviderError(f"Replicate {method} {url} returned an unexpected body", retryable=method == "POST")
             return data
 
     def download(self, url: str, dest: Path, max_bytes: int) -> Path:
@@ -392,7 +396,8 @@ def _execute_replicate_reserved(
         )
         return urls, settled
 
-    if reservation.reused and reservation.state == "uncertain":
+    if reservation.reused and reservation.state in ("reserved", "uncertain"):
+        budget.mark_uncertain(reservation, "interrupted dispatch without a prediction id")
         raise ProviderError(
             "Replicate request has an unknown outcome without a prediction id; reconcile before retrying",
             retryable=False,
@@ -424,7 +429,8 @@ def _execute_replicate_reserved(
                 budget.mark_uncertain(reservation, str(exc)[:100], provider_request_id=created["id"])
         elif not exc.retryable:
             budget.release(reservation, str(exc)[:100])
-        # Retryable error before a prediction id was received leaves the row in "reserved" so retries reuse it.
+        else:
+            budget.mark_uncertain(reservation, "dispatch failed before prediction id; reconcile before retrying")
         raise
     urls = output_urls(output)
     if not urls:
@@ -515,9 +521,6 @@ class ReplicateVideoProvider:
             return self._fallback.fetch(query, index, out_dir, width, height)
         inputs: dict[str, Any] = {"prompt": VIDEO_PROMPT.format(query=query)}
         if self._mode == "image":
-            # Never pay for a still whose clip would not fit the budget.
-            if not self._budget.can_afford(self._price + self._images.price):
-                self._budget.charge(self._price + self._images.price, f"replicate video {query!r}")  # raises
             _path, image_url = self._images.render(query, index, out_dir, width, height)
             inputs["image"] = image_url
         digest = _input_hash(self._model, inputs)

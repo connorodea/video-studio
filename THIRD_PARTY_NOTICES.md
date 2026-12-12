@@ -156,3 +156,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+
+### Replicate API recovery contract (2026-12-12)
+
+The official [HTTP API reference](https://replicate.com/docs/reference/http) documents prediction lookup by ID
+but gives no prediction-create guarantee for `Idempotency-Key` deduplication. Video Studio does not depend on
+that header to prevent a second paid call. Ambiguous POST failures retain their budget reservation and require
+reconciliation; known prediction IDs use GET recovery. This audit used public documentation, with no live paid
+calls and no additional upstream source or assets. See `docs/BUDGET_RECOVERY.md`.
