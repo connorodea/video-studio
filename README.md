@@ -144,6 +144,7 @@ uv run video-studio estimate "How tides work" --json      # dry-run quota, durat
 uv run video-studio voicebox show --json                  # tenant Voicebox server: show | set | test | delete
 uv run video-studio billing portal --no-input --json      # Stripe billing checkout | portal URLs
 uv run video-studio version --json                        # CLI version (also: video-studio completion bash|zsh|fish)
+uv run video-studio commands --json                       # machine-readable catalog of every command (--markdown --write for docs/CLI_REFERENCE.md)
 uv run video-studio drafts create "How tides work"        # script drafts: create | list | show | edit | render | delete
 uv run video-studio jobs                                  # recent jobs (also: jobs list | edit | translate; batches show)
 uv run video-studio commissioning list                   # video concepts to review and approve (Spectanda)
@@ -294,6 +295,7 @@ Steps in [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it works and which rules the code enforces.
 - [docs/API.md](docs/API.md): public API reference (a test fails if a route is undocumented).
 - [docs/CLI.md](docs/CLI.md): the interactive terminal app.
+- [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md): auto-generated full CLI command reference (`video-studio commands --markdown --write`).
 - [docs/AGENT.md](docs/AGENT.md), [docs/AGENT_API.md](docs/AGENT_API.md): the conversational agent and its API.
 - [docs/VIDEO_EDITING_API.md](docs/VIDEO_EDITING_API.md): editing finished videos through the API.
 - [docs/pipeline/PIPELINE.md](docs/pipeline/PIPELINE.md): the director pipeline.

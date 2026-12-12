@@ -133,6 +133,7 @@ def test_commands_catalog_global_flags_and_exit_codes():
         "--url",
         "--api-key",
         "--idempotency-key",
+        "--timeout",
         "--quiet",
     } <= flag_names
 

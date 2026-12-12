@@ -27,6 +27,7 @@ _GLOBAL_FLAG_NAMES = frozenset(
         "--url",
         "--api-key",
         "--idempotency-key",
+        "--timeout",
     }
 )
 

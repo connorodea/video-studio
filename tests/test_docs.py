@@ -83,7 +83,10 @@ def test_readme_env_vars_and_cli_commands_exist_in_the_repo():
 
     from video_studio.cli import GROUP_MODULES
 
-    missing_groups = sorted(g for g in GROUP_MODULES if g not in subcommands)
+    # Most cli_<name>.py modules register a top-level `<name>` command; modules whose
+    # registered command differs from the module suffix map explicitly here.
+    module_commands = {"catalog": "commands"}
+    missing_groups = sorted(g for g in GROUP_MODULES if module_commands.get(g, g) not in subcommands)
     assert missing_groups == [], f"README CLI section omits command groups: {missing_groups}"
     assert "VS_PUBLIC_BASE_URL" in env_vars, "README must document VS_PUBLIC_BASE_URL"
 

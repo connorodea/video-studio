@@ -19,6 +19,7 @@ Global flags work both before and after any subcommand.
 | `--url` | `string` | — | override API URL (VS_API_URL / config) |
 | `--api-key` | `string` | — | override API key (VS_API_KEY / config) |
 | `--idempotency-key` | `string` | — | Idempotency-Key header sent on POST-creating commands |
+| `--timeout` | `number` | — | HTTP client request timeout in seconds (default: 30) |
 | `--quiet` | `boolean` | `false` | suppress non-essential output |
 
 ## Exit Codes
@@ -33,7 +34,7 @@ Global flags work both before and after any subcommand.
 | `5` | `conflict` | State conflict or idempotency mismatch (HTTP 409) |
 | `6` | `rate_limited` | Rate limit, concurrency limit, or quota exceeded (HTTP 429) |
 | `7` | `validation` | Request validation failed (HTTP 422) |
-| `8` | `server` | Server or upstream error (HTTP 5xx) |
+| `8` | `server` | Server or network/connection error (HTTP 5xx or transport failure) |
 | `9` | `timeout` | Request or job wait timed out |
 | `130` | `interrupted` | Interrupted by user (SIGINT / Ctrl-C) |
 
