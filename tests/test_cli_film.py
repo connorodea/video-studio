@@ -54,7 +54,9 @@ class FakeFilmClient:
     def film_styles(self):
         return self._call(
             "film_styles",
-            default=[{"id": "pixel_art", "name": "Pixel Art", "motion_engine": "pixel", "description": "Crisp pixels"}],
+            default=[
+                {"id": "pixel_art", "name": "Pixel Art", "renderer": "graphics.render", "description": "Crisp pixels"}
+            ],
         )
 
     def film_style_test(self, styles, **kw):

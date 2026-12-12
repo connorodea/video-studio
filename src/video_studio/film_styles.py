@@ -1,24 +1,14 @@
-"""Built-in animation style catalog and data-driven motion engine mapping.
+"""Built-in animation style catalog for code-drawn films rendered via `video_studio.graphics.render`.
 
 Each style carries an original concise description, a five-color palette, and structured render hints used by
-the film renderer and style-bible adapter. Mapping styles to motion engines is driven strictly by
-``ENGINE_MAPPING_TABLE`` so new engines plug in without branching logic.
+the film `SceneSpec` builder and style-bible adapter. All styles render directly through the sandboxed Chromium
+graphics runtime (`graphics.render.render_scene`).
 """
 
 from __future__ import annotations
 
-import importlib.util
 from dataclasses import dataclass
 from typing import Any
-
-
-@dataclass(frozen=True)
-class EngineBinding:
-    """Declarative binding from a style id to a motion engine module."""
-
-    engine: str
-    module: str
-    preset: str
 
 
 @dataclass(frozen=True)
@@ -30,63 +20,6 @@ class AnimationStyle:
     description: str
     palette: tuple[str, str, str, str, str]  # bg, surface, primary, accent, ink
     render_hints: dict[str, Any]
-
-
-# Declarative mapping table: style id -> motion engine binding.
-# Pixel art routes to the pixel motion engine; tactile / editorial / stylized 2D styles route to filmstyles.
-ENGINE_MAPPING_TABLE: dict[str, EngineBinding] = {
-    "pixel_art": EngineBinding(engine="pixel", module="video_studio.motion.engines.pixel", preset="pixel-16bit"),
-    "paper_cutout": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="paper-cutout"
-    ),
-    "ink_wash": EngineBinding(engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="ink-wash"),
-    "rubber_hose_1930s": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="rubber-hose"
-    ),
-    "clay_3d": EngineBinding(engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="clay-3d"),
-    "stained_glass": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="stained-glass"
-    ),
-    "woodcut": EngineBinding(engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="woodcut"),
-    "chalkboard": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="chalkboard"
-    ),
-    "comic_panels": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="comic-panels"
-    ),
-    "shadow_puppets": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="shadow-puppets"
-    ),
-    "blueprint": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="blueprint"
-    ),
-    "newspaper_collage": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="newspaper-collage"
-    ),
-    "watercolour": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="watercolour"
-    ),
-    "retro_anime": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="retro-anime"
-    ),
-    "neon_line_art": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="neon-line-art"
-    ),
-    "isometric": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="isometric"
-    ),
-    "low_poly": EngineBinding(engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="low-poly"),
-    "memphis": EngineBinding(engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="memphis"),
-    "line_art": EngineBinding(engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="line-art"),
-    "flat_design": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="flat-design"
-    ),
-    "felt": EngineBinding(engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="felt"),
-    "origami": EngineBinding(engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="origami"),
-    "glassmorphism": EngineBinding(
-        engine="filmstyles", module="video_studio.motion.engines.filmstyles", preset="glassmorphism"
-    ),
-}
 
 
 STYLE_CATALOG: tuple[AnimationStyle, ...] = (
@@ -451,21 +384,7 @@ def get_style(raw: str) -> AnimationStyle:
     return _BY_ID[normalize_style_id(raw)]
 
 
-def engine_binding(style_id: str) -> EngineBinding:
-    canonical = normalize_style_id(style_id)
-    return ENGINE_MAPPING_TABLE[canonical]
-
-
-def engine_available(binding: EngineBinding) -> bool:
-    """True when the mapped motion engine module is installed in this checkout."""
-    try:
-        return importlib.util.find_spec(binding.module) is not None
-    except (ImportError, ModuleNotFoundError, ValueError):
-        return False
-
-
 def style_to_dict(style: AnimationStyle) -> dict[str, Any]:
-    binding = ENGINE_MAPPING_TABLE[style.id]
     return {
         "id": style.id,
         "name": style.name,
@@ -478,9 +397,7 @@ def style_to_dict(style: AnimationStyle) -> dict[str, Any]:
             "ink": style.palette[4],
         },
         "render_hints": dict(style.render_hints),
-        "motion_engine": binding.engine,
-        "motion_preset": binding.preset,
-        "engine_available": engine_available(binding),
+        "renderer": "graphics.render",
     }
 
 

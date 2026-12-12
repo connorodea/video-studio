@@ -1,384 +1,402 @@
-"""Per-tenant, versioned Style Bible documents stored in the `presets` table (kind="style_bible").
+"""Per-tenant, versioned Style Bible helpers backed by `ChannelProfile` / `ChannelProfileVersion`
+and the single canonical `video_studio.director.models.StyleBible` model.
 
-A style bible defines the repeatable production grammar for a channel or film series: format, visual look,
-character design, on-screen text constraints, pacing and shot lengths, camera movement, procedural sound rules,
-closing title card, and game-feel HUD overlays.
-
-Each edit increments `version` and preserves a bounded snapshot of prior revisions inside `config["revisions"]`.
-At most one style bible per tenant is marked `active=True`; the director pipeline and film workflow automatically
-load and obey the active bible when planning and rendering.
+No second style model and no `presets` table storage: every style bible is stored as the versioned
+`style_bible` creative field on `ChannelProfileVersion.config` (managed via `video_studio.channels`).
+Editing writes immutable version N+1 in `channel_profile_versions`. At most one channel profile per
+tenant has `ChannelProfile.style_bible_active = True`; the director pipeline and film workflow load
+the job's channel profile bible (if any) or fall back to the tenant's active style bible.
 """
 
 from __future__ import annotations
 
 import copy
+import re
 import uuid
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from video_studio.db import Preset, utcnow
-from video_studio.film_styles import get_style, normalize_style_id
+from video_studio import channels
+from video_studio.db import ChannelProfile, ChannelProfileVersion, utcnow
+from video_studio.director.models import StyleBible
+from video_studio.film_styles import get_style
 
-MAX_REVISIONS = 50
 DEFAULT_SFX_CUES = ["whoosh", "pop", "hit", "typewriter", "ui_click", "riser"]
 
-
-class FormatRules(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    width: int = Field(default=1920, ge=320, le=3840)
-    height: int = Field(default=1080, ge=320, le=2160)
-    fps: int = Field(default=30, ge=12, le=60)
-    min_duration_s: int = Field(default=120, ge=5, le=1200)
-    max_duration_s: int = Field(default=180, ge=5, le=1200)
-    letterbox_px: int = Field(default=44, ge=0, le=240)
-    voiceover: bool = False
-    code_drawn_only: bool = True
+_SLUG_CLEAN = re.compile(r"[^a-z0-9]+")
 
 
-class LookRules(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    background: str = Field(
-        default="Deep dark stage with a thin muted floor line and clean negative space.",
-        max_length=400,
-    )
-    palette: list[str] = Field(
-        default_factory=lambda: ["#0d1017", "#1a2030", "#4ea8de", "#ff4d6d", "#f8f9fa"],
-        max_length=12,
-    )
-    lighting: str = Field(
-        default=(
-            "Diegetic practical light sources only (lamps, screens, streetlights, moonlight) with soft radial glows."
-        ),
-        max_length=400,
-    )
-    camera_perspective: str = Field(default="side-on 2D stage view", max_length=160)
-    line_style: str = Field(default="simple flat shapes with subtle wobbly grey outlines", max_length=240)
-    avoid: list[str] = Field(default_factory=lambda: ["stock footage", "photorealistic clutter"], max_length=30)
+def slug_for_name(name: str) -> str:
+    """Derive a valid `ChannelProfile.slug` (`^[a-z0-9][a-z0-9-]{1,47}$`) from a human name."""
+    base = _SLUG_CLEAN.sub("-", name.strip().lower()).strip("-")
+    if len(base) < 2:
+        base = f"sb-{base or 'bible'}"
+    return base[:48].rstrip("-") or "style-bible"
 
 
-class CharacterRules(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    protagonist: str = Field(
-        default=(
-            "Minimalist round-headed figure in a signature colour, dot eyes, expressive single-line brows, "
-            "simple limbs."
-        ),
-        max_length=500,
-    )
-    secondary: str = Field(
-        default=(
-            "Taller pure-black silhouette with a glowing accent outline and narrow slit eyes "
-            "representing inner tension."
-        ),
-        max_length=500,
-    )
-    primary_color: str = Field(default="#4ea8de", max_length=32)
-    accent_color: str = Field(default="#ff4d6d", max_length=32)
-    expression_focus: str = Field(default="eyebrows and posture carry emotional shifts", max_length=240)
+def coerce_style_bible_input(raw: dict[str, Any] | None) -> dict[str, Any]:
+    """Flatten optional nested section dicts (format/look/character_design/text_rules/pacing/camera_rules/...)
+    into flat `director.models.StyleBible` fields. Unknown top-level keys stay so Pydantic validates them.
+    """
+    if not raw:
+        return {}
+    src = copy.deepcopy(raw)
+    # Strip envelope-only keys that might arrive from serialized snapshots.
+    for meta_key in ("version", "active", "revisions", "latest_version"):
+        src.pop(meta_key, None)
+
+    out: dict[str, Any] = {}
+    nested_keys = {
+        "format",
+        "character_design",
+        "text_rules",
+        "pacing",
+        "camera_rules",
+        "sound_rules",
+        "title_card",
+        "game_feel",
+    }
+    for k, v in src.items():
+        if k == "look" and isinstance(v, dict):
+            if "background" in v:
+                out["look"] = v["background"]
+            if "palette" in v:
+                out["palette"] = v["palette"]
+            if "lighting" in v:
+                out["lighting"] = v["lighting"]
+            if "camera_perspective" in v:
+                out["camera_perspective"] = v["camera_perspective"]
+            if "line_style" in v:
+                out["line_style"] = v["line_style"]
+            if "avoid" in v:
+                out["avoid"] = v["avoid"]
+        elif k == "format" and isinstance(v, dict):
+            for fk in ("width", "height", "fps", "min_duration_s", "max_duration_s", "letterbox_px", "voiceover"):
+                if fk in v:
+                    out[fk] = v[fk]
+        elif k == "character_design" and isinstance(v, dict):
+            if "protagonist" in v:
+                out["protagonist"] = v["protagonist"]
+            if "secondary" in v:
+                out["secondary_character"] = v["secondary"]
+            if "primary_color" in v:
+                out["primary_color"] = v["primary_color"]
+            if "accent_color" in v:
+                out["accent_color"] = v["accent_color"]
+        elif k == "text_rules" and isinstance(v, dict):
+            for tk in ("font", "narrator_max_words", "narrator_position", "narrator_color", "dialogue_color"):
+                if tk in v:
+                    out[tk] = v[tk]
+            if "transition" in v:
+                out["text_transition"] = v["transition"]
+        elif k == "pacing" and isinstance(v, dict):
+            for pk in ("calm_shot_min_s", "calm_shot_max_s", "montage_shot_s"):
+                if pk in v:
+                    out[pk] = v[pk]
+        elif k == "camera_rules" and isinstance(v, dict):
+            if "default_framing" in v:
+                out["lens"] = v["default_framing"]
+            if "emotional_move" in v:
+                out["emotional_move"] = v["emotional_move"]
+            if "object_cuts" in v:
+                out["object_cuts"] = v["object_cuts"]
+        elif k == "sound_rules" and isinstance(v, dict):
+            if "procedural_sfx_only" in v:
+                out["procedural_sfx_only"] = v["procedural_sfx_only"]
+            if "cues" in v:
+                out["sfx_cues"] = v["cues"]
+        elif k == "title_card" and isinstance(v, dict):
+            if "duration_s" in v:
+                out["title_card_duration_s"] = v["duration_s"]
+            if "reveal" in v:
+                out["title_card_reveal"] = v["reveal"]
+            if "end_fade" in v:
+                out["title_card_end_fade"] = v["end_fade"]
+        elif k == "game_feel" and isinstance(v, dict):
+            if "hud_counter" in v:
+                out["hud_counter"] = v["hud_counter"]
+        elif k not in nested_keys:
+            out[k] = v
+    return out
 
 
-class TextRules(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    font: str = Field(default="Comic Neue", max_length=80)
-    narrator_max_words: int = Field(default=8, ge=1, le=25)
-    narrator_position: Literal["top_center", "bottom_center", "center"] = "top_center"
-    narrator_color: str = Field(default="#ffffff", max_length=32)
-    dialogue_color: str = Field(default="#ff4d6d", max_length=32)
-    transition: Literal["fade", "cut", "typewriter"] = "fade"
-
-
-class PacingRules(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    calm_shot_min_s: float = Field(default=4.0, ge=0.5, le=30.0)
-    calm_shot_max_s: float = Field(default=8.0, ge=0.5, le=60.0)
-    montage_shot_s: float = Field(default=1.0, ge=0.2, le=10.0)
-    continuous_motion: bool = True
-    squash_and_stretch: bool = True
-
-
-class CameraRules(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    default_framing: str = Field(default="locked static frame", max_length=160)
-    emotional_move: str = Field(default="slow push-in on emotional beats", max_length=160)
-    object_cuts: str = Field(default="hard cut to tight close-ups of key props", max_length=160)
-
-
-class SoundRules(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    procedural_sfx_only: bool = True
-    youtube_safe: bool = True
-    cues: list[str] = Field(default_factory=lambda: list(DEFAULT_SFX_CUES), max_length=20)
-
-
-class TitleCardRules(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    duration_s: float = Field(default=12.0, ge=1.0, le=30.0)
-    reveal: Literal["typewriter", "fade", "pop"] = "typewriter"
-    underline_style: str = Field(default="wavy accent underline", max_length=120)
-    closing_lines: int = Field(default=2, ge=0, le=4)
-    end_fade: Literal["black", "white", "none"] = "black"
-
-
-class GameFeelRules(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    hud_counter: str = Field(default="DAY", max_length=40)
-    pop_counters: bool = True
-    persistent_prop_unlock: bool = True
-    impact_flash_and_speed_lines: bool = True
-    parallax_scroll: bool = True
-
-
-class StyleBibleRevision(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    version: int = Field(ge=1)
-    updated_at: str
-    spec: dict[str, Any]
-
-
-class StyleBibleConfig(BaseModel):
-    """Full structured configuration stored inside Preset.config when kind == 'style_bible'."""
-
-    model_config = ConfigDict(extra="forbid")
-    version: int = Field(default=1, ge=1)
-    active: bool = False
-    style_id: str | None = None
-    format: FormatRules = Field(default_factory=FormatRules)
-    look: LookRules = Field(default_factory=LookRules)
-    character_design: CharacterRules = Field(default_factory=CharacterRules)
-    text_rules: TextRules = Field(default_factory=TextRules)
-    pacing: PacingRules = Field(default_factory=PacingRules)
-    camera_rules: CameraRules = Field(default_factory=CameraRules)
-    sound_rules: SoundRules = Field(default_factory=SoundRules)
-    title_card: TitleCardRules = Field(default_factory=TitleCardRules)
-    game_feel: GameFeelRules = Field(default_factory=GameFeelRules)
-    notes: str = Field(default="", max_length=4000)
-    revisions: list[StyleBibleRevision] = Field(default_factory=list)
-
-    @field_validator("style_id")
-    @classmethod
-    def _valid_style_id(cls, value: str | None) -> str | None:
-        if value is None or not value.strip():
-            return None
-        return normalize_style_id(value)
-
-
-RULE_SECTIONS = (
-    "style_id",
-    "format",
-    "look",
-    "character_design",
-    "text_rules",
-    "pacing",
-    "camera_rules",
-    "sound_rules",
-    "title_card",
-    "game_feel",
-    "notes",
-)
+def parse_style_bible(raw: dict[str, Any] | StyleBible | None) -> StyleBible:
+    """Validate any style-bible dict (or existing StyleBible) into the single canonical `StyleBible`."""
+    if isinstance(raw, StyleBible):
+        return raw
+    if not raw:
+        return StyleBible()
+    inner = raw.get("config") if isinstance(raw.get("config"), dict) else raw
+    return StyleBible.model_validate(coerce_style_bible_input(inner))
 
 
 def seed_for_style(style_id: str, base: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Adapt a style bible config around a chosen animation style from the catalog."""
+    """Adapt a `StyleBible` dict around a chosen animation style from `film_styles`."""
     style = get_style(style_id)
-    data = copy.deepcopy(base or {})
+    data = coerce_style_bible_input(base)
     data["style_id"] = style.id
-    look = dict(data.get("look") or {})
-    look["palette"] = list(style.palette)
-    look["background"] = f"{style.name} stage: {style.description}"
+    data["palette"] = ", ".join(style.palette)
+    data["look"] = f"{style.name} stage: {style.description}"
     if style.render_hints.get("lighting"):
-        look["lighting"] = f"{style.render_hints['lighting']} lighting tuned for {style.name}"
-    data["look"] = look
-    char = dict(data.get("character_design") or {})
-    char["primary_color"] = style.palette[2]
-    char["accent_color"] = style.palette[3]
-    data["character_design"] = char
-    text = dict(data.get("text_rules") or {})
-    text["dialogue_color"] = style.palette[3]
-    text["narrator_color"] = style.palette[4]
-    data["text_rules"] = text
+        data["lighting"] = f"{style.render_hints['lighting']} lighting tuned for {style.name}"
+    data["primary_color"] = style.palette[2]
+    data["accent_color"] = style.palette[3]
+    data["dialogue_color"] = style.palette[3]
+    data["narrator_color"] = style.palette[4]
     return data
 
 
-def snapshot_spec(config: dict[str, Any]) -> dict[str, Any]:
-    """Extract the rule fields (excluding version/active/revisions) for version history."""
-    return {k: copy.deepcopy(config[k]) for k in RULE_SECTIONS if k in config}
+def _version_row(db: Session, profile: ChannelProfile, version: int | None = None) -> ChannelProfileVersion:
+    target = profile.version if version is None else version
+    row = db.execute(
+        select(ChannelProfileVersion).where(
+            ChannelProfileVersion.profile_id == profile.id,
+            ChannelProfileVersion.version == target,
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise KeyError(f"style bible version {target} not found")
+    return row
 
 
-def deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
-    merged = copy.deepcopy(base)
-    for k, v in patch.items():
-        if isinstance(v, dict) and isinstance(merged.get(k), dict):
-            merged[k] = deep_merge(merged[k], v)
-        else:
-            merged[k] = copy.deepcopy(v)
-    return merged
-
-
-def normalize_bible_config(raw: dict[str, Any]) -> dict[str, Any]:
-    return StyleBibleConfig.model_validate(raw).model_dump(mode="json")
-
-
-def serialize_bible(row: Preset, version: int | None = None) -> dict[str, Any]:
-    cfg = normalize_bible_config(row.config or {})
-    active_version = cfg["version"]
-    if version is not None and version != active_version:
-        match = next((r for r in cfg.get("revisions", []) if r["version"] == version), None)
-        if match is None:
-            raise KeyError(f"style bible version {version} not found")
-        resolved = {**cfg, **match["spec"], "version": version}
-    else:
-        resolved = cfg
+def serialize_bible(db: Session, profile: ChannelProfile, version: int | None = None) -> dict[str, Any]:
+    ver_row = _version_row(db, profile, version)
+    raw_bible = (ver_row.config or {}).get("style_bible")
+    if raw_bible is None:
+        raise KeyError(f"style bible version {ver_row.version} has no style_bible config")
+    parsed = parse_style_bible(raw_bible)
+    cfg = parsed.model_dump(mode="json")
     return {
-        "id": str(row.id),
-        "name": row.name,
-        "kind": row.kind,
-        "version": resolved["version"],
-        "latest_version": active_version,
-        "active": bool(cfg.get("active", False)),
-        "style_id": resolved.get("style_id"),
-        "config": resolved,
-        "created_at": row.created_at.isoformat(),
-        "updated_at": row.updated_at.isoformat(),
+        "id": str(profile.id),
+        "channel_profile_id": str(profile.id),
+        "slug": profile.slug,
+        "name": profile.name,
+        "version": ver_row.version,
+        "latest_version": profile.version,
+        "active": bool(profile.style_bible_active),
+        "style_id": parsed.style_id,
+        "config": cfg,
+        "created_at": profile.created_at.isoformat(),
+        "updated_at": profile.updated_at.isoformat(),
     }
 
 
-def find_bible(db: Session, tenant_id: uuid.UUID, ref: str) -> Preset | None:
-    """Lookup a tenant's style bible by UUID or exact name."""
+def _has_bible(db: Session, profile: ChannelProfile) -> bool:
+    ver = channels.current_version(db, profile)
+    return isinstance(ver.config, dict) and ver.config.get("style_bible") is not None
+
+
+def find_bible(db: Session, tenant_id: uuid.UUID, ref: str) -> ChannelProfile | None:
+    """Lookup a tenant's style-bible-bearing `ChannelProfile` by UUID, slug, or exact name."""
     try:
         uid = uuid.UUID(ref)
     except ValueError:
         uid = None
     if uid is not None:
-        row = db.execute(
-            select(Preset).where(Preset.id == uid, Preset.tenant_id == tenant_id, Preset.kind == "style_bible")
-        ).scalar_one_or_none()
-        if row is not None:
+        row = channels.owned(db, tenant_id, uid)
+        if row is not None and _has_bible(db, row):
             return row
-    return db.execute(
-        select(Preset).where(Preset.name == ref, Preset.tenant_id == tenant_id, Preset.kind == "style_bible")
+    by_slug = db.execute(
+        select(ChannelProfile).where(ChannelProfile.tenant_id == tenant_id, ChannelProfile.slug == ref)
     ).scalar_one_or_none()
+    if by_slug is not None and _has_bible(db, by_slug):
+        return by_slug
+    by_name = db.execute(
+        select(ChannelProfile).where(ChannelProfile.tenant_id == tenant_id, ChannelProfile.name == ref)
+    ).scalar_one_or_none()
+    if by_name is not None and _has_bible(db, by_name):
+        return by_name
+    return None
 
 
-def list_bibles(db: Session, tenant_id: uuid.UUID) -> list[Preset]:
-    return list(
+def list_bibles(db: Session, tenant_id: uuid.UUID) -> list[ChannelProfile]:
+    profiles = list(
         db.execute(
-            select(Preset)
-            .where(Preset.tenant_id == tenant_id, Preset.kind == "style_bible")
-            .order_by(Preset.updated_at.desc(), Preset.created_at.desc())
+            select(ChannelProfile)
+            .where(ChannelProfile.tenant_id == tenant_id)
+            .order_by(ChannelProfile.updated_at.desc(), ChannelProfile.created_at.desc())
         ).scalars()
     )
+    return [p for p in profiles if _has_bible(db, p)]
 
 
-def active_bible_row(db: Session, tenant_id: uuid.UUID) -> Preset | None:
-    for row in list_bibles(db, tenant_id):
-        if isinstance(row.config, dict) and row.config.get("active") is True:
-            return row
+def active_bible_row(db: Session, tenant_id: uuid.UUID) -> ChannelProfile | None:
+    row = db.execute(
+        select(ChannelProfile).where(
+            ChannelProfile.tenant_id == tenant_id,
+            ChannelProfile.style_bible_active.is_(True),
+        )
+    ).scalar_one_or_none()
+    if row is not None and _has_bible(db, row):
+        return row
     return None
 
 
 def load_active_bible(db: Session, tenant_id: uuid.UUID) -> dict[str, Any] | None:
     row = active_bible_row(db, tenant_id)
-    return serialize_bible(row) if row is not None else None
+    return serialize_bible(db, row) if row is not None else None
 
 
-def activate_bible(db: Session, tenant_id: uuid.UUID, target: Preset) -> Preset:
-    """Mark `target` active and clear `active` on every other style bible owned by this tenant."""
+def load_channel_bible(
+    db: Session, tenant_id: uuid.UUID, channel_profile_id: uuid.UUID | None, *, version: int | None = None
+) -> dict[str, Any] | None:
+    """Load the versioned style bible from a specific `ChannelProfile` (if present), else None."""
+    if channel_profile_id is None:
+        return None
+    profile = channels.owned(db, tenant_id, channel_profile_id)
+    if profile is None:
+        return None
+    try:
+        return serialize_bible(db, profile, version=version)
+    except KeyError:
+        return None
+
+
+def activate_bible(db: Session, tenant_id: uuid.UUID, target: ChannelProfile) -> ChannelProfile:
+    """Mark `target.style_bible_active = True` and clear it on every other profile for this tenant."""
     now = utcnow()
-    for row in list_bibles(db, tenant_id):
-        cfg = normalize_bible_config(row.config or {})
+    rows = db.execute(select(ChannelProfile).where(ChannelProfile.tenant_id == tenant_id)).scalars().all()
+    for row in rows:
         want = row.id == target.id
-        if cfg.get("active") != want:
-            cfg["active"] = want
-            row.config = cfg
+        if bool(row.style_bible_active) != want:
+            row.style_bible_active = want
             row.updated_at = now
     db.commit()
     db.refresh(target)
     return target
 
 
-def bump_bible_config(
-    current: dict[str, Any],
-    patch: dict[str, Any],
+def create_bible(
+    db: Session,
+    tenant_id: uuid.UUID,
+    name: str,
     *,
+    style_id: str | None = None,
+    config: dict[str, Any] | None = None,
+    activate: bool = False,
+    channel_profile_id: uuid.UUID | None = None,
+) -> ChannelProfile:
+    """Create a new versioned style bible on a `ChannelProfile` (or attach to an existing one)."""
+    raw = coerce_style_bible_input(config)
+    if style_id:
+        raw = seed_for_style(style_id, raw)
+    bible = StyleBible.model_validate(raw)
+
+    if channel_profile_id is not None:
+        profile = channels.owned(db, tenant_id, channel_profile_id, lock=True)
+        if profile is None:
+            raise KeyError("channel profile not found")
+        cur_cfg = channels.ChannelConfig.model_validate(channels.current_version(db, profile).config)
+        updated_cfg = cur_cfg.model_copy(update={"style_bible": bible})
+        channels.update(db, profile, config=updated_cfg)
+    else:
+        slug = slug_for_name(name)
+        ch_cfg = channels.ChannelConfig(style_bible=bible)
+        profile = channels.create(db, tenant_id, slug, name, ch_cfg, youtube_channel_id=None)
+
+    db.commit()
+    db.refresh(profile)
+    if activate:
+        profile = activate_bible(db, tenant_id, profile)
+    return profile
+
+
+def edit_bible(
+    db: Session,
+    tenant_id: uuid.UUID,
+    profile: ChannelProfile,
+    *,
+    name: str | None = None,
+    config: dict[str, Any] | None = None,
     replace: bool = False,
     rewrite_for_style: str | None = None,
-) -> dict[str, Any]:
-    """Produce the next versioned StyleBibleConfig dict, appending the previous spec to `revisions`."""
-    prev = normalize_bible_config(current)
-    history = list(prev.get("revisions", []))
-    history.append(
-        {
-            "version": prev["version"],
-            "updated_at": utcnow().isoformat(),
-            "spec": snapshot_spec(prev),
-        }
+) -> ChannelProfile:
+    """Write a new immutable `ChannelProfileVersion` with the updated `StyleBible`."""
+    cur_ver = channels.current_version(db, profile)
+    cur_ch = channels.ChannelConfig.model_validate(cur_ver.config)
+    cur_bible = cur_ch.style_bible or StyleBible()
+
+    new_ch_cfg: channels.ChannelConfig | None = None
+    if config or replace or rewrite_for_style:
+        patch = coerce_style_bible_input(config)
+        merged = patch if replace else {**cur_bible.model_dump(mode="json"), **patch}
+        if rewrite_for_style:
+            merged = seed_for_style(rewrite_for_style, merged)
+        next_bible = StyleBible.model_validate(merged)
+        new_ch_cfg = cur_ch.model_copy(update={"style_bible": next_bible})
+
+    channels.update(db, profile, name=name, config=new_ch_cfg)
+    db.commit()
+    db.refresh(profile)
+    return profile
+
+
+def delete_bible(db: Session, tenant_id: uuid.UUID, profile: ChannelProfile) -> dict[str, Any]:
+    """Remove a style bible from its `ChannelProfile` (deleting an unreferenced bible-only profile)."""
+    snapshot = serialize_bible(db, profile)
+    profile.style_bible_active = False
+    cur_ch = channels.ChannelConfig.model_validate(channels.current_version(db, profile).config)
+    cleared = cur_ch.model_copy(update={"style_bible": None})
+    channels.update(db, profile, config=cleared)
+    db.commit()
+    return snapshot
+
+
+def ensure_default_channel(db: Session, tenant_id: uuid.UUID) -> ChannelProfile:
+    """Return the active style-bible channel profile, any existing tenant channel, or create a default one."""
+    active = active_bible_row(db, tenant_id)
+    if active is not None:
+        return active
+    existing = db.execute(
+        select(ChannelProfile)
+        .where(ChannelProfile.tenant_id == tenant_id)
+        .order_by(ChannelProfile.created_at.asc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if existing is not None:
+        return existing
+    profile = channels.create(
+        db,
+        tenant_id,
+        slug="default-film-channel",
+        name="Default Film Channel",
+        config=channels.ChannelConfig(style_bible=StyleBible()),
+        youtube_channel_id=None,
     )
-    history = history[-MAX_REVISIONS:]
-
-    clean_patch = {k: v for k, v in patch.items() if k not in ("version", "active", "revisions")}
-    if replace:
-        candidate: dict[str, Any] = {
-            **clean_patch,
-            "version": prev["version"] + 1,
-            "active": prev["active"],
-            "revisions": history,
-        }
-    else:
-        base_spec = snapshot_spec(prev)
-        merged = deep_merge(base_spec, clean_patch)
-        candidate = {
-            **merged,
-            "version": prev["version"] + 1,
-            "active": prev["active"],
-            "revisions": history,
-        }
-
-    if rewrite_for_style:
-        adapted = seed_for_style(rewrite_for_style, candidate)
-        adapted["version"] = prev["version"] + 1
-        adapted["active"] = prev["active"]
-        adapted["revisions"] = history
-        candidate = adapted
-
-    return normalize_bible_config(candidate)
+    db.flush()
+    return profile
 
 
-def director_prompt_block(bible: dict[str, Any] | None) -> str:
+def director_prompt_block(bible: dict[str, Any] | StyleBible | None) -> str:
     """Compact rule block injected into director planning and shot stages when an active bible exists."""
     if not bible:
         return ""
-    cfg = bible.get("config") if isinstance(bible.get("config"), dict) else bible
-    parsed = StyleBibleConfig.model_validate(cfg)
-    name = bible.get("name", "Active Style Bible")
+    parsed = parse_style_bible(bible)
+    name = bible.get("name", "Active Style Bible") if isinstance(bible, dict) else "Active Style Bible"
+    version = bible.get("version", 1) if isinstance(bible, dict) else 1
     lines = [
-        f"ACTIVE STYLE BIBLE ({name}, v{parsed.version}"
-        + (f", style={parsed.style_id}" if parsed.style_id else "")
-        + "):",
-        f"- Format: {parsed.format.width}x{parsed.format.height} @ {parsed.format.fps}fps, "
-        f"voiceover={'on' if parsed.format.voiceover else 'off (text-on-screen only)'}, "
-        f"letterbox={parsed.format.letterbox_px}px.",
-        f"- Look: {parsed.look.background} Lighting: {parsed.look.lighting} "
-        f"Perspective: {parsed.look.camera_perspective}. Lines: {parsed.look.line_style}. "
-        f"Palette: {', '.join(parsed.look.palette)}.",
-        f"- Characters: {parsed.character_design.protagonist} Secondary: {parsed.character_design.secondary}",
-        f"- Text rules: font={parsed.text_rules.font}, max {parsed.text_rules.narrator_max_words} words per "
-        f"narrator line ({parsed.text_rules.narrator_position}, {parsed.text_rules.transition}).",
-        f"- Pacing: calm shots {parsed.pacing.calm_shot_min_s}-{parsed.pacing.calm_shot_max_s}s, "
-        f"montage shots ~{parsed.pacing.montage_shot_s}s, continuous motion={parsed.pacing.continuous_motion}.",
-        f"- Camera: default={parsed.camera_rules.default_framing}; emotional={parsed.camera_rules.emotional_move}; "
-        f"objects={parsed.camera_rules.object_cuts}.",
-        f"- Sound: procedural_sfx_only={parsed.sound_rules.procedural_sfx_only}, "
-        f"cues={', '.join(parsed.sound_rules.cues)}.",
-        f"- Title card: final {parsed.title_card.duration_s}s ({parsed.title_card.reveal}, "
-        f"{parsed.title_card.underline_style}, fade to {parsed.title_card.end_fade}).",
-        f"- Game feel: hud={parsed.game_feel.hud_counter}, pop_counters={parsed.game_feel.pop_counters}, "
-        f"impact_flash={parsed.game_feel.impact_flash_and_speed_lines}, parallax={parsed.game_feel.parallax_scroll}.",
+        f"ACTIVE STYLE BIBLE ({name}, v{version}" + (f", style={parsed.style_id}" if parsed.style_id else "") + "):",
+        f"- Format: {parsed.width}x{parsed.height} @ {parsed.fps}fps, "
+        f"voiceover={'on' if parsed.voiceover else 'off (text-on-screen only)'}, "
+        f"letterbox={parsed.letterbox_px}px.",
+        f"- Look: {parsed.look} Lighting: {parsed.lighting} "
+        f"Perspective: {parsed.camera_perspective}. Lines: {parsed.line_style}. "
+        f"Palette: {parsed.palette}.",
+        f"- Characters: {parsed.protagonist} Secondary: {parsed.secondary_character}",
+        f"- Text rules: font={parsed.font}, max {parsed.narrator_max_words} words per "
+        f"narrator line ({parsed.narrator_position}, {parsed.text_transition}).",
+        f"- Pacing: calm shots {parsed.calm_shot_min_s}-{parsed.calm_shot_max_s}s, "
+        f"montage shots ~{parsed.montage_shot_s}s.",
+        f"- Camera: default={parsed.lens}; emotional={parsed.emotional_move}; objects={parsed.object_cuts}.",
+        f"- Sound: procedural_sfx_only={parsed.procedural_sfx_only}, cues={', '.join(parsed.sfx_cues)}.",
+        f"- Title card: final {parsed.title_card_duration_s}s ({parsed.title_card_reveal}, "
+        f"fade to {parsed.title_card_end_fade}).",
+        f"- HUD: counter={parsed.hud_counter}.",
     ]
-    if parsed.look.avoid:
-        lines.append(f"- Avoid: {', '.join(parsed.look.avoid)}.")
+    if parsed.avoid:
+        lines.append(f"- Avoid: {', '.join(parsed.avoid)}.")
     if parsed.notes:
         lines.append(f"- Extra direction: {parsed.notes}")
     return "\n".join(lines)

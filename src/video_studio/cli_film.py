@@ -63,10 +63,10 @@ def _styles(args: argparse.Namespace) -> int:
         _emit_json(rows)
         return 0
     table = Table(title=f"Built-in Animation Styles ({len(rows)})")
-    for col in ("id", "name", "engine", "description"):
+    for col in ("id", "name", "renderer", "description"):
         table.add_column(col)
     for r in rows:
-        table.add_row(str(r["id"]), str(r["name"]), str(r.get("motion_engine", "")), str(r["description"]))
+        table.add_row(str(r["id"]), str(r["name"]), str(r.get("renderer", "graphics.render")), str(r["description"]))
     cli._console().print(table)
     return 0
 

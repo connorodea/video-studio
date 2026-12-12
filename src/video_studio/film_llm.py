@@ -9,22 +9,23 @@ from __future__ import annotations
 
 from typing import Any
 
+from video_studio import style_bible
 from video_studio.config import Settings
+from video_studio.db import Film
 from video_studio.director.llm import Chat
 from video_studio.film import (
     FilmIdea,
     FilmIdeasPayload,
     FilmScene,
     FilmScenePlan,
-    FilmState,
     FilmThumbnailConcept,
     FilmThumbnailsPayload,
     FilmTitlesPayload,
     enforce_text_rules,
+    parse_film_scenes,
 )
 from video_studio.providers.base import ProviderError
 from video_studio.research.llm import Budget, OpenRouterChat
-from video_studio.style_bible import StyleBibleConfig, director_prompt_block
 
 IDEAS_SYSTEM = (
     "You are an animated short-film development producer. Inspect the reference channel screenshot (if provided) "
@@ -62,6 +63,26 @@ TITLES_SYSTEM = (
 )
 
 
+def _film_ctx(film: Film | dict[str, Any]) -> tuple[str, str, str, dict[str, Any], int, list[FilmScene]]:
+    if isinstance(film, Film):
+        return (
+            film.title,
+            film.idea,
+            film.style_id,
+            dict(film.style_bible or {}),
+            int(film.revision),
+            parse_film_scenes(film.scene_plan or []),
+        )
+    return (
+        str(film["title"]),
+        str(film["idea"]),
+        str(film.get("style_id", "flat_design")),
+        dict(film.get("style_bible") or {}),
+        int(film.get("revision", 1)),
+        parse_film_scenes(film.get("scenes") or film.get("scene_plan") or []),
+    )
+
+
 def get_chat(settings: Settings) -> Chat:
     """Build the OpenRouter structured-output client using the existing repo provider config."""
     if not settings.openrouter_api_key:
@@ -87,13 +108,13 @@ def generate_film_ideas(
     *,
     reference_image: bytes | None = None,
     topic_hint: str = "",
-    style_bible: dict[str, Any] | None = None,
+    style_bible_in: dict[str, Any] | None = None,
     count: int = 10,
     chat: Chat | None = None,
 ) -> list[FilmIdea]:
     client = chat or get_chat(settings)
     budget = Budget(max_usd=settings.director_max_usd_per_job, max_seconds=120.0)
-    bible_text = director_prompt_block(style_bible)
+    bible_text = style_bible.director_prompt_block(style_bible_in)
     user_parts = [f"Generate exactly {count} distinct 2-3 line film ideas for a no-voiceover animated channel."]
     if topic_hint:
         user_parts.append(f"Topic / niche direction: {topic_hint}")
@@ -128,15 +149,15 @@ def plan_film_scenes(
     *,
     idea: str,
     title: str | None = None,
-    style_bible: dict[str, Any] | None = None,
+    style_bible_in: dict[str, Any] | None = None,
     duration_s: int | None = None,
     chat: Chat | None = None,
 ) -> FilmScenePlan:
     client = chat or get_chat(settings)
     budget = Budget(max_usd=settings.director_max_usd_per_job, max_seconds=120.0)
-    cfg = StyleBibleConfig.model_validate((style_bible or {}).get("config", style_bible or {}))
-    target_s = duration_s or cfg.format.min_duration_s
-    bible_text = director_prompt_block(style_bible)
+    cfg = style_bible.parse_style_bible(style_bible_in)
+    target_s = duration_s or cfg.min_duration_s
+    bible_text = style_bible.director_prompt_block(style_bible_in)
     user = (
         f"Film idea: {idea}\n"
         + (f"Working title: {title}\n" if title else "")
@@ -152,23 +173,24 @@ def plan_film_scenes(
         budget,
         temperature=0.5,
     )
-    return FilmScenePlan(title=title or plan.title, scenes=enforce_text_rules(plan.scenes, cfg.model_dump(mode="json")))
+    return FilmScenePlan(title=title or plan.title, scenes=enforce_text_rules(plan.scenes, cfg))
 
 
 def revise_film_scenes(
     settings: Settings,
     *,
-    film: FilmState,
+    film: Film | dict[str, Any],
     notes: str,
     chat: Chat | None = None,
 ) -> FilmScenePlan:
+    title, idea, _style_id, bible_dict, revision, scenes = _film_ctx(film)
     client = chat or get_chat(settings)
     budget = Budget(max_usd=settings.director_max_usd_per_job, max_seconds=120.0)
-    bible_text = director_prompt_block({"name": film.title, "config": film.style_bible})
-    current_json = FilmScenePlan(title=film.title, scenes=film.scenes).model_dump_json()
+    bible_text = style_bible.director_prompt_block({"name": title, "config": bible_dict})
+    current_json = FilmScenePlan(title=title, scenes=scenes).model_dump_json()
     user = (
-        f"Film idea: {film.idea}\n"
-        f"Current scenes (revision {film.revision}):\n{current_json}\n\n"
+        f"Film idea: {idea}\n"
+        f"Current scenes (revision {revision}):\n{current_json}\n\n"
         f"Director revision notes:\n{notes}\n\n" + bible_text
     )
     revised = client.structured(
@@ -182,23 +204,24 @@ def revise_film_scenes(
     )
     return FilmScenePlan(
         title=revised.title,
-        scenes=enforce_text_rules(revised.scenes, film.style_bible),
+        scenes=enforce_text_rules(revised.scenes, bible_dict),
     )
 
 
 def generate_thumbnail_concepts(
     settings: Settings,
     *,
-    film: FilmState,
+    film: Film | dict[str, Any],
     chat: Chat | None = None,
 ) -> list[FilmThumbnailConcept]:
+    title, idea, style_id, _bible_dict, _rev, scenes = _film_ctx(film)
     client = chat or get_chat(settings)
     budget = Budget(max_usd=settings.director_max_usd_per_job, max_seconds=90.0)
-    scenes_brief = "; ".join(f"{s.id}: {s.narrator_text or s.visual[:60]}" for s in film.scenes[:8])
+    scenes_brief = "; ".join(f"{s.id}: {s.narrator_text or s.visual[:60]}" for s in scenes[:8])
     user = (
-        f"Film title: {film.title}\n"
-        f"Film idea: {film.idea}\n"
-        f"Style: {film.style_id}\n"
+        f"Film title: {title}\n"
+        f"Film idea: {idea}\n"
+        f"Style: {style_id}\n"
         f"Key scenes: {scenes_brief}\n"
         "Create 3 distinct 1280x720 thumbnail concepts with <= 3 words of text each."
     )
@@ -217,16 +240,17 @@ def generate_thumbnail_concepts(
 def generate_film_titles(
     settings: Settings,
     *,
-    film: FilmState,
+    film: Film | dict[str, Any],
     chat: Chat | None = None,
 ) -> list[str]:
+    title, idea, style_id, _bible_dict, _rev, scenes = _film_ctx(film)
     client = chat or get_chat(settings)
     budget = Budget(max_usd=settings.director_max_usd_per_job, max_seconds=90.0)
-    scenes_brief = "; ".join(f"{s.id}: {s.narrator_text or s.visual[:60]}" for s in film.scenes[:8])
+    scenes_brief = "; ".join(f"{s.id}: {s.narrator_text or s.visual[:60]}" for s in scenes[:8])
     user = (
-        f"Film idea: {film.idea}\n"
-        f"Working title: {film.title}\n"
-        f"Style: {film.style_id}\n"
+        f"Film idea: {idea}\n"
+        f"Working title: {title}\n"
+        f"Style: {style_id}\n"
         f"Scenes summary: {scenes_brief}\n"
         "Give 5 distinct, compelling title ideas."
     )
@@ -242,14 +266,15 @@ def generate_film_titles(
     return [t.strip() for t in payload.titles[:5]]
 
 
-def fallback_thumbnail_concepts(film: FilmState) -> list[FilmThumbnailConcept]:
+def fallback_thumbnail_concepts(film: Film | dict[str, Any]) -> list[FilmThumbnailConcept]:
     """Offline fallback when thumbnail specs are explicitly generated without a model."""
-    words = [w for w in film.title.upper().split() if w]
+    title, *_ = _film_ctx(film)
+    words = [w for w in title.upper().split() if w]
     short = " ".join(words[:3]) if words else "DAY ONE"
     return [
-        FilmThumbnailConcept(index=1, text=short, visual=f"Wide backlit stage frame of {film.title}"),
-        FilmThumbnailConcept(index=2, text="DAY 1", visual=f"Character facing towering shadow for {film.title}"),
-        FilmThumbnailConcept(index=3, text="THE TURN", visual=f"Close-up glowing key prop from {film.title}"),
+        FilmThumbnailConcept(index=1, text=short, visual=f"Wide backlit stage frame of {title}"),
+        FilmThumbnailConcept(index=2, text="DAY 1", visual=f"Character facing towering shadow for {title}"),
+        FilmThumbnailConcept(index=3, text="THE TURN", visual=f"Close-up glowing key prop from {title}"),
     ]
 
 

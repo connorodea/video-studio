@@ -7,33 +7,35 @@ effects, and strict visual consistency.
 Every capability is available across the HTTP API, the `video-studio` CLI, and the `video-studio-mcp`
 server, and every resource is tenant-scoped.
 
+All workflow state is backed by existing core primitives:
+- **Style bibles:** single canonical `video_studio.director.models.StyleBible` stored as the versioned
+  `style_bible` creative field on `ChannelProfileVersion` (`video_studio.channels`).
+- **Film manifests & timelines:** DB-backed `films` table (tenant-scoped, Job-backed) compiling every
+  scene plan into a validated canonical `video_studio.timeline.Timeline`.
+- **Rendering:** all film video, reference test frames, 1280x720 thumbnails, and style comparisons render
+  through `video_studio.graphics.render.render_scene` (with `video_studio.render._ffmpeg` for audio muxing
+  and side-by-side grid composition).
+- **Approvals:** both film plan approvals and shot reference-frame gates are recorded as real
+  `Commission` / `CommissionRevision` / `CommissionDecision` / `CommissionBrief` rows via
+  `video_studio.commissioning.service.CommissioningService`.
+
 ---
 
 ## 1. Define and Activate a Style Bible
 
-A **style bible** is a per-tenant, versioned ruleset stored in the `presets` table (`kind="style_bible"`).
-It captures nine production rule groups:
+A **style bible** is stored as a versioned `ChannelProfileVersion.config["style_bible"]` validated by the
+single `director.models.StyleBible` schema (canvas dimensions, FPS, letterbox bars, look, palette, lighting,
+lens/camera framing, protagonist/secondary silhouette rules, narrator word cap, pacing, procedural SFX cues,
+title card, HUD counter, and avoid list).
 
-| Section | What it governs |
-|---|---|
-| `format` | Output canvas (`width`, `height`, `fps`), target duration range, top/bottom letterbox bars, voiceover off, code-drawn mode |
-| `look` | Stage backdrop, five-color palette, diegetic lighting, camera perspective, line treatment, avoid list |
-| `character_design` | Protagonist and secondary silhouette proportions, primary/accent colors, expression cues |
-| `text_rules` | Font choice, narrator word cap (default 8 words), placement, fade/cut/typewriter transition, dialogue accent color |
-| `pacing` | Calm shot length window, fast montage beat duration, continuous per-frame motion, squash-and-stretch |
-| `camera_rules` | Default locked framing, slow push-ins on emotional beats, hard cuts to prop close-ups |
-| `sound_rules` | Procedural offline SFX only, YouTube-safe guarantee, allowed cue list |
-| `title_card` | Closing title duration, typewriter reveal, wavy accent underline, closing lines, fade out |
-| `game_feel` | Top-left HUD counter (`DAY`), pop-up stat counters, persistent unlocked props, impact speed lines/flash, parallax scroll |
-
-Every edit bumps `version` and records the prior specification in `revisions`, so you can inspect any
-earlier version with `--version N` or `?version=N`. Activating a bible with `style-bible use` makes it
-the tenant's active ruleset: both the **film workflow** and the **director pipeline** automatically load
-and follow it when planning and rendering.
+Every edit writes an immutable `ChannelProfileVersion` (`version + 1`), so you can inspect any earlier
+version with `--version N` or `?version=N`. Activating a bible with `style-bible use` sets
+`ChannelProfile.style_bible_active = True`: both the **film workflow** and the **director pipeline**
+automatically load and obey it (preferring the job's `channel_profile_id` version when linked).
 
 ```bash
 video-studio style-bible create "Night Desk" --style pixel_art --activate
-video-studio style-bible edit "Night Desk" --set text_rules.narrator_max_words=6 --set format.letterbox_px=48
+video-studio style-bible edit "Night Desk" --set narrator_max_words=6 --set letterbox_px=48
 video-studio style-bible show "Night Desk" --version 1 --json
 video-studio style-bible list
 video-studio style-bible use "Night Desk"
@@ -48,10 +50,8 @@ The built-in catalog ships 23 visual styles — `pixel_art`, `paper_cutout`, `in
 `shadow_puppets`, `blueprint`, `newspaper_collage`, `watercolour`, `retro_anime`, `neon_line_art`,
 `isometric`, `low_poly`, `memphis`, `line_art`, `flat_design`, `felt`, `origami`, and `glassmorphism`.
 
-Each style maps through a declarative configuration table (`ENGINE_MAPPING_TABLE` in
-`src/video_studio/film_styles.py`) to a motion engine (`pixel` for pixel art; `filmstyles` for tactile,
-chalk, blueprint, and editorial styles) and renders offline via the code-drawn film renderer when an
-optional external motion engine is not installed.
+Every style supplies its five-color palette and structured render hints to `film_scene_spec.build_film_scene_spec`
+and renders directly through `video_studio.graphics.render.render_scene`.
 
 Render the same 10-second test sequence side by side across multiple styles before locking your channel look:
 
@@ -81,13 +81,13 @@ text and the configured director vision model for reading screenshots).
    video-studio film ideas --reference popular-thumbnails.png --topic "discipline and habits" --wait --json
    ```
 
-2. **Plan the scene list (pauses in `awaiting_approval`)**:
+2. **Plan the scene list (creates a `Commission` in `ready_for_review` / film status `awaiting_approval` and compiles a canonical `timeline.Timeline`)**:
 
    ```bash
    video-studio film plan "A quiet runner builds a 30-day streak while outrunning doubt." --style ink_wash --wait
    ```
 
-3. **Review, revise, or approve** — rendering is blocked (`409 Conflict`) until the scene plan is approved:
+3. **Review, revise, or approve** — rendering is blocked (`409 Conflict`) until a `CommissionDecision(decision="approve")` is recorded:
 
    ```bash
    video-studio film show <FILM_ID>
@@ -97,19 +97,19 @@ text and the configured director vision model for reading screenshots).
 
 ---
 
-## 4. Cinematic Reference-Frame Gate
+## 4. Commissioning-Backed Shot Reference-Frame Gate
 
-Following the cinematic shot workflow, full shot and film renders enforce a **reference-frame gate** by
-default:
+Full shot and film renders enforce a **reference-frame approval gate** backed by `Commission` / `CommissionDecision`:
 
-1. Request a render (or an explicit shot preview). If no approved full-resolution reference frame matches
-   the current scene + style digest, Video Studio renders one full-resolution PNG test frame (or reuses a
-   matching rendered preview frame if one is already present) and stops in `awaiting_frame_approval`.
-2. Inspect the stored frame (`GET /v1/films/shots/{gate_id}/frame`), then approve or reject it.
+1. Request a render (or an explicit shot preview). If no approved full-resolution reference frame commission
+   matches the current scene + style digest, Video Studio renders one full-resolution PNG test frame via
+   `graphics.render.render_scene` into the preview job directory (`storage.job_dir`) — or reuses a matching
+   rendered preview frame if already present — and pauses in `awaiting_frame_approval`.
+2. Inspect the stored frame (`GET /v1/films/shots/{gate_id}/frame`), then approve or reject the commission.
 3. Once approved, run the full render. To bypass the gate for fast iteration, pass `--skip-frame-gate`.
 
 ```bash
-# Preview and approve a reference frame gate
+# Preview and approve a reference frame gate (gate_id is its Commission UUID)
 video-studio film render <FILM_ID> --wait
 video-studio film shot approve <GATE_ID>
 video-studio film render <FILM_ID> --wait
@@ -123,10 +123,10 @@ video-studio film render <FILM_ID> --skip-frame-gate --wait
 ## 5. Iterate in Plain English, Export, Thumbnails, and Titles
 
 ```bash
-# Plain-English fix loop (updates scenes, bumps revision, re-renders)
+# Plain-English fix loop (creates next CommissionRevision, updates timeline, re-renders)
 video-studio film fix <FILM_ID> "Shorten the intro beat to 2 seconds and brighten the lamp glow" --wait
 
-# Export final mastered MP4 + manifest
+# Export final mastered MP4 + manifest (reuses latest render job output when up to date)
 video-studio film export <FILM_ID> --quality high --wait
 
 # Generate 3 thumbnails at 1280x720 (text capped at <= 3 words) and 5 title options

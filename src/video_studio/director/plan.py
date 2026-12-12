@@ -51,7 +51,7 @@ def run_brief(ctx: Ctx, feedback: str) -> Brief:
         f"Topic: {ctx.topic}\nTemplate: {ctx.template.name} - {ctx.template.description}\n"
         f"Length limits: {lo}-{hi} seconds of narration."
     )
-    if bible_block := director_prompt_block(ctx.style_bible):
+    if bible_block := director_prompt_block(getattr(ctx, "style_bible", None)):
         user += f"\n\n{bible_block}\nObey the active style bible's rules."
     if feedback:
         user += f"\n\nYour previous brief was rejected:\n{feedback}"
@@ -177,7 +177,7 @@ def run_outline(ctx: Ctx, feedback: str) -> Outline:
         f"Angle: {plan.angle.angle}\nChosen hook: {plan.hook.text} (on screen: {plan.hook.on_screen})"
         f"{fact_block(ctx)}"
     )
-    if bible_block := director_prompt_block(ctx.style_bible):
+    if bible_block := director_prompt_block(getattr(ctx, "style_bible", None)):
         user += f"\n\n{bible_block}\nFollow the pacing and structure rules of the active style bible."
     if feedback:
         user += revision(ctx, "outline", feedback, "outline")

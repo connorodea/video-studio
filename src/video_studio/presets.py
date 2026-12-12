@@ -18,9 +18,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from video_studio.db import Preset
-from video_studio.style_bible import StyleBibleConfig
 
-KINDS = ("preset", "brand_kit", "style_bible")
+KINDS = ("preset", "brand_kit")
 _HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 
 VoiceId = Annotated[
@@ -102,11 +101,7 @@ class BrandKitConfig(BaseModel):
     _style = field_validator("caption_style")(_known_style)
 
 
-CONFIGS: dict[str, type[BaseModel]] = {
-    "preset": PresetConfig,
-    "brand_kit": BrandKitConfig,
-    "style_bible": StyleBibleConfig,
-}
+CONFIGS: dict[str, type[BaseModel]] = {"preset": PresetConfig, "brand_kit": BrandKitConfig}
 # The config keys that become job fields; colours and logo stay on the kit.
 JOB_KEYS = tuple(PresetConfig.model_fields)
 

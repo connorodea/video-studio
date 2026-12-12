@@ -527,7 +527,7 @@ non-zero on error.
 video-studio style-bible create "Night Desk" --style pixel_art --activate --json
 video-studio style-bible list --json
 video-studio style-bible show "Night Desk" --version 1 --json
-video-studio style-bible edit "Night Desk" --set text_rules.narrator_max_words=6 --json
+video-studio style-bible edit "Night Desk" --set narrator_max_words=6 --json
 video-studio style-bible use "Night Desk" --json
 video-studio style-bible delete "Night Desk" --yes --json
 ```

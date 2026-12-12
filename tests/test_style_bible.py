@@ -1,4 +1,4 @@
-"""Tests for per-tenant versioned style bibles (CRUD, versioning, activation, isolation, and director obedience)."""
+"""Tests for per-tenant versioned style bibles backed by ChannelProfileVersion + director.models.StyleBible."""
 
 import uuid
 
@@ -7,33 +7,32 @@ from video_studio.config import Settings
 from video_studio.director import plan, shots
 from video_studio.director.context import Ctx, DirectorDeps
 from video_studio.director.llm import Director, ReplayChat
-from video_studio.director.models import Brief, DirectorScript, Line, Verification
+from video_studio.director.models import Brief, DirectorScript, Line, StyleBible, Verification
 from video_studio.director.runner import config_from
 from video_studio.style_bible import director_prompt_block
 from video_studio.templates import get_template
 
 
-def test_style_bible_crud_versioning_activation_and_tenant_isolation(client, make_tenant):
+def test_style_bible_stored_in_channel_profile_version_not_presets(client, make_tenant):
     _, h_a = make_tenant("bible-a")
     _, h_b = make_tenant("bible-b")
 
-    # Also works via /v1/presets with kind="style_bible"
+    # Style bibles are NOT stored in presets anymore (kind="style_bible" must be rejected on /v1/presets).
     via_presets = client.post(
         "/v1/presets",
-        json={"kind": "style_bible", "name": "PresetBible", "config": {"notes": "stored in presets"}},
+        json={"kind": "style_bible", "name": "PresetBible", "config": {"notes": "should not be in presets"}},
         headers=h_a,
     )
-    assert via_presets.status_code == 201, via_presets.text
-    assert via_presets.json()["kind"] == "style_bible"
+    assert via_presets.status_code == 422
 
-    # Dedicated /v1/style-bibles API
+    # Dedicated /v1/style-bibles API stores the canonical director.models.StyleBible on ChannelProfileVersion.
     r1 = client.post(
         "/v1/style-bibles",
         json={
             "name": "ChannelMain",
             "style_id": "pixel_art",
             "activate": True,
-            "config": {"text_rules": {"narrator_max_words": 7}, "notes": "first version"},
+            "config": {"narrator_max_words": 7, "notes": "first version"},
         },
         headers=h_a,
     )
@@ -42,13 +41,22 @@ def test_style_bible_crud_versioning_activation_and_tenant_isolation(client, mak
     assert b1["version"] == 1
     assert b1["active"] is True
     assert b1["style_id"] == "pixel_art"
-    assert b1["config"]["text_rules"]["narrator_max_words"] == 7
+    assert b1["channel_profile_id"] == b1["id"]
+    assert b1["config"]["narrator_max_words"] == 7
+    assert isinstance(StyleBible.model_validate(b1["config"]), StyleBible)
 
-    # Duplicate name -> 409
+    # Confirm it lives as a real ChannelProfileVersion via /v1/channels!
+    ch = client.get(f"/v1/channels/{b1['channel_profile_id']}", headers=h_a)
+    assert ch.status_code == 200, ch.text
+    assert ch.json()["version"] == 1
+    assert ch.json()["config"]["style_bible"]["style_id"] == "pixel_art"
+    assert ch.json()["config"]["style_bible"]["narrator_max_words"] == 7
+
+    # Duplicate slug/name -> 409
     dup = client.post("/v1/style-bibles", json={"name": "ChannelMain"}, headers=h_a)
     assert dup.status_code == 409
 
-    # Edit bumps version and preserves version 1 in history
+    # Edit bumps ChannelProfileVersion and keeps version 1 immutable in channel_profile_versions.
     edited = client.patch(
         f"/v1/style-bibles/{b1['id']}",
         json={
@@ -61,23 +69,27 @@ def test_style_bible_crud_versioning_activation_and_tenant_isolation(client, mak
     b2 = edited.json()
     assert b2["version"] == 2
     assert b2["style_id"] == "ink_wash"
-    assert b2["config"]["text_rules"]["narrator_max_words"] == 5
+    assert b2["config"]["narrator_max_words"] == 5
 
-    # Historical version lookup
+    # Historical version lookup via both /v1/style-bibles and /v1/channels/{id}/versions/1
     v1 = client.get(f"/v1/style-bibles/{b1['id']}", params={"version": 1}, headers=h_a)
     assert v1.status_code == 200
     assert v1.json()["version"] == 1
     assert v1.json()["style_id"] == "pixel_art"
-    assert v1.json()["config"]["text_rules"]["narrator_max_words"] == 7
+    assert v1.json()["config"]["narrator_max_words"] == 7
 
-    # Second bible + switching active via /use
+    ch_v1 = client.get(f"/v1/channels/{b1['channel_profile_id']}/versions/1", headers=h_a)
+    assert ch_v1.status_code == 200
+    assert ch_v1.json()["config"]["style_bible"]["style_id"] == "pixel_art"
+
+    # Second bible + switching active via /use (does not bump creative version)
     r2 = client.post("/v1/style-bibles", json={"name": "SecondShow", "style_id": "chalkboard"}, headers=h_a)
     assert r2.status_code == 201
     b_second = r2.json()
     assert b_second["active"] is False
 
     use = client.post(f"/v1/style-bibles/{b_second['id']}/use", headers=h_a)
-    assert use.status_code == 200 and use.json()["active"] is True
+    assert use.status_code == 200 and use.json()["active"] is True and use.json()["version"] == 1
 
     active = client.get("/v1/style-bibles/active", headers=h_a)
     assert active.status_code == 200 and active.json()["id"] == b_second["id"]
@@ -94,37 +106,27 @@ def test_style_bible_crud_versioning_activation_and_tenant_isolation(client, mak
     assert client.post(f"/v1/style-bibles/{b1['id']}/use", headers=h_b).status_code == 404
     assert client.delete(f"/v1/style-bibles/{b1['id']}", headers=h_b).status_code == 404
 
-    # Delete works for owner
+    # Delete clears style_bible on the ChannelProfile so it disappears from /v1/style-bibles
     assert client.delete(f"/v1/style-bibles/{b_second['id']}", headers=h_a).status_code == 200
     assert client.get(f"/v1/style-bibles/{b_second['id']}", headers=h_a).status_code == 404
 
 
 def test_director_loads_and_obeys_active_style_bible(tmp_path):
-    """Director brief + shots stages inject the active style bible and override ShotList.style from it."""
+    """Director brief + shots stages inject the active StyleBible and override ShotList.style from it."""
     active_bible = {
         "id": str(uuid.uuid4()),
         "name": "InkNoir",
         "version": 3,
         "style_id": "ink_wash",
-        "config": {
-            "version": 3,
-            "active": True,
-            "style_id": "ink_wash",
-            "look": {
-                "background": "Ink wash parchment with stark midnight shadows",
-                "palette": ["#f3efe6", "#e6dfd1", "#1f2421", "#b5382a", "#141615"],
-                "lighting": "Single lantern rim highlight",
-                "camera_perspective": "side-on 2D stage view",
-                "line_style": "expressive brush ink",
-                "avoid": ["neon gradients", "stock photos"],
-            },
-            "camera_rules": {
-                "default_framing": "locked wide stage",
-                "emotional_move": "slow push-in",
-                "object_cuts": "hard cut close-up",
-            },
-            "text_rules": {"narrator_max_words": 6},
-        },
+        "config": StyleBible(
+            style_id="ink_wash",
+            look="Ink wash parchment with stark midnight shadows",
+            palette="#f3efe6, #e6dfd1, #1f2421, #b5382a, #141615",
+            lighting="Single lantern rim highlight",
+            lens="locked wide stage",
+            avoid=["neon gradients", "stock photos"],
+            narrator_max_words=6,
+        ).model_dump(mode="json"),
     }
     block = director_prompt_block(active_bible)
     assert "InkNoir" in block and "max 6 words" in block and "Ink wash parchment" in block

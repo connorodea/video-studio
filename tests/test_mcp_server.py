@@ -481,7 +481,11 @@ def test_download_job_files_refuses_path_traversal_and_symlinks(tmp_path, bad_na
     api.download.assert_not_called()
 
 
-def test_film_and_style_bible_mcp_tools_through_api(isolated_client, make_tenant):
+def test_film_and_style_bible_mcp_tools_through_api(isolated_client, make_tenant, monkeypatch):
+    from tests._film_render_stub import make_render_scene_stub
+    from video_studio import film_scene_spec
+
+    monkeypatch.setattr(film_scene_spec, "render_scene", make_render_scene_stub([]))
     _, headers = make_tenant("mcp-film")
     server = _server(isolated_client, headers)
 
@@ -491,7 +495,7 @@ def test_film_and_style_bible_mcp_tools_through_api(isolated_client, make_tenant
             "create_style_bible",
             name="McpBible",
             style_id="pixel_art",
-            config={"format": {"width": 640, "height": 360, "fps": 12}},
+            config={"width": 640, "height": 360, "fps": 12},
             activate=True,
         )
     )
