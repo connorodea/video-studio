@@ -14,12 +14,13 @@ import contextlib
 import json
 import math
 import os
-import resource
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +42,9 @@ SCULTA_SERVER_ENV = "VS_SCULTA_SERVER_URL"
 MAX_PIPE_BYTES = 256 * 1024
 MAX_OUTPUT_FILE_BYTES = 64 * 1024 * 1024
 MAX_STDOUT_BYTES = 4 * 1024 * 1024
+MAX_STDERR_BYTES = 256 * 1024
+# Three artifacts of at most MAX_OUTPUT_FILE_BYTES each, base64-encoded, plus JSON overhead.
+MAX_SERVER_RESPONSE_BYTES = (4 * 3 * MAX_OUTPUT_FILE_BYTES) // 3 + 1024 * 1024
 DEFAULT_TIMEOUT_S = 30.0
 MAX_TIMEOUT_S = 300.0
 DEFAULT_MEMORY_LIMIT_MB = 512
@@ -249,7 +253,7 @@ def _normalize_outputs(outputs: Sequence[str]) -> tuple[str | None, bool, bool]:
 
 
 def _sandbox_env(work_dir: Path) -> dict[str, str]:
-    """Minimal environment: strips parent secrets and blackholes proxy egress."""
+    """Minimal environment: strips parent secrets and blackholes proxy egress (not a network boundary)."""
     return {
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "HOME": str(work_dir),
@@ -262,32 +266,42 @@ def _sandbox_env(work_dir: Path) -> dict[str, str]:
     }
 
 
-def _make_rlimit_fn(*, cpu_seconds: int, memory_limit_mb: int, uses_node: bool):
-    def _apply() -> None:
-        # Start a new session so the parent can kill the whole process group on timeout.
-        os.setsid()
-        # Cap CPU time and max single-file output size.
-        with contextlib.suppress(OSError, ValueError):
-            soft, hard = resource.getrlimit(resource.RLIMIT_CPU)
-            cap = cpu_seconds if hard == resource.RLIM_INFINITY else min(cpu_seconds, hard)
-            resource.setrlimit(resource.RLIMIT_CPU, (cap, cap if hard == resource.RLIM_INFINITY else hard))
-        with contextlib.suppress(OSError, ValueError):
-            soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
-            fcap = MAX_OUTPUT_FILE_BYTES
-            if hard != resource.RLIM_INFINITY:
-                fcap = min(fcap, hard)
-            resource.setrlimit(resource.RLIMIT_FSIZE, (fcap, hard))
-        # On Linux native binaries, enforce virtual address space cap.
-        # (Node/V8 reserves multi-GB virtual guard pages for WASM; Node uses --max-old-space-size instead.)
-        if sys.platform.startswith("linux") and not uses_node:
-            with contextlib.suppress(OSError, ValueError):
-                mem = memory_limit_mb * 1024 * 1024
-                _, hard = resource.getrlimit(resource.RLIMIT_AS)
-                if hard != resource.RLIM_INFINITY:
-                    mem = min(mem, hard)
-                resource.setrlimit(resource.RLIMIT_AS, (mem, hard))
+# Runs in a fresh isolated interpreter, applies rlimits, then replaces itself with the Sculta command. This keeps
+# the parent process free of preexec_fn, which is not safe in a multi-threaded API worker.
+_LIMIT_LAUNCHER = """
+import os, resource, sys
+cpu, fsize, mem, cap_as = (int(v) for v in sys.argv[1:5])
+argv = sys.argv[5:]
 
-    return _apply
+def _cap(which, want):
+    try:
+        _, hard = resource.getrlimit(which)
+        new_hard = want if hard == resource.RLIM_INFINITY else min(want, hard)
+        resource.setrlimit(which, (min(want, new_hard), new_hard))
+    except (OSError, ValueError):
+        pass
+
+_cap(resource.RLIMIT_CPU, cpu)
+_cap(resource.RLIMIT_FSIZE, fsize)
+if cap_as:
+    _cap(resource.RLIMIT_AS, mem)
+os.execvp(argv[0], argv)
+"""
+
+
+def _sandboxed_argv(cmd_argv: Sequence[str], *, cpu_seconds: int, memory_limit_mb: int, uses_node: bool) -> list[str]:
+    apply_as = sys.platform.startswith("linux") and not uses_node
+    return [
+        sys.executable,
+        "-I",
+        "-c",
+        _LIMIT_LAUNCHER,
+        str(cpu_seconds),
+        str(MAX_OUTPUT_FILE_BYTES),
+        str(memory_limit_mb * 1024 * 1024),
+        "1" if apply_as else "0",
+        *cmd_argv,
+    ]
 
 
 def _kill_group(proc: subprocess.Popen[bytes]) -> None:
@@ -297,6 +311,67 @@ def _kill_group(proc: subprocess.Popen[bytes]) -> None:
         os.killpg(proc.pid, signal.SIGKILL)
     with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
         proc.kill()
+
+
+def _pump_capped(stream: Any, cap: int, sink: dict[str, tuple[bytes, bool]], key: str, proc: Any) -> None:
+    """Read a child pipe up to ``cap`` bytes; on overflow kill the whole process group and stop reading."""
+    buf = bytearray()
+    overflow = False
+    try:
+        fd = stream.fileno()
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            if len(buf) + len(chunk) > cap:
+                overflow = True
+                _kill_group(proc)
+                break
+            buf.extend(chunk)
+    except OSError:
+        pass
+    finally:
+        sink[key] = (bytes(buf), overflow)
+
+
+def _communicate_capped(proc: subprocess.Popen[bytes], data: bytes, *, timeout: float) -> tuple[bytes, bytes]:
+    """Feed stdin and collect stdout/stderr with byte caps so a noisy child cannot exhaust the parent."""
+    sink: dict[str, tuple[bytes, bool]] = {}
+
+    def _feed() -> None:
+        with contextlib.suppress(OSError):
+            if proc.stdin is not None:
+                proc.stdin.write(data)
+        with contextlib.suppress(OSError):
+            if proc.stdin is not None:
+                proc.stdin.close()
+
+    readers = [
+        threading.Thread(target=_feed, daemon=True),
+        threading.Thread(target=_pump_capped, args=(proc.stdout, MAX_STDOUT_BYTES, sink, "stdout", proc), daemon=True),
+        threading.Thread(target=_pump_capped, args=(proc.stderr, MAX_STDERR_BYTES, sink, "stderr", proc), daemon=True),
+    ]
+    for thread in readers:
+        thread.start()
+    deadline = time.monotonic() + timeout
+    for thread in readers:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    if any(thread.is_alive() for thread in readers):
+        _kill_group(proc)
+        for thread in readers:
+            thread.join(2.0)
+        raise ScultaTimeoutError(f"sculta eval timed out after {timeout:g}s")
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=2.0)
+    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    stdout, stdout_over = sink.get("stdout", (b"", False))
+    stderr, stderr_over = sink.get("stderr", (b"", False))
+    if stdout_over:
+        raise ScultaError("sculta stdout exceeded maximum size")
+    if stderr_over:
+        raise ScultaError("sculta stderr exceeded maximum size")
+    return stdout, stderr
 
 
 def _parse_json_stdout(raw_bytes: bytes) -> dict[str, Any]:
@@ -359,15 +434,19 @@ def _eval_via_server(
         "outputs": [x for x in (mesh_ext, "png" if want_png else None, "svg" if want_svg else None) if x],
     }
     try:
-        with httpx.Client(timeout=timeout) as http:
-            resp = http.post(f"{server_url}/eval", json=body)
+        with httpx.Client(timeout=timeout) as http, http.stream("POST", f"{server_url}/eval", json=body) as resp:
+            status = resp.status_code
+            raw = _read_capped(resp.iter_bytes(), MAX_SERVER_RESPONSE_BYTES)
     except httpx.TimeoutException as exc:
         raise ScultaTimeoutError(f"sculta-server timed out after {timeout:g}s") from exc
     except httpx.HTTPError as exc:
         raise ScultaUnavailableError(f"sculta-server request failed: {exc}") from exc
-    if resp.status_code >= 400:
-        raise ScultaError(f"sculta-server returned HTTP {resp.status_code}: {resp.text[:300]}")
-    payload = resp.json()
+    if status >= 400:
+        raise ScultaError(f"sculta-server returned HTTP {status}: {raw[:300].decode('utf-8', errors='replace')}")
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ScultaError("sculta-server returned invalid JSON payload") from exc
     if not isinstance(payload, dict):
         raise ScultaError("sculta-server returned invalid JSON payload")
     if not payload.get("ok", False):
@@ -382,7 +461,12 @@ def _eval_via_server(
             continue
         encoded = artifacts.get(ext) or artifacts.get(f"{ext}_b64")
         if isinstance(encoded, str):
-            outputs[ext] = base64.b64decode(encoded)
+            if len(encoded) > (4 * MAX_OUTPUT_FILE_BYTES) // 3 + 4:
+                raise ScultaError(f"sculta-server {ext} artifact exceeds maximum size")
+            decoded = base64.b64decode(encoded)
+            if not 0 < len(decoded) <= MAX_OUTPUT_FILE_BYTES:
+                raise ScultaError(f"sculta-server {ext} artifact size out of bounds ({len(decoded)} bytes)")
+            outputs[ext] = decoded
     output_paths = _write_outputs(outputs, out_dir)
     inspect_data, lint_data = _split_inspect_and_lint(payload)
     return ScultaEvalResult(
@@ -394,6 +478,15 @@ def _eval_via_server(
         lint=lint_data,
         raw=payload,
     )
+
+
+def _read_capped(chunks: Any, cap: int) -> bytes:
+    buf = bytearray()
+    for chunk in chunks:
+        buf.extend(chunk)
+        if len(buf) > cap:
+            raise ScultaError("sculta-server response exceeded maximum size")
+    return bytes(buf)
 
 
 def _write_outputs(outputs: dict[str, bytes], out_dir: Path | None) -> dict[str, Path]:
@@ -474,7 +567,7 @@ def eval(  # noqa: A001 - matches required public API `sculta.eval(...)`
 
     with tempfile.TemporaryDirectory(prefix="vs-sculta-") as tmp_raw:
         work = Path(tmp_raw)
-        argv: list[str] = [*cmd.argv, "eval", "--json", "--unit", unit]
+        argv: list[str] = ["eval", "--json", "--unit", unit]
         argv.append("--strict" if strict else "--no-strict")
         if scene:
             argv.append("--scene")
@@ -497,32 +590,24 @@ def eval(  # noqa: A001 - matches required public API `sculta.eval(...)`
         argv.append("-")
 
         cpu_cap = max(1, math.ceil(timeout))
+        full_argv = _sandboxed_argv(
+            [*cmd.argv, *argv], cpu_seconds=cpu_cap, memory_limit_mb=memory_limit_mb, uses_node=cmd.uses_node
+        )
         proc = subprocess.Popen(
-            argv,
+            full_argv,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             cwd=str(work),
             env=_sandbox_env(work),
             shell=False,
-            preexec_fn=_make_rlimit_fn(
-                cpu_seconds=cpu_cap,
-                memory_limit_mb=memory_limit_mb,
-                uses_node=cmd.uses_node,
-            ),
+            start_new_session=True,
         )
         try:
-            stdout, stderr = proc.communicate(input=source.encode("utf-8"), timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            _kill_group(proc)
-            with contextlib.suppress(OSError):
-                proc.wait(timeout=2.0)
-            raise ScultaTimeoutError(f"sculta eval timed out after {timeout:g}s") from exc
+            stdout, stderr = _communicate_capped(proc, source.encode("utf-8"), timeout=timeout)
         finally:
             _kill_group(proc)
 
-        if len(stdout) > MAX_STDOUT_BYTES:
-            raise ScultaError("sculta stdout exceeded maximum size")
         stderr_text = stderr.decode("utf-8", errors="replace").strip()
         payload = _parse_json_stdout(stdout) if stdout.strip() else {}
 
