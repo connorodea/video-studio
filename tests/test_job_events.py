@@ -868,3 +868,15 @@ def test_client_job_events_raises_client_error_on_http_error():
         list(c.job_events("missing-job"))
     assert exc_info.value.status == 404
     assert "job not found" in str(exc_info.value)
+
+
+def test_stage_events_without_http_request_uses_tenant_default():
+    tenant_id = uuid.uuid4()
+    body = api.JobCreate(topic="How tides work", webhook_url="https://hooks.example.com/video")
+
+    class FakeDB:
+        def get(self, model, pk):
+            assert model is WebhookSecret and pk == tenant_id
+            return WebhookSecret(tenant_id=tenant_id, sealed="v1:x", stage_events=True)
+
+    assert api._resolve_stage_events(FakeDB(), tenant_id, None, body) is True

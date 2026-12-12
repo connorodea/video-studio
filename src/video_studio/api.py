@@ -618,7 +618,7 @@ def _require_storage() -> None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "storage unavailable", {"Retry-After": "30"}) from exc
 
 
-def _resolve_stage_events(db: Session, tenant_id: uuid.UUID, request: Request, body: JobCreate) -> bool:
+def _resolve_stage_events(db: Session, tenant_id: uuid.UUID, request: Request | None, body: JobCreate) -> bool:
     """Whether this job opts into `job.stage` webhooks: per-job webhook_events > key/tenant config > off."""
     if body.webhook_url is None:
         return False
@@ -626,7 +626,7 @@ def _resolve_stage_events(db: Session, tenant_id: uuid.UUID, request: Request, b
         return "job.stage" in body.webhook_events
     from video_studio.db import WebhookSecret
 
-    key_id = getattr(request.state, "api_key_id", None)
+    key_id = getattr(getattr(request, "state", None), "api_key_id", None)
     key_row = db.get(ApiKey, key_id) if key_id is not None else None
     if key_row is not None and key_row.stage_webhooks:
         return True
@@ -638,9 +638,10 @@ def _resolve_stage_events(db: Session, tenant_id: uuid.UUID, request: Request, b
 def create_job(
     body: JobCreate,
     tenant_id: TenantId,
-    request: Request,
     db: DbSession,
     idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
+    *,
+    request: Request = None,
 ) -> JobOut:
     from video_studio.worker import enqueue
 
