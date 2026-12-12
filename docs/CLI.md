@@ -516,3 +516,26 @@ shot with an unknown charge. The service can omit its generation ID. The local d
 Studio stores legacy job receipts in `media/` and Director receipts in `director/candidates/`.
 
 [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
+
+## Motion engines (`video-studio motion`)
+
+Render deterministic, declarative motion graphics through pluggable local motion engines. No caller-supplied code is executed: each spec picks a built-in template and fills validated JSON parameters.
+
+```bash
+video-studio motion engines --json
+video-studio motion templates pixel --json
+video-studio motion validate pixel spec.json --json
+video-studio motion render pixel spec.json -o out.mp4 --json
+```
+
+### `pixel` engine (`patch-gg/pixelfx`, MIT)
+
+Generates 2D pixel-art animations rendered via the sandboxed headless-Chromium graphics renderer (`video_studio.graphics.render`). Defaults to 9:16 portrait (`1080x1920`, `30 fps`, `3.0 s`).
+
+Built-in templates:
+
+- `pixel_title`: animated pixel-art title card (`title`, optional `subtitle`, `backdrop`, `effect`, `animation`: `bounce` | `typewriter` | `wave` | `glitch`, `color`, `accent`, `outline`, `scale`, `glow`).
+- `pixel_scene`: 2D pixel-art scene combining bundled sprites (`bat`, `bird`, `butterfly`, `ghost`, `slime`, `wisp`, `campfire`, `coin`, `gem`, `confetti`, `hero`), weather ambiance (`fireflies`, `rain`, `snow`, `shooting_stars`, `aurora`, `none`), and an optional `caption`.
+- `pixel_transition`: full-screen pixel-art transition wipe (`style`: `diamond_wipe`, `iris`, `star_iris`, `blinds`, `burn_away`, `crt_off`, `glitch_wipe`, `pixel_dissolve`, `from_backdrop`, `to_backdrop`, `color`, `palette`, `label_from`, `label_to`).
+
+Pass `-` as the spec path to read JSON from stdin. Every subcommand supports `--json` for single-document machine output and exits non-zero on validation or render errors.
