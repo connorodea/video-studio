@@ -18,7 +18,7 @@ RUN mkdir -p /opt/playwright && cd /opt/playwright \
 RUN mkdir -p /opt/sculta \
  && python -c "import urllib.request as u; u.urlretrieve('https://registry.npmjs.org/sculta-3d/-/sculta-3d-0.4.6.tgz', '/tmp/sculta-3d-0.4.6.tgz')" \
  && echo "b9b839d7802572881ad0e5f0371e60c4f2e6b358c25f07c55e58190100a53420  /tmp/sculta-3d-0.4.6.tgz" | sha256sum -c - \
- && cd /opt/sculta && npm install --no-audit --no-fund /tmp/sculta-3d-0.4.6.tgz \
+ && cd /opt/sculta && npm install --no-audit --no-fund --ignore-scripts /tmp/sculta-3d-0.4.6.tgz \
  && rm -f /tmp/sculta-3d-0.4.6.tgz && chmod -R a+rX /opt/sculta && rm -rf /root/.npm
 ENV VS_SCULTA_BIN=/opt/sculta/node_modules/sculta-3d/bin/sculta.mjs
 WORKDIR /app

@@ -2249,6 +2249,31 @@ Fish Audio `call.inbound` conversation-init webhook for WhatsApp and telephony c
 Fish Audio post-call (`call.ended`, `call.analyzed`) webhook receiver with `X-Fish-Webhook-Signature` verification and
 `event_id` deduplication. Returns `{"received": true, "duplicate": bool, "event_type": str, "session_id": str}`.
 
+## 3D modeling (Sculta)
+
+Sculta (external GPL-3.0 engine, run as an unmodified pinned subprocess, see [3D.md](3D.md)) evaluates Sculta-Pipe text into GLB, PNG and SVG artifacts. Three.js renders GLB files into deterministic MP4 camera shots. Shots are square (1:1) and silent. All routes need an API key and are tenant-scoped.
+
+### `GET /v1/model3d/status`
+
+Reports whether the Sculta engine and the headless-Chromium shot renderer are available. Returns `sculta` (`available`, `detail`, `pinned_version`, `pinned_tag`, `license`), `shot_renderer` (`available`, `detail`), and the `outputs`, `moves` and `lighting_presets` lists.
+
+### `POST /v1/model3d/eval`
+
+Body: `pipe_source` (required, at most 256 KiB, no NUL bytes), `outputs` (default `["glb","png","svg"]`, at most one mesh format of `glb|obj|stl|3mf|step`, plus `png` and `svg`), `strict` (default `true`), `critique`, `scene`, `view` (`quad|front|back|right|left|top|iso`), `size` (64-2048), `unit` (`m|cm|mm|um|in|ft`), `timeout_s` (up to 300).
+
+Returns `{"ok","runner","inspect","lint","artifacts","sizes","sha256"}`. `artifacts` maps each requested extension to base64 bytes under a `<ext>_b64` key. Non-manifold input under `strict` returns an error.
+
+```bash
+curl -s -X POST "$BASE/v1/model3d/eval" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"pipe_source":"flange = box(4, 2, 0.4)","outputs":["glb"]}'
+```
+
+### `POST /v1/model3d/shot`
+
+Body: `glb_b64` (base64 GLB, required), `move` (`turntable|dolly|orbit|reveal`), `lighting` (`studio|dramatic|warm|cool|flat`), `seconds` (up to 60), `width`/`height` (64-1920, even; default 1080x1080), `fps` (1-60), `background` (`#rrggbb`), `timeout_s` (up to 300).
+
+Returns `{"ok","move","lighting","width","height","fps","frames","duration_s","size_bytes","sha256","mp4_b64"}`. The MP4 is H.264 `yuv420p` with no audio track.
+
 ## Reusable creative elements
 
 ### `POST /v1/creative/elements`

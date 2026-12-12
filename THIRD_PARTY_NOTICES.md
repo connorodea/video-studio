@@ -133,7 +133,7 @@ SOFTWARE.
 - License boundary: Video Studio NEVER vendors, copies, links, or imports any Sculta source or binary into the
   `video_studio` Python package. `src/video_studio/sculta.py` invokes an unmodified external Sculta binary (or the
   pinned `sculta-3d` CLI via Node, or an operator-run `sculta-server` over HTTP) as a separate sandboxed subprocess
-  over CLI/stdin. Installed in `/opt/sculta` inside the container image outside `/app` and `/opt/venv`.
+  over CLI/stdin. The child is not network-isolated: only proxy variables are blackholed. Installed in `/opt/sculta` inside the container image outside `/app` and `/opt/venv`.
   Details: [docs/3D.md](docs/3D.md).
 
 ## Playwright & Chromium Headless Shell (subprocess driver, no code included)

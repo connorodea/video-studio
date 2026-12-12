@@ -77,7 +77,7 @@ def test_readme_env_vars_and_cli_commands_exist_in_the_repo():
     assert unknown == [], f"README names env vars that the repo does not use: {unknown}"
 
     cli = "\n".join(p.read_text() for p in (ROOT / "src/video_studio").glob("cli*.py"))
-    subcommands = set(re.findall(r"^\s*(?:uv run )?video-studio ([a-z][a-z-]*)", text, re.M))
+    subcommands = set(re.findall(r"^\s*(?:uv run )?video-studio ([a-z][a-z0-9-]*)", text, re.M))
     unknown_cmds = sorted(c for c in subcommands if f'"{c}"' not in cli)
     assert unknown_cmds == [], f"README names CLI commands that do not exist: {unknown_cmds}"
 
