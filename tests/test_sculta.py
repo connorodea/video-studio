@@ -98,6 +98,26 @@ def test_third_party_notices_records_sculta_external_gpl_boundary():
     assert vendored == []
 
 
+def test_docs_do_not_overclaim_network_isolation():
+    """Regression (P1): the Sculta child is only proxy-blackholed, so docs must not promise no-network."""
+    repo_root = Path(__file__).resolve().parents[1]
+    doc = (repo_root / "docs" / "3D.md").read_text(encoding="utf-8")
+    notices = (repo_root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    assert "No parent secrets / no network" not in doc
+    assert "Not network-isolated" in doc
+    assert "not network-isolated" in notices
+    assert "WASM sandbox also disables filesystem" not in doc
+
+
+def test_plan_task_id_for_sculta_is_unique_and_not_colliding():
+    """Regression (P1): VS-15-008 belongs to the content-engine task; the Sculta task must use a free id."""
+    plan = json.loads((Path(__file__).resolve().parents[1] / "plan.json").read_text(encoding="utf-8"))
+    by_id = [task for task in plan["tasks"] if task.get("id") == "VS-15-013"]
+    assert len(by_id) == 1
+    assert "Sculta" in by_id[0]["title"]
+    assert not any("Sculta" in task["title"] for task in plan["tasks"] if task.get("id") == "VS-15-008")
+
+
 def test_available_reports_missing_when_no_binary_or_server(monkeypatch, tmp_path):
     monkeypatch.delenv(sculta.SCULTA_BIN_ENV, raising=False)
     monkeypatch.delenv(sculta.SCULTA_SERVER_ENV, raising=False)
