@@ -3,6 +3,8 @@
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 
+from video_studio.config import PRODUCTION_PUBLIC_BASE_URL, get_settings
+
 PUBLIC_PATHS = {
     "/health",
     "/ready",
@@ -40,8 +42,24 @@ def _request_schema(schema: dict, request_model, prefix: str) -> None:
     models[f"{prefix}Request"] = request
 
 
+def _servers() -> list[dict[str, str]]:
+    configured = get_settings().public_base_url.rstrip("/")
+    if configured == PRODUCTION_PUBLIC_BASE_URL:
+        return [{"url": PRODUCTION_PUBLIC_BASE_URL, "description": "Production"}]
+    return [
+        {"url": configured, "description": "Configured server"},
+        {"url": PRODUCTION_PUBLIC_BASE_URL, "description": "Production"},
+    ]
+
+
 def build(app: FastAPI) -> dict:
-    schema = get_openapi(title=app.title, version=app.version, description=DESCRIPTION, routes=app.routes)
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=DESCRIPTION,
+        routes=app.routes,
+        servers=_servers(),
+    )
     if "/v1/creative/renders" in schema["paths"]:
         from video_studio.creative_render_job import RenderRequest
 

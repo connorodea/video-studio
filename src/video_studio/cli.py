@@ -2058,7 +2058,7 @@ def build_parser() -> argparse.ArgumentParser:
     fasub = p.add_subparsers(dest="fagent_cmd", required=True)
     fa_setup = fasub.add_parser("setup", help="Provision or update the FilmFusion Voice Agent and webhook tools")
     fa_setup.add_argument(
-        "--studio-url", help="Public HTTPS base URL of FilmFusion (default: https://studio.medicalrxlab.com)"
+        "--studio-url", help="Public HTTPS base URL of FilmFusion (default: https://studio.aividio.com)"
     )
     fa_setup.add_argument("--studio-api-key", help="Tenant API key for FilmFusion webhook tools (or set VS_API_KEY)")
     fa_setup.add_argument("--fish-api-key", help="Fish Audio API key (default: VS_FISH_API_KEY)")
