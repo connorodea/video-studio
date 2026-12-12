@@ -5,9 +5,10 @@ This document is the operator runbook for migrating the hosted Video Studio / AI
 `https://studio.aividio.com`, while keeping `https://studio.medicalrxlab.com` alive as a **301 Moved Permanently**
 redirect so existing links and API clients continue working during the transition.
 
-> **Safety notice:** Repo changes alone do **not** modify DNS, TLS certificates, or the production VPS. Execute the
-> dry-run checks in [Step-by-step dry-run runbook](#step-by-step-dry-run-runbook) first, then apply the live cutover
-> steps intentionally during a low-traffic window.
+> **Safety notice:** Repo changes alone do **not** modify DNS, TLS certificates, or the production VPS. This runbook is
+> **DRY-RUN by default**. Phase 0 is read-only or validates staged copies. Phases 1–6 are **LIVE**: every step that
+> changes state is marked **[WRITE — owner approval required]** and must not be run until the owner has approved the
+> cutover in writing for that step. Anything not marked **[WRITE]** is read-only.
 
 ---
 
@@ -70,12 +71,12 @@ If the browser-facing web UI ever runs on a different origin from `VS_PUBLIC_BAS
 Alertmanager (`VS_ALERT_EMAIL_FROM`) and the Cloudflare uptime Worker (`ALERT_FROM`) send from `studio@aividio.com`
 (or `alerts@aividio.com`) via Resend. Before updating `VS_ALERT_EMAIL_FROM` or `deploy/uptime-worker/wrangler.toml`:
 
-1. Add `aividio.com` in the Resend dashboard (**Domains -> Add Domain**).
-2. Create the exact `TXT` (DKIM `resend._domainkey.aividio.com`, SPF on `send.aividio.com`) and `MX` (`send.aividio.com`)
+1. **[WRITE — owner approval required]** Add `aividio.com` in the Resend dashboard (**Domains -> Add Domain**).
+2. **[WRITE — owner approval required]** Create the exact `TXT` (DKIM `resend._domainkey.aividio.com`, SPF on `send.aividio.com`) and `MX` (`send.aividio.com`)
    records Resend generates in the `aividio.com` DNS zone.
-3. Add a DMARC record if not already present:
+3. **[WRITE — owner approval required]** Add a DMARC record if not already present:
    - `TXT` `_dmarc` -> `"v=DMARC1; p=quarantine; rua=mailto:dmarc@aividio.com"`
-4. Wait until Resend shows `aividio.com` as **Verified**.
+4. Wait until Resend shows `aividio.com` as **Verified** (read-only check).
 
 ---
 
@@ -90,6 +91,9 @@ inside `location /` (not at the `server` level) specifically so `certbot --nginx
 short-circuited by the redirect.
 
 ### Certificate commands (run on `HetznerVS` during cutover)
+
+**[WRITE — owner approval required]** The `certbot --nginx` commands below issue and install certificates. Only
+`certbot renew --dry-run` at the end of this section is read-only.
 
 **Primary + legacy SAN certificate (recommended — one cert to monitor and renew):**
 ```bash
@@ -120,16 +124,17 @@ sudo certbot renew --dry-run
 
 All repo files below have already been updated in git to default to `studio.aividio.com` while preserving the legacy
 `studio.medicalrxlab.com` 301 block in `deploy/server/nginx-video-studio.conf`. On the server / external platforms,
-apply these changes in order:
+apply these changes in order. **Every item below is a [WRITE — owner approval required] change**; the repo edits are
+already committed, and applying them to the server or external services is live.
 
-1. **nginx (`/etc/nginx/sites-available/video-studio`)**
+1. **[WRITE — owner approval required] nginx (`/etc/nginx/sites-available/video-studio`)**
    - Install from `deploy/server/nginx-video-studio.conf` with `__DOMAIN__` replaced by `studio.aividio.com`
      (or `studio.aividio.com aividio.com www.aividio.com` for Option A).
    - Confirm the second `server` block (`server_name studio.medicalrxlab.com;`) is present with
      `return 301 https://studio.aividio.com$request_uri;`.
    - Confirm `/etc/nginx/sites-enabled/00-default` (`deploy/server/nginx/vs-default-server.conf`) remains enabled so
      unknown hosts and bare IP requests are dropped (`444` / `ssl_reject_handshake on`).
-2. **App environment (`/opt/video-studio/.env`, mode `600`)**
+2. **[WRITE — owner approval required] App environment (`/opt/video-studio/.env`, mode `600`)**
    - Update:
      ```dotenv
      VS_PUBLIC_BASE_URL=https://studio.aividio.com
@@ -144,7 +149,7 @@ apply these changes in order:
      cd /opt/video-studio
      VS_IMAGE_TAG=$(cat CURRENT_TAG) docker compose -f compose.prod.yaml up -d api worker web
      ```
-3. **Server monitoring (`/opt/video-studio/monitoring`)**
+3. **[WRITE — owner approval required] Server monitoring (`/opt/video-studio/monitoring`)**
    - Copy updated `deploy/server/monitoring/{prometheus.yml,blackbox.yml,rules.yml}` to `/opt/video-studio/monitoring/`.
    - Re-render Alertmanager config from updated `.env`:
      ```bash
@@ -152,7 +157,7 @@ apply these changes in order:
      sudo ./render-alertmanager.sh
      docker compose -f compose.monitoring.yaml up -d --force-recreate prometheus blackbox-exporter alertmanager
      ```
-4. **Cloudflare Uptime Worker (`deploy/uptime-worker`)**
+4. **[WRITE — owner approval required] Cloudflare Uptime Worker (`deploy/uptime-worker`)**
    - Confirm `deploy/uptime-worker/wrangler.toml` has:
      - `TARGET_URL = "https://studio.aividio.com/ready"`
      - `ALERT_FROM = "Video Studio Uptime <studio@aividio.com>"`
@@ -160,7 +165,7 @@ apply these changes in order:
      ```bash
      cd deploy/uptime-worker && wrangler deploy
      ```
-5. **External webhooks & clients**
+5. **[WRITE — owner approval required] External webhooks & clients**
    - **Stripe** (when billing is active): add/update webhook endpoint to `https://studio.aividio.com/v1/billing/webhook`
      (note: Stripe does **not** follow `301` redirects on webhook `POST`s).
    - **Fish Audio WhatsApp Voice Agent**: re-run `uv run video-studio fish-agent setup --studio-url https://studio.aividio.com --studio-api-key "$VS_API_KEY"` so all 9 webhook tool URLs and inbound/post-call webhooks target `studio.aividio.com`.
@@ -172,8 +177,13 @@ apply these changes in order:
 
 ## 5. Step-by-Step DRY-RUN Runbook
 
-Execute **Phase 0** completely before changing any DNS record or touching production files. Every command in Phase 0 is
-strictly read-only or validates staged copies without reloading services.
+Execute **Phase 0** completely before changing any DNS record or touching production files. Phase 0 steps are read-only
+or validate staged copies without reloading services, except steps 4 and 5, which write scratch files on the server and
+are marked **[WRITE — owner approval required]**. Skip a marked step only if the owner has not approved it; the rest of
+Phase 0 can still run.
+
+Legend: **[WRITE — owner approval required]** changes DNS, TLS, nginx, `.env`, containers, monitoring, or server files.
+Unmarked steps are read-only checks or dry-runs. Do not run a **[WRITE]** step without a recorded owner approval.
 
 ### Phase 0 — Pre-flight & Dry-Run Validation (Zero Production Impact)
 
@@ -197,7 +207,7 @@ strictly read-only or validates staged copies without reloading services.
    dig +short CNAME www.aividio.com
    ```
    Expected pre-cutover: `studio.medicalrxlab.com` returns `167.233.172.188`.
-4. **Snapshot current production nginx & `.env` (read-only backup on `HetznerVS`)**:
+4. **[WRITE — owner approval required] Snapshot current production nginx & `.env` (backup copy on `HetznerVS`)**:
    ```bash
    ssh HetznerVS 'sudo mkdir -p /root/domain-cutover-backup && \
      sudo cp -a /etc/nginx/sites-available/video-studio /root/domain-cutover-backup/nginx-video-studio.bak && \
@@ -205,7 +215,7 @@ strictly read-only or validates staged copies without reloading services.
      sudo chmod 600 /root/domain-cutover-backup/.env.bak && \
      sudo cp -a /opt/video-studio/monitoring /root/domain-cutover-backup/monitoring.bak'
    ```
-5. **Stage and syntax-test the new nginx config WITHOUT enabling or reloading it**:
+5. **[WRITE — owner approval required] Stage and syntax-test the new nginx config WITHOUT enabling or reloading it** (writes `/tmp` files on `HetznerVS`):
    ```bash
    sed 's/__DOMAIN__/studio.aividio.com/g' deploy/server/nginx-video-studio.conf \
      | ssh HetznerVS 'sudo tee /tmp/video-studio-aividio.conf >/dev/null'
@@ -232,8 +242,10 @@ strictly read-only or validates staged copies without reloading services.
 
 ### Phase 1 — DNS & Email Verification
 
-1. Create the `A` record `studio.aividio.com -> 167.233.172.188` (Cloudflare **DNS only**, TTL `300`).
-2. Create apex `aividio.com` and `www.aividio.com` records per Option A or Option B above.
+**Gate:** owner approval required before steps 1–2. Steps 3–5 are read-only.
+
+1. **[WRITE — owner approval required]** Create the `A` record `studio.aividio.com -> 167.233.172.188` (Cloudflare **DNS only**, TTL `300`).
+2. **[WRITE — owner approval required]** Create apex `aividio.com` and `www.aividio.com` records per Option A or Option B above.
 3. Verify `studio.medicalrxlab.com` still resolves to `167.233.172.188` (do **not** remove it).
 4. Verify propagation from two public resolvers:
    ```bash
@@ -241,25 +253,28 @@ strictly read-only or validates staged copies without reloading services.
    dig @8.8.8.8 +short A studio.aividio.com
    ```
    Both must return `167.233.172.188`.
-5. Confirm `aividio.com` is **Verified** in Resend.
+5. Confirm `aividio.com` is **Verified** in Resend (read-only check).
 
 ---
 
 ### Phase 2 — Reverse Proxy, TLS, and Application Cutover
 
-1. Install the staged nginx config and validate:
+**Gate:** owner approval required before every step below. Do not start Phase 2 until Phase 1 is verified.
+
+1. **[WRITE — owner approval required]** Install the staged nginx config and validate:
    ```bash
    ssh HetznerVS 'sudo cp /tmp/video-studio-aividio.conf /etc/nginx/sites-available/video-studio && \
      sudo rm -f /tmp/video-studio-aividio.conf && \
      sudo nginx -t && sudo systemctl reload nginx'
    ```
-2. Issue the production Let's Encrypt TLS certificate covering both hosts:
+2. **[WRITE — owner approval required]** Issue the production Let's Encrypt TLS certificate covering both hosts (the
+   `certbot renew --dry-run` in the same block is read-only):
    ```bash
    ssh HetznerVS 'sudo certbot --nginx --cert-name studio.aividio.com \
      -d studio.aividio.com -d studio.medicalrxlab.com'
    ssh HetznerVS 'sudo nginx -t && sudo systemctl reload nginx && sudo certbot renew --dry-run'
    ```
-3. Update `/opt/video-studio/.env` (`VS_PUBLIC_BASE_URL=https://studio.aividio.com` and
+3. **[WRITE — owner approval required]** Update `/opt/video-studio/.env` (`VS_PUBLIC_BASE_URL=https://studio.aividio.com` and
    `VS_ALERT_EMAIL_FROM="Video Studio Alerts <studio@aividio.com>"`) and recreate app containers:
    ```bash
    ssh HetznerVS 'cd /opt/video-studio && \
@@ -270,7 +285,9 @@ strictly read-only or validates staged copies without reloading services.
 
 ### Phase 3 — Monitoring, Uptime Worker, and Integrations
 
-1. Copy monitoring configs and reload monitoring stack:
+**Gate:** owner approval required before every step below.
+
+1. **[WRITE — owner approval required]** Copy monitoring configs and reload monitoring stack:
    ```bash
    scp deploy/server/monitoring/prometheus.yml \
        deploy/server/monitoring/blackbox.yml \
@@ -280,17 +297,18 @@ strictly read-only or validates staged copies without reloading services.
      sudo ./render-alertmanager.sh && \
      docker compose -f compose.monitoring.yaml up -d --force-recreate prometheus blackbox-exporter alertmanager'
    ```
-2. Deploy Cloudflare Uptime Worker:
+2. **[WRITE — owner approval required]** Deploy Cloudflare Uptime Worker (run `wrangler deploy --dry-run` from Phase 0 first):
    ```bash
    cd deploy/uptime-worker && wrangler deploy
    ```
-3. Update external webhooks (Stripe webhook URL, Fish Audio agent via `video-studio fish-agent setup`).
+3. **[WRITE — owner approval required]** Update external webhooks (Stripe webhook URL, Fish Audio agent via `video-studio fish-agent setup`).
 
 ---
 
 ### Phase 4 — Post-Cutover Verification Checklist
 
-Run every check below and confirm the expected output:
+All checks in this phase are **read-only** (`curl`, `openssl`, Prometheus UI). Run them after the Phase 2–3 writes
+have been approved and executed:
 
 ```bash
 # 1. Primary API readiness & version
@@ -331,6 +349,9 @@ only `Watchdog` should be firing, and all `blackbox` + `blackbox-redirect` targe
 
 ### Phase 5 — Rollback Procedure
 
+**[WRITE — owner approval required]** Rollback changes live nginx, `.env`, containers and monitoring. Do not run it
+without the owner's approval, except that the owner may pre-authorise it as an abort rule in the change ticket.
+
 If any verification check fails after Phase 2:
 
 ```bash
@@ -350,10 +371,10 @@ Because `studio.medicalrxlab.com` DNS was never removed, rollback restores previ
 ### Phase 6 — Retiring `studio.medicalrxlab.com` (After Soak Window)
 
 Keep the `studio.medicalrxlab.com` 301 redirect and DNS record active for at least **30–90 days**. Before retiring it:
-1. Inspect nginx access logs for remaining traffic to the old host:
+1. Inspect nginx access logs for remaining traffic to the old host (read-only):
    ```bash
    ssh HetznerVS 'grep -c "studio.medicalrxlab.com" /var/log/nginx/video-studio.access.log || true'
    ```
-2. Once residual traffic is zero (or only bots), remove the legacy `server` block from
+2. **[WRITE — owner approval required]** Once residual traffic is zero (or only bots), remove the legacy `server` block from
    `/etc/nginx/sites-available/video-studio`, reissue the cert with `-d studio.aividio.com` only, reload nginx, and
    delete the `studio.medicalrxlab.com` DNS record.

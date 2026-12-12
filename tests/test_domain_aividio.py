@@ -112,6 +112,14 @@ def test_deploy_monitoring_uptime_and_scripts_target_studio_aividio() -> None:
     assert "studio@aividio.com" in wrangler
 
 
+def test_operator_docs_have_no_stale_legacy_host_or_contact_emails() -> None:
+    for rel in ("docs/CLI.md", "docs/STATUS-2026-10-23.md"):
+        text = (ROOT / rel).read_text()
+        assert "medicalrxlab" not in text.lower(), f"stale medicalrxlab reference in {rel}"
+        assert not re.search(r"[\w.+-]+@[\w-]+\.(com|org|net)", text), f"contact email left in {rel}"
+    assert "https://studio.aividio.com" in (ROOT / "docs" / "CLI.md").read_text()
+
+
 def test_domain_cutover_runbook_covers_dns_tls_server_and_dry_run() -> None:
     doc = (ROOT / "docs" / "DOMAIN_CUTOVER.md").read_text()
     for required in (
@@ -125,3 +133,16 @@ def test_domain_cutover_runbook_covers_dns_tls_server_and_dry_run() -> None:
         "Rollback",
     ):
         assert required in doc, f"docs/DOMAIN_CUTOVER.md missing {required!r}"
+
+
+def test_domain_cutover_runbook_gates_every_live_write_step() -> None:
+    doc = (ROOT / "docs" / "DOMAIN_CUTOVER.md").read_text()
+    assert "DRY-RUN by default" in doc
+    assert doc.count("[WRITE — owner approval required]") >= 12
+    write_verb = re.compile(
+        r"^\s*\d+\. (\*\*)?(Add|Create|Install|Update|Copy|Deploy|Issue|Delete|Remove|Reissue|Recreate|Re-run|"
+        r"Re-render|Stage|Snapshot|Once residual|Rollback|Run .*rollback)"
+    )
+    for line in doc.splitlines():
+        if write_verb.match(line):
+            assert "[WRITE" in line, f"unmarked write step: {line.strip()}"
