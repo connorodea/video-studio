@@ -156,3 +156,27 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## BiRefNet (hosted API / optional local ONNX weights, no code included)
+
+- Source: https://github.com/ZhengPeng7/BiRefNet and https://huggingface.co/ZhengPeng7/BiRefNet, **MIT License**
+  (code and model weights verified on upstream repository and Hugging Face model card; commercial use permitted).
+- Used by `video_studio.tools.segment` (`bg-remove-image`, `bg-remove-product`, `bg-remove-video`,
+  `text-behind-subject`) via hosted endpoints (`fal-ai/birefnet/v2`, `men1scus/birefnet`) or optional local `rembg`
+  sessions (`birefnet-general`, `birefnet-general-lite`, `birefnet-portrait`). No weights are bundled in this repo.
+
+## Meta SAM 2 (hosted API / optional local inference, no code included)
+
+- Source: https://github.com/facebookresearch/sam2 and https://huggingface.co/facebook/sam2-hiera-large,
+  **Apache License 2.0** (code and model checkpoints verified on upstream repository and model cards; commercial use
+  permitted).
+- Used by `video_studio.tools.segment` (`video-mask`) via hosted endpoints (`fal-ai/sam2/video`, `meta/sam-2-video`) or
+  optional local `sam2` inference. No weights or code are bundled in this repo.
+
+## rembg and U²-Net (optional local backend, no code included)
+
+- `rembg` source: https://github.com/danielgatis/rembg, **MIT License** (wrapper library).
+- `U²-Net` source: https://github.com/xuebinqin/U-2-Net, **Apache License 2.0** (model architecture and weights
+  `u2net` / `u2netp`; commercial use permitted).
+- Used only when the optional local segmentation backend (`uv sync --extra segment` or local `rembg` install) is
+  selected. Non-commercial weights (such as BRIA RMBG-2.0) are explicitly refused by `video_studio.tools.segment`.

@@ -51,6 +51,9 @@ publish = [
     "google-auth>=2.62.0",
     "google-auth-oauthlib>=1.5.0",
 ]
+segment = [
+    "rembg[cpu]>=2.0.65",
+]
 
 [dependency-groups]
 dev = [
