@@ -32,9 +32,13 @@ POST /v1/webhooks/secret once and store the secret; it is shown one time. A job 
 X-VS-Signature is `t=<unix seconds>,v1=<hex>`: HMAC-SHA256 with the secret over `<t>.<raw body>`. Deliveries can repeat: dedupe on X-VS-Delivery.
 Delivery state: GET /v1/jobs/{{id}}/webhook.
 
+## Media tools
+
+GET /v1/tools lists single-purpose media tools (video-trim, clip-merge, speed-ramp, frame-extract, gif-studio, extract-audio, audio-separate, green-screen, color-correct, video-diff, safe-zone-check) and their parameter JSON Schemas. GET /v1/tools/<name> inspects one tool. POST /v1/tools/<name>/runs queues an async worker job (202) and persists outputs as tenant assets downloadable via GET /v1/jobs/<id>/files. CLI: `video-studio tools list|show|run [--local] [--json]`. Details: docs/TOOLS.md.
+
 ## MCP
 
-The stdio MCP server has the video tools (create_job, job_status, job_files, list_templates, list_voices) and the studio tools (upload_media, transcribe, edit_transcript, render, make_clips, wait_for_job ...).
+The stdio MCP server has the video tools (create_job, job_status, job_files, list_templates, list_voices), the studio tools (upload_media, transcribe, edit_transcript, render, make_clips, wait_for_job ...), and media tools (tools_list, tools_run).
 Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_KEY, and run `video-studio-mcp`.
 
 ## Docs

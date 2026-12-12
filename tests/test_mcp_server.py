@@ -41,7 +41,8 @@ CREATIVE_TOOLS = {
     "submit_creative_render", "submit_creative_batch", "list_creative_batches", "get_creative_batch",
     "cancel_creative_batch", "list_creative_elements", "get_creative_element", "estimate_creative_render",
 }  # fmt: skip
-TOOLS = VIDEO_TOOLS | STUDIO_TOOLS | CREATIVE_TOOLS
+MEDIA_TOOLS = {"tools_list", "tools_run"}
+TOOLS = VIDEO_TOOLS | STUDIO_TOOLS | CREATIVE_TOOLS | MEDIA_TOOLS
 
 
 def _server(client, headers):
@@ -406,3 +407,37 @@ def test_download_job_files_refuses_path_traversal_and_symlinks(tmp_path, bad_na
     sym_res = _call(server, "download_job_files", job_id="j1", dest_dir=str(dest))
     assert sym_res.isError and "outside destination" in sym_res.content[0].text
     api.download.assert_not_called()
+
+
+def test_media_tools_mcp_list_and_run_and_rejects_traversal():
+    api = mock.Mock()
+    api.tools_list.return_value = [{"name": "video-trim", "category": "video"}]
+    api.run_tool.return_value = {"id": "j-tool-1", "status": "queued", "kind": "tool_run"}
+    server = build_server(lambda: api)
+
+    listed = _call(server, "tools_list", category="video")
+    assert not listed.isError
+    api.tools_list.assert_called_once_with(category="video")
+
+    queued = _json(
+        _call(
+            server,
+            "tools_run",
+            name="video-trim",
+            inputs={"video": "u-1"},
+            params={"start_s": 0, "duration_s": 1},
+            idempotency_key="mcp-t1",
+        )
+    )
+    assert queued["id"] == "j-tool-1"
+    api.run_tool.assert_called_once_with(
+        "video-trim",
+        {"video": "u-1"},
+        params={"start_s": 0, "duration_s": 1},
+        idempotency_key="mcp-t1",
+        consent_attestation=None,
+        rights_attestation=None,
+    )
+
+    bad = _call(server, "tools_run", name="../escape", inputs={"video": "u-1"})
+    assert bad.isError

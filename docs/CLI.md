@@ -516,3 +516,17 @@ shot with an unknown charge. The service can omit its generation ID. The local d
 Studio stores legacy job receipts in `media/` and Director receipts in `director/candidates/`.
 
 [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
+
+## Media tools
+
+Run single-purpose media operations (`video-trim`, `clip-merge`, `speed-ramp`, `frame-extract`, `gif-studio`, `extract-audio`, `audio-separate`, `green-screen`, `color-correct`, `video-diff`, `safe-zone-check`) through the API or locally in-process with `--local`. See [docs/TOOLS.md](TOOLS.md) for the full catalog.
+
+```bash
+video-studio tools list --json
+video-studio tools show video-trim --json
+video-studio tools run video-trim --in clip.mp4 --param start_s=1 --param duration_s=5 -o trimmed.mp4 --wait --json
+video-studio tools run gif-studio --in clip.mp4 --param fps=12 --param width=320 --local -o out.gif --json
+video-studio tools run clip-merge --in a.mp4 --in b.mp4 --param crossfade_s=0.5 --local -o merged.mp4 --json
+```
+
+`--in` accepts local files (uploaded automatically in remote mode), upload UUIDs, tenant asset names, or public `https://` URLs, and may be repeated with or without explicit `KEY=` prefixes (`--in video=a.mp4 --in background=bg.png`). `--param KEY=VALUE` parses JSON literals (numbers, booleans, arrays) with string fallback; `--params` accepts a JSON object or `@file.json`. All `tools` subcommands support `--json` for single-document stdout output and exit non-zero on error.
