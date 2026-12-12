@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { api } from "@/lib/api";
+import { api, verifySameOriginRequest } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
+  const denied = verifySameOriginRequest(req, { requireJson: true });
+  if (denied) return denied;
+
   const payload = await req.json().catch(() => null);
   const plan = typeof payload?.plan === "string" ? payload.plan : "";
   if (plan !== "pro" && plan !== "business") {

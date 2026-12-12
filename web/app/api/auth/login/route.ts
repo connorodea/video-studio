@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { KEY_COOKIE, SESSION_COOKIE, apiUrl, extractSessionCookie } from "@/lib/api";
+import {
+  KEY_COOKIE,
+  SESSION_COOKIE,
+  apiUrl,
+  extractSessionCookie,
+  forwardedIpHeaders,
+  verifySameOriginRequest,
+} from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
+  const denied = verifySameOriginRequest(req, { requireJson: true });
+  if (denied) return denied;
+
   const payload = await req.json().catch(() => null);
   const email = typeof payload?.email === "string" ? payload.email.trim() : "";
   const password = typeof payload?.password === "string" ? payload.password : "";
@@ -13,7 +23,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const upstream = await fetch(apiUrl("/v1/auth/login"), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...forwardedIpHeaders(req) },
     body: JSON.stringify({ email, password }),
     cache: "no-store",
   }).catch(() => null);
@@ -26,14 +36,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   const res = NextResponse.json({ ok: true, ...body });
-  const sessionToken = extractSessionCookie(upstream);
-  if (sessionToken) {
-    res.cookies.set(SESSION_COOKIE, sessionToken, {
+  const sessionCookie = extractSessionCookie(upstream);
+  if (sessionCookie) {
+    res.cookies.set(SESSION_COOKIE, sessionCookie.value, {
       httpOnly: true,
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
       path: "/",
-      maxAge: 60 * 60 * 24 * 7,
+      maxAge: sessionCookie.maxAge,
     });
   }
   res.cookies.delete(KEY_COOKIE);

@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { KEY_COOKIE, SESSION_COOKIE, apiUrl, applyAuthHeaders, isJobId } from "@/lib/api";
+import {
+  KEY_COOKIE,
+  SESSION_COOKIE,
+  apiUrl,
+  applyAuthHeaders,
+  classifyBillingGateResponse,
+  isJobId,
+} from "@/lib/authSecurity";
+import type { BillingGateStatus } from "@/lib/authSecurity";
 import { projectFolderCursor } from "@/lib/projectFolderCursor";
 import { projectLoginReturn } from "@/lib/projectLoginReturn";
 import { publicUrl } from "@/lib/publicUrl";
@@ -23,18 +31,16 @@ const JOB_PAGE = /^\/jobs\/([^/]+)$/;
 async function fetchBillingGate(
   key: string | undefined,
   session: string | undefined,
-): Promise<"ok" | "unauthenticated" | "unpaid" | "unreachable"> {
+): Promise<BillingGateStatus> {
   const headers = new Headers();
   applyAuthHeaders(headers, key, session);
   try {
     const res = await fetch(apiUrl("/v1/billing/status"), { headers, cache: "no-store" });
-    if (res.status === 401) return "unauthenticated";
-    if (!res.ok) return "unreachable";
+    if (!res.ok) return classifyBillingGateResponse(res.status, null);
     const body = (await res.json().catch(() => null)) as { active?: boolean } | null;
-    if (body && body.active === false) return "unpaid";
-    return "ok";
+    return classifyBillingGateResponse(res.status, body);
   } catch {
-    return "unreachable";
+    return classifyBillingGateResponse(null, null);
   }
 }
 
@@ -99,6 +105,25 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
     }
     if (gate === "unpaid") {
       return NextResponse.redirect(publicUrl(req, "/pricing"));
+    }
+    if (gate === "unreachable") {
+      // Fail closed on 5xx / network failures so unpaid sessions never bypass the paywall UI gate.
+      return new NextResponse(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><title>Billing service unavailable</title></head>" +
+          "<body style=\"font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem\">" +
+          "<h1>Billing status unavailable</h1>" +
+          "<p>We could not verify your subscription status right now. Please try again in a few seconds.</p>" +
+          "<p><a href=\"/\">Retry</a> · <a href=\"/pricing\">Pricing</a></p>" +
+          "</body></html>",
+        {
+          status: 503,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "Retry-After": "5",
+          },
+        },
+      );
     }
   }
   if (await missingJob(req, key, session)) {

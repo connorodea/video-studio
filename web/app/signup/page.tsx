@@ -13,6 +13,7 @@ export default function SignupPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [submittedNotice, setSubmittedNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function submit(e: React.FormEvent) {
@@ -34,13 +35,39 @@ export default function SignupPage() {
         setError(typeof body.error === "string" ? body.error : "signup failed");
         return;
       }
-      router.push("/pricing");
-      router.refresh();
+      if (body.authenticated === true) {
+        router.push("/pricing");
+        router.refresh();
+        return;
+      }
+      setSubmittedNotice(
+        typeof body.detail === "string"
+          ? body.detail
+          : "Check your email to verify your account, then sign in to choose your plan.",
+      );
     } catch {
       setError("API unreachable");
     } finally {
       setBusy(false);
     }
+  }
+
+  if (submittedNotice) {
+    return (
+      <AuthFrame>
+        <div className="w-full max-w-sm space-y-5">
+          <div>
+            <h1 className="font-display text-[28px] font-semibold leading-tight tracking-[-0.02em]">
+              Check your email
+            </h1>
+            <p className="mt-2 text-[15px] text-muted">{submittedNotice}</p>
+          </div>
+          <Link href="/login" className={`${button.primary} inline-flex w-full justify-center`}>
+            Continue to sign in
+          </Link>
+        </div>
+      </AuthFrame>
+    );
   }
 
   return (

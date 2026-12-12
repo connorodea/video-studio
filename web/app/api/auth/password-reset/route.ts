@@ -1,15 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { apiUrl } from "@/lib/api";
+import { apiUrl, forwardedIpHeaders, verifySameOriginRequest } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
+  const denied = verifySameOriginRequest(req, { requireJson: true });
+  if (denied) return denied;
+
   const payload = await req.json().catch(() => null);
   const email = typeof payload?.email === "string" ? payload.email.trim() : "";
   if (!email) return NextResponse.json({ error: "email is required" }, { status: 400 });
   const upstream = await fetch(apiUrl("/v1/auth/password-reset/request"), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...forwardedIpHeaders(req) },
     body: JSON.stringify({ email }),
     cache: "no-store",
   }).catch(() => null);
@@ -19,6 +22,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 }
 
 export async function PUT(req: NextRequest): Promise<NextResponse> {
+  const denied = verifySameOriginRequest(req, { requireJson: true });
+  if (denied) return denied;
+
   const payload = await req.json().catch(() => null);
   const token = typeof payload?.token === "string" ? payload.token.trim() : "";
   const newPassword = typeof payload?.new_password === "string" ? payload.new_password : "";
@@ -27,7 +33,7 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
   }
   const upstream = await fetch(apiUrl("/v1/auth/password-reset/confirm"), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...forwardedIpHeaders(req) },
     body: JSON.stringify({ token, new_password: newPassword }),
     cache: "no-store",
   }).catch(() => null);
