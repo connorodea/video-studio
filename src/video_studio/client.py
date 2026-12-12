@@ -640,3 +640,192 @@ class Client:
             )
             if job["status"] in ("succeeded", "failed", "cancelled") or left <= 0:
                 return job
+
+    # ---------- style bibles & film director workflow ----------
+
+    def style_bibles(self) -> list:
+        return self._check(self._get("/v1/style-bibles"))
+
+    def active_style_bible(self) -> dict:
+        return self._check(self._get("/v1/style-bibles/active"))
+
+    def style_bible(self, bible_ref: str, *, version: int | None = None) -> dict:
+        params = {"version": version} if version is not None else None
+        return self._check(self._get(f"/v1/style-bibles/{quote(bible_ref, safe='')}", params=params))
+
+    def create_style_bible(
+        self,
+        name: str,
+        *,
+        style_id: str | None = None,
+        config: dict | None = None,
+        activate: bool = False,
+    ) -> dict:
+        body: dict = {"name": name, "config": config or {}, "activate": activate}
+        if style_id is not None:
+            body["style_id"] = style_id
+        return self._check(self.http.post("/v1/style-bibles", json=body))
+
+    def edit_style_bible(
+        self,
+        bible_ref: str,
+        *,
+        name: str | None = None,
+        config: dict | None = None,
+        replace: bool = False,
+        rewrite_for_style: str | None = None,
+    ) -> dict:
+        body: dict = {"config": config or {}, "replace": replace}
+        if name is not None:
+            body["name"] = name
+        if rewrite_for_style is not None:
+            body["rewrite_for_style"] = rewrite_for_style
+        return self._check(self.http.patch(f"/v1/style-bibles/{quote(bible_ref, safe='')}", json=body))
+
+    def use_style_bible(self, bible_ref: str) -> dict:
+        return self._check(self.http.post(f"/v1/style-bibles/{quote(bible_ref, safe='')}/use"))
+
+    def delete_style_bible(self, bible_ref: str) -> dict:
+        return self._check(self.http.delete(f"/v1/style-bibles/{quote(bible_ref, safe='')}"))
+
+    def film_styles(self) -> list:
+        return self._check(self._get("/v1/films/styles"))
+
+    def film_style_test(
+        self,
+        styles: list[str],
+        *,
+        duration_s: float = 10.0,
+        title: str = "STYLE TEST",
+        style_bible_id: str | None = None,
+    ) -> dict:
+        body: dict = {"styles": styles, "duration_s": duration_s, "title": title}
+        if style_bible_id is not None:
+            body["style_bible_id"] = style_bible_id
+        return self._check(self.http.post("/v1/films/style-test", json=body))
+
+    def film_ideas(
+        self,
+        *,
+        reference_image_b64: str | None = None,
+        topic_hint: str = "",
+        style_bible_id: str | None = None,
+        count: int = 10,
+    ) -> dict:
+        body: dict = {"topic_hint": topic_hint, "count": count}
+        if reference_image_b64 is not None:
+            body["reference_image_b64"] = reference_image_b64
+        if style_bible_id is not None:
+            body["style_bible_id"] = style_bible_id
+        return self._check(self.http.post("/v1/films/ideas", json=body))
+
+    def films(self, limit: int = 50) -> list:
+        return self._check(self._get("/v1/films", params={"limit": limit}))
+
+    def film(self, film_id: str) -> dict:
+        return self._check(self._get(f"/v1/films/{quote(film_id, safe='')}"))
+
+    def film_plan(
+        self,
+        idea: str,
+        *,
+        title: str | None = None,
+        style_id: str | None = None,
+        style_bible_id: str | None = None,
+        duration_s: int | None = None,
+        scenes: list[dict] | None = None,
+    ) -> dict:
+        body: dict = {"idea": idea}
+        if title is not None:
+            body["title"] = title
+        if style_id is not None:
+            body["style_id"] = style_id
+        if style_bible_id is not None:
+            body["style_bible_id"] = style_bible_id
+        if duration_s is not None:
+            body["duration_s"] = duration_s
+        if scenes is not None:
+            body["scenes"] = scenes
+        return self._check(self.http.post("/v1/films/plan", json=body))
+
+    def film_approve(self, film_id: str) -> dict:
+        return self._check(self.http.post(f"/v1/films/{quote(film_id, safe='')}/approve"))
+
+    def film_revise(self, film_id: str, notes: str) -> dict:
+        return self._check(self.http.post(f"/v1/films/{quote(film_id, safe='')}/revise", json={"notes": notes}))
+
+    def film_render(self, film_id: str, *, skip_frame_gate: bool = False, shot_id: str | None = None) -> dict:
+        body: dict = {"skip_frame_gate": skip_frame_gate}
+        if shot_id is not None:
+            body["shot_id"] = shot_id
+        return self._check(self.http.post(f"/v1/films/{quote(film_id, safe='')}/render", json=body))
+
+    def film_fix(
+        self,
+        film_id: str,
+        notes: str,
+        *,
+        auto_render: bool = True,
+        skip_frame_gate: bool = True,
+    ) -> dict:
+        body = {"notes": notes, "auto_render": auto_render, "skip_frame_gate": skip_frame_gate}
+        return self._check(self.http.post(f"/v1/films/{quote(film_id, safe='')}/fix", json=body))
+
+    def film_export(self, film_id: str, *, fmt: str = "mp4", quality: str = "high") -> dict:
+        return self._check(
+            self.http.post(f"/v1/films/{quote(film_id, safe='')}/export", json={"format": fmt, "quality": quality})
+        )
+
+    def film_thumbnails(self, film_id: str, *, concepts: list[dict] | None = None, offline: bool = False) -> dict:
+        body: dict = {"offline": offline}
+        if concepts is not None:
+            body["concepts"] = concepts
+        return self._check(self.http.post(f"/v1/films/{quote(film_id, safe='')}/thumbnails", json=body))
+
+    def film_titles(self, film_id: str) -> dict:
+        return self._check(self.http.post(f"/v1/films/{quote(film_id, safe='')}/titles"))
+
+    def film_shot_preview(
+        self,
+        *,
+        film_id: str | None = None,
+        shot_id: str = "shot_1",
+        style_id: str | None = None,
+        style_bible_id: str | None = None,
+        scene: dict | None = None,
+        scene_index: int = 0,
+    ) -> dict:
+        body: dict = {"shot_id": shot_id, "scene_index": scene_index}
+        if film_id is not None:
+            body["film_id"] = film_id
+        if style_id is not None:
+            body["style_id"] = style_id
+        if style_bible_id is not None:
+            body["style_bible_id"] = style_bible_id
+        if scene is not None:
+            body["scene"] = scene
+        return self._check(self.http.post("/v1/films/shots/preview", json=body))
+
+    def film_shot_gate(self, gate_id: str) -> dict:
+        return self._check(self._get(f"/v1/films/shots/{quote(gate_id, safe='')}"))
+
+    def film_shot_approve(self, gate_id: str, notes: str = "") -> dict:
+        return self._check(self.http.post(f"/v1/films/shots/{quote(gate_id, safe='')}/approve", json={"notes": notes}))
+
+    def film_shot_reject(self, gate_id: str, notes: str = "") -> dict:
+        return self._check(self.http.post(f"/v1/films/shots/{quote(gate_id, safe='')}/reject", json={"notes": notes}))
+
+    def film_shot_render(
+        self,
+        gate_id: str,
+        *,
+        skip_frame_gate: bool = False,
+        scene: dict | None = None,
+        style_id: str | None = None,
+    ) -> dict:
+        body: dict = {"skip_frame_gate": skip_frame_gate}
+        if scene is not None:
+            body["scene"] = scene
+        if style_id is not None:
+            body["style_id"] = style_id
+        return self._check(self.http.post(f"/v1/films/shots/{quote(gate_id, safe='')}/render", json=body))

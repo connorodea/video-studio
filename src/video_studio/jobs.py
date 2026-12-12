@@ -635,6 +635,12 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
             elif uploaded:
                 summary = _run_upload_job(job, settings, directory, on_progress)
             else:
+                from video_studio.style_bible import load_active_bible
+
+                active_bible = (job.options or {}).get("style_bible")
+                if active_bible is None:
+                    with session_scope() as db:
+                        active_bible = load_active_bible(db, job.tenant_id)
                 summary = run_pipeline(
                     job.topic,
                     directory,
@@ -647,6 +653,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     max_duration_ms=_max_duration_ms(job.tenant_id),
                     look=look,
                     voiceover=voiceover,
+                    style_bible=active_bible,
                     **({"captions": captions} if captions is not None else {}),
                 )
             if not uploaded and not studio:

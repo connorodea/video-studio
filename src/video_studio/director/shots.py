@@ -16,6 +16,7 @@ from video_studio.director.pacing import (
     shot_budget_text,
 )
 from video_studio.providers.base import ProviderError
+from video_studio.style_bible import StyleBibleConfig, director_prompt_block
 
 MEDICAL_FORBIDDEN = re.compile(r"\b(needles?|syringes?|inject\w*|pills?|capsules?|vials?|tablets?)\b", re.I)
 # "no needles, not pill-shaped" asks for their absence: negated phrases are dropped before the check.
@@ -62,6 +63,7 @@ def run_shots(ctx: Ctx, feedback: str) -> ShotList:
         f"Topic: {ctx.topic}\nTone: {brief.tone}\nTemplate look: {ctx.template.name} - {ctx.template.description}\n"
         f"AI images: {ai}\n"
         + ("Health topic: no needles, syringes, injections, pills, vials or dosing imagery.\n" if ctx.sheet else "")
+        + (f"{bible_block}\n" if (bible_block := director_prompt_block(ctx.style_bible)) else "")
         + f"Script lines (index, beat, estimated seconds, text):\n{lines}"
     )
     system = prompts.SHOTS
@@ -96,7 +98,19 @@ def run_shots(ctx: Ctx, feedback: str) -> ShotList:
 
     # Queries and prompts become pictures and overlays become on-screen text: they are checked like the script.
     unresearched_backstop(ctx, [t for s in fixed for t in (s.query, s.prompt, s.on_screen)])
-    return ShotList(style=shots.style, shots=fixed)
+    resolved_style = shots.style
+    if ctx.style_bible:
+        cfg = StyleBibleConfig.model_validate(ctx.style_bible.get("config", ctx.style_bible))
+        resolved_style = shots.style.model_copy(
+            update={
+                "look": cfg.look.background,
+                "palette": ", ".join(cfg.look.palette),
+                "lighting": cfg.look.lighting,
+                "lens": cfg.camera_rules.default_framing,
+                "avoid": list(dict.fromkeys([*cfg.look.avoid, *shots.style.avoid]))[:30],
+            }
+        )
+    return ShotList(style=resolved_style, shots=fixed)
 
 
 def shot_seconds(shots: list[Shot], script: DirectorScript, *, use_spoken: bool = False) -> dict[str, float]:

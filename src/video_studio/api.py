@@ -2222,6 +2222,7 @@ from video_studio.descript_publish_jobs import router as _descript_publish_jobs_
 from video_studio.descript_search import router as _descript_search_router  # noqa: E402
 from video_studio.direct_upload import router as _direct_upload_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
+from video_studio.film_api import router as _film_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
@@ -2246,6 +2247,7 @@ app.include_router(_preset_router)
 app.include_router(_publication_router)
 app.include_router(_direct_upload_router)
 app.include_router(_draft_router)
+app.include_router(_film_router)
 app.include_router(_webhook_router)
 app.include_router(_catalog_router)
 app.include_router(_agent_router)

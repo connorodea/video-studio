@@ -41,6 +41,16 @@ DOWNLOADABLE = {
     "production.json": "application/json",
     "clips.json": "application/json",
     **{f"clip-{n}.mp4": "video/mp4" for n in range(1, 11)},
+    # Film director workflow outputs: ideas, scene plans, reference frames, thumbnails, titles, style comparisons.
+    "film.json": "application/json",
+    "scenes.json": "application/json",
+    "ideas.json": "application/json",
+    "titles.json": "application/json",
+    "export.json": "application/json",
+    "preview.png": "image/png",
+    "reference_frame.png": "image/png",
+    **{f"thumbnail-{n}.png": "image/png" for n in range(1, 4)},
+    **{f"style-{n}.mp4": "video/mp4" for n in range(1, 7)},
 }
 OPTIONAL_DOWNLOADS = frozenset(DOWNLOADABLE) - {"output.mp4", "captions.srt", "timeline.json"}
 

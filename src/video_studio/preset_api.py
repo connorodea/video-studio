@@ -29,7 +29,7 @@ router = APIRouter()
 
 class PresetCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["preset", "brand_kit"]
+    kind: Literal["preset", "brand_kit", "style_bible"]
     name: str = Field(min_length=1, max_length=100)
     config: dict = Field(default_factory=dict)
 
@@ -86,7 +86,9 @@ def create_preset(body: PresetCreate, tenant_id: TenantId, db: DbSession) -> Pre
 
 @router.get("/v1/presets", response_model=list[PresetOut])
 def list_presets(
-    tenant_id: TenantId, db: DbSession, kind: Annotated[Literal["preset", "brand_kit"] | None, Query()] = None
+    tenant_id: TenantId,
+    db: DbSession,
+    kind: Annotated[Literal["preset", "brand_kit", "style_bible"] | None, Query()] = None,
 ) -> list[Preset]:
     q = select(Preset).where(Preset.tenant_id == tenant_id).order_by(Preset.created_at.desc())
     if kind is not None:

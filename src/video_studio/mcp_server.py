@@ -424,6 +424,152 @@ def build_server(client_factory: Callable[[], Client] | None = None):
         """What this server offers: speech models, edit operations, caption styles, timeline formats, animation."""
         return api("GET", "/v1/studio/capabilities")
 
+    # ---------- style bibles & no-voiceover film workflow ----------
+
+    @server.tool()
+    def list_style_bibles() -> list:
+        """List this tenant's versioned style bibles (channel rules for format, look, characters, pacing, SFX)."""
+        return make_client().style_bibles()
+
+    @server.tool()
+    def get_style_bible(bible_ref: str | None = None, version: int | None = None) -> dict:
+        """Read one style bible by id or name (optionally a historical version), or the active bible when omitted."""
+        client = make_client()
+        return client.style_bible(bible_ref, version=version) if bible_ref else client.active_style_bible()
+
+    @server.tool()
+    def create_style_bible(
+        name: str, style_id: str | None = None, config: dict | None = None, activate: bool = False
+    ) -> dict:
+        """Create a per-tenant versioned style bible, optionally seeded from a catalog animation style."""
+        return make_client().create_style_bible(name, style_id=style_id, config=config, activate=activate)
+
+    @server.tool()
+    def edit_style_bible(
+        bible_ref: str,
+        name: str | None = None,
+        config: dict | None = None,
+        replace: bool = False,
+        rewrite_for_style: str | None = None,
+    ) -> dict:
+        """Edit a style bible (bumps version and saves prior revision). Pass rewrite_for_style to adapt to a style."""
+        return make_client().edit_style_bible(
+            bible_ref, name=name, config=config, replace=replace, rewrite_for_style=rewrite_for_style
+        )
+
+    @server.tool()
+    def use_style_bible(bible_ref: str) -> dict:
+        """Set a style bible active for this tenant so the director and film workflow obey it."""
+        return make_client().use_style_bible(bible_ref)
+
+    @server.tool()
+    def list_film_styles() -> list:
+        """List the 23 built-in animation styles with render hints and mapped motion engines."""
+        return make_client().film_styles()
+
+    @server.tool()
+    def run_film_style_test(
+        styles: list[str], duration_s: float = 10.0, title: str = "STYLE TEST", style_bible_id: str | None = None
+    ) -> dict:
+        """Render the same short test sequence in N animation styles side by side (returns an async job)."""
+        return make_client().film_style_test(styles, duration_s=duration_s, title=title, style_bible_id=style_bible_id)
+
+    @server.tool()
+    def generate_film_ideas(
+        reference_image_path: str | None = None,
+        topic_hint: str = "",
+        style_bible_id: str | None = None,
+        count: int = 10,
+    ) -> dict:
+        """Generate 10 no-voiceover film ideas (2-3 lines each, true-story flags) from a screenshot or topic."""
+        import base64
+
+        b64 = None
+        if reference_image_path:
+            path = Path(reference_image_path).expanduser()
+            if not path.is_file():
+                raise ValueError(f"no reference image at {reference_image_path}")
+            b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+        return make_client().film_ideas(
+            reference_image_b64=b64, topic_hint=topic_hint, style_bible_id=style_bible_id, count=count
+        )
+
+    @server.tool()
+    def plan_film(
+        idea: str,
+        title: str | None = None,
+        style_id: str | None = None,
+        style_bible_id: str | None = None,
+        duration_s: int | None = None,
+        scenes: list[dict] | None = None,
+    ) -> dict:
+        """Plan a no-voiceover film into a scene list (status awaiting_approval until approved)."""
+        return make_client().film_plan(
+            idea, title=title, style_id=style_id, style_bible_id=style_bible_id, duration_s=duration_s, scenes=scenes
+        )
+
+    @server.tool()
+    def get_film(film_id: str) -> dict:
+        """Read a film's status, scene list, revision history, thumbnails, titles and shot gate."""
+        return make_client().film(film_id)
+
+    @server.tool()
+    def approve_film(film_id: str) -> dict:
+        """Approve a planned film's scene list so rendering can begin."""
+        return make_client().film_approve(film_id)
+
+    @server.tool()
+    def revise_film(film_id: str, notes: str) -> dict:
+        """Revise a planned film's scene list from plain-English notes (returns to awaiting_approval)."""
+        return make_client().film_revise(film_id, notes)
+
+    @server.tool()
+    def render_film(film_id: str, skip_frame_gate: bool = False, shot_id: str | None = None) -> dict:
+        """Render an approved film (with reference-frame gate by default unless skip_frame_gate=True)."""
+        return make_client().film_render(film_id, skip_frame_gate=skip_frame_gate, shot_id=shot_id)
+
+    @server.tool()
+    def fix_film(film_id: str, notes: str, auto_render: bool = True, skip_frame_gate: bool = True) -> dict:
+        """Iterate on a film from plain-English fix notes and optionally re-render it."""
+        return make_client().film_fix(film_id, notes, auto_render=auto_render, skip_frame_gate=skip_frame_gate)
+
+    @server.tool()
+    def export_film(film_id: str, quality: Literal["high", "standard"] = "high") -> dict:
+        """Export the final mastered MP4 and manifest for an approved/rendered film."""
+        return make_client().film_export(film_id, quality=quality)
+
+    @server.tool()
+    def generate_film_thumbnails(film_id: str, offline: bool = False) -> dict:
+        """Generate 3 thumbnails at 1280x720 matching the film's style with text <= 3 words."""
+        return make_client().film_thumbnails(film_id, offline=offline)
+
+    @server.tool()
+    def generate_film_titles(film_id: str) -> dict:
+        """Generate 5 title ideas for a film."""
+        return make_client().film_titles(film_id)
+
+    @server.tool()
+    def preview_shot_frame(
+        film_id: str | None = None,
+        shot_id: str = "shot_1",
+        style_id: str | None = None,
+        scene_index: int = 0,
+    ) -> dict:
+        """Render (or reuse) one full-resolution reference test frame for a shot before full render."""
+        return make_client().film_shot_preview(
+            film_id=film_id, shot_id=shot_id, style_id=style_id, scene_index=scene_index
+        )
+
+    @server.tool()
+    def approve_shot_frame(gate_id: str, notes: str = "") -> dict:
+        """Approve a stored reference test frame gate so the full shot/film render may proceed."""
+        return make_client().film_shot_approve(gate_id, notes=notes)
+
+    @server.tool()
+    def render_shot_from_gate(gate_id: str, skip_frame_gate: bool = False) -> dict:
+        """Render the full shot MP4 after reference-frame approval (or with skip_frame_gate=True)."""
+        return make_client().film_shot_render(gate_id, skip_frame_gate=skip_frame_gate)
+
     return server
 
 

@@ -57,6 +57,16 @@ KINDS = (
     "studio_animate",
     "studio_editing_stage",
     CREATIVE_RENDER_KIND,
+    "film_ideas",
+    "film_plan",
+    "film_render",
+    "film_fix",
+    "film_export",
+    "film_thumbnails",
+    "film_titles",
+    "film_style_test",
+    "film_shot_preview",
+    "film_shot_render",
 )
 WHISPER_MODELS = ("tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en")
 ProgressFn = Callable[[float, str], None]
@@ -1115,6 +1125,13 @@ def run_creative(ctx: Context) -> dict:
     return run(ctx)
 
 
+def _run_film(ctx: Context) -> dict:
+    from video_studio.film_jobs import FILM_RUNNERS
+
+    ctx.dir.mkdir(parents=True, exist_ok=True)
+    return FILM_RUNNERS[ctx.job.kind](ctx)
+
+
 RUNNERS = {
     CREATIVE_RENDER_KIND: run_creative,
     "studio_publish": run_private_publish,
@@ -1127,6 +1144,16 @@ RUNNERS = {
     "studio_revoice": run_revoice,
     "studio_animate": run_animate,
     "studio_editing_stage": run_editing_stage,
+    "film_ideas": _run_film,
+    "film_plan": _run_film,
+    "film_render": _run_film,
+    "film_fix": _run_film,
+    "film_export": _run_film,
+    "film_thumbnails": _run_film,
+    "film_titles": _run_film,
+    "film_style_test": _run_film,
+    "film_shot_preview": _run_film,
+    "film_shot_render": _run_film,
 }
 
 
