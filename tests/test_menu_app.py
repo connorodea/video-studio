@@ -1123,6 +1123,13 @@ async def test_cli_opens_menu_without_command(monkeypatch):
     seen = []
     monkeypatch.setattr(app_mod, "run", lambda no_color=False: seen.append(no_color) or 0)
     monkeypatch.delenv("NO_COLOR", raising=False)
+    from video_studio import cli_output
+
+    # Without a terminal, bare `video-studio` prints help instead of opening the menu (agents and pipes).
+    monkeypatch.setattr(cli_output, "stdin_is_tty", lambda: False)
+    assert cli.main([]) == 0
+    assert seen == []
+    monkeypatch.setattr(cli_output, "stdin_is_tty", lambda: True)
     assert cli.main([]) == 0
     assert cli.main(["menu"]) == 0
     assert cli.main(["--no-color", "menu"]) == 0
