@@ -3,6 +3,14 @@
 Video Studio includes code adapted from the projects below. Each adapted file names its source in a header
 comment. Runtime dependencies and their licenses are listed in [docs/P0_LICENSE_AUDIT.md](docs/P0_LICENSE_AUDIT.md).
 
+## Manim Community and SymPy (optional dependencies, no code included)
+
+- Source: https://github.com/ManimCommunity/manim, MIT License (`manim`); https://github.com/sympy/sympy,
+  BSD-3-Clause License (`sympy`).
+- Installed only via the optional `manim` extra (`uv sync --extra manim`) and invoked as a headless subprocess by
+  `video_studio.motion.engines.manim` over repo-owned parameterized templates (`_manim_scenes.py`). No Manim or
+  SymPy source code or media assets are vendored.
+
 ## Anthropic Python SDK (dependency, no code included)
 
 - Source: https://github.com/anthropics/anthropic-sdk-python, MIT License. Used by `video_studio.agent`, which is off by

@@ -37,6 +37,10 @@ Delivery state: GET /v1/jobs/{{id}}/webhook.
 The stdio MCP server has the video tools (create_job, job_status, job_files, list_templates, list_voices) and the studio tools (upload_media, transcribe, edit_transcript, render, make_clips, wait_for_job ...).
 Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_KEY, and run `video-studio-mcp`.
 
+## Motion engines
+
+Declarative parameterized motion rendering via the CLI: `video-studio motion engines --json`, `video-studio motion templates <engine> --json`, `video-studio motion validate <engine> spec.json --json`, and `video-studio motion render <engine> spec.json -o out.mp4 --json` (pass `--remote` to call `/v1/motion/*`). The `manim` engine ships 6 safe parameterized 3Blue1Brown-style templates (`equation_reveal`, `graph_plot`, `number_line`, `bar_race`, `vector_transform`, `title_card`).
+
 ## Docs
 
 Full route reference: docs/API.md in the Video Studio source. Ask the operator for a copy.

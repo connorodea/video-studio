@@ -51,6 +51,10 @@ publish = [
     "google-auth>=2.62.0",
     "google-auth-oauthlib>=1.5.0",
 ]
+manim = [
+    "manim>=0.18",
+    "sympy>=1.13",
+]
 
 [dependency-groups]
 dev = [

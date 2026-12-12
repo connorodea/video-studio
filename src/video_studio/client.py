@@ -640,3 +640,22 @@ class Client:
             )
             if job["status"] in ("succeeded", "failed", "cancelled") or left <= 0:
                 return job
+
+    # ---------- motion engines (/v1/motion/*) ----------
+
+    def motion_engines(self) -> list:
+        """List motion engines supported by the connected server."""
+        return self._check(self._get("/v1/motion/engines"))
+
+    def motion_templates(self, engine: str) -> list:
+        """List built-in templates and parameter schemas for a motion engine."""
+        return self._check(self._get(f"/v1/motion/engines/{quote(engine, safe='')}/templates"))
+
+    def motion_validate(self, engine: str, spec: dict) -> dict:
+        """Validate a declarative motion spec on the connected server."""
+        return self._check(self.http.post("/v1/motion/validate", json={"engine": engine, "spec": spec}))
+
+    def motion_render(self, engine: str, spec: dict, *, idempotency_key: str | None = None) -> dict:
+        """Queue an asynchronous motion render job on the connected server."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/motion/renders", json={"engine": engine, "spec": spec}, headers=headers))

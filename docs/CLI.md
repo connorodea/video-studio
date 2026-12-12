@@ -21,6 +21,39 @@ running, succeeded, with storyboard, the caption editor, the purge confirmation,
 in a browser; some SVG rasterizers (e.g. `rsvg-convert`) collapse leading spaces and misplace chart columns.
 
 
+## Motion engines
+
+Pluggable declarative motion engines render parameterized templates to MP4 without executing caller-supplied code.
+
+```sh
+video-studio motion engines --json
+video-studio motion templates manim --json
+video-studio motion validate manim spec.json --json
+video-studio motion render manim spec.json -o out.mp4 --json
+```
+
+Pass `--remote` to call the connected Studio server (`/v1/motion/*`) instead of running locally (`--idempotency-key`
+is supported on `motion render --remote`). Every subcommand supports `--json` for single-document machine output and
+exits non-zero on error.
+
+### `manim` engine (3Blue1Brown-style explainers)
+
+Powered by Manim Community (MIT) and SymPy (BSD-3-Clause). Install the optional extra and system dependencies before
+rendering locally:
+
+- Python extra: `uv sync --extra manim` (or `pip install 'video-studio[manim]'`)
+- Cairo/Pango: `brew install cairo pango pkg-config` (macOS) or `apt-get install libcairo2-dev libpango1.0-dev pkg-config`
+- LaTeX (for `MathTex` equations): `brew install --cask basictex` (macOS) or `apt-get install texlive texlive-latex-extra dvisvgm`
+
+Built-in parameterized templates (supports `1080x1920` 9:16 vertical and `1920x1080` 16:9 horizontal):
+
+- `equation_reveal` — step-by-step equation derivation with optional highlight box
+- `graph_plot` — 2D Cartesian plot of `y = f(x)` parsed through a strict AST-whitelisted math parser (no `eval`)
+- `number_line` — animated number line with points, jump arcs, and highlighted intervals
+- `bar_race` — animated racing horizontal bar chart across ordered frames
+- `vector_transform` — 2D linear transformation warping the coordinate grid and vectors for a 2×2 matrix
+- `title_card` — 3Blue1Brown-style animated title card with kicker, underline accent, and subtitle
+
 ## Creative design commands
 
 Use `video-studio creative compositions DESIGN... [-q] [--props JSON_OR_FILE]`
