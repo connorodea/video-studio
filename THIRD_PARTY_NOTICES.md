@@ -156,3 +156,21 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Audio AI tool models (`video_studio.tools.audio_ai`, hosted / optional local)
+
+No third-party model weights are vendored into this repository. The tools in `src/video_studio/tools/audio_ai.py` call
+hosted provider endpoints (Replicate, fal.ai, Deepgram, Fish Audio) or optional user-installed local packages:
+
+- **Demucs v4 (`htdemucs`, `htdemucs_ft`, `mdx_extra`)** — Source: https://github.com/facebookresearch/demucs, MIT
+  License (Copyright Meta Platforms, Inc. and affiliates). Used by `stem-split` and `vocal-remove`. Note: the upstream
+  pretrained `htdemucs` checkpoints were trained on MUSDB18-HQ; operators with strict training-data provenance policies
+  can point `VS_DEMUCS_REPLICATE_MODEL` / `VS_DEMUCS_FAL_MODEL` or local weights at custom-trained MIT checkpoints.
+- **OpenVoice v2** — Source: https://github.com/myshell-ai/OpenVoice, MIT License (both code and v2 checkpoints permit
+  commercial use). Used by `voice-convert` with mandatory speaker consent attestation and embedded AI disclosure tags.
+- **faster-whisper / Whisper** — Sources: https://github.com/SYSTRAN/faster-whisper and https://github.com/openai/whisper,
+  MIT License (code and model weights permit commercial use). Wrapped by `transcribe` via `video_studio.align.WhisperAligner`.
+- **Hosted commercial audio APIs** — Deepgram Nova-3 STT & Aura-2 TTS, Fish Audio TTS, and optional fal.ai ElevenLabs
+  Sound Effects v2 (`fal-ai/elevenlabs/sound-effects/v2`, commercial use in video productions under paid tier; never
+  redistribute standalone SFX packs). Non-commercial open text-to-SFX weights (AudioGen, AudioLDM 2, TangoFlux, MMAudio
+  weights) and Coqui XTTS (CPML) are intentionally excluded.
