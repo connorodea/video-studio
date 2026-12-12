@@ -532,7 +532,7 @@ video-studio jobs events <job_id> --json --from-event-id 1700-0 | jq -c '{stage,
 - **Human mode** shows a single live-updating line with status icon, job ID prefix, status, current stage, progress
   percentage, elapsed time, and stage detail or failure reason.
 - **`--json` mode** writes NDJSON (one compact JSON object per line, flushed immediately) to stdout and sends all
-  errors to stderr, skipping SSE `: heartbeat` comments.
+  errors to stderr, skipping SSE `: heartbeat` comments. Successful HTTP requests do not write access logs to stderr.
 - **`--from-event-id ID`** sends the `Last-Event-ID` header so the server replays missed events from its bounded Redis
   stream before switching to live updates.
 

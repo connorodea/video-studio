@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 import time
 from typing import Any
@@ -220,6 +221,10 @@ def _events(args: argparse.Namespace) -> int:
     from video_studio import cli
     from video_studio.client import ClientError
 
+    http_logger = logging.getLogger("httpx")
+    previous_level = http_logger.level
+    if args.json:
+        http_logger.setLevel(max(http_logger.getEffectiveLevel(), logging.WARNING))
     try:
         client = cli._client()
         if args.json:
@@ -228,6 +233,8 @@ def _events(args: argparse.Namespace) -> int:
     except (ClientError, httpx.HTTPError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAILED
+    finally:
+        http_logger.setLevel(previous_level)
 
 
 def _jobs_subcommands(sub: argparse._SubParsersAction) -> argparse._SubParsersAction:

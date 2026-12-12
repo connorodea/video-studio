@@ -38,7 +38,6 @@ GROUP_MODULES: tuple[str, ...] = (
     "anim",
     "production",
     "creative",
-    "job_events",
 )
 # fmt: on
 
@@ -1601,6 +1600,7 @@ def subcommands(
 def _register_groups(sub: argparse._SubParsersAction) -> None:
     for name in GROUP_MODULES:
         importlib.import_module(f"video_studio.cli_{name}").register(sub)
+    importlib.import_module("video_studio.cli_job_events").register(sub)
 
 
 _COMMAND_ALIASES: dict[str, str] = {

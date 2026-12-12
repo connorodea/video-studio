@@ -610,3 +610,25 @@ def test_help_documents_jobs_events_and_wait_flags(capsys):
         out = capsys.readouterr().out
         for token in expected:
             assert token in out
+
+
+@pytest.mark.parametrize("status_code", [200, 401])
+def test_jobs_events_json_restores_http_log_level(sse_server, capsys, monkeypatch, status_code):
+    import logging
+
+    logger = logging.getLogger("httpx")
+    monkeypatch.setattr(logger, "level", logging.INFO)
+    jid = "11111111-aaaa-4000-8000-000000000001"
+    sse_server.events_status = status_code
+    sse_server.sse_chunks = [_sse_event("job.succeeded", jid, status="succeeded")]
+
+    assert cli.main(["jobs", "events", jid, "--json"]) == (0 if status_code == 200 else 1)
+    assert logger.level == logging.INFO
+    captured = capsys.readouterr()
+    assert "HTTP Request" not in captured.err
+    if status_code == 200:
+        assert captured.err == ""
+        assert json.loads(captured.out)["status"] == "succeeded"
+    else:
+        assert captured.out == ""
+        assert captured.err.startswith("error:")
