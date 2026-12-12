@@ -519,14 +519,14 @@ Studio stores legacy job receipts in `media/` and Director receipts in `director
 
 ## Media tools
 
-Run single-purpose media operations (`video-trim`, `clip-merge`, `speed-ramp`, `frame-extract`, `gif-studio`, `extract-audio`, `audio-separate`, `green-screen`, `color-correct`, `video-diff`, `safe-zone-check`) through the API or locally in-process with `--local`. See [docs/TOOLS.md](TOOLS.md) for the full catalog.
+Run single-purpose media operations (`video-trim`, `clip-merge`, `speed-ramp`, `frame-extract`, `extract-audio`, `audio-separate`, `color-correct`, `video-diff`) through the API or locally in-process with `--local`. This `src/video_studio/tools/` media-processing registry is distinct from `src/video_studio/agent/tools.py` (the conversational LLM agent's tool catalog). See [docs/TOOLS.md](TOOLS.md) for the full catalog.
 
 ```bash
 video-studio tools list --json
 video-studio tools show video-trim --json
 video-studio tools run video-trim --in clip.mp4 --param start_s=1 --param duration_s=5 -o trimmed.mp4 --wait --json
-video-studio tools run gif-studio --in clip.mp4 --param fps=12 --param width=320 --local -o out.gif --json
+video-studio tools run extract-audio --in clip.mp4 --param format=wav --local -o out.wav --json
 video-studio tools run clip-merge --in a.mp4 --in b.mp4 --param crossfade_s=0.5 --local -o merged.mp4 --json
 ```
 
-`--in` accepts local files (uploaded automatically in remote mode), upload UUIDs, tenant asset names, or public `https://` URLs, and may be repeated with or without explicit `KEY=` prefixes (`--in video=a.mp4 --in background=bg.png`). `--param KEY=VALUE` parses JSON literals (numbers, booleans, arrays) with string fallback; `--params` accepts a JSON object or `@file.json`. All `tools` subcommands support `--json` for single-document stdout output and exit non-zero on error.
+`--in` accepts local files (uploaded automatically in remote mode), upload UUIDs, tenant asset names, or public `https://` URLs, and may be repeated with or without explicit `KEY=` prefixes (`--in video_a=a.mp4 --in video_b=b.mp4`). `--param KEY=VALUE` parses JSON literals (numbers, booleans, arrays) with string fallback; `--params` accepts a JSON object or `@file.json`. All `tools` subcommands support `--json` for single-document stdout output and exit non-zero on error.

@@ -2503,7 +2503,7 @@ List the saved revision with `GET /v1/creative/elements`. Submit its `library_id
 
 ### `GET /v1/tools`
 
-List all registered single-purpose media tools (`video-trim`, `clip-merge`, `speed-ramp`, `frame-extract`, `gif-studio`, `extract-audio`, `audio-separate`, `green-screen`, `color-correct`, `video-diff`, `safe-zone-check`, and any additional tools registered in `video_studio.tools.registry`). Optional query: `category` (`video`, `audio`, or `image`). Returns an array of tool descriptors with `inputs`, `params_schema`, `license`, `needs_consent`, `needs_rights`, and `available`. See [docs/TOOLS.md](TOOLS.md).
+List all registered single-purpose media tools (`video-trim`, `clip-merge`, `speed-ramp`, `frame-extract`, `extract-audio`, `audio-separate`, `color-correct`, `video-diff`, and any additional tools registered in `video_studio.tools.registry`). Optional query: `category` (`video`, `audio`, or `image`). Returns an array of tool descriptors with `inputs`, `params_schema`, `license`, `needs_consent`, `needs_rights`, and `available`. Distinct from the conversational LLM agent catalog (`src/video_studio/agent/tools.py`, `/v1/agent/tools`); see [docs/TOOLS.md](TOOLS.md).
 
 ### `GET /v1/tools/{name}`
 
@@ -2511,8 +2511,8 @@ Return the descriptor and parameter JSON Schema for one registered media tool. R
 
 ### `POST /v1/tools/{name}/runs`
 
-Validate inputs and parameters and queue an asynchronous `tool_run` job on the worker (`202 Accepted`, returns `JobOut`). Enforces tenant isolation, plan concurrency and render quotas, SSRF validation on `https://` input URLs, optional `Idempotency-Key` replay, and consent/rights attestation when required by the tool. Body: `{"inputs": {"video": "<upload-uuid|asset-name|https-url>"}, "params": {...}}`. Poll `GET /v1/jobs/{id}` and download outputs via `GET /v1/jobs/{id}/files`; compatible video/audio/image outputs are also persisted as tenant upload assets listed in `result.assets`.
+Validate inputs and parameters and queue an asynchronous `tool_run` job on the worker through `video_studio.studio.jobs.RUNNERS` (`202 Accepted`, returns `JobOut`). Enforces tenant isolation, plan concurrency and render quotas, SSRF validation on `https://` input URLs, optional `Idempotency-Key` replay, and consent/rights attestation when required by the tool. Body: `{"inputs": {"video": "<upload-uuid|asset-name|https-url>"}, "params": {...}}`. Poll `GET /v1/jobs/{id}` and download outputs via `GET /v1/jobs/{id}/files`; compatible video/audio/image outputs are also persisted as tenant upload assets listed in `result.assets`.
 
 ### `GET /v1/tools/runs/{job_id}/files/{filename}`
 
-Download one output file written by a succeeded `tool_run` job. Accepts either the signed `?token=...` returned by `GET /v1/jobs/{job_id}/files` or the owning tenant's `Authorization: Bearer <api-key>` header. Returns `404` for unknown or cross-tenant jobs and files.
+Download one output file written by a succeeded `tool_run` job. Accepts either the signed `?token=...` issued by `storage.sign(..., kind="tool_run")` (returned by `GET /v1/jobs/{job_id}/files`) or the owning tenant's `Authorization: Bearer <api-key>` header. Returns `404` for unknown or cross-tenant jobs and files.

@@ -61,7 +61,8 @@ def test_tools_list_local_json(capsys):
     assert cli.main(["tools", "list", "--local", "--json"]) == 0
     rows = json.loads(capsys.readouterr().out)
     names = {r["name"] for r in rows}
-    assert {"video-trim", "clip-merge", "gif-studio", "video-diff", "safe-zone-check"} <= names
+    assert {"video-trim", "clip-merge", "speed-ramp", "frame-extract", "extract-audio", "video-diff"} <= names
+    assert {"gif-studio", "green-screen", "safe-zone-check"}.isdisjoint(names)
 
 
 def test_tools_show_remote_and_local_and_404(use_client, console, capsys):  # noqa: F811

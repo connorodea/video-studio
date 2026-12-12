@@ -1,12 +1,14 @@
-"""CPU ffmpeg media tools (11 tools): trim, merge, speed-ramp, frame-extract, gif-studio,
-extract-audio, audio-separate, green-screen, color-correct, video-diff, safe-zone-check.
+"""CPU ffmpeg media tools (8 tools): trim, merge, speed-ramp, frame-extract,
+extract-audio, audio-separate, color-correct, video-diff.
 
-All tools implement the shared contract in `video_studio.tools.base.Tool`.
+All tools implement the shared contract in `video_studio.tools.base.Tool` and reuse
+`video_studio.render._ffmpeg`, `video_studio.render.cpu_limits`, and `video_studio.render.probe`.
+GIF export, green-screen export, and 9:16 safe-zone checks are owned by the dedicated
+VS-08-009 (`export_formats`) and VS-09-005 (`public_tools`) tracks to avoid duplication.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import math
 import re
@@ -17,30 +19,17 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
 from video_studio.effects import filter_path
-from video_studio.metadata import SAFE_ZONE as DEFAULT_SAFE_ZONE
-from video_studio.render import FONT_PATH, cpu_limits
+from video_studio.render import RenderError, _ffmpeg, cpu_limits
+from video_studio.render import probe as render_probe
 from video_studio.scenes import SceneError, detect_scenes
 from video_studio.tools.base import Tool, ToolInputError, ToolOutput
 
 _FFMPEG_LICENSE = "LGPL-2.1-or-later"
 _DEFAULT_TIMEOUT_S = 300
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
-_HEX_COLOR_RE = re.compile(r"^(?:#|0x)?([0-9a-fA-F]{6})$")
-_NAMED_COLORS: dict[str, str] = {
-    "black": "000000",
-    "white": "ffffff",
-    "red": "ff0000",
-    "green": "00ff00",
-    "blue": "0000ff",
-    "yellow": "ffff00",
-    "cyan": "00ffff",
-    "magenta": "ff00ff",
-    "gray": "808080",
-    "grey": "808080",
-}
 _BITRATE_RE = re.compile(r"^[1-9][0-9]{1,4}[kKmM]$")
 _XFADE_TRANSITIONS = frozenset(
     {
@@ -75,14 +64,20 @@ _XFADE_TRANSITIONS = frozenset(
 
 
 def _ffmpeg_available() -> tuple[bool, str]:
-    missing = [bin_name for bin_name in ("ffmpeg", "ffprobe") if shutil.which(bin_name) is None]
+    missing: list[str] = []
+    try:
+        _ffmpeg()
+    except RenderError:
+        missing.append("ffmpeg")
+    if shutil.which("ffprobe") is None:
+        missing.append("ffprobe")
     if missing:
         return False, f"missing required binaries on PATH: {', '.join(missing)}"
     return True, ""
 
 
 def _run_ffmpeg(args: list[str], *, timeout: int = _DEFAULT_TIMEOUT_S) -> subprocess.CompletedProcess[str]:
-    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-y", *args]
+    cmd = [_ffmpeg(), "-hide_banner", "-nostdin", "-y", *args]
     try:
         proc = subprocess.run(
             cmd,
@@ -92,13 +87,11 @@ def _run_ffmpeg(args: list[str], *, timeout: int = _DEFAULT_TIMEOUT_S) -> subpro
             preexec_fn=cpu_limits(timeout),
             check=False,
         )
-    except FileNotFoundError as exc:
-        raise RuntimeError("ffmpeg is not installed on PATH") from exc
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"ffmpeg timed out after {timeout}s") from exc
+        raise RenderError(f"ffmpeg timed out after {timeout}s") from exc
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout or "")[-2000:]
-        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {tail}")
+        raise RenderError(f"ffmpeg failed (exit {proc.returncode}): {tail}")
     return proc
 
 
@@ -106,23 +99,13 @@ def _probe(path: Path, field_path: str = "inputs.video") -> dict[str, Any]:
     if not path.is_file():
         raise ToolInputError([{"path": field_path, "message": f"file does not exist: {path}"}])
     try:
-        proc = subprocess.run(
-            ["ffprobe", "-v", "error", "-of", "json", "-show_format", "-show_streams", str(path)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-    except FileNotFoundError as exc:
-        raise RuntimeError("ffprobe is not installed on PATH") from exc
+        data = render_probe(path)
+    except RenderError:
+        raise
     except subprocess.TimeoutExpired as exc:
         raise ToolInputError([{"path": field_path, "message": "ffprobe timed out reading file"}]) from exc
-    if proc.returncode != 0:
-        raise ToolInputError([{"path": field_path, "message": "file is not readable by ffprobe"}])
-    try:
-        data = json.loads(proc.stdout or "{}")
-    except ValueError as exc:
-        raise ToolInputError([{"path": field_path, "message": "ffprobe returned invalid JSON"}]) from exc
+    except (subprocess.CalledProcessError, ValueError, OSError) as exc:
+        raise ToolInputError([{"path": field_path, "message": "file is not readable by ffprobe"}]) from exc
     if not isinstance(data, dict):
         raise ToolInputError([{"path": field_path, "message": "unexpected ffprobe response"}])
     return data
@@ -180,17 +163,6 @@ def _ensure_even(value: int) -> int:
 
 def _natural_key(name: str) -> tuple[Any, ...]:
     return tuple(int(tok) if tok.isdigit() else tok for tok in re.split(r"([0-9]+)", name))
-
-
-def _normalize_color_hex(value: str, param_path: str) -> str:
-    cleaned = str(value).strip()
-    low = cleaned.lower()
-    if low in _NAMED_COLORS:
-        return _NAMED_COLORS[low]
-    m = _HEX_COLOR_RE.fullmatch(cleaned)
-    if m:
-        return m.group(1).lower()
-    raise ToolInputError([{"path": param_path, "message": f"expected hex color (#RRGGBB or 0xRRGGBB), got {value!r}"}])
 
 
 def _atempo_chain(speed: float) -> str:
@@ -859,144 +831,7 @@ class FrameExtractTool(_FfmpegTool):
         )
 
 
-# ---------- 5. gif-studio ----------
-
-
-class GifStudioTool(_FfmpegTool):
-    name: ClassVar[str] = "gif-studio"
-    category: ClassVar[str] = "video"
-    summary: ClassVar[str] = "Convert video to an optimized palette GIF with custom fps, width, loop, and text overlay."
-    inputs: ClassVar[dict[str, str]] = {"video": "video/*"}
-    params_schema: ClassVar[dict[str, Any]] = {
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {
-            "fps": {"type": "number", "minimum": 1.0, "maximum": 30.0, "default": 12.0},
-            "width": {"type": "integer", "minimum": 32, "maximum": 1920, "default": 480},
-            "loop": {
-                "type": "integer",
-                "minimum": -1,
-                "maximum": 65535,
-                "default": 0,
-                "description": "0 = loop forever, -1 = no loop, N = repeat N times.",
-            },
-            "start_s": {"type": "number", "minimum": 0.0},
-            "duration_s": {"type": "number", "exclusiveMinimum": 0.0},
-            "text": {"type": "string", "maxLength": 200},
-            "text_position": {"type": "string", "enum": ["top", "center", "bottom"], "default": "bottom"},
-            "font_size": {"type": "integer", "minimum": 10, "maximum": 120, "default": 28},
-            "text_color": {"type": "string", "default": "#ffffff"},
-            "dither": {
-                "type": "string",
-                "enum": ["sierra2_4a", "bayer", "floyd_steinberg", "none"],
-                "default": "sierra2_4a",
-            },
-        },
-    }
-
-    def validate(self, inputs: dict[str, Path], params: dict[str, Any]) -> None:
-        _validate_params(params, self.params_schema)
-        src = _require_input(inputs, "video", aliases=("media",))
-        if "text_color" in params and params["text_color"] is not None:
-            _normalize_color_hex(str(params["text_color"]), "params.text_color")
-        info = _probe(src, "inputs.video")
-        if _video_stream(info) is None:
-            raise ToolInputError([{"path": "inputs.video", "message": "input has no video stream"}])
-
-    @staticmethod
-    def _render_text_overlay(
-        width: int, height: int, text: str, position: str, font_size: int, color_hex: str, dest: Path
-    ) -> None:
-        img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img)
-        if FONT_PATH.is_file():
-            font: Any = ImageFont.truetype(str(FONT_PATH), font_size)
-        else:
-            font = ImageFont.load_default()
-        bbox = draw.textbbox((0, 0), text, font=font, stroke_width=2)
-        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        x = max(4, (width - tw) // 2)
-        pad = max(8, height // 20)
-        if position == "top":
-            y = pad
-        elif position == "center":
-            y = max(4, (height - th) // 2)
-        else:
-            y = max(4, height - th - pad)
-        r, g, b = int(color_hex[0:2], 16), int(color_hex[2:4], 16), int(color_hex[4:6], 16)
-        draw.rounded_rectangle(
-            [max(0, x - 8), max(0, y - 4), min(width, x + tw + 8), min(height, y + th + 6)],
-            radius=6,
-            fill=(0, 0, 0, 150),
-        )
-        draw.text((x, y), text, font=font, fill=(r, g, b, 255), stroke_width=2, stroke_fill=(0, 0, 0, 255))
-        img.save(dest, format="PNG")
-
-    def run(self, inputs: dict[str, Path], params: dict[str, Any], out_dir: Path) -> ToolOutput:
-        self.validate(inputs, params)
-        src = _require_input(inputs, "video", aliases=("media",))
-        out_dir.mkdir(parents=True, exist_ok=True)
-        info = _probe(src, "inputs.video")
-        v = _video_stream(info) or {}
-        src_w, src_h = int(v.get("width") or 320), int(v.get("height") or 240)
-
-        fps = float(params.get("fps", 12.0))
-        width = int(params.get("width", 480))
-        height = max(2, round(src_h * width / max(1, src_w)))
-        loop = int(params.get("loop", 0))
-        dither = str(params.get("dither", "sierra2_4a"))
-        text = str(params.get("text") or "").strip()
-        text_pos = str(params.get("text_position", "bottom"))
-        font_size = int(params.get("font_size", 28))
-        color_hex = _normalize_color_hex(str(params.get("text_color", "#ffffff")), "params.text_color")
-
-        out_path = out_dir / "output.gif"
-        base_in: list[str] = []
-        if params.get("start_s") is not None:
-            base_in += ["-ss", f"{float(params['start_s']):.6f}"]
-        base_in += ["-i", str(src)]
-        if params.get("duration_s") is not None:
-            base_in += ["-t", f"{float(params['duration_s']):.6f}"]
-
-        with tempfile.TemporaryDirectory(prefix="gif-studio-") as tmp:
-            if text:
-                overlay_png = Path(tmp) / "overlay.png"
-                self._render_text_overlay(width, height, text, text_pos, font_size, color_hex, overlay_png)
-                fc = (
-                    f"[0:v]fps={fps:.4f},scale={width}:{height}:flags=lanczos[base];"
-                    f"[base][1:v]overlay=0:0:format=auto,split[s0][s1];"
-                    f"[s0]palettegen=stats_mode=diff[p];"
-                    f"[s1][p]paletteuse=dither={dither}"
-                )
-                cmd = [*base_in, "-i", str(overlay_png), "-filter_complex", fc, "-loop", str(loop), str(out_path)]
-            else:
-                fc = (
-                    f"[0:v]fps={fps:.4f},scale={width}:{height}:flags=lanczos,split[s0][s1];"
-                    f"[s0]palettegen=stats_mode=diff[p];"
-                    f"[s1][p]paletteuse=dither={dither}"
-                )
-                cmd = [*base_in, "-filter_complex", fc, "-loop", str(loop), str(out_path)]
-            _run_ffmpeg(cmd)
-
-        with Image.open(out_path) as gif_img:
-            n_frames = getattr(gif_img, "n_frames", 1)
-            gw, gh = gif_img.size
-        return ToolOutput(
-            files=[out_path],
-            data={
-                "width": gw,
-                "height": gh,
-                "fps": fps,
-                "loop": loop,
-                "dither": dither,
-                "text": text or None,
-                "frames": n_frames,
-                "size_bytes": out_path.stat().st_size,
-            },
-        )
-
-
-# ---------- 6. extract-audio ----------
+# ---------- 5. extract-audio ----------
 
 
 class ExtractAudioTool(_FfmpegTool):
@@ -1069,7 +904,7 @@ class ExtractAudioTool(_FfmpegTool):
         )
 
 
-# ---------- 7. audio-separate ----------
+# ---------- 6. audio-separate ----------
 
 
 class AudioSeparateTool(_FfmpegTool):
@@ -1172,142 +1007,7 @@ class AudioSeparateTool(_FfmpegTool):
         )
 
 
-# ---------- 8. green-screen ----------
-
-
-class GreenScreenTool(_FfmpegTool):
-    name: ClassVar[str] = "green-screen"
-    category: ClassVar[str] = "video"
-    summary: ClassVar[str] = (
-        "Key out a green/blue screen with chromakey/colorkey + spill suppression and replace the background."
-    )
-    inputs: ClassVar[dict[str, str]] = {"video": "video/*", "background": "image/*,video/* (optional)"}
-    params_schema: ClassVar[dict[str, Any]] = {
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {
-            "key_mode": {"type": "string", "enum": ["chromakey", "colorkey"], "default": "chromakey"},
-            "color": {"type": "string", "default": "#00ff00", "description": "Key color hex (#00ff00, #0000ff, etc.)."},
-            "similarity": {"type": "number", "minimum": 0.01, "maximum": 1.0, "default": 0.25},
-            "blend": {"type": "number", "minimum": 0.0, "maximum": 1.0, "default": 0.08},
-            "despill": {"type": "boolean", "default": True},
-            "despill_mix": {"type": "number", "minimum": 0.0, "maximum": 1.0, "default": 0.5},
-            "bg_color": {
-                "type": "string",
-                "default": "#000000",
-                "description": "Solid replacement color when no background input is supplied.",
-            },
-        },
-    }
-
-    def validate(self, inputs: dict[str, Path], params: dict[str, Any]) -> None:
-        _validate_params(params, self.params_schema)
-        src = _require_input(inputs, "video", aliases=("media",))
-        _normalize_color_hex(str(params.get("color", "#00ff00")), "params.color")
-        _normalize_color_hex(str(params.get("bg_color", "#000000")), "params.bg_color")
-        info = _probe(src, "inputs.video")
-        if _video_stream(info) is None:
-            raise ToolInputError([{"path": "inputs.video", "message": "input has no video stream"}])
-        bg = inputs.get("background")
-        if bg is not None:
-            bg_path = Path(bg)
-            if not bg_path.is_file():
-                raise ToolInputError([{"path": "inputs.background", "message": f"background not found: {bg_path}"}])
-
-    @staticmethod
-    def _is_image_file(path: Path) -> bool:
-        try:
-            with Image.open(path) as img:
-                img.verify()
-            return True
-        except Exception:  # noqa: BLE001
-            return False
-
-    def run(self, inputs: dict[str, Path], params: dict[str, Any], out_dir: Path) -> ToolOutput:
-        self.validate(inputs, params)
-        src = _require_input(inputs, "video", aliases=("media",))
-        out_dir.mkdir(parents=True, exist_ok=True)
-        info = _probe(src, "inputs.video")
-        v = _video_stream(info) or {}
-        width = _ensure_even(int(v.get("width") or 640))
-        height = _ensure_even(int(v.get("height") or 360))
-        fps = max(1, round(_stream_fps(v, 30.0)))
-        dur = max(0.1, _duration_s(info))
-        has_audio = bool(_audio_streams(info))
-
-        key_mode = str(params.get("key_mode", "chromakey"))
-        key_hex = _normalize_color_hex(str(params.get("color", "#00ff00")), "params.color")
-        bg_hex = _normalize_color_hex(str(params.get("bg_color", "#000000")), "params.bg_color")
-        similarity = float(params.get("similarity", 0.25))
-        blend = float(params.get("blend", 0.08))
-        despill = bool(params.get("despill", True))
-        despill_mix = float(params.get("despill_mix", 0.5))
-
-        g_val = int(key_hex[2:4], 16)
-        b_val = int(key_hex[4:6], 16)
-        despill_type = "blue" if b_val > g_val else "green"
-
-        fg_chain = f"[0:v]format=rgba,{key_mode}=0x{key_hex}:{similarity:.4f}:{blend:.4f}"
-        if despill:
-            fg_chain += f",despill=type={despill_type}:mix={despill_mix:.4f}"
-        fg_chain += "[fg]"
-
-        bg_input = inputs.get("background")
-        cmd: list[str] = ["-i", str(src)]
-        if bg_input is not None:
-            bg_path = Path(bg_input)
-            if self._is_image_file(bg_path):
-                bg_type = "image"
-                cmd += ["-loop", "1", "-i", str(bg_path)]
-            else:
-                bg_type = "video"
-                cmd += ["-stream_loop", "-1", "-i", str(bg_path)]
-            bg_chain = (
-                f"[1:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
-                f"crop={width}:{height},setsar=1,fps=fps={fps},format=rgba[bg]"
-            )
-            fc = f"{bg_chain};{fg_chain};[bg][fg]overlay=0:0:shortest=1:format=auto,format=yuv420p[vout]"
-        else:
-            bg_type = "color"
-            bg_chain = f"color=c=0x{bg_hex}:s={width}x{height}:r={fps}:d={dur + 1.0:.4f},format=rgba[bg]"
-            fc = f"{bg_chain};{fg_chain};[bg][fg]overlay=0:0:shortest=1:format=auto,format=yuv420p[vout]"
-
-        out_path = out_dir / "keyed.mp4"
-        cmd += ["-filter_complex", fc, "-map", "[vout]"]
-        if has_audio:
-            cmd += ["-map", "0:a:0", "-c:a", "aac", "-b:a", "160k"]
-        cmd += [
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "20",
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-            str(out_path),
-        ]
-        _run_ffmpeg(cmd)
-        out_info = _probe(out_path, "output")
-        return ToolOutput(
-            files=[out_path],
-            data={
-                "key_mode": key_mode,
-                "color": f"#{key_hex}",
-                "despill": despill,
-                "despill_type": despill_type if despill else None,
-                "background_type": bg_type,
-                "width": width,
-                "height": height,
-                "output_duration_s": round(_duration_s(out_info), 4),
-                "size_bytes": out_path.stat().st_size,
-            },
-        )
-
-
-# ---------- 9. color-correct ----------
+# ---------- 7. color-correct ----------
 
 
 class ColorCorrectTool(_FfmpegTool):
@@ -1472,7 +1172,7 @@ class ColorCorrectTool(_FfmpegTool):
         )
 
 
-# ---------- 10. video-diff ----------
+# ---------- 8. video-diff ----------
 
 
 _SSIM_LINE_RE = re.compile(r"n:(\d+)\s+.*?All:([0-9.]+)")
@@ -1625,302 +1325,3 @@ class VideoDiffTool(_FfmpegTool):
         summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         files.append(summary_path)
         return ToolOutput(files=files, data=summary)
-
-
-# ---------- 11. safe-zone-check ----------
-
-# Platform UI exclusion zones as fractional (x0, y0, x1, y1) rectangles on a 9:16 frame.
-_PLATFORM_UNSAFE_ZONES: dict[str, list[dict[str, Any]]] = {
-    "tiktok": [
-        {"name": "top_nav", "box": (0.0, 0.0, 1.0, 0.12), "reason": "TikTok top navigation & Following/For You tabs"},
-        {
-            "name": "right_actions",
-            "box": (0.84, 0.42, 1.0, 0.78),
-            "reason": "TikTok profile, like, comment, share icons",
-        },
-        {"name": "bottom_caption", "box": (0.0, 0.78, 1.0, 1.0), "reason": "TikTok username, caption & audio ticker"},
-    ],
-    "reels": [
-        {"name": "top_header", "box": (0.0, 0.0, 1.0, 0.13), "reason": "Instagram Reels camera & header bar"},
-        {
-            "name": "right_actions",
-            "box": (0.83, 0.48, 1.0, 0.77),
-            "reason": "Instagram Reels like, comment, share icons",
-        },
-        {
-            "name": "bottom_caption",
-            "box": (0.0, 0.77, 1.0, 1.0),
-            "reason": "Instagram Reels handle, caption & audio bar",
-        },
-    ],
-    "shorts": [
-        {"name": "top_header", "box": (0.0, 0.0, 1.0, 0.11), "reason": "YouTube Shorts search & menu bar"},
-        {
-            "name": "right_actions",
-            "box": (0.85, 0.45, 1.0, 0.80),
-            "reason": "YouTube Shorts like, dislike, comment rail",
-        },
-        {"name": "bottom_title", "box": (0.0, 0.80, 1.0, 1.0), "reason": "YouTube Shorts channel, subscribe & title"},
-    ],
-    "all": [
-        {
-            "name": "top_ui",
-            "box": (0.0, 0.0, 1.0, max(0.13, DEFAULT_SAFE_ZONE["top"])),
-            "reason": "Combined top UI exclusion zone (TikTok/Reels/Shorts)",
-        },
-        {
-            "name": "right_ui",
-            "box": (min(0.83, 1.0 - DEFAULT_SAFE_ZONE["right"]), 0.42, 1.0, 0.77),
-            "reason": "Combined right action rail (TikTok/Reels/Shorts)",
-        },
-        {
-            "name": "bottom_ui",
-            "box": (0.0, min(0.77, 1.0 - DEFAULT_SAFE_ZONE["bottom"]), 1.0, 1.0),
-            "reason": "Combined bottom caption & controls zone (TikTok/Reels/Shorts)",
-        },
-    ],
-}
-
-
-def _boxes_overlap(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bool:
-    return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
-
-
-class SafeZoneCheckTool(_FfmpegTool):
-    name: ClassVar[str] = "safe-zone-check"
-    category: ClassVar[str] = "video"
-    summary: ClassVar[str] = (
-        "Check TikTok/Reels/Shorts UI safe zones, detect content/text/faces in unsafe regions, and output overlay PNG."
-    )
-    inputs: ClassVar[dict[str, str]] = {"media": "video/*,image/*"}
-    params_schema: ClassVar[dict[str, Any]] = {
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {
-            "platform": {"type": "string", "enum": ["tiktok", "reels", "shorts", "all"], "default": "tiktok"},
-            "sample_time_s": {"type": "number", "minimum": 0.0},
-            "detect_faces": {"type": "boolean", "default": True},
-            "detect_text": {"type": "boolean", "default": True},
-        },
-    }
-
-    @staticmethod
-    def _is_image(path: Path) -> bool:
-        try:
-            with Image.open(path) as img:
-                img.verify()
-            return True
-        except Exception:  # noqa: BLE001
-            return False
-
-    def validate(self, inputs: dict[str, Path], params: dict[str, Any]) -> None:
-        _validate_params(params, self.params_schema)
-        src = _require_input(inputs, "media", aliases=("video", "image"))
-        if not self._is_image(src):
-            info = _probe(src, "inputs.media")
-            if _video_stream(info) is None:
-                raise ToolInputError(
-                    [{"path": "inputs.media", "message": "input is neither a readable image nor video"}]
-                )
-
-    def _load_frame(self, src: Path, sample_time_s: float | None) -> tuple[Image.Image, float | None]:
-        if self._is_image(src):
-            with Image.open(src) as img:
-                return img.convert("RGB"), None
-        info = _probe(src, "inputs.media")
-        dur = _duration_s(info)
-        t = sample_time_s if sample_time_s is not None else (dur / 2.0 if dur > 0 else 0.0)
-        if dur > 0:
-            t = min(max(0.0, t), max(0.0, dur - 0.02))
-        with tempfile.TemporaryDirectory(prefix="safe-zone-") as tmp:
-            frame_png = Path(tmp) / "frame.png"
-            _run_ffmpeg(["-ss", f"{t:.4f}", "-i", str(src), "-frames:v", "1", str(frame_png)])
-            if not frame_png.is_file():
-                raise RuntimeError("failed to extract frame for safe-zone check")
-            with Image.open(frame_png) as img:
-                return img.convert("RGB"), round(t, 4)
-
-    @staticmethod
-    def _detect_faces_optional(rgb: np.ndarray) -> tuple[list[tuple[int, int, int, int]], str | None]:
-        if importlib.util.find_spec("cv2") is None:
-            return [], None
-        import cv2  # type: ignore[import-not-found]
-
-        cascade_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
-        if not cascade_path.is_file():
-            return [], None
-        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-        clf = cv2.CascadeClassifier(str(cascade_path))
-        rects = clf.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(24, 24))
-        boxes = [(int(x), int(y), int(x + w), int(y + h)) for (x, y, w, h) in rects]
-        return boxes, "opencv_haar"
-
-    @staticmethod
-    def _detect_text_optional(img: Image.Image) -> tuple[list[tuple[int, int, int, int, str]], str | None]:
-        if importlib.util.find_spec("pytesseract") is None or shutil.which("tesseract") is None:
-            return [], None
-        import pytesseract  # type: ignore[import-not-found]
-
-        data = pytesseract.image_to_data(img, output_type=pytesseract.Output.DICT)
-        boxes: list[tuple[int, int, int, int, str]] = []
-        for i, txt in enumerate(data.get("text") or []):
-            word = str(txt or "").strip()
-            conf = float(data["conf"][i]) if str(data["conf"][i]).lstrip("-").isdigit() else -1.0
-            if word and conf >= 40:
-                x, y, w, h = int(data["left"][i]), int(data["top"][i]), int(data["width"][i]), int(data["height"][i])
-                boxes.append((x, y, x + w, y + h, word))
-        return boxes, "pytesseract"
-
-    @staticmethod
-    def _detect_high_contrast_regions(rgb: np.ndarray, unsafe_rects: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Heuristic text/graphic contrast detector in unsafe regions when OCR is unavailable."""
-        gray = (0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]).astype(np.float32)
-        gx = np.abs(np.diff(gray, axis=1, prepend=gray[:, :1]))
-        gy = np.abs(np.diff(gray, axis=0, prepend=gray[:1, :]))
-        edges = (gx + gy) > 60.0
-
-        hits: list[dict[str, Any]] = []
-        for region in unsafe_rects:
-            x0, y0, x1, y1 = region["px_box"]
-            crop = edges[y0:y1, x0:x1]
-            if crop.size == 0:
-                continue
-            density = float(crop.mean())
-            if density >= 0.03:
-                ys, xs = np.nonzero(crop)
-                bx0, by0 = x0 + int(xs.min()), y0 + int(ys.min())
-                bx1, by1 = x0 + int(xs.max()) + 1, y0 + int(ys.max()) + 1
-                hits.append(
-                    {
-                        "kind": "text_or_graphic",
-                        "detector": "heuristic_edge_contrast",
-                        "zone": region["name"],
-                        "box": [bx0, by0, bx1, by1],
-                        "edge_density": round(density, 4),
-                    }
-                )
-        return hits
-
-    def run(self, inputs: dict[str, Path], params: dict[str, Any], out_dir: Path) -> ToolOutput:
-        self.validate(inputs, params)
-        src = _require_input(inputs, "media", aliases=("video", "image"))
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        platform = str(params.get("platform", "tiktok"))
-        detect_faces = bool(params.get("detect_faces", True))
-        detect_text = bool(params.get("detect_text", True))
-        sample_time = params.get("sample_time_s")
-        frame, sampled_at = self._load_frame(src, float(sample_time) if sample_time is not None else None)
-        w, h = frame.size
-        rgb = np.asarray(frame, dtype=np.uint8)
-
-        unsafe_defs = _PLATFORM_UNSAFE_ZONES[platform]
-        unsafe_rects: list[dict[str, Any]] = []
-        for u in unsafe_defs:
-            fx0, fy0, fx1, fy1 = u["box"]
-            px_box = (round(w * fx0), round(h * fy0), round(w * fx1), round(h * fy1))
-            unsafe_rects.append({"name": u["name"], "reason": u["reason"], "px_box": px_box})
-
-        top_cut = max(
-            (r["px_box"][3] for r in unsafe_rects if r["px_box"][1] == 0 and r["px_box"][3] < h // 2), default=0
-        )
-        bottom_cut = min(
-            (r["px_box"][1] for r in unsafe_rects if r["px_box"][3] == h and r["px_box"][1] > h // 2), default=h
-        )
-        right_cut = min(
-            (r["px_box"][0] for r in unsafe_rects if r["px_box"][2] == w and r["px_box"][0] > w // 2), default=w
-        )
-        safe_box_px = [0, top_cut, right_cut, bottom_cut]
-
-        detections: list[dict[str, Any]] = []
-        warnings: list[dict[str, Any]] = []
-        detectors_used: list[str] = []
-
-        if detect_faces:
-            face_boxes, face_det = self._detect_faces_optional(rgb)
-            if face_det:
-                detectors_used.append(face_det)
-            for fb in face_boxes:
-                for u in unsafe_rects:
-                    if _boxes_overlap(fb, u["px_box"]):
-                        item = {"kind": "face", "detector": face_det, "zone": u["name"], "box": list(fb)}
-                        detections.append(item)
-                        warnings.append(
-                            {
-                                "zone": u["name"],
-                                "kind": "face",
-                                "message": f"Face detected inside unsafe zone '{u['name']}' ({u['reason']}).",
-                                "box": list(fb),
-                            }
-                        )
-
-        if detect_text:
-            ocr_boxes, ocr_det = self._detect_text_optional(frame)
-            if ocr_det:
-                detectors_used.append(ocr_det)
-                for x0, y0, x1, y1, word in ocr_boxes:
-                    tb = (x0, y0, x1, y1)
-                    for u in unsafe_rects:
-                        if _boxes_overlap(tb, u["px_box"]):
-                            detections.append(
-                                {"kind": "text", "detector": ocr_det, "zone": u["name"], "box": list(tb), "text": word}
-                            )
-                            warnings.append(
-                                {
-                                    "zone": u["name"],
-                                    "kind": "text",
-                                    "message": f"Text {word!r} overlaps unsafe zone '{u['name']}' ({u['reason']}).",
-                                    "box": list(tb),
-                                }
-                            )
-            else:
-                detectors_used.append("heuristic_edge_contrast")
-                for hit in self._detect_high_contrast_regions(rgb, unsafe_rects):
-                    detections.append(hit)
-                    u_reason = next((u["reason"] for u in unsafe_rects if u["name"] == hit["zone"]), hit["zone"])
-                    warnings.append(
-                        {
-                            "zone": hit["zone"],
-                            "kind": hit["kind"],
-                            "message": (
-                                f"High-contrast text/graphic activity (density {hit['edge_density']:.1%}) "
-                                f"inside unsafe zone '{hit['zone']}' ({u_reason})."
-                            ),
-                            "box": hit["box"],
-                        }
-                    )
-
-        # Render overlay PNG
-        overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(overlay)
-        font_sz = max(12, min(28, w // 32))
-        font: Any = ImageFont.truetype(str(FONT_PATH), font_sz) if FONT_PATH.is_file() else ImageFont.load_default()
-        for u in unsafe_rects:
-            x0, y0, x1, y1 = u["px_box"]
-            draw.rectangle([x0, y0, x1, y1], fill=(220, 38, 38, 90), outline=(239, 68, 68, 220), width=2)
-            draw.text((x0 + 6, y0 + 6), u["name"].upper(), font=font, fill=(255, 255, 255, 230))
-        draw.rectangle(safe_box_px, outline=(34, 197, 94, 240), width=3)
-        for det in detections:
-            draw.rectangle(det["box"], outline=(250, 204, 21, 255), width=3)
-
-        composed = Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
-        out_path = out_dir / "safe_zone_overlay.png"
-        composed.save(out_path, format="PNG")
-
-        return ToolOutput(
-            files=[out_path],
-            data={
-                "platform": platform,
-                "width": w,
-                "height": h,
-                "sampled_at_s": sampled_at,
-                "safe_box": safe_box_px,
-                "unsafe_regions": [
-                    {"name": u["name"], "box": list(u["px_box"]), "reason": u["reason"]} for u in unsafe_rects
-                ],
-                "detectors": detectors_used,
-                "detections": detections,
-                "warnings": warnings,
-                "ok": len(warnings) == 0,
-            },
-        )

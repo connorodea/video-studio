@@ -9,19 +9,15 @@ Endpoints:
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import hmac
-import json
 import logging
 import mimetypes
 import shutil
 import tempfile
-import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -39,10 +35,16 @@ from video_studio.db import ApiKey, Job, JobStatus, Upload, UploadStatus, hash_k
 from video_studio.observability import audit
 from video_studio.providers.base import ProviderError
 from video_studio.providers.netguard import require_public_https
+from video_studio.render import RenderError
 from video_studio.storage import SigningError, check_writable, job_dir
+from video_studio.storage import sign as sign_download
+from video_studio.storage import verify as verify_download
 from video_studio.tools.base import Tool, ToolInputError
 from video_studio.tools.registry import TOOLS, get_tool
 from video_studio.tools.video_basic import _validate_params
+
+if TYPE_CHECKING:
+    from video_studio.studio.jobs import Context
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -109,54 +111,7 @@ def _get_or_404(name: str) -> Tool:
     return get_tool(name)
 
 
-# ---------- signed file tokens (independent of fixed storage.DOWNLOADABLE allowlist) ----------
-
-
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
-def _unb64(text: str) -> bytes:
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-
-
-def sign_tool_file(
-    secret: str, tenant_id: uuid.UUID, job_id: uuid.UUID, filename: str, ttl_s: int, now: float | None = None
-) -> str:
-    if not secret:
-        raise SigningError("signing secret is not configured")
-    if Path(filename).name != filename or filename in {"", ".", ".."}:
-        raise SigningError(f"invalid tool filename: {filename!r}")
-    exp = int((now if now is not None else time.time()) + ttl_s)
-    payload = json.dumps(
-        {"t": str(tenant_id), "j": str(job_id), "f": filename, "e": exp, "k": TOOL_RUN_KIND},
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode()
-    mac = hmac.new(secret.encode(), payload, hashlib.sha256).digest()
-    return f"{_b64(payload)}.{_b64(mac)}"
-
-
-def verify_tool_file(secret: str, token: str, now: float | None = None) -> tuple[uuid.UUID, uuid.UUID, str]:
-    if not secret:
-        raise SigningError("signing secret is not configured")
-    try:
-        p64, m64 = token.split(".", 1)
-        payload, mac = _unb64(p64), _unb64(m64)
-    except (ValueError, base64.binascii.Error) as exc:
-        raise SigningError("malformed token") from exc
-    expected = hmac.new(secret.encode(), payload, hashlib.sha256).digest()
-    if not hmac.compare_digest(mac, expected):
-        raise SigningError("bad signature")
-    data = json.loads(payload)
-    if data.get("k") != TOOL_RUN_KIND:
-        raise SigningError("wrong token kind")
-    if data["e"] < (now if now is not None else time.time()):
-        raise SigningError("token expired")
-    filename = str(data.get("f") or "")
-    if Path(filename).name != filename or filename in {"", ".", ".."}:
-        raise SigningError("invalid filename")
-    return uuid.UUID(data["t"]), uuid.UUID(data["j"]), filename
+# ---------- signed file links (via storage.sign / storage.verify with kind=TOOL_RUN_KIND) ----------
 
 
 def tool_job_files(job: Job, tenant_id: uuid.UUID) -> DownloadLinks:
@@ -167,7 +122,7 @@ def tool_job_files(job: Job, tenant_id: uuid.UUID) -> DownloadLinks:
     try:
         links = {}
         for name in files:
-            tok = sign_tool_file(s.signing_secret, tenant_id, job.id, name, s.signed_url_ttl_s)
+            tok = sign_download(s.signing_secret, tenant_id, job.id, name, s.signed_url_ttl_s, kind=TOOL_RUN_KIND)
             links[name] = f"{base}/v1/tools/runs/{job.id}/files/{quote(name, safe='')}?token={tok}"
     except SigningError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "downloads are not configured") from exc
@@ -337,72 +292,57 @@ def _persist_output_assets(tenant_id: uuid.UUID, settings: Settings, files: list
     return assets
 
 
-# ---------- worker entry point ----------
+# ---------- worker entry point (called via video_studio.studio.jobs.RUNNERS["tool_run"]) ----------
 
 
-def run_tool_job(job: Job, settings: Settings, final_attempt: bool) -> JobStatus:
-    """Execute one claimed `tool_run` job inside the worker."""
-    opts = job.options or {}
+def run_tool_context(ctx: Context) -> dict[str, Any]:
+    """Execute one claimed `tool_run` job through the shared `studio.jobs` runner registry."""
+    opts = ctx.options
     tool_name = str(opts.get("tool") or "")
     params = dict(opts.get("params") or {})
     input_refs = dict(opts.get("inputs") or {})
-    out_dir = job_dir(settings.data_dir, job.tenant_id, job.id)
+    out_dir = ctx.dir
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    status_out: JobStatus = JobStatus.SUCCEEDED
-    result: dict[str, Any] | None = None
-    error: str | None = None
-
+    ctx.stage("prepare", 0.05, f"preparing {tool_name}")
     try:
         if tool_name not in TOOLS:
             raise ToolInputError([{"path": "tool", "message": f"unknown tool: {tool_name}"}])
         tool = get_tool(tool_name)
         ok, reason = tool.available()
         if not ok:
-            raise RuntimeError(f"tool {tool_name} unavailable: {reason}")
-        with tempfile.TemporaryDirectory(prefix="tool-in-", dir=out_dir) as scratch_str:
-            resolved = _resolve_inputs(job.tenant_id, settings, input_refs, Path(scratch_str))
+            raise RenderError(f"tool {tool_name} unavailable: {reason}")
+        work_dir = out_dir / "work"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="tool-in-", dir=work_dir) as scratch_str:
+            resolved = _resolve_inputs(ctx.job.tenant_id, ctx.settings, input_refs, Path(scratch_str))
             tool.validate(resolved, params)
+            ctx.stage("run", 0.25, f"running {tool_name}")
             output = tool.run(resolved, params, out_dir)
-        out_files = [f for f in output.files if f.is_file()]
-        assets = _persist_output_assets(job.tenant_id, settings, out_files)
-        result = {
-            "tool": tool_name,
-            "data": output.data,
-            "files": [f.name for f in out_files],
-            "assets": assets,
-            "ai_generated": bool(tool.needs_consent),
-        }
-        if opts.get("consent_attestation"):
-            result["consent_attestation"] = opts["consent_attestation"]
-        if opts.get("rights_attestation"):
-            result["rights_attestation"] = opts["rights_attestation"]
-        dur_s = output.data.get("output_duration_s") or output.data.get("duration_s")
-        if isinstance(dur_s, (int, float)) and dur_s > 0:
-            result["duration_ms"] = round(float(dur_s) * 1000)
-    except ToolInputError as exc:
-        status_out, error = JobStatus.FAILED, str(exc)[:2000]
-    except Exception as exc:  # noqa: BLE001
-        log.exception("tool_run %s failed for job %s", tool_name, job.id)
-        status_out, error = JobStatus.FAILED, str(exc)[:2000] or f"{type(exc).__name__}"
+    except (RenderError, ProviderError):
+        raise
+    except (ToolInputError, RuntimeError) as exc:
+        raise RenderError(str(exc)[:2000]) from exc
 
-    with session_scope() as db:
-        active = db.scalar(select(Job).where(Job.id == job.id, Job.tenant_id == job.tenant_id).with_for_update())
-        if active is None:
-            return JobStatus.FAILED
-        if active.attempts != job.attempts or active.status != JobStatus.RUNNING:
-            return active.status
-        if active.cancel_requested:
-            status_out, error = JobStatus.CANCELLED, None
-        active.status = status_out
-        active.error = error
-        active.finished_at = utcnow()
-        if status_out == JobStatus.SUCCEEDED:
-            active.result = result
-            active.stage = None
-            active.progress = 1.0
-            active.detail = "done"
-    return status_out
+    ctx.stage("persist", 0.85, "persisting output assets")
+    out_files = [f for f in output.files if f.is_file()]
+    assets = _persist_output_assets(ctx.job.tenant_id, ctx.settings, out_files)
+    result: dict[str, Any] = {
+        "tool": tool_name,
+        "data": output.data,
+        "files": [f.name for f in out_files],
+        "assets": assets,
+        "ai_generated": bool(tool.needs_consent),
+        "usage": [],
+    }
+    if opts.get("consent_attestation"):
+        result["consent_attestation"] = opts["consent_attestation"]
+    if opts.get("rights_attestation"):
+        result["rights_attestation"] = opts["rights_attestation"]
+    dur_s = output.data.get("output_duration_s") or output.data.get("duration_s")
+    if isinstance(dur_s, (int, float)) and dur_s > 0:
+        result["duration_ms"] = round(float(dur_s) * 1000)
+    return result
 
 
 # ---------- HTTP routes ----------
@@ -505,7 +445,7 @@ def download_tool_file(
     tenant_id: uuid.UUID
     if token:
         try:
-            tok_tenant, tok_job, tok_name = verify_tool_file(s.signing_secret, token)
+            tok_tenant, tok_job, tok_name = verify_download(s.signing_secret, token, kind=TOOL_RUN_KIND)
         except SigningError as exc:
             raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
         if tok_job != job_id or tok_name != filename:

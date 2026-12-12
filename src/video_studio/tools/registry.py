@@ -12,13 +12,10 @@ TOOLS: dict[str, str] = {
     "clip-merge": "video_studio.tools.video_basic:ClipMergeTool",
     "speed-ramp": "video_studio.tools.video_basic:SpeedRampTool",
     "frame-extract": "video_studio.tools.video_basic:FrameExtractTool",
-    "gif-studio": "video_studio.tools.video_basic:GifStudioTool",
     "extract-audio": "video_studio.tools.video_basic:ExtractAudioTool",
     "audio-separate": "video_studio.tools.video_basic:AudioSeparateTool",
-    "green-screen": "video_studio.tools.video_basic:GreenScreenTool",
     "color-correct": "video_studio.tools.video_basic:ColorCorrectTool",
     "video-diff": "video_studio.tools.video_basic:VideoDiffTool",
-    "safe-zone-check": "video_studio.tools.video_basic:SafeZoneCheckTool",
 }
 # fmt: on
 

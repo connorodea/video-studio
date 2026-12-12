@@ -1,4 +1,4 @@
-"""Unit & ffmpeg integration tests for all 11 CPU media tools in `video_studio.tools.video_basic`."""
+"""Unit & ffmpeg integration tests for all 8 CPU media tools in `video_studio.tools.video_basic`."""
 
 from __future__ import annotations
 
@@ -7,9 +7,8 @@ import subprocess
 from pathlib import Path
 
 import jsonschema
-import numpy as np
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from video_studio.tools import TOOLS, get_tool
 from video_studio.tools.base import ToolInputError
@@ -19,14 +18,12 @@ EXPECTED_TOOLS = (
     "clip-merge",
     "speed-ramp",
     "frame-extract",
-    "gif-studio",
     "extract-audio",
     "audio-separate",
-    "green-screen",
     "color-correct",
     "video-diff",
-    "safe-zone-check",
 )
+REMOVED_OVERLAPPING_TOOLS = ("gif-studio", "green-screen", "safe-zone-check")
 
 
 def _ff(args: list[str]) -> None:
@@ -150,37 +147,6 @@ def media_fixtures(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         ]
     )
 
-    # Green screen clip: solid bright green with a red center square
-    gs_img = Image.new("RGB", (160, 120), (0, 255, 0))
-    draw = ImageDraw.Draw(gs_img)
-    draw.rectangle([50, 35, 110, 85], fill=(220, 20, 20))
-    gs_png = root / "gs_frame.png"
-    gs_img.save(gs_png)
-    gs_clip = root / "greenscreen.mp4"
-    _ff(
-        [
-            "-loop",
-            "1",
-            "-i",
-            str(gs_png),
-            "-t",
-            "1.0",
-            "-r",
-            "15",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-pix_fmt",
-            "yuv420p",
-            str(gs_clip),
-        ]
-    )
-
-    # Solid yellow background image for green-screen replacement
-    bg_img = root / "bg_yellow.png"
-    Image.new("RGB", (160, 120), (240, 220, 30)).save(bg_img)
-
     # Minimal valid 2x2x2 .cube LUT (slight warm shift)
     lut_file = root / "warm.cube"
     lut_file.write_text(
@@ -203,14 +169,14 @@ def media_fixtures(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         "clip_red": clip_red,
         "two_scene": two_scene,
         "multi_track": multi_track,
-        "greenscreen": gs_clip,
-        "bg_img": bg_img,
         "lut": lut_file,
     }
 
 
 def test_registry_schemas_and_docs():
     docs = (Path(__file__).resolve().parents[1] / "docs" / "TOOLS.md").read_text(encoding="utf-8")
+    for removed in REMOVED_OVERLAPPING_TOOLS:
+        assert removed not in TOOLS
     for name in EXPECTED_TOOLS:
         assert name in TOOLS
         tool = get_tool(name)
@@ -223,6 +189,23 @@ def test_registry_schemas_and_docs():
         ok, _ = tool.available()
         assert ok is True
         assert f"`{name}`" in docs
+    assert "agent/tools.py" in docs
+
+
+def test_video_basic_reuses_render_helpers(monkeypatch, media_fixtures):
+    from video_studio.tools import video_basic
+
+    called = {"probe": 0}
+    real_probe = video_basic.render_probe
+
+    def _spy_probe(path: Path) -> dict:
+        called["probe"] += 1
+        return real_probe(path)
+
+    monkeypatch.setattr(video_basic, "render_probe", _spy_probe)
+    info = video_basic._probe(media_fixtures["clip_a"])
+    assert called["probe"] == 1
+    assert "streams" in info
 
 
 def test_video_trim_reencode_and_copy_and_validation(media_fixtures, tmp_path):
@@ -319,19 +302,6 @@ def test_frame_extract_all_modes(media_fixtures, tmp_path):
     assert out_sc.data["count"] >= 2
 
 
-def test_gif_studio_with_text_overlay(media_fixtures, tmp_path):
-    tool = get_tool("gif-studio")
-    out = tool.run(
-        {"video": media_fixtures["clip_a"]},
-        {"fps": 8, "width": 120, "loop": 0, "duration_s": 0.8, "text": "DEMO", "text_position": "bottom"},
-        tmp_path / "gif",
-    )
-    assert out.files[0].name == "output.gif" and out.files[0].is_file()
-    assert out.data["width"] == 120
-    assert out.data["frames"] >= 2
-    assert out.data["text"] == "DEMO"
-
-
 @pytest.mark.parametrize("fmt", ["mp3", "wav", "aac"])
 def test_extract_audio_formats(media_fixtures, tmp_path, fmt):
     tool = get_tool("extract-audio")
@@ -356,31 +326,6 @@ def test_audio_separate_channels_and_tracks(media_fixtures, tmp_path):
     out_tr = tool.run({"media": media_fixtures["multi_track"]}, {"mode": "tracks", "format": "wav"}, tmp_path / "tr")
     assert out_tr.data["track_count"] == 2
     assert len(out_tr.files) == 2
-
-
-def test_green_screen_solid_color_and_image_bg(media_fixtures, tmp_path):
-    tool = get_tool("green-screen")
-    out_color = tool.run(
-        {"video": media_fixtures["greenscreen"]},
-        {"key_mode": "chromakey", "color": "#00ff00", "despill": True, "bg_color": "#0000ff"},
-        tmp_path / "gs-color",
-    )
-    assert out_color.files[0].is_file() and out_color.data["background_type"] == "color"
-    # Verify corner pixel became blue and center pixel remained red
-    probe_png = tmp_path / "gs_probe.png"
-    _ff(["-i", str(out_color.files[0]), "-frames:v", "1", str(probe_png)])
-    with Image.open(probe_png) as img:
-        corner = img.getpixel((5, 5))
-        center = img.getpixel((80, 60))
-    assert corner[2] > 180 and corner[1] < 60  # blue background
-    assert center[0] > 150 and center[2] < 80  # red subject kept
-
-    out_img = tool.run(
-        {"video": media_fixtures["greenscreen"], "background": media_fixtures["bg_img"]},
-        {"key_mode": "colorkey", "color": "#00ff00", "despill": False},
-        tmp_path / "gs-img",
-    )
-    assert out_img.files[0].is_file() and out_img.data["background_type"] == "image"
 
 
 def test_color_correct_filters_and_cube_lut(media_fixtures, tmp_path):
@@ -415,38 +360,3 @@ def test_video_diff_identical_and_different(media_fixtures, tmp_path):
     assert out_diff.data["all_identical"] is False
     assert out_diff.data["ssim_mean"] < 0.9
     assert any(f.name == "diff_heatmap.mp4" for f in out_diff.files)
-
-
-def test_safe_zone_check_warns_and_passes(media_fixtures, tmp_path):
-    tool = get_tool("safe-zone-check")
-    # 9:16 image with high-contrast stripes/text inside TikTok bottom_caption unsafe zone
-    bad_img = Image.new("RGB", (180, 320), (20, 20, 30))
-    draw = ImageDraw.Draw(bad_img)
-    for y in range(260, 310, 6):
-        draw.rectangle([10, y, 170, y + 2], fill=(255, 255, 255))
-    bad_path = tmp_path / "unsafe.png"
-    bad_img.save(bad_path)
-
-    out_bad = tool.run({"media": bad_path}, {"platform": "tiktok"}, tmp_path / "sz-bad")
-    assert out_bad.files[0].name == "safe_zone_overlay.png" and out_bad.files[0].is_file()
-    assert out_bad.data["ok"] is False
-    assert any(w["zone"] == "bottom_caption" for w in out_bad.data["warnings"])
-
-    # Clean image: activity only in center safe box
-    good_img = Image.new("RGB", (180, 320), (30, 30, 40))
-    draw2 = ImageDraw.Draw(good_img)
-    draw2.rectangle([30, 100, 120, 200], fill=(250, 250, 250))
-    good_path = tmp_path / "safe.png"
-    good_img.save(good_path)
-
-    out_good = tool.run({"media": good_path}, {"platform": "shorts"}, tmp_path / "sz-good")
-    assert out_good.data["ok"] is True
-    assert out_good.data["warnings"] == []
-
-    # Video input check
-    out_vid = tool.run(
-        {"media": media_fixtures["clip_b"]}, {"platform": "reels", "sample_time_s": 0.2}, tmp_path / "sz-v"
-    )
-    assert out_vid.files[0].is_file()
-    assert out_vid.data["sampled_at_s"] == pytest.approx(0.2, abs=0.05)
-    assert isinstance(np.asarray(Image.open(out_vid.files[0])), np.ndarray)

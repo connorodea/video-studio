@@ -62,7 +62,8 @@ def test_tools_list_and_show_auth_and_filter(client, make_tenant):
     r = client.get("/v1/tools", headers=headers)
     assert r.status_code == 200
     names = {item["name"] for item in r.json()}
-    assert {"video-trim", "clip-merge", "gif-studio", "extract-audio", "safe-zone-check"} <= names
+    assert {"video-trim", "clip-merge", "extract-audio", "color-correct", "video-diff"} <= names
+    assert "gif-studio" not in names and "green-screen" not in names and "safe-zone-check" not in names
 
     r_audio = client.get("/v1/tools?category=audio", headers=headers)
     assert r_audio.status_code == 200
@@ -208,3 +209,31 @@ def test_tools_run_enforces_consent_and_rights_gates(client, make_tenant, tmp_pa
         },
     )
     assert r_ok.status_code == 202
+
+
+def test_storage_sign_verify_tool_run_kind_isolation():
+    import uuid
+
+    from video_studio.storage import SigningError, sign, verify
+    from video_studio.studio import jobs as studio_jobs
+    from video_studio.tools_api import TOOL_RUN_KIND
+
+    assert TOOL_RUN_KIND in studio_jobs.KINDS
+    assert TOOL_RUN_KIND in studio_jobs.RUNNERS
+
+    tid, jid = uuid.uuid4(), uuid.uuid4()
+    tool_tok = sign("secret-key", tid, jid, "trimmed.mp4", 60, now=1000.0, kind=TOOL_RUN_KIND)
+    assert verify("secret-key", tool_tok, now=1010.0, kind=TOOL_RUN_KIND) == (tid, jid, "trimmed.mp4")
+
+    # Cross-kind confusion must be rejected in both directions
+    with pytest.raises(SigningError, match="wrong token kind"):
+        verify("secret-key", tool_tok, now=1010.0)
+    media_tok = sign("secret-key", tid, jid, "output.mp4", 60, now=1000.0)
+    with pytest.raises(SigningError, match="wrong token kind"):
+        verify("secret-key", media_tok, now=1010.0, kind=TOOL_RUN_KIND)
+
+    # Path traversal and expired tokens are rejected
+    with pytest.raises(SigningError):
+        sign("secret-key", tid, jid, "../escape.mp4", 60, kind=TOOL_RUN_KIND)
+    with pytest.raises(SigningError, match="expired"):
+        verify("secret-key", tool_tok, now=1061.0, kind=TOOL_RUN_KIND)

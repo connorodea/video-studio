@@ -75,20 +75,46 @@ def _unb64(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-def sign(secret: str, tenant_id: uuid.UUID, job_id: uuid.UUID, name: str, ttl_s: int, now: float | None = None) -> str:
+def _check_safe_name(name: str) -> None:
+    if not isinstance(name, str) or Path(name).name != name or name in {"", ".", ".."} or "/" in name or "\\" in name:
+        raise SigningError(f"{name!r} is not a valid filename")
+
+
+def sign(
+    secret: str,
+    tenant_id: uuid.UUID,
+    job_id: uuid.UUID,
+    name: str,
+    ttl_s: int,
+    now: float | None = None,
+    *,
+    kind: str | None = None,
+) -> str:
     if not secret:
         raise SigningError("signing secret is not configured")
-    if name not in DOWNLOADABLE:
-        raise SigningError(f"{name} is not downloadable")
+    if kind is None:
+        if name not in DOWNLOADABLE:
+            raise SigningError(f"{name} is not downloadable")
+    else:
+        if not isinstance(kind, str) or not kind.strip():
+            raise SigningError("token kind must be a non-empty string")
+        _check_safe_name(name)
     exp = int((now if now is not None else time.time()) + ttl_s)
-    payload = json.dumps(
-        {"t": str(tenant_id), "j": str(job_id), "n": name, "e": exp}, separators=(",", ":"), sort_keys=True
-    ).encode()
+    body: dict[str, object] = {"t": str(tenant_id), "j": str(job_id), "n": name, "e": exp}
+    if kind is not None:
+        body["k"] = kind
+    payload = json.dumps(body, separators=(",", ":"), sort_keys=True).encode()
     mac = hmac.new(secret.encode(), payload, hashlib.sha256).digest()
     return f"{_b64(payload)}.{_b64(mac)}"
 
 
-def verify(secret: str, token: str, now: float | None = None) -> tuple[uuid.UUID, uuid.UUID, str]:
+def verify(
+    secret: str,
+    token: str,
+    now: float | None = None,
+    *,
+    kind: str | None = None,
+) -> tuple[uuid.UUID, uuid.UUID, str]:
     if not secret:
         raise SigningError("signing secret is not configured")
     try:
@@ -100,11 +126,17 @@ def verify(secret: str, token: str, now: float | None = None) -> tuple[uuid.UUID
     if not hmac.compare_digest(mac, expected):
         raise SigningError("bad signature")
     data = json.loads(payload)
+    if data.get("k") != kind:
+        raise SigningError("wrong token kind")
     if data["e"] < (now if now is not None else time.time()):
         raise SigningError("token expired")
-    if data["n"] not in DOWNLOADABLE:
-        raise SigningError("file not downloadable")
-    return uuid.UUID(data["t"]), uuid.UUID(data["j"]), data["n"]
+    name = data["n"]
+    if kind is None:
+        if name not in DOWNLOADABLE:
+            raise SigningError("file not downloadable")
+    else:
+        _check_safe_name(name)
+    return uuid.UUID(data["t"]), uuid.UUID(data["j"]), name
 
 
 def purge_job_files(settings, tenant_id: uuid.UUID, job_id: uuid.UUID) -> None:

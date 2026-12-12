@@ -34,12 +34,12 @@ Delivery state: GET /v1/jobs/{{id}}/webhook.
 
 ## Media tools
 
-GET /v1/tools lists single-purpose media tools (video-trim, clip-merge, speed-ramp, frame-extract, gif-studio, extract-audio, audio-separate, green-screen, color-correct, video-diff, safe-zone-check) and their parameter JSON Schemas. GET /v1/tools/<name> inspects one tool. POST /v1/tools/<name>/runs queues an async worker job (202) and persists outputs as tenant assets downloadable via GET /v1/jobs/<id>/files. CLI: `video-studio tools list|show|run [--local] [--json]`. Details: docs/TOOLS.md.
+GET /v1/tools lists single-purpose media tools (video-trim, clip-merge, speed-ramp, frame-extract, extract-audio, audio-separate, color-correct, video-diff) and their parameter JSON Schemas. GET /v1/tools/<name> inspects one tool. POST /v1/tools/<name>/runs queues an async worker job (202) and persists outputs as tenant assets downloadable via GET /v1/jobs/<id>/files. CLI: `video-studio tools list|show|run [--local] [--json]`. Note: `src/video_studio/tools/` (media-processing tools) is distinct from `src/video_studio/agent/tools.py` (the conversational LLM agent's tool catalog). Details: docs/TOOLS.md.
 
 ## MCP
 
-The stdio MCP server has the video tools (create_job, job_status, job_files, list_templates, list_voices), the studio tools (upload_media, transcribe, edit_transcript, render, make_clips, wait_for_job ...), and media tools (tools_list, tools_run).
-Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_KEY, and run `video-studio-mcp`.
+The MCP server (`video-studio-mcp`, stdio by default or `--http --port 8765` for Streamable HTTP) exposes 141 tools covering videos (create_job, job_status, job_files, list_templates, list_voices, write_script, create_batch, create_experiment), drafts (create_draft, update_draft, render_draft), uploads (upload_file, list_uploads, create_caption_job), presets, clips (suggest_clips, make_clips), studio editing (upload_media, transcribe, edit_transcript, render, compose_project_sources, start_editing_workflow, wait_for_job), creative elements/renders/batches, conversational agent runs/schedules/memory, channels/publications, and media tools (tools_list, tools_run). Tool errors return structured JSON with `code` and `retryable`.
+Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_KEY, and run `video-studio-mcp`. See docs/MCP.md for the full REST-to-MCP coverage table.
 
 ## Docs
 

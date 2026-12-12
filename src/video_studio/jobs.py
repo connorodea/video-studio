@@ -597,11 +597,6 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
 
         with _Heartbeat(job.id, job.attempts):
             return run_claimed(job, settings, final_attempt)
-    if job.kind == "tool_run":
-        from video_studio.tools_api import run_tool_job
-
-        with _Heartbeat(job.id, job.attempts):
-            return run_tool_job(job, settings, final_attempt)
 
     directory = None
     last = {"t": 0.0, "p": -1.0}
