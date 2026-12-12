@@ -80,17 +80,18 @@ def _register_error_schemas(schema: dict) -> None:
 def _attach_error_schemas(op: dict, *, is_descript: bool) -> None:
     responses = op.setdefault("responses", {})
     if is_descript:
-        # DescriptRoute returns 400 for input errors. Keep intentional 422 operation responses.
+        # DescriptRoute returns 400 for input errors and publishes an exact Descript-compatible
+        # response map; strip FastAPI's auto-generated 422 without injecting extra 500/default entries.
         validation = responses.get("422", {}).get("content", {}).get("application/json", {})
         if validation.get("schema", {}).get("$ref") == "#/components/schemas/HTTPValidationError":
             del responses["422"]
-    else:
-        validation = responses.get("422", {}).get("content", {}).get("application/json", {})
-        if validation.get("schema", {}).get("$ref") == "#/components/schemas/HTTPValidationError":
-            responses["422"] = {"description": "Validation Error", "content": _error_content()}
-        for code, resp in list(responses.items()):
-            if code.isdigit() and 400 <= int(code) <= 599 and "content" not in resp:
-                resp["content"] = _error_content()
+        return
+    validation = responses.get("422", {}).get("content", {}).get("application/json", {})
+    if validation.get("schema", {}).get("$ref") == "#/components/schemas/HTTPValidationError":
+        responses["422"] = {"description": "Validation Error", "content": _error_content()}
+    for code, resp in list(responses.items()):
+        if code.isdigit() and 400 <= int(code) <= 599 and "content" not in resp:
+            resp["content"] = _error_content()
     for code, response in _universal_errors().items():
         responses.setdefault(code, response)
 

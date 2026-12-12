@@ -418,15 +418,23 @@ def test_openapi_declares_error_response_schema_on_all_routes():
         is_descript = path.startswith("/v1/descript/")
         for method, op in item.items():
             responses = op["responses"]
+            if is_descript:
+                # Descript compatibility routes preserve their published OpenAPI response set.
+                assert "500" not in responses, f"{method} {path} unexpectedly injected 500"
+                assert "default" not in responses, f"{method} {path} unexpectedly injected default"
+                for code in ("401", "429"):
+                    ref = responses[code]["content"]["application/json"]["schema"]["$ref"]
+                    assert ref == "#/components/schemas/DescriptError", f"{method} {path} {code} ref={ref}"
+                continue
             for code in ("500", "default"):
                 assert code in responses, f"{method} {path} missing {code} response"
                 ref = responses[code]["content"]["application/json"]["schema"]["$ref"]
                 assert ref == "#/components/schemas/ErrorResponse", f"{method} {path} {code} ref={ref}"
-            if not is_descript and path not in openapi_doc.PUBLIC_PATHS:
+            if path not in openapi_doc.PUBLIC_PATHS:
                 for code in ("401", "429"):
                     ref = responses[code]["content"]["application/json"]["schema"]["$ref"]
                     assert ref == "#/components/schemas/ErrorResponse", f"{method} {path} {code} ref={ref}"
-            if not is_descript and "422" in responses:
+            if "422" in responses:
                 ref = responses["422"]["content"]["application/json"]["schema"]["$ref"]
                 assert ref == "#/components/schemas/ErrorResponse", f"{method} {path} 422 ref={ref}"
 

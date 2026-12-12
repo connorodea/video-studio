@@ -103,5 +103,5 @@ Submitted values (`input`), Pydantic `ctx`, `url`, and unvalidated extra field n
 
 ## Notes on Compatibility Surfaces
 
-- **Descript compatibility adapter (`/v1/descript/*`)**: Preserves its `DescriptError` (`{"error": "<code_str>", "message": "..."}`) wire format for `400/401/403/404/409/429` responses per the Descript adapter contract, while unhandled `500` errors still return the uniform `ErrorResponse` envelope with `X-Request-ID`.
+- **Descript compatibility adapter (`/v1/descript/*`)**: Preserves its `DescriptError` (`{"error": "<code_str>", "message": "..."}`) wire format and published OpenAPI response set (without injecting extra `500`/`default` OpenAPI entries) for `400/401/403/404/409/429` responses per the Descript adapter contract, while unhandled runtime `500` errors still return the uniform `ErrorResponse` envelope with `X-Request-ID`.
 - **Readiness probe (`GET /ready`)**: Returns its dedicated health/dependency status object (`{"status": "degraded", "database": ..., "redis": ..., "storage": ..., "config": ...}`) on `503` so health checkers can inspect per-dependency status directly.
