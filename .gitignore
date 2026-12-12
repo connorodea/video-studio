@@ -67,3 +67,6 @@ web/next-env.d.ts
 web/test-results/
 web/playwright-report/
 videos/
+
+# Whop local pricing config (filled by Connor; never commit hard-coded prices)
+deploy/whop/pricing.local.json

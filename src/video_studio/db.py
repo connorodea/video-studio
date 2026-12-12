@@ -81,6 +81,9 @@ class Tenant(Base):
     # only if created later (or in the same second once the tenant is already on `free`).
     stripe_subscription_created: Mapped[int | None] = mapped_column(BigInteger)
     plan_event_created: Mapped[int | None] = mapped_column(BigInteger)
+    whop_user_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    whop_membership_id: Mapped[str | None] = mapped_column(String(128))
+    whop_membership_event_ts: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -115,6 +118,24 @@ class StripeSubscription(Base):
     terminal: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class WhopEvent(Base):
+    """Whop webhook delivery ids (webhook-id) already handled for strict idempotency."""
+
+    __tablename__ = "whop_events"
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class WhopMembership(Base):
+    """Per-tenant Whop membership ordering and terminal-cancellation state."""
+
+    __tablename__ = "whop_memberships"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    last_event_ts: Mapped[int] = mapped_column(BigInteger)
+    terminal: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class ApiKey(Base):
     __tablename__ = "api_keys"
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -132,6 +153,7 @@ class User(Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
     email: Mapped[str] = mapped_column(String(320), unique=True)
     password_hash: Mapped[str] = mapped_column(Text)
+    whop_user_id: Mapped[str | None] = mapped_column(String(64), unique=True)
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -158,6 +180,21 @@ class AuthToken(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     purpose: Mapped[str] = mapped_column(String(32))
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OAuthState(Base):
+    """Single-use expiring OAuth PKCE/state/nonce record (SHA-256 of state stored)."""
+
+    __tablename__ = "oauth_states"
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(32))
+    code_verifier: Mapped[str] = mapped_column(Text)
+    nonce: Mapped[str] = mapped_column(String(128))
+    redirect_after: Mapped[str | None] = mapped_column(String(512))
+    mint_api_key: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -11,6 +11,7 @@ PUBLIC_PATHS = {
     "/v1/media/{token}",
     "/v1/studio/shared/{slug}",
     "/v1/billing/webhook",
+    "/v1/billing/whop/webhook",
     "/v1/billing/plans",
     "/v1/auth/signup",
     "/v1/auth/login",
@@ -18,6 +19,8 @@ PUBLIC_PATHS = {
     "/v1/auth/verify-email",
     "/v1/auth/password-reset/request",
     "/v1/auth/password-reset/confirm",
+    "/v1/auth/whop/start",
+    "/v1/auth/whop/callback",
 }
 
 DESCRIPTION = """Tenant-scoped video API. Workspace calls carry `Authorization: Bearer <API key>`.

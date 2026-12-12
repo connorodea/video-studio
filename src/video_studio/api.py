@@ -1814,7 +1814,14 @@ def billing_status(tenant_id: TenantId, db: DbSession) -> dict:
         "status": tenant.billing_status,
         "billing_status": tenant.billing_status,
         "active": tenant.billing_status == "active",
-        "has_billing_account": bool(tenant.stripe_customer_id),
+        "has_billing_account": bool(tenant.stripe_customer_id or tenant.whop_membership_id),
+        "billing_channel": (
+            "whop"
+            if tenant.whop_membership_id
+            else ("stripe" if tenant.stripe_customer_id else None)
+        ),
+        "whop_user_id": tenant.whop_user_id,
+        "whop_membership_id": tenant.whop_membership_id,
         "pricing_url": f"{s.web_origin}/pricing",
         "limits": {
             "monthly_render_seconds": plan.monthly_render_seconds,
@@ -2455,6 +2462,7 @@ from video_studio.studio_api import router as _studio_router  # noqa: E402
 from video_studio.studio_workflow_api import router as _studio_workflow_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402
+from video_studio.whop_api import router as _whop_router  # noqa: E402
 
 app.include_router(_upload_router)
 app.include_router(_agent_memory_router)
@@ -2472,6 +2480,7 @@ app.include_router(_publication_router)
 app.include_router(_direct_upload_router)
 app.include_router(_draft_router)
 app.include_router(_webhook_router)
+app.include_router(_whop_router)
 app.include_router(_catalog_router)
 app.include_router(_agent_router)
 app.include_router(_agent_schedule_router)

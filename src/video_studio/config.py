@@ -254,6 +254,16 @@ class Settings(BaseSettings):
     billing_success_url: str = DEV_BILLING_SUCCESS_URL
     billing_cancel_url: str = DEV_BILLING_CANCEL_URL
 
+    # Whop billing channel and "Sign in with Whop" OAuth 2.1 + PKCE (docs/WHOP.md).
+    whop_webhook_secret: str = Field(default="", repr=False)
+    whop_client_id: str = ""
+    whop_client_secret: str = Field(default="", repr=False)
+    whop_account_id: str = ""
+    whop_oauth_base: str = "https://api.whop.com/oauth"
+    whop_redirect_uri: str = ""
+    whop_variant_pro: str = ""
+    whop_variant_business: str = ""
+
     # Self-serve auth sessions and transactional email verification/reset tokens.
     auth_session_ttl_s: int = Field(default=60 * 60 * 24 * 7, ge=300, le=60 * 60 * 24 * 90)
     auth_token_ttl_s: int = Field(default=60 * 60 * 24, ge=300, le=60 * 60 * 24 * 7)
@@ -464,6 +474,8 @@ def production_problems(settings: Settings) -> list[tuple[str, str]]:
         problems.append(("VS_METRICS_TOKEN", "must be set, or /metrics cannot be scraped securely"))
     if settings.stripe_secret_key.strip() and not settings.stripe_webhook_secret.strip():
         problems.append(("VS_STRIPE_WEBHOOK_SECRET", "must be set when VS_STRIPE_SECRET_KEY is set"))
+    if settings.whop_client_id.strip() and not settings.whop_client_secret.strip():
+        problems.append(("VS_WHOP_CLIENT_SECRET", "must be set when VS_WHOP_CLIENT_ID is set"))
     if not settings.resend_api_key.strip():
         problems.append(("VS_RESEND_API_KEY", "must be set in production so verification and reset emails are sent"))
     if not settings.auth_email_from.strip():
