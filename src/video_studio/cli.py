@@ -40,6 +40,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "creative",
     "studio",
     "descript",
+    "catalog",
 )
 # fmt: on
 

@@ -2,6 +2,8 @@
 
 # ruff: noqa: E501
 
+from functools import lru_cache
+
 TEXT = """# Video Studio
 
 > API that turns a topic or script into a narrated, captioned vertical video (1080x1920 MP4), and captions videos you upload.
@@ -47,12 +49,22 @@ Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_K
 
 Agents can drive all commands via `video-studio` with global flags `--json` (one JSON doc on stdout, structured `{{"error":{{"code","message","status","retryable","request_id"}}}}` on stderr), `--no-input` (auto when stdin is not a TTY), `--url`, `--api-key`, `--idempotency-key` (forwarded on POST-creating commands), `--timeout` (HTTP request timeout in seconds, default 30), `--quiet`, and `--wait`/`--no-wait` on `make`, `batch`, and `export`. Semantic exit codes: 0 ok, 1 generic, 2 usage, 3 auth (401/403), 4 not found, 5 conflict (409), 6 rate limited (429), 7 validation (422), 8 server/network (5xx or transport error), 9 timeout, 130 interrupted.
 Command groups include `ask --once --json` and `agent` (status, tools, conversations, send, events, runs, interrupt, steer, answer, actions, outcomes, trace, grants, tool-modes, memory, schedules, alerts, costs), `studio` (all 34 Studio and editing-workflow routes), `descript` (Descript-compatible adapter, drive media, publications, handoffs), `creative remote` (elements, resolve, estimate, render, batch), `uploads` (list, show, add --resume, put, delete), `presets`, `scripts`, `jobs edit|translate`, `batches show`, `clips suggest`, `voicebox`, `billing`, `estimate`, `version --json`, and `completion bash|zsh|fish`.
+Run `video-studio commands --json` for the complete machine-readable catalog of every command path, argument schema, global flag, exit code, and example, or `video-studio commands --markdown` for the full Markdown reference.
+
+{cli_catalog}
 
 ## Docs
 
-Full route reference: docs/API.md in the Video Studio source. Ask the operator for a copy.
+Full route reference: docs/API.md in the Video Studio source. CLI reference: docs/CLI_REFERENCE.md. Ask the operator for a copy.
 """
 
 
+@lru_cache(maxsize=1)
+def _cli_catalog_section() -> str:
+    from video_studio.cli_catalog import render_llms_section
+
+    return render_llms_section()
+
+
 def render(base_url: str) -> str:
-    return TEXT.format(base=base_url.rstrip("/"))
+    return TEXT.format(base=base_url.rstrip("/"), cli_catalog=_cli_catalog_section())
