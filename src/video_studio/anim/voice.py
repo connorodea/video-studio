@@ -51,7 +51,9 @@ VoiceProviderName = Literal["espeak", "kokoro", "deepgram", "fish_audio"]
 MIN_SAMPLE_RATE_HZ = 16000
 VOICE_CACHE_FILE = ".voice_cache.json"
 
-# Distinct eSpeak NG variants so up to 10 characters in one episode get clearly distinct offline voices.
+# Distinct eSpeak NG voice IDs for offline fallback. Note: distinctness is enforced by voice_profile_id; these
+# eSpeak NG variants (+f1..+f5, +m1..+m5, +whisper, +croak) share the same formant synthesizer and may sound alike.
+# Use Kokoro, Deepgram, or Fish Audio for audibly distinct production character voices.
 _ESPEAK_VARIANTS = (
     "+f1",
     "+m1",

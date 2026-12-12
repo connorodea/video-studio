@@ -67,19 +67,22 @@ All four VS-14-005 stages (`voice`, `timing`, `bind`, `validate`) also support `
 
 - **`voice` (`src/video_studio/anim/voice.py`):** speaks one mono 16-bit PCM WAV per line via the existing TTS adapters
   (`EspeakTTS`, `KokoroProcessTTS`, `DeepgramTTS`, `FishAudioTTS`). Enforces a distinct `voice_profile_id` per
-  character (no shared voice in an episode), caches unchanged lines per idempotency key so editing one line re-speaks
-  that line only, and checks `--budget-usd` before any paid call.
+  character (no shared voice in an episode; note eSpeak NG variants share one formant synthesizer, so use Kokoro,
+  Deepgram, or Fish Audio for audibly distinct production voices), caches unchanged lines per idempotency key so
+  editing one line re-speaks that line only, and checks `--budget-usd` before any paid call.
 - **`timing` (`src/video_studio/anim/timing.py`):** measures every WAV directly on disk, extracts word timestamps via
-  `video_studio.align.WhisperAligner` (with a measured PCM-envelope fallback when Whisper is unavailable offline),
-  derives word-time mouth shapes in the Rhubarb alphabet (`A`–`H`, `X`) without using Rhubarb Lip Sync (no licence-audit
-  entry), and rewrites every shot, dialogue, action, and sound frame from measured audio so no model-written frame
-  survives. Branch `feat/unify-animationunlimited` (`2e72268`) was audited first and has no lip-sync code.
+  `video_studio.align.WhisperAligner` (`--aligner whisper`) or `--aligner envelope` (line-level measured, word-level
+  estimated from the measured PCM audible span when Whisper is unavailable offline), derives word-time mouth shapes in
+  the Rhubarb alphabet (`A`–`H`, `X`) without using Rhubarb Lip Sync (no licence-audit entry), and rewrites every shot,
+  dialogue, action, and sound frame from measured audio so no model-written frame survives. Branch
+  `feat/unify-animationunlimited` (`2e72268`) was audited first and has no lip-sync code.
 - **`bind` (`src/video_studio/anim/bind.py`):** binds verified rig/background hashes and rights into `episode.json`
   (`rights.human_checked` comes strictly from matching `approvals/` records) and sets every line's `audio_ref` and
-  `viseme_ref` after verifying frame parity with `timing.json`.
+  `viseme_ref` after verifying frame parity and viseme anchors in `timing.json`.
 - **`validate` (`src/video_studio/anim/validate.py`):** checks schema, cross-references, distinct voices, rig/background
-  files and hashes on disk, timing parity, and `shot.build_shot_plan` drawability, writing `validation.json` and exiting
-  non-zero on any missing rig, shot gap, or unknown/unsupported action.
+  files and hashes on disk, required `timing.json` whenever dialogue exists, `audio_ref` SHA-256 hashes against
+  `voice/voice.json`, `viseme_ref` anchors, and `shot.build_shot_plan` drawability, writing `validation.json` and
+  exiting non-zero on any missing rig, missing timing, shot gap, or unknown/unsupported action.
 
 What the code does, not the model (`src/video_studio/anim/plan.py`):
 

@@ -23,6 +23,7 @@ from video_studio import cli
 from video_studio.align import Word
 from video_studio.anim.bind import BindError, bind_episode
 from video_studio.anim.contracts import (
+    FORMAT,
     Approval,
     BackgroundManifest,
     Cast,
@@ -30,6 +31,7 @@ from video_studio.anim.contracts import (
     Episode,
     FileRef,
     Rights,
+    ShotLimits,
     TimedWord,
     Timing,
     VoiceManifest,
@@ -602,6 +604,78 @@ def test_timing_refuses_tampered_wav_and_strict_duration_out_of_bounds(tmp_path:
         measure_timing(_two_char_draft(), voice, tmp_path, fps=24, aligner=EnvelopeAligner())
 
 
+def test_timing_refuses_padded_last_shot_exceeding_shot_frame_limit(tmp_path: Path) -> None:
+    """P2-3 regression: padding the last shot to MIN_EPISODE_FRAMES must re-check max_shot_frames."""
+    calls: list[tuple[str, str]] = []
+    short_script = DialogueScript.model_validate(
+        {
+            "title": "Short Beat",
+            "word_count": 1,
+            "scenes": [
+                {
+                    "id": "sc1",
+                    "location_id": "kitchen",
+                    "purpose": "Single short line",
+                    "lines": [
+                        {
+                            "line_id": "l1",
+                            "speaker_id": "bobbin",
+                            "text": "Hi.",
+                            "emotion": "neutral",
+                            "claims": [],
+                        }
+                    ],
+                },
+                {
+                    "id": "sc2",
+                    "location_id": "kitchen",
+                    "purpose": "Silent ending beat",
+                    "lines": [],
+                },
+            ],
+        }
+    )
+    voice = synthesize_voice(
+        short_script,
+        _two_char_cast(),
+        tmp_path,
+        provider="espeak",
+        tts_factory=_tone_factory(calls),
+    )
+    single_shot_doc = _two_char_draft().to_contract()
+    single_shot_doc["shots"] = [
+        {
+            **single_shot_doc["shots"][0],
+            "start_frame": 0,
+            "duration_frames": 40,
+            "dialogue": [
+                {
+                    **single_shot_doc["shots"][0]["dialogue"][0],
+                    "text": "Hi.",
+                    "start_frame": 0,
+                    "duration_frames": 20,
+                }
+            ],
+            "actions": [
+                {"actor_id": "bobbin", "primitive": "talk", "start_frame": 0, "duration_frames": 20},
+            ],
+        }
+    ]
+    single_shot_doc["duration_frames"] = 40
+    tight_fmt = FORMAT.model_copy(
+        update={"shots": ShotLimits(count=FORMAT.shots.count, max_duration_s=1)}
+    )  # 24 frames max at 24 fps, whereas MIN_EPISODE_FRAMES is 30.
+    with pytest.raises(TimingError, match="padded to 30 frames"):
+        measure_timing(
+            Episode.model_validate(single_shot_doc),
+            voice,
+            tmp_path,
+            fps=24,
+            aligner=EnvelopeAligner(),
+            fmt=tight_fmt,
+        )
+
+
 # --- bind & validate tests ----------------------------------------------------------------------------------------
 
 
@@ -616,10 +690,10 @@ def _build_bound_fixture(tmp_path: Path, *, approve: bool = False) -> tuple[Epis
     )
     timing, timed = measure_timing(_two_char_draft(), voice, tmp_path, fps=24, aligner=EnvelopeAligner())
     _install_rigs_and_bg(tmp_path, approve=approve)
-    episode = bind_episode(timed, timing, voice, tmp_path)
     (tmp_path / "voice" / "voice.json").write_text(json.dumps(voice.to_contract(), indent=2), encoding="utf-8")
     (tmp_path / "timing.json").write_text(json.dumps(timing.to_contract(), indent=2), encoding="utf-8")
     (tmp_path / "episode.timed.json").write_text(json.dumps(timed.to_contract(), indent=2), encoding="utf-8")
+    episode = bind_episode(timed, timing, voice, tmp_path)
     (tmp_path / "episode.json").write_text(json.dumps(episode.to_contract(), indent=2), encoding="utf-8")
     return episode, timing, voice
 
@@ -650,6 +724,25 @@ def test_bind_refuses_stale_frames_that_disagree_with_timing(tmp_path: Path) -> 
     stale["shots"][0]["dialogue"][0]["duration_frames"] = 1
     with pytest.raises(BindError, match="disagree with timing.json"):
         bind_episode(Episode.model_validate(stale), timing, voice, tmp_path)
+
+
+def test_bind_refuses_missing_viseme_anchor_or_empty_visemes(tmp_path: Path) -> None:
+    """P2-5 regression: bind verifies the viseme anchor exists and has visemes before writing viseme_ref."""
+    episode, timing, voice = _build_bound_fixture(tmp_path)
+    timed = Episode.model_validate(json.loads((tmp_path / "episode.timed.json").read_text(encoding="utf-8")))
+
+    # Empty visemes in in-memory timing object -> refused.
+    empty_vis = copy.deepcopy(timing.to_contract())
+    empty_vis["lines"][0]["visemes"] = []
+    with pytest.raises(BindError, match="has no viseme cues"):
+        bind_episode(timed, Timing.model_validate(empty_vis), voice, tmp_path)
+
+    # Stale timing.json on disk missing anchor #l1 -> refused.
+    stale_disk = copy.deepcopy(timing.to_contract())
+    stale_disk["lines"] = [line for line in stale_disk["lines"] if line["line_id"] != "l1"]
+    (tmp_path / "timing.json").write_text(json.dumps(stale_disk, indent=2), encoding="utf-8")
+    with pytest.raises(BindError, match="timing.json#l1"):
+        bind_episode(timed, timing, voice, tmp_path)
 
 
 def test_validate_accepts_clean_bound_episode(tmp_path: Path) -> None:
@@ -720,6 +813,63 @@ def test_validate_refuses_missing_rig_gap_between_shots_and_unknown_action(tmp_p
     assert any("squash" in e for e in rep_later.errors)
 
 
+def test_validate_refuses_missing_timing_json_when_dialogue_exists(tmp_path: Path) -> None:
+    """P1-A regression: validate must refuse an episode with dialogue when timing.json is absent."""
+    _build_bound_fixture(tmp_path)
+    (tmp_path / "timing.json").unlink()
+    report = validate_episode(tmp_path)
+    assert report.ok is False
+    assert any("timing.json is missing" in e and "anim timing" in e for e in report.errors)
+
+    # Hand-written frames without timing.json cannot sneak past validate either.
+    hand_written = json.loads((tmp_path / "episode.json").read_text(encoding="utf-8"))
+    hand_written["shots"][0]["dialogue"][0]["audio_ref"] = None
+    hand_written["shots"][0]["dialogue"][0]["viseme_ref"] = None
+    (tmp_path / "episode.json").write_text(json.dumps(hand_written), encoding="utf-8")
+    rep_hand = validate_episode(tmp_path)
+    assert rep_hand.ok is False
+    assert any("timing.json is missing" in e for e in rep_hand.errors)
+
+    # Dialogue-free silent episode does not require timing.json.
+    silent = json.loads((tmp_path / "episode.json").read_text(encoding="utf-8"))
+    for shot in silent["shots"]:
+        shot["dialogue"] = []
+        shot["actions"] = [a for a in shot["actions"] if a["primitive"] != "talk"]
+    (tmp_path / "episode.json").write_text(json.dumps(silent), encoding="utf-8")
+    rep_silent = validate_episode(tmp_path)
+    assert rep_silent.ok is True, rep_silent.errors
+
+
+def test_validate_refuses_audio_ref_sha256_mismatch_and_broken_viseme_ref(tmp_path: Path) -> None:
+    """P2-1 & P2-5 regression: validate checks audio_ref sha256 against voice.json and viseme_ref anchors."""
+    _, _, voice = _build_bound_fixture(tmp_path)
+    base_doc = json.loads((tmp_path / "episode.json").read_text(encoding="utf-8"))
+
+    # Broken viseme_ref anchor in episode.json -> refused.
+    bad_vis = copy.deepcopy(base_doc)
+    bad_vis["shots"][0]["dialogue"][0]["viseme_ref"] = "timing.json#does_not_exist"
+    (tmp_path / "episode.json").write_text(json.dumps(bad_vis), encoding="utf-8")
+    rep_vis = validate_episode(tmp_path)
+    assert rep_vis.ok is False
+    assert any("viseme_ref" in e and "does not resolve" in e for e in rep_vis.errors)
+
+    # Restore episode.json, then tamper with WAV on disk -> sha256 mismatch against voice/voice.json refused.
+    (tmp_path / "episode.json").write_text(json.dumps(base_doc), encoding="utf-8")
+    wav_path = tmp_path / voice.lines[0].wav.path
+    original_bytes = wav_path.read_bytes()
+    wav_path.write_bytes(original_bytes + b"\x00\x00")
+    rep_sha = validate_episode(tmp_path)
+    assert rep_sha.ok is False
+    assert any("sha256 disagrees with voice/voice.json" in e for e in rep_sha.errors)
+
+    # Restore WAV, remove voice/voice.json -> refused because audio_ref hashes cannot be verified.
+    wav_path.write_bytes(original_bytes)
+    (tmp_path / "voice" / "voice.json").unlink()
+    rep_no_voice = validate_episode(tmp_path)
+    assert rep_no_voice.ok is False
+    assert any("voice/voice.json is missing" in e for e in rep_no_voice.errors)
+
+
 def test_validate_respects_state_json_status_overlay(tmp_path: Path) -> None:
     _build_bound_fixture(tmp_path, approve=False)
     assert validate_episode(tmp_path).ok is True
@@ -775,8 +925,7 @@ def test_cli_voice_timing_bind_validate_integration_two_characters(tmp_path: Pat
         wav_hashes.add(row["wav"]["sha256"])
     assert len(wav_hashes) == 3
 
-    # 2. anim timing (real Whisper when tiny.en is cached, else real measured PCM envelope; --json output).
-    aligner_mode = "whisper" if _whisper_available("tiny.en") else "envelope"
+    # 2. anim timing (explicit offline PCM envelope aligner so this test never silently switches backend).
     rc = cli.main(
         [
             "anim",
@@ -786,9 +935,7 @@ def test_cli_voice_timing_bind_validate_integration_two_characters(tmp_path: Pat
             "--fps",
             "24",
             "--aligner",
-            aligner_mode,
-            "--whisper-model",
-            "tiny.en",
+            "envelope",
             "--json",
         ]
     )
@@ -796,6 +943,7 @@ def test_cli_voice_timing_bind_validate_integration_two_characters(tmp_path: Pat
     timing_summary = json.loads(capsys.readouterr().out)
     assert timing_summary["fps"] == 24
     assert timing_summary["lines"] == 3
+    assert timing_summary["aligner"] == "envelope"
     timing_doc = json.loads((job / "timing.json").read_text(encoding="utf-8"))
     assert schema_errors("timing", timing_doc) == []
     timed_doc = json.loads((job / "episode.timed.json").read_text(encoding="utf-8"))
@@ -858,7 +1006,47 @@ def test_cli_anim_timing_envelope_aligner_offline(tmp_path: Path, capsys) -> Non
     capsys.readouterr()
     assert cli.main(["anim", "timing", "--job-dir", str(job), "--fps", "24", "--aligner", "envelope", "--json"]) == 0
     summary = json.loads(capsys.readouterr().out)
-    assert summary["lines"] == 3 and summary["fps"] == 24
+    assert summary["lines"] == 3 and summary["fps"] == 24 and summary["aligner"] == "envelope"
+    timing_doc = json.loads((job / "timing.json").read_text(encoding="utf-8"))
+    assert schema_errors("timing", timing_doc) == []
+    assert all(line["words"] and line["visemes"] for line in timing_doc["lines"])
+
+
+@needs_espeak
+@pytest.mark.skipif(
+    not _whisper_available("tiny.en"),
+    reason="faster-whisper tiny.en model is not cached locally",
+)
+def test_cli_anim_timing_real_whisper_tiny_en_integration(tmp_path: Path, capsys) -> None:
+    """P1-B regression: explicit --aligner whisper test with explicit skip reason if tiny.en is absent."""
+    job = tmp_path / "anim_whisper"
+    job.mkdir()
+    (job / "cast.json").write_text(json.dumps(_two_char_cast().to_contract()), encoding="utf-8")
+    (job / "script.json").write_text(json.dumps(_two_char_script().to_contract()), encoding="utf-8")
+    (job / "episode.draft.json").write_text(json.dumps(_two_char_draft().to_contract()), encoding="utf-8")
+
+    assert cli.main(["anim", "voice", "--job-dir", str(job), "--provider", "espeak", "--json"]) == 0
+    capsys.readouterr()
+    rc = cli.main(
+        [
+            "anim",
+            "timing",
+            "--job-dir",
+            str(job),
+            "--fps",
+            "24",
+            "--aligner",
+            "whisper",
+            "--whisper-model",
+            "tiny.en",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["aligner"] == "whisper"
+    assert summary["fps"] == 24
+    assert summary["lines"] == 3
     timing_doc = json.loads((job / "timing.json").read_text(encoding="utf-8"))
     assert schema_errors("timing", timing_doc) == []
     assert all(line["words"] and line["visemes"] for line in timing_doc["lines"])

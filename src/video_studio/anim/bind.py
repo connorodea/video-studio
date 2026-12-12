@@ -26,6 +26,7 @@ from video_studio.anim.contracts import (
     BackgroundManifest,
     Episode,
     Timing,
+    TimingLine,
     VoiceManifest,
     episode_problems,
     problems_of,
@@ -170,6 +171,15 @@ def bind_episode(
         )
 
     timing_by_line = {line.line_id: line for line in timing.lines}
+    disk_timing_by_line: dict[str, TimingLine] | None = None
+    timing_disk_path = job_dir / "timing.json"
+    if timing_disk_path.is_file():
+        try:
+            disk_timing = Timing.model_validate(json.loads(timing_disk_path.read_text(encoding="utf-8")))
+            disk_timing_by_line = {line.line_id: line for line in disk_timing.lines}
+        except (OSError, ValueError, ValidationError) as exc:
+            detail = "; ".join(problems_of(exc)[:3]) if isinstance(exc, ValidationError) else str(exc)
+            raise BindError(f"timing.json on disk is invalid ({detail}); run `video-studio anim timing` again") from exc
     voice_by_line = {line.line_id: line for line in voice.lines}
     speaker_voices: dict[str, str] = {}
     for vline in voice.lines:
@@ -233,6 +243,17 @@ def bind_episode(
                     f"dialogue line {lid!r} frames ({dline['start_frame']}, {dline['duration_frames']}) disagree with "
                     f"timing.json ({tline.start_frame}, {tline.duration_frames}); run `video-studio anim timing` again"
                 )
+            if not tline.visemes:
+                raise BindError(
+                    f"dialogue line {lid!r} has no viseme cues in timing.json; run `video-studio anim timing` again"
+                )
+            if disk_timing_by_line is not None:
+                disk_tline = disk_timing_by_line.get(lid)
+                if disk_tline is None or not disk_tline.visemes:
+                    raise BindError(
+                        f"viseme anchor timing.json#{lid} is missing or has no visemes on disk; "
+                        "run `video-studio anim timing` again"
+                    )
             vline = voice_by_line.get(lid)
             if vline is None:
                 raise BindError(f"dialogue line {lid!r} is missing from voice/voice.json")

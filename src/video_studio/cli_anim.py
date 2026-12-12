@@ -203,13 +203,14 @@ def _voice(args: argparse.Namespace) -> int:
 
 def _timing(args: argparse.Namespace) -> int:
     from video_studio.anim.contracts import Episode, VoiceManifest
-    from video_studio.anim.timing import measure_timing
+    from video_studio.anim.timing import measure_timing, resolve_aligner_name
     from video_studio.providers.base import ProviderError
 
     job_dir = Path(args.job_dir).expanduser()
     try:
         draft = _read(job_dir, EPISODE, Episode)
         voice = _read(job_dir, VOICE, VoiceManifest)
+        chosen_aligner = resolve_aligner_name(args.aligner, model_size=args.whisper_model)
         timing, timed = measure_timing(
             draft,
             voice,
@@ -232,10 +233,14 @@ def _timing(args: argparse.Namespace) -> int:
                 "fps": timing.fps,
                 "duration_frames": timed.duration_frames,
                 "lines": len(timing.lines),
+                "aligner": chosen_aligner,
             }
         )
     else:
-        print(f"wrote {timing_path} and {episode_path} ({timed.duration_frames} frames at {timing.fps} fps)")
+        print(
+            f"wrote {timing_path} and {episode_path} "
+            f"({timed.duration_frames} frames at {timing.fps} fps, aligner={chosen_aligner})"
+        )
     return 0
 
 
@@ -342,7 +347,10 @@ def register(sub: argparse._SubParsersAction) -> None:
         "--aligner",
         default="auto",
         choices=("auto", "whisper", "envelope"),
-        help="word-timing aligner: auto (cached Whisper else PCM envelope), whisper, or envelope",
+        help=(
+            "word-timing aligner: auto (cached Whisper else line-measured/word-estimated PCM envelope), "
+            "whisper, or envelope"
+        ),
     )
     p.add_argument("--whisper-model", default="tiny.en", help="faster-whisper model size when using Whisper")
     p.add_argument(

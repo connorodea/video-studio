@@ -120,9 +120,9 @@ class WordAligner(Protocol):
 class EnvelopeAligner:
     """Offline word-time aligner backed by measured PCM energy from ``video_studio.align``.
 
-    Reads the actual 16-bit PCM samples of the WAV file via ``_load_wav_16k``, finds the audible span via
-    ``_audible_bounds_ms`` plus short-time RMS energy windows, and distributes the line's words across the measured
-    audible audio. Produces deterministic timestamps derived strictly from the WAV audio with zero model downloads.
+    Line-level measured, word-level estimated: reads the actual 16-bit PCM samples of the WAV file via
+    ``_load_wav_16k``, measures the line duration and audible span via ``_audible_bounds_ms``, and estimates word
+    boundaries proportionally by character weight across the measured audible span with zero model downloads.
     """
 
     def words(
@@ -181,6 +181,15 @@ def _local_whisper_factory(model_size: str, device: str, compute_type: str):
     import faster_whisper
 
     return faster_whisper.WhisperModel(model_size, device=device, compute_type=compute_type, local_files_only=True)
+
+
+def resolve_aligner_name(mode: AlignerMode = "auto", *, model_size: str = "tiny.en") -> Literal["whisper", "envelope"]:
+    """Return the concrete aligner backend (``whisper`` or ``envelope``) selected for ``mode``."""
+    if mode == "envelope":
+        return "envelope"
+    if mode == "whisper":
+        return "whisper"
+    return "whisper" if _whisper_available(model_size) else "envelope"
 
 
 def build_aligner(mode: AlignerMode = "auto", *, model_size: str = "tiny.en") -> WordAligner:
@@ -531,6 +540,13 @@ def measure_timing(
         extra = MIN_EPISODE_FRAMES - cursor
         new_shots[-1]["duration_frames"] += extra
         cursor = MIN_EPISODE_FRAMES
+        padded_dur = new_shots[-1]["duration_frames"]
+        if padded_dur > max_shot_frames:
+            raise TimingError(
+                f"shot {new_shots[-1]['shot_id']} padded to {padded_dur} frames ({padded_dur / target_fps:.1f} s) "
+                f"to meet the {MIN_EPISODE_FRAMES}-frame episode minimum, exceeding the {max_shot_frames}-frame "
+                f"({max_shot_frames / target_fps:.1f} s) limit; add another shot"
+            )
 
     total_s = cursor / target_fps
     if enforce_format_duration and not fmt.duration_s.holds(total_s):

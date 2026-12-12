@@ -23,6 +23,7 @@ from video_studio.anim.contracts import (
     Episode,
     Timing,
     ValidationReport,
+    VoiceManifest,
     episode_problems,
     problems_of,
 )
@@ -255,7 +256,9 @@ def validate_episode(job_dir: Path, *, episode_path: Path | None = None) -> Vali
         if bg_asset.content_hash_sha256 is not None and bg_asset.content_hash_sha256 != img_sha:
             errors.append(f"background {bg_id}: asset content_hash_sha256 disagrees with image on disk")
 
-    # 6. Check timing.json (if present) and audio_ref files on disk.
+    # 6. Check timing.json (required whenever dialogue exists) and voice/voice.json on disk.
+    has_dialogue = any(shot.dialogue for shot in episode.shots)
+    has_audio_refs = any(dline.audio_ref is not None for shot in episode.shots for dline in shot.dialogue)
     timing_doc: dict[str, Any] | None = None
     timing_path = job_dir / "timing.json"
     if timing_path.is_file():
@@ -267,8 +270,27 @@ def validate_episode(job_dir: Path, *, episode_path: Path | None = None) -> Vali
         except (OSError, ValueError, ValidationError) as exc:
             detail = "; ".join(problems_of(exc)[:3]) if isinstance(exc, ValidationError) else str(exc)
             errors.append(f"timing.json is invalid ({detail})")
+    elif has_dialogue:
+        errors.append(
+            f"timing.json is missing for episode with dialogue; run `video-studio anim timing --job-dir {job_dir}`"
+        )
 
     timing_by_line = {line["line_id"]: line for line in timing_doc["lines"]} if timing_doc else {}
+
+    voice_by_line: dict[str, Any] | None = None
+    voice_path = job_dir / "voice" / "voice.json"
+    if voice_path.is_file():
+        try:
+            parsed_voice = VoiceManifest.model_validate(json.loads(voice_path.read_text(encoding="utf-8")))
+            voice_by_line = {vline.line_id: vline for vline in parsed_voice.lines}
+        except (OSError, ValueError, ValidationError) as exc:
+            detail = "; ".join(problems_of(exc)[:3]) if isinstance(exc, ValidationError) else str(exc)
+            errors.append(f"voice/voice.json is invalid ({detail})")
+    elif has_audio_refs:
+        errors.append(
+            "voice/voice.json is missing; cannot verify audio_ref sha256 hashes "
+            f"(run `video-studio anim voice --job-dir {job_dir}`)"
+        )
 
     # 7. Per-shot checks: audio refs, drawable actions, frame limits, and build_shot_plan dry run.
     ep_dict = episode.to_contract()
@@ -283,12 +305,34 @@ def validate_episode(job_dir: Path, *, episode_path: Path | None = None) -> Vali
                 audio_path = job_dir / dline.audio_ref
                 if not audio_path.is_file():
                     errors.append(f"shot {shot.shot_id}: line {dline.line_id} audio_ref {dline.audio_ref!r} is missing")
+                elif voice_by_line is not None:
+                    vline = voice_by_line.get(dline.line_id)
+                    if vline is None:
+                        errors.append(f"shot {shot.shot_id}: line {dline.line_id} is missing from voice/voice.json")
+                    elif sha256_file(audio_path) != vline.wav.sha256:
+                        errors.append(
+                            f"shot {shot.shot_id}: line {dline.line_id} audio_ref {dline.audio_ref!r} "
+                            "sha256 disagrees with voice/voice.json"
+                        )
             if timing_doc is not None:
                 tline = timing_by_line.get(dline.line_id)
                 if tline is None:
                     errors.append(f"shot {shot.shot_id}: line {dline.line_id} is missing from timing.json")
-                elif (tline["start_frame"], tline["duration_frames"]) != (dline.start_frame, dline.duration_frames):
-                    errors.append(f"shot {shot.shot_id}: line {dline.line_id} frames disagree with timing.json")
+                else:
+                    if (tline["start_frame"], tline["duration_frames"]) != (dline.start_frame, dline.duration_frames):
+                        errors.append(f"shot {shot.shot_id}: line {dline.line_id} frames disagree with timing.json")
+                    if dline.viseme_ref is not None:
+                        ref_file, sep, anchor = dline.viseme_ref.partition("#")
+                        if sep != "#" or ref_file != "timing.json" or anchor not in timing_by_line:
+                            errors.append(
+                                f"shot {shot.shot_id}: line {dline.line_id} viseme_ref {dline.viseme_ref!r} "
+                                "does not resolve to a line in timing.json"
+                            )
+                        elif not timing_by_line[anchor].get("visemes"):
+                            errors.append(
+                                f"shot {shot.shot_id}: line {dline.line_id} viseme_ref {dline.viseme_ref!r} "
+                                "has no visemes in timing.json"
+                            )
 
         action_errors: list[str] = []
         for idx, action in enumerate(shot.actions, start=1):
