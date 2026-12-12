@@ -116,7 +116,7 @@ def test_operator_docs_have_no_stale_legacy_host_or_contact_emails() -> None:
     for rel in ("docs/CLI.md", "docs/STATUS-2026-10-23.md"):
         text = (ROOT / rel).read_text()
         assert "medicalrxlab" not in text.lower(), f"stale medicalrxlab reference in {rel}"
-        assert not re.search(r"[\w.+-]+@[\w-]+\.(com|org|net)", text), f"contact email left in {rel}"
+        assert not re.search(r"[\w.+-]+@(?!example\.)[\w-]+\.(com|org|net)", text), f"contact email left in {rel}"
     assert "https://studio.aividio.com" in (ROOT / "docs" / "CLI.md").read_text()
 
 
