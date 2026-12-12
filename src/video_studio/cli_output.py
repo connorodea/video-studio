@@ -54,6 +54,8 @@ _STATUS_TO_CODE: dict[int, str] = {
     429: "rate_limited",
 }
 
+OUTPUT_FORMATS: tuple[str, ...] = ("table", "json", "jsonl")
+
 
 class NoInputError(RuntimeError):
     """Raised when a command would prompt interactively while --no-input (or non-TTY stdin) is active."""
@@ -64,6 +66,7 @@ class NoInputError(RuntimeError):
 @dataclass
 class CliContext:
     json_mode: bool = False
+    output_format: str = "table"
     no_input: bool = False
     explicit_no_input: bool = False
     quiet: bool = False
@@ -88,9 +91,22 @@ def current_context() -> CliContext:
     return _CTX
 
 
+def _resolve_output_format(json_mode: bool, output_format: str | None) -> tuple[bool, str]:
+    if output_format in OUTPUT_FORMATS:
+        fmt = output_format
+    else:
+        fmt = "json" if json_mode else "table"
+    if json_mode and output_format is None:
+        fmt = "json"
+    elif json_mode and fmt == "table":
+        fmt = "json"
+    return (fmt == "json"), fmt
+
+
 def set_context(
     *,
     json_mode: bool = False,
+    output_format: str | None = None,
     explicit_no_input: bool = False,
     quiet: bool = False,
     url: str | None = None,
@@ -99,8 +115,10 @@ def set_context(
     timeout: float | None = None,
 ) -> CliContext:
     global _CTX
+    effective_json, effective_fmt = _resolve_output_format(bool(json_mode), output_format)
     _CTX = CliContext(
-        json_mode=bool(json_mode),
+        json_mode=effective_json,
+        output_format=effective_fmt,
         no_input=bool(explicit_no_input or not stdin_is_tty()),
         explicit_no_input=bool(explicit_no_input),
         quiet=bool(quiet),
@@ -118,10 +136,28 @@ def reset_context() -> CliContext:
     return _CTX
 
 
+def get_output_format(args: argparse.Namespace | None = None) -> str:
+    """Return the active output format: 'table', 'json', or 'jsonl'."""
+    if args is not None:
+        if getattr(args, "json", False):
+            return "json"
+        fmt = getattr(args, "output_format", None)
+        if fmt in OUTPUT_FORMATS:
+            return fmt
+    return _CTX.output_format
+
+
 def is_json(args: argparse.Namespace | None = None) -> bool:
-    if args is not None and getattr(args, "json", False):
-        return True
-    return _CTX.json_mode
+    return get_output_format(args) == "json"
+
+
+def is_jsonl(args: argparse.Namespace | None = None) -> bool:
+    return get_output_format(args) == "jsonl"
+
+
+def is_machine_output(args: argparse.Namespace | None = None) -> bool:
+    """True when `--json`, `--format json`, or `--format jsonl` is active."""
+    return get_output_format(args) in ("json", "jsonl")
 
 
 def is_quiet(args: argparse.Namespace | None = None) -> bool:
@@ -148,6 +184,46 @@ def emit_json(data: object) -> None:
     sys.stdout.flush()
 
 
+def emit_jsonl_line(item: object) -> None:
+    """Write a single JSON Lines record to stdout and flush immediately."""
+    sys.stdout.write(json.dumps(item, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def emit_jsonl(data: object) -> None:
+    """Write one JSON object per line for sequences, or a single JSON line for scalars/dicts."""
+    if isinstance(data, list | tuple):
+        for item in data:
+            emit_jsonl_line(item)
+        return
+    emit_jsonl_line(data)
+
+
+def emit_success(
+    message: str,
+    *,
+    next_hint: str | None = None,
+    args: argparse.Namespace | None = None,
+) -> None:
+    """Print a Whop-style `✓ <message>` line (with optional indented hint) in human mode."""
+    if is_machine_output(args) or is_quiet(args):
+        return
+    from video_studio import cli_rails, cli_style
+
+    color = cli_style.use_color(sys.stdout)
+    sys.stdout.write(cli_rails.format_success(message, next_hint=next_hint, color=color) + "\n")
+    sys.stdout.flush()
+
+
+def emit_failure(message: str, *, next_hint: str | None = None) -> None:
+    """Print a Whop-style `✗ <message>` line to stderr."""
+    from video_studio import cli_rails, cli_style
+
+    color = cli_style.use_color(sys.stderr)
+    sys.stderr.write(cli_rails.format_failure(message, next_hint=next_hint, color=color) + "\n")
+    sys.stderr.flush()
+
+
 def emit(
     data: object,
     render_human: Callable[[], None] | None = None,
@@ -155,9 +231,13 @@ def emit(
     args: argparse.Namespace | None = None,
     quiet_value: str | None = None,
 ) -> None:
-    """Emit structured JSON under --json, minimal output under --quiet, or run `render_human` otherwise."""
-    if is_json(args):
+    """Emit JSON under --json/--format json, JSONL under --format jsonl, minimal output under --quiet, or human."""
+    fmt = get_output_format(args)
+    if fmt == "json":
         emit_json(data)
+        return
+    if fmt == "jsonl":
+        emit_jsonl(data)
         return
     if is_quiet(args):
         if quiet_value is not None:
@@ -180,9 +260,13 @@ def emit_table(
     id_key: str = "id",
     column_kwargs: dict[str, dict[str, Any]] | None = None,
 ) -> None:
-    """Emit a list/table: JSON array under --json, one id per line under --quiet, or a Rich Table otherwise."""
-    if is_json(args):
+    """Emit a list/table as JSON (--json), JSONL (--format jsonl), IDs (--quiet), or a Rich Table."""
+    fmt = get_output_format(args)
+    if fmt == "json":
         emit_json(raw_data if raw_data is not None else list(rows))
+        return
+    if fmt == "jsonl":
+        emit_jsonl(raw_data if raw_data is not None else list(rows))
         return
     if is_quiet(args):
         for row in rows:
@@ -211,8 +295,8 @@ def emit_table(
 
 
 def status_print(message: str, *, args: argparse.Namespace | None = None) -> None:
-    """Print human progress/info only when neither --json nor --quiet is active."""
-    if is_json(args) or is_quiet(args):
+    """Print human progress/info only when neither machine output nor --quiet is active."""
+    if is_machine_output(args) or is_quiet(args):
         return
     from video_studio import cli
 
@@ -314,6 +398,27 @@ def exit_code_for_error(exc: BaseException, *, status: int | None = None) -> int
     return EXIT_ERROR
 
 
+_EXIT_CODE_TO_CATEGORY: dict[int, str] = {
+    EXIT_ERROR: "error",
+    EXIT_USAGE: "usage",
+    EXIT_AUTH: "auth",
+    EXIT_NOT_FOUND: "not_found",
+    EXIT_CONFLICT: "conflict",
+    EXIT_RATE_LIMITED: "rate_limited",
+    EXIT_VALIDATION: "validation",
+    EXIT_SERVER: "server",
+    EXIT_TIMEOUT: "timeout",
+    EXIT_INTERRUPTED: "interrupted",
+}
+
+
+def error_category_for(exit_code: int, code: str) -> str:
+    """Map semantic exit code and machine error code to a Whop-style error category."""
+    if exit_code == EXIT_SERVER and code == "network_error":
+        return "network"
+    return _EXIT_CODE_TO_CATEGORY.get(exit_code, "error")
+
+
 def error_payload(
     exc: BaseException,
     *,
@@ -321,10 +426,15 @@ def error_payload(
     status: int | None = None,
     retryable: bool | None = None,
     request_id: str | None = None,
-) -> dict[str, dict[str, Any]]:
-    """Build the canonical structured error envelope for stderr under --json."""
+) -> dict[str, Any]:
+    """Build the structured JSON error object for stderr under `--format json|jsonl` / `--json`.
+
+    Top-level Whop-style fields: `code`, `message`, `retryable`, `category`, `exitCode`, plus
+    `status` and `request_id` (and the backward-compatible nested `error` envelope).
+    """
     st = _exc_status(exc, status)
     req_id = request_id if request_id is not None else getattr(exc, "request_id", None)
+    resolved_req_id = req_id if isinstance(req_id, str) else None
 
     resolved_code = code or getattr(exc, "code", None)
     if not isinstance(resolved_code, str) or not resolved_code:
@@ -354,15 +464,27 @@ def error_payload(
     else:
         resolved_retryable = False
 
+    rc = exit_code_for_error(exc, status=st)
+    category = error_category_for(rc, resolved_code)
     message = str(exc) or type(exc).__name__
+    inner = {
+        "code": resolved_code,
+        "message": message,
+        "status": st,
+        "retryable": resolved_retryable,
+        "request_id": resolved_req_id,
+        "category": category,
+        "exitCode": rc,
+    }
     return {
-        "error": {
-            "code": resolved_code,
-            "message": message,
-            "status": st,
-            "retryable": resolved_retryable,
-            "request_id": req_id if isinstance(req_id, str) else None,
-        }
+        "code": resolved_code,
+        "message": message,
+        "retryable": resolved_retryable,
+        "category": category,
+        "exitCode": rc,
+        "status": st,
+        "request_id": resolved_req_id,
+        "error": inner,
     }
 
 
@@ -376,37 +498,45 @@ def emit_error(
     retryable: bool | None = None,
     request_id: str | None = None,
 ) -> int:
-    """Print an error to stderr (structured JSON when --json, plain text otherwise) and return semantic exit code."""
-    use_json = is_json(args) if json_mode is None else json_mode
-    rc = exit_code_for_error(exc, status=status)
+    """Print an error to stderr (JSON under --json/--format json|jsonl, `✗ ...` otherwise) and return exit code."""
+    use_json = is_machine_output(args) if json_mode is None else json_mode
+    payload = error_payload(exc, code=code, status=status, retryable=retryable, request_id=request_id)
+    rc = int(payload["exitCode"])
     if use_json:
-        payload = error_payload(exc, code=code, status=status, retryable=retryable, request_id=request_id)
         sys.stderr.write(json.dumps(payload, ensure_ascii=False) + "\n")
         sys.stderr.flush()
     else:
         message = str(exc) or type(exc).__name__
-        sys.stderr.write(f"error: {message}\n")
-        sys.stderr.flush()
+        emit_failure(f"error: {message}")
     return rc
 
 
 def emit_usage_error(message: str, *, json_mode: bool = False) -> None:
-    """Emit a usage error to stderr (JSON when --json, plain otherwise) without exiting."""
+    """Emit a usage error to stderr (JSON when --json/--format json|jsonl, `✗ ...` otherwise) without exiting."""
     if json_mode:
+        inner = {
+            "code": "usage_error",
+            "message": message,
+            "status": None,
+            "retryable": False,
+            "request_id": None,
+            "category": "usage",
+            "exitCode": EXIT_USAGE,
+        }
         payload = {
-            "error": {
-                "code": "usage_error",
-                "message": message,
-                "status": None,
-                "retryable": False,
-                "request_id": None,
-            }
+            "code": "usage_error",
+            "message": message,
+            "retryable": False,
+            "category": "usage",
+            "exitCode": EXIT_USAGE,
+            "status": None,
+            "request_id": None,
+            "error": inner,
         }
         sys.stderr.write(json.dumps(payload, ensure_ascii=False) + "\n")
         sys.stderr.flush()
     else:
-        sys.stderr.write(f"video-studio: error: {message}\n")
-        sys.stderr.flush()
+        emit_failure(f"video-studio: error: {message}")
 
 
 # ---------- `video-studio version` & `video-studio completion` ----------
@@ -420,6 +550,9 @@ def _version_cmd(args: argparse.Namespace) -> int:
     }
     if is_json(args):
         emit_json(payload)
+        return EXIT_OK
+    if is_jsonl(args):
+        emit_jsonl_line(payload)
         return EXIT_OK
     if is_quiet(args):
         sys.stdout.write(f"{__version__}\n")
@@ -496,7 +629,7 @@ def _bash_completion(root_flags: list[str], commands: dict[str, tuple[str, list[
         "    local i\n"
         "    for ((i = 1; i < COMP_CWORD; i++)); do\n"
         '        case "${COMP_WORDS[i]}" in\n'
-        "            --url|--api-key|--idempotency-key|--timeout) ((i++)) ;;\n"
+        "            --url|--api-key|--idempotency-key|--timeout|--format) ((i++)) ;;\n"
         "            -*) ;;\n"
         '            *) cmd="${COMP_WORDS[i]}"; cmd_idx=$i; break ;;\n'
         "        esac\n"

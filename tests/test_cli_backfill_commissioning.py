@@ -105,5 +105,5 @@ def test_a_stale_hash_is_refused_with_conflict_exit_and_an_error_line(api, capsy
     captured = capsys.readouterr()
     assert captured.out == ""
     assert any(
-        line.startswith("error: HTTP 409: revision 1 changed; show it again") for line in captured.err.splitlines()
+        line.startswith("✗ error: HTTP 409: revision 1 changed; show it again") for line in captured.err.splitlines()
     )

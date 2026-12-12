@@ -150,19 +150,21 @@ def _fail(console, msg: str, *, json_mode: bool, code: str | None = None, exc: B
 
 
 def _ask(args: argparse.Namespace) -> int:
-    from video_studio import cli, cli_output
+    from video_studio import cli, cli_output, cli_rails
     from video_studio.client import ClientError
 
     console = cli._console()
     json_mode = cli_output.is_json(args)
+    jsonl_mode = cli_output.is_jsonl(args)
     quiet = cli_output.is_quiet(args)
     explicit_no_input = bool(getattr(args, "no_input", False)) or cli_output.current_context().explicit_no_input
     interactive = _is_interactive() and not explicit_no_input
-    once = bool(getattr(args, "once", False) or json_mode or not interactive)
+    once = bool(getattr(args, "once", False) or json_mode or jsonl_mode or not interactive)
     conversation_id = getattr(args, "conversation", None)
     project_id = getattr(args, "project_id", None)
     auto_approve = getattr(args, "auto_approve", None)
     timeout_s = float(getattr(args, "timeout", RUN_TIMEOUT_S))
+    use_rails = cli_rails.is_interactive_tty(args) and _read_line is _default_read_line
 
     if conversation_id and project_id:
         return cli_output.emit_error(
@@ -180,18 +182,21 @@ def _ask(args: argparse.Namespace) -> int:
     text = " ".join(args.text).strip()
     if not text:
         if not once and interactive:
-            text = _read_line("you> ")
+            if use_rails:
+                text = cli_rails.RailSession().text("What would you like the agent to do?", prompt_fn=_read_line)
+            else:
+                text = _read_line("you> ")
         elif not explicit_no_input and not _is_tty():
             text = _read_piped_stdin()
     if not text:
         cli_output.require_interactive(
             'prompt text is required in non-interactive mode: video-studio ask "<text>"', args=args
         )
-        return _fail(console, 'Nothing to ask. Usage: video-studio ask "<text>"', json_mode=json_mode)
+        return _fail(console, 'Nothing to ask. Usage: video-studio ask "<text>"', json_mode=json_mode or jsonl_mode)
     try:
         client = cli._client()
     except ClientError as exc:
-        if json_mode:
+        if json_mode or jsonl_mode:
             return cli_output.emit_error(exc, args=args)
         _say(console, SIGN_IN)
         return cli_output.EXIT_ERROR
@@ -201,6 +206,7 @@ def _ask(args: argparse.Namespace) -> int:
         text,
         once=once,
         json_mode=json_mode,
+        jsonl_mode=jsonl_mode,
         quiet=quiet,
         conversation_id=conversation_id,
         project_id=project_id,
@@ -233,24 +239,29 @@ def converse(
     *,
     once: bool = False,
     json_mode: bool | None = None,
+    jsonl_mode: bool | None = None,
     quiet: bool | None = None,
     conversation_id: str | None = None,
     project_id: str | None = None,
     auto_approve: bool | None = None,
     timeout_s: float = RUN_TIMEOUT_S,
 ) -> int:
-    """One conversation: send `first`, follow the reply, then follow-up lines unless `once` or `json_mode`."""
-    from video_studio import cli_output
+    """One conversation: send `first`, follow the reply, then follow-up lines unless `once` or machine output."""
+    from video_studio import cli_output, cli_rails
     from video_studio.client import ClientError
 
     effective_json = cli_output.is_json() if json_mode is None else bool(json_mode)
+    effective_jsonl = cli_output.is_jsonl() if jsonl_mode is None else bool(jsonl_mode)
+    effective_machine = effective_json or effective_jsonl
     effective_quiet = cli_output.is_quiet() if quiet is None else bool(quiet)
     explicit_no_input = cli_output.current_context().explicit_no_input
-    headless = bool(once or effective_json or explicit_no_input)
+    headless = bool(once or effective_machine or explicit_no_input)
+    use_rails = not headless and cli_rails.is_interactive_tty() and _read_line is _default_read_line
+    rails = cli_rails.RailSession() if use_rails else None
     started = False
     try:
         if not c.agent_status().get("available"):
-            return _fail(console, AGENT_OFF, json_mode=effective_json, code="agent_off")
+            return _fail(console, AGENT_OFF, json_mode=effective_machine, code="agent_off")
         if conversation_id is None:
             if project_id is not None:
                 conversation_id = c.agent_create_conversation(title=_title(first), project_id=project_id)["id"]
@@ -273,10 +284,18 @@ def converse(
                 after,
                 headless=headless,
                 json_mode=effective_json,
+                jsonl_mode=effective_jsonl,
                 quiet=effective_quiet,
                 auto_approve=auto_approve,
                 timeout_s=timeout_s,
+                rails=rails,
             )
+            if effective_jsonl:
+                if last_result["status"] == "succeeded":
+                    return cli_output.EXIT_OK
+                if last_result["status"] == "timed_out":
+                    return cli_output.EXIT_TIMEOUT
+                return cli_output.EXIT_ERROR
             if effective_json:
                 videos = _collect_videos(c, conversation_id, run_id=run_ids)
                 payload = {
@@ -303,9 +322,14 @@ def converse(
                 if last_result["status"] == "timed_out":
                     return cli_output.EXIT_TIMEOUT
                 return cli_output.EXIT_ERROR
-            message = _read_line("you> ")
+            if rails is not None:
+                message = rails.text("Follow-up (blank to finish)", prompt_fn=_read_line)
+                if not message:
+                    rails.end()
+            else:
+                message = _read_line("you> ")
     except ClientError as exc:
-        if effective_json:
+        if effective_machine:
             return cli_output.emit_error(exc, json_mode=True)
         if exc.status == 401 or "not logged in" in str(exc).lower():
             return _fail(console, SIGN_IN, json_mode=False)
@@ -324,11 +348,16 @@ def _follow(
     *,
     headless: bool = False,
     json_mode: bool = False,
+    jsonl_mode: bool = False,
     quiet: bool = False,
     auto_approve: bool | None = None,
     timeout_s: float = RUN_TIMEOUT_S,
+    rails=None,
 ) -> tuple[int, dict]:
     """Follows a turn's events until run_finished, waiting without approval in headless mode, or timeout."""
+    from video_studio import cli_output
+
+    machine_mode = json_mode or jsonl_mode
     deadline = time.monotonic() + timeout_s
     turn_events: list[dict] = []
     assistant_chunks: list[str] = []
@@ -339,28 +368,33 @@ def _follow(
             if event["run_id"] != run_id:
                 continue
             turn_events.append(event)
+            if jsonl_mode:
+                cli_output.emit_jsonl_line(event)
             kind, data = event["kind"], event.get("data") or {}
             if kind == "assistant_text":
                 text = str(data.get("text", ""))
                 assistant_chunks.append(text)
-                if not json_mode:
+                if not machine_mode:
                     _say(console, text)
             elif kind == "tool_started":
-                if not json_mode and not quiet:
-                    _say(console, f"  running {_tool_label(data.get('tool'))}...", style="dim")
+                if not machine_mode and not quiet:
+                    if rails is not None:
+                        rails.info(f"running {_tool_label(data.get('tool'))}…")
+                    else:
+                        _say(console, f"  running {_tool_label(data.get('tool'))}...", style="dim")
             elif kind == "tool_finished":
-                if not json_mode and not quiet:
-                    _say(
-                        console,
-                        f"  {_tool_label(data.get('tool'))}: {'done' if data.get('ok') else 'failed'}",
-                        style="dim",
-                    )
+                if not machine_mode and not quiet:
+                    label = f"{_tool_label(data.get('tool'))}: {'done' if data.get('ok') else 'failed'}"
+                    if rails is not None:
+                        rails.step(label)
+                    else:
+                        _say(console, f"  {label}", style="dim")
             elif kind == "waiting":
                 asks = list(data.get("asks") or [])
                 if auto_approve is not None:
                     c.agent_answer(conversation_id, run_id, auto_approve)
                 elif headless:
-                    if not json_mode:
+                    if not machine_mode:
                         names = ", ".join(_tool_label(ask.get("name")) for ask in asks)
                         _say(
                             console,
@@ -377,8 +411,11 @@ def _follow(
                     }
                 else:
                     names = ", ".join(_tool_label(ask.get("name")) for ask in asks)
-                    _say(console, f"The agent wants to {names}.")
-                    approve = _read_line("Allow it? [y/N] ").lower() in ("y", "yes")
+                    if rails is not None:
+                        approve = rails.confirm(f"Allow the agent to {names}?")
+                    else:
+                        _say(console, f"The agent wants to {names}.")
+                        approve = _read_line("Allow it? [y/N] ").lower() in ("y", "yes")
                     c.agent_answer(conversation_id, run_id, approve)
             elif kind == "run_finished":
                 status = str(data.get("status") or "unknown")
@@ -386,7 +423,7 @@ def _follow(
                 reply = data.get("reply")
                 if reply is None and assistant_chunks:
                     reply = "\n".join(assistant_chunks)
-                if not json_mode and status != "succeeded":
+                if not machine_mode and status != "succeeded":
                     msg = (
                         data.get("reply")
                         or _STOP_MESSAGES.get(str(stop_reason or ""))
@@ -401,7 +438,7 @@ def _follow(
                     "events": turn_events,
                 }
         if time.monotonic() >= deadline:
-            if not json_mode:
+            if not machine_mode:
                 span = "30 minutes" if timeout_s == RUN_TIMEOUT_S else f"{timeout_s:g} seconds"
                 _say(
                     console,

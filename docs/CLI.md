@@ -22,7 +22,8 @@ interactive prompts or ANSI formatting. Global flags work both before and after 
 
 | Flag | Effect |
 |---|---|
-| `--json` | Emit exactly one valid JSON document on stdout (no tables, spinners, or ANSI codes). Every table-printing command emits JSON when set. |
+| `--format <table\|json\|jsonl>` | Output format: `table` (default human tables), `json` (exactly one JSON document on stdout), or `jsonl` (newline-delimited JSON objects for lists and live streams such as `watch`, `make`, `ask`, and `agent events`). |
+| `--json` | Alias for `--format json` (one valid JSON document on stdout; no tables, spinners, or ANSI codes). |
 | `--no-input` | Never prompt interactively; fail with exit code `2` instead. Automatically active when stdin is not a TTY. Bare `video-studio` without a TTY prints help instead of opening the TUI menu. |
 | `--url URL` | Override `VS_API_URL` and the saved config URL. |
 | `--api-key KEY` | Override `VS_API_KEY` and the saved config API key. |
@@ -30,16 +31,181 @@ interactive prompts or ANSI formatting. Global flags work both before and after 
 | `--timeout SECONDS` | Set the HTTP client request timeout in seconds (default `30`). Works before or after any subcommand; for subcommands with their own wait/deadline `--timeout` (`ask`, `studio`, `descript`, `creative remote`, `desktop proxy`), pass the HTTP request timeout before the subcommand. |
 | `--wait` / `--no-wait` | Supported on `make`, `batch`, and `export` (default `--wait`). `--no-wait` returns immediately after queuing; combined with `--json`, emits the job/batch JSON right away. |
 | `--quiet` | Suppress tables and progress chatter; print minimal IDs where applicable. |
+| `--no-color` | Disable ANSI colors (same as `NO_COLOR=1`; also disabled automatically when not attached to a TTY). |
+| `--llms`, `--llms-full` | Print the machine-readable Markdown command manifest (compact table with `--llms`, full reference with `--llms-full`; pass a group name like `video-studio studio --llms` to scope to one group). |
 
-When `--no-input` or `--json` is set (or stdin is not a TTY), free-text routing to `ask` is disabled so mistyped
+When `--no-input`, `--json`, or `--format json|jsonl` is set (or stdin is not a TTY), free-text routing to `ask` is disabled so mistyped
 subcommands are never hijacked: they exit `2` with a `Did you mean` hint.
 
-### Structured errors (`--json`)
+### Structured errors (`--format json` / `--json`)
 
-When `--json` is active, errors are written as one JSON object to `stderr` (with nothing written to `stdout`):
+When `--format json`, `--json`, or `--format jsonl` is active, errors are written as one JSON object to `stderr` (with nothing written to `stdout`). Top-level fields include `code`, `message`, `retryable`, `category`, `exitCode` (mapped from the semantic exit code table), `status`, and `request_id`, alongside the backward-compatible nested `error` envelope:
 
 ```json
-{"error":{"code":"not_found","message":"HTTP 404: job not found","status":404,"retryable":false,"request_id":"req_123"}}
+{
+  "code": "not_found",
+  "message": "HTTP 404: job not found",
+  "retryable": false,
+  "category": "not_found",
+  "exitCode": 4,
+  "status": 404,
+  "request_id": "req_123",
+  "error": {
+    "code": "not_found",
+    "message": "HTTP 404: job not found",
+    "status": 404,
+    "retryable": false,
+    "request_id": "req_123",
+    "category": "not_found",
+    "exitCode": 4
+  }
+}
+```
+
+In human mode (`--format table`), successes print `✓ ...` and failures print `✗ ...` to `stderr`.
+
+### CLI layout, help, and interactive rails (screenshots as text)
+
+#### Root help (`video-studio --help`)
+
+Commands are organized into UPPERCASE sections with globally aligned descriptions, respecting `NO_COLOR=1` and non-TTY plain text:
+
+```text
+video-studio 0.6.0 — Create, edit, and publish videos from your terminal.
+
+Usage: video-studio <command>
+
+GET STARTED
+  menu             Open the interactive full-screen app (the default with no command)
+  login            Save API URL and key
+  doctor           Check the API, its dependencies and local tools; exit 1 if any fails
+  demo             Run a full end-to-end product check with PASS/FAIL results
+  commands         List every CLI command with arguments, global flags, exit codes, and examples (--json or --markdown)
+  version          Show CLI version (use --json for machine output)
+  completion       Print shell completion script for bash, zsh or fish
+
+CREATE
+  make             Create a video, watch it render, download and preview it
+  batch            Render one video per line of a text file, with a live table
+  drafts           Script drafts: write or store a script, edit it, then render it
+  ...
+
+RENDER
+  jobs             List recent jobs
+  watch            Live progress for a job
+  show             Download and preview a finished job
+  ...
+```
+
+#### Group help (`video-studio keys --help`)
+
+```text
+video-studio keys — List, create, revoke or rotate this tenant's API keys
+
+Usage: video-studio keys <command>
+
+Commands:
+  create  Create a key and print it once (not saved)
+  list    Every key: id, created, active or revoked, and which one is in use
+  revoke  Revoke a key by id; calls made with it fail at once
+  rotate  Create a new key, save it to the CLI config, then revoke the old one
+
+Global Options:
+  --format <table|json|jsonl>  Output format (default: table)
+  --json                       Alias for --format json
+  --no-input                   Never prompt interactively; fail instead (auto on non-TTY)
+  ...
+```
+
+#### Command help (`video-studio publish --help`)
+
+```text
+video-studio publish — Upload a finished video to YouTube (Short or regular video)
+
+Usage: video-studio publish <job-id> [options]
+
+Arguments:
+  job-id
+
+Options:
+  --privacy <private|unlisted|public>  (default: private)
+  --kind <auto|short|video>            (default: auto)
+  --title <title>
+  --description <description>
+  --tag <tag>
+
+Examples:
+  video-studio publish <job-id> --privacy unlisted          # Upload as unlisted YouTube Short/video
+  video-studio publish <job-id> --kind short --json         # Publish and emit JSON receipt
+
+Global Options:
+  --format <table|json|jsonl>  Output format (default: table)
+  ...
+```
+
+#### Interactive rails (TTY only; never emitted under `--json`, `--format json|jsonl`, or `--no-input`)
+
+Interactive prompts, confirmations, and live job progress render clack-style terminal rails:
+
+```text
+│
+◆  API URL
+│  https://api.example.com
+◇  API URL
+│  https://api.example.com
+│
+◇  API key
+│  ••••••••
+◇  Authorized at https://api.example.com
+◇  Saved credentials
+│  ~/.config/video-studio/config.json (mode 600)
+└
+
+✓ logged in to https://api.example.com — saved to ~/.config/video-studio/config.json (mode 600)
+  Run `video-studio --help` to choose what to do next.
+```
+
+Radio selection state (before confirming):
+
+```text
+│
+◆  How do you want to authenticate?
+│  ● API key (Paste an existing Video Studio key)
+│  ○ Browser sign-in
+│  ↑/↓ to navigate • Enter: confirm
+└
+```
+
+Live stage progress (`video-studio make` / `video-studio watch` on a TTY):
+
+```text
+│
+●  Job 11111111 — How ocean tides work (running 50%)
+│
+◇  Research
+◇  Script
+◇  Visuals
+⠋  Narration
+│  narration: line 2/6
+○  Timeline
+○  Render
+└
+```
+
+#### Streaming JSONL (`--format jsonl`)
+
+```bash
+video-studio watch <job-id> --format jsonl
+video-studio jobs --format jsonl
+video-studio agent events <conv-id> --format jsonl
+```
+
+#### LLM command manifest (`--llms` / `--llms-full`)
+
+```bash
+video-studio --llms             # Compact Markdown command table (all commands)
+video-studio --llms-full        # Full Markdown reference with flags, exit codes, and examples
+video-studio studio --llms      # Compact manifest scoped to the `studio` group
 ```
 
 ### Semantic exit codes

@@ -70,16 +70,32 @@ def _render(args: argparse.Namespace) -> int:
         if visuals.warning:
             print(f"warning: {visuals.warning}", file=sys.stderr)
         picked = {"visuals": args.visuals}
+    from video_studio import cli_rails
+
+    rails = cli_rails.RailSession() if cli_rails.is_interactive_tty(args) else None
+    if rails is not None:
+        rails.spacer()
+        rails.info(f"Rendering {args.topic!r} locally")
+
+    def _on_stage(stage: str) -> None:
+        if rails is not None:
+            rails.step(f"stage: {stage}")
+        else:
+            print(f"stage: {stage}", file=sys.stderr)
+
     summary = run_pipeline(
         args.topic,
         Path(args.out),
         build_providers(settings, **_voice_kwargs(args), **picked),
         settings,
-        on_stage=lambda s: print(f"stage: {s}", file=sys.stderr),
+        on_stage=_on_stage,
         **({"captions": choice} if (choice := _local_caption_choice(args)) is not None else {}),
     )
     if picked:
         summary["visuals"] = visuals.provenance()
+    if rails is not None:
+        rails.end()
+        rails.success(f"Rendered to {args.out}")
     print(json.dumps(summary, indent=2))
     return 0
 
@@ -452,12 +468,12 @@ def _console():
 
 
 def _status_console(args: argparse.Namespace | None = None):
-    """Console for progress/status lines: uses stderr when --json is active so stdout stays pure JSON."""
+    """Console for progress/status lines: uses stderr when --json/--format json|jsonl is active so stdout stays pure."""
     from rich.console import Console
 
     from video_studio import cli_output
 
-    if cli_output.is_json(args):
+    if cli_output.is_machine_output(args):
         return Console(stderr=True)
     return _console()
 
@@ -477,32 +493,62 @@ def _client():
 def _login(args: argparse.Namespace) -> int:
     import httpx
 
-    from video_studio import cli_output
+    from video_studio import cli_output, cli_rails
     from video_studio.client import Client, ClientConfig, ClientError
 
+    interactive_rails = cli_rails.is_interactive_tty(args)
+    rails = cli_rails.RailSession() if interactive_rails else None
+
     key = args.key
+    raw_url = getattr(args, "url", None)
+    if rails is not None and not raw_url and not key:
+        raw_url = rails.text("API URL", default="http://localhost:8080")
     if not key:
         cli_output.require_interactive(
             "API key required: pass --key when running with --no-input or without a TTY", args=args
         )
-        key = getpass.getpass("API key: ").strip()
-    url = (args.url or "http://localhost:8080").rstrip("/")
+        if rails is not None:
+            key = rails.text("API key", secret=True, prompt_fn=getpass.getpass)
+        else:
+            key = getpass.getpass("API key: ").strip()
+    url = (raw_url or "http://localhost:8080").rstrip("/")
     cfg = ClientConfig(url, key)
     timeout = cli_output.current_context().timeout
     try:
         c = Client(cfg, timeout=timeout) if timeout is not None else Client(cfg)
-        c.health()
-        c.jobs(limit=1)
+        if rails is not None:
+            with rails.spinner_step(f"Verifying credentials at {cfg.url}…", done_title=f"Authorized at {cfg.url}"):
+                c.health()
+                c.jobs(limit=1)
+        else:
+            c.health()
+            c.jobs(limit=1)
     except (ClientError, httpx.HTTPError, TimeoutError, OSError) as exc:
-        if cli_output.is_json(args):
+        if cli_output.is_machine_output(args):
             return cli_output.emit_error(exc, args=args)
         msg = str(exc) or type(exc).__name__
-        _console().print(f"[red]login failed:[/] {msg}")
+        if rails is not None:
+            rails.end()
+            rails.failure(f"login failed: {msg}")
+        else:
+            _console().print(f"[red]✗ login failed:[/] {msg}")
         return cli_output.exit_code_for_error(exc)
     path = cfg.save()
+
+    def _render_human() -> None:
+        if rails is not None:
+            rails.step("Saved credentials", f"{path} (mode 600)")
+            rails.end()
+            rails.success(
+                f"logged in to {cfg.url} — saved to {path} (mode 600)",
+                next_hint="Run `video-studio --help` to choose what to do next.",
+            )
+            return
+        _console().print(f"[green]✓ logged in[/] to {cfg.url} — saved to {path} (mode 600)")
+
     cli_output.emit(
         {"url": cfg.url, "config_path": str(path), "logged_in": True},
-        lambda: _console().print(f"[green]logged in[/] to {cfg.url} — saved to {path} (mode 600)"),
+        _render_human,
         args=args,
         quiet_value=str(path),
     )
@@ -514,6 +560,23 @@ def _poll_quiet(client, job_id: str) -> dict:
     while job["status"] not in TERMINAL:
         time.sleep(0.4)
         job = client.job(job_id)
+    return job
+
+
+def _poll_jsonl(client, job_id: str) -> dict:
+    """Poll a job and emit one JSONL record per state/stage/progress update until terminal."""
+    from video_studio import cli_output
+
+    job = client.job(job_id)
+    last_sig = (job.get("status"), job.get("stage"), job.get("progress"), job.get("detail"))
+    cli_output.emit_jsonl_line(job)
+    while job["status"] not in TERMINAL:
+        time.sleep(0.4)
+        job = client.job(job_id)
+        sig = (job.get("status"), job.get("stage"), job.get("progress"), job.get("detail"))
+        if sig != last_sig or job["status"] in TERMINAL:
+            cli_output.emit_jsonl_line(job)
+            last_sig = sig
     return job
 
 
@@ -597,9 +660,14 @@ def confirm_delete(console, question: str, yes: bool) -> bool:
     """True on --yes or a typed 'delete'; otherwise says so and returns False. `question` is the whole question."""
     if yes:
         return True
-    from video_studio import cli_output
+    from video_studio import cli_output, cli_rails
 
     cli_output.require_interactive("confirmation required: pass --yes when running with --no-input or without a TTY")
+    if cli_rails.is_interactive_tty():
+        confirmed = cli_rails.RailSession().confirm(question, confirm_word="delete")
+        if not confirmed:
+            console.print("not deleted")
+        return confirmed
     answer = input(f"{question} Type 'delete' to confirm: ")
     if answer.strip().lower() != "delete":
         console.print("not deleted")
@@ -634,9 +702,32 @@ def upload_with_progress(c, src: Path, console) -> dict:
 
 def finish_job(c, job_id: str, console, out: Path, open_after: bool = False) -> int:
     """Watch a job, then print the visuals note and download and preview the files. 1 if it did not succeed."""
+    from video_studio import cli_rails, tui
+
+    if cli_rails.is_interactive_tty():
+        rails = cli_rails.RailSession()
+        job = cli_rails.watch_stages_rail(
+            c,
+            job_id,
+            stages=tui.STAGES,
+            upload_stages=tui.UPLOAD_STAGES,
+            terminal_statuses=TERMINAL,
+            session=rails,
+        )
+        if job["status"] != "succeeded":
+            rails.failure(f"job {job['status']}: {job.get('error') or ''}")
+            return 1
+        _print_visuals(job, console)
+        files = _report(c, job, out, console, open_after)
+        mp4 = files.get("output.mp4")
+        rails.success(
+            f"Video ready ({job['id'][:8]})" + (f" — {mp4}" if mp4 else ""),
+            next_hint=f"Run `video-studio show {job['id']}` or `video-studio publish {job['id']}` next.",
+        )
+        return 0
     job = _watch(c, job_id, console)
     if job["status"] != "succeeded":
-        console.print(f"[red]job {job['status']}:[/] {job.get('error') or ''}")
+        console.print(f"[red]✗ job {job['status']}:[/] {job.get('error') or ''}")
         return 1
     _print_visuals(job, console)
     _report(c, job, out, console, open_after)
@@ -684,9 +775,22 @@ def _make(args: argparse.Namespace) -> int:
     if not getattr(args, "wait", True):
         cli_output.emit(
             job,
-            lambda: console.print(f"created job [magenta]{job['id']}[/] with template [bold]{job['template']}[/]"),
+            lambda: console.print(f"✓ created job [magenta]{job['id']}[/] with template [bold]{job['template']}[/]"),
             args=args,
             quiet_value=job["id"],
+        )
+        return 0
+    if cli_output.is_jsonl(args):
+        job = _poll_jsonl(c, job["id"])
+        if job["status"] != "succeeded":
+            return cli_output.emit_error(
+                RuntimeError(f"job {job['status']}: {job.get('error') or ''}"),
+                args=args,
+                code="job_failed",
+            )
+        files = _download_files(c, job, Path(args.out))
+        cli_output.emit_jsonl_line(
+            {"event": "downloaded", "job_id": job["id"], "files": {name: str(path) for name, path in files.items()}}
         )
         return 0
     if cli_output.is_json(args) or cli_output.is_quiet(args):
@@ -832,10 +936,18 @@ def _caption_local(
 
 
 def _watch_cmd(args: argparse.Namespace) -> int:
-    from video_studio import cli_output
+    from video_studio import cli_output, cli_rails, tui
 
     console = _console()
     c = _client()
+    if cli_output.is_jsonl(args):
+        job = _poll_jsonl(c, args.job_id)
+        if job["status"] == "succeeded" and args.download:
+            files = _download_files(c, job, Path(args.out))
+            cli_output.emit_jsonl_line(
+                {"event": "downloaded", "job_id": job["id"], "files": {name: str(path) for name, path in files.items()}}
+            )
+        return 0 if job["status"] == "succeeded" else 1
     if cli_output.is_json(args) or cli_output.is_quiet(args):
         job = _poll_quiet(c, args.job_id)
         payload = dict(job)
@@ -843,6 +955,26 @@ def _watch_cmd(args: argparse.Namespace) -> int:
             files = _download_files(c, job, Path(args.out))
             payload["files"] = {name: str(path) for name, path in files.items()}
         cli_output.emit(payload, args=args, quiet_value=job["id"])
+        return 0 if job["status"] == "succeeded" else 1
+    if cli_rails.is_interactive_tty(args):
+        rails = cli_rails.RailSession()
+        job = cli_rails.watch_stages_rail(
+            c,
+            args.job_id,
+            stages=tui.STAGES,
+            upload_stages=tui.UPLOAD_STAGES,
+            terminal_statuses=TERMINAL,
+            session=rails,
+        )
+        if job["status"] == "succeeded":
+            if args.download:
+                _report(c, job, Path(args.out), console, False)
+            rails.success(
+                f"Job {job['id'][:8]} succeeded",
+                next_hint=f"Run `video-studio show {job['id']}` to download and preview.",
+            )
+        else:
+            rails.failure(f"job {job['status']}: {job.get('error') or ''}")
         return 0 if job["status"] == "succeeded" else 1
     job = _watch(c, args.job_id, console)
     if job["status"] == "succeeded" and args.download:
@@ -1731,8 +1863,17 @@ def _publications(args: argparse.Namespace) -> int:
             cli_output.require_interactive(
                 "confirmation required: pass --yes when running with --no-input or without a TTY", args=args
             )
-            answer = input("Type 'approve' to let the worker upload this exact video and metadata: ")
-            if answer.strip().lower() != "approve":
+            from video_studio import cli_rails
+
+            if cli_rails.is_interactive_tty(args):
+                approved = cli_rails.RailSession().confirm(
+                    "Let the worker upload this exact video and metadata?",
+                    confirm_word="approve",
+                )
+            else:
+                answer = input("Type 'approve' to let the worker upload this exact video and metadata: ")
+                approved = answer.strip().lower() == "approve"
+            if not approved:
                 console.print("not approved")
                 return 1
         body = {"metadata_version": pub["metadata_version"], "artifact_sha256": pub["artifact_sha256"]}
@@ -1806,9 +1947,11 @@ def _client_for(url: str, key: str):
 
 
 def _confirm(prompt: str, word: str) -> bool:
-    from video_studio import cli_output
+    from video_studio import cli_output, cli_rails
 
     cli_output.require_interactive("confirmation required: pass --yes when running with --no-input or without a TTY")
+    if cli_rails.is_interactive_tty():
+        return cli_rails.RailSession().confirm(prompt, confirm_word=word)
     return input(f"{prompt} Type '{word}' to confirm: ").strip().lower() == word
 
 
@@ -2126,13 +2269,14 @@ def _positive_float(value: str) -> float:
     return n
 
 
-_ROOT_VALUE_OPTIONS = frozenset({"--url", "--api-key", "--idempotency-key", "--timeout"})
-_GLOBAL_BOOL_FLAGS = ("--json", "--no-input", "--quiet", "--no-color")
-_GLOBAL_VALUE_FLAGS = (
-    ("--url", "url", None),
-    ("--api-key", "api_key", None),
-    ("--idempotency-key", "idempotency_key", None),
-    ("--timeout", "client_timeout", _positive_float),
+_ROOT_VALUE_OPTIONS = frozenset({"--url", "--api-key", "--idempotency-key", "--timeout", "--format"})
+_GLOBAL_BOOL_FLAGS = ("--json", "--no-input", "--quiet", "--no-color", "--llms", "--llms-full")
+_GLOBAL_VALUE_FLAGS: tuple[tuple[str, str, object, tuple[str, ...] | None], ...] = (
+    ("--url", "url", None, None),
+    ("--api-key", "api_key", None, None),
+    ("--idempotency-key", "idempotency_key", None, None),
+    ("--timeout", "client_timeout", _positive_float, None),
+    ("--format", "output_format", None, ("table", "json", "jsonl")),
 )
 
 
@@ -2250,6 +2394,11 @@ def _rewrite_agent_argv(argv: list[str], parser: argparse.ArgumentParser) -> lis
 class _StudioArgumentParser(argparse.ArgumentParser):
     _is_root_parser: bool = False
 
+    def format_help(self) -> str:
+        from video_studio import cli_style
+
+        return cli_style.format_parser_help(self)
+
     def parse_known_args(self, args=None, namespace=None):
         if self._is_root_parser:
             raw = list(sys.argv[1:] if args is None else args)
@@ -2259,7 +2408,7 @@ class _StudioArgumentParser(argparse.ArgumentParser):
     def error(self, message: str):
         from video_studio import cli_output
 
-        if cli_output.current_context().json_mode:
+        if cli_output.is_machine_output():
             cli_output.emit_usage_error(message, json_mode=True)
             self.exit(cli_output.EXIT_USAGE)
         super().error(message)
@@ -2292,7 +2441,7 @@ def _attach_global_options(root: argparse.ArgumentParser) -> None:
             else:
                 p.add_argument(flag, action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
-        for flag, dest, conv in _GLOBAL_VALUE_FLAGS:
+        for flag, dest, conv, choices in _GLOBAL_VALUE_FLAGS:
             if flag in existing_opts:
                 act = existing_opts[flag]
                 if not act.required and act.dest == dest:
@@ -2301,6 +2450,8 @@ def _attach_global_options(root: argparse.ArgumentParser) -> None:
                 kw: dict = {"dest": dest, "default": argparse.SUPPRESS, "help": argparse.SUPPRESS}
                 if conv is not None:
                     kw["type"] = conv
+                if choices is not None:
+                    kw["choices"] = choices
                 p.add_argument(flag, **kw)
 
 
@@ -2317,16 +2468,25 @@ def _menu(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     """The whole CLI parser: built-in commands and every group module. `main` runs it; tests parse with it."""
+    from video_studio import cli_style
+
     parser = _StudioArgumentParser(
         prog="video-studio",
-        description="Video Studio CLI. Run with no command for the interactive app.",
+        description=cli_style.CLI_TAGLINE,
         epilog=MAIN_EPILOG,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=cli_style.WhopStyleHelpFormatter,
     )
     parser._is_root_parser = True
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--no-color", action="store_true", help="no colors (same as NO_COLOR=1)")
-    parser.add_argument("--json", action="store_true", default=False, help="machine-readable JSON output on stdout")
+    parser.add_argument(
+        "--format",
+        dest="output_format",
+        choices=("table", "json", "jsonl"),
+        default=None,
+        help="output format: table (default), json (single document), or jsonl (newline-delimited stream)",
+    )
+    parser.add_argument("--json", action="store_true", default=False, help="alias for --format json")
     parser.add_argument(
         "--no-input",
         action="store_true",
@@ -2353,6 +2513,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="HTTP client request timeout in seconds (default: 30)",
     )
     parser.add_argument("--quiet", action="store_true", default=False, help="suppress non-essential output")
+    parser.add_argument(
+        "--llms",
+        action="store_true",
+        default=False,
+        help="print compact LLM-readable command manifest and exit",
+    )
+    parser.add_argument(
+        "--llms-full",
+        action="store_true",
+        default=False,
+        help="print full LLM-readable command reference manifest and exit",
+    )
     sub = parser.add_subparsers(dest="cmd")
 
     p = sub.add_parser("menu", help="Open the interactive full-screen app (the default with no command)")
@@ -2514,18 +2686,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("experiment", help="A/B test templates on one topic")
     esub = p.add_subparsers(dest="ecmd", required=True)
-    e = esub.add_parser("create")
+    e = esub.add_parser("create", help="Create an A/B template experiment on a topic")
     e.add_argument("topic")
     e.add_argument("--templates", required=True, help="comma-separated, 2-4 template ids")
     e.set_defaults(func=_experiment)
-    e = esub.add_parser("record")
+    e = esub.add_parser("record", help="Record performance observations for an experiment variant")
     e.add_argument("experiment_id")
     e.add_argument("--variant", required=True)
     for name in ("impressions", "views", "likes"):
         e.add_argument(f"--{name}", type=int, required=True)
     e.add_argument("--watch-seconds", type=float, required=True)
     e.set_defaults(func=_experiment)
-    e = esub.add_parser("show")
+    e = esub.add_parser("show", help="Show results and winner statistics for an experiment")
     e.add_argument("experiment_id")
     e.set_defaults(func=_experiment)
 
@@ -2556,14 +2728,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("fonts", help="Your caption fonts: list, upload (TTF/OTF), show or delete")
     fsub = p.add_subparsers(dest="fcmd", required=True)
-    f = fsub.add_parser("list")
+    f = fsub.add_parser("list", help="List your uploaded caption fonts")
     f.set_defaults(func=_fonts)
-    f = fsub.add_parser("upload")
+    f = fsub.add_parser("upload", help="Upload a TTF or OTF caption font with license attestation")
     f.add_argument("file", help=".ttf or .otf file")
     f.add_argument("--license", required=True, help="your statement that you may use this font in videos")
     f.add_argument("--name", help="display name (default: the font's family)")
     f.set_defaults(func=_fonts)
-    f = fsub.add_parser("delete")
+    f = fsub.add_parser("delete", help="Delete an uploaded caption font by id")
     f.add_argument("font_id")
     f.set_defaults(func=_fonts)
 
@@ -2571,13 +2743,16 @@ def build_parser() -> argparse.ArgumentParser:
         "channels", help="Your channel profiles (docs/CHANNELS.md): list, show, create, edit, version, credential"
     )
     csub = p.add_subparsers(dest="ccmd", required=True)
-    f = csub.add_parser("list")
+    f = csub.add_parser("list", help="List your channel profiles")
     f.set_defaults(func=_channels)
-    f = csub.add_parser("show")
+    f = csub.add_parser("show", help="Show a channel profile and its configuration")
     f.add_argument("profile_id")
     f.set_defaults(func=_channels)
-    for name in ("create", "edit"):
-        f = csub.add_parser(name)
+    for name, ch_help in (
+        ("create", "Create a new channel profile"),
+        ("edit", "Update an existing channel profile (creates a new version)"),
+    ):
+        f = csub.add_parser(name, help=ch_help)
         if name == "create":
             f.add_argument("slug", help="short id, a-z 0-9 -")
         else:
@@ -2592,13 +2767,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="YouTube publications (docs/PUBLICATIONS.md): list, show, create, edit, submit, approve, cancel, ...",
     )
     psub = p.add_subparsers(dest="pcmd", required=True)
-    f = psub.add_parser("list")
+    f = psub.add_parser("list", help="List YouTube publications with optional channel and state filters")
     f.add_argument("--channel", help="channel profile id")
     f.add_argument("--state", choices=PUBLICATION_STATES)
     f.add_argument("--limit", type=limit_1_100, default=100)
     f.set_defaults(func=_publications)
-    for name in ("create", "edit"):
-        f = psub.add_parser(name)
+    for name, pub_help in (
+        ("create", "Create a draft publication for a succeeded job"),
+        ("edit", "Edit a publication's title, description, tags, privacy, or schedule"),
+    ):
+        f = psub.add_parser(name, help=pub_help)
         if name == "create":
             f.add_argument("job_id", help="a succeeded job whose files are still kept")
             f.add_argument("--channel", help="channel profile id (default: the job's channel)")
@@ -2615,8 +2793,12 @@ def build_parser() -> argparse.ArgumentParser:
         else:
             when.add_argument("--clear-schedule", action="store_true", help="remove publish_at")
         f.set_defaults(func=_publications)
-    for name in ("show", "submit", "reconcile"):
-        f = psub.add_parser(name)
+    for name, pub_help in (
+        ("show", "Show a publication's full metadata and state"),
+        ("submit", "Submit a draft publication for review"),
+        ("reconcile", "Reconcile a publication's upload state with YouTube"),
+    ):
+        f = psub.add_parser(name, help=pub_help)
         f.add_argument("pub_id")
         f.set_defaults(func=_publications)
     f = psub.add_parser("approve", help="approve the shown video + metadata version for upload")
@@ -2775,28 +2957,69 @@ def build_parser() -> argparse.ArgumentParser:
     _register_groups(sub)
     importlib.import_module("video_studio.cli_misc_api").register(sub)
     _attach_global_options(parser)
+    cli_style.attach_help_metadata(parser)
     return parser
 
 
+def _pre_extract_format(argv: list[str]) -> str | None:
+    """Detect `--format <val>` or `--format=<val>` in raw argv before argparse runs."""
+    for i, tok in enumerate(argv):
+        if tok == "--":
+            break
+        if tok == "--format" and i + 1 < len(argv):
+            val = argv[i + 1]
+            if val in ("table", "json", "jsonl"):
+                return val
+        elif tok.startswith("--format="):
+            val = tok.split("=", 1)[1]
+            if val in ("table", "json", "jsonl"):
+                return val
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
-    from video_studio import cli_output
+    import os
+
+    from video_studio import cli_catalog, cli_output
 
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    pre_json = "--json" in raw_argv
+    pre_format = _pre_extract_format(raw_argv)
+    pre_json = "--json" in raw_argv or pre_format == "json"
     pre_no_input = "--no-input" in raw_argv
-    cli_output.set_context(json_mode=pre_json, explicit_no_input=pre_no_input)
+    if "--no-color" in raw_argv:
+        os.environ["NO_COLOR"] = "1"
+    cli_output.set_context(
+        json_mode=pre_json,
+        output_format=pre_format,
+        explicit_no_input=pre_no_input,
+    )
 
     try:
         parser = build_parser()
         sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
-        allow_free_text = not (pre_json or pre_no_input or not cli_output.stdin_is_tty())
+
+        # Handle `--llms` / `--llms-full` manifest flag at root or scoped to a top-level group.
+        if "--llms" in raw_argv or "--llms-full" in raw_argv:
+            want_full = "--llms-full" in raw_argv
+            first_idx = _first_positional_index(raw_argv)
+            target_group = raw_argv[first_idx] if first_idx is not None and raw_argv[first_idx] in sub.choices else None
+            manifest = cli_catalog.render_llms_manifest(parser=parser, full=want_full, group=target_group)
+            sys.stdout.write(manifest)
+            sys.stdout.flush()
+            return cli_output.EXIT_OK
+
+        allow_free_text = not (pre_json or pre_format == "jsonl" or pre_no_input or not cli_output.stdin_is_tty())
         routed_argv = _rewrite_agent_argv(raw_argv, parser)
         routed_argv, hint = _route_free_text(routed_argv, set(sub.choices), parser, allow_free_text=allow_free_text)
         if hint:
             parser.error(hint)
         args = parser.parse_args(routed_argv)
+        effective_fmt = cli_output.get_output_format(args)
+        if effective_fmt == "json":
+            args.json = True
         cli_output.set_context(
-            json_mode=bool(getattr(args, "json", False)),
+            json_mode=effective_fmt == "json",
+            output_format=effective_fmt,
             explicit_no_input=bool(getattr(args, "no_input", False)),
             quiet=bool(getattr(args, "quiet", False)),
             url=getattr(args, "url", None),
@@ -2805,11 +3028,9 @@ def main(argv: list[str] | None = None) -> int:
             timeout=getattr(args, "client_timeout", None),
         )
         if args.no_color:
-            import os
-
             os.environ["NO_COLOR"] = "1"
         if args.cmd is None:
-            if cli_output.is_no_input(args) or cli_output.is_json(args):
+            if cli_output.is_no_input(args) or cli_output.is_machine_output(args):
                 parser.print_help()
                 return cli_output.EXIT_OK
             args.func = _menu
