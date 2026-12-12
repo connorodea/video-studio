@@ -25,6 +25,16 @@ PLAN_LOOKUP_KEYS: dict[str, str] = {
 }
 
 
+def stripe_key_is_live(api_key: str) -> bool | None:
+    """Return True for live Stripe keys (sk_live_/rk_live_), False for test keys, or None if unset/unknown."""
+    key = api_key.strip()
+    if key.startswith(("sk_live_", "rk_live_")):
+        return True
+    if key.startswith(("sk_test_", "rk_test_")):
+        return False
+    return None
+
+
 class BillingError(Exception):
     """A billing failure; `status` is the HTTP status to surface to callers."""
 

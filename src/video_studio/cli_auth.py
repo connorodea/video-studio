@@ -110,12 +110,16 @@ def _signup(args: argparse.Namespace) -> int:
         return 0
 
     console = cli._console()
-    console.print(
-        f"[green]account created[/] for [bold]{res.get('email', email)}[/]  "
-        f"plan [magenta]{res.get('plan', '')}[/]  status [cyan]{res.get('status', '')}[/]"
-    )
     if saved_path:
+        console.print(
+            f"[green]account created[/] for [bold]{res.get('email', email)}[/]  "
+            f"plan [magenta]{res.get('plan', '')}[/]  status [cyan]{res.get('status', '')}[/]"
+        )
         console.print(f"saved credentials to {saved_path} (mode 600)")
+    else:
+        detail = res.get("detail") or "check your email to verify your account, then sign in to continue"
+        console.print(f"[green]signup submitted[/] for [bold]{res.get('email', email)}[/]: {detail}")
+        console.print(f"Sign in with: video-studio login --url {url} --email {res.get('email', email)}")
     if res.get("pricing_url"):
         console.print(f"Next step — activate your subscription at: {res['pricing_url']}")
     return 0

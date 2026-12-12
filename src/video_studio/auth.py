@@ -10,7 +10,7 @@ import uuid
 from datetime import timedelta
 
 import httpx
-from fastapi import Response
+from fastapi import HTTPException, Request, Response, status
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -20,10 +20,13 @@ from video_studio.db import AuthToken, User, UserSession, hash_key, utcnow
 log = logging.getLogger(__name__)
 
 SESSION_COOKIE_NAME = "vs_session"
-_SCRYPT_N = 16384
+# OWASP scrypt guidance: N=2^17 (131072), r=8, p=1 (~128 MiB RAM).
+_SCRYPT_N = 1 << 17
 _SCRYPT_R = 8
 _SCRYPT_P = 1
 _SCRYPT_DKLEN = 32
+_SCRYPT_MAXMEM = 256 * 1024 * 1024
+_SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _RESEND_URL = "https://api.resend.com/emails"
 
@@ -46,6 +49,7 @@ def hash_password(password: str, *, salt: bytes | None = None) -> str:
         n=_SCRYPT_N,
         r=_SCRYPT_R,
         p=_SCRYPT_P,
+        maxmem=_SCRYPT_MAXMEM,
         dklen=_SCRYPT_DKLEN,
     )
     s_b64 = base64.urlsafe_b64encode(raw_salt).decode("ascii")
@@ -64,9 +68,19 @@ def verify_password(password: str, stored_hash: str | None) -> bool:
         if scheme != "scrypt":
             return False
         n, r, p = int(n_s), int(r_s), int(p_s)
+        if n < 1024 or n > (1 << 20) or r < 1 or r > 64 or p < 1 or p > 16 or (128 * n * r * p) > _SCRYPT_MAXMEM:
+            return False
         salt = base64.urlsafe_b64decode(s_b64.encode("ascii"))
         expected = base64.urlsafe_b64decode(d_b64.encode("ascii"))
-        derived = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=len(expected))
+        derived = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=salt,
+            n=n,
+            r=r,
+            p=p,
+            maxmem=_SCRYPT_MAXMEM,
+            dklen=len(expected),
+        )
     except (ValueError, TypeError):
         return False
     matched = hmac.compare_digest(derived, expected)
@@ -150,25 +164,43 @@ def create_auth_token(db: Session, user_id: uuid.UUID, purpose: str, ttl_s: int)
 
 
 def consume_auth_token(db: Session, raw_token: str, purpose: str) -> AuthToken | None:
+    """Atomically consume a single-use, unexpired auth token so at most one concurrent caller succeeds."""
     if not raw_token:
         return None
-    tok = db.execute(
-        select(AuthToken).where(
+    now = utcnow()
+    cmp_now = now.replace(tzinfo=None) if db.bind is not None and db.bind.dialect.name == "sqlite" else now
+    token_id = db.execute(
+        update(AuthToken)
+        .where(
             AuthToken.token_hash == hash_key(raw_token),
             AuthToken.purpose == purpose,
             AuthToken.consumed_at.is_(None),
+            AuthToken.expires_at > cmp_now,
         )
+        .values(consumed_at=now)
+        .returning(AuthToken.id)
     ).scalar_one_or_none()
-    if tok is None:
+    if token_id is None:
         return None
-    now = utcnow()
-    expires = tok.expires_at
-    cmp_now = now.replace(tzinfo=None) if expires.tzinfo is None else now
-    if expires <= cmp_now:
-        return None
-    tok.consumed_at = now
-    db.flush()
-    return tok
+    return db.get(AuthToken, token_id)
+
+
+def verify_cookie_csrf(request: Request, settings: Settings) -> None:
+    """Block cross-site unsafe requests authenticated via the browser session cookie."""
+    if request.method.upper() in _SAFE_HTTP_METHODS:
+        return
+    expected_origin = settings.web_origin.rstrip("/")
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if origin:
+        if origin != expected_origin:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-site request blocked")
+        if sec_fetch_site and sec_fetch_site != "same-origin":
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-site request blocked")
+        return
+    if sec_fetch_site == "same-origin":
+        return
+    raise HTTPException(status.HTTP_403_FORBIDDEN, "missing same-origin header for cookie-authenticated request")
 
 
 def set_session_cookie(response: Response, raw_token: str, settings: Settings) -> None:
@@ -195,15 +227,29 @@ def clear_session_cookie(response: Response, settings: Settings) -> None:
     )
 
 
-def deliver_auth_email(settings: Settings, *, kind: str, to_email: str, link: str) -> str:
-    """Send verification/reset email via Resend when configured, otherwise log the link."""
+def deliver_auth_email(
+    settings: Settings,
+    *,
+    kind: str,
+    to_email: str,
+    link: str,
+    user_id: str | uuid.UUID | None = None,
+) -> str:
+    """Send transactional auth email via Resend when configured. Never logs tokens, links, or email PII."""
+    uid = str(user_id) if user_id is not None else "unknown"
     if settings.resend_api_key.strip() and settings.auth_email_from.strip():
-        subject = "Verify your Video Studio email" if kind == "verify_email" else "Reset your Video Studio password"
-        body_text = (
-            f"Verify your email by opening this link:\n\n{link}\n"
-            if kind == "verify_email"
-            else f"Reset your password by opening this link:\n\n{link}\n"
-        )
+        if kind == "verify_email":
+            subject = "Verify your Video Studio email"
+            body_text = f"Verify your email by opening this link:\n\n{link}\n"
+        elif kind == "existing_account":
+            subject = "Sign in to your Video Studio account"
+            body_text = (
+                "Someone tried to create a Video Studio account with this email address. "
+                f"You already have an account — sign in or reset your password here:\n\n{link}\n"
+            )
+        else:
+            subject = "Reset your Video Studio password"
+            body_text = f"Reset your password by opening this link:\n\n{link}\n"
         try:
             resp = httpx.post(
                 _RESEND_URL,
@@ -217,10 +263,12 @@ def deliver_auth_email(settings: Settings, *, kind: str, to_email: str, link: st
                 timeout=5.0,
             )
             if 200 <= resp.status_code < 300:
-                log.info("auth.%s delivery=resend email=%s", kind, to_email)
+                log.info("auth.%s delivery=resend user=%s", kind, uid)
                 return "resend"
-            log.warning("auth.%s resend failed (HTTP %s); falling back to log", kind, resp.status_code)
+            log.warning("auth.%s delivery=failed status=%s user=%s", kind, resp.status_code, uid)
+            return "failed"
         except httpx.HTTPError as exc:
-            log.warning("auth.%s resend error (%s); falling back to log", kind, exc)
-    log.info("auth.%s delivery=log email=%s url=%s", kind, to_email, link)
-    return "logged"
+            log.warning("auth.%s delivery=error err=%s user=%s", kind, type(exc).__name__, uid)
+            return "failed"
+    log.info("auth.%s delivery=suppressed user=%s", kind, uid)
+    return "suppressed"

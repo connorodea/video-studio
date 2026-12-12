@@ -1,11 +1,11 @@
 """Self-serve authentication routes (/v1/auth/*): signup, login, logout, email verification, password reset, me."""
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from video_studio.api import MAX_ACTIVE_KEYS, DbSession, TenantId, _active_keys, _lock_tenant
+from video_studio.api import MAX_ACTIVE_KEYS, DbSession, TenantId, _active_keys, _limiter, _lock_tenant
 from video_studio.auth import (
     SESSION_COOKIE_NAME,
     clear_session_cookie,
@@ -18,13 +18,54 @@ from video_studio.auth import (
     revoke_all_user_sessions,
     revoke_user_session,
     set_session_cookie,
+    verify_cookie_csrf,
     verify_password,
 )
 from video_studio.config import get_settings
-from video_studio.db import Tenant, User, create_api_key, utcnow
+from video_studio.db import Tenant, User, create_api_key, hash_key, utcnow
 from video_studio.observability import audit
+from video_studio.ratelimit import AUTH_LIMITS
 
 router = APIRouter()
+
+_TRUSTED_PROXIES = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def _client_ip(request: Request) -> str:
+    peer = (request.client.host if request.client else "").strip() or "unknown"
+    if peer in _TRUSTED_PROXIES:
+        forwarded = (request.headers.get("x-forwarded-for") or "").split(",", 1)[0].strip()
+        if forwarded:
+            return forwarded
+        real_ip = (request.headers.get("x-real-ip") or "").strip()
+        if real_ip:
+            return real_ip
+    return peer
+
+
+def _enforce_auth_rate_limit(request: Request, action: str, *, email: str | None = None) -> None:
+    limiter = _limiter()
+    if not limiter:
+        return
+    checks: list[tuple[str, str]] = [(f"auth:{action}:ip:{_client_ip(request)}", f"{action}_ip")]
+    if email:
+        email_bucket = f"{action}_email"
+        if email_bucket in AUTH_LIMITS:
+            checks.append((f"auth:{action}:email:{hash_key(email)[:24]}", email_bucket))
+    for rl_key, limit_name in checks:
+        limit = AUTH_LIMITS[limit_name]
+        verdict = limiter.hit(rl_key, limit)
+        if not verdict.allowed:
+            audit("rate_limited", kind=f"auth_{limit_name}")
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "rate limit exceeded",
+                headers={
+                    "Retry-After": str(max(1, verdict.retry_after_s)),
+                    "X-RateLimit-Remaining": str(verdict.remaining),
+                    "X-RateLimit-Consumed": str(limit.capacity - verdict.remaining),
+                },
+            )
 
 
 class SignupRequest(BaseModel):
@@ -90,17 +131,44 @@ def _auth_payload(
     return payload
 
 
-@router.post("/v1/auth/signup", status_code=status.HTTP_201_CREATED)
-def signup(body: SignupRequest, response: Response, db: DbSession) -> dict:
-    """Create a self-serve user and tenant in pending_payment state."""
+def _signup_generic_payload(email: str) -> dict:
+    settings = get_settings()
+    return {
+        "ok": True,
+        "email": email,
+        "status": "pending_payment",
+        "billing_status": "pending_payment",
+        "active": False,
+        "pricing_url": f"{settings.web_origin}/pricing",
+        "detail": "check your email to verify your account, then sign in to continue",
+    }
+
+
+@router.post("/v1/auth/signup", status_code=status.HTTP_202_ACCEPTED)
+def signup(body: SignupRequest, request: Request, background_tasks: BackgroundTasks, db: DbSession) -> dict:
+    """Create a self-serve user and pending_payment tenant without revealing whether the email already exists."""
     try:
         email = normalize_email(body.email)
     except ValueError as exc:
+        _enforce_auth_rate_limit(request, "signup")
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
 
-    existing = db.execute(select(User.id).where(User.email == email)).scalar_one_or_none()
+    _enforce_auth_rate_limit(request, "signup", email=email)
+    settings = get_settings()
+
+    existing = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
     if existing is not None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "an account with this email already exists")
+        # Run scrypt at identical cost and notify the existing address in the background to prevent enumeration.
+        verify_password(body.password, None)
+        background_tasks.add_task(
+            deliver_auth_email,
+            settings,
+            kind="existing_account",
+            to_email=email,
+            link=f"{settings.web_origin}/login",
+            user_id=existing.id,
+        )
+        return _signup_generic_payload(email)
 
     workspace_name = (body.name or "").strip() or email.split("@", 1)[0][:200] or "Workspace"
     tenant = Tenant(name=workspace_name, plan="free", billing_status="pending_payment")
@@ -115,30 +183,40 @@ def signup(body: SignupRequest, response: Response, db: DbSession) -> dict:
     db.add(user)
     try:
         db.flush()
-    except IntegrityError as exc:
+    except IntegrityError:
         db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "an account with this email already exists") from exc
+        existing_after_race = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+        if existing_after_race is not None:
+            background_tasks.add_task(
+                deliver_auth_email,
+                settings,
+                kind="existing_account",
+                to_email=email,
+                link=f"{settings.web_origin}/login",
+                user_id=existing_after_race.id,
+            )
+        return _signup_generic_payload(email)
 
-    settings = get_settings()
     _, verify_token = create_auth_token(db, user.id, "verify_email", settings.auth_token_ttl_s)
-    _, raw_session = create_user_session(db, user, settings.auth_session_ttl_s)
-
-    raw_api_key: str | None = None
-    if body.mint_api_key:
-        _, raw_api_key = create_api_key(db, tenant.id)
-
     db.commit()
 
     verify_link = f"{settings.web_origin}/verify-email?token={verify_token}"
-    deliver_auth_email(settings, kind="verify_email", to_email=email, link=verify_link)
-    set_session_cookie(response, raw_session, settings)
+    background_tasks.add_task(
+        deliver_auth_email,
+        settings,
+        kind="verify_email",
+        to_email=email,
+        link=verify_link,
+        user_id=user.id,
+    )
     audit("auth.signup", tenant=str(tenant.id), user=str(user.id))
-    return _auth_payload(tenant, user, api_key=raw_api_key)
+    return _signup_generic_payload(email)
 
 
 @router.post("/v1/auth/verify-email")
-def verify_email(body: VerifyEmailRequest, db: DbSession) -> dict:
-    """Consume an email verification token and mark the user's email as verified."""
+def verify_email(body: VerifyEmailRequest, request: Request, db: DbSession) -> dict:
+    """Consume an email verification token atomically and mark the user's email as verified."""
+    _enforce_auth_rate_limit(request, "verify_email")
     tok = consume_auth_token(db, body.token, "verify_email")
     if tok is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid or expired verification token")
@@ -152,16 +230,22 @@ def verify_email(body: VerifyEmailRequest, db: DbSession) -> dict:
 
 
 @router.post("/v1/auth/login")
-def login(body: LoginRequest, response: Response, db: DbSession) -> dict:
+def login(body: LoginRequest, request: Request, response: Response, db: DbSession) -> dict:
     """Authenticate with email + password; sets an httpOnly session cookie and optionally mints a CLI API key."""
     try:
         email = normalize_email(body.email)
     except ValueError:
+        _enforce_auth_rate_limit(request, "login")
         verify_password(body.password, None)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid email or password") from None
 
+    _enforce_auth_rate_limit(request, "login", email=email)
+
     user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
-    if user is None or not verify_password(body.password, user.password_hash):
+    if user is None:
+        verify_password(body.password, None)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid email or password")
+    if not verify_password(body.password, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid email or password")
 
     tenant = db.get(Tenant, user.tenant_id)
@@ -190,22 +274,29 @@ def login(body: LoginRequest, response: Response, db: DbSession) -> dict:
 @router.post("/v1/auth/logout")
 def logout(request: Request, response: Response, db: DbSession) -> dict:
     """Revoke the current browser session (if present) and clear the session cookie."""
+    settings = get_settings()
     raw_session = request.cookies.get(SESSION_COOKIE_NAME, "")
+    if raw_session:
+        verify_cookie_csrf(request, settings)
     revoked = revoke_user_session(db, raw_session)
     if revoked:
         db.commit()
-    clear_session_cookie(response, get_settings())
+    clear_session_cookie(response, settings)
     return {"ok": True}
 
 
 @router.post("/v1/auth/password-reset/request")
-def password_reset_request(body: PasswordResetRequestIn, db: DbSession) -> dict:
-    """Issue a single-use password reset token and send/log the link without revealing whether the email exists."""
+def password_reset_request(
+    body: PasswordResetRequestIn, request: Request, background_tasks: BackgroundTasks, db: DbSession
+) -> dict:
+    """Issue a single-use password reset token and send it in the background without revealing account existence."""
     generic = {"ok": True, "detail": "if an account exists for that email, a password reset link has been sent"}
     try:
         email = normalize_email(body.email)
     except ValueError:
+        _enforce_auth_rate_limit(request, "reset_request")
         return generic
+    _enforce_auth_rate_limit(request, "reset_request", email=email)
     user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
     if user is None:
         return generic
@@ -214,14 +305,22 @@ def password_reset_request(body: PasswordResetRequestIn, db: DbSession) -> dict:
     _, raw_token = create_auth_token(db, user.id, "password_reset", ttl_s)
     db.commit()
     reset_link = f"{settings.web_origin}/reset-password?token={raw_token}"
-    deliver_auth_email(settings, kind="password_reset", to_email=email, link=reset_link)
+    background_tasks.add_task(
+        deliver_auth_email,
+        settings,
+        kind="password_reset",
+        to_email=email,
+        link=reset_link,
+        user_id=user.id,
+    )
     audit("auth.password_reset_requested", tenant=str(user.tenant_id), user=str(user.id))
     return generic
 
 
 @router.post("/v1/auth/password-reset/confirm")
-def password_reset_confirm(body: PasswordResetConfirmIn, db: DbSession) -> dict:
-    """Reset the user's password with a valid reset token and revoke existing sessions."""
+def password_reset_confirm(body: PasswordResetConfirmIn, request: Request, db: DbSession) -> dict:
+    """Reset the user's password with an atomically single-use reset token and revoke existing sessions."""
+    _enforce_auth_rate_limit(request, "reset_confirm")
     tok = consume_auth_token(db, body.token, "password_reset")
     if tok is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid or expired reset token")

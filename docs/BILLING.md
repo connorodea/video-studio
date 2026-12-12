@@ -4,10 +4,10 @@ Video Studio supports a self-serve signup and Stripe subscription paywall so use
 
 ## Overview
 
-1. **Signup (`POST /v1/auth/signup`)**: creates a `User` (scrypt-hashed password) and a `Tenant` in state `pending_payment` (`plan: "free"`), issues an email verification token (sent via Resend if configured, otherwise logged with its verification URL), sets an `httpOnly` session cookie (`vs_session`), and optionally mints an API key (`mint_api_key: true`) for CLI usage.
-2. **Checkout (`POST /v1/billing/checkout`)**: creates a Stripe Customer once per tenant and opens a Stripe Checkout subscription session using plan price IDs / lookup keys from configuration (never hard-coded dollar amounts).
-3. **Webhooks (`POST /v1/billing/webhook`)**: verifies Stripe's `v1` HMAC-SHA256 signature and timestamp tolerance, deduplicates every `event.id` atomically in `stripe_events`, and updates tenant plan and `billing_status`:
-   - `checkout.session.completed` (`mode=subscription`, paid) → `billing_status = "active"`
+1. **Signup (`POST /v1/auth/signup`)**: creates a `User` (OWASP scrypt-hashed password, `N=2^17`) and a `Tenant` in state `pending_payment` (`plan: "free"`), issues a single-use email verification token delivered asynchronously via Resend (never logged), and returns an identical `202 Accepted` response for both new and existing emails (preventing email enumeration; existing accounts receive a notice email instead). Users then sign in via `POST /v1/auth/login` to obtain a browser session cookie (`vs_session`) or CLI API key.
+2. **Checkout (`POST /v1/billing/checkout`)**: creates a Stripe Customer once per tenant and opens a Stripe Checkout subscription session using plan price IDs / lookup keys from configuration (never hard-coded dollar amounts). Live Stripe keys (`sk_live_...` / `rk_live_...`) are refused outside `VS_ENV=production`.
+3. **Webhooks (`POST /v1/billing/webhook`)**: verifies Stripe's `v1` HMAC-SHA256 signature, timestamp tolerance (300 s), and `livemode` parity with `VS_STRIPE_SECRET_KEY`, deduplicates every `event.id` atomically in `stripe_events`, and updates tenant plan and `billing_status`:
+   - `checkout.session.completed` (`mode=subscription`, paid) → `billing_status = "active"` (ignored if the referenced subscription is already terminal or has a newer recorded event)
    - `customer.subscription.created` / `customer.subscription.updated`:
      - `active` / `trialing` → `billing_status = "active"`, updates `plan`
      - `past_due` → `billing_status = "past_due"` (keeps current `plan`)
@@ -16,6 +16,16 @@ Video Studio supports a self-serve signup and Stripe subscription paywall so use
    - `customer.subscription.deleted` → `billing_status = "cancelled"`, `plan = "free"`
    - `invoice.payment_failed` → `billing_status = "past_due"`
 4. **Entitlement enforcement**: every authenticated `/v1/*` route **except** `/v1/auth/*`, `/v1/billing/*`, `/v1/media/*`, and public health probes (`/health`, `/ready`, `/llms.txt`) returns HTTP `402 Payment Required` when `tenant.billing_status != "active"`:
+
+   - **Intentional exemptions:**
+     - `/v1/media/{token}`: already-issued short-lived signed download URLs for completed renders continue working until their TTL expires; unpaid tenants cannot mint new download links because `/v1/jobs/{id}/files` is gated by 402.
+     - `/v1/studio/shared/{slug}*`: already-published public/unlisted share pages remain viewable by recipients even if the owner's subscription later lapses; publishing, updating, or rendering new work is gated by 402.
+   - **Security controls:**
+     - Unauthenticated `/v1/auth/*` routes enforce per-IP and per-email token-bucket rate limits (HTTP `429` with `Retry-After`).
+     - Verification and password-reset tokens are consumed atomically (`UPDATE ... WHERE consumed_at IS NULL AND expires_at > now`), ensuring strict single-use under concurrency.
+     - Cookie-authenticated unsafe requests (`POST`/`PUT`/`PATCH`/`DELETE` using `vs_session`) require `Origin` matching `VS_STUDIO_WEB_ORIGIN` (or `Sec-Fetch-Site: same-origin`), and Next.js auth route handlers enforce `Content-Type: application/json` + same-origin checks.
+     - Tokens, reset/verify links, and email addresses are never written to application logs; `VS_RESEND_API_KEY` and `VS_AUTH_EMAIL_FROM` are required when `VS_ENV=production`.
+     - `web/proxy.ts` fails closed with HTTP `503` if `/v1/billing/status` is unreachable or returns 5xx.
 
 ```json
 {
@@ -47,8 +57,8 @@ Configure Stripe in **TEST mode** (`sk_test_...`) for development and staging. N
 | `VS_BILLING_CANCEL_URL` | derived from `VS_PUBLIC_BASE_URL` | Default Stripe Checkout cancel URL when no relative `cancel_path` is passed. |
 | `VS_AUTH_SESSION_TTL_S` | `604800` (7 days) | Lifetime in seconds for `vs_session` browser cookies. |
 | `VS_AUTH_TOKEN_TTL_S` | `86400` (24 hours) | Lifetime in seconds for email verification tokens (password reset tokens are capped at 1 hour). |
-| `VS_AUTH_EMAIL_FROM` | *(empty)* | Optional `From` address for transactional verification and password-reset emails. |
-| `VS_RESEND_API_KEY` | *(empty)* | Optional Resend API key. When blank (default in dev/test), verification and reset links are logged at `INFO`. |
+| `VS_AUTH_EMAIL_FROM` | *(empty)* | `From` address for transactional verification and password-reset emails (required in `VS_ENV=production`). |
+| `VS_RESEND_API_KEY` | *(empty)* | Resend API key (required in `VS_ENV=production`). When blank in dev/test, emails are suppressed (tokens and email addresses are never logged). |
 
 ## Auth & Billing Endpoints
 

@@ -9,6 +9,7 @@ naming every bad setting in one error:
 - `VS_PUBLIC_BASE_URL` must be https and must not be localhost or a loopback address.
 - `VS_METRICS_TOKEN` must be set.
 - `VS_STRIPE_WEBHOOK_SECRET` must be set when `VS_STRIPE_SECRET_KEY` is set.
+- `VS_RESEND_API_KEY` and `VS_AUTH_EMAIL_FROM` must be set so verification and password-reset emails are delivered instead of suppressed.
 
 The error quotes no values. `GET /ready` runs the same checks on the running settings: it answers 503 with
 `"config": "bad"` and `"config_problems"` naming the settings. `VS_SENTRY_ENVIRONMENT` follows `VS_ENV` unless it is

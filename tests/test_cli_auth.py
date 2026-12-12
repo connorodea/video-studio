@@ -93,6 +93,64 @@ def test_signup_saves_key_and_prints_payment_url_and_json(tmp_path, monkeypatch,
     assert payload["api_key"] == "vs_signup_key_123"
 
 
+def test_signup_202_without_api_key_prints_signin_guidance_and_json(tmp_path, monkeypatch, capsys, console):  # noqa: F811
+    cfg_path = tmp_path / "config.json"
+    monkeypatch.setattr("video_studio.client.CONFIG_PATH", cfg_path)
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            202,
+            json={
+                "ok": True,
+                "email": "bob@example.com",
+                "status": "pending_payment",
+                "billing_status": "pending_payment",
+                "active": False,
+                "pricing_url": "https://aividio.com/pricing",
+                "detail": "check your email to verify your account, then sign in to continue",
+            },
+        )
+
+    _mock_client(monkeypatch, handler)
+    rc = cli.main(
+        [
+            "signup",
+            "--url",
+            "https://api.aividio.com",
+            "--email",
+            "bob@example.com",
+            "--password",
+            "secret-pass-1",
+            "--yes",
+        ]
+    )
+    assert rc == 0
+    assert not cfg_path.exists()
+    out = _out(console)
+    assert "bob@example.com" in out
+    assert "video-studio login" in out
+    assert "https://aividio.com/pricing" in out
+
+    capsys.readouterr()
+    rc2 = cli.main(
+        [
+            "signup",
+            "--url",
+            "https://api.aividio.com",
+            "--email",
+            "bob@example.com",
+            "--password",
+            "secret-pass-1",
+            "--yes",
+            "--json",
+        ]
+    )
+    assert rc2 == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["config_path"] is None
+
+
 def test_signup_non_interactive_without_email_or_password_exits_nonzero(capsys):
     assert cli.main(["signup", "--yes"]) == 1
     assert "--email" in capsys.readouterr().err
