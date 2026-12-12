@@ -640,3 +640,55 @@ class Client:
             )
             if job["status"] in ("succeeded", "failed", "cancelled") or left <= 0:
                 return job
+
+    # ---------- provider budget reservations and reconciliation ----------
+
+    def budget_summary(self, *, month: str | None = None, job_id: str | None = None) -> dict:
+        """Aggregate monthly/job provider budget usage, caps, and unresolved reservations."""
+        params: dict[str, str] = {}
+        if month is not None:
+            params["month"] = month
+        if job_id is not None:
+            params["job_id"] = job_id
+        return self._check(self._get("/v1/budget/summary", params=params or None))
+
+    def budget_reservations(
+        self,
+        *,
+        job_id: str | None = None,
+        state: str | None = None,
+        provider: str | None = None,
+        month: str | None = None,
+        limit: int = 50,
+    ) -> list:
+        """List this tenant's persistent provider budget reservations."""
+        params: dict[str, object] = {"limit": limit}
+        if job_id is not None:
+            params["job_id"] = job_id
+        if state is not None:
+            params["state"] = state
+        if provider is not None:
+            params["provider"] = provider
+        if month is not None:
+            params["month"] = month
+        return self._check(self._get("/v1/budget/reservations", params=params))
+
+    def budget_reservation(self, reservation_id: str) -> dict:
+        """Fetch one provider budget reservation owned by this tenant."""
+        return self._check(self._get(f"/v1/budget/reservations/{quote(reservation_id, safe='')}"))
+
+    def budget_reconcile(
+        self,
+        reservation_id: str,
+        *,
+        actual_usd: float | None = None,
+        release: bool = False,
+        note: str,
+    ) -> dict:
+        """Reconcile an uncertain or stale provider reservation as settled or released."""
+        body: dict[str, object] = {"release": release, "note": note}
+        if actual_usd is not None:
+            body["actual_usd"] = actual_usd
+        return self._check(
+            self.http.post(f"/v1/budget/reservations/{quote(reservation_id, safe='')}/reconcile", json=body)
+        )

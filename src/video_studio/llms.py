@@ -32,6 +32,12 @@ POST /v1/webhooks/secret once and store the secret; it is shown one time. A job 
 X-VS-Signature is `t=<unix seconds>,v1=<hex>`: HMAC-SHA256 with the secret over `<t>.<raw body>`. Deliveries can repeat: dedupe on X-VS-Delivery.
 Delivery state: GET /v1/jobs/{{id}}/webhook.
 
+## Budget & recovery
+
+Paid provider calls persist reservations and provider request IDs in the shared ledger before dispatch and reconcile unknown outcomes on restart.
+API: GET /v1/budget/summary, GET /v1/budget/reservations, GET /v1/budget/reservations/{{id}}, POST /v1/budget/reservations/{{id}}/reconcile.
+CLI: `video-studio budget summary|list|show|reconcile` (every subcommand supports `--json`).
+
 ## MCP
 
 The stdio MCP server has the video tools (create_job, job_status, job_files, list_templates, list_voices) and the studio tools (upload_media, transcribe, edit_transcript, render, make_clips, wait_for_job ...).

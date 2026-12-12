@@ -516,3 +516,17 @@ shot with an unknown charge. The service can omit its generation ID. The local d
 Studio stores legacy job receipts in `media/` and Director receipts in `director/candidates/`.
 
 [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
+
+## Budget & recovery (`video-studio budget`)
+
+Inspect persistent provider budget reservations, per-job and per-tenant caps, and reconcile unknown outcomes over the HTTP API (`GET /v1/budget/...`, `POST /v1/budget/reservations/{id}/reconcile`). Every subcommand supports `--json` for single-document machine output and never prompts in non-TTY mode or with `--yes`.
+
+```bash
+video-studio budget summary --month 2026-12 --json
+video-studio budget list --state uncertain --provider replicate --json
+video-studio budget show <reservation-id> --json
+video-studio budget reconcile <reservation-id> --usd 0.003 --note "confirmed on provider console" --yes --json
+video-studio budget reconcile <reservation-id> --release --note "confirmed unbilled" --yes --json
+```
+
+See [docs/BUDGET_RECOVERY.md](BUDGET_RECOVERY.md) for the reservation lifecycle, concurrency locking, crash recovery, and what existing components were reused.

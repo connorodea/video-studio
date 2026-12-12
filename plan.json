@@ -3032,6 +3032,29 @@
         "Publication requires explicit human approval (existing approve step); the scorecard is shown in the dashboard job page",
         "Quality over volume: no batch or schedule path can bypass the gate"
       ]
+    },
+    {
+      "priority": "P0",
+      "effort": "M",
+      "points": 5,
+      "id": "VS-16-001",
+      "title": "Persistent budget reservations, provider request IDs, and crash reconciliation",
+      "phase": "P0",
+      "status": "In Review",
+      "dependencies": [],
+      "todoist_id": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence": [
+        "2026-12-12 branch feat/p0-budget-recovery (base 6d18db0): extended existing AgentLedgerEntry (migrations/versions/budget_recovery_01.py), CostBudget (src/video_studio/providers/budget.py), Replicate/fal providers, Director/research Budget, pipeline.py, jobs.py; added tenant-scoped /v1/budget/* API (budget_api.py), Client.budget_* methods, and `video-studio budget summary|list|show|reconcile` CLI (cli_budget.py). See docs/BUDGET_RECOVERY.md. Verified: ruff check & ruff format clean; pytest tests/test_budget_recovery_migration.py tests/test_budget_recovery.py tests/test_cli_budget.py tests/test_agent_costs.py tests/test_docs.py (65 passed, 0 failed against PostgreSQL 17.11) and tests/test_cli_groups.py tests/test_replicate.py (34 passed, 0 failed). Full scripts/gate.sh and PR merge remain pending orchestrator review."
+      ],
+      "acceptance": [
+        "Two concurrent workers cannot together exceed an aggregate per-job or per-tenant cap (Postgres advisory + FOR UPDATE locks; no in-memory-only counters)",
+        "A crash after a provider call but before recording is reconciled on restart, not billed twice",
+        "Retries reuse the existing reservation and the same idempotency key without double-counting against caps",
+        "Strict tenant isolation across DB ledger, idempotency keys, caps, reconciliation, and HTTP API",
+        "Alembic migration with upgrade/constraint/downgrade test; no parallel cost system"
+      ]
     }
   ],
   "integration": {

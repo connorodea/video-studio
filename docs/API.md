@@ -2500,3 +2500,39 @@ List the saved revision with `GET /v1/creative/elements`. Submit its `library_id
 ### `POST /v1/studio/projects/{project_id}/compositions/{composition_id}/render`
 
 `POST /v1/studio/projects/{project_id}/compositions/{composition_id}/render` queues a private MP4 from a saved named cut. Use its full composition UUID and an optional `Idempotency-Key`. The job uses the saved canvas, scene order and mute settings and up to 64 ordered clip references to retained local videos, including repeats. The total duration must fit four minutes and the workspace export limit. Distinct source bytes must fit the shared staging budget. Poll the returned job and use its signed `output.mp4` link from `GET /v1/jobs/{id}/files`.
+
+### `GET /v1/budget/summary`
+
+Aggregate persistent provider spend for the authenticated tenant in a UTC calendar month (and optionally one job),
+backed by the shared `agent_ledger` table (`entry_kind="provider"`). Open reservations and unknown (`uncertain`)
+outcomes count fail-closed against per-job and per-tenant caps until reconciled.
+
+Query parameters: `month` (`YYYY-MM`, default current UTC month), `job_id` (optional job UUID).
+Responses: `200` — `BudgetSummaryOut` (`month`, `job_id`, `tenant_cap_usd`, `settled_usd`, `reserved_usd`,
+`uncertain_usd`, `charged_usd`, `remaining_tenant_usd`, counts, and `to_reconcile`); `422` — bad month.
+
+### `GET /v1/budget/reservations`
+
+List persistent provider budget reservations owned by the authenticated tenant, newest first.
+
+Query parameters: `job_id` (UUID), `state` (`reserved`, `settled`, `released`, `uncertain`), `provider`,
+`month` (`YYYY-MM`), `limit` (1–200, default 50).
+Responses: `200` — array of `BudgetReservationOut`; `422` — invalid filter.
+
+### `GET /v1/budget/reservations/{reservation_id}`
+
+Inspect one provider budget reservation owned by the authenticated tenant, including its `idempotency_key`,
+`provider_request_id`, attempt count, reserved/actual/charged USD, and timestamps.
+
+Responses: `200` — `BudgetReservationOut`; `404` — unknown reservation or owned by another tenant.
+
+### `POST /v1/budget/reservations/{reservation_id}/reconcile`
+
+Reconcile an `uncertain` or stale `reserved` provider reservation owned by the authenticated tenant so unknown
+outcomes never remain stuck or get billed twice.
+
+Body (`application/json`): `{"actual_usd": 0.05, "note": "..."}` to settle at the confirmed provider charge, or
+`{"release": true, "note": "..."}` to release as `$0` unbilled. Specify exactly one mode.
+
+Responses: `200` — updated `BudgetReservationOut`; `404` — unknown or another tenant's reservation; `409` — already
+settled/released or call may still be running; `422` — invalid body.
