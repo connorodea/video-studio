@@ -8,9 +8,11 @@ A refusal tied to the account (401/402/403: bad token, insufficient credit) mark
 an optional status file, so later requests fail at once and callers go straight to their fallback.
 """
 
+import hashlib
 import json
 import math
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 from typing import Any
@@ -20,7 +22,7 @@ import httpx
 
 from video_studio.providers import netguard
 from video_studio.providers.base import MediaResult, ProviderError
-from video_studio.providers.budget import CostBudget
+from video_studio.providers.budget import CostBudget, ReconcileOutcome, Reservation
 from video_studio.timeline import Provenance
 
 API_URL = "https://api.replicate.com/v1"
@@ -133,18 +135,84 @@ class ReplicateClient:
 
     # --- predictions --------------------------------------------------------------------------------------------
 
-    def run(self, model: str, inputs: dict[str, Any]) -> Any:
-        """Run `model` ("owner/name" for an official model, or "owner/name:version") and return its output."""
+    def get_prediction(self, prediction_id: str) -> dict[str, Any]:
+        """Fetch an existing prediction by ID for restart reconciliation without creating a new one."""
+        deadline = self._clock() + self._timeout_s
+        return self._request_json("GET", f"{API_URL}/predictions/{prediction_id}", None, deadline)
+
+    def probe_prediction(self, prediction_id: str, *, price_usd: float) -> ReconcileOutcome:
+        """Inspect an interrupted Replicate prediction and map it to a reconciliation outcome."""
+        try:
+            prediction = self.get_prediction(prediction_id)
+        except ProviderError as exc:
+            if "HTTP 404" in str(exc):
+                return ReconcileOutcome(
+                    status="failed_unbilled",
+                    provider_request_id=prediction_id,
+                    note="prediction not found on Replicate",
+                )
+            return ReconcileOutcome(status="unknown", provider_request_id=prediction_id, note=str(exc)[:100])
+        status = prediction.get("status")
+        if status == "succeeded":
+            urls = output_urls(prediction.get("output"))
+            return ReconcileOutcome(
+                status="succeeded",
+                actual_usd=price_usd,
+                provider_request_id=prediction_id,
+                provider_meta={"status": "succeeded", "output_urls": urls},
+                payload=urls,
+                note="reconciled from Replicate prediction",
+            )
+        if status in ("starting", "processing"):
+            return ReconcileOutcome(
+                status="in_progress",
+                provider_request_id=prediction_id,
+                provider_meta={"status": status, "get_url": (prediction.get("urls") or {}).get("get")},
+            )
+        if status in ("failed", "canceled", "aborted"):
+            return ReconcileOutcome(
+                status="failed_unbilled",
+                provider_request_id=prediction_id,
+                provider_meta={"status": status, "error": str(prediction.get("error") or status)[:200]},
+                note=f"replicate prediction {status}",
+            )
+        return ReconcileOutcome(
+            status="unknown",
+            provider_request_id=prediction_id,
+            note=f"unknown replicate status {status!r}",
+        )
+
+    def run(
+        self,
+        model: str,
+        inputs: dict[str, Any],
+        *,
+        idempotency_key: str | None = None,
+        on_prediction_created: Callable[[dict[str, Any]], None] | None = None,
+        resume_prediction_id: str | None = None,
+    ) -> Any:
+        """Run `model` ("owner/name" for an official model, or "owner/name:version") and return its output.
+
+        When `resume_prediction_id` is supplied, polls the existing prediction instead of issuing a second POST.
+        """
         if not self.available():
             reason = self._cooldown().get("reason", "")
             raise ProviderError(f"Replicate is unavailable for now (cooldown): {reason}"[:300], retryable=False)
         deadline = self._clock() + self._timeout_s
-        if ":" in model:
-            url, body = f"{API_URL}/predictions", {"version": model.split(":", 1)[1], "input": inputs}
+        if resume_prediction_id is not None:
+            prediction = self._request_json("GET", f"{API_URL}/predictions/{resume_prediction_id}", None, deadline)
         else:
-            url, body = f"{API_URL}/models/{model}/predictions", {"input": inputs}
-        # Prefer: wait lets fast models (FLUX schnell) answer in the create call; slower ones are polled.
-        prediction = self._request_json("POST", url, body, deadline, {"Prefer": "wait=10"})
+            if ":" in model:
+                url, body = f"{API_URL}/predictions", {"version": model.split(":", 1)[1], "input": inputs}
+            else:
+                url, body = f"{API_URL}/models/{model}/predictions", {"input": inputs}
+            headers = {"Prefer": "wait=10"}
+            if idempotency_key:
+                headers["Idempotency-Key"] = idempotency_key
+            # Prefer: wait lets fast models (FLUX schnell) answer in the create call; slower ones are polled.
+            prediction = self._request_json("POST", url, body, deadline, headers)
+            if on_prediction_created is not None and prediction.get("id"):
+                on_prediction_created(prediction)
         while True:
             pid = prediction.get("id", "?")
             status = prediction.get("status")
@@ -277,6 +345,100 @@ def image_inputs(prompt: str, width: int, height: int, n: int) -> dict[str, Any]
     }
 
 
+def _input_hash(model: str, inputs: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps({"model": model, "inputs": inputs}, sort_keys=True).encode()).hexdigest()
+
+
+def _execute_replicate_reserved(
+    client: ReplicateClient,
+    budget: CostBudget,
+    reservation: Reservation,
+    model: str,
+    inputs: dict[str, Any],
+    price_usd: float,
+) -> tuple[list[str], Reservation]:
+    """Execute or reconcile one reserved Replicate prediction without double-dispatching or double-billing."""
+    if reservation.reused and reservation.state == "settled":
+        cached = (reservation.provider_meta or {}).get("output_urls")
+        if isinstance(cached, list) and cached:
+            return [str(u) for u in cached], reservation
+        if reservation.provider_request_id:
+            output = client.run(model, inputs, resume_prediction_id=reservation.provider_request_id)
+            urls = output_urls(output)
+            if urls:
+                return urls, reservation
+        raise ProviderError("Replicate reservation already settled without recoverable output", retryable=False)
+
+    if reservation.reused and reservation.provider_request_id:
+        pid = reservation.provider_request_id
+        try:
+            output = client.run(model, inputs, resume_prediction_id=pid)
+        except ProviderError as exc:
+            if not exc.retryable:
+                budget.release(reservation, f"reconciled failed: {exc}"[:100])
+            else:
+                budget.mark_uncertain(reservation, str(exc)[:100], provider_request_id=pid)
+            raise
+        urls = output_urls(output)
+        if not urls:
+            budget.mark_uncertain(reservation, "prediction returned no output", provider_request_id=pid)
+            raise ProviderError("Replicate prediction returned no output", retryable=False)
+        settled = budget.settle(
+            reservation,
+            price_usd,
+            provider_request_id=pid,
+            provider_meta={"output_urls": urls},
+            note="reconciled on restart",
+        )
+        return urls, settled
+
+    if reservation.reused and reservation.state == "uncertain":
+        raise ProviderError(
+            "Replicate request has an unknown outcome without a prediction id; reconcile before retrying",
+            retryable=False,
+        )
+
+    created: dict[str, str | None] = {"id": None}
+
+    def on_created(pred: dict[str, Any]) -> None:
+        pid = str(pred["id"])
+        created["id"] = pid
+        budget.record_request(
+            reservation,
+            pid,
+            provider_meta={"status": pred.get("status"), "get_url": (pred.get("urls") or {}).get("get")},
+        )
+
+    try:
+        output = client.run(
+            model,
+            inputs,
+            idempotency_key=reservation.idempotency_key,
+            on_prediction_created=on_created,
+        )
+    except ProviderError as exc:
+        if created["id"] is not None:
+            if not exc.retryable:
+                budget.release(reservation, str(exc)[:100])
+            else:
+                budget.mark_uncertain(reservation, str(exc)[:100], provider_request_id=created["id"])
+        elif not exc.retryable:
+            budget.release(reservation, str(exc)[:100])
+        # Retryable error before a prediction id was received leaves the row in "reserved" so retries reuse it.
+        raise
+    urls = output_urls(output)
+    if not urls:
+        budget.mark_uncertain(reservation, "prediction returned no output", provider_request_id=created["id"])
+        raise ProviderError("Replicate prediction returned no output", retryable=False)
+    settled = budget.settle(
+        reservation,
+        price_usd,
+        provider_request_id=created["id"],
+        provider_meta={"output_urls": urls},
+    )
+    return urls, settled
+
+
 class ReplicateImageProvider:
     """Text-to-image MediaProvider for the one-shot pipeline: one image per scene."""
 
@@ -296,13 +458,21 @@ class ReplicateImageProvider:
 
     def render(self, query: str, index: int, out_dir: Path, width: int, height: int) -> tuple[Path, str]:
         """Generate and download one image; returns its local path and its Replicate output URL."""
-        self._budget.charge(self.price, f"replicate image {query!r}")
-        output = self._client.run(self._model, image_inputs(IMAGE_PROMPT.format(query=query), width, height, 1))
-        urls = output_urls(output)
-        if not urls:
-            raise ProviderError("Replicate image prediction returned no image", retryable=False)
+        inputs = image_inputs(IMAGE_PROMPT.format(query=query), width, height, 1)
+        digest = _input_hash(self._model, inputs)
+        key = self._budget.make_key("replicate", "image", index, digest[:16])
+        res = self._budget.reserve(
+            self.price,
+            f"replicate image {query!r}",
+            idempotency_key=key,
+            provider="replicate",
+            model=self._model,
+            input_hash=digest,
+        )
+        urls, _settled = _execute_replicate_reserved(self._client, self._budget, res, self._model, inputs, self.price)
         dest = out_dir / f"replicate_image_{index:02d}.{_extension(urls[0], 'jpg')}"
-        self._client.download(urls[0], dest, MAX_IMAGE_BYTES)
+        if not dest.exists():
+            self._client.download(urls[0], dest, MAX_IMAGE_BYTES)
         return dest, urls[0]
 
     def fetch(self, query: str, index: int, out_dir: Path, width: int, height: int) -> MediaResult:
@@ -350,12 +520,20 @@ class ReplicateVideoProvider:
                 self._budget.charge(self._price + self._images.price, f"replicate video {query!r}")  # raises
             _path, image_url = self._images.render(query, index, out_dir, width, height)
             inputs["image"] = image_url
-        self._budget.charge(self._price, f"replicate video {query!r}")
-        urls = output_urls(self._client.run(self._model, inputs))
-        if not urls:
-            raise ProviderError("Replicate video prediction returned no video", retryable=False)
+        digest = _input_hash(self._model, inputs)
+        key = self._budget.make_key("replicate", "video", index, digest[:16])
+        res = self._budget.reserve(
+            self._price,
+            f"replicate video {query!r}",
+            idempotency_key=key,
+            provider="replicate",
+            model=self._model,
+            input_hash=digest,
+        )
+        urls, _settled = _execute_replicate_reserved(self._client, self._budget, res, self._model, inputs, self._price)
         dest = out_dir / f"replicate_video_{index:02d}.mp4"
-        self._client.download(urls[0], dest, MAX_VIDEO_BYTES)
+        if not dest.exists():
+            self._client.download(urls[0], dest, MAX_VIDEO_BYTES)
         return MediaResult(
             path=dest,
             kind="video",

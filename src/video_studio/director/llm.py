@@ -4,6 +4,7 @@ Every LLM call in the director goes through `Director.ask`, which picks the stag
 and records per-stage tokens, cost and latency (the `Usage` rows of research.llm, shared with research).
 """
 
+import hashlib
 import json
 import logging
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from typing import Protocol, TypeVar
 from pydantic import BaseModel
 
 from video_studio.providers.base import ProviderError
+from video_studio.providers.budget import BudgetCapExceeded
 from video_studio.research.llm import Budget, Usage
 
 log = logging.getLogger(__name__)
@@ -107,7 +109,10 @@ class Director:
         return max(ROLE_COST.get(role or "", self.config.reserve_usd), seen, self.config.reserve_usd)
 
     def can_afford(self, role: str | None = None) -> bool:
-        return self.spent + self.expected(role) <= self.config.max_usd
+        expected = self.expected(role)
+        if self.budget.ledger is not None and self.budget.ledger.persistent:
+            return self.budget.ledger.can_afford(expected)
+        return self.spent + expected <= self.config.max_usd
 
     def ask(
         self,
@@ -125,15 +130,110 @@ class Director:
             )
         model = self.config.models[role]
         mark = len(self.budget.usage)
+        ledger = self.budget.ledger
+        reservation = None
+        if ledger is not None and ledger.persistent:
+            digest = hashlib.sha256(
+                json.dumps(
+                    {
+                        "step": step,
+                        "role": role,
+                        "model": model,
+                        "system": system,
+                        "user": user,
+                        "images": len(images or []),
+                    },
+                    sort_keys=True,
+                ).encode()
+            ).hexdigest()
+            key = ledger.make_key("director", step, digest[:16])
+            try:
+                reservation = ledger.reserve(
+                    self.expected(role),
+                    f"director:{step}",
+                    idempotency_key=key,
+                    provider="openrouter",
+                    model=model,
+                    input_hash=digest,
+                )
+            except BudgetCapExceeded as exc:
+                raise CapReached(str(exc)) from exc
+            if reservation.reused and reservation.state == "settled":
+                cached = (reservation.provider_meta or {}).get("reply")
+                if cached is not None:
+                    return schema.model_validate(cached)
+            if reservation.reused and reservation.state == "uncertain":
+                raise ProviderError(
+                    f"director step {step} has an unknown outcome; "
+                    f"reconcile reservation {reservation.entry_id} before retrying",
+                    retryable=False,
+                )
         try:
-            return self.chat.structured(step, model, system, user, schema, self.budget, temperature, images=images)
+            if reservation is not None:
+                self.budget.set_thread_reserved(reservation.reserved_usd)
+            out = self.chat.structured(step, model, system, user, schema, self.budget, temperature, images=images)
+        except ProviderError as exc:
+            if ledger is not None and reservation is not None:
+                added = self.budget.usage[mark:]
+                if added:
+                    actual = sum(u.cost_usd for u in added)
+                    req_id = next((u.provider_request_id for u in reversed(added) if u.provider_request_id), None)
+                    ledger.settle(
+                        reservation,
+                        actual,
+                        provider_request_id=req_id,
+                        input_tokens=sum(u.prompt_tokens for u in added),
+                        output_tokens=sum(u.completion_tokens for u in added),
+                        note=f"failed after response: {exc}"[:100],
+                    )
+                elif not exc.retryable:
+                    ledger.release(reservation, str(exc)[:100])
+                else:
+                    ledger.mark_uncertain(reservation, str(exc)[:100])
+            raise
+        except Exception as exc:
+            if ledger is not None and reservation is not None:
+                ledger.mark_uncertain(reservation, f"unexpected {type(exc).__name__}"[:100])
+            raise
+        else:
+            if ledger is not None and reservation is not None:
+                added = self.budget.usage[mark:]
+                actual = sum(u.cost_usd for u in added)
+                req_id = next((u.provider_request_id for u in reversed(added) if u.provider_request_id), None)
+                ledger.settle(
+                    reservation,
+                    actual,
+                    provider_request_id=req_id,
+                    provider_meta={"reply": out.model_dump(mode="json")},
+                    input_tokens=sum(u.prompt_tokens for u in added),
+                    output_tokens=sum(u.completion_tokens for u in added),
+                )
+            return out
         finally:
+            self.budget.set_thread_reserved(0.0)
             cost = sum(u.cost_usd for u in self.budget.usage[mark:])
             self._largest[role] = max(self._largest.get(role, 0.0), cost)
 
-    def charge(self, step: str, model: str, usd: float, seconds: float = 0.0) -> None:
-        """Record non-LLM spend (AI images) against the same cap."""
-        self.budget.usage.append(Usage(step, model, 0, 0, round(usd, 6), round(seconds, 2)))
+    def charge(
+        self,
+        step: str,
+        model: str,
+        usd: float,
+        seconds: float = 0.0,
+        *,
+        provider_request_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> None:
+        """Record non-LLM spend (AI images) against the same cap and persistent ledger."""
+        self.budget.usage.append(
+            Usage(step, model, 0, 0, round(usd, 6), round(seconds, 2), provider_request_id=provider_request_id)
+        )
+        ledger = self.budget.ledger
+        if ledger is not None and ledger.persistent and usd > 0:
+            key = idempotency_key or ledger.make_key("director-media", step, model)
+            res = ledger.reserve(usd, f"director:{step}", idempotency_key=key, provider=model, model=model)
+            if res.state != "settled":
+                ledger.settle(res, usd, provider_request_id=provider_request_id)
 
     def usage_since(self, mark: int) -> list[Usage]:
         return self.budget.usage[mark:]

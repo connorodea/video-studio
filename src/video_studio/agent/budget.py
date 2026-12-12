@@ -103,14 +103,24 @@ def month_start(now: datetime) -> datetime:
 
 def spent_micros(db: Session, now: datetime, tenant_id: uuid.UUID | None = None) -> int:
     """Charged this calendar month, for the deployment or one tenant, counting open and uncertain reservations."""
-    query = select(_charged()).where(AgentLedgerEntry.created_at >= month_start(now))
+    query = select(_charged()).where(
+        AgentLedgerEntry.entry_kind == "agent",
+        AgentLedgerEntry.created_at >= month_start(now),
+    )
     if tenant_id is not None:
         query = query.where(AgentLedgerEntry.tenant_id == tenant_id)
     return int(db.scalar(query))
 
 
 def run_charged_micros(db: Session, run_id: uuid.UUID) -> int:
-    return int(db.scalar(select(_charged()).where(AgentLedgerEntry.run_id == run_id)))
+    return int(
+        db.scalar(
+            select(_charged()).where(
+                AgentLedgerEntry.entry_kind == "agent",
+                AgentLedgerEntry.run_id == run_id,
+            )
+        )
+    )
 
 
 def reserve(settings: Settings, tenant_id: uuid.UUID, run_id: uuid.UUID, amount: int) -> uuid.UUID:
@@ -126,6 +136,7 @@ def reserve(settings: Settings, tenant_id: uuid.UUID, run_id: uuid.UUID, amount:
         if amount and tenant_cap is not None and spent_micros(db, now, tenant_id) + amount > to_micros(tenant_cap):
             raise BudgetRefused("your account's monthly agent budget is used up")
         entry = AgentLedgerEntry(
+            entry_kind="agent",
             tenant_id=tenant_id,
             run_id=run_id,
             model=settings.agent_model_id,
@@ -172,7 +183,10 @@ def unresolved(settings: Settings, db: Session, now: datetime) -> list[AgentLedg
     """Every entry whose charge nobody knows, oldest first. Each keeps counting against the cap until reconciled."""
     entry = AgentLedgerEntry
     query = select(entry).where(
-        or_(entry.state == "uncertain", and_(entry.state == "reserved", entry.created_at < _open_cutoff(settings, now)))
+        entry.entry_kind == "agent",
+        or_(
+            entry.state == "uncertain", and_(entry.state == "reserved", entry.created_at < _open_cutoff(settings, now))
+        ),
     )
     return list(db.execute(query.order_by(entry.created_at)).scalars())
 

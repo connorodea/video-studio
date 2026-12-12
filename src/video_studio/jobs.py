@@ -461,18 +461,27 @@ def _partial(directory) -> dict | None:
         return None
 
 
-def _job_providers(settings: Settings, template, tenant_id: uuid.UUID, opts: dict) -> Providers:
+def _job_providers(
+    settings: Settings,
+    template,
+    tenant_id: uuid.UUID,
+    opts: dict,
+    *,
+    job_id: uuid.UUID | None = None,
+) -> Providers:
     """Providers for a topic job. A Voicebox voice narrates with the tenant's own server, never another voice."""
     from video_studio.pipeline import build_providers
     from video_studio.voicebox import PREFIX, tts_for_job
 
     voice, speed, visuals = opts.get("voice"), opts.get("speed"), opts.get("visuals")
     if not (isinstance(voice, str) and voice.startswith(PREFIX)):
-        return build_providers(settings, template, voice=voice, speed=speed, visuals=visuals)
+        return build_providers(
+            settings, template, voice=voice, speed=speed, visuals=visuals, tenant_id=tenant_id, job_id=job_id
+        )
     from dataclasses import replace
 
     tts = tts_for_job(settings, tenant_id, voice, speed)
-    providers = build_providers(settings, template, visuals=visuals)
+    providers = build_providers(settings, template, visuals=visuals, tenant_id=tenant_id, job_id=job_id)
     director = providers.director
     if director is not None:
         director = replace(director, tts=lambda _voice, _speed: tts, voice=None)
@@ -619,7 +628,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 template = get_template(job.template)
                 opts = job.options or {}
                 look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
-                providers = providers or _job_providers(settings, template, job.tenant_id, opts)
+                providers = providers or _job_providers(settings, template, job.tenant_id, opts, job_id=job.id)
                 if opts.get("script"):
                     providers = _with_custom_script(providers, job.options["script"])
             captions = None if uploaded or studio else _caption_choice(job, settings)
@@ -647,6 +656,8 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     max_duration_ms=_max_duration_ms(job.tenant_id),
                     look=look,
                     voiceover=voiceover,
+                    tenant_id=job.tenant_id,
+                    job_id=job.id,
                     **({"captions": captions} if captions is not None else {}),
                 )
             if not uploaded and not studio:
