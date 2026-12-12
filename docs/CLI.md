@@ -516,3 +516,48 @@ shot with an unknown charge. The service can omit its generation ID. The local d
 Studio stores legacy job receipts in `media/` and Director receipts in `director/candidates/`.
 
 [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
+
+## Translate captions and manage glossaries (`translate`)
+
+Translate a finished video's captions into 26 languages including Latin, Cyrillic, Greek, CJK (`zh`, `ja`, `ko`), and
+RTL (`ar`, `he`, `fa`, `ur`) with bundled OFL Noto fonts, per-video summary + terminology extraction, two-pass
+faithful-then-expressive polish, and timing length-fitting.
+
+```bash
+video-studio translate languages --json
+video-studio translate job <job_id> --lang ja --two-pass --summarize --length-fit --json
+video-studio translate glossary list --json
+video-studio translate glossary add --src "Kubernetes" --tgt "Kubernetes" --note "Keep untranslated" --json
+video-studio translate glossary set glossary.json --channel <channel_id> --yes --json
+video-studio translate glossary remove "Kubernetes" --yes --json
+```
+
+All commands call the HTTP API (`GET /v1/localize/languages`, `POST /v1/jobs/{id}/translations`, `/v1/glossaries`) and
+emit a single JSON document on stdout when `--json` is passed.
+
+## Validate, optimize, and export subtitles (`subtitles`)
+
+Validate subtitles against Netflix-style quality rules (max chars/line, max 2 lines, min/max duration, CPS reading
+speed, no orphan words, no overlaps), run sentence/meaning splitting and balanced reflow, and export SRT, VTT, or ASS.
+
+```bash
+video-studio subtitles validate <job_id> --strict --json
+video-studio subtitles validate --file captions.srt --lang ja --json
+video-studio subtitles export <job_id> --format ass --reflow --out captions.ass --json
+video-studio subtitles optimize <job_id> --llm-split --format srt --out optimized.srt --json
+```
+
+## Dub videos into target languages (`dub`)
+
+Synthesize per-segment target-language TTS, fit segment durations via pitch-preserving `atempo` (with LLM re-phrasing
+when over budget), preserve background audio via Demucs stem separation (when installed) or sidechain ducking, and mux a
+dubbed MP4 plus an isolated `dub_track.wav`. Optional `--voice-match` requires an explicit speaker consent attestation.
+
+```bash
+video-studio dub languages --json
+video-studio dub create <job_id> --lang es --background auto --wait --json
+video-studio dub create <job_id> --lang fr --voice-match \
+  --consent-speaker "Jane Doe" --consent-rights-holder "Jane Doe" \
+  --consent-statement "I grant permission to match my voice for French dubbing" --json
+video-studio dub status <dub_job_id> --wait --json
+```

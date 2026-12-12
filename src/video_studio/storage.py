@@ -18,8 +18,13 @@ DOWNLOADABLE = {
     "output.png": "image/png",
     "output.jpg": "image/jpeg",
     "captions.srt": "application/x-subrip",
-    # Written by uploaded-video jobs: WebVTT cues, and the words with a speaker number plus speaker turns.
+    # Written by uploaded-video jobs: WebVTT cues, ASS subtitles, validation report, and speaker-labelled words.
     "captions.vtt": "text/vtt; charset=utf-8",
+    "captions.ass": "text/plain; charset=utf-8",
+    "subtitle_report.json": "application/json",
+    "glossary.json": "application/json",
+    "dub_track.wav": "audio/wav",
+    "dub_report.json": "application/json",
     "transcript.json": "application/json",
     "timeline.json": "application/json",
     # Written only for researched (medical) videos: fact sheet, verifier report, description with sources.

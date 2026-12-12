@@ -817,3 +817,89 @@ class Client:
 
     def agent_read_alert(self, alert_id: str) -> dict:
         return self._check(self.http.post(f"/v1/agent/alerts/{quote(alert_id, safe='')}/read"))
+
+    # ---------- localization, subtitles, glossaries, dubbing ----------
+
+    def localize_languages(self) -> dict:
+        return self._check(self._get("/v1/localize/languages"))
+
+    def translate_job_localized(
+        self,
+        job_id: str,
+        language: str,
+        *,
+        captions: list[str] | None = None,
+        hook: str | None = None,
+        two_pass: bool = False,
+        summarize: bool = False,
+        glossary: list[dict[str, str]] | None = None,
+        channel_id: str | None = None,
+        translation_style: str | None = None,
+        length_fit: bool = False,
+    ) -> dict:
+        body: dict = {
+            "language": language,
+            "two_pass": two_pass,
+            "summarize": summarize,
+            "length_fit": length_fit,
+        }
+        if captions is not None:
+            body["captions"] = captions
+        if hook is not None:
+            body["hook"] = hook
+        if glossary is not None:
+            body["glossary"] = glossary
+        if channel_id is not None:
+            body["channel_id"] = channel_id
+        if translation_style is not None:
+            body["translation_style"] = translation_style
+        return self._check(self.http.post(f"/v1/jobs/{quote(job_id, safe='')}/translations", json=body, timeout=180))
+
+    def get_glossary(self, channel_id: str | None = None, *, include_default: bool = True) -> dict:
+        params: dict[str, str] = {"include_default": str(include_default).lower()}
+        if channel_id is not None:
+            params["channel_id"] = channel_id
+        return self._check(self._get("/v1/glossaries", params=params))
+
+    def set_glossary(self, terms: list[dict[str, str]], channel_id: str | None = None) -> dict:
+        body: dict = {"terms": terms}
+        if channel_id is not None:
+            body["channel_id"] = channel_id
+        return self._check(self.http.put("/v1/glossaries", json=body))
+
+    def add_glossary_terms(self, terms: list[dict[str, str]], channel_id: str | None = None) -> dict:
+        body: dict = {"terms": terms}
+        if channel_id is not None:
+            body["channel_id"] = channel_id
+        return self._check(self.http.post("/v1/glossaries/terms", json=body))
+
+    def delete_glossary_term(self, src: str, channel_id: str | None = None) -> dict:
+        params = {"channel_id": channel_id} if channel_id is not None else None
+        return self._check(self.http.delete(f"/v1/glossaries/terms/{quote(src, safe='')}", params=params))
+
+    def validate_subtitles(self, body: dict) -> dict:
+        return self._check(self.http.post("/v1/subtitles/validate", json=body))
+
+    def validate_job_subtitles(self, job_id: str, body: dict | None = None) -> dict:
+        return self._check(self.http.post(f"/v1/jobs/{quote(job_id, safe='')}/subtitles/validate", json=body or {}))
+
+    def export_job_subtitles(
+        self,
+        job_id: str,
+        *,
+        fmt: str = "srt",
+        reflow: bool = False,
+        max_chars_per_line: int | None = None,
+    ) -> dict:
+        params: dict[str, object] = {"format": fmt, "reflow": str(reflow).lower()}
+        if max_chars_per_line is not None:
+            params["max_chars_per_line"] = max_chars_per_line
+        return self._check(self._get(f"/v1/jobs/{quote(job_id, safe='')}/subtitles", params=params))
+
+    def optimize_job_subtitles(self, job_id: str, body: dict | None = None) -> dict:
+        return self._check(
+            self.http.post(f"/v1/jobs/{quote(job_id, safe='')}/subtitles/optimize", json=body or {}, timeout=180)
+        )
+
+    def dub_job(self, job_id: str, body: dict) -> dict:
+        return self._check(self.http.post(f"/v1/jobs/{quote(job_id, safe='')}/dub", json=body, timeout=180))

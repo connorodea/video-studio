@@ -99,7 +99,20 @@ CHANNEL_AND_PUB_TOOLS = {
     "list_publications", "get_publication", "create_publication", "update_publication", "publication_action",
     "list_commissions", "get_commission",
 }  # fmt: skip
-TOOLS = VIDEO_TOOLS | DRAFT_AND_UPLOAD_TOOLS | STUDIO_TOOLS | CREATIVE_TOOLS | AGENT_TOOLS | CHANNEL_AND_PUB_TOOLS
+LOCALIZE_AND_DUB_TOOLS = {
+    "list_localize_languages", "translate_job_localized", "dub_job", "validate_subtitles",
+    "export_subtitles", "optimize_subtitles", "get_glossary", "upsert_glossary_terms",
+    "delete_glossary_term",
+}  # fmt: skip
+TOOLS = (
+    VIDEO_TOOLS
+    | DRAFT_AND_UPLOAD_TOOLS
+    | STUDIO_TOOLS
+    | CREATIVE_TOOLS
+    | AGENT_TOOLS
+    | CHANNEL_AND_PUB_TOOLS
+    | LOCALIZE_AND_DUB_TOOLS
+)
 
 
 def _server(client, headers):

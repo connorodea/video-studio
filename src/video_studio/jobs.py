@@ -305,6 +305,56 @@ def _max_duration_ms(tenant_id: uuid.UUID, edit_settings: Settings | None = None
         )
 
 
+def _run_dub_job(job: Job, settings: Settings, directory: Path, on_progress) -> dict:
+    """Dub an existing finished video job into a target language using the shared job pipeline."""
+    import json
+
+    from video_studio.dubbing import ConsentAttestation, DubOptions, DubSegment, run_dub_pipeline
+    from video_studio.pipeline import build_script_provider
+
+    req_path = directory / "dub_request.json"
+    if not req_path.is_file():
+        raise RenderError("dubbing request metadata is missing")
+    req = json.loads(req_path.read_text(encoding="utf-8"))
+    parent_id = uuid.UUID(req["parent_job_id"])
+    source_video = job_dir(settings.data_dir, job.tenant_id, parent_id) / "output.mp4"
+    if not source_video.is_file():
+        raise RenderError("source job video is no longer available")
+    opts_raw = req["options"]
+    att_raw = opts_raw.get("consent_attestation")
+    att = ConsentAttestation.model_validate(att_raw) if att_raw else None
+    options = DubOptions(
+        language=opts_raw["language"],
+        voice=opts_raw.get("voice"),
+        speed=float(opts_raw.get("speed", 1.0)),
+        min_speed=float(opts_raw.get("min_speed", 0.85)),
+        max_speed=float(opts_raw.get("max_speed", 1.4)),
+        preserve_background=opts_raw.get("preserve_background", "auto"),
+        include_original_audio=bool(opts_raw.get("include_original_audio", True)),
+        voice_match=bool(opts_raw.get("voice_match", False)),
+        consent_attestation=att,
+        burn_subtitles=bool(opts_raw.get("burn_subtitles", False)),
+    )
+    segments = [DubSegment(**s) for s in req["segments"]]
+    script_provider = None
+    if settings.script_provider != "deterministic":
+        try:
+            script_provider = build_script_provider(settings)
+        except Exception:
+            script_provider = None
+    result = run_dub_pipeline(
+        source_video,
+        segments,
+        directory,
+        settings,
+        options,
+        script_provider=script_provider,
+        on_stage=lambda s: _set(job.id, stage=s),
+        on_progress=on_progress,
+    )
+    return result.to_summary()
+
+
 def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dict:
     """Caption an uploaded video. The source is read from local storage, or fetched from S3 when missing."""
     from video_studio.asset_library import library_dir
@@ -612,25 +662,28 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
     try:
         with _Heartbeat(job_id):
             directory = job_dir(settings.data_dir, job.tenant_id, job.id)
-            uploaded = job.source_upload_id is not None
-            studio = job.kind != "video"
+            dub = job.kind == "dub"
+            uploaded = (not dub) and job.source_upload_id is not None
+            studio = job.kind not in ("video", "dub")
             voiceover = None
-            if not uploaded and not studio:
+            if not uploaded and not studio and not dub:
                 template = get_template(job.template)
                 opts = job.options or {}
                 look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
                 providers = providers or _job_providers(settings, template, job.tenant_id, opts)
                 if opts.get("script"):
                     providers = _with_custom_script(providers, job.options["script"])
-            captions = None if uploaded or studio else _caption_choice(job, settings)
+            captions = None if uploaded or studio or dub else _caption_choice(job, settings)
             if captions is not None and providers is not None and providers.director is not None:
                 # The director renders its own captions; a job that picks its caption look runs the one-shot pipeline.
                 from dataclasses import replace
 
                 providers = replace(providers, director=None)
-            if not uploaded and not studio:
+            if not uploaded and not studio and not dub:
                 voiceover = _voiceover(job, settings)
-            if studio:
+            if dub:
+                summary = _run_dub_job(job, settings, directory, on_progress)
+            elif studio:
                 summary = _run_studio_job(job, settings, directory, on_progress)
             elif uploaded:
                 summary = _run_upload_job(job, settings, directory, on_progress)
@@ -649,11 +702,11 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     voiceover=voiceover,
                     **({"captions": captions} if captions is not None else {}),
                 )
-            if not uploaded and not studio:
+            if not uploaded and not studio and not dub:
                 _record_visuals(summary, job, settings)
             if (job.options or {}).get("caption_language"):
                 summary["caption_language"] = job.options["caption_language"]
-            if not studio:
+            if not studio and not dub:
                 from video_studio.metadata import write_bundle
 
                 try:

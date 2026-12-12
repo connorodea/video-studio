@@ -156,3 +156,21 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## VideoLingo
+
+- Source: https://github.com/Huanshere/VideoLingo (fork https://github.com/connorodea/VideoLingo)
+- License: Apache License 2.0
+- Adapted into:
+  - `src/video_studio/subtitle_quality.py` (from `core/_3_1_split_nlp.py`, `core/_3_2_split_meaning.py`, `core/_5_split_sub.py`, `core/prompts.py`)
+  - `src/video_studio/translate.py` (from `core/_4_1_summarize.py`, `core/_4_2_translate.py`, `core/translate_lines.py`, `core/_8_1_audio_task.py`, `core/prompts.py`)
+  - `src/video_studio/dubbing.py` (from `core/_8_1_audio_task.py`, `core/_8_2_dub_chunks.py`, `core/_9_refer_audio.py`, `core/_10_gen_audio.py`, `core/_11_merge_audio.py`, `core/_12_dub_to_vid.py`)
+- Each adapted file names its upstream source files in its module header. Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0); distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
+
+## Noto Sans CJK, Noto Sans Arabic, and Noto Sans Hebrew (bundled caption fonts)
+
+- Sources:
+  - Noto Sans CJK SC Bold (`src/video_studio/assets/fonts/NotoSansCJKsc-Bold.otf`): https://github.com/notofonts/noto-cjk, Copyright 2014-2023 Adobe / Google LLC. License: [SIL Open Font License 1.1](src/video_studio/assets/fonts/OFL-NotoSansCJK.txt).
+  - Noto Sans Arabic Medium (`src/video_studio/assets/fonts/NotoSansArabic-Medium.ttf`): derived from https://github.com/google/fonts (`ofl/notosansarabic`, via VideoLingo static instance), Copyright Google LLC. License: [SIL Open Font License 1.1](src/video_studio/assets/fonts/OFL-NotoSansArabic.txt).
+  - Noto Sans Hebrew Medium (`src/video_studio/assets/fonts/NotoSansHebrew-Medium.ttf`): derived from https://github.com/google/fonts (`ofl/notosanshebrew`, via VideoLingo static instance), Copyright Google LLC. License: [SIL Open Font License 1.1](src/video_studio/assets/fonts/OFL-NotoSansHebrew.txt).
+- Use: bundled caption fonts enabling CJK (Chinese, Japanese, Korean) and RTL (Arabic, Persian, Urdu, Hebrew) caption rendering with zero runtime CDN requests.
