@@ -2224,6 +2224,7 @@ from video_studio.direct_upload import router as _direct_upload_router  # noqa: 
 from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
+from video_studio.model3d_api import router as _model3d_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
 from video_studio.studio.drive_put import router as _drive_put_router  # noqa: E402
@@ -2255,6 +2256,7 @@ app.include_router(_graphql_router)
 app.include_router(_fish_agent_router)
 app.include_router(_studio_router)
 app.include_router(_studio_workflow_router)
+app.include_router(_model3d_router)
 
 # Native job representations are already used by Studio clients. The compatibility API has its own base.
 app.add_exception_handler(DescriptHTTPError, descript_http_error)

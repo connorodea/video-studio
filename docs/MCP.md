@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **139 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **142 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -263,6 +263,14 @@ The server registers **139 tools** (expanded from the original 46). Every REST r
 | `POST /v1/publications/{pub_id}/{submit,approve,cancel,reconcile,resolve}` | `publication_action` | Covered |
 | `GET /v1/commissioning/commissions` | `list_commissions` | Covered |
 | `GET /v1/commissioning/commissions/{commission_id}` | `get_commission` | Covered |
+
+### 3D Modeling & Camera Shots (Sculta + Three.js)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/model3d/status` | `model3d_status` | Covered |
+| `POST /v1/model3d/eval` | `model3d_eval` | Covered |
+| `POST /v1/model3d/shot` | `model3d_shot` | Covered |
 
 ### Intentionally Excluded Routes
 

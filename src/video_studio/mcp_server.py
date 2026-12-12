@@ -1701,6 +1701,129 @@ def build_server(
         """Read one commission with its revisions, decisions, and approved brief."""
         return make_client().commission(_validate_uuid(commission_id, "commission_id"))
 
+    # ---------- 3D Modeling (Sculta) ----------
+
+    @server.tool()
+    def model3d_status() -> dict:
+        """Check server availability for the external Sculta 3D engine and Three.js shot renderer."""
+        return make_client().model3d_status()
+
+    @server.tool()
+    def model3d_eval(
+        pipe_source: Annotated[str, Field(min_length=1, description="Sculta-Pipe 3D modeling script text.")],
+        outputs: Annotated[
+            list[str] | None,
+            Field(description="Outputs to generate, e.g. ['glb', 'png', 'svg']. Defaults to ['glb', 'png', 'svg']."),
+        ] = None,
+        strict: Annotated[bool, Field(description="Enforce watertight manifold geometry (default true).")] = True,
+        critique: Annotated[bool, Field(description="Run craftsmanship lint and assembly contact checks.")] = False,
+        scene: Annotated[bool, Field(description="Export/render/draw all named parts together.")] = False,
+        view: Annotated[
+            Literal["quad", "front", "back", "right", "left", "top", "iso"],
+            Field(description="Studio PNG preview camera angle."),
+        ] = "quad",
+        size: Annotated[int, Field(ge=64, le=2048, description="Studio PNG preview resolution in pixels.")] = 512,
+        unit: Annotated[Literal["m", "cm", "mm", "um", "in", "ft"], Field(description="Model length unit.")] = "m",
+        timeout_s: Annotated[float, Field(gt=0, le=300.0, description="Evaluation timeout in seconds.")] = 30.0,
+        out_dir: Annotated[
+            str | None,
+            Field(description="Optional local directory to save generated model.<ext> files."),
+        ] = None,
+    ) -> dict:
+        """Evaluate Sculta-Pipe 3D source via the API and return inspect/lint JSON and generated artifacts."""
+        import base64
+
+        res = make_client().model3d_eval(
+            pipe_source,
+            outputs=outputs,
+            strict=strict,
+            critique=critique,
+            scene=scene,
+            view=view,
+            size=size,
+            unit=unit,
+            timeout_s=timeout_s,
+        )
+        if out_dir is None:
+            return res
+        folder = Path(out_dir).expanduser()
+        folder.mkdir(parents=True, exist_ok=True)
+        saved: dict[str, str] = {}
+        artifacts = res.get("artifacts", {})
+        for key, encoded in artifacts.items():
+            if key.endswith("_b64") and isinstance(encoded, str):
+                ext = key[:-4]
+                dest = _safe_download_target(folder, f"model.{ext}")
+                dest.write_bytes(base64.b64decode(encoded))
+                saved[ext] = str(dest)
+        return {
+            "ok": res.get("ok", True),
+            "runner": res.get("runner"),
+            "saved": saved,
+            "sizes": res.get("sizes", {}),
+            "sha256": res.get("sha256", {}),
+            "inspect": res.get("inspect", {}),
+            "lint": res.get("lint", {}),
+        }
+
+    @server.tool()
+    def model3d_shot(
+        glb_path: Annotated[str, Field(description="Local path to a binary glTF 2.0 (.glb) file.")],
+        out_path: Annotated[str, Field(description="Local destination path ending in .mp4.")],
+        move: Annotated[
+            Literal["turntable", "dolly", "orbit", "reveal"],
+            Field(description="Camera move preset."),
+        ] = "turntable",
+        lighting: Annotated[
+            Literal["studio", "dramatic", "warm", "cool", "flat"],
+            Field(description="Lighting preset."),
+        ] = "studio",
+        seconds: Annotated[float, Field(gt=0, le=60.0, description="Shot duration in seconds.")] = 6.0,
+        width: Annotated[int, Field(ge=64, le=1920, description="Output video width (even integer).")] = 1080,
+        height: Annotated[int, Field(ge=64, le=1920, description="Output video height (even integer).")] = 1080,
+        fps: Annotated[int, Field(ge=1, le=60, description="Output frames per second.")] = 30,
+        background: Annotated[str, Field(description="Hex background color, e.g. #0f141e.")] = "#0f141e",
+        timeout_s: Annotated[float, Field(gt=0, le=300.0, description="Render timeout in seconds.")] = 180.0,
+    ) -> dict:
+        """Render a local GLB model to a deterministic MP4 camera shot via the API."""
+        import base64
+
+        src = Path(glb_path).expanduser()
+        if not src.is_file():
+            raise ValueError(f"no file at {src}")
+        dest = Path(out_path).expanduser()
+        if dest.suffix.lower() != ".mp4":
+            raise ValueError("out_path must end in .mp4")
+        res = make_client().model3d_shot(
+            src.read_bytes(),
+            move=move,
+            lighting=lighting,
+            seconds=seconds,
+            width=width,
+            height=height,
+            fps=fps,
+            background=background,
+            timeout_s=timeout_s,
+        )
+        mp4_b64 = res.get("mp4_b64")
+        if not isinstance(mp4_b64, str):
+            raise ValueError("server response omitted mp4_b64")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(base64.b64decode(mp4_b64))
+        return {
+            "ok": res.get("ok", True),
+            "path": str(dest),
+            "move": res.get("move", move),
+            "lighting": res.get("lighting", lighting),
+            "width": res.get("width", width),
+            "height": res.get("height", height),
+            "fps": res.get("fps", fps),
+            "frames": res.get("frames"),
+            "duration_s": res.get("duration_s", seconds),
+            "size_bytes": res.get("size_bytes"),
+            "sha256": res.get("sha256"),
+        }
+
     return server
 
 

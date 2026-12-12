@@ -32,9 +32,16 @@ POST /v1/webhooks/secret once and store the secret; it is shown one time. A job 
 X-VS-Signature is `t=<unix seconds>,v1=<hex>`: HMAC-SHA256 with the secret over `<t>.<raw body>`. Deliveries can repeat: dedupe on X-VS-Delivery.
 Delivery state: GET /v1/jobs/{{id}}/webhook.
 
+## 3D modeling & camera shots (Sculta)
+
+GET /v1/model3d/status checks Sculta (external GPL-3.0 binary, used instead of Blender) and headless-Chromium availability.
+POST /v1/model3d/eval evaluates Sculta-Pipe source into GLB/PNG/SVG artifacts plus inspect/lint JSON.
+POST /v1/model3d/shot renders a GLB mesh with Three.js camera moves (turntable, dolly, orbit, reveal) and lighting presets (studio, dramatic, warm, cool, flat) into a deterministic MP4.
+CLI: `video-studio model3d status | eval <file.pipe> --out x.glb --render x.png --draw x.svg | shot <glb> --move turntable --seconds 6 -o shot.mp4` (all support `--json`). Details: docs/3D.md.
+
 ## MCP
 
-The MCP server (`video-studio-mcp`, stdio by default or `--http --port 8765` for Streamable HTTP) exposes 139 tools covering videos (create_job, job_status, job_files, list_templates, list_voices, write_script, create_batch, create_experiment), drafts (create_draft, update_draft, render_draft), uploads (upload_file, list_uploads, create_caption_job), presets, clips (suggest_clips, make_clips), studio editing (upload_media, transcribe, edit_transcript, render, compose_project_sources, start_editing_workflow, wait_for_job), creative elements/renders/batches, conversational agent runs/schedules/memory, and channels/publications. Tool errors return structured JSON with `code` and `retryable`.
+The MCP server (`video-studio-mcp`, stdio by default or `--http --port 8765` for Streamable HTTP) exposes 142 tools covering videos (create_job, job_status, job_files, list_templates, list_voices, write_script, create_batch, create_experiment), drafts (create_draft, update_draft, render_draft), uploads (upload_file, list_uploads, create_caption_job), presets, clips (suggest_clips, make_clips), studio editing (upload_media, transcribe, edit_transcript, render, compose_project_sources, start_editing_workflow, wait_for_job), creative elements/renders/batches, conversational agent runs/schedules/memory, channels/publications, and 3D modeling (model3d_status, model3d_eval, model3d_shot). Tool errors return structured JSON with `code` and `retryable`.
 Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_KEY, and run `video-studio-mcp`. See docs/MCP.md for the full REST-to-MCP coverage table.
 
 ## Docs

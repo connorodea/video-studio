@@ -114,7 +114,27 @@ SOFTWARE.
 - Source: https://github.com/mrdoob/three.js release r158, `build/three.min.js`, MIT License. Copyright 2010-2023
   three.js authors.
 - Vendored at `src/video_studio/graphics/vendor/three.min.js` with its licence in `vendor/three.LICENSE`. Inlined into
-  the `three_title` scene template by `video_studio.graphics.render`. Licence checked before vendoring (MIT).
+  the `three_title`, `pixel_magnifier_v1`, and `model3d_shot` scenes by `video_studio.graphics.render` and
+  `video_studio.graphics.model3d_shot`. Licence checked before vendoring (MIT).
+
+## Sculta (external GPL-3.0-or-later tool, unmodified subprocess only — no code included)
+
+- Source: https://github.com/wrong-nebula/sculta, GNU General Public License v3.0 or later (`GPL-3.0-or-later`),
+  Copyright wrong-nebula.
+- Pinned release: `v0.4.6` (`sculta-3d@0.4.6`).
+- Checksums (SHA-256):
+  - npm WASM package `sculta-3d-0.4.6.tgz` (`https://registry.npmjs.org/sculta-3d/-/sculta-3d-0.4.6.tgz`):
+    `b9b839d7802572881ad0e5f0371e60c4f2e6b358c25f07c55e58190100a53420`
+    (npm integrity `sha512-RX7CRVzm3YJAaUkHTI7aRFLA+DwK/mBAJDiuO6fm9vUTT/U7Yosb4D7TSc0BLl2ytF/lDrQ+Mni5nTBeM0BETw==`)
+  - Linux `x86_64` musl release (`forma-linux-x86_64-musl.tar.gz` at tag `v0.4.6`):
+    `28716daf052b2cbb61773b75af420fb7f5ccf04e3617fb230baa583d2966fcd4`
+  - Linux `aarch64` musl release (`forma-linux-aarch64-musl.tar.gz` at tag `v0.4.6`):
+    `834b47f404d839d8c5e87c5c0948fba8868d5cf6e2d9c7588976b7ae2a8a8e51`
+- License boundary: Video Studio NEVER vendors, copies, links, or imports any Sculta source or binary into the
+  `video_studio` Python package. `src/video_studio/sculta.py` invokes an unmodified external Sculta binary (or the
+  pinned `sculta-3d` CLI via Node, or an operator-run `sculta-server` over HTTP) as a separate sandboxed subprocess
+  over CLI/stdin. Installed in `/opt/sculta` inside the container image outside `/app` and `/opt/venv`.
+  Details: [docs/3D.md](docs/3D.md).
 
 ## Playwright & Chromium Headless Shell (subprocess driver, no code included)
 

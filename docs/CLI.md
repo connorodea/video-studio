@@ -516,3 +516,17 @@ shot with an unknown charge. The service can omit its generation ID. The local d
 Studio stores legacy job receipts in `media/` and Director receipts in `director/candidates/`.
 
 [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
+
+## 3D modeling and shots (`model3d`)
+
+Generate 3D models from Sculta-Pipe text (using the external GPL-3.0 Sculta engine on the server, instead of Blender) and render deterministic Three.js camera shots through the sandboxed headless-Chromium renderer. Every subcommand calls the authenticated HTTP API (`/v1/model3d/*`), supports `--json` for single-document machine output, never prompts when `--yes` or non-TTY, and exits non-zero on error. See [docs/3D.md](3D.md).
+
+```bash
+video-studio model3d status --json
+video-studio model3d eval flange.pipe --out flange.glb --render flange.png --draw flange.svg --json
+video-studio model3d shot flange.glb --move turntable --lighting studio --seconds 6 -o shot.mp4 --json
+```
+
+- `model3d status [--json]`: checks server availability for external Sculta and headless Chromium.
+- `model3d eval <file.pipe|-> [--out x.glb] [--render x.png] [--draw x.svg] [--strict|--no-strict] [--critique] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] [--unit m|cm|mm|um|in|ft] [--timeout 30] [--yes] [--json]`: evaluates Sculta-Pipe source, saves requested artifacts atomically, and outputs parsed `inspect` and `lint` JSON.
+- `model3d shot <file.glb> [--move turntable|dolly|orbit|reveal] [--lighting studio|dramatic|warm|cool|flat] [--seconds 6] [--width 1080] [--height 1080] [--fps 30] [--background #0f141e] -o shot.mp4 [--yes] [--json]`: renders a deterministic H.264 MP4 camera shot with PBR materials from the GLB.
