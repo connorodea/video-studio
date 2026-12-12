@@ -243,9 +243,22 @@ class Settings(BaseSettings):
 
     stripe_secret_key: str = Field(default="", repr=False)
     stripe_webhook_secret: str = Field(default="", repr=False)
+    # Explicit Stripe Price IDs (price_...) override lookup keys when set; lookup keys remain configurable.
+    stripe_price_pro: str = ""
+    stripe_price_business: str = ""
+    stripe_lookup_pro: str = "vs_pro_monthly"
+    stripe_lookup_business: str = "vs_business_monthly"
+    # Optional JSON array of plan display definitions for /pricing (never hard-coded amounts in source).
+    stripe_plans_json: str = ""
     # Unset, or blank, they follow VS_PUBLIC_BASE_URL (see _derive_billing_urls); an explicit value always wins.
     billing_success_url: str = DEV_BILLING_SUCCESS_URL
     billing_cancel_url: str = DEV_BILLING_CANCEL_URL
+
+    # Self-serve auth sessions and transactional email verification/reset tokens.
+    auth_session_ttl_s: int = Field(default=60 * 60 * 24 * 7, ge=300, le=60 * 60 * 24 * 90)
+    auth_token_ttl_s: int = Field(default=60 * 60 * 24, ge=300, le=60 * 60 * 24 * 7)
+    auth_email_from: str = ""
+    resend_api_key: str = Field(default="", repr=False)
 
     log_level: str = "INFO"
     rate_limit_backend: Literal["redis", "memory", "off"] = "redis"

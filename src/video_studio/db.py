@@ -64,11 +64,15 @@ class JobStatus(enum.StrEnum):
 TERMINAL = {JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED}
 
 
+BILLING_STATUSES = frozenset({"pending_payment", "active", "past_due", "cancelled"})
+
+
 class Tenant(Base):
     __tablename__ = "tenants"
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(200))
     plan: Mapped[str] = mapped_column(String(32), default="free", server_default="free")
+    billing_status: Mapped[str] = mapped_column(String(24), default="active", server_default="active")
     stripe_customer_id: Mapped[str | None] = mapped_column(String(64), unique=True)
     # The subscription that set `plan`, and the Stripe `created` time of that event: older or
     # foreign subscription events must not overwrite a newer state.
@@ -118,6 +122,45 @@ class ApiKey(Base):
     key_hash: Mapped[str] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class User(Base):
+    """Self-serve user account bound to a tenant workspace."""
+
+    __tablename__ = "users"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class UserSession(Base):
+    """Server-side browser session token (only its SHA-256 is stored)."""
+
+    __tablename__ = "user_sessions"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AuthToken(Base):
+    """Single-use expiring token for email verification or password reset (SHA-256 stored)."""
+
+    __tablename__ = "auth_tokens"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    purpose: Mapped[str] = mapped_column(String(32))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class LlmCall(Base):
@@ -1102,13 +1145,15 @@ def hash_key(raw: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def create_tenant(db: Session, name: str, plan: str = "free") -> tuple[Tenant, str]:
+def create_tenant(db: Session, name: str, plan: str = "free", *, billing_status: str = "active") -> tuple[Tenant, str]:
     """Create a tenant with one API key. The raw key is returned once and never stored."""
     from video_studio.quotas import PLANS
 
     if plan not in PLANS:
         raise ValueError(f"unknown plan {plan!r}; choose one of {', '.join(PLANS)}")
-    tenant = Tenant(name=name, plan=plan)
+    if billing_status not in BILLING_STATUSES:
+        raise ValueError(f"unknown billing_status {billing_status!r}")
+    tenant = Tenant(name=name, plan=plan, billing_status=billing_status)
     db.add(tenant)
     db.flush()
     _, raw = create_api_key(db, tenant.id)

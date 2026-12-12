@@ -516,3 +516,24 @@ shot with an unknown charge. The service can omit its generation ID. The local d
 Studio stores legacy job receipts in `media/` and Director receipts in `director/candidates/`.
 
 [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
+
+## Self-serve signup, email login, and billing
+
+Create an account, sign in by email (minting an API key automatically), inspect subscription status, or launch Stripe Checkout from the terminal:
+
+```bash
+video-studio signup --url https://aividio.com --email you@example.com --password-stdin --yes
+video-studio login --url https://aividio.com --email you@example.com --password-stdin --yes
+video-studio account                      # shows plan, billing status, limits, and usage (or payment URL if unpaid)
+video-studio auth me --json
+video-studio auth verify-email --token <token> --json
+video-studio auth reset-request --email you@example.com --json
+video-studio auth reset-confirm --token <token> --password-stdin --yes --json
+video-studio billing plans --json
+video-studio billing status --json
+video-studio billing checkout --plan pro --json
+video-studio billing portal --json
+video-studio logout --yes --json
+```
+
+Every auth and billing command accepts `--json` for single-document machine output on stdout and `--yes` for non-interactive runs (never prompts when `--yes` or non-TTY; pass `--password`, `--password-stdin`, or `VS_PASSWORD`). API-key login (`video-studio login --url <url> --key <key>`) remains available for agents. See [BILLING.md](BILLING.md) for Stripe configuration and webhook details.

@@ -38,6 +38,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "anim",
     "production",
     "creative",
+    "auth",
 )
 # fmt: on
 
@@ -431,19 +432,47 @@ def _client():
 
 
 def _login(args: argparse.Namespace) -> int:
+    if getattr(args, "email", None):
+        from video_studio.cli_auth import login_with_email
+
+        return login_with_email(args)
+
     from video_studio.client import Client, ClientConfig, ClientError
 
-    key = args.key or getpass.getpass("API key: ").strip()
+    if args.key:
+        key = args.key
+    elif not getattr(args, "yes", False) and sys.stdin.isatty():
+        key = getpass.getpass("API key: ").strip()
+    else:
+        print("error: --key or --email is required in non-interactive mode", file=sys.stderr)
+        return 1
     cfg = ClientConfig(args.url.rstrip("/"), key)
+    payment_url: str | None = None
     try:
         c = Client(cfg)
         c.health()
-        c.jobs(limit=1)
+        try:
+            c.jobs(limit=1)
+        except ClientError as exc:
+            if exc.status == 402:
+                status_info = c.billing_status() if hasattr(c, "billing_status") else {}
+                payment_url = status_info.get("pricing_url")
+            else:
+                raise
     except (ClientError, OSError) as exc:
         _console().print(f"[red]login failed:[/] {exc}")
         return 1
     path = cfg.save()
+    if getattr(args, "json", False):
+        out: dict = {"ok": True, "url": cfg.url, "config_path": str(path)}
+        if payment_url:
+            out["active"] = False
+            out["pricing_url"] = payment_url
+        print(json.dumps(out))
+        return 0
     _console().print(f"[green]logged in[/] to {cfg.url} — saved to {path} (mode 600)")
+    if payment_url:
+        _console().print(f"[yellow]Payment required:[/] complete your subscription at {payment_url}")
     return 0
 
 
@@ -1696,9 +1725,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("menu", help="Open the interactive full-screen app (the default with no command)")
     p.set_defaults(func=_menu)
 
-    p = sub.add_parser("login", help="Save API URL and key")
+    p = sub.add_parser("login", help="Save API URL and key, or sign in with --email")
     p.add_argument("--url", default="http://localhost:8080")
     p.add_argument("--key", help="API key (prompted if omitted)")
+    p.add_argument("--email", help="Account email address (mints an API key)")
+    p.add_argument("--password", help="Account password for --email login")
+    p.add_argument("--password-stdin", action="store_true", help="Read password from stdin for --email login")
+    p.add_argument("--yes", action="store_true", help="Non-interactive mode; never prompt")
+    p.add_argument("--json", action="store_true", help="Print raw JSON to stdout")
     p.set_defaults(func=_login)
 
     p = sub.add_parser("make", help="Create a video, watch it render, download and preview it")

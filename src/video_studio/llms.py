@@ -7,7 +7,8 @@ TEXT = """# Video Studio
 > API that turns a topic or script into a narrated, captioned vertical video (1080x1920 MP4), and captions videos you upload.
 
 Base URL: {base}
-Auth: send `Authorization: Bearer <api-key>` on every /v1 request. An unknown key gets 401.
+Auth: send `Authorization: Bearer <api-key>` (or a `vs_session` cookie) on every /v1 request. An unknown key gets 401.
+Billing: unpaid workspaces receive 402 (`payment_required`) on non-auth/billing routes; self-serve signup is POST /v1/auth/signup, login is POST /v1/auth/login, plans are GET /v1/billing/plans, checkout is POST /v1/billing/checkout, and status is GET /v1/billing/status (CLI: `video-studio signup`, `video-studio login --email`, `video-studio account`, `video-studio billing status|checkout|portal`).
 Requests and responses are JSON. A 429 carries Retry-After. Another tenant's resource is 404.
 
 ## Make a video

@@ -61,9 +61,8 @@ class ClientConfig:
 class Client:
     def __init__(self, cfg: ClientConfig, http: httpx.Client | None = None) -> None:
         self.cfg = cfg
-        self.http = http or httpx.Client(
-            base_url=cfg.url, timeout=30, headers={"Authorization": f"Bearer {cfg.api_key}"}
-        )
+        headers = {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else {}
+        self.http = http or httpx.Client(base_url=cfg.url, timeout=30, headers=headers)
 
     def _get(self, path: str, **kw) -> httpx.Response:
         """GETs are idempotent, so retry transport errors (e.g. a keep-alive connection the server just closed)."""
@@ -640,3 +639,60 @@ class Client:
             )
             if job["status"] in ("succeeded", "failed", "cancelled") or left <= 0:
                 return job
+
+    def auth_signup(
+        self,
+        email: str,
+        password: str,
+        *,
+        name: str | None = None,
+        mint_api_key: bool = True,
+    ) -> dict:
+        body: dict = {"email": email, "password": password, "mint_api_key": mint_api_key}
+        if name:
+            body["name"] = name
+        return self._check(self.http.post("/v1/auth/signup", json=body))
+
+    def auth_login(self, email: str, password: str, *, mint_api_key: bool = True) -> dict:
+        body = {"email": email, "password": password, "mint_api_key": mint_api_key}
+        return self._check(self.http.post("/v1/auth/login", json=body))
+
+    def auth_logout(self) -> dict:
+        return self._check(self.http.post("/v1/auth/logout"))
+
+    def auth_me(self) -> dict:
+        return self._check(self._get("/v1/auth/me"))
+
+    def auth_verify_email(self, token: str) -> dict:
+        return self._check(self.http.post("/v1/auth/verify-email", json={"token": token}))
+
+    def auth_password_reset_request(self, email: str) -> dict:
+        return self._check(self.http.post("/v1/auth/password-reset/request", json={"email": email}))
+
+    def auth_password_reset_confirm(self, token: str, new_password: str) -> dict:
+        return self._check(
+            self.http.post("/v1/auth/password-reset/confirm", json={"token": token, "new_password": new_password})
+        )
+
+    def billing_status(self) -> dict:
+        return self._check(self._get("/v1/billing/status"))
+
+    def billing_plans(self) -> list[dict]:
+        return self._check(self._get("/v1/billing/plans"))
+
+    def billing_checkout(
+        self,
+        plan: str,
+        *,
+        success_path: str | None = None,
+        cancel_path: str | None = None,
+    ) -> dict:
+        body: dict = {"plan": plan}
+        if success_path is not None:
+            body["success_path"] = success_path
+        if cancel_path is not None:
+            body["cancel_path"] = cancel_path
+        return self._check(self.http.post("/v1/billing/checkout", json=body))
+
+    def billing_portal(self) -> dict:
+        return self._check(self.http.post("/v1/billing/portal"))
