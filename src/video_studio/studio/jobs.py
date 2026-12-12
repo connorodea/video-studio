@@ -42,7 +42,7 @@ from video_studio.studio import transcript as tr
 from video_studio.studio import usage as meter
 from video_studio.studio.render import PUBLISH_SHORT_SIDES, RenderOptions, render_cut, verify
 from video_studio.studio.sources import Source, locate
-from video_studio.usage import CREATIVE_RENDER_KIND
+from video_studio.usage import CREATIVE_RENDER_KIND, MOTION_RENDER_KIND
 
 log = logging.getLogger(__name__)
 KINDS = (
@@ -57,6 +57,7 @@ KINDS = (
     "studio_animate",
     "studio_editing_stage",
     CREATIVE_RENDER_KIND,
+    MOTION_RENDER_KIND,
 )
 WHISPER_MODELS = ("tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en")
 ProgressFn = Callable[[float, str], None]
@@ -1115,8 +1116,15 @@ def run_creative(ctx: Context) -> dict:
     return run(ctx)
 
 
+def run_motion(ctx: Context) -> dict:
+    from video_studio.motion_api import run_motion_job
+
+    return run_motion_job(ctx)
+
+
 RUNNERS = {
     CREATIVE_RENDER_KIND: run_creative,
+    MOTION_RENDER_KIND: run_motion,
     "studio_publish": run_private_publish,
     "studio_agent_edit": run_agent_edit,
     "studio_import": run_import,
@@ -1136,7 +1144,7 @@ def run(ctx: Context) -> dict:
     if runner is None:
         raise RenderError(f"unknown job kind {ctx.job.kind!r}")
     summary = runner(ctx)
-    if ctx.job.kind in {"studio_publish", CREATIVE_RENDER_KIND} or (
+    if ctx.job.kind in {"studio_publish", CREATIVE_RENDER_KIND, MOTION_RENDER_KIND} or (
         ctx.job.kind == "studio_render" and ctx.options.get("named_composition_id")
     ):
         return summary  # The publication and its charges commit together after artifact storage.

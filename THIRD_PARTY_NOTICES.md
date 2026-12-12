@@ -156,3 +156,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## librosa (optional dependency, no code included)
+
+- Source: https://github.com/librosa/librosa, ISC License. Installed only by the `beats` extra
+  (`uv sync --extra beats` / `pip install 'video-studio[beats]'`). Used by `video_studio.motion.engines.beats`
+  for beat tracking, onset strength envelopes, and audio section segmentation. `scripts/license_check.py` covers it
+  and its runtime dependencies.

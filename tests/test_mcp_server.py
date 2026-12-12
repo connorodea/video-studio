@@ -41,7 +41,8 @@ CREATIVE_TOOLS = {
     "submit_creative_render", "submit_creative_batch", "list_creative_batches", "get_creative_batch",
     "cancel_creative_batch", "list_creative_elements", "get_creative_element", "estimate_creative_render",
 }  # fmt: skip
-TOOLS = VIDEO_TOOLS | STUDIO_TOOLS | CREATIVE_TOOLS
+MOTION_TOOLS = {"motion_engines", "motion_render"}
+TOOLS = VIDEO_TOOLS | STUDIO_TOOLS | CREATIVE_TOOLS | MOTION_TOOLS
 
 
 def _server(client, headers):
@@ -406,3 +407,22 @@ def test_download_job_files_refuses_path_traversal_and_symlinks(tmp_path, bad_na
     sym_res = _call(server, "download_job_files", job_id="j1", dest_dir=str(dest))
     assert sym_res.isError and "outside destination" in sym_res.content[0].text
     api.download.assert_not_called()
+
+
+def test_motion_mcp_tools():
+    api = mock.Mock()
+    api.motion_engines.return_value = [
+        {"name": "beats", "summary": "Beat-synced cuts", "license": "ISC", "available": True, "reason": ""}
+    ]
+    api.motion_render.return_value = {"id": "job-m1", "status": "queued"}
+    server = build_server(lambda: api)
+
+    engines_res = _call(server, "motion_engines")
+    assert not engines_res.isError
+    engines = [json.loads(c.text) for c in engines_res.content]
+    assert engines[0]["name"] == "beats"
+
+    spec = {"template": "beat_cut", "audio": "upload:a", "clips": ["upload:b"]}
+    render_res = _json(_call(server, "motion_render", engine="beats", spec=spec, idempotency_key="m-key-1"))
+    assert render_res == {"id": "job-m1", "status": "queued"}
+    api.motion_render.assert_called_once_with("beats", spec, idempotency_key="m-key-1")

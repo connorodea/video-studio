@@ -51,7 +51,7 @@ from video_studio.studio.project_media import ProjectSourceFile, project_uploads
 from video_studio.studio.soundtrack import Soundtrack
 from video_studio.studio.source_composition import CompositionPlan
 from video_studio.studio.visuals import BrollPlacement
-from video_studio.usage import CREATIVE_RENDER_KIND, RESERVED_RENDER_MS
+from video_studio.usage import CREATIVE_RENDER_KIND, MOTION_RENDER_KIND, RESERVED_RENDER_MS
 
 router = APIRouter()
 FOLDER_RE = re.compile(r"^/([A-Za-z0-9 _.\-]{1,60}(/[A-Za-z0-9 _.\-]{1,60}){0,5})?$")
@@ -223,7 +223,7 @@ def _replay(
     if existing.kind == "studio_render" and "named_composition_id" in original:
         original.pop("_source_pins", None)
         original.pop(RESERVED_RENDER_MS, None)
-    if existing.kind == CREATIVE_RENDER_KIND:
+    if existing.kind in (CREATIVE_RENDER_KIND, MOTION_RENDER_KIND):
         original.pop(RESERVED_RENDER_MS, None)
     if existing.kind == kind == "studio_import":
         original.pop(RESERVATION, None)
@@ -292,7 +292,9 @@ def queue(
             )
     if lock_inputs is not None:
         lock_inputs()
-    if kind == CREATIVE_RENDER_KIND or (kind == "studio_render" and "named_composition_id" in options):
+    if kind in (CREATIVE_RENDER_KIND, MOTION_RENDER_KIND) or (
+        kind == "studio_render" and "named_composition_id" in options
+    ):
         options = {**options, RESERVED_RENDER_MS: reserved_render_ms}
     job = Job(
         tenant_id=tenant_id, topic=topic[:500] or kind, kind=kind, options=options, idempotency_key=idempotency_key
@@ -320,7 +322,13 @@ def dispatch_job(job: Job) -> bool:
     try:
         enqueue(job.id)
     except (BrokerUnavailable, RedisError, OSError):
-        if kind not in {"studio_import", "studio_publish", "owned_composition", CREATIVE_RENDER_KIND}:
+        if kind not in {
+            "studio_import",
+            "studio_publish",
+            "owned_composition",
+            CREATIVE_RENDER_KIND,
+            MOTION_RENDER_KIND,
+        }:
             raise
         # The queued-job sweep recovers a lost dispatch without making a second job.
         audit(f"{kind.replace('studio_', 'studio.')}_dispatch_uncertain", job_id=str(job.id))

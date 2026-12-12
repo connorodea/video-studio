@@ -640,3 +640,21 @@ class Client:
             )
             if job["status"] in ("succeeded", "failed", "cancelled") or left <= 0:
                 return job
+
+    def motion_engines(self) -> list[dict]:
+        return self._check(self._get("/v1/motion/engines"))
+
+    def motion_templates(self, engine: str) -> list[dict]:
+        return self._check(self._get(f"/v1/motion/engines/{engine}/templates"))
+
+    def motion_validate(self, engine: str, spec: dict) -> dict:
+        return self._check(self.http.post("/v1/motion/validate", json={"engine": engine, "spec": spec}))
+
+    def motion_render(self, engine: str, spec: dict, idempotency_key: str | None = None) -> dict:
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        return self._check(self.http.post("/v1/motion/renders", json={"engine": engine, "spec": spec}, headers=headers))
+
+    def motion_beats_analyze(self, path: Path) -> dict:
+        with path.open("rb") as handle:
+            files = {"file": (path.name, handle, "application/octet-stream")}
+            return self._check(self.http.post("/v1/motion/beats/analyze", files=files, timeout=300))

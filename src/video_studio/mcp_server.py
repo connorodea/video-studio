@@ -424,6 +424,16 @@ def build_server(client_factory: Callable[[], Client] | None = None):
         """What this server offers: speech models, edit operations, caption styles, timeline formats, animation."""
         return api("GET", "/v1/studio/capabilities")
 
+    @server.tool()
+    def motion_engines() -> list:
+        """List registered motion engines with license, summary, and availability status."""
+        return make_client().motion_engines()
+
+    @server.tool()
+    def motion_render(engine: str, spec: dict, idempotency_key: str | None = None) -> dict:
+        """Queue an async motion render job on `engine` with a validated declarative `spec`. Poll job_status."""
+        return make_client().motion_render(engine, spec, idempotency_key=idempotency_key)
+
     return server
 
 

@@ -2500,3 +2500,36 @@ List the saved revision with `GET /v1/creative/elements`. Submit its `library_id
 ### `POST /v1/studio/projects/{project_id}/compositions/{composition_id}/render`
 
 `POST /v1/studio/projects/{project_id}/compositions/{composition_id}/render` queues a private MP4 from a saved named cut. Use its full composition UUID and an optional `Idempotency-Key`. The job uses the saved canvas, scene order and mute settings and up to 64 ordered clip references to retained local videos, including repeats. The total duration must fit four minutes and the workspace export limit. Distinct source bytes must fit the shared staging budget. Poll the returned job and use its signed `output.mp4` link from `GET /v1/jobs/{id}/files`.
+
+### `GET /v1/motion/engines`
+
+List registered motion engines with their SPDX license, summary, availability boolean and install/unavailability reason.
+Requires a bearer API key. Responses: `200` — array of `{name, summary, license, available, reason}`.
+
+### `GET /v1/motion/engines/{name}/templates`
+
+List the declarative templates and JSON Schema `params` supported by motion engine `name`. Requires a bearer API key.
+Responses: `200` — array of `{id, summary, params}`; `404` — unknown engine.
+
+### `POST /v1/motion/validate`
+
+Validate a declarative motion spec against an engine without queueing a render. Body: `{"engine": "<name>", "spec": {...}}`.
+Responses: `200` — `{"valid": true|false, "engine": "<name>", "errors": [{"path": "/...", "message": "..."}]}`;
+`404` — unknown engine; `422` — malformed request envelope.
+
+### `POST /v1/motion/renders`
+
+Queue an async motion render job (`kind: "studio_motion_render"`) on the existing worker, subject to workspace
+concurrency, monthly render quota and plan video duration limits. Accepts an optional `Idempotency-Key` header.
+Body: `{"engine": "<name>", "spec": {...}}`. Media inputs in `spec` (`audio`, `clips`) must reference tenant-owned
+uploads (`upload:<uuid>`), tenant B-roll assets (`asset:<name>`), or public `https://` URLs; raw local paths are
+refused (`422`). Responses: `202` — `JobOut`; `404` — unknown engine or unowned upload/asset; `409` — idempotency
+key conflict; `422` — invalid spec or duration over plan limit; `429` — quota or concurrency limit; `503` — engine
+dependencies unavailable. Poll `GET /v1/jobs/{job_id}` and download `output.mp4` via `GET /v1/jobs/{job_id}/files`.
+
+### `POST /v1/motion/beats/analyze`
+
+Analyze an uploaded audio file (`multipart/form-data`, field `file`, max 100 MiB) using the `beats` engine (`librosa`,
+ISC) and return tempo BPM, beat times, normalized onset strength, and structural sections. Requires a bearer API key.
+Responses: `200` — `{duration_s, sample_rate, tempo_bpm, beat_count, beat_times, onset_strength, sections}`;
+`413` — file over 100 MiB; `422` — empty or unreadable audio; `503` — `beats` extra (`librosa`) not installed.

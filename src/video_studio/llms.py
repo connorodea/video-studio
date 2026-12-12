@@ -34,8 +34,12 @@ Delivery state: GET /v1/jobs/{{id}}/webhook.
 
 ## MCP
 
-The stdio MCP server has the video tools (create_job, job_status, job_files, list_templates, list_voices) and the studio tools (upload_media, transcribe, edit_transcript, render, make_clips, wait_for_job ...).
+The stdio MCP server has the video tools (create_job, job_status, job_files, list_templates, list_voices), the studio tools (upload_media, transcribe, edit_transcript, render, make_clips, wait_for_job ...), and motion engine tools (motion_engines, motion_render).
 Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_KEY, and run `video-studio-mcp`.
+
+## Motion engines
+
+GET /v1/motion/engines lists pluggable motion engines (e.g. beats). GET /v1/motion/engines/<name>/templates returns templates and parameter schemas. POST /v1/motion/validate checks a spec, POST /v1/motion/renders queues a render job, and POST /v1/motion/beats/analyze extracts tempo, beats, onset strength, and sections from audio. CLI: `video-studio motion engines|templates|validate|render|beats-analyze --json`.
 
 ## Docs
 

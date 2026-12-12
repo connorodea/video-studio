@@ -516,3 +516,26 @@ shot with an unknown charge. The service can omit its generation ID. The local d
 Studio stores legacy job receipts in `media/` and Director receipts in `director/candidates/`.
 
 [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
+
+## Motion engines (`video-studio motion`)
+
+Pluggable declarative motion renderers driven through the HTTP API (`/v1/motion/*`). Every command supports `--json`
+(one JSON document on stdout, nothing else), runs non-interactively (`--yes` supported on `render`), and exits non-zero
+on error.
+
+```bash
+video-studio motion engines --json
+video-studio motion templates beats --json
+video-studio motion validate beats spec.json --json
+video-studio motion render beats spec.json -o out.mp4 --json
+video-studio motion beats-analyze track.mp3 --json
+```
+
+- `motion engines [--json]` — list registered motion engines (`name`, `summary`, `license`, `available`, `reason`).
+- `motion templates <engine> [--json]` — list declarative templates and JSON Schema parameter definitions for an engine.
+- `motion validate <engine> <spec.json> [--json]` — validate a JSON spec without rendering; exits non-zero if invalid.
+- `motion render <engine> <spec.json> [-o out.mp4] [--idempotency-key KEY] [--no-wait] [--timeout S] [--yes] [--json]` —
+  queue an async motion render job via `POST /v1/motion/renders`, wait for completion, download `output.mp4` when `-o` is
+  set, and print an `ffprobe` summary.
+- `motion beats-analyze <audio> [--json]` — analyze an audio file with the `beats` engine (`librosa`, ISC; install the
+  `beats` extra with `uv sync --extra beats`) and return tempo BPM, beat times, onset strength, and structural sections.
