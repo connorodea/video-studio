@@ -156,3 +156,23 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Generative media tool models (`src/video_studio/tools/generative.py`, hosted HTTP / optional local)
+
+No third-party model weights are bundled in this repository. Each default model was checked for commercial-use
+permissibility prior to integration; non-commercial models (ProPainter S-Lab License 1.0, DiffuEraser with ProPainter
+prior, FLUX.1 [dev], BRIA RMBG-2.0 open weights, and InsightFace-dependent talking-head pipelines) are explicitly
+excluded and rejected by validation.
+
+- **FLUX.1 [pro] Fill** (`fal-ai/flux-pro/v1/fill`, `black-forest-labs/flux-fill-pro`): Black Forest Labs closed-weight
+  hosted API accessed via fal.ai or Replicate under commercial API terms. Used by `bg-extend` and as a hosted fallback
+  for `object-remove`.
+- **LaMa (Large Mask Inpainting)** (`advimman/lama`, Replicate `allenhooo/lama`, optional local wrapper
+  `simple-lama-inpainting`): Apache License 2.0. Used by `object-remove`.
+- **Wan 2.1 VACE 14B** (`Wan-Video/Wan2.1`, fal.ai `fal-ai/wan-vace-14b/inpainting`, Replicate
+  `wan-video/wan-2.1-vace`): Apache License 2.0. Used by `object-remove-video` for temporally consistent video
+  inpainting without ProPainter dependencies.
+- **Wan 2.2 S2V 14B** (`Wan-Video/Wan2.2`, Replicate `wan-video/wan-2.2-s2v`): Apache License 2.0 (uses Wav2Vec2 audio
+  conditioning; no InsightFace dependency in official S2V requirements). Used by `talking-photo`.
+- **VEED Fabric 1.0** (`fal-ai/veed/fabric-1.0`): Commercial API model hosted on fal.ai for audio-driven portrait
+  animation without InsightFace dependencies. Used by `talking-photo`.
