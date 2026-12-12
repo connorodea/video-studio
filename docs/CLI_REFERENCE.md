@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **266** `video-studio` commands.
+Auto-generated reference for all **267** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -19,6 +19,7 @@ Global flags work both before and after any subcommand.
 | `--url` | `string` | — | override API URL (VS_API_URL / config) |
 | `--api-key` | `string` | — | override API key (VS_API_KEY / config) |
 | `--idempotency-key` | `string` | — | Idempotency-Key header sent on POST-creating commands |
+| `--timeout` | `number` | — | HTTP client request timeout in seconds (default: 30) |
 | `--quiet` | `boolean` | `false` | suppress non-essential output |
 
 ## Exit Codes
@@ -33,7 +34,7 @@ Global flags work both before and after any subcommand.
 | `5` | `conflict` | State conflict or idempotency mismatch (HTTP 409) |
 | `6` | `rate_limited` | Rate limit, concurrency limit, or quota exceeded (HTTP 429) |
 | `7` | `validation` | Request validation failed (HTTP 422) |
-| `8` | `server` | Server or upstream error (HTTP 5xx) |
+| `8` | `server` | Server or network/connection error (HTTP 5xx or transport failure) |
 | `9` | `timeout` | Request or job wait timed out |
 | `130` | `interrupted` | Interrupted by user (SIGINT / Ctrl-C) |
 
@@ -76,7 +77,7 @@ Global flags work both before and after any subcommand.
 | [`fish-agent`](#fish-agent) | 11 | Fish Audio WhatsApp Voice Agent (docs/FISH_WHATSAPP_AGENT.md): setup, status, bind-whatsapp |
 | [`fonts`](#fonts) | 4 | Your caption fonts: list, upload (TTF/OTF), show or delete |
 | [`graphql`](#graphql) | 1 | Run a GraphQL query or mutation via POST /v1/graphql |
-| [`jobs`](#jobs) | 4 | List recent jobs |
+| [`jobs`](#jobs) | 5 | List recent jobs |
 | [`keys`](#keys) | 4 | List, create, revoke or rotate this tenant's API keys |
 | [`login`](#login) | 1 | Save API URL and key |
 | [`make`](#make) | 1 | Create a video, watch it render, download and preview it |
@@ -2473,6 +2474,20 @@ video-studio jobs list --limit 10 --json
 |---|---|---|---|---|---|
 | `--limit` | `integer` | no | `20` | — | — |
 | `--before` | `string` | no | — | — | ISO 8601 timestamp cursor |
+
+### `video-studio jobs show`
+
+Show one job's status and metadata (optionally download files)
+
+```bash
+video-studio jobs show <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | — |
+| `--download` | `boolean` | no | `false` | — | download finished job files into --out |
+| `--out` | `string` | no | `videos` | — | destination directory with --download |
 
 ### `video-studio jobs translate`
 

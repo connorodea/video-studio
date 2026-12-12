@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 
 import httpx
 import pytest
@@ -370,6 +371,57 @@ def test_jobs_list_subcommand_json_and_legacy_jobs_still_work(mock_api, capsys):
 
     # Legacy `video-studio jobs --limit 5` still works
     assert cli.main(["jobs", "--limit", "5"]) == 0
+
+
+def test_jobs_show_json_human_and_download(mock_api, monkeypatch, capsys, tmp_path):
+    succeeded = {**JOB_OUT, "status": "succeeded", "progress": 1.0, "result": {"duration_ms": 12000}}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.method == "GET" and req.url.path == f"/v1/jobs/{JOB_OUT['id']}":
+            return httpx.Response(200, json=succeeded)
+        if req.method == "GET" and req.url.path == f"/v1/jobs/{JOB_OUT['id']}/files":
+            return httpx.Response(200, json={"files": {"output.mp4": "http://api.test/v1/media/tok1"}})
+        return httpx.Response(404, json={"detail": "not found"})
+
+    downloaded_urls: list[str] = []
+
+    def fake_download(self, url: str, dest: Path) -> Path:
+        downloaded_urls.append(url)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"fake-mp4-bytes")
+        return dest
+
+    monkeypatch.setattr(Client, "download", fake_download)
+    calls, console = mock_api(handler)
+
+    # JSON output (both global --json and subcommand --json)
+    assert cli.main(["--json", "--no-input", "jobs", "show", JOB_OUT["id"]]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["id"] == JOB_OUT["id"] and out["status"] == "succeeded"
+    assert calls[-1][0] == "GET" and calls[-1][1] == f"/v1/jobs/{JOB_OUT['id']}"
+
+    # Human table output
+    assert cli.main(["jobs", "show", JOB_OUT["id"]]) == 0
+    text = console.export_text()
+    assert JOB_OUT["id"] in text and "succeeded" in text
+    capsys.readouterr()
+
+    # Download with --download --out
+    assert cli.main(["jobs", "show", JOB_OUT["id"], "--download", "--out", str(tmp_path), "--json"]) == 0
+    dl = json.loads(capsys.readouterr().out)
+    mp4 = Path(dl["files"]["output.mp4"])
+    assert mp4.is_file() and mp4.read_bytes() == b"fake-mp4-bytes"
+    assert downloaded_urls == ["http://api.test/v1/media/tok1"]
+
+
+def test_jobs_show_download_rejects_unfinished_job(mock_api, capsys, tmp_path):
+    mock_api(lambda req: httpx.Response(200, json=JOB_OUT))
+    rc = cli.main(["--json", "jobs", "show", JOB_OUT["id"], "--download", "--out", str(tmp_path)])
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    err = json.loads(captured.err)["error"]
+    assert err["code"] == "job_not_succeeded"
 
 
 # ---------- batches show ----------
