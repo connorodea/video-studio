@@ -99,7 +99,16 @@ CHANNEL_AND_PUB_TOOLS = {
     "list_publications", "get_publication", "create_publication", "update_publication", "publication_action",
     "list_commissions", "get_commission",
 }  # fmt: skip
-TOOLS = VIDEO_TOOLS | DRAFT_AND_UPLOAD_TOOLS | STUDIO_TOOLS | CREATIVE_TOOLS | AGENT_TOOLS | CHANNEL_AND_PUB_TOOLS
+MODEL3D_TOOLS = {"model3d_status", "model3d_eval", "model3d_shot"}
+TOOLS = (
+    VIDEO_TOOLS
+    | DRAFT_AND_UPLOAD_TOOLS
+    | STUDIO_TOOLS
+    | CREATIVE_TOOLS
+    | AGENT_TOOLS
+    | CHANNEL_AND_PUB_TOOLS
+    | MODEL3D_TOOLS
+)
 
 
 def _server(client, headers):

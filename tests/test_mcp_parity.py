@@ -876,3 +876,105 @@ def test_main_explicit_empty_argv_ignores_pytest_sys_argv(monkeypatch):
     monkeypatch.setattr("video_studio.client.CONFIG_PATH", Path("/nonexistent/config.json"))
     with pytest.raises(SystemExit, match="VS_API_KEY"):
         main(argv=[])
+
+
+# ---------- 3D (Sculta) MCP path safety: regression tests ----------
+
+
+def _model3d_api(mp4_bytes: bytes = b"\x00\x00\x00\x18ftypmp42", artifacts: dict | None = None):
+    import base64
+
+    api = mock.Mock()
+    api.model3d_shot.return_value = {
+        "ok": True,
+        "mp4_b64": base64.b64encode(mp4_bytes).decode("ascii"),
+        "move": "turntable",
+        "lighting": "studio",
+        "width": 1080,
+        "height": 1080,
+        "fps": 30,
+        "frames": 180,
+        "duration_s": 6.0,
+    }
+    api.model3d_eval.return_value = {
+        "ok": True,
+        "runner": "sculta-test",
+        "artifacts": artifacts if artifacts is not None else {"glb_b64": base64.b64encode(b"glTF").decode("ascii")},
+        "sizes": {},
+        "sha256": {},
+        "inspect": {},
+        "lint": {},
+    }
+    return api
+
+
+def test_model3d_shot_reads_existing_glb_and_writes_mp4_under_new_parent(tmp_path):
+    glb = tmp_path / "part.glb"
+    glb.write_bytes(b"glTF\x02\x00\x00\x00")
+    out = tmp_path / "renders" / "nested" / "shot.mp4"
+    api = _model3d_api()
+    server = build_server(lambda: api)
+    body = _json(_call(server, "model3d_shot", glb_path=str(glb), out_path=str(out)))
+    assert body["path"] == str(out)
+    assert out.read_bytes() == b"\x00\x00\x00\x18ftypmp42"
+    api.model3d_shot.assert_called_once()
+    assert api.model3d_shot.call_args.args[0] == glb.read_bytes()
+
+
+def test_model3d_shot_refuses_missing_or_directory_glb_before_http(tmp_path):
+    api = _model3d_api()
+    server = build_server(lambda: api)
+    missing = _call(server, "model3d_shot", glb_path=str(tmp_path / "nope.glb"), out_path=str(tmp_path / "a.mp4"))
+    assert _err(missing)["message"]
+    as_dir = _call(server, "model3d_shot", glb_path=str(tmp_path), out_path=str(tmp_path / "a.mp4"))
+    assert _err(as_dir)["message"]
+    api.model3d_shot.assert_not_called()
+
+
+def test_model3d_shot_refuses_symlink_or_directory_out_path(tmp_path):
+    glb = tmp_path / "part.glb"
+    glb.write_bytes(b"glTF")
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me", encoding="utf-8")
+    link = tmp_path / "link.mp4"
+    link.symlink_to(victim)
+    api = _model3d_api()
+    server = build_server(lambda: api)
+    assert _err(_call(server, "model3d_shot", glb_path=str(glb), out_path=str(link)))["message"]
+    assert _err(_call(server, "model3d_shot", glb_path=str(glb), out_path=str(tmp_path)))["message"]
+    assert victim.read_text(encoding="utf-8") == "keep me"
+    api.model3d_shot.assert_not_called()
+
+
+def test_model3d_shot_rejects_non_mp4_out_path_before_http(tmp_path):
+    glb = tmp_path / "part.glb"
+    glb.write_bytes(b"glTF")
+    api = _model3d_api()
+    server = build_server(lambda: api)
+    assert _err(_call(server, "model3d_shot", glb_path=str(glb), out_path=str(tmp_path / "shot.exe")))
+    assert not (tmp_path / "shot.exe").exists()
+    api.model3d_shot.assert_not_called()
+
+
+def test_model3d_eval_out_dir_refuses_symlinked_artifact_target(tmp_path):
+    """Regression (P1): model3d_eval never writes through a symlink planted at the artifact name."""
+    out_dir = tmp_path / "models"
+    out_dir.mkdir()
+    victim = tmp_path / "victim.glb"
+    victim.write_bytes(b"do not overwrite")
+    (out_dir / "model.glb").symlink_to(victim)
+    api = _model3d_api()
+    server = build_server(lambda: api)
+    assert _err(_call(server, "model3d_eval", pipe_source="a = box(1,1,1)", out_dir=str(out_dir)))
+    assert victim.read_bytes() == b"do not overwrite"
+
+
+def test_model3d_eval_out_dir_saves_only_fixed_artifact_names(tmp_path):
+    import base64
+
+    out_dir = tmp_path / "models"
+    api = _model3d_api(artifacts={"glb_b64": base64.b64encode(b"glTF").decode("ascii")})
+    server = build_server(lambda: api)
+    body = _json(_call(server, "model3d_eval", pipe_source="a = box(1,1,1)", out_dir=str(out_dir)))
+    assert body["saved"] == {"glb": str(out_dir.resolve() / "model.glb")}
+    assert (out_dir / "model.glb").read_bytes() == b"glTF"

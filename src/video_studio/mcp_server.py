@@ -1788,12 +1788,10 @@ def build_server(
         """Render a local GLB model to a deterministic MP4 camera shot via the API."""
         import base64
 
-        src = Path(glb_path).expanduser()
-        if not src.is_file():
-            raise ValueError(f"no file at {src}")
-        dest = Path(out_path).expanduser()
-        if dest.suffix.lower() != ".mp4":
+        src = _existing_file(glb_path)
+        if Path(out_path).suffix.lower() != ".mp4":
             raise ValueError("out_path must end in .mp4")
+        dest = _safe_save_path(out_path)
         res = make_client().model3d_shot(
             src.read_bytes(),
             move=move,
@@ -1808,7 +1806,6 @@ def build_server(
         mp4_b64 = res.get("mp4_b64")
         if not isinstance(mp4_b64, str):
             raise ValueError("server response omitted mp4_b64")
-        dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(base64.b64decode(mp4_b64))
         return {
             "ok": res.get("ok", True),
