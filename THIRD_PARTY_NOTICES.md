@@ -156,3 +156,22 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Enhancement media-tool models (external hosted APIs / optional local runtimes, no weights vendored)
+
+The `video_studio.tools.enhance` module invokes the following commercially permissible models through hosted
+Replicate/fal.ai endpoints or optional user-installed local runtimes. No model weights or upstream source code are
+copied or bundled into this repository.
+
+- **Real-ESRGAN** (`video-upscale`) — Source: https://github.com/xinntao/Real-ESRGAN, BSD-3-Clause License.
+- **RIFE / Practical-RIFE** (`frame-interpolate`) — Sources: https://github.com/megvii-research/ECCV2022-RIFE and
+  https://github.com/hzwer/Practical-RIFE, MIT License.
+- **Depth Anything V2 Small** (`depth-map`, Small checkpoint only) — Source:
+  https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf (https://github.com/DepthAnything/Depth-Anything-V2),
+  Apache-2.0 License. Base and Large checkpoints carry CC-BY-NC-4.0 and are explicitly rejected by `DepthMapTool`.
+- **MiDaS** (`depth-map`) — Source: https://github.com/isl-org/MiDaS, MIT License.
+- **MediaPipe Pose** (`pose-map`) — Source: https://github.com/google-ai-edge/mediapipe, Apache-2.0 License.
+- **RNNoise** (`noise-remove`, via FFmpeg `arnndn`) — Source: https://github.com/xiph/rnnoise, BSD-3-Clause License.
+- **DeepFilterNet** (`noise-remove`) — Source: https://github.com/Rikorose/DeepFilterNet, dual-licensed under MIT OR
+  Apache-2.0.
+
