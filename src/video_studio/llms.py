@@ -34,8 +34,8 @@ Delivery state: GET /v1/jobs/{{id}}/webhook.
 
 ## MCP
 
-The stdio MCP server has the video tools (create_job, job_status, job_files, list_templates, list_voices), the studio tools (upload_media, transcribe, edit_transcript, render, make_clips, wait_for_job ...), and the film director tools (create_style_bible, use_style_bible, list_film_styles, run_film_style_test, generate_film_ideas, plan_film, approve_film, revise_film, render_film, fix_film, export_film, generate_film_thumbnails, generate_film_titles, preview_shot_frame, approve_shot_frame, render_shot_from_gate).
-Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_KEY, and run `video-studio-mcp`.
+The MCP server (`video-studio-mcp`, stdio by default or `--http --port 8765` for Streamable HTTP) exposes tools covering videos (create_job, job_status, job_files, list_templates, list_voices, write_script, create_batch, create_experiment), drafts (create_draft, update_draft, render_draft), uploads (upload_file, list_uploads, create_caption_job), presets, clips (suggest_clips, make_clips), studio editing (upload_media, transcribe, edit_transcript, render, compose_project_sources, start_editing_workflow, wait_for_job), creative elements/renders/batches, conversational agent runs/schedules/memory, channels/publications, and film director tools (create_style_bible, use_style_bible, list_film_styles, run_film_style_test, generate_film_ideas, plan_film, approve_film, revise_film, render_film, fix_film, export_film, generate_film_thumbnails, generate_film_titles, preview_shot_frame, approve_shot_frame, render_shot_from_gate). Tool errors return structured JSON with `code` and `retryable`.
+Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_KEY, and run `video-studio-mcp`. See docs/MCP.md for the full REST-to-MCP coverage table.
 
 ## Style bibles and no-voiceover animated films
 
