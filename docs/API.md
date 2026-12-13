@@ -3912,3 +3912,59 @@ Responses: `200` — `OidcStartOut`; `402` — workspace subscription inactive; 
 Public IP-rate-limited route to complete an OIDC PKCE callback (`code`, `state`, optional `mint_api_key`). Atomically consumes `OidcAuthState`, exchanges `code` + `code_verifier` at the IdP's `token_endpoint`, cryptographically verifies the RS256/384/512 or ES256/384/512 `id_token` signature against the IdP's JWKS and validates `iss`, `aud`/`azp`, `exp`, `nonce`, `email_verified`, and `allowed_domains`, provisions or attaches the workspace member, and sets a server-side `vs_session` cookie.
 
 Responses: `200` — auth payload (`auth_method: "oidc"`); `400` — invalid/expired/replayed state; `401` — invalid token/signature/claims; `402` — inactive subscription; `403` — non-business plan, unverified email, disallowed domain, or `auto_provision: false`; `404` — unknown/disabled SSO slug; `502` — IdP error.
+
+## Demo capture
+
+### `POST /v1/demo-captures/fixture`
+
+Build a deterministic synthetic demo capture fixture for a given integer `seed` (only `synthetic.invalid` / `example.test` emails, zero live credentials).
+
+Responses: `200` — `SyntheticDemoFixture` JSON; `401` — unauthorized; `422` — validation error.
+
+### `POST /v1/demo-captures/script`
+
+Generate a repeatable Playwright `.mjs` runner script (with `page.route` synthetic fixtures, `locator.boundingBox()`, and visible failure hooks) from a `seed` and optional custom `DemoCapturePlan`. Rejects non-synthetic emails or secret-shaped tokens without echoing them.
+
+Responses: `200` — `{plan, fixture, script, script_sha256}`; `401` — unauthorized; `422` — validation or synthetic-data guard error.
+
+### `POST /v1/demo-captures/plan-crop`
+
+Compute control-tracked vertical crop windows (`1080x1920` default) guaranteeing 100% of each step's `target_box` remains inside the safe frame (`control_in_frame_ratio == 1.0`).
+
+Responses: `200` — `{crop_windows, all_controls_in_frame, ...}`; `401` — unauthorized; `422` — box out of viewport or cannot fit within safe margins.
+
+### `POST /v1/demo-captures/runs`
+
+Execute a repeatable synthetic demo capture pipeline for the authenticated tenant in a bounded CPU slot: captures scripted steps with assertions, plans control-tracked `1080x1920` crops, synthesizes synced narration WAVs and captions, builds canonical `Timeline`s with `Asset` `Provenance` (`source="demo-capture"`, `license="synthetic-first-party"`), renders H.264/AAC MP4s, and runs `ffprobe`/volume/caption/highlight verification. On broken UI assertions, persists `diagnostic_frame.png` (vivid red failure banner) and `failure_report.json` under the failed run and returns `422`.
+
+Responses: `201` — sanitized run summary with `artifacts`, `provenance`, and `verification`; `401` — unauthorized; `422` — synthetic-data guard or visible assertion failure (with `run_id`, `diagnostic_artifact`, `report_artifact`); `429` — CPU concurrency limit reached.
+
+### `GET /v1/demo-captures/runs`
+
+List demo capture runs belonging to the authenticated tenant (`limit`, `offset`).
+
+Responses: `200` — array of sanitized run summaries; `401` — unauthorized.
+
+### `GET /v1/demo-captures/runs/{run_id}`
+
+Inspect one owned demo capture run, its available artifacts, error metadata (if failed), and verification summary.
+
+Responses: `200` — sanitized run detail; `401` — unauthorized; `404` — unknown or cross-tenant `run_id`.
+
+### `GET /v1/demo-captures/runs/{run_id}/timeline`
+
+Return the canonical `Timeline` JSON (query param `variant=vertical|landscape`, default `vertical`) with full `Asset` `Provenance` for an owned demo capture run.
+
+Responses: `200` — `Timeline` JSON; `401` — unauthorized; `404` — unknown, missing variant, or cross-tenant `run_id`.
+
+### `GET /v1/demo-captures/runs/{run_id}/verify`
+
+Return the sanitized `verify.json` report (`ffprobe` codec/dimensions/fps/duration, `mean_volume_db`, `caption_word_coverage`, and per-step `control_in_frame_ratio` / `highlight_visible`) for an owned demo capture run.
+
+Responses: `200` — verification report JSON; `401` — unauthorized; `404` — unknown, failed/unverified, or cross-tenant `run_id`.
+
+### `GET /v1/demo-captures/runs/{run_id}/artifacts/{artifact_name}`
+
+Download a verified artifact (`demo_vertical_1080x1920.mp4`, `demo_landscape_1920x1080.mp4`, `timeline.json`, `captions.srt`, `capture_runner.mjs`, `verify.json`, `diagnostic_frame.png`, `failure_report.json`) from an owned demo capture run. Rejects traversal and symlinks with `404`.
+
+Responses: `200` — artifact bytes; `401` — unauthorized; `404` — unknown artifact, traversal/symlink, or cross-tenant `run_id`.

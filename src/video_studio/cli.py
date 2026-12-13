@@ -68,6 +68,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "broll",
     "scene_editor",
     "post_analytics",
+    "demo_capture",
 )
 # fmt: on
 

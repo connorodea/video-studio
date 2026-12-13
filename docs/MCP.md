@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **278 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **285 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -455,6 +455,18 @@ The server registers **278 tools** (expanded from the original 46). Every REST r
 | `GET /v1/auth/sessions` | `list_auth_sessions` | Covered |
 | `DELETE /v1/auth/sessions/{session_id}` | `revoke_auth_session` | Covered |
 | `GET /v1/team/sso/oidc` | `get_team_oidc_config` | Covered |
+
+### Demo Capture
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `POST /v1/demo-captures/fixture` | `demo_capture_fixture` | Covered |
+| `POST /v1/demo-captures/script` | `demo_capture_script` | Covered |
+| `POST /v1/demo-captures/runs` | `demo_capture_run` | Covered |
+| `GET /v1/demo-captures/runs` | `list_demo_capture_runs` | Covered |
+| `GET /v1/demo-captures/runs/{run_id}` | `get_demo_capture_run` | Covered |
+| `GET /v1/demo-captures/runs/{run_id}/timeline` | `get_demo_capture_timeline` | Covered |
+| `GET /v1/demo-captures/runs/{run_id}/verify` | `get_demo_capture_verify` | Covered |
 
 ### Intentionally Excluded Routes
 

@@ -61,6 +61,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "production": "CREATE",
     "film": "CREATE",
     "sources": "CREATE",
+    "demo-capture": "CREATE",
     # EDIT
     "caption": "EDIT",
     "broll": "EDIT",
@@ -263,6 +264,10 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     "scene-editor versions": (
         "video-studio scene-editor versions <job-id>               # Show verified v1..vK child job lineage",
         "video-studio scene-editor versions <job-id> --json        # Emit version history as JSON",
+    ),
+    "demo-capture run": (
+        "video-studio demo-capture run --seed 42 --json            # Run synthetic demo capture and print summary",
+        "video-studio demo-capture run --seed 42 -o demo.mp4 --yes # Run capture and download 1080x1920 MP4",
     ),
 }
 

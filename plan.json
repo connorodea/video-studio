@@ -2533,7 +2533,7 @@
       "id": "VS-12-006",
       "phase": "P10",
       "title": "Repeatable Playwright demo capture with synthetic data",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P2",
       "owner": "",
       "dependencies": [
@@ -2545,7 +2545,7 @@
       "todoist_id": "6hrjpMggmQpjq27j",
       "needs_decision": false,
       "feature_map": [],
-      "evidence": "",
+      "evidence": "Branch feat/p2-vs-12-006 (supersedes PR #262 origin/feat/repeatable-demo-capture-pipeline): ported demo_capture.py + test_demo_capture.py, replaced subprocess calls with video_studio.proc.run_bounded + bounded process-group reaping, added tenant-isolated /v1/demo-captures/* REST API (demo_capture_api.py), Client methods, Whop-style CLI group `video-studio demo-capture` (cli_demo_capture.py), 7 MCP tools (226 total in docs/MCP.md + tests/test_mcp_server.py), docs (API.md, CLI.md, CLI_REFERENCE.md, MCP.md, README.md, llms.py). Verified with real playable 1080x1920 H.264/AAC MP4 (ffprobe, mean_volume_db > -40 dB, 100% caption word coverage, 100% control_in_frame_ratio & cyan highlight check, Asset Provenance source=demo-capture license=synthetic-first-party), red-bannered diagnostic_frame.png + 422 on broken assertion, strict 404 tenant isolation. Tests (VS_GATE_REMOTE=0 VS_ENV_FILE=/dev/null): 45 passed (test_demo_capture.py, test_demo_capture_api.py, test_mcp_server.py, test_security.py) + 86 passed (test_cli_demo_capture.py, test_docs.py, test_migration_heads.py, test_graphql_schema.py, test_graphql_rest_fields.py, test_cli_whop_style.py, test_cli_catalog.py, test_cli_groups.py); ruff check + format clean; alembic upgrade head + alembic check clean (1 head); license_check 174 ALLOW / 0 DENY.",
       "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
       "acceptance": [
         "Scripted steps + assertions; fails visibly",
