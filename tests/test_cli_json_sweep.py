@@ -458,6 +458,16 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
         )
 
     # Channels & Publications
+    if path.startswith("/v1/channels/") and "/platforms" in path:
+        acct = {
+            "channel_id": ch_obj["id"], "platform": "tiktok", "account_name": "creator", "account_id": None,
+            "connected": True, "created_at": "2026-11-06T10:00:00", "updated_at": "2026-11-06T10:00:00",
+        }  # fmt: skip
+        if method == "DELETE":
+            return httpx.Response(200, json={"channel_id": ch_obj["id"], "platform": "tiktok", "disconnected": True})
+        if path.endswith("/platforms"):
+            return httpx.Response(200, json=[acct])
+        return httpx.Response(200, json=acct)
     if path == "/v1/channels":
         return httpx.Response(200, json=[ch_obj] if method == "GET" else ch_obj)
     if path.startswith("/v1/channels/"):
@@ -1111,6 +1121,7 @@ def _collect_leaf_commands(parser: argparse.ArgumentParser) -> set[str]:
 
 # (command_key, argv_builder(fixtures_dict))
 # Every argv runs with `--json` and must emit EXACTLY ONE JSON document on stdout.
+CH_ID = "55555555-5555-4555-8555-555555555555"
 SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("login", lambda f: ["login", "--url", "https://api.example", "--key", "vs_test", "--json"]),
     ("make", lambda f: ["make", "How tides work", "--no-wait", "--json"]),
@@ -1165,6 +1176,38 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("publications approve", lambda f: ["publications", "approve", "p1", "--yes", "--json"]),
     ("publications cancel", lambda f: ["publications", "cancel", "p1", "--json"]),
     ("publications resolve", lambda f: ["publications", "resolve", "p1", "--confirmed-absent", "--json"]),
+    ("social accounts list", lambda f: ["social", "accounts", "list", "--channel", CH_ID, "--json"]),
+    (
+        "social accounts connect",
+        lambda f: [
+            "social",
+            "accounts",
+            "connect",
+            "--channel",
+            CH_ID,
+            "--platform",
+            "tiktok",
+            "--name",
+            "creator",
+            "--token-file",
+            str(f["token"]),
+            "--json",
+        ],  # fmt: skip
+    ),
+    (
+        "social accounts disconnect",
+        lambda f: ["social", "accounts", "disconnect", "--channel", CH_ID, "--platform", "tiktok", "--yes", "--json"],
+    ),
+    ("social post create", lambda f: ["social", "post", "create", "j1", "--platform", "tiktok", "--json"]),
+    ("social post list", lambda f: ["social", "post", "list", "--platform", "tiktok", "--json"]),
+    ("social post show", lambda f: ["social", "post", "show", "p1", "--json"]),
+    ("social post submit", lambda f: ["social", "post", "submit", "p1", "--json"]),
+    ("social post approve", lambda f: ["social", "post", "approve", "p1", "--yes", "--json"]),
+    ("social post cancel", lambda f: ["social", "post", "cancel", "p1", "--yes", "--json"]),
+    (
+        "social post schedule",
+        lambda f: ["social", "post", "schedule", "p1", "--at", "2026-11-02T09:00:00-07:00", "--json"],
+    ),
     ("watch", lambda f: ["watch", "j1", "--json"]),
     ("show", lambda f: ["show", "j1", "--out", str(f["out"]), "--json"]),
     ("jobs list", lambda f: ["jobs", "list", "--json"]),
@@ -1737,6 +1780,9 @@ def sweep_env(monkeypatch, tmp_path):
         encoding="utf-8",
     )
     cred.chmod(0o600)
+    token = tmp_path / "social-token.txt"
+    token.write_text("tt-access-token-sweep\n", encoding="utf-8")
+    token.chmod(0o600)
     json_obj = tmp_path / "req.json"
     json_obj.write_text(json.dumps({"design_id": "d1"}), encoding="utf-8")
     pipe_file = tmp_path / "part.pipe"
@@ -1770,6 +1816,7 @@ def sweep_env(monkeypatch, tmp_path):
         "out": out_dir,
         "preview": tmp_path / "preview.png",
         "dl": tmp_path / "downloaded.bin",
+        "token": token,
     }
 
 

@@ -114,6 +114,10 @@ LOCALIZE_AND_DUB_TOOLS = {
     "delete_glossary_term",
 }  # fmt: skip
 RENDER_SPEC_TOOLS = {"validate_render_spec", "estimate_render_spec", "create_render"}
+SOCIAL_TOOLS = {
+    "list_social_accounts", "create_social_post", "list_social_posts", "get_social_post", "submit_social_post",
+    "approve_social_post", "cancel_social_post", "schedule_social_post",
+}  # fmt: skip
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -127,6 +131,7 @@ TOOLS = (
     | MODEL3D_TOOLS
     | LOCALIZE_AND_DUB_TOOLS
     | RENDER_SPEC_TOOLS
+    | SOCIAL_TOOLS
 )
 
 

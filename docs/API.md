@@ -1915,15 +1915,16 @@ scorecard for another file, `needs_review`, or a rejected verdict. The reason is
 A publication is the reviewed intent to put one finished job's `output.mp4` on one channel profile. Nothing here
 uploads: the worker (`VS_PUBLISHING_ENABLED=true`) claims `approved` rows. CLI: `video-studio publications`. States and recovery rules:
 [docs/PUBLICATIONS.md](PUBLICATIONS.md). All routes are tenant-scoped; another tenant's id is `404`.
-`PublicationOut` has `id`, `channel_id`, `job_id`, `state`, `metadata` (title, description, tags, privacy, kind,
+`PublicationOut` has `id`, `channel_id`, `job_id`, `platform` (`youtube`, `tiktok` or `instagram`), `state`, `metadata` (title, description, tags, privacy, kind,
 disclosures, `destination_channel_id`, `channel_version`), `metadata_version`, `artifact_sha256`,
 `approved_metadata_version`, `approved_at`, `publish_at` (UTC), `publish_at_local` (channel time zone),
-`display_timezone`, `external_video_id`, `has_upload_session` (the session URI itself is never returned),
+`display_timezone`, `external_video_id` (YouTube video id, or the TikTok publish id / Instagram media id), `post_url` (set when a social post is live), `has_upload_session` (the session URI itself is never returned),
 `attempts`, `next_attempt_at`, `last_error`, `last_error_kind`, `created_at`, `updated_at`.
 
 ### `POST /v1/publications`
 
-Body: `{"job_id": uuid, "channel_id": uuid?, "title"?, "description"?, "tags"?, "privacy": "private"|"unlisted"|"public" (default private), "publish_at": RFC 3339?, "next_slot": bool?}`.
+Body: `{"job_id": uuid, "platform": "youtube"|"tiktok"|"instagram" (default youtube), "channel_id": uuid?, "title"?, "description"?, "tags"?, "privacy": "private"|"unlisted"|"public" (default private), "publish_at": RFC 3339?, "next_slot": bool?}`.
+A social platform needs its account connected to the channel first (see "Social platforms" below); TikTok takes `private` or `public`, Instagram takes `public` only.
 `channel_id` defaults to the job's channel. Title, description and tags default to the job's `metadata.json`, else
 the topic; the channel's `description_notice` and synthetic-media setting are applied. `next_slot` schedules at the
 channel's next cadence slot. Responses: `201` draft; `404` job or channel not found; `409` job not succeeded or
@@ -1933,7 +1934,7 @@ on this channel already exists (`detail.existing_id`); `422` no channel, `publis
 
 ### `GET /v1/publications`
 
-Newest first. Query: `channel_id`, `state`, `limit` (1–500, default 100).
+Newest first. Query: `channel_id`, `state`, `platform`, `limit` (1–500, default 100).
 
 ### `GET /v1/publications/{pub_id}`
 
@@ -2410,6 +2411,26 @@ Responses: `200` — GraphQL result; `401` — missing or invalid key; `429` —
 
 The same endpoint for read-only queries passed as `?query=...` (charged to the `read`
 bucket). Mutations are refused over GET. Needs the `Authorization` header.
+
+
+### Social platforms (TikTok, Instagram Reels)
+
+Each channel can hold one TikTok account and one Instagram account (VS-07-010). Posts to them use the same records,
+review, dedupe and worker as YouTube; `platform` on the record says where it goes. Official APIs only: TikTok Content
+Posting API and Instagram Graph API (Reels). No browser automation. See [docs/PUBLICATIONS.md](PUBLICATIONS.md#social-platforms-tiktok-instagram-reels).
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/v1/channels/{profile_id}/platforms` | The channel's connected accounts. Never returns a token. |
+| `GET` | `/v1/channels/{profile_id}/platforms/{platform}` | One account; `404` if not connected. |
+| `PUT` | `/v1/channels/{profile_id}/platforms/{platform}` | Body `{"account_name": str, "account_id"?: str, "access_token": str}`. Connects or replaces. `account_name` is the public handle (TikTok `@name`, 2–24 letters, digits, `.` or `_`; Instagram username). `account_id` is required for Instagram (the numeric business account id) and refused for TikTok. The token is sealed with the tenant's key; a refusal never echoes it. `422` for a bad handle, id or token. |
+| `DELETE` | `/v1/channels/{profile_id}/platforms/{platform}` | Disconnects. Approved posts then fail at upload (`last_error_kind: destination_changed`) until you reconnect. |
+
+`platform` is `tiktok` or `instagram` on these routes; anything else is `422`. Another tenant's channel is `404` on
+every route, and no route here returns a token.
+
+Connecting is a credential operation: use the CLI (`video-studio social accounts connect --token-file`), not an agent
+tool. Nothing in this API checks the token with the platform at connect time; a bad token fails at upload (`auth`).
 
 ## GraphQL
 

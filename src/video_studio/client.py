@@ -2391,3 +2391,26 @@ class Client:
     def scorecard_verdict(self, job_id: str, verdict: str, note: str = "") -> dict:
         body = {"verdict": verdict, "note": note}
         return self._check(self.http.post(f"/v1/jobs/{quote(str(job_id), safe='')}/scorecard/verdict", json=body))
+
+    # ---------- social publishing (VS-07-010) ----------
+
+    def social_accounts(self, channel_id: str) -> list:
+        return self._check(self._get(f"/v1/channels/{channel_id}/platforms"))
+
+    def put_social_account(self, channel_id: str, platform: str, body: dict) -> dict:
+        return self._check(self.http.put(f"/v1/channels/{channel_id}/platforms/{platform}", json=body))
+
+    def delete_social_account(self, channel_id: str, platform: str) -> dict:
+        return self._check(self.http.delete(f"/v1/channels/{channel_id}/platforms/{platform}"))
+
+    def social_posts(
+        self, channel_id: str | None = None, platform: str | None = None, state: str | None = None, limit: int = 100
+    ) -> list:
+        params: dict = {"limit": limit}
+        if channel_id:
+            params["channel_id"] = channel_id
+        if platform:
+            params["platform"] = platform
+        if state:
+            params["state"] = state
+        return self._check(self._get("/v1/publications", params=params))

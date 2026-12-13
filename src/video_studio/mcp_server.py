@@ -2424,6 +2424,9 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
+    from video_studio import mcp_social
+
+    mcp_social.register(server, make_client, _validate_uuid)
     return server
 
 

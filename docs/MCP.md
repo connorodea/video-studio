@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **199 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **207 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -297,6 +297,8 @@ The server registers **199 tools** (expanded from the original 46). Every REST r
 | `GET /v1/jobs/{job_id}/scorecard` | `get_scorecard` | Covered |
 | `POST /v1/jobs/{job_id}/scorecard` | `run_scorecard` | Covered |
 | `POST /v1/jobs/{job_id}/scorecard/verdict` | `set_scorecard_verdict` | Covered |
+| `GET /v1/channels/{profile_id}/platforms` | `list_social_accounts` | Covered (read-only; connect and disconnect stay on the CLI) |
+| `GET /v1/publications?platform=` and `POST /v1/publications/{pub_id}` (TikTok, Instagram Reels) | `create_social_post`, `list_social_posts`, `get_social_post`, `submit_social_post`, `approve_social_post`, `cancel_social_post`, `schedule_social_post` | Covered |
 | `GET /v1/commissioning/commissions` | `list_commissions` | Covered |
 | `GET /v1/commissioning/commissions/{commission_id}` | `get_commission` | Covered |
 | `GET /v1/tools` | `tools_list` | Covered |
@@ -353,6 +355,7 @@ The server registers **199 tools** (expanded from the original 46). Every REST r
 
 | Route family | Reason excluded from MCP |
 |---|---|
+| `PUT/DELETE /v1/channels/{id}/platforms/{platform}` | Connecting a TikTok or Instagram token is credential management: use `video-studio social accounts connect --token-file` (the token never goes through an agent or argv). |
 | `POST/GET /v1/keys*`, `POST /v1/webhooks/secret`, `PUT/DELETE /v1/channels/{id}/credential`, `GET/PUT/DELETE/POST /v1/integrations/voicebox*` | Credential, secret, and OAuth token management stays on the CLI (`video-studio keys`, `video-studio webhooks`, `video-studio youtube login`) and dashboard so agents cannot mint, rotate, or exfiltrate secrets. |
 | `POST /v1/billing/checkout`, `POST /v1/billing/portal`, `POST /v1/billing/webhook` | Human subscription checkout and Stripe inbound webhook surface. |
 | `GET /v1/media/{token}`, `GET /v1/voices/{id}/preview`, `GET /v1/caption-styles/{id}/preview.png`, `GET /v1/studio/.../previews/...`, `PUT /v1/studio/...` signed direct PUT routes | Binary media streaming and signed upload/download URLs (use `download_job_files`, `upload_media`, or `upload_file` instead). |

@@ -1338,6 +1338,57 @@ Security notes:
 - `fish-agent session` and `fish-agent preview-session` mask bearer session tokens in terminal table output by default; pass `--show-token` to display the unredacted token (or `--json` for machine output).
 - `fish-agent webhook-inbound` and `fish-agent webhook-events` accept the HMAC signing secret via `--secret-stdin`, `--webhook-secret-env VAR`, or the `VS_FISH_WEBHOOK_SECRET` environment variable (preferred). Passing `--webhook-secret` in argv emits a warning on stderr.
 
+## Social posts: TikTok and Instagram Reels (`social`)
+
+`video-studio social` connects a channel's TikTok or Instagram account and drafts, reviews, schedules and cancels
+posts to it (VS-07-010). It calls `/v1/channels/{id}/platforms` and `/v1/publications` with your saved login. Rules,
+states and the queue: [PUBLICATIONS.md](PUBLICATIONS.md#social-platforms-tiktok-instagram-reels).
+
+```text
+video-studio social accounts list       --channel <profile id> [--json]
+video-studio social accounts connect    --channel <profile id> --platform tiktok|instagram --name <handle>
+                                        [--account-id <numeric id>] (--token-file <file> | --token-stdin)
+video-studio social accounts disconnect --channel <profile id> --platform tiktok|instagram [--yes]
+video-studio social post create         <job id> --platform youtube|tiktok|instagram [--channel <id>]
+                                        [--privacy private|public|unlisted] [--title ...] [--description ...]
+                                        [--tags a,b] [--publish-at <ISO 8601 with offset> | --next-slot]
+video-studio social post list           [--channel <id>] [--platform ...] [--state ...] [--limit 1-500]
+video-studio social post show           <id>
+video-studio social post submit         <id>
+video-studio social post approve        <id> --yes
+video-studio social post schedule       <id> --at <ISO 8601 with offset> | --clear
+video-studio social post cancel         <id> [--yes]
+```
+
+- **The token never goes in argv.** `--token-file` reads a file holding only the token (a warning prints when the
+  file is readable by others; run `chmod 600`). `--token-stdin` reads it from stdin. The token is sent once to the API,
+  which seals it, and is never printed.
+- **Nothing prompts when it cannot.** `disconnect` and `cancel` need `--yes` on a non-TTY or with `--no-input`.
+  `approve` always needs `--yes`: approval sends the metadata version and video sha256 that the record shows, and
+  without `--yes` the command prints them and exits non-zero without approving.
+- **A time needs a timezone.** `--publish-at` and `--at` take ISO 8601 with an offset (`2026-11-02T09:00:00-07:00`); a
+  naive time is refused before any request.
+- **Exit codes** are the usual ones (docs/CLI.md "Semantic exit codes"): `4` for a record or channel that is not yours
+  (tenant isolation returns 404), `5` for a state conflict, `7` for a refused request such as an Instagram private
+  post. With `--json`, stdout holds exactly one JSON document; errors go to stderr as JSON.
+- **Review, then the queue sends it.** `post create` makes a draft. `submit` and `approve` move it on. With
+  `--publish-at` (or `--next-slot`) the worker sends it at that time, once. A `schedule` change after approval drops
+  the approval, so approve again.
+
+Example, end to end (a test account; live verification needs owner credentials, see PUBLICATIONS.md):
+
+```bash
+video-studio social accounts connect --channel "$CH" --platform tiktok --name creator --token-file ~/tt.txt
+ID=$(video-studio social post create "$JOB" --platform tiktok --privacy private --next-slot --json | jq -r .id)
+video-studio social post submit "$ID"
+video-studio social post approve "$ID" --yes
+video-studio social post show "$ID" --json | jq '{state, post_url, last_error}'
+```
+
+MCP agents get the same posts through `list_social_accounts`, `create_social_post`, `list_social_posts`,
+`get_social_post`, `submit_social_post`, `approve_social_post`, `cancel_social_post` and `schedule_social_post`.
+Connecting or disconnecting a token is CLI-only on purpose (docs/MCP.md).
+
 ## Command catalog (`video-studio commands`)
 
 Agents can discover every CLI command path, argument schema, global flag, semantic exit code, and usage example without parsing `--help` text (implemented in `src/video_studio/cli_catalog.py`). The command introspects the live `argparse` tree locally and requires no API credentials.

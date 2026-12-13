@@ -35,7 +35,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from video_studio import scorecard, youtube
+from video_studio import publisher, scorecard, youtube
 from video_studio.channels import WEEKDAYS, ChannelConfig, ChannelError, current_version, open_credential
 from video_studio.config import get_settings
 from video_studio.db import ChannelProfile, Publication, utcnow
@@ -47,6 +47,7 @@ LEASE = timedelta(minutes=30)
 EDITABLE = {S.DRAFT, S.AWAITING_REVIEW, S.APPROVED, S.FAILED}
 CANCELABLE = {S.DRAFT, S.AWAITING_REVIEW, S.APPROVED, S.FAILED, S.RECONCILIATION_REQUIRED}
 ON_YOUTUBE = {S.PROCESSING, S.SCHEDULED, S.PUBLISHED}
+YOUTUBE = "youtube"  # the platform value of records that go to YouTube (social.py handles the rest)
 
 
 class PublicationError(ValueError):
@@ -130,6 +131,12 @@ def _touch(pub: Publication) -> None:
 def _require(pub: Publication, allowed: set[S], action: str) -> None:
     if pub.state not in allowed:
         if pub.state in ON_YOUTUBE:
+            if pub.platform != YOUTUBE:
+                raise PublicationError(
+                    f"cannot {action}: {publisher.PLATFORM_LABELS.get(pub.platform, pub.platform)} already holds "
+                    f"this post "
+                    f"({pub.external_video_id}); this record only tracks it."
+                )
             raise PublicationError(
                 f"cannot {action}: YouTube already holds this video ({pub.external_video_id}). Change or delete it "
                 "in YouTube Studio; this record only tracks it."
@@ -185,19 +192,30 @@ def create(
     *,
     job_id: uuid.UUID | None = None,
     publish_at: datetime | None = None,
+    platform: str = YOUTUBE,
 ) -> Publication:
-    """A draft publication. Raises DuplicateIntent if this file already has a live publication on this channel."""
+    """A draft publication. Raises DuplicateIntent if this file already has a live publication on this channel and
+    platform. A social platform (social.SOCIAL_PLATFORMS) needs that platform's account connected to the channel."""
     artifact_path = Path(artifact_path)
     if not artifact_path.is_file() or artifact_path.stat().st_size == 0:
         raise PublicationError(f"video file missing or empty: {artifact_path.name}")
-    if profile.youtube_channel_id is None:
-        raise PublicationError("set the channel profile's youtube_channel_id first")
-    _check_schedule(metadata, publish_at, utcnow())
+    from video_studio import social
+
+    if platform not in social.ALL_PLATFORMS:
+        raise PublicationError(f"unsupported platform: choose one of {', '.join(sorted(social.ALL_PLATFORMS))}")
+    if platform == YOUTUBE:
+        if profile.youtube_channel_id is None:
+            raise PublicationError("set the channel profile's youtube_channel_id first")
+        destination = {"destination_channel_id": profile.youtube_channel_id}
+    else:
+        destination = social.destination_meta(social.check_create(db, profile, platform, metadata.privacy))
+    _check_schedule(metadata, publish_at, utcnow(), platform)
     version = current_version(db, profile)
     sha = sha256_file(artifact_path)
     pub = Publication(
         tenant_id=profile.tenant_id,
         channel_profile_id=profile.id,
+        platform=platform,
         job_id=job_id,
         state=S.DRAFT,
         artifact_path=str(artifact_path),
@@ -205,7 +223,7 @@ def create(
         meta={
             **metadata.model_dump(mode="json"),
             # Fixed at creation: an upload is refused if the profile now points somewhere else.
-            "destination_channel_id": profile.youtube_channel_id,
+            **destination,
             "channel_version": version.version,
         },
         metadata_version=1,
@@ -221,6 +239,7 @@ def create(
         existing = db.execute(
             select(Publication.id).where(
                 Publication.channel_profile_id == profile.id,
+                Publication.platform == platform,
                 Publication.artifact_sha256 == sha,
                 Publication.state != S.CANCELED,
             )
@@ -231,11 +250,14 @@ def create(
     return pub
 
 
-def _check_schedule(metadata: Metadata, publish_at: datetime | None, now: datetime) -> None:
+def _check_schedule(metadata: Metadata, publish_at: datetime | None, now: datetime, platform: str = YOUTUBE) -> None:
     if publish_at is None:
         return
     if publish_at.tzinfo is None:
         raise PublicationError("publish_at must include a timezone")
+    if platform != YOUTUBE:
+        # A social post waits in this queue until publish_at, then goes out at once: no platform-side schedule.
+        return
     if metadata.privacy != "private":
         raise PublicationError("a scheduled publication must be private until publish_at (YouTube's rule)")
     if publish_at <= now:
@@ -259,7 +281,7 @@ def edit(
     _require(pub, EDITABLE, "edit")
     new_meta = metadata if metadata is not None else metadata_of(pub)
     new_at = publish_at if set_publish_at else pub.publish_at
-    _check_schedule(new_meta, new_at, utcnow())
+    _check_schedule(new_meta, new_at, utcnow(), pub.platform)
     changed = new_meta != metadata_of(pub) or new_at != pub.publish_at
     if not changed:
         return False
@@ -289,7 +311,7 @@ def approve(pub: Publication, metadata_version: int, artifact_sha256: str) -> No
     blocked = scorecard.publication_block(get_settings().data_dir, pub.tenant_id, pub.job_id, pub.artifact_sha256)
     if blocked:
         raise PublicationError(blocked)
-    _check_schedule(metadata_of(pub), pub.publish_at, utcnow())
+    _check_schedule(metadata_of(pub), pub.publish_at, utcnow(), pub.platform)
     pub.approved_metadata_version = metadata_version
     pub.approved_artifact_sha256 = artifact_sha256
     pub.approved_at = utcnow()
@@ -320,6 +342,8 @@ def _due(now: datetime) -> tuple:
         Publication.approved_metadata_version == Publication.metadata_version,
         Publication.approved_artifact_sha256 == Publication.artifact_sha256,
         or_(Publication.next_attempt_at.is_(None), Publication.next_attempt_at <= now),
+        # A social post's publish_at is when this queue sends it; YouTube's publish_at is YouTube's own schedule.
+        or_(Publication.platform == YOUTUBE, Publication.publish_at.is_(None), Publication.publish_at <= now),
     )
 
 
@@ -384,11 +408,25 @@ def run_upload(
     credentials_for: Callable[[ChannelProfile], object],
     uploader=youtube.upload,
     now: Callable[[], datetime] = utcnow,
+    make_publisher=None,
 ) -> S:
     """Upload a publication this worker claimed. Every state change commits in its own transaction, so a crash at
     any point leaves a record that says what is known."""
     from video_studio.tenant_secrets import seal
 
+    with session_factory() as db:
+        platform = db.execute(select(Publication.platform).where(Publication.id == pub_id)).scalar_one_or_none()
+    if platform is not None and platform != YOUTUBE:
+        from video_studio import social
+
+        return social.run_upload(
+            pub_id,
+            worker,
+            session_factory=session_factory,
+            signing_secret=signing_secret,
+            make_publisher=make_publisher or publisher.publisher_for,
+            now=now,
+        )
     with session_factory() as db:
         pub = db.get(Publication, pub_id)
         if pub is None or pub.state != S.UPLOADING or pub.claimed_by != worker:
@@ -488,6 +526,7 @@ def publish_due(
     credentials_for: Callable[[ChannelProfile], object] | None = None,
     uploader=youtube.upload,
     now: Callable[[], datetime] = utcnow,
+    make_publisher=None,
 ) -> tuple[uuid.UUID, S] | None:
     """Claim one due publication and upload it; None when nothing is due.
 
@@ -509,6 +548,7 @@ def publish_due(
         credentials_for=credentials_for or channel_credentials(signing_secret),
         uploader=uploader,
         now=now,
+        make_publisher=make_publisher,
     )
     return pub_id, state
 
@@ -566,7 +606,7 @@ def poll_youtube(
     """
     credentials_for = credentials_for or channel_credentials(signing_secret)
     moment = now()
-    watching = or_(
+    watching = (Publication.platform == YOUTUBE) & or_(
         Publication.state == S.PROCESSING,
         (Publication.state == S.SCHEDULED) & (Publication.publish_at <= moment),
     )
