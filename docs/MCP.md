@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **219 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **229 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -373,6 +373,21 @@ The server registers **219 tools** (expanded from the original 46). Every REST r
 | `DELETE /v1/media/items/{media_id}` | `delete_library_media` | Covered |
 | `POST /v1/jobs` (library media refs) | `create_job_with_library_media` | Covered |
 
+### Example Gallery & Remixable Sample Projects
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/gallery/samples` | `list_gallery_samples` | Covered |
+| `GET /v1/gallery/samples/{sample_id}` | `get_gallery_sample` | Covered |
+| `POST /v1/gallery/samples/{sample_id}/prefill` | `prefill_gallery_sample` | Covered |
+| `POST /v1/gallery/remixes` | `create_gallery_remix` | Covered |
+| `GET /v1/gallery/remixes` | `list_gallery_remixes` | Covered |
+| `GET /v1/gallery/remixes/{remix_id}` | `get_gallery_remix` | Covered |
+| `PATCH /v1/gallery/remixes/{remix_id}` | `update_gallery_remix` | Covered |
+| `DELETE /v1/gallery/remixes/{remix_id}` | `delete_gallery_remix` | Covered |
+| `POST /v1/gallery/remixes/{remix_id}/render` | `render_gallery_remix` | Covered |
+| `GET /v1/gallery/remixes/{remix_id}/verify` | `get_gallery_remix_verify` | Covered |
+
 ### Intentionally Excluded Routes
 
 | Route family | Reason excluded from MCP |
@@ -380,7 +395,7 @@ The server registers **219 tools** (expanded from the original 46). Every REST r
 | `PUT/DELETE /v1/channels/{id}/platforms/{platform}` | Connecting a TikTok or Instagram token is credential management: use `video-studio social accounts connect --token-file` (the token never goes through an agent or argv). |
 | `POST/GET /v1/keys*`, `POST /v1/webhooks/secret`, `PUT/DELETE /v1/channels/{id}/credential`, `GET/PUT/DELETE/POST /v1/integrations/voicebox*` | Credential, secret, and OAuth token management stays on the CLI (`video-studio keys`, `video-studio webhooks`, `video-studio youtube login`) and dashboard so agents cannot mint, rotate, or exfiltrate secrets. |
 | `POST /v1/billing/checkout`, `POST /v1/billing/portal`, `POST /v1/billing/webhook` | Human subscription checkout and Stripe inbound webhook surface. |
-| `GET /v1/media/{token}`, `GET /v1/voices/{id}/preview`, `GET /v1/caption-styles/{id}/preview.png`, `GET /v1/studio/.../previews/...`, `PUT /v1/studio/...` signed direct PUT routes | Binary media streaming and signed upload/download URLs (use `download_job_files`, `upload_media`, or `upload_file` instead). |
+| `GET /v1/media/{token}`, `GET /v1/voices/{id}/preview`, `GET /v1/caption-styles/{id}/preview.png`, `GET /v1/gallery/samples/{id}/poster.png`, `GET /v1/gallery/samples/{id}/video`, `GET /v1/gallery/remixes/{id}/video`, `GET /v1/studio/.../previews/...`, `PUT /v1/studio/...` signed direct PUT routes | Binary media streaming and signed upload/download URLs (use `download_job_files`, `upload_media`, `upload_file`, or `video-studio gallery poster|video|remix download` instead). |
 | `/v1/descript/*`, `/v1/studio/drive-media/*`, `/v1/studio/project-folders/*`, `/v1/studio/published/*`, `/v1/studio/shared/*` | Descript-compatible adapter and public share-page endpoints; MCP agents use native Studio tools directly. |
 | `/v1/fish-agent/*`, `/fish-agent/*`, `POST /v1/research` | WhatsApp/Fish adapter and preview routes. |
 | `POST /v1/commissioning/runs`, `POST .../decisions`, `POST .../submit`, `GET .../brief`, `POST .../dispatch`, `GET .../receipts/{id}` | Human editorial review/dispatch workflow; read-only inspection is exposed via `list_commissions` and `get_commission` (use `video-studio commissioning` for review decisions). |

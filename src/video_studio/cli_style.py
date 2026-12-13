@@ -54,6 +54,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "estimate": "CREATE",
     "anim": "CREATE",
     "illustrated": "CREATE",
+    "gallery": "CREATE",
     "chart": "CREATE",
     "research": "CREATE",
     "scout": "CREATE",

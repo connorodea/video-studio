@@ -162,6 +162,18 @@ MEDIA_LIBRARY_TOOLS = {
     "delete_library_media",
     "create_job_with_library_media",
 }
+GALLERY_TOOLS = {
+    "list_gallery_samples",
+    "get_gallery_sample",
+    "prefill_gallery_sample",
+    "create_gallery_remix",
+    "list_gallery_remixes",
+    "get_gallery_remix",
+    "update_gallery_remix",
+    "delete_gallery_remix",
+    "render_gallery_remix",
+    "get_gallery_remix_verify",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -180,6 +192,7 @@ TOOLS = (
     | SOCIAL_TOOLS
     | AUDIO_POLISH_TOOLS
     | MEDIA_LIBRARY_TOOLS
+    | GALLERY_TOOLS
 )
 
 

@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **396** `video-studio` commands.
+Auto-generated reference for all **409** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -86,6 +86,7 @@ Global flags work both before and after any subcommand.
 | [`film`](#film) | 18 | No-voiceover animated films: styles, ideas, plan, approve, render, export |
 | [`fish-agent`](#fish-agent) | 11 | Fish Audio WhatsApp Voice Agent (docs/FISH_WHATSAPP_AGENT.md): setup, status, bind-whatsapp |
 | [`fonts`](#fonts) | 4 | Your caption fonts: list, upload (TTF/OTF), show or delete |
+| [`gallery`](#gallery) | 13 | First-party example gallery and remixable sample projects (/v1/gallery) |
 | [`graphql`](#graphql) | 1 | Run a GraphQL query or mutation via POST /v1/graphql |
 | [`illustrated`](#illustrated) | 9 | 16:9 illustrated-explainer template: plan, validate, check, render |
 | [`ingest`](#ingest) | 1 | Ingest media transforms: transcode uploads or HTTPS sources into CFR proxies, WAV audio, and sprites |
@@ -2948,6 +2949,187 @@ video-studio fonts upload input.mp4 --license "Commercial license" --json
 | `file` | `string` | yes | — | — | .ttf or .otf file |
 | `--license` | `string` | yes | — | — | your statement that you may use this font in videos |
 | `--name` | `string` | no | — | — | display name (default: the font's family) |
+
+
+## gallery
+
+First-party example gallery and remixable sample projects (/v1/gallery)
+
+### `video-studio gallery list`
+
+List curated first-party gallery samples with provenance
+
+```bash
+video-studio gallery list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--category` | `string` | no | — | — | Filter by sample category |
+| `--template` | `string` | no | — | — | Filter by template ID |
+
+### `video-studio gallery poster`
+
+Download the deterministic 540x960 poster PNG for a sample
+
+```bash
+video-studio gallery poster <sample-id> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `sample_id` | `string` | yes | — | — | Gallery sample slug ID |
+| `-o`, `--out` | `string` | yes | — | — | Destination PNG file path |
+
+### `video-studio gallery remix create`
+
+Create a tenant remix draft prefilled from a gallery sample
+
+```bash
+video-studio gallery remix create <sample-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `sample_id` | `string` | yes | — | — | Source gallery sample slug ID |
+| `--title` | `string` | no | — | — | Custom remix title |
+| `--topic` | `string` | no | — | — | Override topic |
+| `--template` | `string` | no | — | — | Override template ID |
+| `--voice` | `string` | no | — | — | Override Kokoro voice ID |
+| `--script` | `string` | no | — | — | Override script text |
+
+### `video-studio gallery remix delete`
+
+Delete an owned remix draft and its rendered artifacts
+
+```bash
+video-studio gallery remix delete <remix-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `remix_id` | `string` | yes | — | — | Remix draft ID |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio gallery remix download`
+
+Download the rendered MP4 for an owned remix draft
+
+```bash
+video-studio gallery remix download <remix-id> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `remix_id` | `string` | yes | — | — | Remix draft ID |
+| `-o`, `--out` | `string` | yes | — | — | Destination MP4 file path |
+
+### `video-studio gallery remix list`
+
+List remix drafts owned by your tenant
+
+```bash
+video-studio gallery remix list --json
+```
+
+No command-specific arguments.
+
+### `video-studio gallery remix render`
+
+Render an owned remix draft into a verified 1080x1920 MP4
+
+```bash
+video-studio gallery remix render <remix-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `remix_id` | `string` | yes | — | — | Remix draft ID |
+| `-o`, `--out` | `string` | no | — | — | Optional path to download the rendered MP4 immediately |
+
+### `video-studio gallery remix show`
+
+Inspect one owned remix draft
+
+```bash
+video-studio gallery remix show <remix-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `remix_id` | `string` | yes | — | — | Remix draft ID |
+
+### `video-studio gallery remix update`
+
+Update an owned remix draft's title, topic, template, voice, or script
+
+```bash
+video-studio gallery remix update <remix-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `remix_id` | `string` | yes | — | — | Remix draft ID |
+| `--title` | `string` | no | — | — | Updated remix title |
+| `--topic` | `string` | no | — | — | Updated topic |
+| `--template` | `string` | no | — | — | Updated template ID |
+| `--voice` | `string` | no | — | — | Updated Kokoro voice ID |
+| `--script` | `string` | no | — | — | Updated script text |
+
+### `video-studio gallery remix verify`
+
+Show ffprobe and provenance verification for an owned rendered remix
+
+```bash
+video-studio gallery remix verify <remix-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `remix_id` | `string` | yes | — | — | Remix draft ID |
+
+### `video-studio gallery show`
+
+Inspect one gallery sample, its scenes, script, and provenance
+
+```bash
+video-studio gallery show <sample-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `sample_id` | `string` | yes | — | — | Gallery sample slug ID |
+
+### `video-studio gallery use`
+
+Prefill topic, template, voice, and script from a sample (or save a remix draft)
+
+```bash
+video-studio gallery use <sample-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `sample_id` | `string` | yes | — | — | Gallery sample slug ID |
+| `--topic` | `string` | no | — | — | Override topic |
+| `--template` | `string` | no | — | — | Override template ID |
+| `--voice` | `string` | no | — | — | Override Kokoro voice ID |
+| `--save-remix` | `boolean` | no | `false` | — | Persist as a tenant-isolated remix draft |
+| `--title` | `string` | no | — | — | Optional remix title (used with --save-remix) |
+| `--script` | `string` | no | — | — | Optional script override (used with --save-remix) |
+
+### `video-studio gallery video`
+
+Download the verified 1080x1920 sample render MP4
+
+```bash
+video-studio gallery video <sample-id> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `sample_id` | `string` | yes | — | — | Gallery sample slug ID |
+| `-o`, `--out` | `string` | yes | — | — | Destination MP4 file path |
 
 
 ## graphql

@@ -1183,6 +1183,84 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             },
         )
 
+    # First-party example gallery and remixable sample projects
+    if path.startswith("/v1/gallery/"):
+        gallery_sample = {
+            "sample_id": "stem-thermohaline-conveyor",
+            "title": "Deep Ocean Conveyor Belt",
+            "category": "stem_explainer",
+            "topic": "How deep ocean currents regulate planetary heat transport",
+            "summary": "Three-scene science explainer.",
+            "template_id": "cinematic",
+            "voice_id": "am_michael",
+            "duration_target_s": 8,
+            "scene_count": 3,
+            "palette": ["#081C34", "#0F4C75", "#38BDF8"],
+            "provenance": {
+                "source": "video-studio-gallery",
+                "license": "CC0-1.0-first-party",
+                "author": "Video Studio Editorial",
+            },
+            "poster_url": "/v1/gallery/samples/stem-thermohaline-conveyor/poster.png",
+            "video_url": "/v1/gallery/samples/stem-thermohaline-conveyor/video",
+            "prefill_url": "/v1/gallery/samples/stem-thermohaline-conveyor/prefill",
+            "scenes": [],
+            "script": "[visual: waves]\nOcean currents move heat.",
+            "caption_style": {},
+        }
+        gallery_remix = {
+            "remix_id": "rmx_0123456789abcdef",
+            "source_sample_id": "stem-thermohaline-conveyor",
+            "title": "Ocean Remix",
+            "topic": "How deep ocean currents regulate planetary heat transport",
+            "template": "cinematic",
+            "voice": "am_michael",
+            "script": "[visual: waves]\nOcean currents move heat.",
+            "scenes": [],
+            "status": "rendered",
+            "has_video": True,
+            "video_url": "/v1/gallery/remixes/rmx_0123456789abcdef/video",
+            "verify_url": "/v1/gallery/remixes/rmx_0123456789abcdef/verify",
+            "provenance": gallery_sample["provenance"],
+            "verification": {"ok": True, "width": 1080, "height": 1920, "provenance": {"verified": True}},
+            "created_at": "2026-12-13T00:00:00+00:00",
+            "updated_at": "2026-12-13T00:00:00+00:00",
+        }
+        if path == "/v1/gallery/samples":
+            return httpx.Response(200, json=[gallery_sample])
+        if path.endswith("/poster.png"):
+            return httpx.Response(200, content=b"\x89PNG\r\n\x1a\n", headers={"Content-Type": "image/png"})
+        if path.endswith("/video"):
+            return httpx.Response(200, content=b"\x00\x00\x00\x18ftypmp42", headers={"Content-Type": "video/mp4"})
+        if path.endswith("/prefill"):
+            return httpx.Response(
+                200,
+                json={
+                    "source_sample_id": "stem-thermohaline-conveyor",
+                    "category": "stem_explainer",
+                    "title": "Deep Ocean Conveyor Belt",
+                    "topic": "How deep ocean currents regulate planetary heat transport",
+                    "script": "[visual: waves]\nOcean currents move heat.",
+                    "scenes": [],
+                    "template": "cinematic",
+                    "voice": "am_michael",
+                    "caption_style": {},
+                    "duration_target_s": 8,
+                    "provenance_summary": gallery_sample["provenance"],
+                },
+            )
+        if path.startswith("/v1/gallery/samples/"):
+            return httpx.Response(200, json=gallery_sample)
+        if path == "/v1/gallery/remixes":
+            return httpx.Response(
+                200 if method == "GET" else 201, json=[gallery_remix] if method == "GET" else gallery_remix
+            )
+        if path.endswith("/verify"):
+            return httpx.Response(200, json=gallery_remix["verification"])
+        if method == "DELETE":
+            return httpx.Response(200, json={"remix_id": "rmx_0123456789abcdef", "deleted": True})
+        return httpx.Response(200, json=gallery_remix)
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -1860,6 +1938,26 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("media download", lambda f: ["media", "download", "m1", "-o", str(f["dl"]), "--json"]),
     ("media delete", lambda f: ["media", "delete", "m1", "--yes", "--json"]),
     ("media render", lambda f: ["media", "render", "Ocean Tides", "--scene-media", "m1", "--json"]),
+    # First-party example gallery and remixable sample projects
+    ("gallery list", lambda f: ["gallery", "list", "--json"]),
+    ("gallery show", lambda f: ["gallery", "show", "stem-thermohaline-conveyor", "--json"]),
+    ("gallery poster", lambda f: ["gallery", "poster", "stem-thermohaline-conveyor", "-o", str(f["dl"]), "--json"]),
+    ("gallery video", lambda f: ["gallery", "video", "stem-thermohaline-conveyor", "-o", str(f["dl"]), "--json"]),
+    ("gallery use", lambda f: ["gallery", "use", "stem-thermohaline-conveyor", "--json"]),
+    ("gallery remix list", lambda f: ["gallery", "remix", "list", "--json"]),
+    ("gallery remix create", lambda f: ["gallery", "remix", "create", "stem-thermohaline-conveyor", "--json"]),
+    ("gallery remix show", lambda f: ["gallery", "remix", "show", "rmx_0123456789abcdef", "--json"]),
+    (
+        "gallery remix update",
+        lambda f: ["gallery", "remix", "update", "rmx_0123456789abcdef", "--title", "New", "--json"],
+    ),
+    ("gallery remix render", lambda f: ["gallery", "remix", "render", "rmx_0123456789abcdef", "--json"]),
+    (
+        "gallery remix download",
+        lambda f: ["gallery", "remix", "download", "rmx_0123456789abcdef", "-o", str(f["dl"]), "--json"],
+    ),
+    ("gallery remix verify", lambda f: ["gallery", "remix", "verify", "rmx_0123456789abcdef", "--json"]),
+    ("gallery remix delete", lambda f: ["gallery", "remix", "delete", "rmx_0123456789abcdef", "--yes", "--json"]),
 ]
 
 
