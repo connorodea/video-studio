@@ -1845,7 +1845,7 @@ video-studio team members list --json                                           
 video-studio team members show <user_id> --json                                       # inspect one member
 video-studio team members set-role <user_id> --role editor --json                     # change member role (owner)
 video-studio team members remove <user_id> --yes --json                               # remove member & revoke sessions
-video-studio team invites create --email dev@acme.com --role editor --json            # create email invite (owner)
+video-studio team invites create --email dev@example.com --role editor --json            # create email invite (owner)
 video-studio team invites list [--status pending|accepted|revoked|expired] --json     # list invites (owner)
 video-studio team invites show <invite_id> --json                                     # inspect one invite
 video-studio team invites revoke <invite_id> --yes --json                             # revoke pending invite (owner)
