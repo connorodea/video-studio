@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **542** `video-studio` commands.
+Auto-generated reference for all **552** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -112,6 +112,7 @@ Global flags work both before and after any subcommand.
 | [`post-analytics`](#post-analytics) | 6 | Pull YouTube, TikTok, and Instagram post metrics into A/B experiments and stats |
 | [`presets`](#presets) | 6 | Saved presets and brand kits: list, create, show, update, delete |
 | [`production`](#production) | 6 | Plan a video sequence with AI production agents |
+| [`public-tools`](#public-tools) | 10 | Free public tools: script generator, hook generator, 9:16 safe-zone checker, SRT/VTT converter |
 | [`publications`](#publications) | 9 | YouTube publications (docs/PUBLICATIONS.md): list, show, create, edit, submit, approve, cancel, ... |
 | [`publish`](#publish) | 1 | Upload a finished video to YouTube (Short or regular video) |
 | [`publish-adapter`](#publish-adapter) | 25 | Studio publish & media adapter: status, projects, search, jobs, import, drive, agent, export, publish, handoff |
@@ -5223,6 +5224,156 @@ video-studio production styles --json
 ```
 
 No command-specific arguments.
+
+
+## public-tools
+
+Free public tools: script generator, hook generator, 9:16 safe-zone checker, SRT/VTT converter
+
+### `video-studio public-tools artifacts delete`
+
+Delete one tenant-saved public-tool artifact
+
+```bash
+video-studio public-tools artifacts delete <artifact-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `artifact_id` | `string` | yes | — | — | artifact id |
+| `--yes`, `-y` | `boolean` | no | `false` | — | skip interactive confirmation |
+
+### `video-studio public-tools artifacts list`
+
+List saved public-tool artifacts for this tenant
+
+```bash
+video-studio public-tools artifacts list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--kind` | `string` | no | — | `script`, `hooks`, `safe_zone`, `subtitles` | filter by tool kind |
+
+### `video-studio public-tools artifacts save`
+
+Save a public-tool JSON payload into this tenant's workspace
+
+```bash
+video-studio public-tools artifacts save --kind script --title <title> --payload-file <payload-file> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--kind` | `string` | yes | — | `script`, `hooks`, `safe_zone`, `subtitles` | tool kind |
+| `--title` | `string` | yes | — | — | artifact title (1-160 chars) |
+| `--payload-file` | `string` | yes | — | — | JSON file containing the tool output object |
+| `--artifact-id` | `string` | no | — | — | optional explicit artifact id |
+
+### `video-studio public-tools artifacts show`
+
+Show one tenant-saved public-tool artifact
+
+```bash
+video-studio public-tools artifacts show <artifact-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `artifact_id` | `string` | yes | — | — | artifact id (e.g. pta_...) |
+
+### `video-studio public-tools catalog`
+
+List available free public tools, rate limits, and options
+
+```bash
+video-studio public-tools catalog --json
+```
+
+No command-specific arguments.
+
+### `video-studio public-tools hooks`
+
+Generate 1-10 multi-angle <=3s viral hooks
+
+```bash
+video-studio public-tools hooks "How ocean tides work" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `topic` | `string` | yes | — | — | topic to generate opening hooks for |
+| `--count` | `integer` | no | `5` | — | number of hooks to generate (1-10) |
+| `--angle` | `string` | no | — | `curiosity_gap`, `contrarian`, `quantified_proof`, `mistake_warning`, `story_open` | restrict to hook angle(s); repeatable |
+| `--save` | `string` | no | — | — | save output to authenticated tenant workspace under TITLE |
+
+### `video-studio public-tools safe-zone`
+
+Check 9:16 overlay boxes and/or frame pixels against platform UI chrome
+
+```bash
+video-studio public-tools safe-zone --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--box` | `string` | no | — | — | candidate overlay box on 1080x1920 canvas (repeatable) |
+| `--boxes-file` | `string` | no | — | — | JSON file containing an array of overlay box objects |
+| `--image` | `string` | no | — | — | local PNG/JPEG frame image to scan for danger-zone edge energy |
+| `--platform` | `string` | no | — | `tiktok`, `youtube_shorts`, `instagram_reels` | platform(s) to check; repeatable |
+| `--threshold` | `number` | no | `0.025` | — | pixel edge-energy danger threshold (0..1) |
+| `--guide-out` | `string` | no | — | — | also render and save a 1080x1920 annotated guide PNG |
+| `--save` | `string` | no | — | — | save report to authenticated tenant workspace under TITLE |
+
+### `video-studio public-tools safe-zone-guide`
+
+Render an annotated 1080x1920 9:16 safe-zone guide PNG
+
+```bash
+video-studio public-tools safe-zone-guide --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `-o`, `--out` | `string` | yes | — | — | output PNG file path |
+| `--box` | `string` | no | — | — | overlay box on 1080x1920 canvas |
+| `--boxes-file` | `string` | no | — | — | JSON file containing an array of overlay box objects |
+| `--image` | `string` | no | — | — | optional background PNG/JPEG frame image |
+| `--platform` | `string` | no | — | `tiktok`, `youtube_shorts`, `instagram_reels` | platform(s) to draw; repeatable |
+
+### `video-studio public-tools script`
+
+Generate a structured 9:16 short-form script (offline fallback ready)
+
+```bash
+video-studio public-tools script "How ocean tides work" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `topic` | `string` | yes | — | — | topic for the short-form video script (3-300 chars) |
+| `--duration` | `integer` | no | `45` | — | target duration in seconds (15-180) |
+| `--tone` | `string` | no | `bold` | — | script tone (bold, cinematic, minimal, calm, ...) |
+| `--template` | `string` | no | — | — | explicit template id override (bold, cinematic, minimal, ...) |
+| `--audience` | `string` | no | `general creators` | — | intended audience description |
+| `--save` | `string` | no | — | — | save output to authenticated tenant workspace under TITLE |
+
+### `video-studio public-tools subtitles`
+
+Validate and losslessly convert subtitles between SRT and WebVTT
+
+```bash
+video-studio public-tools subtitles --to srt --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `file` | `string` | no | — | — | input .srt or .vtt file path (or '-' for stdin) |
+| `--text` | `string` | no | — | — | inline subtitle text instead of reading a file |
+| `--to` | `string` | yes | — | `srt`, `vtt` | target subtitle format (srt or vtt) |
+| `--from` | `string` | no | `auto` | `auto`, `srt`, `vtt` | source format (default: auto) |
+| `-o`, `--out` | `string` | no | — | — | optional output file path for converted subtitles |
+| `--save` | `string` | no | — | — | save result to authenticated tenant workspace under TITLE |
 
 
 ## publications

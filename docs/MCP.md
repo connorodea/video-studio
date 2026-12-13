@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **338 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **347 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -551,6 +551,20 @@ The server registers **338 tools** (expanded from the original 46). Every REST r
 | `GET /v1/intel/reference` | `inspect_reference_video` | Covered |
 | `GET /v1/intel/quota` | `get_research_quota` | Covered |
 
+### Free Public Tools & Workspace Promotion
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/public-tools` | `list_public_tools` | Covered |
+| `POST /v1/public-tools/script` | `generate_public_script` | Covered |
+| `POST /v1/public-tools/hooks` | `generate_public_hooks` | Covered |
+| `POST /v1/public-tools/safe-zone/check` | `check_public_safe_zones` | Covered |
+| `POST /v1/public-tools/subtitles/convert` | `convert_public_subtitles` | Covered |
+| `POST /v1/public-tools/artifacts` | `save_public_tool_artifact` | Covered |
+| `GET /v1/public-tools/artifacts` | `list_public_tool_artifacts` | Covered |
+| `GET /v1/public-tools/artifacts/{artifact_id}` | `get_public_tool_artifact` | Covered |
+| `DELETE /v1/public-tools/artifacts/{artifact_id}` | `delete_public_tool_artifact` | Covered |
+
 ### Intentionally Excluded Routes
 
 | Route family | Reason excluded from MCP |
@@ -563,4 +577,4 @@ The server registers **338 tools** (expanded from the original 46). Every REST r
 | `/v1/descript/*`, `/v1/studio/drive-media/*`, `/v1/studio/project-folders/*`, `/v1/studio/published/*`, `/v1/studio/shared/*` | Descript-compatible adapter and public share-page endpoints; MCP agents use native Studio tools directly. |
 | `/v1/fish-agent/*`, `/fish-agent/*`, `POST /v1/research` | WhatsApp/Fish adapter and preview routes. |
 | `POST /v1/commissioning/runs`, `POST .../decisions`, `POST .../submit`, `GET .../brief`, `POST .../dispatch`, `GET .../receipts/{id}` | Human editorial review/dispatch workflow; read-only inspection is exposed via `list_commissions` and `get_commission` (use `video-studio commissioning` for review decisions). |
-| `GET /health`, `GET /ready`, `GET /metrics`, `GET /llms.txt` | Operational liveness/readiness/Prometheus probes and static documentation. |
+| `GET /health`, `GET /ready`, `GET /metrics`, `GET /llms.txt`, `GET /tools`, `GET /tools/{tool_slug}`, `POST /v1/public-tools/safe-zone/guide.png` | Operational probes, static/SEO HTML pages, and binary PNG guide downloads. |

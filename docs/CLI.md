@@ -1692,6 +1692,27 @@ video-studio media delete <media-id> [--yes] [--json]
 ```
 
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
+
+## Free public tools (`video-studio public-tools`)
+
+Run the four zero-login, per-IP rate-limited search-traffic tools (offline fallback when no LLM key is set; no platform video downloaders per `docs/MEDIA_RIGHTS.md`) and promote outputs into your authenticated tenant workspace (`/v1/public-tools/*`):
+
+```bash
+video-studio public-tools catalog [--json]
+video-studio public-tools script "How deep-sea vents work" [--duration 45] [--tone cinematic] [--template bold] [--audience "science viewers"] [--save "Vent Script"] [--json]
+video-studio public-tools hooks "Vertical video workflows" [--count 5] [--angle curiosity_gap --angle contrarian] [--save "Workflow Hooks"] [--json]
+video-studio public-tools safe-zone --box caption:96:980:760:180 [--boxes-file boxes.json] [--image frame.png] [--platform tiktok --platform youtube_shorts] [--threshold 0.025] [--guide-out guide.png] [--save "Safe Zone Audit"] [--json]
+video-studio public-tools safe-zone-guide -o guide.png [--box caption:96:980:760:180] [--image frame.png] [--platform tiktok] [--json]
+video-studio public-tools subtitles captions.srt --to vtt [--from auto] [-o captions.vtt] [--save "Clean Captions"] [--json]
+video-studio public-tools artifacts list [--kind script|hooks|safe_zone|subtitles] [--json]
+video-studio public-tools artifacts show <artifact_id> [--json]
+video-studio public-tools artifacts save --kind script --title "My Script" --payload-file out.json [--artifact-id pta_custom] [--json]
+video-studio public-tools artifacts delete <artifact_id> [--yes] [--json]
+```
+
+- Unauthenticated public commands (`catalog`, `script`, `hooks`, `safe-zone`, `safe-zone-guide`, `subtitles`) work with only `--url` / `VS_API_URL` (no API key required) or with an authenticated CLI login.
+- Authenticated `artifacts` commands (and `--save`) store outputs under your tenant with strict `404` cross-tenant isolation.
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
 - `upload` requires `--rights-attested` and records `license_basis`, `attested_by`, `attested_at`, and optional `attribution` in both the catalog and every `Timeline` asset's `provenance`.
 - `render` queues a job via `POST /v1/jobs` using `scene_media_ids`, `logo_media_id`, and `music_media_id`; cross-tenant IDs return `404` (exit code `4`).
 
@@ -2022,3 +2043,24 @@ video-studio intel youtube-key clear --yes --json
 - Every command calls the live HTTP API via `Client` (no local DB shortcuts), supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with semantic non-zero codes on error.
 - Every suggested topic includes explicit `source` attribution (`provider`, `license_type`, `video_id`, `video_url`, `channel_title`, `views`, `outlier_score`, `views_per_sub`).
 - Saved trend and outlier reports are strictly tenant-isolated (another tenant's key receives `404` / exit code `4`) and expire after 30 days per YouTube API Services policy.
+
+## Free public tools (`video-studio public-tools`)
+
+Run the four zero-login, per-IP rate-limited search-traffic tools (offline fallback when no LLM key is set; no platform video downloaders per `docs/MEDIA_RIGHTS.md`) and promote outputs into your authenticated tenant workspace (`/v1/public-tools/*`):
+
+```bash
+video-studio public-tools catalog [--json]
+video-studio public-tools script "How deep-sea vents work" [--duration 45] [--tone cinematic] [--template bold] [--audience "science viewers"] [--save "Vent Script"] [--json]
+video-studio public-tools hooks "Vertical video workflows" [--count 5] [--angle curiosity_gap --angle contrarian] [--save "Workflow Hooks"] [--json]
+video-studio public-tools safe-zone --box caption:96:980:760:180 [--boxes-file boxes.json] [--image frame.png] [--platform tiktok --platform youtube_shorts] [--threshold 0.025] [--guide-out guide.png] [--save "Safe Zone Audit"] [--json]
+video-studio public-tools safe-zone-guide -o guide.png [--box caption:96:980:760:180] [--image frame.png] [--platform tiktok] [--json]
+video-studio public-tools subtitles captions.srt --to vtt [--from auto] [-o captions.vtt] [--save "Clean Captions"] [--json]
+video-studio public-tools artifacts list [--kind script|hooks|safe_zone|subtitles] [--json]
+video-studio public-tools artifacts show <artifact_id> [--json]
+video-studio public-tools artifacts save --kind script --title "My Script" --payload-file out.json [--artifact-id pta_custom] [--json]
+video-studio public-tools artifacts delete <artifact_id> [--yes] [--json]
+```
+
+- Unauthenticated public commands (`catalog`, `script`, `hooks`, `safe-zone`, `safe-zone-guide`, `subtitles`) work with only `--url` / `VS_API_URL` (no API key required) or with an authenticated CLI login.
+- Authenticated `artifacts` commands (and `--save`) store outputs under your tenant with strict `404` cross-tenant isolation.
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.

@@ -119,6 +119,7 @@ def format_tool_error(exc: BaseException) -> dict[str, Any]:
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _SLUG_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+_SAFE_ARTIFACT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _ASSET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:mp4|mov|webm|mkv)$", re.IGNORECASE)
 _WORKFLOW_STAGES = frozenset({"look", "motion", "qa"})
 _PUBLICATION_ACTIONS = frozenset({"submit", "approve", "cancel", "reconcile", "resolve"})
@@ -144,6 +145,13 @@ def _validate_identifier(value: str, name: str = "id") -> str:
     """Validate a creative library or design identifier."""
     if not isinstance(value, str) or not _IDENTIFIER_RE.fullmatch(value):
         raise ValueError(f"invalid {name}: expected identifier")
+    return value
+
+
+def _validate_artifact_id(value: str, name: str = "artifact_id") -> str:
+    """Validate a public-tool artifact identifier with no path traversal or query characters."""
+    if not isinstance(value, str) or ".." in value or not _SAFE_ARTIFACT_ID_RE.fullmatch(value):
+        raise ValueError(f"invalid {name}: expected safe artifact identifier")
     return value
 
 
@@ -4171,6 +4179,125 @@ def build_server(
     def get_research_quota() -> dict:
         """Inspect this tenant's daily YouTube Data API quota usage and key source (GET /v1/intel/quota)."""
         return make_client().intel_quota()
+
+    # ---------- free public tools & workspace promotion (VS-09-005) ----------
+
+    @server.tool()
+    def list_public_tools() -> dict:
+        """List free public creator tools, rate limits, and media-rights policy (GET /v1/public-tools)."""
+        return make_client().public_tools_catalog()
+
+    @server.tool()
+    def generate_public_script(
+        topic: Annotated[str, Field(description="Video topic (3-300 characters; no third-party platform URLs).")],
+        target_duration_s: Annotated[int, Field(description="Target duration in seconds (15-180).")] = 45,
+        tone: Annotated[str, Field(description="Tone preset (bold, cinematic, minimal, calm, ...).")] = "bold",
+        template_id: Annotated[str | None, Field(description="Optional explicit template id.")] = None,
+        audience: Annotated[str, Field(description="Target audience description.")] = "general creators",
+    ) -> dict:
+        """Generate a structured 9:16 script with offline fallback (POST /v1/public-tools/script)."""
+        return make_client().public_tool_script(
+            topic,
+            target_duration_s=target_duration_s,
+            tone=tone,
+            template_id=template_id,
+            audience=audience,
+        )
+
+    @server.tool()
+    def generate_public_hooks(
+        topic: Annotated[str, Field(description="Video topic (3-300 characters; no third-party platform URLs).")],
+        count: Annotated[int, Field(description="Number of <=3s hooks to generate (1-10).")] = 5,
+        angles: Annotated[
+            list[str] | None,
+            Field(
+                description=(
+                    "Optional subset of angles: curiosity_gap, contrarian, quantified_proof, "
+                    "mistake_warning, story_open."
+                )
+            ),
+        ] = None,
+    ) -> dict:
+        """Generate 1-10 multi-angle 3-second viral hooks with offline fallback (POST /v1/public-tools/hooks)."""
+        return make_client().public_tool_hooks(topic, count=count, angles=angles)
+
+    @server.tool()
+    def check_public_safe_zones(
+        overlay_boxes: Annotated[
+            list[dict] | None,
+            Field(description="Candidate overlay boxes [{label, x, y, width, height}] on a 1080x1920 9:16 canvas."),
+        ] = None,
+        image_path: Annotated[
+            str | None,
+            Field(description="Optional local PNG/JPEG frame path to scan for UI-chrome edge energy."),
+        ] = None,
+        platforms: Annotated[
+            list[str] | None,
+            Field(description="Platforms to check (tiktok, youtube_shorts, instagram_reels)."),
+        ] = None,
+        pixel_danger_threshold: Annotated[
+            float,
+            Field(description="Pixel edge-energy danger threshold (0..1, default 0.025)."),
+        ] = 0.025,
+    ) -> dict:
+        """Check 9:16 overlays or frame pixels against platform chrome (POST /v1/public-tools/safe-zone/check)."""
+        path = _existing_file(image_path) if image_path is not None else None
+        return make_client().public_tool_safe_zone_check(
+            overlay_boxes=overlay_boxes,
+            image_path=path,
+            platforms=platforms,
+            pixel_danger_threshold=pixel_danger_threshold,
+        )
+
+    @server.tool()
+    def convert_public_subtitles(
+        payload: Annotated[str, Field(description="Raw SRT or WebVTT subtitle text.")],
+        target_format: Annotated[str, Field(description="Target format: 'srt' or 'vtt'.")],
+        source_format: Annotated[str, Field(description="Source format: 'auto', 'srt', or 'vtt'.")] = "auto",
+    ) -> dict:
+        """Validate and losslessly convert SRT <-> WebVTT subtitles (POST /v1/public-tools/subtitles/convert)."""
+        return make_client().public_tool_convert_subtitles(
+            payload,
+            target_format=target_format,
+            source_format=source_format,
+        )
+
+    @server.tool()
+    def save_public_tool_artifact(
+        tool_kind: Annotated[str, Field(description="Tool kind: script, hooks, safe_zone, or subtitles.")],
+        title: Annotated[str, Field(description="Artifact title (1-160 characters).")],
+        payload: Annotated[dict, Field(description="Tool output JSON object to save to this tenant's workspace.")],
+        artifact_id: Annotated[str | None, Field(description="Optional safe artifact identifier.")] = None,
+    ) -> dict:
+        """Promote a public-tool output into the authenticated tenant workspace (POST /v1/public-tools/artifacts)."""
+        aid = _validate_artifact_id(artifact_id, "artifact_id") if artifact_id is not None else None
+        return make_client().save_public_tool_artifact(
+            tool_kind=tool_kind,
+            title=title,
+            payload=payload,
+            artifact_id=aid,
+        )
+
+    @server.tool()
+    def list_public_tool_artifacts(
+        tool_kind: Annotated[str | None, Field(description="Optional tool kind filter.")] = None,
+    ) -> list[dict]:
+        """List this tenant's saved public-tool artifacts (GET /v1/public-tools/artifacts)."""
+        return make_client().list_public_tool_artifacts(tool_kind=tool_kind)
+
+    @server.tool()
+    def get_public_tool_artifact(
+        artifact_id: Annotated[str, Field(description="Artifact identifier (e.g. pta_...).")],
+    ) -> dict:
+        """Fetch one tenant-owned public-tool artifact (GET /v1/public-tools/artifacts/{id}; 404 cross-tenant)."""
+        return make_client().get_public_tool_artifact(_validate_artifact_id(artifact_id, "artifact_id"))
+
+    @server.tool()
+    def delete_public_tool_artifact(
+        artifact_id: Annotated[str, Field(description="Artifact identifier (e.g. pta_...).")],
+    ) -> dict:
+        """Delete one tenant-owned public-tool artifact (DELETE /v1/public-tools/artifacts/{id}; 404 cross-tenant)."""
+        return make_client().delete_public_tool_artifact(_validate_artifact_id(artifact_id, "artifact_id"))
 
     return server
 

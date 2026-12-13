@@ -3468,6 +3468,7 @@ from video_studio.model3d_api import router as _model3d_router  # noqa: E402
 from video_studio.motion_graphics_api import router as _motion_graphics_router  # noqa: E402
 from video_studio.post_analytics_api import router as _post_analytics_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
+from video_studio.public_tools_api import build_router as _public_tools_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
 from video_studio.reframe_api import router as _reframe_router  # noqa: E402
 from video_studio.render_spec_api import router as _render_spec_router  # noqa: E402
@@ -3545,6 +3546,7 @@ app.include_router(_transcript_cuts_router())
 app.include_router(_demo_capture_router)
 app.include_router(_gallery_router)
 app.include_router(_intel_router)
+app.include_router(_public_tools_router())
 
 # Native job representations are already used by Studio clients. The compatibility API has its own base.
 app.add_exception_handler(DescriptHTTPError, descript_http_error)

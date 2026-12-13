@@ -1509,6 +1509,133 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             },
         )
 
+    # Public tools (VS-09-005)
+    if path == "/v1/public-tools":
+        return httpx.Response(
+            200,
+            json={
+                "auth_required": False,
+                "offline_fallback_enabled": True,
+                "platform_video_downloaders_allowed": False,
+                "tools": [
+                    {
+                        "slug": "script-generator",
+                        "tool_kind": "script",
+                        "page_path": "/tools/script-generator",
+                        "api_path": "/v1/public-tools/script",
+                        "rate_limit": {"capacity": 15, "refill_per_s": 0.25, "scope": "per_ip"},
+                    }
+                ],
+            },
+        )
+    if path == "/v1/public-tools/script":
+        return httpx.Response(
+            200,
+            json={
+                "tool": "script_generator",
+                "mode": "offline_fallback",
+                "fallback_used": False,
+                "fallback_reason": None,
+                "topic": "Ocean tides",
+                "template": "bold",
+                "target_duration_s": 45,
+                "estimated_duration_s": 38.0,
+                "word_count": 90,
+                "scenes": [
+                    {
+                        "scene_index": 0,
+                        "role": "hook",
+                        "spoken_text": "Look closely.",
+                        "visual_cue": "[visual: ocean]",
+                        "word_count": 2,
+                        "duration_s": 2.0,
+                    }
+                ],
+                "formatted_script": "[visual: ocean]\nLook closely.",
+                "caption_cue_count": 1,
+            },
+        )
+    if path == "/v1/public-tools/hooks":
+        return httpx.Response(
+            200,
+            json={
+                "tool": "hook_generator",
+                "mode": "offline_fallback",
+                "fallback_used": False,
+                "fallback_reason": None,
+                "topic": "Ocean tides",
+                "count": 1,
+                "hooks": [
+                    {
+                        "index": 1,
+                        "angle": "curiosity_gap",
+                        "hook_text": "Nobody notices how tides work.",
+                        "word_count": 5,
+                        "char_count": 30,
+                        "estimated_spoken_s": 1.82,
+                        "visual_suggestion": "Close-up ocean wave",
+                    }
+                ],
+            },
+        )
+    if path == "/v1/public-tools/safe-zone/check":
+        return httpx.Response(
+            200,
+            json={
+                "tool": "safe_zone_checker",
+                "canvas": {"width": 1080, "height": 1920, "aspect_ratio": "9:16"},
+                "all_platforms_safe": True,
+                "universal_safe_rect": {"x": 48, "y": 220, "width": 852, "height": 1260},
+                "platforms": {
+                    "tiktok": {
+                        "platform": "tiktok",
+                        "safe": True,
+                        "occluded_ratio": 0.0,
+                        "image_danger_energy_ratio": 0.0,
+                        "encroached_zones": [],
+                    }
+                },
+            },
+        )
+    if path == "/v1/public-tools/safe-zone/guide.png":
+        return httpx.Response(200, content=b"\x89PNG\r\n\x1a\n", headers={"content-type": "image/png"})
+    if path == "/v1/public-tools/subtitles/convert":
+        return httpx.Response(
+            200,
+            json={
+                "tool": "subtitle_converter",
+                "source_format": "srt",
+                "target_format": "vtt",
+                "cue_count": 1,
+                "duration_ms": 2000,
+                "content": "WEBVTT\n\n1\n00:00:00.000 --> 00:00:02.000\nHello.\n",
+            },
+        )
+    if path == "/v1/public-tools/artifacts":
+        art = {
+            "artifact_id": "pta_1234567890abcdef",
+            "tenant_id": "t1",
+            "tool_kind": "script",
+            "title": "Saved Script",
+            "payload": {"formatted_script": "Hi"},
+            "created_at": "2026-12-10T00:00:00Z",
+        }
+        return httpx.Response(200 if method == "GET" else 201, json=[art] if method == "GET" else art)
+    if path.startswith("/v1/public-tools/artifacts/"):
+        if method == "DELETE":
+            return httpx.Response(200, json={"artifact_id": "pta_1234567890abcdef", "deleted": True})
+        return httpx.Response(
+            200,
+            json={
+                "artifact_id": "pta_1234567890abcdef",
+                "tenant_id": "t1",
+                "tool_kind": "script",
+                "title": "Saved Script",
+                "payload": {"formatted_script": "Hi"},
+                "created_at": "2026-12-10T00:00:00Z",
+            },
+        )
+
     # Parameterized render templates
     if path == "/v1/render-templates":
         tpl = {
@@ -3352,6 +3479,43 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("intel quota", lambda _f: ["intel", "quota", "--json"]),
     ("intel youtube-key set", lambda f: ["intel", "youtube-key", "set", "--key-file", str(f["token"]), "--json"]),
     ("intel youtube-key clear", lambda _f: ["intel", "youtube-key", "clear", "--yes", "--json"]),
+    # Free public tools (VS-09-005)
+    ("public-tools catalog", lambda f: ["public-tools", "catalog", "--json"]),
+    ("public-tools script", lambda f: ["public-tools", "script", "How ocean tides work", "--json"]),
+    ("public-tools hooks", lambda f: ["public-tools", "hooks", "How ocean tides work", "--count", "3", "--json"]),
+    (
+        "public-tools safe-zone",
+        lambda f: ["public-tools", "safe-zone", "--box", "caption:96:980:760:180", "--json"],
+    ),
+    (
+        "public-tools safe-zone-guide",
+        lambda f: ["public-tools", "safe-zone-guide", "-o", str(f["tmp"] / "guide.png"), "--json"],
+    ),
+    ("public-tools subtitles", lambda f: ["public-tools", "subtitles", str(f["srt"]), "--to", "vtt", "--json"]),
+    ("public-tools artifacts list", lambda f: ["public-tools", "artifacts", "list", "--json"]),
+    (
+        "public-tools artifacts show",
+        lambda f: ["public-tools", "artifacts", "show", "pta_1234567890abcdef", "--json"],
+    ),
+    (
+        "public-tools artifacts save",
+        lambda f: [
+            "public-tools",
+            "artifacts",
+            "save",
+            "--kind",
+            "script",
+            "--title",
+            "Saved Script",
+            "--payload-file",
+            str(f["json_obj"]),
+            "--json",
+        ],
+    ),
+    (
+        "public-tools artifacts delete",
+        lambda f: ["public-tools", "artifacts", "delete", "pta_1234567890abcdef", "--yes", "--json"],
+    ),
 ]
 
 
