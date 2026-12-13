@@ -730,18 +730,42 @@ class AgentNote(Base):
 
 
 class AgentLedgerEntry(Base):
-    """One model call's charge, in millionths of a dollar. It outlives its tenant and run: the money was spent.
+    """One paid call's reservation and charge, in millionths of a dollar. Outlives its tenant, run, and job.
 
-    reserved: written before the call. settled: the provider's usage is known, or an operator reconciled the charge
-    (the note then starts "reconciled:"). released: the provider refused the
-    call, so nothing was charged. uncertain: the outcome is unknown, so the reservation keeps counting."""
+    Shared by conversational agent calls (`entry_kind="agent"`) and job/director/media provider calls
+    (`entry_kind="provider"`): no parallel cost table.
+
+    reserved: written before the call leaves this process. settled: provider usage/charge is known, or reconciled
+    (operator notes start with "reconciled:"). released: provider refused the call before billing, so 0 was charged.
+    uncertain: outcome is unknown, so reserved_micros keeps counting fail-closed until reconciled."""
 
     __tablename__ = "agent_ledger"
-    __table_args__ = (Index("ix_agent_ledger_created", "created_at"), Index("ix_agent_ledger_run", "run_id"))
+    __table_args__ = (
+        Index("ix_agent_ledger_created", "created_at"),
+        Index("ix_agent_ledger_run", "run_id"),
+        Index("ix_agent_ledger_job", "job_id", "created_at"),
+        Index("ix_agent_ledger_tenant_kind_created", "tenant_id", "entry_kind", "created_at"),
+        Index(
+            "uq_agent_ledger_tenant_idempotency",
+            "tenant_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+            sqlite_where=text("idempotency_key IS NOT NULL"),
+        ),
+    )
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tenants.id", ondelete="SET NULL"))
     run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agent_runs.id", ondelete="SET NULL"))
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="SET NULL", name="fk_agent_ledger_job_id")
+    )
+    entry_kind: Mapped[str] = mapped_column(String(24), default="agent", server_default="agent")
     state: Mapped[str] = mapped_column(String(16), default="reserved", server_default="reserved")
+    provider: Mapped[str | None] = mapped_column(String(48))
+    operation: Mapped[str | None] = mapped_column(String(128))
+    idempotency_key: Mapped[str | None] = mapped_column(String(160))
+    input_hash: Mapped[str | None] = mapped_column(String(64))
     model: Mapped[str] = mapped_column(String(100))
     price_version: Mapped[str] = mapped_column(String(64))
     reserved_micros: Mapped[int] = mapped_column(BigInteger)
@@ -751,8 +775,12 @@ class AgentLedgerEntry(Base):
     cache_write_tokens: Mapped[int | None] = mapped_column(Integer)
     cache_read_tokens: Mapped[int | None] = mapped_column(Integer)
     provider_message_id: Mapped[str | None] = mapped_column(String(100))
+    provider_request_id: Mapped[str | None] = mapped_column(String(160))
+    provider_meta: Mapped[dict | None] = mapped_column(JSON)
+    attempts: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     note: Mapped[str | None] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

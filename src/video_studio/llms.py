@@ -76,6 +76,12 @@ POST /v1/model3d/eval evaluates Sculta-Pipe source into GLB/PNG/SVG artifacts pl
 POST /v1/model3d/shot renders a GLB mesh with Three.js camera moves (turntable, dolly, orbit, reveal) and lighting presets (studio, dramatic, warm, cool, flat) into a deterministic MP4.
 CLI: `video-studio model3d status | eval <file.pipe> --out x.glb --render x.png --draw x.svg | shot <glb> --move turntable --seconds 6 -o shot.mp4` (all support `--json`). Details: docs/3D.md.
 
+## Budget & recovery
+
+Paid provider calls persist reservations and provider request IDs in the shared ledger before dispatch and reconcile unknown outcomes on restart.
+API: GET /v1/budget/summary, GET /v1/budget/reservations, GET /v1/budget/reservations/{{id}}, POST /v1/budget/reservations/{{id}}/reconcile.
+CLI: `video-studio budget summary|list|show|reconcile` (every subcommand supports `--json`).
+
 ## CLI
 
 Install the `video-studio` CLI and configure it non-interactively with `VS_API_URL` and `VS_API_KEY` (or `video-studio login`), plus `--no-color` / `NO_COLOR=1`.

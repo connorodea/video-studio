@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **323** `video-studio` commands.
+Auto-generated reference for all **327** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -55,6 +55,7 @@ Global flags work both before and after any subcommand.
 | [`batch`](#batch) | 1 | Render one video per line of a text file, with a live table |
 | [`batches`](#batches) | 1 | Inspect batch campaigns |
 | [`billing`](#billing) | 2 | Stripe billing: checkout and customer portal URLs |
+| [`budget`](#budget) | 4 | Inspect persistent provider budget reservations and reconcile unknown outcomes |
 | [`cancel`](#cancel) | 1 | Cancel a job |
 | [`caption`](#caption) | 1 | Caption your own talking-head video: cuts pauses, zooms, animated captions |
 | [`caption-styles`](#caption-styles) | 1 | List caption styles, or save a style's preview PNG |
@@ -892,6 +893,68 @@ video-studio billing portal --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `--open` | `boolean` | no | `false` | — | open URL in browser (interactive TTY only) |
+
+
+## budget
+
+Inspect persistent provider budget reservations and reconcile unknown outcomes
+
+### `video-studio budget list`
+
+List provider budget reservations for your tenant
+
+```bash
+video-studio budget list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--job-id` | `string` | no | — | — | Filter by job UUID |
+| `--state` | `string` | no | — | `reserved`, `settled`, `released`, `uncertain` | — |
+| `--provider` | `string` | no | — | — | Filter by provider name (e.g. replicate, fal, openrouter) |
+| `--month` | `string` | no | — | — | UTC month YYYY-MM |
+| `--limit` | `integer` | no | `50` | — | Maximum rows (1-200) |
+
+### `video-studio budget reconcile`
+
+Reconcile an uncertain or stale provider reservation
+
+```bash
+video-studio budget reconcile <reservation-id> --note "invoice reconciliation" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `reservation_id` | `string` | yes | — | — | Budget reservation UUID |
+| `--usd` | `string` | no | — | — | Confirmed actual USD billed by the provider (e.g. 0.05) |
+| `--release` | `boolean` | no | `false` | — | Release the reservation ($0 billed) |
+| `--note` | `string` | yes | — | — | Reason / evidence note for the audit log |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio budget show`
+
+Show one provider budget reservation
+
+```bash
+video-studio budget show <reservation-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `reservation_id` | `string` | yes | — | — | Budget reservation UUID |
+
+### `video-studio budget summary`
+
+Show monthly/job provider spend, caps, and unresolved count
+
+```bash
+video-studio budget summary --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--month` | `string` | no | — | — | UTC month YYYY-MM (default: current month) |
+| `--job-id` | `string` | no | — | — | Filter summary to one job UUID |
 
 
 ## cancel

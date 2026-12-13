@@ -116,6 +116,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "account": "ACCOUNT",
     "keys": "ACCOUNT",
     "billing": "ACCOUNT",
+    "budget": "ACCOUNT",
     "webhooks": "ACCOUNT",
     # ADVANCED
     "desktop": "ADVANCED",

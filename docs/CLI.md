@@ -1407,3 +1407,22 @@ video-studio dlq requeue <job_id> [--reason TEXT] [--yes] [--json]
   `POST /v1/jobs/{job_id}/requeue`) with your tenant API key (cross-tenant IDs answer `404`).
 - `--json` emits one compact JSON document on stdout and nothing else; errors go to stderr with a non-zero exit code.
 - `dlq requeue` never prompts when `--yes`, `--json`, or a non-TTY stdin is used.
+
+## Budget & recovery (`video-studio budget`)
+
+Inspect persistent provider budget reservations, per-job and per-tenant caps, and reconcile unknown outcomes over the HTTP API (`GET /v1/budget/...`, `POST /v1/budget/reservations/{id}/reconcile`). Every subcommand supports `--json` for single-document machine output and never prompts in non-TTY mode or with `--yes`.
+
+```bash
+video-studio budget summary --month 2026-12 --json
+video-studio budget list --state uncertain --provider replicate --json
+video-studio budget show <reservation-id> --json
+video-studio budget reconcile <reservation-id> --usd 0.003 --note "confirmed on provider console" --yes --json
+video-studio budget reconcile <reservation-id> --release --note "confirmed unbilled" --yes --json
+```
+
+See [docs/BUDGET_RECOVERY.md](BUDGET_RECOVERY.md) for the reservation lifecycle, concurrency locking, crash recovery, and what existing components were reused.
+
+Budget recovery keeps unknown OpenRouter and Replicate calls charged until the provider result is confirmed.
+A restart does not resend an unknown paid call. Use `budget list --state uncertain --json`, then inspect
+`budget show <reservation-id> --json`. Use `budget reconcile --release` only after confirming no charge.
+See [Budget recovery](BUDGET_RECOVERY.md) for restart limits and estimate-overage alerts.

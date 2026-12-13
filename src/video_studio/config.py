@@ -156,6 +156,10 @@ class Settings(BaseSettings):
     # One cap for the whole deployment, per calendar month (UTC); the tenant cap is optional and can only lower it.
     agent_monthly_budget_usd: float = Field(default=50.0, ge=0)
     agent_tenant_monthly_budget_usd: float | None = Field(default=None, ge=0)
+    # Persistent provider spend caps across jobs/director/media (shares agent_ledger with entry_kind="provider").
+    provider_monthly_budget_usd: float | None = Field(default=None, ge=0)
+    provider_tenant_monthly_budget_usd: float | None = Field(default=None, ge=0)
+    provider_reservation_stale_seconds: int = Field(default=600, ge=30, le=86400)
     # Paid LLM calls per tenant per billing period for POST /v1/scripts and POST /v1/research (UPS-694). Every
     # attempted call counts, failed ones included; 0 turns that plan's calls off.
     llm_calls_free_monthly: int = Field(default=20, ge=0)
@@ -273,7 +277,13 @@ class Settings(BaseSettings):
     # Maximum wall-clock seconds a queued job may be deferred at its tenant's concurrency limit before failing cleanly.
     job_defer_max_seconds: int = Field(default=3600, ge=20, le=86400)
 
-    @field_validator("effects_dir", "agent_tenant_monthly_budget_usd", mode="before")
+    @field_validator(
+        "effects_dir",
+        "agent_tenant_monthly_budget_usd",
+        "provider_monthly_budget_usd",
+        "provider_tenant_monthly_budget_usd",
+        mode="before",
+    )
     @classmethod
     def _empty_is_off(cls, v: object) -> object:
         return None if v in ("", None) else v

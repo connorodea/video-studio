@@ -2944,3 +2944,39 @@ Return a single-frame preview PNG (`image/png`) at timestamp `t` seconds (`?t=0.
 
 Parameters: `Authorization` header; path `render_id` (UUID); query `t` (float >= 0, seconds).
 Responses: `200` — `image/png` bytes with `X-Frame-Timestamp` header; `404` — render job not found or belongs to another tenant; `409` — render job failed or was cancelled; `410` — render files were purged; `422` — timestamp `t` exceeds render duration.
+
+### `GET /v1/budget/summary`
+
+Aggregate persistent provider spend for the authenticated tenant in a UTC calendar month (and optionally one job),
+backed by the shared `agent_ledger` table (`entry_kind="provider"`). Open reservations and unknown (`uncertain`)
+outcomes count fail-closed against per-job and per-tenant caps until reconciled.
+
+Query parameters: `month` (`YYYY-MM`, default current UTC month), `job_id` (optional job UUID).
+Responses: `200` — `BudgetSummaryOut` (`month`, `job_id`, `tenant_cap_usd`, `settled_usd`, `reserved_usd`,
+`uncertain_usd`, `charged_usd`, `remaining_tenant_usd`, counts, and `to_reconcile`); `422` — bad month.
+
+### `GET /v1/budget/reservations`
+
+List persistent provider budget reservations owned by the authenticated tenant, newest first.
+
+Query parameters: `job_id` (UUID), `state` (`reserved`, `settled`, `released`, `uncertain`), `provider`,
+`month` (`YYYY-MM`), `limit` (1–200, default 50).
+Responses: `200` — array of `BudgetReservationOut`; `422` — invalid filter.
+
+### `GET /v1/budget/reservations/{reservation_id}`
+
+Inspect one provider budget reservation owned by the authenticated tenant, including its `idempotency_key`,
+`provider_request_id`, attempt count, reserved/actual/charged USD, and timestamps.
+
+Responses: `200` — `BudgetReservationOut`; `404` — unknown reservation or owned by another tenant.
+
+### `POST /v1/budget/reservations/{reservation_id}/reconcile`
+
+Reconcile an `uncertain` or stale `reserved` provider reservation owned by the authenticated tenant so unknown
+outcomes never remain stuck or get billed twice.
+
+Body (`application/json`): `{"actual_usd": 0.05, "note": "..."}` to settle at the confirmed provider charge, or
+`{"release": true, "note": "..."}` to release as `$0` unbilled. Specify exactly one mode.
+
+Responses: `200` — updated `BudgetReservationOut`; `404` — unknown or another tenant's reservation; `409` — already
+settled/released or call may still be running; `422` — invalid body.

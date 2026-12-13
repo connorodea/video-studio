@@ -794,6 +794,39 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
     if path.startswith("/v1/renders/"):
         return httpx.Response(200, json={**job_obj, "id": "r1", "status": "succeeded", "files": {}})
 
+    # Provider budget & recovery
+    if path == "/v1/budget/summary":
+        return httpx.Response(
+            200,
+            json={
+                "month": "2026-12",
+                "job_id": None,
+                "tenant_cap_usd": 100.0,
+                "settled_usd": 1.0,
+                "reserved_usd": 0.0,
+                "uncertain_usd": 0.0,
+                "charged_usd": 1.0,
+                "remaining_tenant_usd": 99.0,
+                "reservations": 1,
+                "settled_count": 1,
+                "reserved_count": 0,
+                "uncertain_count": 0,
+                "released_count": 0,
+                "unresolved_count": 0,
+                "to_reconcile": [],
+            },
+        )
+    if path == "/v1/budget/reservations":
+        return httpx.Response(
+            200,
+            json=[{"id": "res1", "state": "settled", "provider": "replicate", "operation": "img", "charged_usd": 0.01}],
+        )
+    if path.startswith("/v1/budget/reservations/"):
+        return httpx.Response(
+            200,
+            json={"id": "res1", "state": "settled", "provider": "replicate", "operation": "img", "charged_usd": 0.01},
+        )
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -1276,6 +1309,14 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("renders create", lambda f: ["renders", "create", str(f["render_spec"]), "--json"]),
     ("renders show", lambda f: ["renders", "show", "r1", "--json"]),
     ("renders frame", lambda f: ["renders", "frame", "r1", "-o", str(f["frame_png"]), "--json"]),
+    # Provider budget & recovery
+    ("budget summary", lambda f: ["budget", "summary", "--json"]),
+    ("budget list", lambda f: ["budget", "list", "--json"]),
+    ("budget show", lambda f: ["budget", "show", "res1", "--json"]),
+    (
+        "budget reconcile",
+        lambda f: ["budget", "reconcile", "res1", "--usd", "0.01", "--note", "confirmed", "--yes", "--json"],
+    ),
 ]
 
 

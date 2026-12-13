@@ -203,3 +203,11 @@ SOFTWARE.
   - Noto Sans Arabic Medium (`src/video_studio/assets/fonts/NotoSansArabic-Medium.ttf`): derived from https://github.com/google/fonts (`ofl/notosansarabic`, via VideoLingo static instance), Copyright Google LLC. License: [SIL Open Font License 1.1](src/video_studio/assets/fonts/OFL-NotoSansArabic.txt).
   - Noto Sans Hebrew Medium (`src/video_studio/assets/fonts/NotoSansHebrew-Medium.ttf`): derived from https://github.com/google/fonts (`ofl/notosanshebrew`, via VideoLingo static instance), Copyright Google LLC. License: [SIL Open Font License 1.1](src/video_studio/assets/fonts/OFL-NotoSansHebrew.txt).
 - Use: bundled caption fonts enabling CJK (Chinese, Japanese, Korean) and RTL (Arabic, Persian, Urdu, Hebrew) caption rendering with zero runtime CDN requests.
+
+### Replicate API recovery contract (2026-12-12)
+
+The official [HTTP API reference](https://replicate.com/docs/reference/http) documents prediction lookup by ID
+but gives no prediction-create guarantee for `Idempotency-Key` deduplication. Video Studio does not depend on
+that header to prevent a second paid call. Ambiguous POST failures retain their budget reservation and require
+reconciliation; known prediction IDs use GET recovery. This audit used public documentation, with no live paid
+calls and no additional upstream source or assets. See `docs/BUDGET_RECOVERY.md`.
