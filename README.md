@@ -196,6 +196,7 @@ uv run video-studio jobs                                  # recent jobs (also: j
 uv run video-studio dlq list                              # dead-letter quarantined jobs: list | show | requeue
 uv run video-studio commissioning list                   # video concepts to review and approve (Spectanda)
 uv run video-studio styles                                # video types and AI models; styles show | make-like
+uv run video-studio visual-styles list --json             # per-job visual style presets & fal.ai model tiers: list | tiers | show | create | update | delete
 uv run video-studio watch <id> | show <id> | cancel <id>
 uv run video-studio caption talk.mp4 --style pop --open   # captions for your own video (styles: video-studio caption-styles)
 uv run video-studio uploads list                          # source/voiceover files: list | show | add | put | delete

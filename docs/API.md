@@ -318,6 +318,8 @@ Request body (`application/json`, required) — `JobCreate`:
 | `preset_id` | string (uuid) | no | A preset `id` from `POST /v1/presets` (`kind` `preset`; another tenant's or a brand kit's is `404`); not with `source_upload_id` (`422`). Its saved `template`, `voice`, `speed`, `visuals`, `transition`, `effects`, `caption_style`, `caption_font` and `caption_emoji` fill in whatever this request leaves out. The job copies the values and records `options.preset` = `{id, name, kind}`; later edits or deletion do not change it. An `Idempotency-Key` replay with a different `preset_id` is `409`. See [Presets and brand kits](#presets-and-brand-kits) |
 | `brand_kit_id` | string (uuid) | no | A brand kit `id` (`kind` `brand_kit`). Fills `caption_style`, `caption_font` and `caption_emoji` after the preset and before the channel; recorded as `options.brand_kit`. Same rules as `preset_id` |
 | `visuals` | string | no | `"ai"` (paid AI images, plus an AI clip for the first scenes) or `"stock"` (free Pexels/Pixabay footage, else procedural; **no paid media call is made**). Default: `"ai"` on a server whose `VS_MEDIA_PROVIDER` is `replicate` or `fal`, else `"stock"` (see `GET /v1/visuals`). Any other value is `422`; not with `source_upload_id` (`422`). `"ai"` on a server without a Replicate or fal key falls back to stock and the job's `result.warnings` says so. With the director pipeline, `"stock"` gives it no image generators. Echoed in `JobOut.options.visuals` |
+| `visual_style` | string | no | Alias: `style`. Built-in visual style slug (`photorealistic`, `anime`, `watercolor`, `claymation`, `cinematic`, `comic`, `3d-render`, `oil-painting`, `minimalist`, `retro-pixel`) or a tenant-owned custom visual style UUID/slug from `POST /v1/visual-styles` (another tenant's custom style UUID is `404`; unknown slug is `422`). Mapped into fal.ai image and video prompts; recorded in `JobOut.options.visual_style` and timeline asset `provenance.visual_style`. Topic jobs only (`422` with `source_upload_id`) |
+| `quality_tier` | string | no | Alias: `model_tier`. fal.ai model quality tier: `"standard"` (default), `"high"`, or `"ultra"` (see `GET /v1/visual-styles`). Maps to configurable fal.ai image/video models (`VS_FAL_*_MODEL`); per-job fal cost cap (`VS_FAL_MAX_USD_PER_JOB`) always applies. Operators may restrict tiers per plan via `VS_FAL_PLAN_TIERS_<PLAN>` (`403` when disallowed). Recorded in `JobOut.options.quality_tier` and timeline asset `provenance.quality_tier`. Topic jobs only (`422` with `source_upload_id`) |
 
 Caption options are echoed in `JobOut.options` (`caption_style`, `caption_font`, `caption_emoji`) and recorded in
 the job's `timeline.json` (`caption_preset`, and `caption_font` with the font copied into the job directory, so a
@@ -3178,3 +3180,25 @@ Merge typed `{{merge}}` variables into an owned template and enqueue one determi
 ### `POST /v1/render-templates/{template_id}/batch`
 
 Stamp JSON `rows[]` or `csv` text (1–100 rows) through an owned render template and enqueue one `timeline_render` job per valid row (`202 Accepted`; supports `Idempotency-Key`, `409` on key mismatch, `429` when batch exceeds quota, `404` cross-tenant).
+
+## Visual style presets & model quality tiers
+
+### `GET /v1/visual-styles`
+
+List all built-in visual style presets (`photorealistic`, `anime`, `watercolor`, `claymation`, `cinematic`, `comic`, `3d-render`, `oil-painting`, `minimalist`, `retro-pixel`), this tenant's custom visual styles (`origin: "tenant"`), and the server's configured fal.ai quality tiers (`standard`, `high`, `ultra`) with mapped models, optional configured unit prices, per-job fal caps, and `allowed_on_plan` computed from the caller's plan. Optional query: `origin=builtin|tenant`.
+
+### `POST /v1/visual-styles`
+
+Create a tenant-owned custom visual style preset (`201 Created`). Body: `slug` (lowercase letters/digits/hyphens; cannot collide with built-in slugs -> `422`; duplicate for this tenant -> `409`), `name`, `prompt_suffix`, optional `description`, `negative_prompt`, and `default_quality_tier` (`standard|high|ultra`).
+
+### `GET /v1/visual-styles/{style_id}`
+
+Inspect one built-in visual style (by slug) or tenant-owned custom visual style (by UUID or slug). Another tenant's custom style returns `404`.
+
+### `PATCH /v1/visual-styles/{style_id}`
+
+Update a tenant-owned custom visual style preset (`name`, `description`, `prompt_suffix`, `negative_prompt`, `default_quality_tier`). Built-in styles return `409`; unknown or cross-tenant styles return `404`.
+
+### `DELETE /v1/visual-styles/{style_id}`
+
+Delete a tenant-owned custom visual style preset (`200` returning the deleted record). Existing jobs retain their copied style prompt snapshot. Built-in styles return `409`; unknown or cross-tenant styles return `404`.

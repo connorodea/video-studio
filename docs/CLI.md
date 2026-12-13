@@ -1528,3 +1528,20 @@ video-studio render-templates batch <template_id> rows.json [--format json|csv] 
 - `delete` never prompts when `--yes`, `--json`, or non-TTY stdin is used.
 - `preview` exits `7` when the merged `RenderSpec` fails validation.
 - See [docs/RENDER_TEMPLATES.md](RENDER_TEMPLATES.md) and [docs/RENDER_SPEC.md](RENDER_SPEC.md) for variable types (`string`, `integer`, `number`, `boolean`, `color`, `uuid`), idempotency, and v2 FX fields.
+
+## Per-job visual style presets & model quality tiers (`video-studio visual-styles`)
+
+Inspect built-in visual styles (`photorealistic`, `anime`, `watercolor`, `claymation`, `cinematic`, `comic`, `3d-render`, `oil-painting`, `minimalist`, `retro-pixel`), manage tenant-owned custom visual style presets, inspect fal.ai quality tiers (`standard`, `high`, `ultra`) with their mapped models and per-job caps, and pass `--visual-style` and `--quality-tier` on `make`, `batch`, `estimate`, `drafts render`, and `presets create|update`:
+
+```bash
+video-studio visual-styles list [--origin builtin|tenant] [--json]
+video-studio visual-styles tiers [--json]
+video-studio visual-styles show <id-or-slug> [--json]
+video-studio visual-styles create studio-noir --name "Studio Noir" --prompt-suffix "high contrast noir ink" --default-quality-tier high --json
+video-studio visual-styles update studio-noir --prompt-suffix "chiaroscuro noir cinema" --json
+video-studio visual-styles delete studio-noir --yes --json
+video-studio make "How tides work" --visuals ai --visual-style anime --quality-tier high --no-wait --json
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` / `--format table|json|jsonl` / `--quiet`, never prompts when `--yes` / `--no-input` / non-TTY is active, and exits non-zero on error.
+- Another tenant's custom visual style ID returns HTTP 404 (exit code `4`).

@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **196 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **201 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -269,6 +269,11 @@ The server registers **196 tools** (expanded from the original 46). Every REST r
 | `GET /v1/templates` | `list_templates` | Covered |
 | `GET /v1/voices` | `list_voices` | Covered |
 | `GET /v1/visuals` | `list_visuals` | Covered |
+| `GET /v1/visual-styles` | `list_visual_styles` | Covered |
+| `GET /v1/visual-styles/{style_id}` | `get_visual_style` | Covered |
+| `POST /v1/visual-styles` | `create_visual_style` | Covered |
+| `PATCH /v1/visual-styles/{style_id}` | `update_visual_style` | Covered |
+| `DELETE /v1/visual-styles/{style_id}` | `delete_visual_style` | Covered |
 | `GET /v1/transitions` | `list_transitions` | Covered |
 | `GET /v1/caption-styles` | `list_caption_styles` | Covered |
 | `GET /v1/caption-fonts` | `list_caption_fonts` | Covered |

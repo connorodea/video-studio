@@ -207,6 +207,8 @@ type Job {
   startedAt: DateTime
   finishedAt: DateTime
   purgedAt: DateTime
+  visualStyle: String
+  qualityTier: String
 }
 
 type Mutation {
@@ -224,6 +226,9 @@ type Mutation {
   schedulePublication(id: UUID!, publishAt: DateTime): Publication!
   addAgentNote(text: String!): AgentNote!
   deleteAgentNote(id: UUID!): AgentNote!
+  createVisualStyle(slug: String!, name: String!, promptSuffix: String!, description: String! = "", negativePrompt: String = null, defaultQualityTier: String = null): VisualStylePreset!
+  updateVisualStyle(id: String!, name: String, description: String, promptSuffix: String, negativePrompt: String, defaultQualityTier: String): VisualStylePreset!
+  deleteVisualStyle(id: String!): VisualStylePreset!
 }
 
 type ProviderCosts {
@@ -258,6 +263,18 @@ type Publication {
   updatedAt: DateTime!
 }
 
+type QualityTier {
+  id: String!
+  name: String!
+  description: String!
+  imageModel: String!
+  videoModel: String!
+  imagePricePerMegapixelUsd: Float
+  videoPriceUsd: Float
+  maxUsdPerJob: Float!
+  allowedOnPlan: Boolean!
+}
+
 type Query {
   job(id: UUID!): Job!
   jobs(limit: Int! = 20, before: DateTime = null): [Job!]!
@@ -278,6 +295,28 @@ type Query {
   account: Account!
   agentCosts(month: String = null): AgentCosts!
   agentNotes: [AgentNote!]!
+  visualStyles(origin: String = null): VisualStylesCatalog!
+  visualStyle(id: String!): VisualStylePreset!
 }
 
 scalar UUID
+
+type VisualStylePreset {
+  id: UUID
+  slug: String!
+  name: String!
+  description: String!
+  promptSuffix: String!
+  negativePrompt: String
+  defaultQualityTier: String
+  origin: String!
+  createdAt: DateTime
+  updatedAt: DateTime
+}
+
+type VisualStylesCatalog {
+  defaultQualityTier: String!
+  falMaxUsdPerJob: Float!
+  styles: [VisualStylePreset!]!
+  tiers: [QualityTier!]!
+}

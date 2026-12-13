@@ -16,12 +16,12 @@ Every response includes an `X-Request-ID` header (send 8-64 ASCII letters, digit
 
 ## Make a video
 
-1. POST /v1/jobs with {{"topic": "How tides work"}}. Optional: template, voice, speed, visuals, script, transition, effects, webhook_url, webhook_events. The answer is 202 with the job `id`. Send an Idempotency-Key header to retry safely.
+1. POST /v1/jobs with {{"topic": "How tides work"}}. Optional: template, voice, speed, visuals, visual_style (alias: style), quality_tier (alias: model_tier), script, transition, effects, webhook_url, webhook_events. The answer is 202 with the job `id`. Send an Idempotency-Key header to retry safely.
 2. Wait: stream live SSE progress from GET /v1/jobs/{{id}}/events (supports Last-Event-ID resume, 15 s heartbeats, closes on terminal state) or `video-studio jobs events <id> [--json] [--from-event-id ID]` (exits 0 succeeded, 1 failed, 10 cancelled), pass webhook_url, or poll GET /v1/jobs/{{id}} (`?wait_s=25` long-polls up to 25 s) until status is succeeded, failed or cancelled. A render takes minutes, so poll no faster than every 10 s without wait_s. `video-studio make --wait` and `video-studio export --wait` prefer SSE and fall back to polling.
 3. GET /v1/jobs/{{id}}/files returns download links for the video and its captions.
 4. Dead-letter queue: jobs quarantined after repeated worker crashes appear in GET /v1/jobs/dead-letter (and GET /v1/jobs/dead-letter/{{id}}) and can be replayed with POST /v1/jobs/{{id}}/requeue or `video-studio dlq list|show|requeue <id> [--json] [--yes]`.
 
-Options: GET /v1/templates, GET /v1/voices, GET /v1/visuals, GET /v1/transitions, GET /v1/caption-styles.
+Options: GET /v1/templates, GET /v1/voices, GET /v1/visuals, GET/POST/PATCH/DELETE /v1/visual-styles (`video-studio visual-styles list|tiers|show|create|update|delete`), GET /v1/transitions, GET /v1/caption-styles.
 Dry-run estimate (quota, duration, provider cost): POST /v1/jobs/estimate (or `video-studio estimate` / `video-studio make --dry-run`).
 Presets & brand kits: GET/POST /v1/presets, GET/PATCH/DELETE /v1/presets/{{id}} (`video-studio presets list|create|show|update|delete`).
 Review a script first: POST /v1/scripts (`video-studio scripts create`), or POST /v1/drafts, PATCH /v1/drafts/{{id}}, POST /v1/drafts/{{id}}/render.

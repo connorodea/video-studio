@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **359** `video-studio` commands.
+Auto-generated reference for all **366** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -126,6 +126,7 @@ Global flags work both before and after any subcommand.
 | [`translate`](#translate) | 6 | Translate captions and manage terminology glossaries |
 | [`uploads`](#uploads) | 5 | Your uploaded source and voiceover files: list, show, add, put or delete |
 | [`version`](#version) | 1 | Show CLI version (use --json for machine output) |
+| [`visual-styles`](#visual-styles) | 7 | Per-job visual style presets and fal.ai model quality tiers: list, tiers, show, create, update, delete |
 | [`visuals`](#visuals) | 1 | Show the visuals choices (ai \| stock), the default and what each costs |
 | [`voicebox`](#voicebox) | 4 | Bring-your-own Voicebox server: show, set, delete, test |
 | [`voices`](#voices) | 1 | List narration voices, or save (and play) a voice's preview |
@@ -918,6 +919,8 @@ video-studio batch input.mp4 --json
 | `--voice` | `string` | no | — | — | Kokoro voice id from `video-studio voices` (default: the template's voice) |
 | `--speed` | `number` | no | — | — | narration speed 0.7-1.3; 1.0 = natural (default: template pace) |
 | `--visuals` | `string` | no | — | `ai`, `stock` | ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`) |
+| `--visual-style` | `string` | no | — | — | visual style preset slug or custom id (e.g. anime, watercolor, claymation, cinematic) |
+| `--quality-tier` | `string` | no | — | `standard`, `high`, `ultra` | fal.ai model quality tier: standard, high, or ultra (see `visual-styles tiers`) |
 | `--download` | `boolean` | no | `false` | — | — |
 | `--out` | `string` | no | `videos` | — | — |
 | `--wait`, `--no-wait` | `boolean` | no | `true` | — | wait for the batch to finish (use --no-wait to return immediately) |
@@ -2080,6 +2083,8 @@ video-studio drafts render <draft-id> --json
 | `--caption-emoji`, `--no-caption-emoji` | `boolean` | no | — | — | icons above key words (default: the style's own setting) |
 | `--caption-font` | `string` | no | — | — | font id from `video-studio fonts list` |
 | `--visuals` | `string` | no | — | `ai`, `stock` | ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`) |
+| `--visual-style` | `string` | no | — | — | visual style preset slug or custom id (e.g. anime, watercolor, claymation, cinematic) |
+| `--quality-tier` | `string` | no | — | `standard`, `high`, `ultra` | fal.ai model quality tier: standard, high, or ultra (see `visual-styles tiers`) |
 | `--watch` | `boolean` | no | `false` | — | wait for the render, then download and preview it |
 | `--out` | `string` | no | `videos` | — | with --watch: where to save the files |
 | `--open` | `boolean` | no | `false` | — | with --watch: open the MP4 when done (macOS) |
@@ -2181,6 +2186,8 @@ video-studio estimate "How ocean tides work" --visuals stock --json
 | `--caption-emoji`, `--no-caption-emoji` | `boolean` | no | — | — | icons above key words (default: the style's own setting) |
 | `--caption-font` | `string` | no | — | — | font id from `video-studio fonts list` |
 | `--visuals` | `string` | no | — | `ai`, `stock` | ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`) |
+| `--visual-style` | `string` | no | — | — | visual style preset slug or custom id (e.g. anime, watercolor, claymation, cinematic) |
+| `--quality-tier` | `string` | no | — | `standard`, `high`, `ultra` | fal.ai model quality tier: standard, high, or ultra (see `visual-styles tiers`) |
 | `--voiceover-upload-id` | `string` | no | — | — | ready audio upload UUID |
 | `--source-upload-id` | `string` | no | — | — | ready video upload UUID for captioning |
 | `--channel-id` | `string` | no | — | — | channel profile UUID |
@@ -3027,6 +3034,8 @@ video-studio make "How ocean tides work" --no-wait --json
 | `--caption-emoji`, `--no-caption-emoji` | `boolean` | no | — | — | icons above key words (default: the style's own setting) |
 | `--caption-font` | `string` | no | — | — | font id from `video-studio fonts list` |
 | `--visuals` | `string` | no | — | `ai`, `stock` | ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`) |
+| `--visual-style` | `string` | no | — | — | visual style preset slug or custom id (e.g. anime, watercolor, claymation, cinematic) |
+| `--quality-tier` | `string` | no | — | `standard`, `high`, `ultra` | fal.ai model quality tier: standard, high, or ultra (see `visual-styles tiers`) |
 | `--voiceover` | `string` | no | — | — | narrate with your own recording (.wav/.mp3/.m4a/.flac) instead of TTS; captions and scenes follow it |
 | `--preset-id` | `string` | no | — | — | saved preset id from `video-studio presets list` |
 | `--brand-kit-id` | `string` | no | — | — | saved brand kit id from `video-studio presets list --kind brand_kit` |
@@ -3170,6 +3179,8 @@ video-studio presets create my-item --json
 | `--voice` | `string` | no | — | — | Kokoro voice id from `video-studio voices` (default: the template's voice) |
 | `--speed` | `number` | no | — | — | narration speed 0.7-1.3; 1.0 = natural (default: template pace) |
 | `--visuals` | `string` | no | — | `ai`, `stock` | ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`) |
+| `--visual-style` | `string` | no | — | — | visual style preset slug or custom id (e.g. anime, watercolor, claymation, cinematic) |
+| `--quality-tier` | `string` | no | — | `standard`, `high`, `ultra` | fal.ai model quality tier: standard, high, or ultra (see `visual-styles tiers`) |
 | `--transition` | `string` | no | — | — | scene transition id (preset only) |
 | `--effects`, `--no-effects` | `boolean` | no | — | — | effects pack on/off |
 | `--caption-style` | `string` | no | — | — | caption style id from `video-studio caption-styles` (default: template's) |
@@ -3233,6 +3244,8 @@ video-studio presets update <preset-id> --json
 | `--voice` | `string` | no | — | — | Kokoro voice id from `video-studio voices` (default: the template's voice) |
 | `--speed` | `number` | no | — | — | narration speed 0.7-1.3; 1.0 = natural (default: template pace) |
 | `--visuals` | `string` | no | — | `ai`, `stock` | ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`) |
+| `--visual-style` | `string` | no | — | — | visual style preset slug or custom id (e.g. anime, watercolor, claymation, cinematic) |
+| `--quality-tier` | `string` | no | — | `standard`, `high`, `ultra` | fal.ai model quality tier: standard, high, or ultra (see `visual-styles tiers`) |
 | `--transition` | `string` | no | — | — | scene transition id (preset only) |
 | `--effects`, `--no-effects` | `boolean` | no | — | — | effects pack on/off |
 | `--caption-style` | `string` | no | — | — | caption style id from `video-studio caption-styles` (default: template's) |
@@ -3974,6 +3987,8 @@ video-studio render "How ocean tides work" --out output --json
 | `--caption-emoji`, `--no-caption-emoji` | `boolean` | no | — | — | icons above key words (default: the style's own setting) |
 | `--caption-font-file` | `string` | no | — | — | TTF/OTF font for the captions (you must hold a license for it) |
 | `--visuals` | `string` | no | — | `ai`, `stock` | ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`) |
+| `--visual-style` | `string` | no | — | — | visual style preset slug or custom id (e.g. anime, watercolor, claymation, cinematic) |
+| `--quality-tier` | `string` | no | — | `standard`, `high`, `ultra` | fal.ai model quality tier: standard, high, or ultra (see `visual-styles tiers`) |
 
 
 ## render-templates
@@ -5633,6 +5648,104 @@ video-studio version --json
 ```
 
 No command-specific arguments.
+
+
+## visual-styles
+
+Per-job visual style presets and fal.ai model quality tiers: list, tiers, show, create, update, delete
+
+### `video-studio visual-styles`
+
+Per-job visual style presets and fal.ai model quality tiers: list, tiers, show, create, update, delete
+
+```bash
+video-studio visual-styles --json
+```
+
+No command-specific arguments.
+
+### `video-studio visual-styles create`
+
+Create a tenant-owned custom visual style preset for fal.ai
+
+```bash
+video-studio visual-styles create my-channel --name my-item --prompt-suffix <prompt-suffix> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `slug` | `string` | yes | — | — | unique lowercase slug, e.g. studio-noir |
+| `--name` | `string` | yes | — | — | display name |
+| `--prompt-suffix` | `string` | yes | — | — | prompt style directives appended for fal.ai |
+| `--description` | `string` | no | `` | — | short description |
+| `--negative-prompt` | `string` | no | — | — | optional negative prompt tokens |
+| `--default-quality-tier` | `string` | no | — | `standard`, `high`, `ultra` | optional default fal.ai quality tier when using this style |
+
+### `video-studio visual-styles delete`
+
+Delete a tenant-owned custom visual style preset
+
+```bash
+video-studio visual-styles delete <id-or-slug> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `ID_OR_SLUG` | `string` | yes | — | — | — |
+| `--yes` | `boolean` | no | `false` | — | delete without prompting |
+
+### `video-studio visual-styles list`
+
+List built-in and custom visual styles plus fal.ai quality tiers
+
+```bash
+video-studio visual-styles list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--origin` | `string` | no | — | `builtin`, `tenant` | filter styles by origin |
+
+### `video-studio visual-styles show`
+
+Inspect one built-in or tenant custom visual style by slug or UUID
+
+```bash
+video-studio visual-styles show <id-or-slug> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `ID_OR_SLUG` | `string` | yes | — | — | — |
+
+### `video-studio visual-styles tiers`
+
+List fal.ai quality tiers, mapped models, per-job caps, and plan access
+
+```bash
+video-studio visual-styles tiers --json
+```
+
+No command-specific arguments.
+
+### `video-studio visual-styles update`
+
+Update a tenant-owned custom visual style preset
+
+```bash
+video-studio visual-styles update <id-or-slug> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `ID_OR_SLUG` | `string` | yes | — | — | — |
+| `--name` | `string` | no | — | — | new display name |
+| `--description` | `string` | no | — | — | new description |
+| `--prompt-suffix` | `string` | no | — | — | new prompt directives |
+| `--negative-prompt` | `string` | no | — | — | new negative prompt tokens |
+| `--clear-negative-prompt` | `boolean` | no | `false` | — | remove negative prompt |
+| `--default-quality-tier` | `string` | no | — | `standard`, `high`, `ultra` | new default quality tier |
+| `--clear-default-quality-tier` | `boolean` | no | `false` | — | remove default quality tier |
 
 
 ## visuals
