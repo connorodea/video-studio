@@ -1208,6 +1208,39 @@ class Film(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class RenderTemplate(Base):
+    """Tenant-scoped parameterized RenderSpec template with typed ``{{merge}}`` variables."""
+
+    __tablename__ = "render_templates"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_render_templates_tenant_name"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str | None] = mapped_column(String(500))
+    spec_template: Mapped[dict] = mapped_column(JSON)
+    variables: Mapped[list] = mapped_column(JSON, default=list)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RenderTemplateBatch(Base):
+    """Idempotent batch render record produced from a ``RenderTemplate``."""
+
+    __tablename__ = "render_template_batches"
+    __table_args__ = (UniqueConstraint("tenant_id", "idempotency_key", name="uq_rt_batches_tenant_idem"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    template_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("render_templates.id", ondelete="SET NULL"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(200))
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))
+    request_sha256: Mapped[str] = mapped_column(String(64))
+    row_results: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()
