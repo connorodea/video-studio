@@ -22,7 +22,7 @@ import httpx
 
 from video_studio.providers import netguard
 from video_studio.providers.base import MediaResult, ProviderError
-from video_studio.providers.budget import CostBudget, ReconcileOutcome, Reservation
+from video_studio.providers.budget import BudgetCapExceeded, CostBudget, ReconcileOutcome, Reservation
 from video_studio.timeline import Provenance
 
 API_URL = "https://api.replicate.com/v1"
@@ -521,6 +521,14 @@ class ReplicateVideoProvider:
             return self._fallback.fetch(query, index, out_dir, width, height)
         inputs: dict[str, Any] = {"prompt": VIDEO_PROMPT.format(query=query)}
         if self._mode == "image":
+            # Never pay for a still whose clip would not fit the budget.
+            total = self._price + self._images.price
+            if not self._budget.can_afford(total):
+                raise BudgetCapExceeded(
+                    f"cost budget exceeded for replicate video {query!r}: would spend "
+                    f"{self._budget.spent_usd + total:.6f} USD of {self._budget.max_usd:.6f} USD",
+                    scope="job",
+                )
             _path, image_url = self._images.render(query, index, out_dir, width, height)
             inputs["image"] = image_url
         digest = _input_hash(self._model, inputs)

@@ -31,12 +31,12 @@ from video_studio.graphics.render import GraphicsRenderError, render_scene
 from video_studio.ingest import source_path
 from video_studio.objectstore import S3ObjectStore, from_settings, object_key, upload_key
 from video_studio.pipeline import Cancelled
+from video_studio.proc import OutputLimitExceeded, run_bounded
 from video_studio.render import (
     RenderError,
     _ffmpeg,
     _hex_rgba,
     _run,
-    cpu_limits,
     probe,
     render,
     render_caption_png,
@@ -955,36 +955,39 @@ def render_spec_sync(
 
 def extract_frame_png(video_path: Path, t: float, *, timeout_s: int = 30) -> bytes:
     """Extract one deterministic PNG frame at timestamp ``t`` (seconds) from a rendered video."""
-    proc = subprocess.run(
-        [
-            _ffmpeg(),
-            "-v",
-            "error",
-            "-nostdin",
-            "-threads",
-            "1",
-            "-protocol_whitelist",
-            "file",
-            "-ss",
-            f"{max(0.0, t):.6f}",
-            "-i",
-            str(video_path),
-            "-frames:v",
-            "1",
-            "-fflags",
-            "+bitexact",
-            "-flags:v",
-            "+bitexact",
-            "-f",
-            "image2pipe",
-            "-vcodec",
-            "png",
-            "pipe:1",
-        ],
-        capture_output=True,
-        timeout=timeout_s,
-        preexec_fn=cpu_limits(timeout_s),
-    )
+    try:
+        proc = run_bounded(
+            [
+                _ffmpeg(),
+                "-v",
+                "error",
+                "-nostdin",
+                "-threads",
+                "1",
+                "-protocol_whitelist",
+                "file",
+                "-ss",
+                f"{max(0.0, t):.6f}",
+                "-i",
+                str(video_path),
+                "-frames:v",
+                "1",
+                "-fflags",
+                "+bitexact",
+                "-flags:v",
+                "+bitexact",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "png",
+                "pipe:1",
+            ],
+            timeout=timeout_s,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RenderError(f"preview frame extraction timed out after {timeout_s}s") from exc
+    except OutputLimitExceeded as exc:
+        raise RenderError(f"preview frame {exc.stream} exceeded {exc.limit_bytes} byte limit") from exc
     if proc.returncode != 0 or not proc.stdout:
         raise RenderError(proc.stderr.decode(errors="replace")[-1000:] or "could not extract preview frame")
     return proc.stdout
