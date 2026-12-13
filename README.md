@@ -198,6 +198,7 @@ uv run video-studio dlq list                              # dead-letter quaranti
 uv run video-studio exports create <id> --preset portrait45 --fps 60 --gif --greenscreen-captions --json  # multi-format exports: create | files (4:5, 30/60 fps, VTT, GIF, green-screen)
 uv run video-studio commissioning list                   # video concepts to review and approve (Spectanda)
 uv run video-studio styles                                # video types and AI models; styles show | make-like
+uv run video-studio visual-styles list --json             # per-job visual style presets & fal.ai model tiers: list | tiers | show | create | update | delete
 uv run video-studio watch <id> | show <id> | cancel <id>
 uv run video-studio caption talk.mp4 --style pop --open   # captions for your own video (styles: video-studio caption-styles)
 uv run video-studio magic-clips list --json               # Magic Clips long-video-to-shorts: create | list | show (POST/GET /v1/clips)

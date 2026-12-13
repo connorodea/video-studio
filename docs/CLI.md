@@ -1782,3 +1782,19 @@ video-studio brand-kits delete <kit_id> [--yes] [--json]
 ```
 
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
+## Per-job visual style presets & model quality tiers (`video-studio visual-styles`)
+
+Inspect built-in visual styles (`photorealistic`, `anime`, `watercolor`, `claymation`, `cinematic`, `comic`, `3d-render`, `oil-painting`, `minimalist`, `retro-pixel`), manage tenant-owned custom visual style presets, inspect fal.ai quality tiers (`standard`, `high`, `ultra`) with their mapped models and per-job caps, and pass `--visual-style` and `--quality-tier` on `make`, `batch`, `estimate`, `drafts render`, and `presets create|update`:
+
+```bash
+video-studio visual-styles list [--origin builtin|tenant] [--json]
+video-studio visual-styles tiers [--json]
+video-studio visual-styles show <id-or-slug> [--json]
+video-studio visual-styles create studio-noir --name "Studio Noir" --prompt-suffix "high contrast noir ink" --default-quality-tier high --json
+video-studio visual-styles update studio-noir --prompt-suffix "chiaroscuro noir cinema" --json
+video-studio visual-styles delete studio-noir --yes --json
+video-studio make "How tides work" --visuals ai --visual-style anime --quality-tier high --no-wait --json
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` / `--format table|json|jsonl` / `--quiet`, never prompts when `--yes` / `--no-input` / non-TTY is active, and exits non-zero on error.
+- Another tenant's custom visual style ID returns HTTP 404 (exit code `4`).

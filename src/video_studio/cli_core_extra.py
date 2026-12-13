@@ -110,6 +110,8 @@ def _build_preset_config(args: argparse.Namespace) -> dict[str, Any] | None:
         ("voice", "voice"),
         ("speed", "speed"),
         ("visuals", "visuals"),
+        ("visual_style", "visual_style"),
+        ("quality_tier", "quality_tier"),
         ("transition", "transition"),
         ("effects", "effects"),
         ("music", "music"),
@@ -732,6 +734,10 @@ def _estimate(args: argparse.Namespace) -> int:
         extra["effects"] = False
     if args.visuals:
         extra["visuals"] = args.visuals
+    if getattr(args, "visual_style", None):
+        extra["visual_style"] = args.visual_style
+    if getattr(args, "quality_tier", None):
+        extra["quality_tier"] = args.quality_tier
     if args.voiceover_upload_id:
         extra["voiceover_upload_id"] = args.voiceover_upload_id
     if args.source_upload_id:

@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -325,6 +325,20 @@ Speed = Annotated[float | None, Field(ge=0.7, le=1.3, allow_inf_nan=False)]
 Visuals = Annotated[
     Literal["ai", "stock"] | None, Field(description="ai (paid AI images) or stock (free); see GET /v1/visuals")
 ]
+# Per-job visual style preset (built-in slug or tenant custom style id/slug; GET /v1/visual-styles).
+VisualStyleRef = Annotated[
+    str | None,
+    Field(
+        min_length=2,
+        max_length=64,
+        description="visual style preset slug or custom style id (e.g. anime, watercolor, claymation, cinematic)",
+    ),
+]
+# Per-job fal.ai quality tier (GET /v1/visual-styles).
+QualityTier = Annotated[
+    Literal["standard", "high", "ultra"] | None,
+    Field(description="fal.ai model quality tier: standard, high, or ultra (see GET /v1/visual-styles)"),
+]
 
 
 class JobCreate(BaseModel):
@@ -343,6 +357,16 @@ class JobCreate(BaseModel):
     voice: VoiceId = None
     speed: Speed = None
     visuals: Visuals = None
+    visual_style: VisualStyleRef = Field(
+        default=None,
+        validation_alias=AliasChoices("visual_style", "style"),
+        description="visual style preset slug or custom style id (alias: style); see GET /v1/visual-styles",
+    )
+    quality_tier: QualityTier = Field(
+        default=None,
+        validation_alias=AliasChoices("quality_tier", "model_tier"),
+        description="fal.ai model quality tier: standard | high | ultra (alias: model_tier); see GET /v1/visual-styles",
+    )
     # Narrate with this audio upload (POST /v1/uploads, kind "audio") instead of text-to-speech.
     voiceover_upload_id: uuid.UUID | None = None
     # Multimodal source input (VS-08-011): article URL, PDF upload, social post text, or audio upload.
@@ -436,6 +460,8 @@ class JobCreate(BaseModel):
             raise ValueError("this transition comes from the effects pack; it needs effects on")
         if self.source_upload_id is not None and self.visuals is not None:
             raise ValueError("visuals apply only to a job made from a topic")
+        if self.source_upload_id is not None and (self.visual_style is not None or self.quality_tier is not None):
+            raise ValueError("visual_style and quality_tier apply only to a job made from a topic")
         if self.source_upload_id is not None and self.caption_options():
             raise ValueError("caption_style, caption_font and caption_emoji apply to generated videos; use captions")
         saved = self.channel_id or self.preset_id or self.brand_kit_id or self.brand_kit
@@ -497,6 +523,8 @@ class JobCreate(BaseModel):
             "speed": self.speed,
             "voiceover_upload_id": voiceover,
             "visuals": self.visuals,
+            "visual_style": self.visual_style,
+            "quality_tier": self.quality_tier,
         }
         return {k: v for k, v in opts.items() if v is not None}
 
@@ -804,8 +832,22 @@ def create_job(
             if (existing.options or {}).get("script") != body.script:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different script")
             wanted = body.narration_options()
-            for option in ("voice", "speed", "voiceover_upload_id", "visuals"):
-                if (existing.options or {}).get(option) != wanted.get(option):
+            # Normalize a visual_style UUID or mixed-case slug against the originally stored style/snapshot.
+            existing_opts = existing.options or {}
+            if wanted.get("visual_style") is not None:
+                snap = existing_opts.get("_visual_style_snapshot")
+                req_style = str(wanted["visual_style"]).strip()
+                if isinstance(snap, dict) and snap.get("preset_id") == req_style:
+                    wanted["visual_style"] = snap.get("id")
+                    if wanted.get("quality_tier") is None and snap.get("default_quality_tier") is not None:
+                        wanted["quality_tier"] = snap.get("default_quality_tier")
+                else:
+                    wanted["visual_style"] = req_style.lower()
+                    if isinstance(snap, dict) and snap.get("id") == wanted["visual_style"]:
+                        if wanted.get("quality_tier") is None and snap.get("default_quality_tier") is not None:
+                            wanted["quality_tier"] = snap.get("default_quality_tier")
+            for option in ("voice", "speed", "voiceover_upload_id", "visuals", "visual_style", "quality_tier"):
+                if existing_opts.get(option) != wanted.get(option):
                     raise HTTPException(status.HTTP_409_CONFLICT, f"idempotency key reused with a different {option}")
             look_keys = ("transition", "effects", "music")
             if {k: (existing.options or {}).get(k) for k in look_keys} != {
@@ -840,6 +882,7 @@ def create_job(
     if body.source_upload_id is None:
         resolved_tpl_pair = _resolve_template_obj(db, tenant_id, body.template)
     _check_voice(db, tenant_id, body.voice)
+    style_snapshot = _resolve_job_visual_style_and_tier(db, tenant_id, body)
     if body.webhook_url is not None:
         from video_studio.webhooks import target_problem
 
@@ -901,6 +944,8 @@ def create_job(
             **body.caption_options(),
             **body.library_media_options(),
         }
+        if style_snapshot is not None:
+            options["_visual_style_snapshot"] = style_snapshot
         if channel is not None:
             options["channel"] = channel
         options.update(saved_presets)
@@ -963,6 +1008,7 @@ def estimate_job(body: JobCreate, tenant_id: TenantId, db: DbSession) -> JobEsti
     if body.source_upload_id is None:
         resolved_tpl_pair = _resolve_template_obj(db, tenant_id, body.template)
     _check_voice(db, tenant_id, body.voice)
+    _resolve_job_visual_style_and_tier(db, tenant_id, body)
     if body.webhook_url is not None:
         from video_studio.webhooks import target_problem
 
@@ -1058,7 +1104,44 @@ def estimate_job(body: JobCreate, tenant_id: TenantId, db: DbSession) -> JobEsti
         brand_kit_snapshot=saved_presets.get("brand_kit"),
         channel_snapshot=channel,
         template_obj=tpl_obj,
+        visual_style=body.visual_style,
+        quality_tier=body.quality_tier,
     )
+
+
+def _resolve_job_visual_style_and_tier(
+    db: Session,
+    tenant_id: uuid.UUID,
+    body: JobCreate,
+) -> dict | None:
+    """Resolve `visual_style` (built-in or tenant custom style) and validate `quality_tier` against the plan."""
+    from video_studio import visual_styles
+
+    style_snapshot: dict | None = None
+    if body.visual_style is not None:
+        try:
+            spec = visual_styles.resolve_visual_style(db, tenant_id, body.visual_style)
+        except visual_styles.VisualStyleNotFoundError as exc:
+            db.rollback()
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        except visual_styles.UnknownVisualStyleError as exc:
+            db.rollback()
+            raise _unprocessable("visual_style", str(exc)) from exc
+        assert spec is not None
+        body.visual_style = spec.id
+        if body.quality_tier is None and spec.default_quality_tier is not None:
+            body.quality_tier = spec.default_quality_tier
+        style_snapshot = spec.to_snapshot()
+
+    if body.quality_tier is not None:
+        tenant = db.get(Tenant, tenant_id)
+        plan_name = tenant.plan if tenant is not None else None
+        try:
+            visual_styles.check_plan_allows_tier(get_settings(), plan_name, body.quality_tier)
+        except visual_styles.TierNotAllowedError as exc:
+            db.rollback()
+            raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+    return style_snapshot
 
 
 def _fill_preset_defaults(body: "JobCreate | BatchCreate", defaults_by_kind: dict[str, dict]) -> None:
@@ -1889,6 +1972,8 @@ class BatchCreate(BaseModel):
     caption_emoji: bool | None = None
     preset_id: uuid.UUID | None = None
     brand_kit_id: uuid.UUID | None = None
+    visual_style: VisualStyleRef = Field(default=None, validation_alias=AliasChoices("visual_style", "style"))
+    quality_tier: QualityTier = Field(default=None, validation_alias=AliasChoices("quality_tier", "model_tier"))
 
     @field_validator("name")
     @classmethod
@@ -1981,7 +2066,30 @@ def create_batch(body: BatchCreate, tenant_id: TenantId, db: DbSession) -> Batch
         from video_studio.caption_api import owned_font
 
         owned_font(db, tenant_id, body.caption_font)
+    from video_studio import visual_styles
+
+    batch_style_snapshot: dict | None = None
+    resolved_visual_style = body.visual_style
+    resolved_quality_tier = body.quality_tier
+    if resolved_visual_style is not None:
+        try:
+            spec = visual_styles.resolve_visual_style(db, tenant_id, resolved_visual_style)
+        except visual_styles.VisualStyleNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        except visual_styles.UnknownVisualStyleError as exc:
+            raise _unprocessable("visual_style", str(exc)) from exc
+        assert spec is not None
+        resolved_visual_style = spec.id
+        if resolved_quality_tier is None and spec.default_quality_tier is not None:
+            resolved_quality_tier = spec.default_quality_tier
+        batch_style_snapshot = spec.to_snapshot()
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
+    if resolved_quality_tier is not None:
+        try:
+            visual_styles.check_plan_allows_tier(get_settings(), tenant.plan, resolved_quality_tier)
+        except visual_styles.TierNotAllowedError as exc:
+            db.rollback()
+            raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
     plan, usage = plan_for(tenant), current_usage(db, tenant, utcnow(), include_reserved=True)
     if reason := bulk_rejection(plan, usage, len(body.topics)):
         db.rollback()
@@ -1993,6 +2101,12 @@ def create_batch(body: BatchCreate, tenant_id: TenantId, db: DbSession) -> Batch
     db.add(batch)
     db.flush()
     opts: dict = body.job_options()
+    if resolved_visual_style is not None:
+        opts["visual_style"] = resolved_visual_style
+    if resolved_quality_tier is not None:
+        opts["quality_tier"] = resolved_quality_tier
+    if batch_style_snapshot is not None:
+        opts["_visual_style_snapshot"] = batch_style_snapshot
     for snap_key in ("preset", "brand_kit"):
         if snap_key in saved_presets:
             opts[snap_key] = saved_presets[snap_key]
@@ -3208,6 +3322,7 @@ from video_studio.studio_workflow_api import router as _studio_workflow_router  
 from video_studio.tools_api import router as _tools_router  # noqa: E402
 from video_studio.transcript_cuts_api import build_router as _transcript_cuts_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
+from video_studio.visual_styles_api import router as _visual_styles_router  # noqa: E402
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402
 
 app.include_router(_upload_router)
@@ -3230,6 +3345,7 @@ app.include_router(_destinations_router)
 app.include_router(_channel_router)
 app.include_router(_commissioning_router)
 app.include_router(_preset_router)
+app.include_router(_visual_styles_router)
 app.include_router(_publication_router)
 app.include_router(_scorecard_router)
 app.include_router(_social_router)

@@ -27,10 +27,19 @@ class Job:
     started_at: datetime | None
     finished_at: datetime | None
     purged_at: datetime | None
+    visual_style: str | None
+    quality_tier: str | None
 
     @classmethod
     def of(cls, out: api.JobOut) -> "Job":
-        return from_rest(cls, out, status=out.status.value)
+        opts = out.options or {}
+        return from_rest(
+            cls,
+            out,
+            status=out.status.value,
+            visual_style=opts.get("visual_style"),
+            quality_tier=opts.get("quality_tier"),
+        )
 
 
 @strawberry.type

@@ -112,6 +112,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "caption-styles": "ASSETS",
     "fonts": "ASSETS",
     "visuals": "ASSETS",
+    "visual-styles": "ASSETS",
     "presets": "ASSETS",
     "brand-kits": "ASSETS",
     "styles": "ASSETS",
@@ -231,6 +232,11 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     "presets save-from-job": (
         'video-studio presets save-from-job <job-id> "My Style"    # Save a job\'s settings as a reusable preset',
         'video-studio presets save-from-job <job-id> "My Style" --json',
+    ),
+    "visual-styles": (
+        "video-studio visual-styles list --json                    # List built-in & custom visual styles and tiers",
+        "video-studio visual-styles tiers --json                   # Inspect fal.ai quality tiers and per-job caps",
+        'video-studio make "How tides work" --visual-style anime --quality-tier high --no-wait --json',
     ),
 }
 

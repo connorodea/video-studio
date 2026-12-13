@@ -326,6 +326,8 @@ Request body (`application/json`, required) — `JobCreate`:
 | `music_duck` | boolean | no | Sidechain-duck the library music bed under narration (default `true`); requires `music_media_id` (`422` without) |
 | `logo_media_id` | string (uuid) | no | A tenant media library `logo` or `image` item ID from `POST /v1/media` composited as a corner RGBA watermark overlay. Unknown or another tenant's ID is `404`; non-`logo`/`image` category is `422`; not with `source_upload_id` (`422`) |
 | `logo_corner` | string | no | Watermark corner: `top-left`, `top-right` (default), `bottom-left`, or `bottom-right`; non-default values require `logo_media_id` (`422` without) |
+| `visual_style` | string | no | Alias: `style`. Built-in visual style slug (`photorealistic`, `anime`, `watercolor`, `claymation`, `cinematic`, `comic`, `3d-render`, `oil-painting`, `minimalist`, `retro-pixel`) or a tenant-owned custom visual style UUID/slug from `POST /v1/visual-styles` (another tenant's custom style UUID is `404`; unknown slug is `422`). Mapped into fal.ai image and video prompts; recorded in `JobOut.options.visual_style` and timeline asset `provenance.visual_style`. Topic jobs only (`422` with `source_upload_id`) |
+| `quality_tier` | string | no | Alias: `model_tier`. fal.ai model quality tier: `"standard"` (default), `"high"`, or `"ultra"` (see `GET /v1/visual-styles`). Maps to configurable fal.ai image/video models (`VS_FAL_*_MODEL`); per-job fal cost cap (`VS_FAL_MAX_USD_PER_JOB`) always applies. Operators may restrict tiers per plan via `VS_FAL_PLAN_TIERS_<PLAN>` (`403` when disallowed). Recorded in `JobOut.options.quality_tier` and timeline asset `provenance.quality_tier`. Topic jobs only (`422` with `source_upload_id`) |
 
 Caption options are echoed in `JobOut.options` (`caption_style`, `caption_font`, `caption_emoji`) and recorded in
 the job's `timeline.json` (`caption_preset`, and `caption_font` with the font copied into the job directory, so a
@@ -3604,3 +3606,24 @@ Responses: `200` — updated `BrandKitOut`; `404` — unknown or cross-tenant ki
 Upload or replace a brand kit's outro bumper video clip (raw MP4, MOV, WebM, or MKV bytes as the request body; 0.5–15 s, up to 250 MiB, verified via process-isolated `ffprobe`). Query parameter: `filename`.
 
 Responses: `200` — updated `BrandKitOut`; `404` — unknown or cross-tenant kit id; `413` — exceeds 250 MiB; `422` — unsupported codec/container or out-of-range duration.
+## Visual style presets & model quality tiers
+
+### `GET /v1/visual-styles`
+
+List all built-in visual style presets (`photorealistic`, `anime`, `watercolor`, `claymation`, `cinematic`, `comic`, `3d-render`, `oil-painting`, `minimalist`, `retro-pixel`), this tenant's custom visual styles (`origin: "tenant"`), and the server's configured fal.ai quality tiers (`standard`, `high`, `ultra`) with mapped models, optional configured unit prices, per-job fal caps, and `allowed_on_plan` computed from the caller's plan. Optional query: `origin=builtin|tenant`.
+
+### `POST /v1/visual-styles`
+
+Create a tenant-owned custom visual style preset (`201 Created`). Body: `slug` (lowercase letters/digits/hyphens; cannot collide with built-in slugs -> `422`; duplicate for this tenant -> `409`), `name`, `prompt_suffix`, optional `description`, `negative_prompt`, and `default_quality_tier` (`standard|high|ultra`).
+
+### `GET /v1/visual-styles/{style_id}`
+
+Inspect one built-in visual style (by slug) or tenant-owned custom visual style (by UUID or slug). Another tenant's custom style returns `404`.
+
+### `PATCH /v1/visual-styles/{style_id}`
+
+Update a tenant-owned custom visual style preset (`name`, `description`, `prompt_suffix`, `negative_prompt`, `default_quality_tier`). Built-in styles return `409`; unknown or cross-tenant styles return `404`.
+
+### `DELETE /v1/visual-styles/{style_id}`
+
+Delete a tenant-owned custom visual style preset (`200` returning the deleted record). Existing jobs retain their copied style prompt snapshot. Built-in styles return `409`; unknown or cross-tenant styles return `404`.

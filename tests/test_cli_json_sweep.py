@@ -1397,6 +1397,60 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
     if path.startswith("/v1/jobs/") and path.endswith("/transcript/cuts"):
         return httpx.Response(202, json={**job_obj, "kind": "transcript_cut", "source_job_id": job_obj["id"]})
 
+    # Visual style presets & model quality tiers (VS-08-012)
+    if path == "/v1/visual-styles":
+        style_row = {
+            "id": "vs1",
+            "slug": "studio-noir",
+            "name": "Studio Noir",
+            "description": "High-contrast noir ink",
+            "prompt_suffix": "chiaroscuro noir ink illustration",
+            "negative_prompt": "pastel",
+            "default_quality_tier": "high",
+            "origin": "tenant",
+            "created_at": "2026-12-13T00:00:00Z",
+            "updated_at": "2026-12-13T00:00:00Z",
+        }
+        if method == "POST":
+            return httpx.Response(201, json=style_row)
+        return httpx.Response(
+            200,
+            json={
+                "default_quality_tier": "standard",
+                "fal_max_usd_per_job": 0.25,
+                "styles": [style_row],
+                "tiers": [
+                    {
+                        "id": "standard",
+                        "name": "Standard",
+                        "description": "Fast models",
+                        "image_model": "fal-ai/flux/schnell",
+                        "video_model": "fal-ai/ltx-video",
+                        "image_price_per_megapixel_usd": 0.003,
+                        "video_price_usd": 0.02,
+                        "max_usd_per_job": 0.25,
+                        "allowed_on_plan": True,
+                    }
+                ],
+            },
+        )
+    if path.startswith("/v1/visual-styles/"):
+        return httpx.Response(
+            200,
+            json={
+                "id": "vs1",
+                "slug": "studio-noir",
+                "name": "Studio Noir",
+                "description": "High-contrast noir ink",
+                "prompt_suffix": "chiaroscuro noir ink illustration",
+                "negative_prompt": "pastel",
+                "default_quality_tier": "high",
+                "origin": "tenant",
+                "created_at": "2026-12-13T00:00:00Z",
+                "updated_at": "2026-12-13T00:00:00Z",
+            },
+        )
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -2150,6 +2204,28 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         "brand-kits delete",
         lambda f: ["brand-kits", "delete", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--yes", "--json"],
     ),
+    # Per-job visual style presets & quality tiers (VS-08-012)
+    ("visual-styles list", lambda f: ["visual-styles", "list", "--json"]),
+    ("visual-styles tiers", lambda f: ["visual-styles", "tiers", "--json"]),
+    ("visual-styles show", lambda f: ["visual-styles", "show", "studio-noir", "--json"]),
+    (
+        "visual-styles create",
+        lambda f: [
+            "visual-styles",
+            "create",
+            "studio-noir",
+            "--name",
+            "Studio Noir",
+            "--prompt-suffix",
+            "chiaroscuro noir ink",
+            "--json",
+        ],
+    ),
+    (
+        "visual-styles update",
+        lambda f: ["visual-styles", "update", "studio-noir", "--name", "Noir Updated", "--json"],
+    ),
+    ("visual-styles delete", lambda f: ["visual-styles", "delete", "studio-noir", "--yes", "--json"]),
 ]
 
 

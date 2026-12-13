@@ -160,6 +160,8 @@ class Client:
         caption_font: str | None = None,
         caption_emoji: bool | None = None,
         visuals: str | None = None,
+        visual_style: str | None = None,
+        quality_tier: str | None = None,
         webhook_url: str | None = None,
         preset_id: str | None = None,
         brand_kit_id: str | None = None,
@@ -169,6 +171,8 @@ class Client:
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
         options = {
             "visuals": visuals,
+            "visual_style": visual_style,
+            "quality_tier": quality_tier,
             "script": script,
             "voice": voice,
             "speed": speed,
@@ -237,6 +241,8 @@ class Client:
         voice: str | None = None,
         speed: float | None = None,
         visuals: str | None = None,
+        visual_style: str | None = None,
+        quality_tier: str | None = None,
         caption_style: str | None = None,
         caption_font: str | None = None,
         caption_emoji: bool | None = None,
@@ -249,6 +255,8 @@ class Client:
             "voice": voice,
             "speed": speed,
             "visuals": visuals,
+            "visual_style": visual_style,
+            "quality_tier": quality_tier,
             "caption_style": caption_style,
             "caption_font": caption_font,
             "caption_emoji": caption_emoji,
@@ -496,9 +504,23 @@ class Client:
         voice: str | None = None,
         speed: float | None = None,
         visuals: str | None = None,
+        visual_style: str | None = None,
+        quality_tier: str | None = None,
     ) -> dict:
         body = {"name": name, "topics": topics, "template": template}
-        body.update({k: v for k, v in (("voice", voice), ("speed", speed), ("visuals", visuals)) if v is not None})
+        body.update(
+            {
+                k: v
+                for k, v in (
+                    ("voice", voice),
+                    ("speed", speed),
+                    ("visuals", visuals),
+                    ("visual_style", visual_style),
+                    ("quality_tier", quality_tier),
+                )
+                if v is not None
+            }
+        )
         return self._check(self.http.post("/v1/batches", json=body))
 
     def batch(self, batch_id: str) -> dict:
@@ -1004,6 +1026,8 @@ class Client:
         caption_font: str | None = None,
         caption_emoji: bool | None = None,
         visuals: str | None = None,
+        visual_style: str | None = None,
+        quality_tier: str | None = None,
         channel_id: str | None = None,
         webhook_url: str | None = None,
         preset_id: str | None = None,
@@ -1013,6 +1037,8 @@ class Client:
         options = {
             "topic": topic,
             "visuals": visuals,
+            "visual_style": visual_style,
+            "quality_tier": quality_tier,
             "script": script,
             "voice": voice,
             "speed": speed,
@@ -3087,6 +3113,8 @@ class Client:
         caption_style: str | None = None,
         caption_font: str | None = None,
         caption_emoji: bool | None = None,
+        visual_style: str | None = None,
+        quality_tier: str | None = None,
     ) -> dict:
         """Create a multi-topic batch reusing a saved preset/brand kit and/or full look/caption options."""
         body: dict = {"name": name, "topics": topics}
@@ -3103,6 +3131,8 @@ class Client:
             ("caption_style", caption_style),
             ("caption_font", caption_font),
             ("caption_emoji", caption_emoji),
+            ("visual_style", visual_style),
+            ("quality_tier", quality_tier),
         ):
             if value is not None:
                 body[key] = value
@@ -3128,6 +3158,8 @@ class Client:
         webhook_url: str | None = None,
         preset_id: str | None = None,
         brand_kit_id: str | None = None,
+        visual_style: str | None = None,
+        quality_tier: str | None = None,
     ) -> dict:
         """Queue one video job including optional `music` override (POST /v1/jobs)."""
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
@@ -3146,6 +3178,8 @@ class Client:
             "webhook_url": webhook_url,
             "preset_id": preset_id,
             "brand_kit_id": brand_kit_id,
+            "visual_style": visual_style,
+            "quality_tier": quality_tier,
         }
         body: dict = {"topic": topic, **{k: v for k, v in options.items() if v is not None}}
         if not ((preset_id or brand_kit_id) and template == "bold"):
@@ -3176,3 +3210,45 @@ class Client:
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(r.content)
         return dest
+
+    # ---------- visual style presets & quality tiers (VS-08-012) ----------
+
+    def visual_styles(self, *, origin: str | None = None) -> dict:
+        """List built-in and tenant custom visual styles plus fal.ai quality tiers."""
+        params = {"origin": origin} if origin is not None else None
+        return self._check(self._get("/v1/visual-styles", params=params))
+
+    def visual_style(self, style_id: str) -> dict:
+        """Fetch one built-in or tenant-owned visual style preset by slug or UUID."""
+        return self._check(self._get(f"/v1/visual-styles/{quote(str(style_id), safe='')}"))
+
+    def create_visual_style(
+        self,
+        *,
+        slug: str,
+        name: str,
+        prompt_suffix: str,
+        description: str = "",
+        negative_prompt: str | None = None,
+        default_quality_tier: str | None = None,
+    ) -> dict:
+        """Create a tenant-owned custom visual style preset."""
+        body: dict = {
+            "slug": slug,
+            "name": name,
+            "description": description,
+            "prompt_suffix": prompt_suffix,
+        }
+        if negative_prompt is not None:
+            body["negative_prompt"] = negative_prompt
+        if default_quality_tier is not None:
+            body["default_quality_tier"] = default_quality_tier
+        return self._check(self.http.post("/v1/visual-styles", json=body))
+
+    def update_visual_style(self, style_id: str, **fields) -> dict:
+        """Update a tenant-owned custom visual style preset."""
+        return self._check(self.http.patch(f"/v1/visual-styles/{quote(str(style_id), safe='')}", json=fields))
+
+    def delete_visual_style(self, style_id: str) -> dict:
+        """Delete a tenant-owned custom visual style preset."""
+        return self._check(self.http.delete(f"/v1/visual-styles/{quote(str(style_id), safe='')}"))

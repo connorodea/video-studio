@@ -285,6 +285,18 @@ def build_server(
             float | None, Field(ge=0.7, le=1.3, description="Narration speed multiplier (0.7-1.3).")
         ] = None,
         visuals: Annotated[Literal["ai", "stock"] | None, Field(description="Visual source: 'ai' or 'stock'.")] = None,
+        visual_style: Annotated[
+            str | None,
+            Field(
+                min_length=2,
+                max_length=64,
+                description="Visual style preset slug or custom UUID (e.g. anime, watercolor, claymation, cinematic).",
+            ),
+        ] = None,
+        quality_tier: Annotated[
+            Literal["standard", "high", "ultra"] | None,
+            Field(description="fal.ai model quality tier: 'standard', 'high', or 'ultra'."),
+        ] = None,
         transition: Annotated[str | None, Field(description="Transition id from list_transitions.")] = None,
         effects: Annotated[bool | None, Field(description="Enable template effects pack (default true).")] = None,
         music: Annotated[str | None, Field(description="Music track id or 'none' to mute music bed.")] = None,
@@ -339,6 +351,8 @@ def build_server(
             voice=voice,
             speed=speed,
             visuals=visuals,
+            visual_style=visual_style,
+            quality_tier=quality_tier,
             transition=transition,
             effects=effects,
             voiceover_upload_id=voiceover_upload_id,
@@ -597,8 +611,20 @@ def build_server(
         caption_emoji: Annotated[
             bool | None, Field(description="Show keyword emojis (requires caption_style).")
         ] = None,
+        visual_style: Annotated[
+            str | None,
+            Field(
+                min_length=2,
+                max_length=64,
+                description="Visual style preset slug or custom style UUID.",
+            ),
+        ] = None,
+        quality_tier: Annotated[
+            Literal["standard", "high", "ultra"] | None,
+            Field(description="fal.ai model quality tier: 'standard', 'high', or 'ultra'."),
+        ] = None,
     ) -> dict:
-        """Queue a batch of videos across topics; supports reusing saved presets/brand kits and custom templates."""
+        """Queue a batch of videos across topics; supports reusing saved presets/brand kits, custom templates, visual styles and quality tiers."""
         pid = _validate_uuid(preset_id, "preset_id") if preset_id is not None else None
         bkid = _validate_uuid(brand_kit_id, "brand_kit_id") if brand_kit_id is not None else None
         cfid = _validate_uuid(caption_font, "caption_font") if caption_font is not None else None
@@ -619,8 +645,19 @@ def build_server(
                 caption_style=caption_style,
                 caption_font=cfid,
                 caption_emoji=caption_emoji,
+                visual_style=visual_style,
+                quality_tier=quality_tier,
             )
-        return make_client().create_batch(name, topics, template=template, voice=voice, speed=speed, visuals=visuals)
+        return make_client().create_batch(
+            name,
+            topics,
+            template=template,
+            voice=voice,
+            speed=speed,
+            visuals=visuals,
+            visual_style=visual_style,
+            quality_tier=quality_tier,
+        )
 
     @server.tool()
     def get_batch(batch_id: Annotated[str, Field(description="Batch UUID from create_batch.")]) -> dict:
@@ -726,6 +763,18 @@ def build_server(
         voice: Annotated[str | None, Field(description="Voice id from list_voices.")] = None,
         speed: Annotated[float | None, Field(ge=0.7, le=1.3, description="Narration speed (0.7-1.3).")] = None,
         visuals: Annotated[Literal["ai", "stock"] | None, Field(description="Visual source: 'ai' or 'stock'.")] = None,
+        visual_style: Annotated[
+            str | None,
+            Field(
+                min_length=2,
+                max_length=64,
+                description="Visual style preset slug or custom style UUID.",
+            ),
+        ] = None,
+        quality_tier: Annotated[
+            Literal["standard", "high", "ultra"] | None,
+            Field(description="fal.ai model quality tier: 'standard', 'high', or 'ultra'."),
+        ] = None,
         caption_style: Annotated[str | None, Field(description="Caption style id from list_caption_styles.")] = None,
         caption_font: Annotated[str | None, Field(description="Caption font UUID from list_caption_fonts.")] = None,
         caption_emoji: Annotated[
@@ -741,6 +790,8 @@ def build_server(
             voice=voice,
             speed=speed,
             visuals=visuals,
+            visual_style=visual_style,
+            quality_tier=quality_tier,
             caption_style=caption_style,
             caption_font=caption_font,
             caption_emoji=caption_emoji,
@@ -1057,6 +1108,86 @@ def build_server(
     def list_visuals() -> dict:
         """Per-job visual options ('ai' and 'stock'), server default, availability and cost notes."""
         return make_client().visuals()
+
+    @server.tool()
+    def list_visual_styles(
+        origin: Annotated[
+            Literal["builtin", "tenant"] | None,
+            Field(description="Filter visual styles by origin ('builtin' or 'tenant')."),
+        ] = None,
+    ) -> dict:
+        """List built-in and custom visual styles plus fal.ai quality tiers, models, caps, and plan eligibility."""
+        return make_client().visual_styles(origin=origin)
+
+    @server.tool()
+    def get_visual_style(
+        style_id: Annotated[str, Field(min_length=2, max_length=64, description="Built-in slug or custom style UUID.")],
+    ) -> dict:
+        """Inspect one built-in or tenant-owned visual style preset."""
+        return make_client().visual_style(style_id)
+
+    @server.tool()
+    def create_visual_style(
+        slug: Annotated[
+            str, Field(min_length=2, max_length=64, description="Unique lowercase slug (e.g. 'studio-noir').")
+        ],
+        name: Annotated[str, Field(min_length=1, max_length=100, description="Display name for the visual style.")],
+        prompt_suffix: Annotated[
+            str, Field(min_length=3, max_length=500, description="Prompt style directives appended to fal.ai prompts.")
+        ],
+        description: Annotated[str, Field(max_length=500, description="Optional short description.")] = "",
+        negative_prompt: Annotated[
+            str | None, Field(max_length=500, description="Optional negative prompt tokens for fal.ai.")
+        ] = None,
+        default_quality_tier: Annotated[
+            Literal["standard", "high", "ultra"] | None,
+            Field(description="Optional default fal.ai quality tier when this style is used."),
+        ] = None,
+    ) -> dict:
+        """Create a tenant-owned custom visual style preset mapped to fal.ai prompts."""
+        return make_client().create_visual_style(
+            slug=slug,
+            name=name,
+            prompt_suffix=prompt_suffix,
+            description=description,
+            negative_prompt=negative_prompt,
+            default_quality_tier=default_quality_tier,
+        )
+
+    @server.tool()
+    def update_visual_style(
+        style_id: Annotated[str, Field(min_length=2, max_length=64, description="Custom visual style UUID or slug.")],
+        name: Annotated[str | None, Field(min_length=1, max_length=100, description="New display name.")] = None,
+        description: Annotated[str | None, Field(max_length=500, description="New description.")] = None,
+        prompt_suffix: Annotated[
+            str | None, Field(min_length=3, max_length=500, description="New fal.ai prompt directives.")
+        ] = None,
+        negative_prompt: Annotated[str | None, Field(max_length=500, description="New negative prompt tokens.")] = None,
+        default_quality_tier: Annotated[
+            Literal["standard", "high", "ultra"] | None,
+            Field(description="New default fal.ai quality tier."),
+        ] = None,
+    ) -> dict:
+        """Update a tenant-owned custom visual style preset (provide at least one field)."""
+        fields = {
+            k: v
+            for k, v in (
+                ("name", name),
+                ("description", description),
+                ("prompt_suffix", prompt_suffix),
+                ("negative_prompt", negative_prompt),
+                ("default_quality_tier", default_quality_tier),
+            )
+            if v is not None
+        }
+        return make_client().update_visual_style(style_id, **fields)
+
+    @server.tool()
+    def delete_visual_style(
+        style_id: Annotated[str, Field(min_length=2, max_length=64, description="Custom visual style UUID or slug.")],
+    ) -> dict:
+        """Delete a tenant-owned custom visual style preset. Existing jobs keep their copied style prompt."""
+        return make_client().delete_visual_style(style_id)
 
     @server.tool()
     def list_transitions() -> list:

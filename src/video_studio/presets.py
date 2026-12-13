@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -72,6 +72,12 @@ class PresetConfig(BaseModel):
     voice: VoiceId | None = None
     speed: float | None = Field(default=None, ge=0.7, le=1.3, allow_inf_nan=False)
     visuals: Literal["ai", "stock"] | None = None
+    visual_style: str | None = Field(
+        default=None, min_length=2, max_length=64, validation_alias=AliasChoices("visual_style", "style")
+    )
+    quality_tier: Literal["standard", "high", "ultra"] | None = Field(
+        default=None, validation_alias=AliasChoices("quality_tier", "model_tier")
+    )
     transition: str | None = Field(default=None, min_length=1, max_length=60)
     effects: bool | None = None
     music: str | None = Field(default=None, min_length=1, max_length=128)

@@ -1357,6 +1357,23 @@ class RenderTemplateBatch(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class VisualStylePreset(Base):
+    """Tenant-owned custom visual style preset mapped to fal.ai image/video prompts (VS-08-012)."""
+
+    __tablename__ = "visual_style_presets"
+    __table_args__ = (UniqueConstraint("tenant_id", "slug", name="uq_visual_style_presets_tenant_slug"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    slug: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    prompt_suffix: Mapped[str] = mapped_column(String(500))
+    negative_prompt: Mapped[str | None] = mapped_column(String(500))
+    default_quality_tier: Mapped[str | None] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

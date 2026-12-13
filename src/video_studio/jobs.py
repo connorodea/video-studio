@@ -1224,17 +1224,36 @@ def _job_providers(
 ) -> Providers:
     """Providers for a topic job. A Voicebox voice narrates with the tenant's own server, never another voice."""
     from video_studio.pipeline import build_providers
+    from video_studio.visual_styles import resolve_visual_style_from_options
     from video_studio.voicebox import PREFIX, tts_for_job
 
     voice, speed, visuals = opts.get("voice"), opts.get("speed"), opts.get("visuals")
+    visual_style = resolve_visual_style_from_options(opts)
+    quality_tier = opts.get("quality_tier")
     if not (isinstance(voice, str) and voice.startswith(PREFIX)):
         return build_providers(
-            settings, template, voice=voice, speed=speed, visuals=visuals, tenant_id=tenant_id, job_id=job_id
+            settings,
+            template,
+            voice=voice,
+            speed=speed,
+            visuals=visuals,
+            tenant_id=tenant_id,
+            job_id=job_id,
+            visual_style=visual_style,
+            quality_tier=quality_tier,
         )
     from dataclasses import replace
 
     tts = tts_for_job(settings, tenant_id, voice, speed)
-    providers = build_providers(settings, template, visuals=visuals, tenant_id=tenant_id, job_id=job_id)
+    providers = build_providers(
+        settings,
+        template,
+        visuals=visuals,
+        tenant_id=tenant_id,
+        job_id=job_id,
+        visual_style=visual_style,
+        quality_tier=quality_tier,
+    )
     director = providers.director
     if director is not None:
         director = replace(director, tts=lambda _voice, _speed: tts, voice=None)
@@ -1293,9 +1312,20 @@ def _library_media_options(job: Job) -> dict | None:
 def _record_visuals(summary: dict, job: Job, settings: Settings) -> None:
     """The job's visuals choice (asked for and used) in its result, with a warning when "ai" fell back to stock."""
     from video_studio.pipeline import resolve_visuals
+    from video_studio.visual_styles import resolve_quality_tier
 
-    choice = resolve_visuals(settings, (job.options or {}).get("visuals"))
-    summary["visuals"] = choice.provenance()
+    opts = job.options or {}
+    choice = resolve_visuals(settings, opts.get("visuals"))
+    prov = choice.provenance()
+    if opts.get("visual_style") is not None:
+        prov["visual_style"] = opts["visual_style"]
+    if opts.get("quality_tier") is not None:
+        prov["quality_tier"] = opts["quality_tier"]
+        if choice.used == "ai" and settings.fal_api_key:
+            tier_spec = resolve_quality_tier(settings, opts["quality_tier"])
+            prov["fal_image_model"] = tier_spec.image_model
+            prov["fal_video_model"] = tier_spec.video_model
+    summary["visuals"] = prov
     if choice.warning:
         summary["warnings"] = [*summary.get("warnings", []), choice.warning]
         log.warning("job %s: %s", job.id, choice.warning)

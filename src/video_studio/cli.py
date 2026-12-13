@@ -33,6 +33,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "agent",
     "commissioning",
     "styles",
+    "visual_styles",
     "record",
     "desktop",
     "anim",
@@ -84,14 +85,18 @@ def _render(args: argparse.Namespace) -> int:
 
     if problem := check_choice(settings, getattr(args, "voice", None)):
         raise SystemExit(problem)
-    picked = {}
+    picked: dict = {}
     if args.visuals is not None:  # no flag: the server's default visuals, as before
         from video_studio.pipeline import resolve_visuals
 
         visuals = resolve_visuals(settings, args.visuals)
         if visuals.warning:
             print(f"warning: {visuals.warning}", file=sys.stderr)
-        picked = {"visuals": args.visuals}
+        picked["visuals"] = args.visuals
+    if getattr(args, "visual_style", None):
+        picked["visual_style"] = args.visual_style
+    if getattr(args, "quality_tier", None):
+        picked["quality_tier"] = args.quality_tier
     from video_studio import cli_rails
 
     rails = cli_rails.RailSession() if cli_rails.is_interactive_tty(args) else None
@@ -113,7 +118,7 @@ def _render(args: argparse.Namespace) -> int:
         on_stage=_on_stage,
         **({"captions": choice} if (choice := _local_caption_choice(args)) is not None else {}),
     )
-    if picked:
+    if "visuals" in picked:
         summary["visuals"] = visuals.provenance()
     if rails is not None:
         rails.end()
@@ -791,6 +796,10 @@ def _make(args: argparse.Namespace) -> int:
         extra["webhook_url"] = args.webhook_url
     if args.visuals:
         extra["visuals"] = args.visuals
+    if getattr(args, "visual_style", None):
+        extra["visual_style"] = args.visual_style
+    if getattr(args, "quality_tier", None):
+        extra["quality_tier"] = args.quality_tier
     if getattr(args, "dry_run", False):
         if getattr(args, "voiceover", None):
             return cli_output.emit_error(
@@ -1088,7 +1097,15 @@ def _batch(args: argparse.Namespace) -> int:
     console = _console()
     topics = [line.strip() for line in Path(args.file).read_text().splitlines() if line.strip()]
     c = _client()
-    visuals = {"visuals": args.visuals} if args.visuals else {}
+    visuals = {
+        k: v
+        for k, v in (
+            ("visuals", args.visuals),
+            ("visual_style", getattr(args, "visual_style", None)),
+            ("quality_tier", getattr(args, "quality_tier", None)),
+        )
+        if v is not None
+    }
     preset_id = getattr(args, "preset_id", None)
     brand_kit_id = getattr(args, "brand_kit_id", None)
     transition = getattr(args, "transition", None)
@@ -1702,6 +1719,15 @@ def _add_visuals_arg(p: argparse.ArgumentParser) -> None:
         "--visuals",
         choices=("ai", "stock"),
         help="ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`)",
+    )
+    p.add_argument(
+        "--visual-style",
+        help="visual style preset slug or custom id (e.g. anime, watercolor, claymation, cinematic)",
+    )
+    p.add_argument(
+        "--quality-tier",
+        choices=("standard", "high", "ultra"),
+        help="fal.ai model quality tier: standard, high, or ultra (see `visual-styles tiers`)",
     )
 
 
