@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **173 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **176 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -191,6 +191,14 @@ The server registers **173 tools** (expanded from the original 46). Every REST r
 | `GET /v1/creative/batches` | `list_creative_batches` | Covered |
 | `GET /v1/creative/batches/{batch_id}` | `get_creative_batch` | Covered |
 | `POST /v1/creative/batches/{batch_id}/cancel` | `cancel_creative_batch` | Covered |
+
+### Declarative RenderSpec Renders
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `POST /v1/renders/validate` | `validate_render_spec` | Covered |
+| `POST /v1/renders/estimate` | `estimate_render_spec` | Covered |
+| `POST /v1/renders` | `create_render` | Covered |
 
 ### Agent Conversations, Runs, Memory, Costs & Schedules
 
