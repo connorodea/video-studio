@@ -1305,8 +1305,8 @@ class RenderTemplate(Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(128))
     description: Mapped[str | None] = mapped_column(String(500))
-    spec_template: Mapped[dict] = mapped_column(JSON)
-    variables: Mapped[list] = mapped_column(JSON, default=list)
+    spec_template: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    variables: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=list)
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -1325,7 +1325,7 @@ class RenderTemplateBatch(Base):
     name: Mapped[str] = mapped_column(String(200))
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
     request_sha256: Mapped[str] = mapped_column(String(64))
-    row_results: Mapped[list] = mapped_column(JSON, default=list)
+    row_results: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
