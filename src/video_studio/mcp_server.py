@@ -2396,6 +2396,122 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
+    # ---------- Audio polish (VS-08-010) ----------
+
+    @server.tool()
+    def audio_polish_capabilities() -> dict:
+        """Report available audio polish backends (loudnorm, RNNoise, DeepFilterNet, waveform overlay)."""
+        return make_client().audio_polish_capabilities()
+
+    @server.tool()
+    def audio_polish_measure(
+        upload_id: str | None = None,
+        job_id: str | None = None,
+        target_lufs: float = -14.0,
+        true_peak_db: float = -1.5,
+        tolerance_lu: float = 1.0,
+    ) -> dict:
+        """Measure EBU R128 loudness on a tenant-owned upload or finished job (POST /v1/audio-polish/measure)."""
+        uid = _validate_uuid(upload_id, "upload_id") if upload_id else None
+        jid = _validate_uuid(job_id, "job_id") if job_id else None
+        return make_client().audio_polish_measure(
+            upload_id=uid,
+            job_id=jid,
+            target_lufs=target_lufs,
+            true_peak_db=true_peak_db,
+            tolerance_lu=tolerance_lu,
+        )
+
+    @server.tool()
+    def audio_polish_normalize(
+        upload_id: str | None = None,
+        job_id: str | None = None,
+        target_lufs: float = -14.0,
+        true_peak_db: float = -1.5,
+        tolerance_lu: float = 1.0,
+        output_format: Literal["auto", "wav", "mp4", "m4a"] = "auto",
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue two-pass EBU R128 loudness normalization (-14 LUFS +/- 1.0) on an owned upload or job."""
+        uid = _validate_uuid(upload_id, "upload_id") if upload_id else None
+        jid = _validate_uuid(job_id, "job_id") if job_id else None
+        return make_client().audio_polish_normalize(
+            upload_id=uid,
+            job_id=jid,
+            target_lufs=target_lufs,
+            true_peak_db=true_peak_db,
+            tolerance_lu=tolerance_lu,
+            output_format=output_format,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def audio_polish_denoise(
+        upload_id: str | None = None,
+        job_id: str | None = None,
+        backend: Literal["auto", "rnnoise", "deepfilternet", "fft", "nlmeans"] = "auto",
+        noise_floor_db: float = -25.0,
+        mix: float = 1.0,
+        highpass_hz: int = 80,
+        normalize: bool = True,
+        target_lufs: float = -14.0,
+        output_format: Literal["auto", "wav", "mp4", "m4a"] = "auto",
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue process-isolated speech noise removal (RNNoise / DeepFilterNet / FFT) on an owned upload or job."""
+        uid = _validate_uuid(upload_id, "upload_id") if upload_id else None
+        jid = _validate_uuid(job_id, "job_id") if job_id else None
+        return make_client().audio_polish_denoise(
+            upload_id=uid,
+            job_id=jid,
+            backend=backend,
+            noise_floor_db=noise_floor_db,
+            mix=mix,
+            highpass_hz=highpass_hz,
+            normalize=normalize,
+            target_lufs=target_lufs,
+            output_format=output_format,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def audio_polish_waveform(
+        upload_id: str,
+        background_upload_id: str | None = None,
+        background_hex: str = "#0B1020",
+        video_width: int = 1080,
+        video_height: int = 1920,
+        waveform_enabled: bool = True,
+        waveform: dict | None = None,
+        fps: Literal[24, 25, 30, 60] = 30,
+        normalize: bool = True,
+        denoise: bool = False,
+        denoise_backend: Literal["auto", "rnnoise", "deepfilternet", "fft", "nlmeans"] = "auto",
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue an audio-led 9:16 H.264/AAC MP4 render with optional waveform overlay and -14 LUFS norm."""
+        uid = _validate_uuid(upload_id, "upload_id")
+        bg_uid = _validate_uuid(background_upload_id, "background_upload_id") if background_upload_id else None
+        return make_client().audio_polish_waveform(
+            uid,
+            background_upload_id=bg_uid,
+            background_hex=background_hex,
+            video_width=video_width,
+            video_height=video_height,
+            waveform_enabled=waveform_enabled,
+            waveform=waveform,
+            fps=fps,
+            normalize=normalize,
+            denoise=denoise,
+            denoise_backend=denoise_backend,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def audio_polish_verify(job_id: str) -> dict:
+        """Read verify.json (including loudnorm telemetry) for a tenant-owned finished job."""
+        return make_client().audio_polish_verify(_validate_uuid(job_id, "job_id"))
+
     return server
 
 

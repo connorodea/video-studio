@@ -346,6 +346,17 @@ The server registers **196 tools** (expanded from the original 46). Every REST r
 | `POST /v1/glossaries/terms` | `upsert_glossary_terms` | Covered |
 | `DELETE /v1/glossaries/terms/{src}` | `delete_glossary_term` | Covered |
 
+### Audio Polish
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/audio-polish/capabilities` | `audio_polish_capabilities` | Covered |
+| `POST /v1/audio-polish/measure` | `audio_polish_measure` | Covered |
+| `POST /v1/audio-polish/normalize` | `audio_polish_normalize` | Covered |
+| `POST /v1/audio-polish/denoise` | `audio_polish_denoise` | Covered |
+| `POST /v1/audio-polish/waveform` | `audio_polish_waveform` | Covered |
+| `GET /v1/audio-polish/jobs/{job_id}/verify` | `audio_polish_verify` | Covered |
+
 ### Intentionally Excluded Routes
 
 | Route family | Reason excluded from MCP |

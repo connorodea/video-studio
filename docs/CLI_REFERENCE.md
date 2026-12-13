@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **359** `video-studio` commands.
+Auto-generated reference for all **366** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -52,6 +52,7 @@ Global flags work both before and after any subcommand.
 | [`anim`](#anim) | 9 | Character explainer cartoon: plan, voice, timing, bind and validate stages |
 | [`ask`](#ask) | 1 | Talk to the agent: it writes scripts and makes videos for you |
 | [`assets`](#assets) | 3 | The B-roll clip library that videos match against the narration |
+| [`audio`](#audio) | 7 | Audio polish: -14 LUFS loudness normalization, process-isolated denoise, and waveform overlay |
 | [`auth`](#auth) | 4 | Account authentication helpers (me, verify-email, password reset) |
 | [`batch`](#batch) | 1 | Render one video per line of a text file, with a live table |
 | [`batches`](#batches) | 1 | Inspect batch campaigns |
@@ -839,6 +840,146 @@ video-studio assets upload input.mp4 --json
 | `--tags` | `string` | no | `` | — | comma-separated words B-roll matches on |
 | `--license` | `string` | no | `` | — | shown in the video's credits |
 | `--author` | `string` | no | `` | — | — |
+
+
+## audio
+
+Audio polish: -14 LUFS loudness normalization, process-isolated denoise, and waveform overlay
+
+### `video-studio audio capabilities`
+
+Show available denoise, loudnorm, and waveform backends
+
+```bash
+video-studio audio capabilities --json
+```
+
+No command-specific arguments.
+
+### `video-studio audio denoise`
+
+Process-isolated speech noise removal (RNNoise, DeepFilterNet, or FFT)
+
+```bash
+video-studio audio denoise --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--upload-id` | `string` | no | — | — | ready upload UUID |
+| `--job-id` | `string` | no | — | — | succeeded job UUID |
+| `--backend` | `string` | no | `auto` | `auto`, `rnnoise`, `deepfilternet`, `fft`, `nlmeans` | denoise engine |
+| `--noise-floor` | `number` | no | `-25.0` | — | FFT noise floor in dB [-80..-20] |
+| `--mix` | `number` | no | `1.0` | — | RNNoise wet mix (0..1] |
+| `--highpass-hz` | `integer` | no | `80` | — | high-pass cutoff Hz [20..400] |
+| `--no-normalize` | `boolean` | no | `false` | — | skip post-denoise -14 LUFS normalization |
+| `--target-lufs` | `number` | no | `-14.0` | — | post-denoise target LUFS (default: -14.0) |
+| `--true-peak` | `number` | no | `-1.5` | — | true-peak ceiling in dBTP (default: -1.5) |
+| `--tolerance` | `number` | no | `1.0` | — | pass tolerance in LU (default: 1.0) |
+| `--output-format` | `string` | no | `auto` | `auto`, `wav`, `mp4`, `m4a` | output container format |
+| `--wait` | `boolean` | no | `false` | — | wait for the job to finish before returning |
+| `--wait-timeout` | `number` | no | `300.0` | — | max seconds to wait with --wait |
+| `--download`, `-o` | `string` | no | — | — | wait and download the output artifact to PATH |
+| `--yes` | `boolean` | no | `false` | — | overwrite existing --download target without prompting |
+
+### `video-studio audio download`
+
+Download an output artifact from a finished audio-polish job
+
+```bash
+video-studio audio download <job-id> <filename> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | finished audio-polish job UUID |
+| `filename` | `string` | yes | — | — | artifact filename (e.g. output.mp4, output.wav, verify.json) |
+| `-o`, `--out` | `string` | yes | — | — | destination file path |
+| `--yes` | `boolean` | no | `false` | — | overwrite destination file if it exists |
+
+### `video-studio audio measure`
+
+Measure EBU R128 integrated loudness on an owned upload or job
+
+```bash
+video-studio audio measure --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--upload-id` | `string` | no | — | — | ready upload UUID |
+| `--job-id` | `string` | no | — | — | succeeded job UUID |
+| `--target-lufs` | `number` | no | `-14.0` | — | reference loudness target in LUFS (default: -14.0) |
+| `--true-peak` | `number` | no | `-1.5` | — | true-peak ceiling in dBTP (default: -1.5) |
+| `--tolerance` | `number` | no | `1.0` | — | pass tolerance in LU (default: 1.0) |
+
+### `video-studio audio normalize`
+
+Normalize audio loudness to -14 LUFS (+/- 1 LU) and record verify.json
+
+```bash
+video-studio audio normalize --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--upload-id` | `string` | no | — | — | ready upload UUID |
+| `--job-id` | `string` | no | — | — | succeeded job UUID |
+| `--target-lufs` | `number` | no | `-14.0` | — | integrated target in LUFS (default: -14.0) |
+| `--true-peak` | `number` | no | `-1.5` | — | true-peak ceiling in dBTP (default: -1.5) |
+| `--tolerance` | `number` | no | `1.0` | — | pass tolerance in LU (default: 1.0) |
+| `--output-format` | `string` | no | `auto` | `auto`, `wav`, `mp4`, `m4a` | output container format |
+| `--wait` | `boolean` | no | `false` | — | wait for the job to finish before returning |
+| `--wait-timeout` | `number` | no | `300.0` | — | max seconds to wait with --wait |
+| `--download`, `-o` | `string` | no | — | — | wait and download the output artifact to PATH |
+| `--yes` | `boolean` | no | `false` | — | overwrite existing --download target without prompting |
+
+### `video-studio audio verify`
+
+Inspect verify.json (including loudnorm telemetry) for a finished job
+
+```bash
+video-studio audio verify <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | finished job UUID |
+
+### `video-studio audio waveform`
+
+Render an audio-led 9:16 MP4 with optional waveform overlay and -14 LUFS norm
+
+```bash
+video-studio audio waveform <upload-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `upload_id` | `string` | yes | — | — | ready audio upload UUID |
+| `--background-upload-id` | `string` | no | — | — | optional ready image or video upload UUID |
+| `--background-hex` | `string` | no | `#0B1020` | — | solid canvas hex color (#RRGGBB) |
+| `--width` | `integer` | no | `1080` | — | output video width (even integer, default: 1080) |
+| `--height` | `integer` | no | `1920` | — | output video height (even integer, default: 1920) |
+| `--fps` | `integer` | no | `30` | `24`, `25`, `30`, `60` | frame rate (default: 30) |
+| `--no-waveform` | `boolean` | no | `false` | — | omit the waveform overlay (canvas/background only) |
+| `--wf-width` | `integer` | no | `960` | — | waveform width (default: 960) |
+| `--wf-height` | `integer` | no | `220` | — | waveform height (default: 220) |
+| `--wf-mode` | `string` | no | `cline` | `cline`, `line`, `p2p`, `point` | FFmpeg showwaves mode |
+| `--wf-color` | `string` | no | `#38BDF8` | — | waveform hex color (#RRGGBB) |
+| `--wf-opacity` | `number` | no | `0.9` | — | waveform opacity (0..1] |
+| `--wf-position` | `string` | no | `bottom` | `bottom`, `center`, `top` | vertical anchor |
+| `--wf-margin-y` | `integer` | no | `260` | — | vertical margin in pixels |
+| `--no-normalize` | `boolean` | no | `false` | — | skip -14 LUFS loudness normalization |
+| `--denoise` | `boolean` | no | `false` | — | apply process-isolated denoise before rendering |
+| `--denoise-backend` | `string` | no | `auto` | `auto`, `rnnoise`, `deepfilternet`, `fft`, `nlmeans` | denoise engine |
+| `--denoise-noise-floor` | `number` | no | `-25.0` | — | FFT noise floor in dB [-80..-20] |
+| `--denoise-mix` | `number` | no | `1.0` | — | RNNoise wet mix (0..1] |
+| `--denoise-highpass-hz` | `integer` | no | `80` | — | high-pass cutoff Hz [20..400] |
+| `--wait` | `boolean` | no | `false` | — | wait for the job to finish before returning |
+| `--wait-timeout` | `number` | no | `300.0` | — | max seconds to wait with --wait |
+| `--download`, `-o` | `string` | no | — | — | wait and download the output artifact to PATH |
+| `--yes` | `boolean` | no | `false` | — | overwrite existing --download target without prompting |
 
 
 ## auth

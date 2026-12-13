@@ -1043,6 +1043,37 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             },
         )
 
+    # Audio polish (VS-08-010)
+    if path == "/v1/audio-polish/capabilities":
+        return httpx.Response(
+            200,
+            json={
+                "ffmpeg": True,
+                "ffprobe": True,
+                "loudnorm": {"available": True, "default_target_lufs": -14.0, "default_tolerance_lu": 1.0},
+                "denoise_backends": {"fft": {"available": True, "license": "LGPL-2.1-or-later"}},
+            },
+        )
+    if path == "/v1/audio-polish/measure":
+        return httpx.Response(
+            200,
+            json={
+                "source_kind": "upload",
+                "source_id": "11111111-1111-4111-8111-111111111111",
+                "filename": "voice.wav",
+                "loudness": {"input_i_lufs": -14.1, "within_tolerance": True},
+            },
+        )
+    if path in ("/v1/audio-polish/normalize", "/v1/audio-polish/denoise", "/v1/audio-polish/waveform"):
+        return httpx.Response(202, json=job_obj)
+    if path.startswith("/v1/audio-polish/jobs/") and path.endswith("/verify"):
+        return httpx.Response(
+            200,
+            json={"loudnorm": {"target_lufs": -14.0, "measured_output_i_lufs": -14.02, "within_tolerance": True}},
+        )
+    if path.startswith("/v1/audio-polish/jobs/") and "/files/" in path:
+        return httpx.Response(200, content=b"RIFF-audio")
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -1635,6 +1666,29 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("render-templates preview", lambda f: ["render-templates", "preview", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates render", lambda f: ["render-templates", "render", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates batch", lambda f: ["render-templates", "batch", "tpl1", str(f["template_rows"]), "--json"]),
+    # Audio polish (VS-08-010)
+    ("audio capabilities", lambda f: ["audio", "capabilities", "--json"]),
+    ("audio measure", lambda f: ["audio", "measure", "--upload-id", "11111111-1111-4111-8111-111111111111", "--json"]),
+    (
+        "audio normalize",
+        lambda f: ["audio", "normalize", "--upload-id", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    ("audio denoise", lambda f: ["audio", "denoise", "--upload-id", "11111111-1111-4111-8111-111111111111", "--json"]),
+    ("audio waveform", lambda f: ["audio", "waveform", "11111111-1111-4111-8111-111111111111", "--json"]),
+    ("audio verify", lambda f: ["audio", "verify", "22222222-2222-4222-8222-222222222222", "--json"]),
+    (
+        "audio download",
+        lambda f: [
+            "audio",
+            "download",
+            "22222222-2222-4222-8222-222222222222",
+            "output.wav",
+            "-o",
+            str(f["dl"]),
+            "--yes",
+            "--json",
+        ],
+    ),
 ]
 
 

@@ -113,6 +113,14 @@ LOCALIZE_AND_DUB_TOOLS = {
     "delete_glossary_term",
 }  # fmt: skip
 RENDER_SPEC_TOOLS = {"validate_render_spec", "estimate_render_spec", "create_render"}
+AUDIO_POLISH_TOOLS = {
+    "audio_polish_capabilities",
+    "audio_polish_measure",
+    "audio_polish_normalize",
+    "audio_polish_denoise",
+    "audio_polish_waveform",
+    "audio_polish_verify",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -125,6 +133,7 @@ TOOLS = (
     | MODEL3D_TOOLS
     | LOCALIZE_AND_DUB_TOOLS
     | RENDER_SPEC_TOOLS
+    | AUDIO_POLISH_TOOLS
 )
 
 

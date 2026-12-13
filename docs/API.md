@@ -3178,3 +3178,47 @@ Merge typed `{{merge}}` variables into an owned template and enqueue one determi
 ### `POST /v1/render-templates/{template_id}/batch`
 
 Stamp JSON `rows[]` or `csv` text (1–100 rows) through an owned render template and enqueue one `timeline_render` job per valid row (`202 Accepted`; supports `Idempotency-Key`, `409` on key mismatch, `429` when batch exceeds quota, `404` cross-tenant).
+
+## Audio polish
+
+### `GET /v1/audio-polish/capabilities`
+
+Report available audio polish engines on this server: FFmpeg/FFprobe availability, EBU R128 loudnorm defaults (`-14.0 LUFS`, `±1.0 LU`, `-1.5 dBTP`), waveform overlay options, and process-isolated speech denoise backends (`rnnoise` BSD-3-Clause, `deepfilternet` MIT/Apache-2.0, `fft` LGPL, `nlmeans` LGPL).
+
+Responses: `200` — capabilities JSON object; `401` — unauthorized.
+
+### `POST /v1/audio-polish/measure`
+
+Measure EBU R128 integrated loudness (`input_i_lufs`, `input_true_peak_dbtp`, `input_lra_lu`, `is_silent`, `within_tolerance`) on a tenant-owned ready upload (`upload_id`) or succeeded job (`job_id`) in a bounded CPU slot.
+
+Responses: `200` — loudness measurement; `404` — unknown or cross-tenant upload/job; `409` — upload not ready or job not succeeded; `422` — validation error or unreadable media; `429` — CPU concurrency limit reached.
+
+### `POST /v1/audio-polish/normalize`
+
+Queue two-pass EBU R128 loudness normalization (default `-14.0 LUFS ± 1.0 LU`, `-1.5 dBTP`) on a tenant-owned ready upload (`upload_id`) or succeeded job (`job_id`). Produces normalized media (`output.wav` / `output.mp4` / `output.m4a`) and `verify.json` containing the FFmpeg `loudnorm` measurement. Supports `Idempotency-Key`.
+
+Responses: `202` — `JobOut`; `404` — unknown or cross-tenant upload/job; `409` — upload not ready, job not succeeded, or idempotency conflict; `422` — validation error.
+
+### `POST /v1/audio-polish/denoise`
+
+Queue process-isolated speech noise removal (`backend`: `auto`, `rnnoise` BSD-3-Clause via FFmpeg `arnndn`, `deepfilternet` MIT/Apache-2.0 via isolated `deepFilter`/`python -I`, `fft` via `afftdn`, or `nlmeans` via `anlmdn`) with optional post-denoise `-14 LUFS` normalization (`normalize: true`) and `verify.json`. Supports `Idempotency-Key`.
+
+Responses: `202` — `JobOut`; `404` — unknown or cross-tenant upload/job; `409` — not ready/succeeded or idempotency conflict; `422` — validation error; `503` — explicitly requested backend unavailable on this server.
+
+### `POST /v1/audio-polish/waveform`
+
+Queue an audio-led H.264/AAC MP4 render (default `1080x1920@30fps`) from a tenant-owned audio upload (`upload_id`), with optional `waveform_enabled` (`showwaves` overlay over solid `background_hex` or tenant-owned image/video `background_upload_id`), optional process-isolated denoise, and `-14 LUFS` loudness normalization recorded in `verify.json`. Supports `Idempotency-Key`.
+
+Responses: `202` — `JobOut`; `404` — unknown or cross-tenant audio/background upload; `409` — upload not ready or idempotency conflict; `422` — validation error (hex color, odd dimensions, waveform larger than frame); `503` — requested denoise backend unavailable.
+
+### `GET /v1/audio-polish/jobs/{job_id}/verify`
+
+Return the parsed `verify.json` (including FFmpeg `loudnorm` telemetry) for a tenant-owned succeeded job.
+
+Responses: `200` — `verify.json` object; `404` — unknown, purged, missing `verify.json`, or cross-tenant job; `409` — job has not succeeded.
+
+### `GET /v1/audio-polish/jobs/{job_id}/files/{filename}`
+
+Download a produced output artifact (`output.mp4`, `output.wav`, `output.m4a`, or `verify.json`) from a tenant-owned succeeded audio-polish job.
+
+Responses: `200` — binary/JSON file; `404` — unknown file, traversal path, unknown/purged job, or cross-tenant job; `409` — job has not succeeded.

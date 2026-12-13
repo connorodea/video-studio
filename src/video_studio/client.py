@@ -2339,3 +2339,151 @@ class Client:
                 headers=headers,
             )
         )
+
+    # ---------- Audio polish (VS-08-010) ----------
+
+    def audio_polish_capabilities(self) -> dict:
+        """Report available audio polish backends (loudnorm, RNNoise, DeepFilterNet, showwaves)."""
+        return self._check(self.http.get("/v1/audio-polish/capabilities"))
+
+    def audio_polish_measure(
+        self,
+        *,
+        upload_id: str | None = None,
+        job_id: str | None = None,
+        target_lufs: float = -14.0,
+        true_peak_db: float = -1.5,
+        tolerance_lu: float = 1.0,
+    ) -> dict:
+        """Measure EBU R128 loudness on an owned upload or finished job."""
+        body: dict = {
+            "target_lufs": target_lufs,
+            "true_peak_db": true_peak_db,
+            "tolerance_lu": tolerance_lu,
+        }
+        if upload_id is not None:
+            body["upload_id"] = upload_id
+        if job_id is not None:
+            body["job_id"] = job_id
+        return self._check(self.http.post("/v1/audio-polish/measure", json=body))
+
+    def audio_polish_normalize(
+        self,
+        *,
+        upload_id: str | None = None,
+        job_id: str | None = None,
+        target_lufs: float = -14.0,
+        true_peak_db: float = -1.5,
+        tolerance_lu: float = 1.0,
+        output_format: str = "auto",
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue two-pass EBU R128 loudness normalization (-14 LUFS +/- 1.0) on an owned upload or job."""
+        body: dict = {
+            "target_lufs": target_lufs,
+            "true_peak_db": true_peak_db,
+            "tolerance_lu": tolerance_lu,
+            "output_format": output_format,
+        }
+        if upload_id is not None:
+            body["upload_id"] = upload_id
+        if job_id is not None:
+            body["job_id"] = job_id
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/audio-polish/normalize", json=body, headers=headers))
+
+    def audio_polish_denoise(
+        self,
+        *,
+        upload_id: str | None = None,
+        job_id: str | None = None,
+        backend: str = "auto",
+        noise_floor_db: float = -25.0,
+        mix: float = 1.0,
+        highpass_hz: int = 80,
+        normalize: bool = True,
+        target_lufs: float = -14.0,
+        true_peak_db: float = -1.5,
+        tolerance_lu: float = 1.0,
+        output_format: str = "auto",
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue process-isolated speech noise removal on an owned upload or job."""
+        body: dict = {
+            "backend": backend,
+            "noise_floor_db": noise_floor_db,
+            "mix": mix,
+            "highpass_hz": highpass_hz,
+            "normalize": normalize,
+            "target_lufs": target_lufs,
+            "true_peak_db": true_peak_db,
+            "tolerance_lu": tolerance_lu,
+            "output_format": output_format,
+        }
+        if upload_id is not None:
+            body["upload_id"] = upload_id
+        if job_id is not None:
+            body["job_id"] = job_id
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/audio-polish/denoise", json=body, headers=headers))
+
+    def audio_polish_waveform(
+        self,
+        upload_id: str,
+        *,
+        background_upload_id: str | None = None,
+        background_hex: str = "#0B1020",
+        video_width: int = 1080,
+        video_height: int = 1920,
+        waveform_enabled: bool = True,
+        waveform: dict | None = None,
+        fps: int = 30,
+        normalize: bool = True,
+        denoise: bool = False,
+        denoise_backend: str = "auto",
+        denoise_noise_floor_db: float = -25.0,
+        denoise_mix: float = 1.0,
+        denoise_highpass_hz: int = 80,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue an audio-led MP4 render with optional waveform overlay, denoise, and -14 LUFS loudness norm."""
+        body: dict = {
+            "upload_id": upload_id,
+            "background_hex": background_hex,
+            "video_width": video_width,
+            "video_height": video_height,
+            "waveform_enabled": waveform_enabled,
+            "fps": fps,
+            "normalize": normalize,
+            "denoise": denoise,
+            "denoise_backend": denoise_backend,
+            "denoise_noise_floor_db": denoise_noise_floor_db,
+            "denoise_mix": denoise_mix,
+            "denoise_highpass_hz": denoise_highpass_hz,
+        }
+        if background_upload_id is not None:
+            body["background_upload_id"] = background_upload_id
+        if waveform is not None:
+            body["waveform"] = waveform
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/audio-polish/waveform", json=body, headers=headers))
+
+    def audio_polish_verify(self, job_id: str) -> dict:
+        """Read verify.json (including loudnorm telemetry) for a tenant-owned finished job."""
+        return self._check(self.http.get(f"/v1/audio-polish/jobs/{quote(str(job_id), safe='')}/verify"))
+
+    def audio_polish_download_file(self, job_id: str, filename: str, dest: Path) -> Path:
+        """Download one artifact from a tenant-owned finished audio-polish job."""
+        url = f"/v1/audio-polish/jobs/{quote(str(job_id), safe='')}/files/{quote(str(filename), safe='')}"
+        dest_path = Path(dest)
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.http.stream("GET", url) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            part = dest_path.with_suffix(dest_path.suffix + ".part")
+            with part.open("wb") as handle:
+                for chunk in r.iter_bytes():
+                    handle.write(chunk)
+            part.replace(dest_path)
+        return dest_path
