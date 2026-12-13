@@ -1036,3 +1036,62 @@ class Client:
             body["rights_attestation"] = rights_attestation
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         return self._check(self.http.post(f"/v1/tools/{quote(name, safe='')}/runs", json=body, headers=headers))
+
+    # ---------- 3D modeling (Sculta) ----------
+
+    def model3d_status(self) -> dict:
+        return self._check(self._get("/v1/model3d/status"))
+
+    def model3d_eval(
+        self,
+        pipe_source: str,
+        *,
+        outputs: list[str] | None = None,
+        strict: bool = True,
+        critique: bool = False,
+        scene: bool = False,
+        view: str = "quad",
+        size: int = 512,
+        unit: str = "m",
+        timeout_s: float = 30.0,
+    ) -> dict:
+        body = {
+            "pipe_source": pipe_source,
+            "outputs": ["glb", "png", "svg"] if outputs is None else list(outputs),
+            "strict": strict,
+            "critique": critique,
+            "scene": scene,
+            "view": view,
+            "size": size,
+            "unit": unit,
+            "timeout_s": timeout_s,
+        }
+        return self._check(self.http.post("/v1/model3d/eval", json=body, timeout=max(timeout_s + 15.0, 30.0)))
+
+    def model3d_shot(
+        self,
+        glb_bytes: bytes,
+        *,
+        move: str = "turntable",
+        lighting: str = "studio",
+        seconds: float = 6.0,
+        width: int = 1080,
+        height: int = 1080,
+        fps: int = 30,
+        background: str = "#0f141e",
+        timeout_s: float = 180.0,
+    ) -> dict:
+        import base64
+
+        body = {
+            "glb_b64": base64.b64encode(glb_bytes).decode("ascii"),
+            "move": move,
+            "lighting": lighting,
+            "seconds": seconds,
+            "width": width,
+            "height": height,
+            "fps": fps,
+            "background": background,
+            "timeout_s": timeout_s,
+        }
+        return self._check(self.http.post("/v1/model3d/shot", json=body, timeout=max(timeout_s + 30.0, 60.0)))

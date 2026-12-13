@@ -106,6 +106,7 @@ FILM_TOOLS = {
     "preview_shot_frame", "approve_shot_frame", "render_shot_from_gate",
 }  # fmt: skip
 MEDIA_TOOLS = {"tools_list", "tools_run"}
+MODEL3D_TOOLS = {"model3d_status", "model3d_eval", "model3d_shot"}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -115,6 +116,7 @@ TOOLS = (
     | CHANNEL_AND_PUB_TOOLS
     | FILM_TOOLS
     | MEDIA_TOOLS
+    | MODEL3D_TOOLS
 )
 
 

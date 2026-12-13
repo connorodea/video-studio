@@ -12,6 +12,7 @@
     "database": "PostgreSQL",
     "queue": "Celery Redis",
     "renderer": "FFmpeg",
+    "modeling_3d": "Sculta v0.4.6 (external GPL-3.0 subprocess, used instead of Blender) + Three.js r158 (MIT, headless Chromium)",
     "speech": "Piper/Chatterbox subject to model licenses",
     "asr": "faster-whisper",
     "storage": "S3-compatible"
@@ -52,6 +53,12 @@
       "url": "https://github.com/IgorShadurin/app.yumcut.com",
       "role": "UX reference only",
       "gate": "do not reuse commercially without authorization"
+    },
+    {
+      "name": "Sculta",
+      "url": "https://github.com/wrong-nebula/sculta",
+      "role": "headless 3D modeling engine (replaces Blender for 3D work; Connor 2026-12-12)",
+      "gate": "GPL-3.0-or-later: never vendor, copy, link or import; invoke only as unmodified external subprocess pinned at v0.4.6 with SHA-256 verification (see THIRD_PARTY_NOTICES.md and docs/3D.md)"
     }
   ],
   "agent_rules": [
@@ -3038,6 +3045,28 @@
         "A video below the bar is marked needs_review and cannot be published; the bar is derived from the profile and the director gates, not a constant",
         "Publication requires explicit human approval (existing approve step); the scorecard is shown in the dashboard job page",
         "Quality over volume: no batch or schedule path can bypass the gate"
+      ]
+    },
+    {
+      "priority": "P2",
+      "effort": "M",
+      "points": 5,
+      "id": "VS-15-013",
+      "title": "3D modeling and camera shots via external Sculta (replaces Blender) + Three.js headless Chromium",
+      "phase": "P12",
+      "status": "In Review",
+      "dependencies": [],
+      "todoist_id": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence": [
+        "2026-12-12 (branch feat/sculta-3d): Connor directed using Sculta (GPL-3.0, pinned v0.4.6) instead of Blender for 3D work; no earlier tasks in plan.json referenced Blender. Implemented sandboxed subprocess client (src/video_studio/sculta.py), /v1/model3d/{status,eval,shot} API, video-studio model3d CLI, model3d_{status,eval,shot} MCP tools, Three.js GLB shot renderer on existing graphics/render.py, THIRD_PARTY_NOTICES.md, Dockerfile, and docs/3D.md."
+      ],
+      "acceptance": [
+        "GPL-3.0 boundary: Sculta is never vendored, copied, linked or imported; invoked only as an unmodified external executable pinned at v0.4.6 with SHA-256 checksum recorded in THIRD_PARTY_NOTICES.md and installed separately in Dockerfile",
+        "src/video_studio/sculta.py evaluates Sculta-Pipe text in a sandboxed subprocess (no shell, tmp dir, CPU/file/memory/time limits) and returns GLB/PNG/SVG bytes plus parsed inspect/lint JSON",
+        "3D shots render GLB PBR materials in the existing sandboxed headless-Chromium renderer (graphics/render.py + vendored MIT three.min.js) for turntable, dolly, orbit and reveal camera moves into deterministic H.264 MP4s",
+        "Authenticated API (/v1/model3d/*), CLI (video-studio model3d), and MCP tools (model3d_eval, model3d_shot, model3d_status) with tests for flange eval, shell injection rejection, and 3s 1080x1080 turntable MP4 ffprobe verification; the 3D shot is a square, silent clip (no audio, captions or 9:16 output, see docs/3D.md)"
       ]
     }
   ],

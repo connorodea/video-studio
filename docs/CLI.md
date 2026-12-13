@@ -595,3 +595,17 @@ video-studio tools run clip-merge --in a.mp4 --in b.mp4 --param crossfade_s=0.5 
 ```
 
 `--in` accepts local files (uploaded automatically in remote mode), upload UUIDs, tenant asset names, or public `https://` URLs, and may be repeated with or without explicit `KEY=` prefixes (`--in video_a=a.mp4 --in video_b=b.mp4`). `--param KEY=VALUE` parses JSON literals (numbers, booleans, arrays) with string fallback; `--params` accepts a JSON object or `@file.json`. All `tools` subcommands support `--json` for single-document stdout output and exit non-zero on error.
+
+## 3D modeling and shots (`model3d`)
+
+Generate 3D models from Sculta-Pipe text (using the external GPL-3.0 Sculta engine on the server, instead of Blender) and render deterministic Three.js camera shots through the sandboxed headless-Chromium renderer. Every subcommand calls the authenticated HTTP API (`/v1/model3d/*`), supports `--json` for single-document machine output, never prompts when `--yes` or non-TTY, and exits non-zero on error. See [docs/3D.md](3D.md).
+
+```bash
+video-studio model3d status --json
+video-studio model3d eval flange.pipe --out flange.glb --render flange.png --draw flange.svg --json
+video-studio model3d shot flange.glb --move turntable --lighting studio --seconds 6 -o shot.mp4 --json
+```
+
+- `model3d status [--json]`: checks server availability for external Sculta and headless Chromium.
+- `model3d eval <file.pipe|-> [--out x.glb] [--render x.png] [--draw x.svg] [--strict|--no-strict] [--critique] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] [--unit m|cm|mm|um|in|ft] [--timeout 30] [--yes] [--json]`: evaluates Sculta-Pipe source, saves requested artifacts atomically, and outputs parsed `inspect` and `lint` JSON.
+- `model3d shot <file.glb> [--move turntable|dolly|orbit|reveal] [--lighting studio|dramatic|warm|cool|flat] [--seconds 6] [--width 1080] [--height 1080] [--fps 30] [--background #0f141e] -o shot.mp4 [--yes] [--json]`: renders a deterministic H.264 MP4 camera shot with PBR materials from the GLB. The shot is square (1:1) and silent, with no captions or audio; see [3D output scope](3D.md#output-scope-of-3d-shots).
