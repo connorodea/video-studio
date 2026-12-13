@@ -33,6 +33,15 @@ def _no_leftover_claims(request):
             )
 
 
+@pytest.fixture(autouse=True)
+def _quality_gate_open(monkeypatch):
+    """These tests cover social platform accounts, scheduling, upload outcomes and polling. Publications here have no
+    job, so no scorecard; the quality gate (VS-15-007) is tested in test_scorecard.py."""
+    from video_studio import scorecard
+
+    monkeypatch.setattr(scorecard, "publication_block", lambda *args, **kwargs: None)
+
+
 @pytest.fixture
 def video(tmp_path):
     p = tmp_path / "final.mp4"
@@ -514,3 +523,17 @@ def test_a_platform_account_is_per_channel_and_per_tenant(make_tenant, video):
         assert social.account(db, uuid.UUID(tenant_b), b, "tiktok") is None
         assert social.account(db, uuid.UUID(tenant_a), a, "tiktok") is not None
         assert db.query(ChannelPlatformAccount).filter_by(channel_profile_id=b).count() == 0
+
+
+def test_a_blocked_scorecard_is_refused_before_social_send(tenant, video, monkeypatch):
+    from video_studio import scorecard
+
+    _, profile_id = tenant
+    _connect(profile_id)
+    pub_id = _approved(profile_id, video)
+    monkeypatch.setattr(scorecard, "publication_block", lambda *args, **kwargs: "reviewer rejected this video")
+    rec = Recorder()
+    assert _publish(rec) == (pub_id, S.AWAITING_REVIEW)
+    assert rec.published == []
+    state, _, _, kind, _ = _state(pub_id)
+    assert state == S.AWAITING_REVIEW and kind == "needs_review"

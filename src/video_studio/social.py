@@ -21,7 +21,8 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from video_studio import publisher
+from video_studio import publisher, scorecard
+from video_studio.config import get_settings
 from video_studio.db import ChannelPlatformAccount, ChannelProfile, Publication, utcnow
 from video_studio.db import PublicationState as S
 from video_studio.publications import PublicationError, metadata_of, sha256_file
@@ -244,6 +245,10 @@ def run_upload(
             refusal = ("artifact_changed", "the video file changed or disappeared after approval")
         elif row is None or row.account_name != (pub.meta or {}).get("destination_account"):
             refusal = ("destination_changed", f"the {label(platform)} account for this channel changed after approval")
+        elif blocked := scorecard.publication_block(
+            get_settings().data_dir, pub.tenant_id, pub.job_id, pub.approved_artifact_sha256 or ""
+        ):
+            refusal = ("needs_review", blocked[:500])
         if refusal:
             pub.state = S.AWAITING_REVIEW
             pub.approved_metadata_version = pub.approved_artifact_sha256 = pub.approved_at = None
