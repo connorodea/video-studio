@@ -708,6 +708,7 @@ class Client:
             trailing = _flush(event_id, event_type, data_lines)
             if trailing is not None:
                 yield trailing
+
     # ---------- mcp parity helpers ----------
 
     def preset(self, preset_id: str) -> dict:
