@@ -34,6 +34,18 @@ from video_studio.db import (
 from video_studio.edits import EditRequest
 from video_studio.estimate import JobEstimateOut, estimate_job_plan
 from video_studio.observability import RequestContextMiddleware, audit, bind, configure_logging, render_prometheus
+from video_studio.source_inputs import (
+    ArticleUrlSource,
+    AudioUploadSource,
+    PdfUploadSource,
+    SocialPostSource,
+    SourceInput,
+    SourceInputSpec,
+    SourceInputValidationError,
+    extract_social_post_source,
+    source_default_topic,
+    validate_article_url,
+)
 from video_studio.storage import (
     DOWNLOADABLE,
     SigningError,
@@ -330,6 +342,8 @@ class JobCreate(BaseModel):
     visuals: Visuals = None
     # Narrate with this audio upload (POST /v1/uploads, kind "audio") instead of text-to-speech.
     voiceover_upload_id: uuid.UUID | None = None
+    # Multimodal source input (VS-08-011): article URL, PDF upload, social post text, or audio upload.
+    source: SourceInput | None = None
     # Generated videos only (uploads use captions.style). None keeps the template's own captions; burned-in
     # captions are always on.
     caption_style: str | None = Field(default=None, description="a caption style id from GET /v1/caption-styles")
@@ -384,8 +398,17 @@ class JobCreate(BaseModel):
 
     @model_validator(mode="after")
     def _one_source(self) -> "JobCreate":
-        if self.source_upload_id is None and self.topic is None:
-            raise ValueError("give a topic, or a source_upload_id to caption an uploaded video")
+        if self.source_upload_id is None and self.topic is None and self.source is None:
+            raise ValueError("give a topic, a source, or a source_upload_id to caption an uploaded video")
+        if self.source is not None:
+            if self.source_upload_id is not None:
+                raise ValueError("source cannot be combined with source_upload_id")
+            if self.script is not None:
+                raise ValueError("source generates its own script; leave out script")
+            if self.voiceover_upload_id is not None:
+                raise ValueError("source cannot be combined with voiceover_upload_id")
+            if self.source.kind == "audio" and (self.voice is not None or self.speed is not None):
+                raise ValueError("voice and speed do not apply to an audio source job")
         if self.source_upload_id is None and self.captions is not None:
             raise ValueError("captions options apply only to a job with a source_upload_id")
         if self.source_upload_id is not None and self.script is not None:
@@ -436,6 +459,12 @@ class JobCreate(BaseModel):
             "visuals": self.visuals,
         }
         return {k: v for k, v in opts.items() if v is not None}
+
+    def source_options(self) -> dict:
+        """Serialized multimodal source spec when `source` is provided."""
+        if self.source is None:
+            return {}
+        return {"source": self.source.model_dump(mode="json", exclude_none=True)}
 
     def look_options(self) -> dict:
         """The job's stored look: only what differs from the defaults, so existing jobs keep the same options."""
@@ -704,7 +733,12 @@ def create_job(
             if body.channel_id is not None:
                 # Compare against the profile version the first request used, not one edited since.
                 _apply_channel(db, tenant_id, body, version=(existing.options or {}).get("channel", {}).get("version"))
-            if existing.topic != body.topic:
+            wanted_source = body.source_options().get("source")
+            if (existing.options or {}).get("source") != wanted_source:
+                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different source")
+            if body.topic is not None and existing.topic != body.topic:
+                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different topic")
+            if body.source is None and existing.topic != body.topic:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different topic")
             if (existing.options or {}).get("script") != body.script:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different script")
@@ -753,6 +787,9 @@ def create_job(
         job = _upload_job(db, tenant_id, body, idempotency_key)
     else:
         template = _resolve_template(db, tenant_id, body.template)
+        source_filename: str | None = None
+        if body.source is not None:
+            source_filename, _ = _check_source(db, tenant_id, body.source, lock=True)
         if body.voiceover_upload_id is not None:
             _check_voiceover(db, tenant_id, body.voiceover_upload_id, template)
         if body.caption_font is not None:
@@ -763,13 +800,21 @@ def create_job(
             except HTTPException:
                 db.rollback()
                 raise
-        options = {**body.narration_options(), **body.look_options(), **body.caption_options()}
+        options = {
+            **body.narration_options(),
+            **body.source_options(),
+            **body.look_options(),
+            **body.caption_options(),
+        }
         if channel is not None:
             options["channel"] = channel
         options.update(saved_presets)
+        resolved_topic = (
+            body.topic if body.topic is not None else source_default_topic(body.source, upload_filename=source_filename)
+        )
         job = Job(
             tenant_id=tenant_id,
-            topic=body.topic,
+            topic=resolved_topic,
             template=template,
             idempotency_key=idempotency_key,
             options=options or None,
@@ -839,6 +884,8 @@ def estimate_job(body: JobCreate, tenant_id: TenantId, db: DbSession) -> JobEsti
             raise HTTPException(status.HTTP_404_NOT_FOUND, "upload not found")
         if upload.status != UploadStatus.READY:
             raise HTTPException(status.HTTP_409_CONFLICT, f"upload is {upload.status.value}, not ready")
+        if upload_kind(upload.filename) == "pdf":
+            raise _unprocessable("source_upload_id", "this upload is a PDF; pass it in source")
         if upload_kind(upload.filename) == "image":
             raise _unprocessable("source_upload_id", "captioning requires a video upload")
         if is_audio(upload.filename):
@@ -847,8 +894,12 @@ def estimate_job(body: JobCreate, tenant_id: TenantId, db: DbSession) -> JobEsti
             )
         upload_duration_ms = upload.duration_ms
         template = (body.captions or CaptionOptions()).style
+        resolved_topic = body.topic
     else:
         template = _resolve_template(db, tenant_id, body.template)
+        source_filename: str | None = None
+        if body.source is not None:
+            source_filename, upload_duration_ms = _check_source(db, tenant_id, body.source, lock=False)
         if body.voiceover_upload_id is not None:
             upload = db.execute(
                 select(Upload).where(Upload.id == body.voiceover_upload_id, Upload.tenant_id == tenant_id)
@@ -866,9 +917,16 @@ def estimate_job(body: JobCreate, tenant_id: TenantId, db: DbSession) -> JobEsti
             from video_studio.caption_api import owned_font
 
             owned_font(db, tenant_id, body.caption_font)
+        resolved_topic = (
+            body.topic
+            if body.topic is not None
+            else (
+                source_default_topic(body.source, upload_filename=source_filename) if body.source is not None else None
+            )
+        )
 
     return estimate_job_plan(
-        topic=body.topic,
+        topic=resolved_topic,
         template=template,
         script=body.script,
         voice=body.voice,
@@ -898,7 +956,7 @@ def _fill_preset_defaults(body: JobCreate, defaults_by_kind: dict[str, dict]) ->
         defaults = dict(defaults_by_kind.get(kind) or {})
         if not defaults:
             continue
-        if body.voiceover_upload_id is not None:
+        if body.voiceover_upload_id is not None or (body.source is not None and body.source.kind == "audio"):
             defaults.pop("voice", None), defaults.pop("speed", None)
         if isinstance(defaults.get("caption_font"), str):
             defaults["caption_font"] = uuid.UUID(defaults["caption_font"])
@@ -954,7 +1012,7 @@ def _apply_channel(db: Session, tenant_id: uuid.UUID, body: JobCreate, version: 
         raise HTTPException(status.HTTP_409_CONFLICT, "the channel version this request first used no longer exists")
     config = channels.ChannelConfig.model_validate(row.config)
     defaults = config.job_defaults()
-    if body.voiceover_upload_id is not None:
+    if body.voiceover_upload_id is not None or (body.source is not None and body.source.kind == "audio"):
         defaults.pop("voice", None), defaults.pop("speed", None)
     for key, value in defaults.items():
         if getattr(body, key) is None:
@@ -971,6 +1029,82 @@ def _unprocessable(field: str, msg: str) -> HTTPException:
     return HTTPException(
         status.HTTP_422_UNPROCESSABLE_CONTENT, [{"type": "value_error", "loc": ["body", field], "msg": msg}]
     )
+
+
+def _check_source(
+    db: Session,
+    tenant_id: uuid.UUID,
+    spec: SourceInputSpec,
+    *,
+    lock: bool = True,
+) -> tuple[str | None, int | None]:
+    """Validate a multimodal `source` input at admission; enforces netguard SSRF rules and 404 tenant isolation."""
+    from video_studio.db import Upload, UploadStatus
+    from video_studio.ingest import upload_kind
+    from video_studio.usage import plan_for
+
+    if isinstance(spec, ArticleUrlSource):
+        try:
+            validate_article_url(spec.url)
+        except SourceInputValidationError as exc:
+            if lock:
+                db.rollback()
+            raise _unprocessable("source", str(exc)) from exc
+        return None, None
+
+    if isinstance(spec, SocialPostSource):
+        try:
+            extract_social_post_source(spec.text, author_handle=spec.author_handle, platform=spec.platform)
+        except SourceInputValidationError as exc:
+            if lock:
+                db.rollback()
+            raise _unprocessable("source", str(exc)) from exc
+        return None, None
+
+    if isinstance(spec, (PdfUploadSource, AudioUploadSource)):
+        try:
+            uid = uuid.UUID(spec.upload_id)
+        except ValueError as exc:
+            if lock:
+                db.rollback()
+            raise _unprocessable("source", "source.upload_id must be a valid UUID") from exc
+        stmt = select(Upload).where(Upload.id == uid, Upload.tenant_id == tenant_id)
+        if lock:
+            stmt = stmt.with_for_update()
+        upload = db.execute(stmt).scalar_one_or_none()
+        if upload is None or upload.deleted_at is not None or upload.status == UploadStatus.DELETED:
+            if lock:
+                db.rollback()
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "source upload not found")
+        if upload.status != UploadStatus.READY:
+            if lock:
+                db.rollback()
+            raise HTTPException(status.HTTP_409_CONFLICT, f"source upload is {upload.status.value}, not ready")
+        actual_kind = upload_kind(upload.filename)
+        if isinstance(spec, PdfUploadSource):
+            if actual_kind != "pdf":
+                if lock:
+                    db.rollback()
+                raise _unprocessable("source", "this upload is not a PDF; upload a .pdf file")
+            return upload.filename, None
+        if actual_kind != "audio":
+            if lock:
+                db.rollback()
+            raise _unprocessable("source", "this upload is not audio; upload a .wav, .mp3, .m4a or .flac file")
+        max_ms = plan_for(db.get(Tenant, tenant_id)).max_video_seconds * 1000
+        if (upload.duration_ms or 0) > max_ms:
+            if lock:
+                db.rollback()
+            raise _unprocessable(
+                "source",
+                f"the audio upload is {(upload.duration_ms or 0) / 1000:.1f} s; "
+                f"your plan allows up to {max_ms // 1000} s",
+            )
+        return upload.filename, upload.duration_ms
+
+    if lock:
+        db.rollback()
+    raise _unprocessable("source", "unsupported source kind")
 
 
 def _check_voiceover(db: Session, tenant_id: uuid.UUID, upload_id: uuid.UUID, template: str) -> None:
@@ -1026,6 +1160,9 @@ def _upload_job(db: Session, tenant_id: uuid.UUID, body: JobCreate, idempotency_
     if upload.status != UploadStatus.READY:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, f"upload is {upload.status.value}, not ready")
+    if upload_kind(upload.filename) == "pdf":
+        db.rollback()
+        raise _unprocessable("source_upload_id", "this upload is a PDF; pass it in source")
     if upload_kind(upload.filename) == "image":
         db.rollback()
         raise _unprocessable("source_upload_id", "captioning requires a video upload")

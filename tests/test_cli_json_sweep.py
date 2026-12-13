@@ -1635,6 +1635,11 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("render-templates preview", lambda f: ["render-templates", "preview", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates render", lambda f: ["render-templates", "render", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates batch", lambda f: ["render-templates", "batch", "tpl1", str(f["template_rows"]), "--json"]),
+    # Multimodal sources (VS-08-011)
+    ("sources url", lambda f: ["sources", "url", "https://example.com/article", "--json"]),
+    ("sources pdf", lambda f: ["sources", "pdf", "--upload-id", "u1", "--json"]),
+    ("sources social", lambda f: ["sources", "social", "1/2 Ship fast.", "--json"]),
+    ("sources audio", lambda f: ["sources", "audio", "--upload-id", "u1", "--json"]),
 ]
 
 

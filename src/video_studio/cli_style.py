@@ -59,6 +59,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "commissioning": "CREATE",
     "production": "CREATE",
     "film": "CREATE",
+    "sources": "CREATE",
     # EDIT
     "caption": "EDIT",
     "repurpose": "EDIT",
@@ -176,6 +177,22 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     "keys revoke": (
         "video-studio keys revoke <key-id>                         # Confirm interactively and revoke",
         "video-studio keys revoke <key-id> --yes --json            # Revoke without prompting",
+    ),
+    "sources url": (
+        "video-studio sources url https://example.com/article --json # Queue video from article URL",
+        "video-studio sources url https://example.com/post --wait    # Wait for render completion",
+    ),
+    "sources pdf": (
+        "video-studio sources pdf report.pdf --json                # Upload PDF and queue video",
+        "video-studio sources pdf --upload-id <uuid> --json        # Queue video from ready PDF upload",
+    ),
+    "sources social": (
+        'video-studio sources social "1/2 Ship fast." --json       # Queue video from social post',
+        "video-studio sources social --file thread.txt --json      # Queue video from thread file",
+    ),
+    "sources audio": (
+        "video-studio sources audio clip.wav --json                # Upload audio, transcribe, match visuals",
+        "video-studio sources audio --upload-id <uuid> --json      # Queue video from ready audio upload",
     ),
 }
 

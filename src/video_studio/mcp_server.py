@@ -330,6 +330,75 @@ def build_server(
         )
 
     @server.tool()
+    def create_source_job(
+        kind: Annotated[
+            Literal["url", "pdf", "social_post", "audio"],
+            Field(description="Multimodal source kind: 'url', 'pdf', 'social_post', or 'audio'."),
+        ],
+        url: Annotated[
+            str | None,
+            Field(description="Public HTTPS article URL (required when kind='url'; validated by netguard)."),
+        ] = None,
+        upload_id: Annotated[
+            str | None,
+            Field(description="Ready PDF or audio upload UUID (required when kind='pdf' or kind='audio')."),
+        ] = None,
+        text: Annotated[
+            str | None,
+            Field(description="Social post or thread text (required when kind='social_post')."),
+        ] = None,
+        author_handle: Annotated[
+            str | None, Field(description="Optional author handle for kind='social_post'.")
+        ] = None,
+        platform: Annotated[str | None, Field(description="Optional source platform for kind='social_post'.")] = None,
+        language: Annotated[
+            str | None, Field(description="Optional ISO 639-1 language code for kind='audio' transcription.")
+        ] = None,
+        topic: Annotated[
+            str | None, Field(description="Optional override title (3-500 chars); derived from source when omitted.")
+        ] = None,
+        template: Annotated[str, Field(description="Template id from list_templates, or 'auto'.")] = "bold",
+        caption_style: Annotated[str | None, Field(description="Caption style id from list_caption_styles.")] = None,
+        webhook_url: Annotated[
+            str | None, Field(description="Public HTTPS webhook URL for completion delivery.")
+        ] = None,
+        idempotency_key: Annotated[
+            str | None, Field(min_length=1, max_length=128, description="Idempotency key for safe retries.")
+        ] = None,
+    ) -> dict:
+        """Queue one 9:16 video from an article URL, PDF upload, social post text, or audio upload (POST /v1/jobs).
+
+        Article URLs are checked by netguard (public HTTPS only); PDFs and articles are summarized into scenes,
+        social posts/threads are structured into scenes, and audio uploads are transcribed with matched visuals."""
+        source: dict[str, Any] = {"kind": kind}
+        if kind == "url":
+            if not url or not url.strip():
+                raise ValueError("url is required when kind='url'")
+            source["url"] = url.strip()
+        elif kind in ("pdf", "audio"):
+            if not upload_id:
+                raise ValueError(f"upload_id is required when kind='{kind}'")
+            source["upload_id"] = _validate_uuid(upload_id, "upload_id")
+            if kind == "audio" and language:
+                source["language"] = language
+        elif kind == "social_post":
+            if not text or not text.strip():
+                raise ValueError("text is required when kind='social_post'")
+            source["text"] = text
+            if author_handle:
+                source["author_handle"] = author_handle
+            if platform:
+                source["platform"] = platform
+        return make_client().create_source_job(
+            source,
+            topic=topic,
+            template=template,
+            caption_style=caption_style,
+            webhook_url=webhook_url,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
     def job_status(job_id: Annotated[str, Field(description="Job UUID.")]) -> dict:
         """One job: status (queued, running, succeeded, failed, cancelled), progress, error and result."""
         return make_client().job(_validate_uuid(job_id, "job_id"))

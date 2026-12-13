@@ -2339,3 +2339,57 @@ class Client:
                 headers=headers,
             )
         )
+
+    # ------------------------------------------------------------------ multimodal sources (VS-08-011)
+
+    def create_source_job(
+        self,
+        source: dict,
+        *,
+        topic: str | None = None,
+        template: str = "bold",
+        idempotency_key: str | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        webhook_url: str | None = None,
+        webhook_events: list[str] | None = None,
+        preset_id: str | None = None,
+        brand_kit_id: str | None = None,
+        channel_id: str | None = None,
+    ) -> dict:
+        """Queue one 9:16 video from a multimodal source (`url`, `pdf`, `social_post`, or `audio`) via POST /v1/jobs."""
+        body: dict = {"source": source, "template": template}
+        if topic is not None:
+            body["topic"] = topic
+        if caption_style is not None:
+            body["caption_style"] = caption_style
+        if caption_font is not None:
+            body["caption_font"] = caption_font
+        if caption_emoji is not None:
+            body["caption_emoji"] = caption_emoji
+        if webhook_url is not None:
+            body["webhook_url"] = webhook_url
+        if webhook_events is not None:
+            body["webhook_events"] = webhook_events
+        if preset_id is not None:
+            body["preset_id"] = preset_id
+        if brand_kit_id is not None:
+            body["brand_kit_id"] = brand_kit_id
+        if channel_id is not None:
+            body["channel_id"] = channel_id
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/jobs", json=body, headers=headers))
+
+    def estimate_source_job(
+        self,
+        source: dict,
+        *,
+        topic: str | None = None,
+        template: str = "bold",
+    ) -> dict:
+        """Validate a multimodal source job and estimate quota, duration, and cost via POST /v1/jobs/estimate."""
+        body: dict = {"source": source, "template": template}
+        if topic is not None:
+            body["topic"] = topic
+        return self._check(self.http.post("/v1/jobs/estimate", json=body))

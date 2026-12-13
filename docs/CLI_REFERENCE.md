@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **359** `video-studio` commands.
+Auto-generated reference for all **363** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -115,6 +115,7 @@ Global flags work both before and after any subcommand.
 | [`serve`](#serve) | 4 | Durable Serve asset registry: list, show, inspect render assets, and delete hosted assets |
 | [`show`](#show) | 1 | Download and preview a finished job |
 | [`signup`](#signup) | 1 | Create an account and get the payment URL |
+| [`sources`](#sources) | 4 | Turn an article URL, PDF, social post, or audio file into a 9:16 video |
 | [`stats`](#stats) | 1 | Usage analytics for your account |
 | [`studio`](#studio) | 46 | Studio editing API: projects, media, transcripts, word edits, renders, clips, cleanup, workflow |
 | [`style-bible`](#style-bible) | 6 | Per-tenant versioned style bibles (create, list, show, edit, use) |
@@ -4437,6 +4438,101 @@ video-studio signup --json
 | `--password-stdin` | `boolean` | no | `false` | — | Read password from stdin |
 | `--name` | `string` | no | — | — | Workspace display name |
 | `--yes` | `boolean` | no | `false` | — | Non-interactive mode; never prompt |
+
+
+## sources
+
+Turn an article URL, PDF, social post, or audio file into a 9:16 video
+
+### `video-studio sources audio`
+
+Upload or reference an audio file, transcribe it, and match visuals
+
+```bash
+video-studio sources audio --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `file` | `string` | no | — | — | local .wav/.mp3/.m4a/.flac file to upload (omit with --upload-id) |
+| `--upload-id` | `string` | no | — | — | existing ready audio upload UUID from `video-studio uploads add` |
+| `--language` | `string` | no | — | — | optional ISO 639-1 language code for transcription (default: en) |
+| `--topic` | `string` | no | — | — | optional override title for the video (3-500 chars) |
+| `--template` | `string` | no | `bold` | — | template name or 'auto' (default: bold) |
+| `--caption-style` | `string` | no | — | — | caption style id from `video-studio caption-styles` |
+| `--webhook-url` | `string` | no | — | — | public HTTPS webhook URL for completion notification |
+| `--dry-run` | `boolean` | no | `false` | — | validate and estimate quota/duration without creating a job |
+| `--wait` | `boolean` | no | `false` | — | wait until the job reaches a terminal state |
+| `--wait-timeout` | `integer` | no | `300` | — | max seconds to wait with --wait (default: 300) |
+| `--download` | `string` | no | — | — | download finished files into DIR (use with --wait) |
+| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header for safe retries |
+
+### `video-studio sources pdf`
+
+Upload or reference a PDF document and summarize it into a 9:16 video
+
+```bash
+video-studio sources pdf --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `file` | `string` | no | — | — | local .pdf file to upload (omit when passing --upload-id) |
+| `--upload-id` | `string` | no | — | — | existing ready PDF upload UUID from `video-studio uploads add` |
+| `--topic` | `string` | no | — | — | optional override title for the video (3-500 chars) |
+| `--template` | `string` | no | `bold` | — | template name or 'auto' (default: bold) |
+| `--caption-style` | `string` | no | — | — | caption style id from `video-studio caption-styles` |
+| `--webhook-url` | `string` | no | — | — | public HTTPS webhook URL for completion notification |
+| `--dry-run` | `boolean` | no | `false` | — | validate and estimate quota/duration without creating a job |
+| `--wait` | `boolean` | no | `false` | — | wait until the job reaches a terminal state |
+| `--wait-timeout` | `integer` | no | `300` | — | max seconds to wait with --wait (default: 300) |
+| `--download` | `string` | no | — | — | download finished files into DIR (use with --wait) |
+| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header for safe retries |
+
+### `video-studio sources social`
+
+Turn a social post or thread into a 9:16 video
+
+```bash
+video-studio sources social --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `text` | `string` | no | — | — | post or thread text (omit when passing --file) |
+| `--file` | `string` | no | — | — | read post or thread text from a UTF-8 file |
+| `--author` | `string` | no | — | — | optional author handle (e.g. @creator) |
+| `--platform` | `string` | no | — | — | optional source platform (e.g. x, linkedin, threads) |
+| `--topic` | `string` | no | — | — | optional override title for the video (3-500 chars) |
+| `--template` | `string` | no | `bold` | — | template name or 'auto' (default: bold) |
+| `--caption-style` | `string` | no | — | — | caption style id from `video-studio caption-styles` |
+| `--webhook-url` | `string` | no | — | — | public HTTPS webhook URL for completion notification |
+| `--dry-run` | `boolean` | no | `false` | — | validate and estimate quota/duration without creating a job |
+| `--wait` | `boolean` | no | `false` | — | wait until the job reaches a terminal state |
+| `--wait-timeout` | `integer` | no | `300` | — | max seconds to wait with --wait (default: 300) |
+| `--download` | `string` | no | — | — | download finished files into DIR (use with --wait) |
+| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header for safe retries |
+
+### `video-studio sources url`
+
+Summarize a public HTTPS article URL into a 9:16 video
+
+```bash
+video-studio sources url https://example.com/media.mp4 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `url` | `string` | yes | — | — | public HTTPS article URL (checked by netguard) |
+| `--topic` | `string` | no | — | — | optional override title for the video (3-500 chars) |
+| `--template` | `string` | no | `bold` | — | template name or 'auto' (default: bold) |
+| `--caption-style` | `string` | no | — | — | caption style id from `video-studio caption-styles` |
+| `--webhook-url` | `string` | no | — | — | public HTTPS webhook URL for completion notification |
+| `--dry-run` | `boolean` | no | `false` | — | validate and estimate quota/duration without creating a job |
+| `--wait` | `boolean` | no | `false` | — | wait until the job reaches a terminal state |
+| `--wait-timeout` | `integer` | no | `300` | — | max seconds to wait with --wait (default: 300) |
+| `--download` | `string` | no | — | — | download finished files into DIR (use with --wait) |
+| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header for safe retries |
 
 
 ## stats
