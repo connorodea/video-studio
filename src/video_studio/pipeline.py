@@ -1173,7 +1173,16 @@ def run_pipeline(
     from video_studio.finisher import finish_master
 
     finish = finish_master(settings, out, tl.duration_ms)
+    try:
+        from video_studio.audio_polish import AudioPolishError, loudnorm_verify_dict, polish_final_mix
+
+        loudnorm_result = polish_final_mix(out, timeout_s=min(settings.render_timeout_s, 180))
+    except AudioPolishError as exc:
+        log.warning("audio polish skipped on final mix %s: %s", out.name, exc)
+        loudnorm_result = None
     summary = verify_output(out, tl)
+    if loudnorm_result is not None:
+        summary["loudnorm"] = loudnorm_verify_dict(loudnorm_result)
     summary.update(finish)
     summary.update(
         {"sha256": _sha256(out), "captions": len(tl.captions()), "scenes": len(tl.visuals()), "title": script.title}

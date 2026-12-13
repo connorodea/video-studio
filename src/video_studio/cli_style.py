@@ -72,6 +72,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "translate": "EDIT",
     "subtitles": "EDIT",
     "dub": "EDIT",
+    "audio": "EDIT",
     # RENDER
     "jobs": "RENDER",
     "watch": "RENDER",

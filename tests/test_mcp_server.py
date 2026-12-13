@@ -146,6 +146,14 @@ SOCIAL_TOOLS = {
     "list_social_accounts", "create_social_post", "list_social_posts", "get_social_post", "submit_social_post",
     "approve_social_post", "cancel_social_post", "schedule_social_post",
 }  # fmt: skip
+AUDIO_POLISH_TOOLS = {
+    "audio_polish_capabilities",
+    "audio_polish_measure",
+    "audio_polish_normalize",
+    "audio_polish_denoise",
+    "audio_polish_waveform",
+    "audio_polish_verify",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -162,6 +170,7 @@ TOOLS = (
     | RENDER_TEMPLATE_TOOLS
     | INGEST_SERVE_DEST_TOOLS
     | SOCIAL_TOOLS
+    | AUDIO_POLISH_TOOLS
 )
 
 

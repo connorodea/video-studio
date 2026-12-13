@@ -1636,3 +1636,21 @@ video-studio scorecard verdict <job_id> accept|reject|pending [--note TEXT] [--y
   tenant's job is `404`.
 - `--json` emits one JSON document on stdout. `verdict` never prompts when `--yes`, `--json` or a non-TTY stdin is used.
 - MCP: `get_scorecard`, `run_scorecard`, `set_scorecard_verdict`.
+
+## Audio polish (`video-studio audio`)
+
+Loudness normalization (`-14 LUFS ± 1.0 LU` verified in `verify.json`), process-isolated speech noise removal (`rnnoise` BSD-3-Clause, `deepfilternet` MIT/Apache-2.0, `fft`, `nlmeans`), and optional waveform overlay renders for audio-led 9:16 videos over `/v1/audio-polish/*`:
+
+```bash
+video-studio audio capabilities --json
+video-studio audio measure --upload-id <upload-id> --json
+video-studio audio normalize --upload-id <upload-id> --target-lufs -14.0 --wait --download polished.wav --yes --json
+video-studio audio denoise --upload-id <upload-id> --backend auto --wait --download clean.wav --yes --json
+video-studio audio waveform <upload-id> --background-hex '#0B1020' --wf-color '#38BDF8' --wf-position bottom --denoise --wait --download out.mp4 --yes --json
+video-studio audio waveform <upload-id> --no-waveform --wait --download out.mp4 --yes --json
+video-studio audio verify <job-id> --json
+video-studio audio download <job-id> output.mp4 -o out.mp4 --yes --json
+```
+
+- Every command calls the live HTTP API via `Client` and supports `--json` (single JSON document on stdout) plus global `--idempotency-key`.
+- Never prompts when `--yes` / `--no-input` / non-TTY is active; exits with semantic non-zero codes on API, validation, or overwrite errors.
