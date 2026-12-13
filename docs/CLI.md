@@ -689,3 +689,20 @@ queueing) prefer `GET /v1/jobs/{id}/events` when the server supports it and auto
 `GET /v1/jobs/{id}` when the endpoint is unavailable (`404`, `405`, `406`, `501`, `502`, `503`, `504`) or if the stream
 closes before the job finishes.
 
+## Dead-letter queue (`dlq`)
+
+Jobs that exhaust `max_attempts()` due to repeated worker crashes/OOM kills are marked `quarantined: true` instead of
+being retried indefinitely. Inspect and replay them through the tenant-scoped HTTP API:
+
+```bash
+video-studio dlq list [--limit N] [--before ISO] [--json]
+video-studio dlq show <job_id> [--json]               # alias: `dlq inspect`
+video-studio dlq requeue <job_id> [--reason TEXT] [--yes] [--json]
+```
+
+- Every subcommand talks to the HTTP API (`GET /v1/jobs/dead-letter`, `GET /v1/jobs/dead-letter/{job_id}`,
+  `POST /v1/jobs/{job_id}/requeue`) with your tenant API key (cross-tenant IDs answer `404`).
+- `--json` emits one compact JSON document on stdout and nothing else; errors go to stderr with a non-zero exit code.
+- `dlq requeue` never prompts when `--yes`, `--json`, or a non-TTY stdin is used.
+
+

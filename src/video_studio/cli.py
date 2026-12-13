@@ -43,6 +43,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "tools",
     "model3d",
     "localize",
+    "dlq",
 )
 # fmt: on
 

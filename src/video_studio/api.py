@@ -454,6 +454,8 @@ class JobOut(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     purged_at: datetime | None = None
+    quarantined: bool = False
+    quarantine: dict | None = None
 
     @field_validator("options", mode="after")
     @classmethod
@@ -465,7 +467,11 @@ class JobOut(BaseModel):
 
 
 def _out(job: Job) -> JobOut:
+    from video_studio.jobs import is_quarantined, quarantine_info
+
     out = JobOut.model_validate(job, from_attributes=True)
+    out.quarantined = is_quarantined(job)
+    out.quarantine = quarantine_info(job)
     if job.kind == "studio_import":
         from video_studio.studio.import_source import public_text
 
@@ -562,9 +568,16 @@ def metrics(db: DbSession, authorization: Annotated[str | None, Header()] = None
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "metrics token required")
     from sqlalchemy import func
 
+    from video_studio.jobs import count_quarantined_jobs
+
     counts = dict(db.execute(select(Job.status, func.count()).group_by(Job.status)).all())
     lines = ["# HELP video_studio_jobs Jobs currently in each status (all tenants).", "# TYPE video_studio_jobs gauge"]
     lines += [f'video_studio_jobs{{status="{s.value}"}} {counts.get(s, 0)}' for s in JobStatus]
+    lines += [
+        "# HELP video_studio_jobs_quarantined Quarantined poison-pill jobs in dead-letter state (all tenants).",
+        "# TYPE video_studio_jobs_quarantined gauge",
+        f"video_studio_jobs_quarantined {count_quarantined_jobs(db)}",
+    ]
     return PlainTextResponse(render_prometheus() + "\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
 
@@ -1240,13 +1253,56 @@ def test_voicebox(tenant_id: TenantId, db: DbSession) -> dict:
 
 @app.get("/v1/jobs", response_model=list[JobOut])
 def list_jobs(
-    tenant_id: TenantId, db: DbSession, limit: Annotated[int, Query(ge=1, le=100)] = 20, before: datetime | None = None
+    tenant_id: TenantId,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    before: datetime | None = None,
+    quarantined: bool | None = None,
 ) -> list[JobOut]:
+    if quarantined is True:
+        from video_studio.jobs import list_quarantined_jobs
+
+        return [_out(j) for j in list_quarantined_jobs(db, tenant_id, limit=limit, before=before)]
     q = select(Job).where(Job.tenant_id == tenant_id)
     if before:
         q = q.where(Job.created_at < before)
+    if quarantined is False:
+        from video_studio.jobs import is_quarantined
+
+        jobs = db.execute(q.order_by(Job.created_at.desc())).scalars()
+        out: list[JobOut] = []
+        for j in jobs:
+            if not is_quarantined(j):
+                out.append(_out(j))
+                if len(out) >= limit:
+                    break
+        return out
     jobs = db.execute(q.order_by(Job.created_at.desc()).limit(limit)).scalars()
     return [_out(j) for j in jobs]
+
+
+@app.get("/v1/jobs/dead-letter", response_model=list[JobOut])
+def list_dead_letter_jobs(
+    tenant_id: TenantId,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    before: datetime | None = None,
+) -> list[JobOut]:
+    """List this tenant's poison-pill jobs quarantined after exhausting worker-lost attempts."""
+    from video_studio.jobs import list_quarantined_jobs
+
+    return [_out(j) for j in list_quarantined_jobs(db, tenant_id, limit=limit, before=before)]
+
+
+@app.get("/v1/jobs/dead-letter/{job_id}", response_model=JobOut)
+def get_dead_letter_job(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> JobOut:
+    """Inspect one quarantined dead-letter job owned by this tenant."""
+    from video_studio.jobs import is_quarantined
+
+    job = _owned_job(db, tenant_id, job_id)
+    if not is_quarantined(job):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "quarantined job not found")
+    return _out(job)
 
 
 # Callers that wait on a job hold a worker thread each, so only this many may wait at once; a caller past the limit
@@ -1327,6 +1383,66 @@ def cancel_job(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> JobOut:
             detail=job.detail,
         )
     audit("job.cancel_requested", job_id=str(job.id), status=job.status.value)
+    return _out(job)
+
+
+class JobRequeueRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _clean_reason(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = " ".join(v.split())
+        return cleaned or None
+
+
+@app.post("/v1/jobs/{job_id}/requeue", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
+def requeue_job(
+    job_id: uuid.UUID,
+    tenant_id: TenantId,
+    db: DbSession,
+    body: JobRequeueRequest | None = None,
+) -> JobOut:
+    """Requeue a quarantined dead-letter job owned by this tenant with a fresh attempt budget."""
+    from video_studio.job_events import publish_job_event
+    from video_studio.jobs import requeue_quarantined
+    from video_studio.worker import enqueue
+
+    _require_storage()
+    reason = body.reason if body is not None else None
+    try:
+        job, snapshot = requeue_quarantined(db, tenant_id, job_id, reason=reason)
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    db.commit()
+    try:
+        enqueue(job.id)
+    except Exception as exc:
+        log.exception("requeue enqueue failed for job %s", job.id)
+        for field_name, prev_value in snapshot.items():
+            setattr(job, field_name, prev_value)
+        db.commit()
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "job queue unavailable") from exc
+    db.refresh(job)
+    publish_job_event(
+        job.id,
+        "job.queued",
+        status="queued",
+        stage=job.stage,
+        progress=float(job.progress or 0.0),
+        detail=job.detail,
+    )
+    q_info = (job.options or {}).get("_quarantine") or {}
+    audit(
+        "job.dlq_requeued",
+        job_id=str(job.id),
+        requeued_count=q_info.get("requeued_count", 1),
+        **({"reason": reason} if reason else {}),
+    )
     return _out(job)
 
 

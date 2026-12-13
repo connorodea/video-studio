@@ -270,6 +270,8 @@ class Settings(BaseSettings):
     render_timeout_s: int = 900
     render_threads: int = 2
     max_retries: int = 3
+    # Maximum wall-clock seconds a queued job may be deferred at its tenant's concurrency limit before failing cleanly.
+    job_defer_max_seconds: int = Field(default=3600, ge=20, le=86400)
 
     @field_validator("effects_dir", "agent_tenant_monthly_budget_usd", mode="before")
     @classmethod
