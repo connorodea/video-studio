@@ -170,7 +170,7 @@ class Settings(BaseSettings):
     agent_call_timeout_s: float = Field(default=60.0, gt=0, le=600)
     agent_max_output_tokens: int = Field(default=1024, ge=1, le=16000)
     # Older turns are left out of the prompt to stay under this estimate. Below the long-prompt threshold on purpose.
-    agent_max_prompt_tokens: int = Field(default=30_000, ge=1000, le=100_000)
+    agent_max_prompt_tokens: int = Field(default=45_000, ge=1000, le=100_000)
     agent_max_tool_result_chars: int = Field(default=8000, ge=500, le=100_000)
     # Messages sent with wait=false run on a thread in the API process; past this many the API answers 503.
     agent_max_background_runs: int = Field(default=4, ge=1, le=32)
