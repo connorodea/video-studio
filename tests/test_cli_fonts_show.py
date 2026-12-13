@@ -46,8 +46,10 @@ def test_show_renders_missing_fields_as_empty_cells(use_client, console, no_prom
 
 
 def test_show_api_error_exits_1_with_message(use_client, console, capsys):  # noqa: F811
+    from video_studio import cli_output
+
     use_client(FakeClient(get_font=ClientError("no such font", status=404)))
-    assert cli.main(["fonts", "show", "missing"]) == 1
+    assert cli.main(["fonts", "show", "missing"]) == cli_output.EXIT_NOT_FOUND
     captured = capsys.readouterr()
     assert "error: no such font" in captured.err
     assert _out(console) == ""

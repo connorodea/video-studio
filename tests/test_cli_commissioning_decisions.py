@@ -73,16 +73,20 @@ def test_decision_requires_revision_and_hash(missing, use_client, console, capsy
     ],
 )
 def test_decision_api_error_exits_1_with_message(argv, use_client, console, capsys, no_prompt):  # noqa: F811
+    from video_studio import cli_output
+
     use_client(FakeClient(commission_decide=ClientError("stale revision", status=409)))
-    assert cli.main(["commissioning", *argv]) == 1
+    assert cli.main(["commissioning", *argv]) == cli_output.EXIT_CONFLICT
     captured = capsys.readouterr()
     assert "error: stale revision" in captured.err
     assert captured.out == ""
 
 
 def test_show_api_error_exits_1_and_prints_no_json(use_client, console, capsys):  # noqa: F811
+    from video_studio import cli_output
+
     use_client(FakeClient(commission=ClientError("not found", status=404)))
-    assert cli.main(["commissioning", "show", CID]) == 1
+    assert cli.main(["commissioning", "show", CID]) == cli_output.EXIT_NOT_FOUND
     assert "error: not found" in capsys.readouterr().err
     assert _out(console) == ""
 
@@ -95,8 +99,10 @@ def test_show_prints_one_json_document(use_client, console, no_prompt):  # noqa:
 
 
 def test_brief_api_error_exits_1(use_client, console, capsys):  # noqa: F811
+    from video_studio import cli_output
+
     use_client(FakeClient(commission_brief=ClientError("not approved yet", status=409)))
-    assert cli.main(["commissioning", "brief", CID]) == 1
+    assert cli.main(["commissioning", "brief", CID]) == cli_output.EXIT_CONFLICT
     assert "error: not approved yet" in capsys.readouterr().err
 
 
@@ -131,8 +137,10 @@ def test_dispatch_rejects_a_producer_other_than_dry_run(use_client, console, cap
 
 
 def test_receipt_api_error_exits_1(use_client, console, capsys):  # noqa: F811
+    from video_studio import cli_output
+
     use_client(FakeClient(commission_receipt=ClientError("no such receipt", status=404)))
-    assert cli.main(["commissioning", "receipt", "r-x"]) == 1
+    assert cli.main(["commissioning", "receipt", "r-x"]) == cli_output.EXIT_NOT_FOUND
     assert "error: no such receipt" in capsys.readouterr().err
 
 
@@ -158,6 +166,8 @@ def test_run_sends_the_fixture_and_count(use_client, console, no_prompt):  # noq
 
 
 def test_run_api_error_exits_1(use_client, console, capsys):  # noqa: F811
+    from video_studio import cli_output
+
     use_client(FakeClient(commission_run=ClientError("unknown channel", status=404)))
-    assert cli.main(["commissioning", "run", "--channel", "nope"]) == 1
+    assert cli.main(["commissioning", "run", "--channel", "nope"]) == cli_output.EXIT_NOT_FOUND
     assert "error: unknown channel" in capsys.readouterr().err

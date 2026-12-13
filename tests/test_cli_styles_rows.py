@@ -49,6 +49,8 @@ def test_show_prints_reference_and_more_like_this_rows(console, monkeypatch):
 
 
 def test_show_api_error_exits_1(monkeypatch, capsys):
+    from video_studio import cli_output
+
     monkeypatch.setattr(cli, "_client", lambda: FakeDetailClient(error=ClientError("gone", status=404)))
-    assert cli.main(["styles", "show", "shorts"]) == 1
+    assert cli.main(["styles", "show", "shorts"]) == cli_output.EXIT_NOT_FOUND
     assert "error: gone" in capsys.readouterr().err
