@@ -2713,3 +2713,11 @@ class Client:
     def export_files(self, job_id: str) -> dict:
         """Return signed download URLs and TTL for a succeeded job (including captions.vtt, GIF, green-screen)."""
         return self._check(self._get(f"/v1/jobs/{quote(str(job_id), safe='')}/files"))
+
+    # ---------- Social publishing additions (VS-09-001) ----------
+
+    def social_account(self, channel_id: str, platform: str) -> dict:
+        """Inspect one connected social platform account on a channel (never returns a token)."""
+        return self._check(
+            self._get(f"/v1/channels/{quote(str(channel_id), safe='')}/platforms/{quote(str(platform), safe='')}")
+        )

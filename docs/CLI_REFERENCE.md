@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **396** `video-studio` commands.
+Auto-generated reference for all **397** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -120,7 +120,7 @@ Global flags work both before and after any subcommand.
 | [`serve`](#serve) | 4 | Durable Serve asset registry: list, show, inspect render assets, and delete hosted assets |
 | [`show`](#show) | 1 | Download and preview a finished job |
 | [`signup`](#signup) | 1 | Create an account and get the payment URL |
-| [`social`](#social) | 10 | TikTok and Instagram Reels: accounts per channel, posts, approval, schedule |
+| [`social`](#social) | 11 | TikTok, Instagram Reels, X and LinkedIn: accounts per channel, posts, approval, schedule |
 | [`stats`](#stats) | 1 | Usage analytics for your account |
 | [`studio`](#studio) | 46 | Studio editing API: projects, media, transcripts, word edits, renders, clips, cleanup, workflow |
 | [`style-bible`](#style-bible) | 6 | Per-tenant versioned style bibles (create, list, show, edit, use) |
@@ -4922,11 +4922,11 @@ video-studio signup --json
 
 ## social
 
-TikTok and Instagram Reels: accounts per channel, posts, approval, schedule
+TikTok, Instagram Reels, X and LinkedIn: accounts per channel, posts, approval, schedule
 
 ### `video-studio social accounts connect`
 
-Connect or replace a channel's TikTok or Instagram account
+Connect or replace a channel's TikTok, Instagram, X or LinkedIn account
 
 ```bash
 video-studio social accounts connect --channel <channel> --platform tiktok --name my-item --json
@@ -4935,9 +4935,9 @@ video-studio social accounts connect --channel <channel> --platform tiktok --nam
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `--channel` | `string` | yes | — | — | the channel profile id |
-| `--platform` | `string` | yes | — | `tiktok`, `instagram` | — |
-| `--name` | `string` | yes | — | — | the public handle, e.g. the TikTok @name or Instagram username |
-| `--account-id` | `string` | no | — | — | Instagram only: the numeric business account id |
+| `--platform` | `string` | yes | — | `tiktok`, `instagram`, `x`, `linkedin` | — |
+| `--name` | `string` | yes | — | — | the public handle, e.g. TikTok @name, Instagram username, X handle, or LinkedIn slug |
+| `--account-id` | `string` | no | — | — | Instagram: numeric business id; LinkedIn: author URN (urn:li:person:... or urn:li:organization:...) |
 | `--token-file` | `string` | no | — | — | a file holding only the access token (chmod 600) |
 | `--token-stdin` | `boolean` | no | `false` | — | read the access token from stdin |
 
@@ -4952,7 +4952,7 @@ video-studio social accounts disconnect --channel <channel> --platform tiktok --
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `--channel` | `string` | yes | — | — | the channel profile id |
-| `--platform` | `string` | yes | — | `tiktok`, `instagram` | — |
+| `--platform` | `string` | yes | — | `tiktok`, `instagram`, `x`, `linkedin` | — |
 | `--yes` | `boolean` | no | `false` | — | do not ask to confirm |
 
 ### `video-studio social accounts list`
@@ -4966,6 +4966,19 @@ video-studio social accounts list --channel <channel> --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `--channel` | `string` | yes | — | — | the channel profile id |
+
+### `video-studio social accounts show`
+
+Inspect one connected social account on a channel (no token is shown)
+
+```bash
+video-studio social accounts show --channel <channel> --platform tiktok --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--channel` | `string` | yes | — | — | the channel profile id |
+| `--platform` | `string` | yes | — | `tiktok`, `instagram`, `x`, `linkedin` | — |
 
 ### `video-studio social post approve`
 
@@ -5004,9 +5017,9 @@ video-studio social post create <job-id> --platform youtube --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `job_id` | `string` | yes | — | — | a succeeded job whose files are still kept |
-| `--platform` | `string` | yes | — | `youtube`, `tiktok`, `instagram` | — |
+| `--platform` | `string` | yes | — | `youtube`, `tiktok`, `instagram`, `x`, `linkedin` | — |
 | `--channel` | `string` | no | — | — | channel profile id (default: the job's channel) |
-| `--privacy` | `string` | no | `private` | `private`, `public`, `unlisted` | TikTok: private or public; Instagram: public |
+| `--privacy` | `string` | no | `private` | `private`, `public`, `unlisted` | TikTok: private or public; Instagram, X, LinkedIn: public |
 | `--title` | `string` | no | — | — | — |
 | `--description` | `string` | no | — | — | — |
 | `--tags` | `string` | no | — | — | comma-separated |
@@ -5024,7 +5037,7 @@ video-studio social post list --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `--channel` | `string` | no | — | — | — |
-| `--platform` | `string` | no | — | `youtube`, `tiktok`, `instagram` | — |
+| `--platform` | `string` | no | — | `youtube`, `tiktok`, `instagram`, `x`, `linkedin` | — |
 | `--state` | `string` | no | — | — | — |
 | `--limit` | `integer` | no | `100` | — | 1-500 |
 

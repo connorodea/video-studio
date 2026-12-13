@@ -1452,7 +1452,7 @@
       "id": "VS-09-001",
       "phase": "P8",
       "title": "Publish to X and LinkedIn",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P2",
       "owner": "",
       "dependencies": [
@@ -1461,7 +1461,7 @@
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWh7cwWRWR3Jj",
-      "evidence": "",
+      "evidence": "Built on branch feat/p2-vs-09-001 (from origin/main 3a7b63f). Official adapters: x_publisher.py (X API v2 only: /2/media/upload/initialize, /append, /finalize, STATUS poll, POST /2/tweets, GET /2/tweets/{id}; no v1.1) and linkedin.py (LinkedIn Community Management API only: /rest/videos initializeUpload/finalizeUpload/status poll + /rest/posts with X-Restli-Protocol-Version 2.0.0 and Linkedin-Version 202610, strict LinkedIn DMS upload host SSRF guard; no legacy v2 endpoints). Wired across publisher.py, platform_connections.py, social.py (account/URN validation, public-only privacy enforcement, 280/3000 caption limits, destination_account_id drift guard, post_url builders), social_api.py, publication_api.py, publications.py (PATCH privacy re-check), gql/channels.py, client.py (appended social_account), cli_social.py (x/linkedin support + social accounts show), mcp_social.py (x/linkedin + get_social_account, 220 MCP tools), docs/PUBLICATIONS.md, docs/API.md, docs/CLI.md, docs/CLI_REFERENCE.md (397 commands), docs/MCP.md, and llms.py. No new DB migration needed (single Alembic head social_publish_merge_01, alembic check clean). Tests (VS_GATE_REMOTE=0 VS_ENV_FILE=/dev/null): ruff check + ruff format clean; tests/test_x_linkedin.py (27 passed, incl. ffprobe-verified 1080x1920 H.264+AAC MP4s through both adapters with stubbed HTTP), plus test_social_publish.py, test_social_api.py (cross-tenant 404 on every X/LinkedIn route), test_cli_social.py, test_mcp_social.py, test_mcp_server.py, test_mcp_parity.py, test_graphql_channels.py, test_graphql_rest_fields.py, test_migration_heads.py, test_security.py, test_instagram.py, test_tiktok.py, test_publications.py, test_publication_api.py = 381 passed, 0 failed; tests/test_cli*.py = 1279 passed, 0 failed. Live verification: BLOCKED, needs owner credentials (paid X API v2 tier token with tweet.write/media.write scopes; LinkedIn Community Management API approval + token with w_member_social/w_organization_social) and human approval; no live post URL exists yet.",
       "acceptance": [
         "Official X API v2 and LinkedIn Community Management API only",
         "Real post on test accounts with URLs recorded",
