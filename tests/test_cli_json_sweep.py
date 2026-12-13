@@ -329,6 +329,30 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json={"files": {"output.mp4": "https://api.example/v1/media/out"}})
         if path.endswith("/webhook"):
             return httpx.Response(200, json={"url": "https://hook.example", "status": "delivered", "attempts": 1})
+        if path.endswith("/scenes"):
+            if method == "GET":
+                return httpx.Response(
+                    200,
+                    json={
+                        "job_id": job_obj["id"],
+                        "duration_ms": 6000,
+                        "width": 1080,
+                        "height": 1920,
+                        "fps": 30,
+                        "scenes": [],
+                    },
+                )
+            return httpx.Response(202, json=job_obj)
+        if path.endswith("/versions"):
+            return httpx.Response(
+                200,
+                json={
+                    "job_id": job_obj["id"],
+                    "root_job_id": job_obj["id"],
+                    "hash_chain_verified": True,
+                    "versions": [],
+                },
+            )
         if path.endswith(("/cancel", "/purge", "/edits", "/exports", "/translate")):
             return httpx.Response(200, json=job_obj)
         return httpx.Response(200, json=job_obj)
@@ -2265,6 +2289,22 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("broll plan", lambda f: ["broll", "plan", "11111111-2222-4333-8444-555555555555", "--json"]),
     ("broll compose", lambda f: ["broll", "compose", "11111111-2222-4333-8444-555555555555", "--json"]),
     ("broll manifest", lambda f: ["broll", "manifest", "22222222-3333-4444-8555-666666666666", "--json"]),
+    # Scene editor (VS-08-004)
+    ("scene-editor list", lambda f: ["scene-editor", "list", "j1", "--json"]),
+    ("scene-editor reorder", lambda f: ["scene-editor", "reorder", "j1", "--order", "1,0", "--yes", "--json"]),
+    (
+        "scene-editor replace",
+        lambda f: ["scene-editor", "replace", "j1", "--scene", "0", "--upload-id", "u1", "--yes", "--json"],
+    ),
+    (
+        "scene-editor regenerate",
+        lambda f: ["scene-editor", "regenerate", "j1", "--scene", "0", "--prompt", "Sunset waves", "--yes", "--json"],
+    ),
+    (
+        "scene-editor edit",
+        lambda f: ["scene-editor", "edit", "j1", "--ops", '[{"op":"reorder","order":[1,0]}]', "--yes", "--json"],
+    ),
+    ("scene-editor versions", lambda f: ["scene-editor", "versions", "j1", "--json"]),
 ]
 
 

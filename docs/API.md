@@ -2334,6 +2334,78 @@ curl -s -X POST "$BASE/v1/jobs/$JOB_ID/edits" \
        "caption_style": {"font_size": 72, "y_ratio": 0.8}}'
 ```
 
+### `GET /v1/jobs/{job_id}/scenes`
+
+List the ordered visual scenes, assets, timings, camera motion, provenance, and scene-local
+captions for a succeeded topic/script job.
+
+Parameters: `Authorization` header; path `job_id` (string, uuid).
+
+Responses: `200` — `JobScenesOut` (`job_id`, `duration_ms`, `width`, `height`, `fps`, `scenes[]`);
+`404` — job not found or owned by another tenant; `409` — job has not succeeded, has been purged,
+or is an uploaded-video captioning job.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/jobs/$JOB_ID/scenes"
+```
+
+### `POST /v1/jobs/{job_id}/scenes`
+
+Apply one or more atomic scene-level edits (`reorder`, `replace`, `regenerate`) to a finished job
+and queue a new child job (`source_job_id` points to the parent). Every unchanged asset (visuals,
+narration, stage metadata) is hardlinked into the child job with SHA-256 verification and never
+regenerated. Appends a cryptographically chained entry to the root job's version history.
+
+Parameters: `Authorization` header; path `job_id` (string, uuid).
+
+Request body (`application/json`, required) — `HttpSceneEditRequest`:
+
+| Field | Type | Required | Constraints / default |
+|---|---|---|---|
+| `ops` | array of `HttpSceneEditOp` | yes | 1–100 ops applied sequentially (`reorder`, `replace`, `regenerate`) |
+
+Supported op shapes:
+
+- `{"op": "reorder", "order": [2, 0, 1]}` — permute scenes `0..N-1`, shifting scene-local audio,
+  captions (and word timings), cards, and internal `CutFx` boundaries while keeping full-timeline
+  tracks intact.
+- `{"op": "replace", "scene_index": 1, "upload_id": "<uuid>", "motion": "zoom_out"}` — swap one
+  scene's visual with a tenant-owned `ready` image or video upload (other tenant's or deleted
+  upload returns `404`; non-ready upload returns `409`; audio/unsupported upload returns `422`).
+- `{"op": "regenerate", "scene_index": 2, "prompt": "Neon skyline", "motion": "zoom_in"}` —
+  regenerate only that scene's visual media from the new prompt via the configured media provider.
+
+Responses: `202` — `JobOut` for the queued child job (records `options.scene_edit` and, once
+succeeded, `result.scene_edit`); `404` — job or upload not found or owned by another tenant;
+`409` — job not succeeded, upload not ready, or tampered lineage; `422` — validation error;
+`429` — concurrency limit or quota exceeded; `503` — storage or media provider unavailable.
+
+```bash
+curl -s -X POST "$BASE/v1/jobs/$JOB_ID/scenes" \
+  -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"ops": [{"op": "reorder", "order": [2, 0, 1]},
+               {"op": "replace", "scene_index": 1, "upload_id": "'"$UPLOAD_ID"'"},
+               {"op": "regenerate", "scene_index": 2, "prompt": "Emerald studio horizon grid"}]}'
+```
+
+### `GET /v1/jobs/{job_id}/versions`
+
+Return the ordered version history (`v1..vK`) for a job and its edited child jobs, verifying the
+tamper-evident `scene_versions.json` hash chain and each version's `timeline.json` SHA-256.
+Calling this endpoint on any job in the lineage chain (root, child, or grandchild) returns the
+complete history for that family.
+
+Parameters: `Authorization` header; path `job_id` (string, uuid).
+
+Responses: `200` — `JobVersionsOut` (`job_id`, `root_job_id`, `hash_chain_verified`, `versions[]`);
+`404` — job not found or owned by another tenant; `409` — version hash chain or timeline digest
+integrity failure.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/jobs/$JOB_ID/versions"
+```
+
 ### `POST /v1/jobs/{job_id}/translations`
 
 Re-render a finished job with its captions in another language, as a new job. The speech

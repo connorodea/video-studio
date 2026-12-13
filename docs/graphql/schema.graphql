@@ -250,8 +250,52 @@ type Job {
   qualityTier: String
 }
 
+type JobScene {
+  index: Int!
+  assetId: String!
+  kind: String!
+  path: String!
+  sha256: String!
+  startMs: Int!
+  durationMs: Int!
+  motion: String!
+  captions: [String!]!
+}
+
+type JobScenes {
+  jobId: UUID!
+  durationMs: Int!
+  width: Int!
+  height: Int!
+  fps: Int!
+  scenes: [JobScene!]!
+}
+
+type JobVersion {
+  versionNumber: Int!
+  jobId: UUID!
+  parentJobId: UUID
+  rootJobId: UUID!
+  status: String!
+  editSummary: [String!]!
+  reusedAssetIds: [String!]!
+  createdAssetIds: [String!]!
+  timelineSha256: String
+  entryHash: String
+  prevEntryHash: String
+  createdAt: String!
+}
+
+type JobVersions {
+  jobId: UUID!
+  rootJobId: UUID!
+  hashChainVerified: Boolean!
+  versions: [JobVersion!]!
+}
+
 type Mutation {
   cancelJob(id: UUID!): Job!
+  editJobScenes(id: UUID!, ops: [SceneEditOpInput!]!): Job!
   createAgentConversation(title: String = null): AgentConversation!
   sendAgentMessage(conversationId: UUID!, text: String!): AgentTurn!
   answerAgentRun(conversationId: UUID!, runId: UUID!, approve: Boolean!): AgentTurn!
@@ -319,6 +363,8 @@ type QualityTier {
 type Query {
   job(id: UUID!): Job!
   jobs(limit: Int! = 20, before: DateTime = null): [Job!]!
+  jobScenes(id: UUID!): JobScenes!
+  jobVersions(id: UUID!): JobVersions!
   agentStatus: AgentStatus!
   agentTools: [AgentTool!]!
   agentConversations(limit: Int! = 50): [AgentConversation!]!
@@ -346,6 +392,15 @@ type Query {
   agentNotes: [AgentNote!]!
   visualStyles(origin: String = null): VisualStylesCatalog!
   visualStyle(id: String!): VisualStylePreset!
+}
+
+input SceneEditOpInput {
+  op: String!
+  order: [Int!] = null
+  sceneIndex: Int = null
+  uploadId: String = null
+  prompt: String = null
+  motion: String = null
 }
 
 scalar UUID

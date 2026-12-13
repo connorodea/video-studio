@@ -3329,3 +3329,30 @@ class Client:
     def broll_manifest(self, job_id: str) -> dict:
         """Inspect inserted B-roll assets, hashes, and provenance for a finished job."""
         return self._check(self._get(f"/v1/broll/jobs/{quote(str(job_id), safe='')}/manifest"))
+
+    # ---------- Scene editor (VS-08-004) ----------
+
+    def job_scenes(self, job_id: str) -> dict:
+        """List the ordered visual scenes, assets, timings, and captions of a succeeded video job."""
+        return self._check(self.http.get(f"/v1/jobs/{quote(str(job_id), safe='')}/scenes"))
+
+    def edit_job_scenes(
+        self,
+        job_id: str,
+        ops: list[dict],
+        *,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Apply atomic scene-level edits (reorder, replace, regenerate) to produce a child job."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(
+            self.http.post(
+                f"/v1/jobs/{quote(str(job_id), safe='')}/scenes",
+                json={"ops": ops},
+                headers=headers,
+            )
+        )
+
+    def job_versions(self, job_id: str) -> dict:
+        """Return the ordered version history for a job and its edited child jobs."""
+        return self._check(self.http.get(f"/v1/jobs/{quote(str(job_id), safe='')}/versions"))
