@@ -787,6 +787,69 @@ def _run_magic_clip_job(job: Job, settings: Settings, directory: Path, on_progre
         raise RenderError(str(exc)) from exc
 
 
+def _run_source_job(job: Job, settings: Settings, directory: Path, on_progress) -> dict:
+    """Ingest a multimodal source (article URL, PDF upload, social post, audio upload) and render a 9:16 MP4."""
+    from video_studio.ingest import source_path
+    from video_studio.source_inputs import (
+        AudioUploadSource,
+        PdfUploadSource,
+        SourceInputError,
+        SourceInputNotFoundError,
+        SourceInputValidationError,
+        parse_source_input,
+        render_source_input_to_video,
+    )
+    from video_studio.templates import get_template
+
+    raw_source = (job.options or {}).get("source")
+    if not raw_source:
+        raise RenderError("source job is missing source specification")
+    try:
+        spec = parse_source_input(raw_source)
+    except Exception as exc:
+        raise RenderError(f"invalid source specification: {exc}") from exc
+
+    if isinstance(spec, (PdfUploadSource, AudioUploadSource)) and settings.storage_backend == "s3":
+        uid = uuid.UUID(spec.upload_id)
+        local_src = source_path(settings.data_dir, job.tenant_id, uid)
+        if not local_src.exists():
+            from video_studio.objectstore import from_settings, upload_key
+
+            from_settings(settings).get_file(upload_key(job.tenant_id, uid), local_src)
+
+    template = get_template(job.template)
+    try:
+        with session_scope() as db:
+            res = render_source_input_to_video(
+                spec,
+                job_dir=directory,
+                storage_root=settings.data_dir,
+                db=db,
+                tenant_id=job.tenant_id,
+                timeout_s=settings.render_timeout_s,
+                max_duration_ms=_max_duration_ms(job.tenant_id),
+                caption_style=template.caption_style,
+                on_stage=lambda s: _set(job.id, stage=s),
+                on_progress=on_progress,
+            )
+    except (SourceInputError, SourceInputValidationError, SourceInputNotFoundError) as exc:
+        raise RenderError(str(exc)) from exc
+
+    return {
+        "kind": "source",
+        "source_kind": res.input_kind,
+        "title": res.plan.title,
+        "duration_ms": res.verify_summary["duration_ms"],
+        "size_bytes": res.output_mp4.stat().st_size,
+        "width": res.verify_summary["width"],
+        "height": res.verify_summary["height"],
+        "fps": res.timeline.fps,
+        "scene_count": len(res.plan.scenes),
+        "motifs": [s.motif for s in res.plan.scenes],
+        "verify": res.verify_summary,
+    }
+
+
 def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dict:
     """Caption an uploaded video. The source is read from local storage, or fetched from S3 when missing."""
     from video_studio.asset_library import library_dir
@@ -1281,16 +1344,23 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
             magic_clip = job.kind == MAGIC_CLIP_KIND
             uploaded = (not dub) and (not magic_clip) and job.source_upload_id is not None
             studio = job.kind not in ("video", "dub", MAGIC_CLIP_KIND)
+            sourced = (
+                (not dub)
+                and (not magic_clip)
+                and (not studio)
+                and (not uploaded)
+                and bool((job.options or {}).get("source"))
+            )
             voiceover = None
-            if not uploaded and not studio and not dub and not magic_clip:
+            if not uploaded and not studio and not dub and not magic_clip and not sourced:
                 template = get_template(job.template)
                 opts = job.options or {}
                 look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
                 providers = providers or _job_providers(settings, template, job.tenant_id, opts, job_id=job.id)
                 if opts.get("script"):
                     providers = _with_custom_script(providers, job.options["script"])
-            captions = None if uploaded or studio or dub or magic_clip else _caption_choice(job, settings)
-            library_media = None if uploaded or studio or dub or magic_clip else _library_media_options(job)
+            captions = None if uploaded or studio or dub or magic_clip or sourced else _caption_choice(job, settings)
+            library_media = None if uploaded or studio or dub or magic_clip or sourced else _library_media_options(job)
             if (
                 (captions is not None or library_media is not None)
                 and providers is not None
@@ -1300,7 +1370,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 from dataclasses import replace
 
                 providers = replace(providers, director=None)
-            if not uploaded and not studio and not dub and not magic_clip:
+            if not uploaded and not studio and not dub and not magic_clip and not sourced:
                 voiceover = _voiceover(job, settings)
             if dub:
                 summary = _run_dub_job(job, settings, directory, on_progress)
@@ -1310,6 +1380,8 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 summary = _run_studio_job(job, settings, directory, on_progress)
             elif uploaded:
                 summary = _run_upload_job(job, settings, directory, on_progress)
+            elif sourced:
+                summary = _run_source_job(job, settings, directory, on_progress)
             else:
                 from video_studio.providers.budget import reconcile_job_entries
                 from video_studio.style_bible import load_active_bible, load_channel_bible
@@ -1348,7 +1420,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     library_media=library_media,
                     **({"captions": captions} if captions is not None else {}),
                 )
-            if not uploaded and not studio and not dub and not magic_clip:
+            if not uploaded and not studio and not dub and not magic_clip and not sourced:
                 _render_optional_exports(job, directory, summary, settings)
                 _record_visuals(summary, job, settings)
             if (job.options or {}).get("caption_language"):

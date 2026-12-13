@@ -85,13 +85,14 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **227 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **228 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
 | REST Route | MCP Tool | Status |
 |---|---|---|
 | `POST /v1/jobs` (topic / script / voiceover) | `create_job` | Covered (enhanced with voiceover & caption options) |
+| `POST /v1/jobs` (multimodal source: URL / PDF / social post / audio) | `create_source_job` | Covered |
 | `POST /v1/jobs` (upload captioning) | `create_caption_job` | Covered |
 | `GET /v1/jobs` | `list_jobs` | Covered (enhanced with `before` cursor) |
 | `GET /v1/jobs/{job_id}` | `job_status`, `wait_for_job` | Covered |

@@ -18,6 +18,7 @@ from video_studio.mcp_server import build_server  # noqa: E402
 
 VIDEO_TOOLS = {
     "create_job",
+    "create_source_job",
     "job_status",
     "job_files",
     "list_templates",

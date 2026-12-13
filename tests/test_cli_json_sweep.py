@@ -1982,6 +1982,11 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         "reframe download",
         lambda f: ["reframe", "download", "j1", "-o", str(f["tmp"] / "rf.mp4"), "--yes", "--json"],
     ),
+    # Multimodal sources (VS-08-011)
+    ("sources url", lambda f: ["sources", "url", "https://example.com/article", "--json"]),
+    ("sources pdf", lambda f: ["sources", "pdf", "--upload-id", "u1", "--json"]),
+    ("sources social", lambda f: ["sources", "social", "1/2 Ship fast.", "--json"]),
+    ("sources audio", lambda f: ["sources", "audio", "--upload-id", "u1", "--json"]),
 ]
 
 

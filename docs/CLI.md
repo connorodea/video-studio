@@ -1717,3 +1717,22 @@ video-studio reframe download <job-id> [--file output.mp4|verify.json] -o out.mp
 ```
 
 - Every command talks to the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
+
+## Multimodal source inputs (`video-studio sources`)
+
+Turn an article URL, PDF upload, social post / thread text, or audio upload into a 1080×1920 captioned video via `POST /v1/jobs` (`source`) and `POST /v1/uploads`:
+
+```bash
+video-studio sources url https://example.com/article [--topic TEXT] [--template bold] [--dry-run] [--wait] [--download DIR] [--json]
+video-studio sources pdf report.pdf [--topic TEXT] [--template bold] [--wait] [--download DIR] [--json]
+video-studio sources pdf --upload-id <upload-id> [--template bold] [--json]
+video-studio sources social "1/2 Ship fast.\n\n2/2 Measure results." [--author @creator] [--platform x] [--json]
+video-studio sources social --file thread.txt [--json]
+video-studio sources audio clip.wav [--language en] [--template bold] [--wait] [--download DIR] [--json]
+video-studio sources audio --upload-id <upload-id> [--language en] [--json]
+```
+
+- Article URLs are validated through `providers/netguard.py` (public HTTPS only; private/loopback/link-local IPs, credentials, and HTTP URLs are rejected with `422` / exit `7`).
+- PDF uploads accept `.pdf` files up to 25 MiB and 50 pages (rejecting active content `/JS`/`/JavaScript`/`/Launch`/`/EmbeddedFile`/`/RichMedia` and encrypted PDFs).
+- Articles, PDFs, and social posts are summarized into scenes with matched visuals; audio uploads are transcribed into word-timed captions paired with matched visuals.
+- Every subcommand calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), `--idempotency-key`, and `--dry-run`, never prompts when non-TTY / `--no-input` / `--json`, and exits non-zero on error.
