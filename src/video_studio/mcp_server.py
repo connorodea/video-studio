@@ -4806,6 +4806,82 @@ def build_server(
         """Soft-delete a tenant-owned photo-to-effect clip (DELETE /v1/photo-effects/{id})."""
         return make_client().delete_photo_effect(_validate_uuid(clip_id, "clip_id"))
 
+    @server.tool()
+    def get_longform_policy() -> dict:
+        """Return this tenant plan's long-form 16:9 policy, max_video_seconds, and quotas (GET /v1/longform/policy)."""
+        return make_client().longform_policy()
+
+    @server.tool()
+    def list_longform_templates() -> list[dict]:
+        """List built-in 16:9 and custom long-form templates with plan duration caps (GET /v1/longform/templates)."""
+        return make_client().longform_templates()
+
+    @server.tool()
+    def validate_longform_job(
+        template: Annotated[str, Field(min_length=1, max_length=96)] = "landscape-explainer",
+        orientation: Annotated[str | None, Field(max_length=24)] = "16:9",
+        target_duration_s: Annotated[int | None, Field(ge=1, le=7200)] = None,
+        script: Annotated[str | None, Field(max_length=40000)] = None,
+    ) -> dict:
+        """Dry-run validate a 16:9 long-form request against template and plan limits (POST /v1/longform/validate)."""
+        payload: dict[str, Any] = {"template": template}
+        if orientation is not None:
+            payload["orientation"] = orientation
+        if target_duration_s is not None:
+            payload["target_duration_s"] = target_duration_s
+        if script is not None:
+            payload["script"] = script
+        return make_client().longform_validate(payload)
+
+    @server.tool()
+    def create_longform_job(
+        topic: Annotated[str, Field(min_length=3, max_length=500)],
+        template: Annotated[str, Field(min_length=1, max_length=96)] = "landscape-explainer",
+        orientation: Annotated[str | None, Field(max_length=24)] = "16:9",
+        target_duration_s: Annotated[int | None, Field(ge=1, le=7200)] = None,
+        script: Annotated[str | None, Field(max_length=40000)] = None,
+        chapters: list[dict[str, Any]] | None = None,
+        min_duration_s: Annotated[int | None, Field(ge=30, le=3600)] = None,
+        fps: Literal[24, 25, 30, 60] = 30,
+        idempotency_key: Annotated[str | None, Field(min_length=1, max_length=128)] = None,
+    ) -> dict:
+        """Queue a 16:9 long-form video job under template declarations and plan limits (POST /v1/longform/jobs)."""
+        payload: dict[str, Any] = {"topic": topic, "template": template, "fps": fps}
+        if orientation is not None:
+            payload["orientation"] = orientation
+        if target_duration_s is not None:
+            payload["target_duration_s"] = target_duration_s
+        if min_duration_s is not None:
+            payload["min_duration_s"] = min_duration_s
+        if script is not None:
+            payload["script"] = script
+        if chapters is not None:
+            payload["chapters"] = chapters
+        return make_client().longform_create_job(payload, idempotency_key=idempotency_key)
+
+    @server.tool()
+    def list_longform_jobs(
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
+        status: Literal["queued", "running", "succeeded", "failed", "cancelled"] | None = None,
+    ) -> list[dict]:
+        """List this tenant's long-form 16:9 jobs (GET /v1/longform/jobs)."""
+        return make_client().longform_list_jobs(limit=limit, status=status)
+
+    @server.tool()
+    def get_longform_job(job_id: str) -> dict:
+        """Inspect one tenant-owned long-form 16:9 job (GET /v1/longform/jobs/{job_id})."""
+        return make_client().longform_get_job(_validate_uuid(job_id, "job_id"))
+
+    @server.tool()
+    def cancel_longform_job(job_id: str) -> dict:
+        """Cancel a queued or running long-form 16:9 job (POST /v1/longform/jobs/{job_id}/cancel)."""
+        return make_client().longform_cancel_job(_validate_uuid(job_id, "job_id"))
+
+    @server.tool()
+    def get_longform_verify(job_id: str) -> dict:
+        """Read verify.json for a succeeded long-form 16:9 job (GET /v1/longform/jobs/{job_id}/verify)."""
+        return make_client().longform_job_verify(_validate_uuid(job_id, "job_id"))
+
     return server
 
 

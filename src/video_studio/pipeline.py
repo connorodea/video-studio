@@ -20,7 +20,7 @@ from video_studio.config import Settings
 from video_studio.effects import load_library, plan_effects
 from video_studio.providers.base import MediaProvider, MediaResult, ProviderError, Script, ScriptProvider, TTSProvider
 from video_studio.providers.budget import FallbackMediaProvider
-from video_studio.render import RenderError, render, verify_output
+from video_studio.render import RenderCancelled, RenderError, render, verify_output
 from video_studio.templates import DEFAULT_TEMPLATE, Look, Template, get_template, resolve_look
 from video_studio.timeline import (
     Asset,
@@ -1312,6 +1312,8 @@ def run_pipeline(
             width, height = (template or get_template(DEFAULT_TEMPLATE)).canvas
             media = []
             for i, query in enumerate(queries):
+                if is_cancelled():
+                    raise Cancelled("media")
                 report("media", i / len(queries), f"visual {i + 1}/{len(queries)}")
                 r = query.fetch(providers.media, i, job_dir / "media", width, height)
                 media.append(
@@ -1371,6 +1373,8 @@ def run_pipeline(
         line_speakers: list[str] = []
         first_wav_params: tuple[int, int, int] | None = None
         for i, s in enumerate(script.sentences):
+            if is_cancelled():
+                raise Cancelled("narration")
             report("narration", i / len(script.sentences), f"line {i + 1}/{len(script.sentences)}")
             line_tts = providers.tts
             spk_id: str | None = None
@@ -1494,15 +1498,19 @@ def run_pipeline(
     if not out.exists():
 
         def render_timeline(tl: Timeline) -> None:
-            render(
-                tl,
-                job_dir,
-                job_dir / "work",
-                out,
-                timeout_s=settings.render_timeout_s,
-                progress=lambda f, d: report("render", f, d),
-                effects_root=_effects_root_for(tl, job_dir, settings),
-            )
+            try:
+                render(
+                    tl,
+                    job_dir,
+                    job_dir / "work",
+                    out,
+                    timeout_s=settings.render_timeout_s,
+                    progress=lambda f, d: report("render", f, d),
+                    effects_root=_effects_root_for(tl, job_dir, settings),
+                    is_cancelled=is_cancelled,
+                )
+            except RenderCancelled as exc:
+                raise Cancelled("render") from exc
 
         try:
             render_timeline(tl)
@@ -1544,8 +1552,17 @@ def run_pipeline(
         summary["loudnorm"] = loudnorm_verify_dict(loudnorm_result)
     summary.update(finish)
     summary.update(
-        {"sha256": _sha256(out), "captions": len(tl.captions()), "scenes": len(tl.visuals()), "title": script.title}
+        {
+            "ok": True,
+            "sha256": _sha256(out),
+            "captions": len(tl.captions()),
+            "scenes": len(tl.visuals()),
+            "title": script.title,
+            "longform": bool(tl.is_landscape or tl.duration_ms > 180_000),
+        }
     )
+    if template is not None:
+        summary["template"] = template.id
     if brand_kit_id is not None:
         summary["brand_kit_id"] = str(brand_kit_id)
     if character_id is not None:

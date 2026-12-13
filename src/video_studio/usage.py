@@ -14,6 +14,7 @@ from video_studio.quotas import PLANS, Decision, Plan, Usage, billing_period_sta
 CREATIVE_RENDER_KIND = "studio_creative_render"
 TIMELINE_RENDER_KIND = "timeline_render"
 MAGIC_CLIP_KIND = "magic_clip"
+LONGFORM_JOB_KIND = "longform"
 RESERVED_RENDER_MS = "_reserved_render_ms"
 
 
@@ -68,6 +69,7 @@ def current_usage(
                             CREATIVE_RENDER_KIND,
                             TIMELINE_RENDER_KIND,
                             MAGIC_CLIP_KIND,
+                            LONGFORM_JOB_KIND,
                             "owned_composition",
                             "studio_render",
                         )
@@ -99,7 +101,14 @@ def current_usage(
                 include_reserved
                 and job_id != exclude_reservation
                 and (
-                    kind in (CREATIVE_RENDER_KIND, TIMELINE_RENDER_KIND, MAGIC_CLIP_KIND, "owned_composition")
+                    kind
+                    in (
+                        CREATIVE_RENDER_KIND,
+                        TIMELINE_RENDER_KIND,
+                        MAGIC_CLIP_KIND,
+                        LONGFORM_JOB_KIND,
+                        "owned_composition",
+                    )
                     or (kind == "studio_render" and reserved_ms)
                 )
             ):

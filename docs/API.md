@@ -4682,3 +4682,56 @@ Responses: `200` — artifact bytes; `404` — unknown, tampered, disallowed fil
 Soft-delete a tenant-owned photo-to-effect clip and unlink its stored media files.
 
 Responses: `200` — `{"deleted": true, "id": "<clip_id>"}`; `404` — unknown or cross-tenant clip id.
+### `GET /v1/longform/policy`
+
+Return this tenant plan's long-form 16:9 policy, `max_video_seconds`, monthly render quota usage, concurrency limits, supported orientations, and `decision_ref` (`docs/DECISIONS.md`).
+
+Responses: `200` — policy JSON object; `401` — unauthorized.
+
+### `GET /v1/longform/templates`
+
+List built-in 16:9 long-form templates (`landscape-explainer`, `landscape-documentary`, `landscape-chaptered`) plus this tenant's custom templates declaring a 16:9 landscape canvas or `allows_longform=true`, each annotated with `effective_max_duration_s` and `allowed_on_plan`.
+
+Responses: `200` — array of long-form template descriptors; `401` — unauthorized.
+
+### `POST /v1/longform/validate`
+
+Dry-run validate a long-form 16:9 request (`template`, `orientation`, `target_duration_s`, `chapters`, or `script`) against both template declarations and the tenant plan's `max_video_seconds` and monthly render quota without queuing a job.
+
+Responses: `200` — `{valid, allowed, template, orientation, aspect_ratio, canvas, effective_max_duration_s, estimated_duration_s, quota, decision_ref, errors}`; `401` — unauthorized; `404` — another tenant's custom template; `422` — schema validation error.
+
+### `POST /v1/longform/jobs`
+
+Queue a 16:9 long-form video job (canonical 16:9 timeline pipeline or multi-chapter resumable episode). Supports optional `Idempotency-Key` header (`409` on payload mismatch). Enforces template 16:9 / `allows_longform` declarations (`422` for 9:16 short templates), plan entitlement (`403` on shorts-only plans per `docs/DECISIONS.md`), `max_video_seconds`, and monthly/concurrency quotas (`429` with `Retry-After`).
+
+Responses: `202` — long-form `JobOut` with `orientation`, `aspect_ratio`, `canvas`, `mode`, `effective_max_duration_s`, and `decision_ref`; `401` — unauthorized; `403` — plan does not allow long-form; `404` — another tenant's custom template; `409` — idempotency conflict; `422` — validation error; `429` — quota or concurrency limit reached.
+
+### `GET /v1/longform/jobs`
+
+List this tenant's long-form 16:9 jobs (newest first; optional `limit` 1–100 and `status` filter).
+
+Responses: `200` — array of long-form job objects; `401` — unauthorized.
+
+### `GET /v1/longform/jobs/{job_id}`
+
+Inspect one tenant-owned long-form 16:9 job.
+
+Responses: `200` — long-form job object; `401` — unauthorized; `404` — unknown or cross-tenant job.
+
+### `POST /v1/longform/jobs/{job_id}/cancel`
+
+Cancel a queued or running tenant-owned long-form 16:9 job (releasing concurrency slots and reserved render quota).
+
+Responses: `200` — updated long-form job object; `401` — unauthorized; `404` — unknown or cross-tenant job.
+
+### `GET /v1/longform/jobs/{job_id}/verify`
+
+Return the parsed `verify.json` report (ffprobe-verified dimensions, orientation, aspect ratio, codecs, duration, SHA-256, and plan metadata) for a succeeded tenant-owned long-form job.
+
+Responses: `200` — `verify.json` object; `401` — unauthorized; `404` — unknown, cross-tenant, or missing `verify.json`; `409` — job has not succeeded.
+
+### `GET /v1/longform/jobs/{job_id}/files/{filename}`
+
+Download a verified artifact (`output.mp4`, `captions.srt`, `captions.vtt`, `timeline.json`, `metadata.json`, `verify.json`, `verification.json`, or `package.json`) from a succeeded tenant-owned long-form job. Rejects path traversal and symlinks with `404`.
+
+Responses: `200` — file bytes; `401` — unauthorized; `404` — unknown, cross-tenant, or invalid artifact; `409` — job has not succeeded.

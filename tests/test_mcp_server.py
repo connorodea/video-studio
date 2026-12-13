@@ -322,6 +322,16 @@ CHARACTER_TOOLS = {
     "list_photo_effect_presets", "create_photo_effect", "list_photo_effects", "get_photo_effect",
     "delete_photo_effect",
 }  # fmt: skip
+LONGFORM_TOOLS = {
+    "get_longform_policy",
+    "list_longform_templates",
+    "validate_longform_job",
+    "create_longform_job",
+    "list_longform_jobs",
+    "get_longform_job",
+    "cancel_longform_job",
+    "get_longform_verify",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -357,6 +367,7 @@ TOOLS = (
     | MUSIC_VIDEO_TOOLS
     | GDRIVE_TOOLS
     | CHARACTER_TOOLS
+    | LONGFORM_TOOLS
 )
 
 

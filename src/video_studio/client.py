@@ -5040,3 +5040,49 @@ class Client:
     def delete_photo_effect(self, clip_id: str) -> dict:
         """Soft-delete a tenant-owned photo-to-effect clip."""
         return self._check(self.http.delete(f"/v1/photo-effects/{quote(str(clip_id), safe='')}"))
+
+    def longform_policy(self) -> dict:
+        """Fetch this tenant plan's long-form 16:9 policy and quota limits (GET /v1/longform/policy)."""
+        return self._check(self._get("/v1/longform/policy"))
+
+    def longform_templates(self) -> list[dict]:
+        """List built-in 16:9 and tenant custom long-form templates with plan caps (GET /v1/longform/templates)."""
+        return self._check(self._get("/v1/longform/templates"))
+
+    def longform_validate(self, payload: dict) -> dict:
+        """Dry-run validate a long-form 16:9 job spec against template and plan limits (POST /v1/longform/validate)."""
+        return self._check(self.http.post("/v1/longform/validate", json=payload))
+
+    def longform_create_job(self, payload: dict, *, idempotency_key: str | None = None) -> dict:
+        """Queue a 16:9 long-form video job (POST /v1/longform/jobs)."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/longform/jobs", json=payload, headers=headers))
+
+    def longform_list_jobs(self, *, limit: int = 20, status: str | None = None) -> list[dict]:
+        """List this tenant's long-form 16:9 jobs (GET /v1/longform/jobs)."""
+        params: dict[str, object] = {"limit": limit}
+        if status is not None:
+            params["status"] = status
+        return self._check(self._get("/v1/longform/jobs", params=params))
+
+    def longform_get_job(self, job_id: str) -> dict:
+        """Fetch one tenant-owned long-form 16:9 job (GET /v1/longform/jobs/{job_id})."""
+        return self._check(self._get(f"/v1/longform/jobs/{quote(str(job_id), safe='')}"))
+
+    def longform_cancel_job(self, job_id: str) -> dict:
+        """Cancel a queued or running long-form 16:9 job (POST /v1/longform/jobs/{job_id}/cancel)."""
+        return self._check(self.http.post(f"/v1/longform/jobs/{quote(str(job_id), safe='')}/cancel"))
+
+    def longform_job_verify(self, job_id: str) -> dict:
+        """Fetch verify.json for a succeeded long-form 16:9 job (GET /v1/longform/jobs/{job_id}/verify)."""
+        return self._check(self._get(f"/v1/longform/jobs/{quote(str(job_id), safe='')}/verify"))
+
+    def longform_download_file(self, job_id: str, filename: str, dest: Path) -> Path:
+        """Download a verified long-form artifact to `dest` (GET /v1/longform/jobs/{job_id}/files/{filename})."""
+        r = self._get(f"/v1/longform/jobs/{quote(str(job_id), safe='')}/files/{quote(str(filename), safe='')}")
+        if r.is_error:
+            self._check(r)
+        out = Path(dest)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(r.content)
+        return out

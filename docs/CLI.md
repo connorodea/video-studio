@@ -2147,3 +2147,24 @@ video-studio photo-effects delete <clip_id> [--yes] [--json]
 ```
 
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
+## Long-form 16:9 jobs (`video-studio longform`)
+
+Inspect plan long-form policy and duration caps (governed by `docs/DECISIONS.md` and `VS_MAX_VIDEO_SECONDS_<PLAN>`), list 16:9 long-form templates (built-in + tenant custom), dry-run validate orientation/duration/quotas, queue and cancel multi-minute 16:9 jobs (pipeline or chaptered), inspect `verify.json`, and download verified outputs over `/v1/longform/*`:
+
+```bash
+video-studio longform policy --json
+video-studio longform templates --json
+video-studio longform validate --template landscape-explainer --orientation 16:9 --duration 300 --json
+video-studio longform create --template landscape-explainer --topic "Distributed worker queues" --duration 240 [--idempotency-key ep-001] [--wait] --json
+video-studio longform create --spec episode.json --json
+video-studio longform list [--limit 20] [--status queued|running|succeeded|failed|cancelled] --json
+video-studio longform show <job_id> --json
+video-studio longform cancel <job_id> --yes --json
+video-studio longform verify <job_id> --json
+video-studio longform download <job_id> --file output.mp4 -o episode.mp4 --yes --json
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes (`3` for `403`, `4` for `404`, `6` for `429`, `7` for `422`).
+- 9:16 short templates (`bold`, `minimal`, `karaoke`, `calm`, `vintage-film`, `vhs`, `cinematic`) stay unchanged and are refused for 16:9 / long-form requests (`422`).
+- Plans whose `max_video_seconds` is capped at shorts length (`free` = 60 s per `docs/DECISIONS.md`) receive `403` on long-form creation; `pro` (600 s) and `business` (1800 s) enforce `max_video_seconds`, `max_concurrent_jobs`, and `monthly_render_seconds` quotas.
+- MCP tools: `get_longform_policy`, `list_longform_templates`, `validate_longform_job`, `create_longform_job`, `list_longform_jobs`, `get_longform_job`, `cancel_longform_job`, `get_longform_verify`.

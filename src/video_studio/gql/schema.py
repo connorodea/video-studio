@@ -23,6 +23,7 @@ SLICES = (
     "intel",
     "music_videos",
     "characters",
+    "longform",
 )
 
 

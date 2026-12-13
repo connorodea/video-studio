@@ -56,7 +56,16 @@ def task_time_limits(settings: Settings) -> tuple[int, int]:
     """
     from video_studio.quotas import PLANS
 
-    longest = max(plan.max_video_seconds for plan in PLANS.values())
+    overrides = [
+        v
+        for v in (
+            settings.max_video_seconds_free,
+            settings.max_video_seconds_pro,
+            settings.max_video_seconds_business,
+        )
+        if v is not None
+    ]
+    longest = max([*(plan.max_video_seconds for plan in PLANS.values()), *overrides])
     stages = 2 + math.ceil(longest / 60)
     soft = settings.render_timeout_s * stages
     return soft, soft + 300
