@@ -2839,7 +2839,7 @@
       "id": "VS-09-011",
       "phase": "P8",
       "title": "Port channel and topic intelligence core package (format_spec, topic_demand, niche_research, cohort)",
-      "status": "Done",
+      "status": "in_progress",
       "priority": "P1",
       "owner": "intel-core",
       "dependencies": [],
@@ -2848,7 +2848,7 @@
       "linear_id": "",
       "todoist_id": "",
       "needs_decision": false,
-      "evidence": "uv run pytest tests/intel -q --cov=src/video_studio/intel --cov-report=term-missing; Closed 2026-12-12: pytest tests/intel 82 passed on main 7eb39a6; criteria met per audit",
+      "evidence": "uv run pytest tests/intel -q --cov=src/video_studio/intel --cov-report=term-missing",
       "acceptance": [
         "src/video_studio/intel/{__init__,providers,format_spec,topic_demand,niche_research,cohort}.py provide pure, typed functions with no global state or os.environ secret reads",
         "External reference-video, autocomplete, search-demand, and cohort calls sit behind Protocol interfaces with a deterministic OfflineIntelProvider for tests",
