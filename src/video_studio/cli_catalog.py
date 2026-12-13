@@ -20,6 +20,7 @@ DEFAULT_REFERENCE_PATH = Path("docs/CLI_REFERENCE.md")
 
 _GLOBAL_FLAG_NAMES = frozenset(
     {
+        "--format",
         "--json",
         "--no-input",
         "--quiet",
@@ -28,6 +29,8 @@ _GLOBAL_FLAG_NAMES = frozenset(
         "--api-key",
         "--idempotency-key",
         "--timeout",
+        "--llms",
+        "--llms-full",
     }
 )
 
@@ -500,6 +503,47 @@ def render_markdown(
                 lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
+
+
+def render_llms_manifest(
+    catalog: dict[str, Any] | None = None,
+    *,
+    parser: argparse.ArgumentParser | None = None,
+    full: bool = False,
+    group: str | None = None,
+) -> str:
+    """Render the `video-studio --llms` (compact table) or `--llms-full` (full reference) manifest."""
+    cat = catalog if catalog is not None else build_catalog(parser, group=group)
+    if full:
+        return render_markdown(cat)
+
+    from video_studio import cli_style
+
+    title = f"# {cli_style.CLI_NAME}" if not group else f"# {cli_style.CLI_NAME} {group}"
+    lines: list[str] = [
+        title,
+        "",
+        cli_style.CLI_TAGLINE,
+        "",
+        f"Version: {cat['version']}",
+        f"Commands: {cat['command_count']}",
+        "",
+        "| Command | Description |",
+        "|---|---|",
+    ]
+    for cmd in cat["commands"]:
+        pos_tokens: list[str] = []
+        for arg in cmd["arguments"]:
+            if not arg["positional"]:
+                continue
+            label = arg["name"].strip("<>").replace("_", "-").lower()
+            pos_tokens.append(f"<{label}>" if arg["required"] else f"[{label}]")
+        invocation = f"{cli_style.CLI_NAME} {cmd['path']}"
+        if pos_tokens:
+            invocation = f"{invocation} {' '.join(pos_tokens)}"
+        summary = _md_escape(cmd["summary"]) or "—"
+        lines.append(f"| `{invocation}` | {summary} |")
+    return "\n".join(lines) + "\n"
 
 
 def render_llms_section(

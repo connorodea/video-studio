@@ -512,7 +512,7 @@ def test_bare_cli_with_no_tty_prints_help_not_tui(monkeypatch, capsys):
     monkeypatch.setattr(menu_app, "run", lambda **kw: pytest.fail("must not launch TUI without a TTY"))
     assert cli.main([]) == 0
     out = capsys.readouterr().out
-    assert "usage: video-studio" in out
+    assert "Usage: video-studio" in out
 
 
 def test_bare_cli_with_explicit_no_input_or_json_prints_help_even_with_tty(monkeypatch, capsys):
@@ -522,7 +522,7 @@ def test_bare_cli_with_explicit_no_input_or_json_prints_help_even_with_tty(monke
     monkeypatch.setattr(menu_app, "run", lambda **kw: pytest.fail("must not launch TUI with --no-input/--json"))
     for argv in (["--no-input"], ["--json"]):
         assert cli.main(argv) == 0
-        assert "usage: video-studio" in capsys.readouterr().out
+        assert "Usage: video-studio" in capsys.readouterr().out
 
 
 def test_menu_command_refuses_no_input(monkeypatch, capsys):
@@ -649,13 +649,20 @@ def test_structured_json_errors_and_semantic_exit_codes(
     captured = capsys.readouterr()
     assert captured.out == ""
     body = json.loads(captured.err)
-    assert set(body) == {"error"}
+    assert {"code", "message", "retryable", "category", "exitCode", "status", "request_id", "error"} == set(body)
+    assert body["code"] == expected_code
+    assert body["status"] == expected_status
+    assert body["retryable"] is expected_retryable
+    assert body["request_id"] == expected_req_id
+    assert body["exitCode"] == expected_rc
+    assert isinstance(body["category"], str) and body["category"]
     err = body["error"]
-    assert set(err) == {"code", "message", "status", "retryable", "request_id"}
+    assert {"code", "message", "status", "retryable", "request_id", "category", "exitCode"} == set(err)
     assert err["code"] == expected_code
     assert err["status"] == expected_status
     assert err["retryable"] is expected_retryable
     assert err["request_id"] == expected_req_id
+    assert err["exitCode"] == expected_rc
     assert err["message"]
 
 
@@ -759,7 +766,7 @@ def test_httpx_transport_errors_caught_centrally_in_main(monkeypatch, capsys, ex
     captured_plain = capsys.readouterr()
     assert captured_plain.out == ""
     assert "Traceback" not in captured_plain.err
-    assert captured_plain.err.startswith("error: ")
+    assert captured_plain.err.startswith("✗ error: ")
 
 
 def test_httpx_empty_message_uses_exception_class_name(use_client, console, capsys):  # noqa: F811

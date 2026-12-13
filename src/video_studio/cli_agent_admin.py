@@ -61,15 +61,20 @@ def _is_tty() -> bool:
 
 def _confirm_destructive(question: str, *, yes: bool, json_mode: bool) -> bool:
     """Destructive actions need --yes unless a person confirms at a TTY; never prompt otherwise."""
-    from video_studio import cli, cli_output
+    from video_studio import cli, cli_output, cli_rails
 
     if yes:
         return True
     if cli_output.current_context().explicit_no_input:
         cli_output.require_interactive("confirmation required: pass --yes when running with --no-input")
-    if json_mode or not _is_tty():
-        print("error: confirmation required; pass --yes in non-interactive mode", file=sys.stderr)
+    if json_mode or cli_output.is_machine_output() or not _is_tty():
+        print("✗ error: confirmation required; pass --yes in non-interactive mode", file=sys.stderr)
         return False
+    if cli_rails.is_interactive_tty():
+        confirmed = cli_rails.RailSession().confirm(question, confirm_word="delete")
+        if not confirmed:
+            cli._console().print("not deleted")
+        return confirmed
     answer = input(f"{question} Type 'delete' to confirm: ")
     if answer.strip().lower() != "delete":
         cli._console().print("not deleted")
@@ -266,14 +271,17 @@ def _send(args: argparse.Namespace) -> int:
 def _events(args: argparse.Namespace) -> int:
     from rich.table import Table
 
-    from video_studio import cli
+    from video_studio import cli, cli_output
     from video_studio.client import ClientError
 
     try:
         rows = cli._client().agent_events_page(args.conversation_id, after=args.after, limit=args.limit)
     except ClientError as exc:
         return _failed(exc)
-    if args.json:
+    if cli_output.is_jsonl(args):
+        cli_output.emit_jsonl(rows)
+        return 0
+    if cli_output.is_json(args):
         _emit_json(rows)
         return 0
     if not rows:

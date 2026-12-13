@@ -14,13 +14,16 @@ Global flags work both before and after any subcommand.
 |---|---|---|---|
 | `--version` | `boolean` | — | Show program version and exit |
 | `--no-color` | `boolean` | `false` | no colors (same as NO_COLOR=1) |
-| `--json` | `boolean` | `false` | machine-readable JSON output on stdout |
+| `--format` | `string` | — | output format: table (default), json (single document), or jsonl (newline-delimited stream) |
+| `--json` | `boolean` | `false` | alias for --format json |
 | `--no-input` | `boolean` | `false` | never prompt interactively; fail instead (also automatic when stdin is not a TTY) |
 | `--url` | `string` | — | override API URL (VS_API_URL / config) |
 | `--api-key` | `string` | — | override API key (VS_API_KEY / config) |
 | `--idempotency-key` | `string` | — | Idempotency-Key header sent on POST-creating commands |
 | `--timeout` | `number` | — | HTTP client request timeout in seconds (default: 30) |
 | `--quiet` | `boolean` | `false` | suppress non-essential output |
+| `--llms` | `boolean` | `false` | print compact LLM-readable command manifest and exit |
+| `--llms-full` | `boolean` | `false` | print full LLM-readable command reference manifest and exit |
 
 ## Exit Codes
 
@@ -1014,6 +1017,8 @@ Your channel profiles (docs/CHANNELS.md): list, show, create, edit, version, cre
 
 ### `video-studio channels create`
 
+Create a new channel profile
+
 ```bash
 video-studio channels create my-channel --json
 ```
@@ -1054,6 +1059,8 @@ video-studio channels credential set <profile-id> --json
 
 ### `video-studio channels edit`
 
+Update an existing channel profile (creates a new version)
+
 ```bash
 video-studio channels edit <profile-id> --json
 ```
@@ -1067,6 +1074,8 @@ video-studio channels edit <profile-id> --json
 
 ### `video-studio channels list`
 
+List your channel profiles
+
 ```bash
 video-studio channels list --json
 ```
@@ -1074,6 +1083,8 @@ video-studio channels list --json
 No command-specific arguments.
 
 ### `video-studio channels show`
+
+Show a channel profile and its configuration
 
 ```bash
 video-studio channels show <profile-id> --json
@@ -2296,6 +2307,8 @@ A/B test templates on one topic
 
 ### `video-studio experiment create`
 
+Create an A/B template experiment on a topic
+
 ```bash
 video-studio experiment create "How ocean tides work" --templates <templates> --json
 ```
@@ -2306,6 +2319,8 @@ video-studio experiment create "How ocean tides work" --templates <templates> --
 | `--templates` | `string` | yes | — | — | comma-separated, 2-4 template ids |
 
 ### `video-studio experiment record`
+
+Record performance observations for an experiment variant
 
 ```bash
 video-studio experiment record <experiment-id> --variant <variant> --impressions 1 --views 1 --likes 1 --watch-seconds 1.0 --json
@@ -2321,6 +2336,8 @@ video-studio experiment record <experiment-id> --variant <variant> --impressions
 | `--watch-seconds` | `number` | yes | — | — | — |
 
 ### `video-studio experiment show`
+
+Show results and winner statistics for an experiment
 
 ```bash
 video-studio experiment show <experiment-id> --json
@@ -2803,6 +2820,8 @@ Your caption fonts: list, upload (TTF/OTF), show or delete
 
 ### `video-studio fonts delete`
 
+Delete an uploaded caption font by id
+
 ```bash
 video-studio fonts delete <font-id> --json
 ```
@@ -2812,6 +2831,8 @@ video-studio fonts delete <font-id> --json
 | `font_id` | `string` | yes | — | — | — |
 
 ### `video-studio fonts list`
+
+List your uploaded caption fonts
 
 ```bash
 video-studio fonts list --json
@@ -2832,6 +2853,8 @@ video-studio fonts show <font-id> --json
 | `font_id` | `string` | yes | — | — | — |
 
 ### `video-studio fonts upload`
+
+Upload a TTF or OTF caption font with license attestation
 
 ```bash
 video-studio fonts upload input.mp4 --license "Commercial license" --json
@@ -3384,6 +3407,8 @@ video-studio publications cancel <pub-id> --json
 
 ### `video-studio publications create`
 
+Create a draft publication for a succeeded job
+
 ```bash
 video-studio publications create <job-id> --json
 ```
@@ -3401,6 +3426,8 @@ video-studio publications create <job-id> --json
 
 ### `video-studio publications edit`
 
+Edit a publication's title, description, tags, privacy, or schedule
+
 ```bash
 video-studio publications edit <pub-id> --json
 ```
@@ -3417,6 +3444,8 @@ video-studio publications edit <pub-id> --json
 
 ### `video-studio publications list`
 
+List YouTube publications with optional channel and state filters
+
 ```bash
 video-studio publications list --json
 ```
@@ -3428,6 +3457,8 @@ video-studio publications list --json
 | `--limit` | `integer` | no | `100` | — | — |
 
 ### `video-studio publications reconcile`
+
+Reconcile a publication's upload state with YouTube
 
 ```bash
 video-studio publications reconcile <pub-id> --json
@@ -3453,6 +3484,8 @@ video-studio publications resolve <pub-id> --json
 
 ### `video-studio publications show`
 
+Show a publication's full metadata and state
+
 ```bash
 video-studio publications show <pub-id> --json
 ```
@@ -3462,6 +3495,8 @@ video-studio publications show <pub-id> --json
 | `pub_id` | `string` | yes | — | — | — |
 
 ### `video-studio publications submit`
+
+Submit a draft publication for review
 
 ```bash
 video-studio publications submit <pub-id> --json
