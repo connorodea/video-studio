@@ -145,6 +145,23 @@ type Asset {
   author: String
 }
 
+type AuthSession {
+  id: UUID!
+  tenantId: UUID!
+  userId: UUID
+  email: String
+  role: String!
+  authMethod: String!
+  userAgent: String
+  ipAddress: String
+  createdAt: DateTime!
+  lastSeenAt: DateTime
+  expiresAt: DateTime!
+  revokedAt: DateTime
+  active: Boolean!
+  current: Boolean!
+}
+
 type Channel {
   id: UUID!
   slug: String!
@@ -224,6 +241,31 @@ type Mutation {
   schedulePublication(id: UUID!, publishAt: DateTime): Publication!
   addAgentNote(text: String!): AgentNote!
   deleteAgentNote(id: UUID!): AgentNote!
+  updateTeamMemberRole(userId: UUID!, role: String!, displayName: String = null): TeamMember!
+  removeTeamMember(userId: UUID!): TeamMember!
+  revokeTeamInvite(inviteId: UUID!): TeamInvite!
+  revokeAuthSession(sessionId: UUID!): AuthSession!
+}
+
+type OidcConfig {
+  id: UUID!
+  tenantId: UUID!
+  slug: String!
+  issuer: String!
+  clientId: String!
+  hasClientSecret: Boolean!
+  authorizationEndpoint: String
+  tokenEndpoint: String
+  jwksUri: String
+  userinfoEndpoint: String
+  scopes: String!
+  allowedDomains: [String!]!
+  defaultRole: String!
+  autoProvision: Boolean!
+  enabled: Boolean!
+  callbackUrl: String!
+  createdAt: DateTime!
+  updatedAt: DateTime!
 }
 
 type ProviderCosts {
@@ -278,6 +320,50 @@ type Query {
   account: Account!
   agentCosts(month: String = null): AgentCosts!
   agentNotes: [AgentNote!]!
+  teamWorkspace: TeamWorkspace!
+  teamMembers: [TeamMember!]!
+  teamMember(userId: UUID!): TeamMember!
+  teamInvites(status: String = null): [TeamInvite!]!
+  authSessions(userId: UUID = null, includeRevoked: Boolean! = false): [AuthSession!]!
+  teamOidcConfig: OidcConfig!
+}
+
+type TeamInvite {
+  id: UUID!
+  tenantId: UUID!
+  email: String!
+  role: String!
+  status: String!
+  invitedByUserId: UUID
+  createdAt: DateTime!
+  expiresAt: DateTime!
+  acceptedAt: DateTime
+  revokedAt: DateTime
+}
+
+type TeamMember {
+  id: UUID!
+  userId: UUID!
+  email: String!
+  displayName: String
+  role: String!
+  emailVerified: Boolean!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type TeamWorkspace {
+  tenantId: UUID!
+  name: String!
+  plan: String!
+  billingStatus: String!
+  role: String!
+  memberCount: Int!
+  pendingInviteCount: Int!
+  activeSessionCount: Int!
+  oidcConfigured: Boolean!
+  oidcEnabled: Boolean!
+  oidcSlug: String
 }
 
 scalar UUID

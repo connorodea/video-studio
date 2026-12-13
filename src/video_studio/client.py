@@ -2339,3 +2339,149 @@ class Client:
                 headers=headers,
             )
         )
+
+    # ---------- team workspaces, invites, server-side sessions, OIDC SSO ----------
+
+    def team_workspace(self) -> dict:
+        """Fetch current workspace summary (role, member/invite/session counts, OIDC status)."""
+        return self._check(self._get("/v1/team/workspace"))
+
+    def team_members(self) -> list[dict]:
+        """List members of the current workspace."""
+        return self._check(self._get("/v1/team/members"))
+
+    def team_member(self, user_id: str) -> dict:
+        """Fetch one member of the current workspace."""
+        return self._check(self._get(f"/v1/team/members/{quote(str(user_id), safe='')}"))
+
+    def update_team_member(
+        self,
+        user_id: str,
+        *,
+        role: str | None = None,
+        display_name: str | None = None,
+    ) -> dict:
+        """Update a workspace member's role or display name (owner only)."""
+        body: dict = {}
+        if role is not None:
+            body["role"] = role
+        if display_name is not None:
+            body["display_name"] = display_name
+        return self._check(self.http.patch(f"/v1/team/members/{quote(str(user_id), safe='')}", json=body))
+
+    def remove_team_member(self, user_id: str) -> dict:
+        """Remove a member from the current workspace and revoke their sessions (owner only)."""
+        return self._check(self.http.delete(f"/v1/team/members/{quote(str(user_id), safe='')}"))
+
+    def create_team_invite(
+        self,
+        email: str,
+        *,
+        role: str = "editor",
+        expires_in_hours: int = 168,
+    ) -> dict:
+        """Invite a user by email to join the current workspace with a role (owner only)."""
+        body = {"email": email, "role": role, "expires_in_hours": expires_in_hours}
+        return self._check(self.http.post("/v1/team/invites", json=body))
+
+    def team_invites(self, *, status: str | None = None) -> list[dict]:
+        """List workspace email invites (owner only)."""
+        params = {"status": status} if status is not None else None
+        return self._check(self._get("/v1/team/invites", params=params))
+
+    def team_invite(self, invite_id: str) -> dict:
+        """Fetch one workspace invite (owner only)."""
+        return self._check(self._get(f"/v1/team/invites/{quote(str(invite_id), safe='')}"))
+
+    def revoke_team_invite(self, invite_id: str) -> dict:
+        """Revoke a pending workspace invite (owner only)."""
+        return self._check(self.http.delete(f"/v1/team/invites/{quote(str(invite_id), safe='')}"))
+
+    def accept_team_invite(
+        self,
+        token: str,
+        *,
+        password: str | None = None,
+        display_name: str | None = None,
+        mint_api_key: bool = False,
+    ) -> dict:
+        """Accept a workspace email invitation token."""
+        body: dict = {"token": token, "mint_api_key": mint_api_key}
+        if password is not None:
+            body["password"] = password
+        if display_name is not None:
+            body["display_name"] = display_name
+        return self._check(self.http.post("/v1/auth/invites/accept", json=body))
+
+    def create_auth_session(self) -> dict:
+        """Exchange the current Bearer API key or session for a server-side session cookie."""
+        return self._check(self.http.post("/v1/auth/sessions"))
+
+    def auth_sessions(self, *, user_id: str | None = None, include_revoked: bool = False) -> list[dict]:
+        """List server-side sessions in the current workspace."""
+        params: dict[str, str] = {}
+        if user_id is not None:
+            params["user_id"] = str(user_id)
+        if include_revoked:
+            params["include_revoked"] = "true"
+        return self._check(self._get("/v1/auth/sessions", params=params or None))
+
+    def revoke_auth_session(self, session_id: str) -> dict:
+        """Revoke one server-side session by id."""
+        return self._check(self.http.delete(f"/v1/auth/sessions/{quote(str(session_id), safe='')}"))
+
+    def revoke_all_auth_sessions(self, *, user_id: str | None = None, all_tenant: bool = False) -> dict:
+        """Revoke all server-side sessions for the caller, a user, or the whole workspace (owner)."""
+        body: dict = {"all_tenant": all_tenant}
+        if user_id is not None:
+            body["user_id"] = str(user_id)
+        return self._check(self.http.post("/v1/auth/sessions/revoke-all", json=body))
+
+    def auth_workspaces(self) -> list[dict]:
+        """List all workspaces the authenticated user belongs to."""
+        return self._check(self._get("/v1/auth/workspaces"))
+
+    def switch_auth_workspace(self, tenant_id: str) -> dict:
+        """Switch the active workspace for a multi-workspace user session."""
+        return self._check(self.http.post("/v1/auth/sessions/switch", json={"tenant_id": str(tenant_id)}))
+
+    def team_oidc_config(self) -> dict:
+        """Read this workspace's OIDC SSO configuration (owner only; secret is never returned)."""
+        return self._check(self._get("/v1/team/sso/oidc"))
+
+    def set_team_oidc_config(self, body: dict) -> dict:
+        """Create or update this workspace's OIDC SSO configuration (business plan, owner only)."""
+        return self._check(self.http.put("/v1/team/sso/oidc", json=body))
+
+    def delete_team_oidc_config(self) -> None:
+        """Delete this workspace's OIDC SSO configuration (owner only)."""
+        r = self.http.delete("/v1/team/sso/oidc")
+        if r.is_error:
+            self._check(r)
+
+    def start_oidc_login(
+        self,
+        slug: str,
+        *,
+        return_to: str | None = None,
+        redirect_uri: str | None = None,
+    ) -> dict:
+        """Initiate an OIDC PKCE login flow for a business-plan workspace."""
+        body: dict = {}
+        if return_to is not None:
+            body["return_to"] = return_to
+        if redirect_uri is not None:
+            body["redirect_uri"] = redirect_uri
+        return self._check(self.http.post(f"/v1/auth/oidc/{quote(slug, safe='')}/start", json=body))
+
+    def complete_oidc_callback(
+        self,
+        slug: str,
+        *,
+        code: str,
+        state: str,
+        mint_api_key: bool = False,
+    ) -> dict:
+        """Complete an OIDC PKCE callback and mint a server-side session."""
+        body = {"code": code, "state": state, "mint_api_key": mint_api_key}
+        return self._check(self.http.post(f"/v1/auth/oidc/{quote(slug, safe='')}/callback", json=body))
