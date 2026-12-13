@@ -510,11 +510,9 @@ def _login(args: argparse.Namespace) -> int:
 
 
 def _poll_quiet(client, job_id: str) -> dict:
-    job = client.job(job_id)
-    while job["status"] not in TERMINAL:
-        time.sleep(0.4)
-        job = client.job(job_id)
-    return job
+    from video_studio.cli_job_events import watch_job_quiet
+
+    return watch_job_quiet(client, job_id)
 
 
 def _download_files(client, job: dict, out_root: Path) -> dict[str, Path]:
@@ -524,19 +522,9 @@ def _download_files(client, job: dict, out_root: Path) -> dict[str, Path]:
 
 
 def _watch(client, job_id: str, console) -> dict:
-    from rich.live import Live
+    from video_studio.cli_job_events import watch_job
 
-    from video_studio.tui import progress_panel
-
-    started, tick = time.monotonic(), 0
-    job = client.job(job_id)
-    with Live(progress_panel(job, started, tick), console=console, refresh_per_second=8) as live:
-        while job["status"] not in TERMINAL:
-            time.sleep(0.4)
-            tick += 1
-            job = client.job(job_id)
-            live.update(progress_panel(job, started, tick))
-    return job
+    return watch_job(client, job_id, console)
 
 
 def _slug(text: str) -> str:
@@ -2076,6 +2064,7 @@ def _register_groups(sub: argparse._SubParsersAction) -> None:
         importlib.import_module(f"video_studio.cli_{name}").register(sub)
     importlib.import_module("video_studio.cli_output").register(sub)
     importlib.import_module("video_studio.cli_core_extra").register(sub)
+    importlib.import_module("video_studio.cli_job_events").register(sub)
 
 
 _COMMAND_ALIASES: dict[str, str] = {
@@ -2372,7 +2361,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--wait",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="wait for the job to finish (use --no-wait to return immediately)",
+        help="wait for the job to finish via SSE, falling back to polling (--no-wait returns after queueing)",
     )
     p.add_argument("--script-file", help="narrate this UTF-8 text file instead of a written script; topic = title")
     p.add_argument(
@@ -2508,7 +2497,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--wait",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="wait for the export to finish (use --no-wait to return immediately)",
+        help="wait for the export to finish via SSE, falling back to polling (--no-wait returns after queueing)",
     )
     p.set_defaults(func=_export)
 
@@ -2644,7 +2633,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--open", action="store_true")
     p.set_defaults(func=_show)
 
-    p = sub.add_parser("jobs", help="List recent jobs")
+    p = sub.add_parser(
+        "jobs", help="List recent jobs, edit/translate captions, or stream live events (`jobs events ID`)"
+    )
     p.add_argument("--limit", type=limit_1_100, default=20)
     p.set_defaults(func=_jobs)
 

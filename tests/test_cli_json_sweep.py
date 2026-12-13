@@ -254,6 +254,16 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
     if path == "/v1/jobs":
         return httpx.Response(200, json=[job_obj] if method == "GET" else job_obj)
     if path.startswith("/v1/jobs/"):
+        if path.endswith("/events"):
+            ev = {
+                "event": "job.succeeded",
+                "job_id": job_obj["id"],
+                "status": "succeeded",
+                "stage": "render",
+                "progress": 1.0,
+            }
+            body = f"id: 1-0\nevent: job.succeeded\ndata: {json.dumps(ev)}\n\n".encode()
+            return httpx.Response(200, content=body, headers={"Content-Type": "text/event-stream"})
         if path.endswith("/files"):
             return httpx.Response(200, json={"files": {"output.mp4": "https://api.example/v1/media/out"}})
         if path.endswith("/webhook"):
@@ -720,6 +730,7 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("jobs list", lambda f: ["jobs", "list", "--json"]),
     ("jobs edit", lambda f: ["jobs", "edit", "j1", "--caption", "0=Updated", "--json"]),
     ("jobs translate", lambda f: ["jobs", "translate", "j1", "-l", "es", "--json"]),
+    ("jobs events", lambda f: ["jobs", "events", "j1", "--json"]),
     ("purge", lambda f: ["purge", "j1", "--yes", "--json"]),
     ("cancel", lambda f: ["cancel", "j1", "--json"]),
     ("keys list", lambda f: ["keys", "list", "--json"]),

@@ -14,8 +14,8 @@ Requests and responses are JSON. A 429 carries Retry-After. Another tenant's res
 
 ## Make a video
 
-1. POST /v1/jobs with {{"topic": "How tides work"}}. Optional: template, voice, speed, visuals, script, transition, effects, webhook_url. The answer is 202 with the job `id`. Send an Idempotency-Key header to retry safely.
-2. Wait: pass webhook_url, or poll GET /v1/jobs/{{id}} until status is succeeded, failed or cancelled. A render takes minutes, so poll no faster than every 10 s.
+1. POST /v1/jobs with {{"topic": "How tides work"}}. Optional: template, voice, speed, visuals, script, transition, effects, webhook_url, webhook_events. The answer is 202 with the job `id`. Send an Idempotency-Key header to retry safely.
+2. Wait: stream live SSE progress from GET /v1/jobs/{{id}}/events (supports Last-Event-ID resume, 15 s heartbeats, closes on terminal state) or `video-studio jobs events <id> [--json] [--from-event-id ID]` (exits 0 succeeded, 1 failed, 10 cancelled), pass webhook_url, or poll GET /v1/jobs/{{id}} until status is succeeded, failed or cancelled. A render takes minutes, so poll no faster than every 10 s. `video-studio make --wait` and `video-studio export --wait` prefer SSE and fall back to polling.
 3. GET /v1/jobs/{{id}}/files returns download links for the video and its captions.
 
 Options: GET /v1/templates, GET /v1/voices, GET /v1/visuals, GET /v1/transitions, GET /v1/caption-styles.
@@ -37,6 +37,7 @@ CLI: `video-studio studio` wraps every Studio and editing-workflow route (projec
 ## Webhooks
 
 POST /v1/webhooks/secret once and store the secret; it is shown one time. A job with webhook_url gets one signed POST when it finishes.
+Opt into signed job.stage webhooks per API key or tenant via PUT /v1/webhooks/config (GET /v1/webhooks/config reads current flags) or per job via webhook_events.
 X-VS-Signature is `t=<unix seconds>,v1=<hex>`: HMAC-SHA256 with the secret over `<t>.<raw body>`. Deliveries can repeat: dedupe on X-VS-Delivery.
 Delivery state: GET /v1/jobs/{{id}}/webhook.
 
@@ -48,7 +49,7 @@ Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_K
 ## CLI
 
 Agents can drive all commands via `video-studio` with global flags `--json` (one JSON doc on stdout, structured JSON error envelope with code, message, status, retryable, and request_id on stderr), `--no-input` (auto when stdin is not a TTY), `--url`, `--api-key`, `--idempotency-key` (forwarded on POST-creating commands), `--timeout` (HTTP request timeout in seconds, default 30), `--quiet`, and `--wait`/`--no-wait` on `make`, `batch`, and `export`. Semantic exit codes: 0 ok, 1 generic, 2 usage, 3 auth (401/403), 4 not found, 5 conflict (409), 6 rate limited (429), 7 validation (422), 8 server/network (5xx or transport error), 9 timeout, 130 interrupted.
-Command groups include `ask --once --json` and `agent` (status, tools, conversations, send, events, runs, interrupt, steer, answer, actions, outcomes, trace, grants, tool-modes, memory, schedules, alerts, costs), `studio` (all 34 Studio and editing-workflow routes), `descript` (Descript-compatible adapter, drive media, publications, handoffs), `creative remote` (elements, resolve, estimate, render, batch), `uploads` (list, show, add --resume, put, delete), `presets`, `scripts`, `jobs edit|translate`, `batches show`, `clips suggest`, `voicebox`, `billing`, `estimate`, `version --json`, and `completion bash|zsh|fish`.
+Command groups include `ask --once --json` and `agent` (status, tools, conversations, send, events, runs, interrupt, steer, answer, actions, outcomes, trace, grants, tool-modes, memory, schedules, alerts, costs), `studio` (all 34 Studio and editing-workflow routes), `descript` (Descript-compatible adapter, drive media, publications, handoffs), `creative remote` (elements, resolve, estimate, render, batch), `uploads` (list, show, add --resume, put, delete), `presets`, `scripts`, `jobs edit|translate|events`, `batches show`, `clips suggest`, `voicebox`, `billing`, `estimate`, `version --json`, and `completion bash|zsh|fish`.
 Run `video-studio commands --json` for the complete machine-readable catalog of every command path, argument schema, global flag, exit code, and example, or `video-studio commands --markdown` for the full Markdown reference.
 
 {cli_catalog}

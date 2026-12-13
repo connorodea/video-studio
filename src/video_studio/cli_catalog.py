@@ -38,6 +38,7 @@ _EXAMPLE_OVERRIDES: dict[str, str] = {
     "doctor": "video-studio doctor --json",
     "estimate": 'video-studio estimate "How ocean tides work" --visuals stock --json',
     "jobs": "video-studio jobs --limit 10 --json",
+    "jobs events": "video-studio jobs events <job_id> --json",
     "jobs list": "video-studio jobs list --limit 10 --json",
     "login": "video-studio login --url https://api.example.com --key <api-key> --json",
     "make": 'video-studio make "How ocean tides work" --no-wait --json',

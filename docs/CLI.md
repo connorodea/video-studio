@@ -1024,3 +1024,44 @@ video-studio commands --json --out cli.json   # save the JSON catalog to a file
 ```
 
 The same catalog powers the CLI section of `GET /llms.txt` (`src/video_studio/llms.py`), the `cli_catalog` MCP resource (`video-studio://cli/catalog` in `src/video_studio/mcp_server.py`), and the auto-generated full reference in [`docs/CLI_REFERENCE.md`](CLI_REFERENCE.md).
+
+## Stream live job events
+
+`video-studio jobs events <job_id>` opens the server's Server-Sent Events stream (`GET /v1/jobs/{id}/events`) and
+follows stage, progress, and terminal transitions without polling. Global flags (`--json`, `--quiet`, `--url`,
+`--api-key`, `--timeout`) work before or after the subcommand.
+
+```bash
+video-studio jobs events <job_id>                             # live stage/progress line
+video-studio jobs events <job_id> --json                      # NDJSON: one JSON event object per line on stdout
+video-studio --json jobs events <job_id>                      # same, using the global --json flag
+video-studio jobs events <job_id> --quiet                     # wait silently and exit with the terminal status code
+video-studio jobs events <job_id> --from-event-id 1700-0      # resume via Last-Event-ID
+video-studio jobs events <job_id> --json --from-event-id 1700-0 | jq -c '{stage,progress,status}'
+```
+
+- **Human mode** shows a single live-updating line with status icon, job ID prefix, status, current stage, progress
+  percentage, elapsed time, and stage detail or failure reason.
+- **`--json` mode** writes NDJSON (one compact JSON object per line, flushed immediately) to stdout and structured
+  JSON error envelopes (`{"error":{...}}`) to stderr, skipping SSE `: heartbeat` comments. Successful HTTP requests do
+  not write access logs to stderr.
+- **`--quiet` mode** suppresses the live spinner and exits with the job's terminal status code (or semantic error code).
+- **`--from-event-id ID`** sends the `Last-Event-ID` header so the server replays missed events from its bounded Redis
+  stream before switching to live updates.
+
+### Exit codes (`video-studio jobs events`)
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Job reached `succeeded` |
+| `1` | Job reached `failed`, or the stream ended before a terminal state (`code: "stream_ended"`) |
+| `3`–`9` | Standard semantic CLI error codes (auth `3`, not found `4`, conflict `5`, rate limited `6`, validation `7`, server/network `8`, timeout `9`) |
+| `10` | Job reached `cancelled` |
+| `130` | Interrupted by user (`Ctrl-C`) |
+
+### SSE-preferred waiting on `make` and `export`
+
+`video-studio make --wait` and `video-studio export --wait` (the default; pass `--no-wait` to return immediately after
+queueing) prefer `GET /v1/jobs/{id}/events` when the server supports it (in both human and `--json`/`--quiet` modes)
+and automatically fall back to polling `GET /v1/jobs/{id}` when the endpoint is unavailable (`404`, `405`, `406`, `501`,
+`502`, `503`, `504`) or if the stream closes before the job finishes.

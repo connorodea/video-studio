@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **266** `video-studio` commands.
+Auto-generated reference for all **267** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -77,7 +77,7 @@ Global flags work both before and after any subcommand.
 | [`fish-agent`](#fish-agent) | 11 | Fish Audio WhatsApp Voice Agent (docs/FISH_WHATSAPP_AGENT.md): setup, status, bind-whatsapp |
 | [`fonts`](#fonts) | 4 | Your caption fonts: list, upload (TTF/OTF), show or delete |
 | [`graphql`](#graphql) | 1 | Run a GraphQL query or mutation via POST /v1/graphql |
-| [`jobs`](#jobs) | 4 | List recent jobs |
+| [`jobs`](#jobs) | 5 | List recent jobs, edit/translate captions, or stream live events (`jobs events ID`) |
 | [`keys`](#keys) | 4 | List, create, revoke or rotate this tenant's API keys |
 | [`login`](#login) | 1 | Save API URL and key |
 | [`make`](#make) | 1 | Create a video, watch it render, download and preview it |
@@ -2180,7 +2180,7 @@ video-studio export <job-id> --preset vertical --json
 | `--preset` | `string` | yes | — | `vertical`, `square`, `landscape` | — |
 | `--out` | `string` | no | `videos` | — | — |
 | `--open` | `boolean` | no | `false` | — | — |
-| `--wait`, `--no-wait` | `boolean` | no | `true` | — | wait for the export to finish (use --no-wait to return immediately) |
+| `--wait`, `--no-wait` | `boolean` | no | `true` | — | wait for the export to finish via SSE, falling back to polling (--no-wait returns after queueing) |
 
 
 ## fish-agent
@@ -2429,11 +2429,11 @@ video-studio graphql --json
 
 ## jobs
 
-List recent jobs
+List recent jobs, edit/translate captions, or stream live events (`jobs events ID`)
 
 ### `video-studio jobs`
 
-List recent jobs
+List recent jobs, edit/translate captions, or stream live events (`jobs events ID`)
 
 ```bash
 video-studio jobs --limit 10 --json
@@ -2461,6 +2461,19 @@ video-studio jobs edit <job-id> --json
 | `--watch` | `boolean` | no | `false` | — | wait for the edit job to finish |
 | `--out` | `string` | no | `videos` | — | — |
 | `--open` | `boolean` | no | `false` | — | — |
+
+### `video-studio jobs events`
+
+Stream live SSE events for a job (exit codes: 0 succeeded, 1 failed, 10 cancelled)
+
+```bash
+video-studio jobs events <job_id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | Job ID to stream events for |
+| `--from-event-id` | `string` | no | — | — | Resume from this SSE event ID (sent as Last-Event-ID) |
 
 ### `video-studio jobs list`
 
@@ -2581,7 +2594,7 @@ video-studio make "How ocean tides work" --no-wait --json
 | `topic` | `string` | yes | — | — | — |
 | `--out` | `string` | no | `videos` | — | — |
 | `--open` | `boolean` | no | `false` | — | Open the MP4 when done (macOS) |
-| `--wait`, `--no-wait` | `boolean` | no | `true` | — | wait for the job to finish (use --no-wait to return immediately) |
+| `--wait`, `--no-wait` | `boolean` | no | `true` | — | wait for the job to finish via SSE, falling back to polling (--no-wait returns after queueing) |
 | `--script-file` | `string` | no | — | — | narrate this UTF-8 text file instead of a written script; topic = title |
 | `--template` | `string` | no | `bold` | — | bold \| minimal \| karaoke \| calm \| vintage-film \| vhs \| cinematic \| auto (= `recommend` pick) |
 | `--transition` | `string` | no | — | — | scene transition: auto (template default) \| none \| film-burn \| film-gate \| glitch \| an ffmpeg xfade name such as fade, slideup, circleopen (list: `video-studio transitions`) |
