@@ -79,9 +79,9 @@ CLI: `video-studio model3d status | eval <file.pipe> --out x.glb --render x.png 
 
 ## Budget & recovery
 
-Paid provider calls persist reservations and provider request IDs in the shared ledger before dispatch and reconcile unknown outcomes on restart.
-API: GET /v1/budget/summary, GET /v1/budget/reservations, GET /v1/budget/reservations/{{id}}, POST /v1/budget/reservations/{{id}}/reconcile.
-CLI: `video-studio budget summary|list|show|reconcile` (every subcommand supports `--json`).
+Paid provider calls, conversational agent LLM calls, and priced Studio usage share one tenant spend ledger and optional per-plan monthly USD spend cap (`VS_SPEND_CAP_<PLAN>_MONTHLY_USD`, `VS_SPEND_CAP_MODE=warn|enforce`), while synchronous CPU-heavy endpoints (`POST /v1/model3d/eval`, `/v1/model3d/shot`) enforce per-tenant `max_concurrent_cpu_ops` returning 429 `concurrency_limit_reached` + `Retry-After`.
+API: GET /v1/account/spend, GET /v1/budget/summary, GET /v1/budget/reservations, GET /v1/budget/reservations/{{id}}, POST /v1/budget/reservations/{{id}}/reconcile.
+CLI: `video-studio account spend [--month YYYY-MM] --json`, `video-studio budget summary|list|show|reconcile` (every subcommand supports `--json`).
 
 ## CLI
 

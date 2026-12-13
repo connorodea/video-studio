@@ -275,6 +275,9 @@ def queue(
             decision.reason,
             headers={"Retry-After": str(decision.retry_after_s or 60)},
         )
+    from video_studio.spend import require_spend_capacity
+
+    require_spend_capacity(db, get_settings(), tenant_id, operation=f"studio.{kind}", now=now, rollback_on_deny=True)
     if kind == "studio_import":
         project = reserve(db, tenant_id, options)
         options = {**sealed_options(tenant_id, options), RESERVATION: str(project.id)}

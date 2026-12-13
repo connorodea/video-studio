@@ -651,6 +651,30 @@ Responses: `200` — `{"tenant_id", "name", "plan", "limits": {"monthly_render_s
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/account"
 ```
 
+### `GET /v1/account/spend`
+
+Unified monthly USD spend summary for the authenticated tenant, aggregating persistent provider
+reservations (`entry_kind="provider"`), conversational agent LLM calls (`entry_kind="agent"`), and
+priced Studio usage (`entry_kind="studio"` plus raw `studio_usage` quantities) against the plan's
+configured monthly USD spend cap (`VS_SPEND_CAP_<PLAN>_MONTHLY_USD`, controlled by
+`VS_SPEND_CAP_MODE=warn|enforce`), plus synchronous CPU subprocess concurrency
+(`compute_quota.active_cpu_ops` vs `compute_quota.max_concurrent_cpu_ops`). When a plan cap or
+Studio unit rate is not configured on the server, the corresponding USD field is `null` with an
+explanatory `reason`.
+
+Parameters: `Authorization` header; optional query `month` (`YYYY-MM`, UTC; default current month).
+
+Responses: `200` — `{"tenant_id", "plan", "month", "period_start", "period_end", "enforcement_mode",
+"cap", "totals", "sources": {"provider", "agent", "studio"}, "compute_quota"}`; `422` — invalid
+`month`. Paid endpoints reject over-cap requests in `enforce` mode with `429` (`error.code`:
+`"quota_exceeded"`) and `Retry-After`. Synchronous heavy-subprocess endpoints (`POST /v1/model3d/eval`,
+`POST /v1/model3d/shot`) reject requests above `max_concurrent_cpu_ops` with `429` (`error.code`:
+`"concurrency_limit_reached"`) and `Retry-After`.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/account/spend"
+```
+
 ### `POST /v1/clips/suggest`
 
 Pick the best clip windows from a long video's transcript. Each clip carries a `title`, a `score`, the

@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **335** `video-studio` commands.
+Auto-generated reference for all **336** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -45,7 +45,7 @@ Global flags work both before and after any subcommand.
 
 | Group | Commands | Summary |
 |---|---|---|
-| [`account`](#account) | 1 | Your plan, limits and usage this billing period |
+| [`account`](#account) | 2 | Your plan, limits, usage, and unified monthly spend |
 | [`agent`](#agent) | 34 | Manage agent conversations, runs, grants, tool modes, memory, schedules, alerts and costs |
 | [`agent-costs`](#agent-costs) | 1 | [server] The agent's Claude spend for the whole server, and what to reconcile |
 | [`agent-reconcile`](#agent-reconcile) | 1 | [server] Record the real charge of a call whose cost is unknown |
@@ -131,17 +131,29 @@ Global flags work both before and after any subcommand.
 
 ## account
 
-Your plan, limits and usage this billing period
+Your plan, limits, usage, and unified monthly spend
 
 ### `video-studio account`
 
-Your plan, limits and usage this billing period
+Your plan, limits, usage, and unified monthly spend
 
 ```bash
 video-studio account --json
 ```
 
 No command-specific arguments.
+
+### `video-studio account spend`
+
+Unified monthly USD spend (provider, agent, studio) vs plan cap
+
+```bash
+video-studio account spend --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--month` | `string` | no | — | — | UTC month YYYY-MM (default: current month) |
 
 
 ## agent

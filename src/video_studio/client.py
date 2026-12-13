@@ -2094,3 +2094,7 @@ class Client:
             "verify_hashes": verify_hashes,
         }
         return self._check(self.http.post("/v1/creative/renders/benchmark", json=body, timeout=300))
+
+    def account_spend(self, *, month: str | None = None) -> dict:
+        params = {"month": month} if month is not None else None
+        return self._check(self._get("/v1/account/spend", params=params))

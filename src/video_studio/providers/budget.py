@@ -684,6 +684,21 @@ class CostBudget:
             if self._deployment_max_micros is not None:
                 if deployment_charged_micros(db, now) + amount > self._deployment_max_micros:
                     return False
+            from video_studio.config import get_settings
+            from video_studio.spend import TenantSpendCapExceeded, check_unified_cap_in_session
+
+            try:
+                check_unified_cap_in_session(
+                    db,
+                    get_settings(),
+                    self._tenant_id,
+                    requested_micros=amount,
+                    operation="provider.can_afford",
+                    now=now,
+                    lock=False,
+                )
+            except TenantSpendCapExceeded:
+                return False
         return True
 
     def _check_caps_locked(
@@ -720,6 +735,21 @@ class CostBudget:
                     f"{(dep_used + amount_micros) / MICROS:.6f} USD of {self._deployment_max_usd:.6f} USD",
                     scope="deployment",
                 )
+        from video_studio.config import get_settings
+        from video_studio.spend import TenantSpendCapExceeded, check_unified_cap_in_session
+
+        try:
+            check_unified_cap_in_session(
+                db,
+                get_settings(),
+                self._tenant_id,
+                requested_micros=amount_micros,
+                operation=what,
+                now=now,
+                lock=False,
+            )
+        except TenantSpendCapExceeded as exc:
+            raise BudgetCapExceeded(str(exc), scope="tenant") from exc
 
     def _reserve_file_ledger(
         self,
