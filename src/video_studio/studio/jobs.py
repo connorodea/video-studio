@@ -34,8 +34,9 @@ from video_studio import edit_ops as eo
 from video_studio.config import Settings
 from video_studio.db import Job, StudioEdit, StudioProject, session_scope, utcnow
 from video_studio.pipeline import Cancelled
+from video_studio.proc import OutputLimitExceeded, run_bounded
 from video_studio.providers.base import ProviderError
-from video_studio.render import RenderError, _ffmpeg, cpu_limits
+from video_studio.render import RenderError, _ffmpeg
 from video_studio.resolve_finish import Preset
 from video_studio.studio import audio_fx, textedit, timeline_export
 from video_studio.studio import transcript as tr
@@ -579,9 +580,11 @@ def _decode_audio(source: Source, wav: Path, timeout: int) -> Path:
         "-c:a", "pcm_s16le", str(wav),
     ]  # fmt: skip
     try:
-        done = subprocess.run(cmd, capture_output=True, timeout=timeout, preexec_fn=cpu_limits(timeout))
+        done = run_bounded(cmd, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise RenderError(f"ffmpeg timed out after {timeout}s") from exc
+    except OutputLimitExceeded as exc:
+        raise RenderError(f"ffmpeg {exc.stream} exceeded {exc.limit_bytes} byte limit") from exc
     if done.returncode != 0:
         raise RenderError(done.stderr.decode(errors="replace")[-2000:])
     return wav
@@ -644,9 +647,11 @@ def _mux(source: Source, audio: Path, out: Path, timeout: int, hold: tuple[int, 
             ]
         cmd += ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
     try:
-        done = subprocess.run(cmd, capture_output=True, timeout=timeout, preexec_fn=cpu_limits(timeout))
+        done = run_bounded(cmd, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise RenderError(f"ffmpeg timed out after {timeout}s") from exc
+    except OutputLimitExceeded as exc:
+        raise RenderError(f"ffmpeg {exc.stream} exceeded {exc.limit_bytes} byte limit") from exc
     if done.returncode != 0:
         raise RenderError(done.stderr.decode(errors="replace")[-2000:])
     return out
