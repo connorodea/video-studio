@@ -2541,3 +2541,155 @@ Validate inputs and parameters and queue an asynchronous `tool_run` job on the w
 ### `GET /v1/tools/runs/{job_id}/files/{filename}`
 
 Download one output file written by a succeeded `tool_run` job. Accepts either the signed `?token=...` issued by `storage.sign(..., kind="tool_run")` (returned by `GET /v1/jobs/{job_id}/files`) or the owning tenant's `Authorization: Bearer <api-key>` header. Returns `404` for unknown or cross-tenant jobs and files.
+
+## Style bibles and no-voiceover animated films
+
+Manage per-tenant versioned style bibles backed by `ChannelProfile` / `ChannelProfileVersion`, browse 23 built-in animation styles, run side-by-side style tests, and drive the approval-gated animated film and shot reference-frame gate workflow. See [docs/FILM_WORKFLOW.md](FILM_WORKFLOW.md).
+
+### `POST /v1/style-bibles`
+
+Create a per-tenant versioned style bible (`201 Created`), optionally seeded from a built-in animation `style_id` and activated immediately via `activate: true`.
+
+### `GET /v1/style-bibles`
+
+List all style bibles owned by the authenticated tenant with their current versions and active status.
+
+### `GET /v1/style-bibles/active`
+
+Return the tenant's currently active style bible, or `404` when none is active.
+
+### `GET /v1/style-bibles/{bible_ref}`
+
+Read one style bible by UUID or name. Pass optional `?version=<n>` to inspect a historical revision. Cross-tenant or unknown references return `404`.
+
+### `PATCH /v1/style-bibles/{bible_ref}`
+
+Update a style bible's name or config fields (incrementing its version and retaining prior revisions), or adapt it to a target animation style via `rewrite_for_style`.
+
+### `POST /v1/style-bibles/{bible_ref}/use`
+
+Mark the referenced style bible active for the authenticated tenant so subsequent director and film runs inherit its rules.
+
+### `DELETE /v1/style-bibles/{bible_ref}`
+
+Delete a style bible owned by the authenticated tenant. Returns `404` for unknown or cross-tenant references.
+
+### `GET /v1/films/styles`
+
+Return the catalog of 23 built-in animation styles with descriptions, palettes, and render hints.
+
+### `POST /v1/films/style-test`
+
+Queue an asynchronous `film_style_test` job (`202 Accepted`, returns `JobOut`) rendering the same short test sequence across multiple requested animation styles side by side.
+
+### `POST /v1/films/ideas`
+
+Queue an asynchronous `film_ideas` job (`202 Accepted`, returns `JobOut`) generating no-voiceover animated film ideas from a topic hint, active style bible, and/or optional base64 reference screenshot.
+
+### `GET /v1/films`
+
+List DB-backed film manifests owned by the authenticated tenant, newest first (optional `limit`, 1–100).
+
+### `POST /v1/films/plan`
+
+Create a film manifest and queue an asynchronous `film_plan` job (`202 Accepted`) producing a structured scene list in `awaiting_approval` status.
+
+### `GET /v1/films/{film_id}`
+
+Read one film manifest, including status, revision number, scene plan, job IDs, rendered artifacts, titles, and shot-gate state. Cross-tenant IDs return `404`.
+
+### `POST /v1/films/{film_id}/approve`
+
+Approve a film in `awaiting_approval` status so rendering may proceed.
+
+### `POST /v1/films/{film_id}/revise`
+
+Apply plain-English revision notes to a film's scene plan, incrementing its revision and returning it to `awaiting_approval`.
+
+### `POST /v1/films/{film_id}/render`
+
+Queue an asynchronous `film_render` job (`202 Accepted`) for an approved film. Enforces the shot reference-frame gate by default unless `skip_frame_gate: true` is passed.
+
+### `POST /v1/films/{film_id}/fix`
+
+Queue an asynchronous `film_fix` job (`202 Accepted`) applying plain-English fix notes to a film and optionally re-rendering it.
+
+### `POST /v1/films/{film_id}/export`
+
+Queue an asynchronous `film_export` job (`202 Accepted`) writing the final mastered MP4 and manifest for a rendered film.
+
+### `POST /v1/films/{film_id}/thumbnails`
+
+Queue an asynchronous `film_thumbnails` job (`202 Accepted`) generating three 1280x720 thumbnails matching the film's style with short overlay copy.
+
+### `POST /v1/films/{film_id}/titles`
+
+Queue an asynchronous `film_titles` job (`202 Accepted`) generating five title options for the film.
+
+### `POST /v1/films/shots/preview`
+
+Queue an asynchronous `film_shot_preview` job (`202 Accepted`) rendering a full-resolution reference test frame for a shot before committing to a full render.
+
+### `GET /v1/films/shots/{gate_id}`
+
+Inspect one shot reference-frame gate's status, approval notes, and preview metadata.
+
+### `GET /v1/films/shots/{gate_id}/frame`
+
+Download the rendered reference preview PNG for a shot gate (tenant-isolated).
+
+### `POST /v1/films/shots/{gate_id}/approve`
+
+Approve a shot reference-frame gate so the full shot or film render may proceed.
+
+### `POST /v1/films/shots/{gate_id}/reject`
+
+Reject a shot reference-frame gate with optional feedback notes.
+
+### `POST /v1/films/shots/{gate_id}/render`
+
+Queue an asynchronous `film_shot_render` job (`202 Accepted`, returns `JobOut`) to render the full shot MP4 from an approved gate (or with `skip_frame_gate: true`).
+
+## Localization, glossaries, subtitles, and dubbing
+
+Translate captions into 26 languages (Latin, Cyrillic, Greek, CJK, RTL), manage tenant/channel terminology glossaries, validate/export/optimize subtitles against Netflix-style quality rules, and dub videos into target languages.
+
+### `GET /v1/localize/languages`
+
+List all supported localization, subtitle, and dubbing languages with script, text direction, and bundled font metadata.
+
+### `GET /v1/glossaries`
+
+Read the tenant's terminology glossary, or a specific channel's glossary via `?channel_id=<uuid>` (merging tenant default terms unless `include_default=false`).
+
+### `PUT /v1/glossaries`
+
+Replace the full tenant or channel terminology glossary with a supplied list of `{src, tgt, note?}` entries.
+
+### `POST /v1/glossaries/terms`
+
+Add or update (`201 Created`) one or more `{src, tgt, note?}` terminology entries in the tenant or channel glossary.
+
+### `DELETE /v1/glossaries/terms/{src}`
+
+Remove a single source term from the tenant or channel (`?channel_id=<uuid>`) glossary.
+
+### `POST /v1/subtitles/validate`
+
+Validate raw SRT/VTT content or structured cues against Netflix-style rules (line length, line count, cue duration, CPS reading speed, orphan words, overlaps).
+
+### `POST /v1/jobs/{job_id}/subtitles/validate`
+
+Validate a succeeded job's subtitles against Netflix-style quality rules, with optional language and threshold overrides.
+
+### `GET /v1/jobs/{job_id}/subtitles`
+
+Export a succeeded job's subtitles in `srt`, `vtt`, or `ass` format (`?format=...&reflow=true|false&max_chars_per_line=...`) together with a quality validation report.
+
+### `POST /v1/jobs/{job_id}/subtitles/optimize`
+
+Optimize a succeeded job's subtitles via sentence/meaning splitting and balanced 2-line reflow, returning formatted output (`srt`, `vtt`, or `ass`) and a validation report.
+
+### `POST /v1/jobs/{job_id}/dub`
+
+Queue an asynchronous dubbed child job (`202 Accepted`, returns `JobOut`) that synthesizes target-language TTS, fits segment timings, preserves background audio (`auto`, `demucs`, `duck`, or `off`), and muxes a dubbed MP4 plus isolated `dub_track.wav`. Enabling `voice_match: true` requires an explicit `consent_attestation`.

@@ -154,6 +154,11 @@ uv run video-studio fonts list                            # tenant caption fonts
 uv run video-studio webhooks secret show                  # webhook signing secret (create | show) and status <job_id>
 uv run video-studio channels list                         # channel profiles: list | show | create | edit | version | credential
 uv run video-studio publications list                     # YouTube publications: list | show | create | edit | submit | approve | cancel
+uv run video-studio style-bible list                      # versioned style bibles: create | list | show | edit | use | delete
+uv run video-studio film styles                           # no-voiceover animated films: styles | style-test | ideas | plan | approve | render | export (docs/FILM_WORKFLOW.md)
+uv run video-studio translate languages                   # 26-language caption translation and glossaries: languages | job | glossary
+uv run video-studio subtitles validate <id>               # Netflix-style subtitle QA: validate | export | optimize
+uv run video-studio dub languages                         # multi-language video dubbing: languages | create | status
 uv run video-studio model3d status                        # 3D modeling: status | eval | shot (Sculta + Three.js camera shots, see docs/3D.md)
 uv run video-studio demo                                  # end-to-end product check, PASS/FAIL table
 uv run video-studio render "Why sleep matters" --out var/demo   # one job locally, no API (needs ffmpeg, espeak-ng)

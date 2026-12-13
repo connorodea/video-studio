@@ -826,6 +826,17 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("get_commission", {}, "commission_id"),
         # Single-purpose media tools
         ("tools_run", {"inputs": {"video": valid_uuid}}, "name"),
+        # Localization, subtitles, glossaries, dubbing
+        ("translate_job_localized", {"language": "es"}, "job_id"),
+        ("translate_job_localized", {"job_id": valid_uuid, "language": "es"}, "channel_id"),
+        ("dub_job", {"language": "es"}, "job_id"),
+        ("dub_job", {"job_id": valid_uuid, "language": "es"}, "channel_id"),
+        ("validate_subtitles", {}, "job_id"),
+        ("export_subtitles", {}, "job_id"),
+        ("optimize_subtitles", {}, "job_id"),
+        ("get_glossary", {}, "channel_id"),
+        ("upsert_glossary_terms", {"terms": [{"src": "API", "tgt": "API"}]}, "channel_id"),
+        ("delete_glossary_term", {"src": "API"}, "channel_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.
