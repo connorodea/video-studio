@@ -18,8 +18,9 @@ as a Bearer token:
 Authorization: Bearer <api-key>
 ```
 
-A missing, malformed, unknown or revoked key is answered with `401 Unauthorized` and a
-body `{"detail": "<reason>"}`; do not retry with the same key. The OpenAPI schema models
+A missing, malformed, unknown or revoked key is answered with `401 Unauthorized` and an
+`ErrorResponse` body (`error.code` `"unauthorized"`, legacy `detail` `"<reason>"`; see
+[Errors](#errors)); do not retry with the same key. The OpenAPI schema models
 the header as optional where it is accepted, but it is required in practice. `GET /health`
 is a public probe; `GET /v1/media/{token}` takes no key at all — its signed token is
 the credential.
@@ -39,9 +40,10 @@ sizes scale with your plan.
 - Each plan carries a monthly render budget in seconds of finished video
   (`limits.monthly_render_seconds` in `GET /v1/account`). Every succeeded job adds its
   video length to `usage.render_seconds_used`.
-- An exhausted budget makes the creation endpoints answer `429` with
-  `{"detail": "monthly render quota exceeded"}` and `Retry-After` set to the seconds
-  until the next billing period. A batch or experiment whose estimated length does not
+- An exhausted budget makes the creation endpoints answer `429` with `error.code`
+  `"quota_exceeded"` (legacy `detail`: `"monthly render quota exceeded"`) and
+  `Retry-After` set to the seconds until the next billing period. A batch or experiment
+  whose estimated length does not
   fit the remaining budget is rejected as a whole (`"these jobs would exceed the monthly
   render quota"`), so a rejected batch never queues a partial set of jobs.
 - The budget resets at the start of each billing period. Review usage with
@@ -61,8 +63,19 @@ that many unfinished jobs, `POST /v1/jobs`, `POST /v1/jobs/{job_id}/edits` and
 ```http
 HTTP/1.1 429 Too Many Requests
 Retry-After: 30
+X-Request-ID: a1b2c3d4e5f67890a1b2c3d4e5f67890
 
-{"detail": "concurrency limit reached"}
+{
+  "detail": "concurrency limit reached",
+  "error": {
+    "code": "concurrency_limit_reached",
+    "message": "concurrency limit reached",
+    "status": 429,
+    "retryable": true,
+    "request_id": "a1b2c3d4e5f67890a1b2c3d4e5f67890",
+    "details": {"retry_after_s": 30}
+  }
+}
 ```
 
 `Retry-After` is always `30` for this case. It is a polling hint, not a promise: the
@@ -92,21 +105,83 @@ with a different `topic`, explicit `template`, `source_upload_id`, `captions` op
 
 ## Errors
 
-Every non-2xx response is a JSON object with a single top-level `detail` field.
-
-- **String form**, for operational errors including `401` (bad key) and `429` (rate
-  limit, concurrency limit or quota): `{"detail": "<message>"}`. Read `detail` to tell
-  the `429` cases apart (see [Concurrency limit](#concurrency-limit) and
-  [Quotas](#quotas)).
-- **List form**, for `422` validation failures. Each item carries exactly `loc`
-  (array locating the offending input), `msg` and `type` (strings). The value you
-  sent is never repeated back (no `input` or `ctx`), so a secret that fails
-  validation does not appear in the response:
+Every native non-2xx (`4xx` and `5xx`) response returns the uniform `ErrorResponse` JSON
+envelope containing both the legacy top-level `detail` field (preserved for backward
+compatibility) and a canonical structured `error` object, plus an `X-Request-ID`
+response header. See [docs/ERRORS.md](ERRORS.md) for the complete stable error-code
+catalog.
 
 ```json
-{"detail": [{"loc": ["body", "topic"], "msg": "String should have at least 3 characters",
-             "type": "string_too_short"}]}
+{
+  "detail": "rate limit exceeded",
+  "error": {
+    "code": "rate_limited",
+    "message": "rate limit exceeded",
+    "status": 429,
+    "retryable": true,
+    "request_id": "a1b2c3d4e5f67890a1b2c3d4e5f67890",
+    "details": {
+      "retry_after_s": 5
+    }
+  }
+}
 ```
+
+- **Envelope fields**:
+  - `detail` (`string | array | object`, always present): legacy FastAPI detail payload
+    kept verbatim for backward compatibility.
+  - `error.code` (`string`, `snake_case`, always present): stable machine-readable code
+    from [docs/ERRORS.md](ERRORS.md) — use this to distinguish `429` cases
+    (`rate_limited`, `concurrency_limit_reached`, `quota_exceeded`), `409` conflicts
+    (`conflict`, `idempotency_conflict`), and `503` failures (`service_unavailable`,
+    `database_unavailable`, `server_busy`, `storage_unavailable`).
+  - `error.message` (`string`, always present): human-readable summary; never leaks
+    stack traces or submitted secrets.
+  - `error.status` (`integer`, always present): HTTP status code (`400`–`599`), matching
+    the HTTP response status.
+  - `error.retryable` (`boolean`, always present): `true` when retrying the same request
+    later (honoring `Retry-After` if present) may succeed.
+  - `error.request_id` (`string`, always present): correlation identifier matching the
+    `X-Request-ID` response header.
+  - `error.details` (`object`, omitted when absent): optional structured context such as
+    `{"errors": [...]}` for `422` validation failures, `{"retry_after_s": <int>}` when
+    `Retry-After` is set, or conflict metadata (for example, `existing_id`).
+- **Request correlation (`X-Request-ID`)**: Clients may send `X-Request-ID` matching
+  `^[A-Za-z0-9._-]{8,64}$`; valid values are echoed in both the `X-Request-ID` response
+  header and `error.request_id`. When omitted or invalid, the server generates a
+  32-character lowercase hexadecimal UUID. `X-Request-ID` is always present, including on
+  `429` rate-limit responses, `503` overload responses, and unhandled `500` internal
+  errors.
+- **Validation failures (`422`)**: `detail` is the list of field errors and
+  `error.details.errors` mirrors it (`error.code` `"validation_error"`,
+  `error.retryable` `false`). Each item carries `loc` (array locating the offending
+  input), `msg`, and `type` (strings). Submitted values (`input`), Pydantic `ctx`, `url`,
+  and unvalidated extra field names are stripped so secrets that fail validation never
+  appear in the response:
+
+```json
+{
+  "detail": [{"loc": ["body", "topic"], "msg": "String should have at least 3 characters",
+               "type": "string_too_short"}],
+  "error": {
+    "code": "validation_error",
+    "message": "Request validation failed",
+    "status": 422,
+    "retryable": false,
+    "request_id": "trace-ABC.123",
+    "details": {
+      "errors": [{"loc": ["body", "topic"], "msg": "String should have at least 3 characters",
+                  "type": "string_too_short"}]
+    }
+  }
+}
+```
+
+- **Compatibility exceptions**: The Descript adapter (`/v1/descript/*`) preserves its
+  `DescriptError` (`{"error": "<code_str>", "message": "..."}`) wire format for
+  `400/401/403/404/409/429` responses (unhandled runtime `500` errors still return
+  `ErrorResponse` with `X-Request-ID`), and `GET /ready` returns its dependency status
+  object (`{"status": "degraded", ...}`) on `503`.
 
 Any authenticated endpoint may also return `401` or `429`; the sections below list the
 remaining status codes documented for each endpoint.
