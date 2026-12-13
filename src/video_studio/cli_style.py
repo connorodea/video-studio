@@ -60,6 +60,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "commissioning": "CREATE",
     "production": "CREATE",
     "film": "CREATE",
+    "demo-capture": "CREATE",
     # EDIT
     "caption": "EDIT",
     "repurpose": "EDIT",
@@ -182,6 +183,10 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     "keys revoke": (
         "video-studio keys revoke <key-id>                         # Confirm interactively and revoke",
         "video-studio keys revoke <key-id> --yes --json            # Revoke without prompting",
+    ),
+    "demo-capture run": (
+        "video-studio demo-capture run --seed 42 --json            # Run synthetic demo capture and print summary",
+        "video-studio demo-capture run --seed 42 -o demo.mp4 --yes # Run capture and download 1080x1920 MP4",
     ),
 }
 

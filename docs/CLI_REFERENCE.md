@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **396** `video-studio` commands.
+Auto-generated reference for all **405** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -73,6 +73,7 @@ Global flags work both before and after any subcommand.
 | [`create-tenant`](#create-tenant) | 1 | [server] Create a tenant and print its API key once |
 | [`creative`](#creative) | 14 | Inspect and render native creative designs |
 | [`demo`](#demo) | 1 | Run a full end-to-end product check with PASS/FAIL results |
+| [`demo-capture`](#demo-capture) | 9 | Repeatable Playwright demo capture with synthetic data, provenance timelines, and 9:16 control framing |
 | [`desktop`](#desktop) | 1 | Run a private media task on a trusted desktop |
 | [`destinations`](#destinations) | 8 | Tenant-owned delivery destinations (S3, R2, GCS, Azure, Mux, Vimeo, HTTP push) and delivery receipts |
 | [`dlq`](#dlq) | 3 | Dead-letter queue for quarantined poison-pill jobs: list, show, requeue |
@@ -1944,6 +1945,142 @@ video-studio demo --json
 |---|---|---|---|---|---|
 | `--topic` | `string` | no | `How bees make honey` | — | — |
 | `--out` | `string` | no | `videos` | — | — |
+
+
+## demo-capture
+
+Repeatable Playwright demo capture with synthetic data, provenance timelines, and 9:16 control framing
+
+### `video-studio demo-capture download`
+
+Download a run artifact (MP4, diagnostic PNG, .mjs script, SRT, JSON)
+
+```bash
+video-studio demo-capture download <run-id> <artifact> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `run_id` | `string` | yes | — | — | demo capture run ID |
+| `artifact` | `string` | yes | — | — | artifact filename (e.g. demo_vertical_1080x1920.mp4, diagnostic_frame.png) |
+| `-o`, `--out` | `string` | yes | — | — | destination file path |
+| `--yes` | `boolean` | no | `false` | — | overwrite destination file if it exists |
+
+### `video-studio demo-capture fixture`
+
+Build a deterministic synthetic demo fixture for a seed
+
+```bash
+video-studio demo-capture fixture --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--seed` | `integer` | no | `42` | — | deterministic fixture seed (default: 42) |
+
+### `video-studio demo-capture list`
+
+List demo capture runs for the authenticated tenant
+
+```bash
+video-studio demo-capture list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `50` | — | max runs to return (default: 50) |
+| `--offset` | `integer` | no | `0` | — | pagination offset (default: 0) |
+
+### `video-studio demo-capture plan-crop`
+
+Compute control-tracked 1080x1920 vertical crop windows for target boxes
+
+```bash
+video-studio demo-capture plan-crop --boxes-file <boxes-file> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--boxes-file` | `string` | yes | — | — | JSON array of {x, y, width, height} boxes |
+| `--src-width` | `integer` | no | `1920` | — | source capture width (default: 1920) |
+| `--src-height` | `integer` | no | `1080` | — | source capture height (default: 1080) |
+| `--dst-width` | `integer` | no | `1080` | — | vertical output width (default: 1080) |
+| `--dst-height` | `integer` | no | `1920` | — | vertical output height (default: 1920) |
+| `--safe-margin` | `integer` | no | `48` | — | safe horizontal margin in px (default: 48) |
+
+### `video-studio demo-capture run`
+
+Run a synthetic demo capture, verify narration/framing, and render MP4s
+
+```bash
+video-studio demo-capture run --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--seed` | `integer` | no | `42` | — | deterministic fixture seed (default: 42) |
+| `--plan-file` | `string` | no | — | — | optional JSON DemoCapturePlan file |
+| `--run-id` | `string` | no | — | — | optional caller-chosen run slug |
+| `--step-duration-ms` | `integer` | no | `2000` | — | default step duration in ms (default: 2000) |
+| `--no-landscape` | `boolean` | no | `false` | — | render only the 1080x1920 vertical MP4 |
+| `--safe-margin` | `integer` | no | `48` | — | safe horizontal margin in px (default: 48) |
+| `--download-vertical`, `-o` | `string` | no | — | — | download demo_vertical_1080x1920.mp4 to PATH after completion |
+| `--yes` | `boolean` | no | `false` | — | overwrite existing --download-vertical target without prompting |
+
+### `video-studio demo-capture script`
+
+Generate a Playwright .mjs capture runner script from a synthetic plan
+
+```bash
+video-studio demo-capture script --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--seed` | `integer` | no | `42` | — | deterministic fixture seed (default: 42) |
+| `--plan-file` | `string` | no | — | — | optional JSON DemoCapturePlan file |
+| `--step-duration-ms` | `integer` | no | `2000` | — | default step duration in ms (default: 2000) |
+| `-o`, `--out` | `string` | no | — | — | write generated .mjs script to PATH |
+| `--yes` | `boolean` | no | `false` | — | overwrite existing --out file without prompting |
+
+### `video-studio demo-capture show`
+
+Inspect one demo capture run, its artifacts, and verification summary
+
+```bash
+video-studio demo-capture show <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `run_id` | `string` | yes | — | — | demo capture run ID |
+
+### `video-studio demo-capture timeline`
+
+Fetch the canonical Timeline JSON (with Asset Provenance) for a run
+
+```bash
+video-studio demo-capture timeline <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `run_id` | `string` | yes | — | — | demo capture run ID |
+| `--variant` | `string` | no | `vertical` | `vertical`, `landscape` | timeline variant (default: vertical) |
+| `-o`, `--out` | `string` | no | — | — | write timeline JSON to PATH |
+| `--yes` | `boolean` | no | `false` | — | overwrite existing --out file without prompting |
+
+### `video-studio demo-capture verify`
+
+Inspect the ffprobe, audio, caption, and control-framing verification report
+
+```bash
+video-studio demo-capture verify <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `run_id` | `string` | yes | — | — | demo capture run ID |
 
 
 ## desktop

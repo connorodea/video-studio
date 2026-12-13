@@ -1687,3 +1687,23 @@ video-studio export <job_id> --preset portrait45 --fps 60 --gif --greenscreen-ca
 - `60` fps exports require a paid plan (`pro` or `business`); `free` plan tenants receive HTTP `403` (exit code `3`).
 - Another tenant's job ID always returns HTTP `404` (exit code `4`) across both `exports create` and `exports files`.
 - Every `exports` command calls the live HTTP API via `Client`, supports `--json` (single JSON document on stdout, structured error JSON on stderr), never prompts non-interactively, and returns semantic non-zero exit codes on error.
+
+## Repeatable Playwright demo capture (`video-studio demo-capture`)
+
+Capture scripted product workflows against deterministic synthetic fixtures (`@synthetic.invalid` / `@example.test`, zero live credentials), fail visibly with high-contrast red-bannered `diagnostic_frame.png` + `failure_report.json` on broken assertions, keep target controls 100% inside the `1080x1920` vertical frame, sync narration & captions, and record canonical `Timeline` `Asset` `Provenance` over `/v1/demo-captures/*`:
+
+```bash
+video-studio demo-capture fixture --seed 42 --json
+video-studio demo-capture script --seed 42 -o capture_runner.mjs --yes --json
+video-studio demo-capture plan-crop --boxes-file boxes.json --safe-margin 48 --json
+video-studio demo-capture run --seed 42 --download-vertical demo_vertical.mp4 --yes --json
+video-studio demo-capture list --limit 20 --json
+video-studio demo-capture show <run_id> --json
+video-studio demo-capture timeline <run_id> --variant vertical -o timeline.json --yes --json
+video-studio demo-capture verify <run_id> --json
+video-studio demo-capture download <run_id> diagnostic_frame.png -o failure.png --yes --json
+```
+
+- Every command calls the real HTTP API via `Client`, supports `--json` (one JSON document on stdout), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits non-zero on error.
+- Cross-tenant run IDs and traversal/symlink artifact probes always return HTTP `404` (exit code `4`).
+- MCP tools: `demo_capture_fixture`, `demo_capture_script`, `demo_capture_run`, `list_demo_capture_runs`, `get_demo_capture_run`, `get_demo_capture_timeline`, `get_demo_capture_verify`.

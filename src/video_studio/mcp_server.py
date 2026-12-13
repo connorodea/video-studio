@@ -2688,6 +2688,74 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
+    # ---------- Repeatable Playwright demo capture (VS-12-006) ----------
+
+    @server.tool()
+    def demo_capture_fixture(
+        seed: Annotated[int, Field(ge=0, le=2**31 - 1)] = 42,
+    ) -> dict:
+        """Build a deterministic synthetic demo capture fixture (POST /v1/demo-captures/fixture)."""
+        return make_client().demo_capture_fixture(seed=seed)
+
+    @server.tool()
+    def demo_capture_script(
+        seed: Annotated[int, Field(ge=0, le=2**31 - 1)] = 42,
+        plan: dict | None = None,
+        step_duration_ms: Annotated[int, Field(ge=500, le=15_000)] = 2000,
+    ) -> dict:
+        """Generate a Playwright .mjs runner from a synthetic demo plan (POST /v1/demo-captures/script)."""
+        return make_client().demo_capture_script(seed=seed, plan=plan, step_duration_ms=step_duration_ms)
+
+    @server.tool()
+    def demo_capture_run(
+        seed: Annotated[int, Field(ge=0, le=2**31 - 1)] = 42,
+        plan: dict | None = None,
+        run_id: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")]
+        | None = None,
+        step_duration_ms: Annotated[int, Field(ge=500, le=15_000)] = 2000,
+        render_landscape: bool = True,
+        safe_margin_px: Annotated[int, Field(ge=0, le=240)] = 48,
+    ) -> dict:
+        """Run a synthetic demo capture, provenance timeline, and 9:16 render (POST /v1/demo-captures/runs)."""
+        return make_client().demo_capture_run(
+            seed=seed,
+            plan=plan,
+            run_id=run_id,
+            step_duration_ms=step_duration_ms,
+            render_landscape=render_landscape,
+            safe_margin_px=safe_margin_px,
+        )
+
+    @server.tool()
+    def list_demo_capture_runs(
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> list[dict]:
+        """List demo capture runs for the authenticated tenant (GET /v1/demo-captures/runs)."""
+        return make_client().demo_capture_runs(limit=limit, offset=offset)
+
+    @server.tool()
+    def get_demo_capture_run(
+        run_id: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")],
+    ) -> dict:
+        """Inspect one owned demo capture run and its artifacts (GET /v1/demo-captures/runs/{run_id})."""
+        return make_client().demo_capture_get_run(run_id)
+
+    @server.tool()
+    def get_demo_capture_timeline(
+        run_id: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")],
+        variant: Literal["vertical", "landscape"] = "vertical",
+    ) -> dict:
+        """Read canonical Timeline JSON with provenance (GET /v1/demo-captures/runs/{run_id}/timeline)."""
+        return make_client().demo_capture_timeline(run_id, variant=variant)
+
+    @server.tool()
+    def get_demo_capture_verify(
+        run_id: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")],
+    ) -> dict:
+        """Read ffprobe/audio/caption/framing verification report (GET /v1/demo-captures/runs/{run_id}/verify)."""
+        return make_client().demo_capture_verify(run_id)
+
     return server
 
 

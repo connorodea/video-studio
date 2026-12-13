@@ -2713,3 +2713,104 @@ class Client:
     def export_files(self, job_id: str) -> dict:
         """Return signed download URLs and TTL for a succeeded job (including captions.vtt, GIF, green-screen)."""
         return self._check(self._get(f"/v1/jobs/{quote(str(job_id), safe='')}/files"))
+
+    # ---------- Repeatable Playwright demo capture (VS-12-006) ----------
+
+    def demo_capture_fixture(self, *, seed: int = 42) -> dict:
+        """Build a deterministic synthetic demo fixture via POST /v1/demo-captures/fixture."""
+        return self._check(self.http.post("/v1/demo-captures/fixture", json={"seed": seed}))
+
+    def demo_capture_script(
+        self,
+        *,
+        seed: int = 42,
+        plan: dict | None = None,
+        step_duration_ms: int = 2000,
+    ) -> dict:
+        """Generate a repeatable Playwright .mjs capture runner via POST /v1/demo-captures/script."""
+        body: dict[str, object] = {"seed": seed, "step_duration_ms": step_duration_ms}
+        if plan is not None:
+            body["plan"] = plan
+        return self._check(self.http.post("/v1/demo-captures/script", json=body))
+
+    def demo_capture_plan_crop(
+        self,
+        boxes: list[dict],
+        *,
+        src_width: int = 1920,
+        src_height: int = 1080,
+        dst_width: int = 1080,
+        dst_height: int = 1920,
+        safe_margin_px: int = 48,
+    ) -> dict:
+        """Compute control-tracked vertical crop windows via POST /v1/demo-captures/plan-crop."""
+        body: dict[str, object] = {
+            "boxes": list(boxes),
+            "src_width": src_width,
+            "src_height": src_height,
+            "dst_width": dst_width,
+            "dst_height": dst_height,
+            "safe_margin_px": safe_margin_px,
+        }
+        return self._check(self.http.post("/v1/demo-captures/plan-crop", json=body))
+
+    def demo_capture_run(
+        self,
+        *,
+        seed: int = 42,
+        plan: dict | None = None,
+        run_id: str | None = None,
+        step_duration_ms: int = 2000,
+        render_landscape: bool = True,
+        safe_margin_px: int = 48,
+        timeout_s: float = 180.0,
+    ) -> dict:
+        """Execute a repeatable synthetic demo capture pipeline via POST /v1/demo-captures/runs."""
+        body: dict[str, object] = {
+            "seed": seed,
+            "step_duration_ms": step_duration_ms,
+            "render_landscape": render_landscape,
+            "safe_margin_px": safe_margin_px,
+        }
+        if plan is not None:
+            body["plan"] = plan
+        if run_id is not None:
+            body["run_id"] = run_id
+        return self._check(self.http.post("/v1/demo-captures/runs", json=body, timeout=max(timeout_s, 30.0)))
+
+    def demo_capture_runs(self, *, limit: int = 50, offset: int = 0) -> list[dict]:
+        """List owned demo capture runs via GET /v1/demo-captures/runs."""
+        return self._check(self._get("/v1/demo-captures/runs", params={"limit": limit, "offset": offset}))
+
+    def demo_capture_get_run(self, run_id: str) -> dict:
+        """Inspect one owned demo capture run via GET /v1/demo-captures/runs/{run_id}."""
+        return self._check(self._get(f"/v1/demo-captures/runs/{quote(str(run_id), safe='')}"))
+
+    def demo_capture_timeline(self, run_id: str, *, variant: str = "vertical") -> dict:
+        """Read canonical Timeline JSON (with Asset Provenance) via GET /v1/demo-captures/runs/{run_id}/timeline."""
+        return self._check(
+            self._get(
+                f"/v1/demo-captures/runs/{quote(str(run_id), safe='')}/timeline",
+                params={"variant": variant},
+            )
+        )
+
+    def demo_capture_verify(self, run_id: str) -> dict:
+        """Read ffprobe/audio/caption/control verification report via GET /v1/demo-captures/runs/{run_id}/verify."""
+        return self._check(self._get(f"/v1/demo-captures/runs/{quote(str(run_id), safe='')}/verify"))
+
+    def demo_capture_download_artifact(self, run_id: str, artifact_name: str, dest: Path) -> Path:
+        """Download one verified artifact from an owned demo capture run."""
+        url = f"/v1/demo-captures/runs/{quote(str(run_id), safe='')}/artifacts/{quote(str(artifact_name), safe='')}"
+        dest_path = Path(dest)
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.http.stream("GET", url) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            part = dest_path.with_suffix(dest_path.suffix + ".part")
+            with part.open("wb") as handle:
+                for chunk in r.iter_bytes():
+                    handle.write(chunk)
+            part.replace(dest_path)
+        return dest_path

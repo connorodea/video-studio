@@ -2871,6 +2871,7 @@ from video_studio.commissioning_api import router as _commissioning_router  # no
 from video_studio.creative_batch_api import router as _creative_batch_router  # noqa: E402
 from video_studio.creative_element_api import router as _creative_element_router  # noqa: E402
 from video_studio.creative_render_api import router as _creative_render_router  # noqa: E402
+from video_studio.demo_capture_api import router as _demo_capture_router  # noqa: E402
 from video_studio.descript_agent_jobs import agent_job_router  # noqa: E402
 from video_studio.descript_agent_models import agent_models_router  # noqa: E402
 from video_studio.descript_drive_import import router as _drive_import_router  # noqa: E402
@@ -2953,6 +2954,7 @@ app.include_router(_model3d_router)
 app.include_router(_illustrated_router)
 app.include_router(_localize_router())
 app.include_router(_audio_polish_router)
+app.include_router(_demo_capture_router)
 
 # Native job representations are already used by Studio clients. The compatibility API has its own base.
 app.add_exception_handler(DescriptHTTPError, descript_http_error)

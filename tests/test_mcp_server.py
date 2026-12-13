@@ -162,6 +162,15 @@ MEDIA_LIBRARY_TOOLS = {
     "delete_library_media",
     "create_job_with_library_media",
 }
+DEMO_CAPTURE_TOOLS = {
+    "demo_capture_fixture",
+    "demo_capture_script",
+    "demo_capture_run",
+    "list_demo_capture_runs",
+    "get_demo_capture_run",
+    "get_demo_capture_timeline",
+    "get_demo_capture_verify",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -180,6 +189,7 @@ TOOLS = (
     | SOCIAL_TOOLS
     | AUDIO_POLISH_TOOLS
     | MEDIA_LIBRARY_TOOLS
+    | DEMO_CAPTURE_TOOLS
 )
 
 
@@ -634,4 +644,46 @@ def test_media_tools_mcp_list_and_run_and_rejects_traversal():
     )
 
     bad = _call(server, "tools_run", name="../escape", inputs={"video": "u-1"})
+    assert bad.isError
+
+
+def test_demo_capture_mcp_tools_delegate_and_validate_run_id():
+    api = mock.Mock()
+    api.demo_capture_fixture.return_value = {"seed": 42, "workspace_name": "Northstar Studio"}
+    api.demo_capture_script.return_value = {"script": "// mjs", "script_sha256": "abc123"}
+    api.demo_capture_run.return_value = {"run_id": "demo_run_1", "status": "succeeded"}
+    api.demo_capture_runs.return_value = [{"run_id": "demo_run_1", "status": "succeeded"}]
+    api.demo_capture_get_run.return_value = {"run_id": "demo_run_1", "status": "succeeded"}
+    api.demo_capture_timeline.return_value = {"width": 1080, "height": 1920, "assets": []}
+    api.demo_capture_verify.return_value = {"ok": True, "run_id": "demo_run_1"}
+    server = build_server(lambda: api)
+
+    assert _json(_call(server, "demo_capture_fixture", seed=42))["seed"] == 42
+    api.demo_capture_fixture.assert_called_once_with(seed=42)
+
+    assert _json(_call(server, "demo_capture_script", seed=7, step_duration_ms=1500))["script_sha256"] == "abc123"
+    api.demo_capture_script.assert_called_once_with(seed=7, plan=None, step_duration_ms=1500)
+
+    assert _json(_call(server, "demo_capture_run", seed=7, run_id="demo_run_1", render_landscape=False))["run_id"] == (
+        "demo_run_1"
+    )
+    api.demo_capture_run.assert_called_once_with(
+        seed=7,
+        plan=None,
+        run_id="demo_run_1",
+        step_duration_ms=2000,
+        render_landscape=False,
+        safe_margin_px=48,
+    )
+
+    listed = _call(server, "list_demo_capture_runs", limit=10, offset=0)
+    assert not listed.isError
+    api.demo_capture_runs.assert_called_once_with(limit=10, offset=0)
+
+    assert _json(_call(server, "get_demo_capture_run", run_id="demo_run_1"))["status"] == "succeeded"
+    assert _json(_call(server, "get_demo_capture_timeline", run_id="demo_run_1", variant="landscape"))["width"] == 1080
+    api.demo_capture_timeline.assert_called_once_with("demo_run_1", variant="landscape")
+    assert _json(_call(server, "get_demo_capture_verify", run_id="demo_run_1"))["ok"] is True
+
+    bad = _call(server, "get_demo_capture_run", run_id="../escape")
     assert bad.isError
