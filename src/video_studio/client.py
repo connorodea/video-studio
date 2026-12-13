@@ -4131,3 +4131,66 @@ class Client:
     def gallery_remix_verify(self, remix_id: str) -> dict:
         """Fetch verification & provenance report for an owned rendered remix (GET /v1/gallery/remixes/{id}/verify)."""
         return self._check(self._get(f"/v1/gallery/remixes/{quote(str(remix_id), safe='')}/verify"))
+
+    # ---------- Automation integrations & REST Hook subscriptions (VS-09-003) ----------
+
+    def integration_connectors(self) -> dict:
+        """List supported automation connectors (Zapier, Make, n8n), events, and parity status."""
+        return self._check(self._get("/v1/integrations/connectors"))
+
+    def integration_connector(self, connector: str, *, base_url: str | None = None) -> dict:
+        """Export one schema-validated connector descriptor (zapier, make, or n8n)."""
+        params = {"base_url": base_url} if base_url else None
+        return self._check(self._get(f"/v1/integrations/connectors/{quote(str(connector), safe='')}", params=params))
+
+    def validate_integration_connectors(self, *, base_url: str | None = None) -> dict:
+        """Validate all connector descriptors against this server's templates and voices."""
+        body: dict[str, object] = {}
+        if base_url is not None:
+            body["base_url"] = base_url
+        return self._check(self.http.post("/v1/integrations/connectors/validate", json=body))
+
+    def verify_integration_webhook(
+        self,
+        *,
+        signature: str,
+        body: str,
+        tolerance_s: int = 300,
+    ) -> dict:
+        """Verify an X-VS-Signature header and raw JSON payload against this tenant's signing secret."""
+        payload = {"signature": signature, "body": body, "tolerance_s": tolerance_s}
+        return self._check(self.http.post("/v1/integrations/webhooks/verify", json=payload))
+
+    def webhook_subscriptions(self, *, connector: str | None = None) -> list[dict]:
+        """List this tenant's active REST Hook subscriptions, optionally filtered by connector."""
+        params = {"connector": connector} if connector else None
+        return self._check(self._get("/v1/webhooks/subscriptions", params=params))
+
+    def webhook_subscription(self, subscription_id: str) -> dict:
+        """Inspect one owned REST Hook subscription."""
+        return self._check(self._get(f"/v1/webhooks/subscriptions/{quote(str(subscription_id), safe='')}"))
+
+    def create_webhook_subscription(
+        self,
+        *,
+        connector: str,
+        target_url: str,
+        events: list[str] | None = None,
+    ) -> dict:
+        """Register a tenant-owned REST Hook subscription for Zapier, Make, or n8n."""
+        payload: dict[str, object] = {"connector": connector, "target_url": target_url}
+        if events is not None:
+            payload["events"] = list(events)
+        return self._check(self.http.post("/v1/webhooks/subscriptions", json=payload))
+
+    def delete_webhook_subscription(self, subscription_id: str) -> dict:
+        """Unsubscribe / deactivate one owned REST Hook subscription."""
+        return self._check(self.http.delete(f"/v1/webhooks/subscriptions/{quote(str(subscription_id), safe='')}"))
+
+    def webhook_subscription_deliveries(self, subscription_id: str) -> list[dict]:
+        """List sanitized delivery records for one owned REST Hook subscription."""
+        return self._check(self._get(f"/v1/webhooks/subscriptions/{quote(str(subscription_id), safe='')}/deliveries"))
+
+    def test_webhook_subscription(self, subscription_id: str) -> dict:
+        """Dispatch a signed synthetic test event to one owned REST Hook subscription."""
+        return self._check(self.http.post(f"/v1/webhooks/subscriptions/{quote(str(subscription_id), safe='')}/test"))

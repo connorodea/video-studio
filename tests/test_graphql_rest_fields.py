@@ -17,6 +17,7 @@ from video_studio import (
     agent_schedule_api,
     api,
     asset_api,
+    automation_api,
     broll_api,
     channel_api,
     motion_graphics_api,
@@ -40,6 +41,8 @@ from video_studio.gql.usage import (
     PostAnalyticsSyncResult,
     PublicationAnalyticsDetail,
     UsageQuery,
+    WebhookSubscription,
+    WebhookSubscriptionDelivery,
 )
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -677,3 +680,42 @@ def test_motion_graphics_graphql_ignores_future_rest_fields() -> None:
         }
     )
     assert tpl.id == "kinetic_text" and tpl.renderers == ["pillow", "chromium"]
+
+
+def test_webhook_subscription_graphql_types_ignore_extra_rest_fields() -> None:
+    tid = uuid.uuid4()
+
+    class FutureSubOut(automation_api.SubscriptionOut):
+        future_field: str = "added later"
+
+    class FutureDelivOut(automation_api.SubscriptionDeliveryOut):
+        future_field: str = "added later"
+
+    sub = WebhookSubscription.of(
+        FutureSubOut(
+            id="sub_future1",
+            tenant_id=str(tid),
+            connector="zapier",
+            target_url="https://hooks.zapier.com/catch/1/2",
+            events=["job.succeeded"],
+            active=True,
+            created_at=NOW.isoformat(),
+        )
+    )
+    assert sub.id == "sub_future1" and sub.connector == "zapier"
+
+    deliv = WebhookSubscriptionDelivery.of(
+        FutureDelivOut(
+            id="dlv_future1",
+            subscription_id="sub_future1",
+            connector="zapier",
+            delivery_id="deliv-1",
+            event="job.succeeded",
+            status="delivered",
+            status_code=200,
+            error=None,
+            target_url="https://hooks.zapier.com/catch/1/2",
+            created_at=NOW.isoformat(),
+        )
+    )
+    assert deliv.id == "dlv_future1" and deliv.status_code == 200

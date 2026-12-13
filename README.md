@@ -228,6 +228,7 @@ uv run video-studio budget summary --json                   # provider budget re
 uv run video-studio anim brief --job-dir DIR --topic "How a toilet flushes"   # cartoon plan stages: brief | research | cast | script | shotplan
 uv run video-studio fonts list                            # tenant caption fonts: list | upload | show | delete
 uv run video-studio webhooks secret show                  # webhook signing secret (create | show) and status <job_id>
+uv run video-studio integrations connectors --json        # Zapier, Make & n8n connectors and REST Hook subscriptions (docs/INTEGRATIONS.md)
 uv run video-studio channels list                         # channel profiles: list | show | create | edit | version | credential
 uv run video-studio publications list                     # YouTube publications: list | show | create | edit | submit | approve | cancel
 uv run video-studio social accounts list --channel <id>   # TikTok & Instagram Reels publishing: accounts | post (docs/PUBLICATIONS.md)
@@ -384,6 +385,7 @@ Steps in [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 - [docs/pipeline/PIPELINE.md](docs/pipeline/PIPELINE.md): the director pipeline.
 - [docs/EFFECTS.md](docs/EFFECTS.md): the FilmFusion effects pack.
 - [docs/CHANNELS.md](docs/CHANNELS.md), [docs/PUBLICATIONS.md](docs/PUBLICATIONS.md): channel profiles and publishing.
+- [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md): Zapier, Make, and n8n automation connectors and REST Hook subscriptions.
 - [docs/VOICEBOX.md](docs/VOICEBOX.md): bring-your-own Voicebox voices.
 - [docs/NARRATION.md](docs/NARRATION.md): text-to-speech engines, the Fish Audio to Deepgram backup, and their settings.
 - [docs/design/site-to-video.md](docs/design/site-to-video.md): design spec for Site-to-Video, a continuous video idea pipeline from a website (UPS-693).

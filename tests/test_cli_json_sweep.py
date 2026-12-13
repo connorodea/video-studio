@@ -1651,6 +1651,116 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
                 "created_at": "2026-12-13T00:00:00+00:00",
             },
         )
+    if path == "/v1/integrations/connectors":
+        return httpx.Response(
+            200,
+            json={
+                "base_url": "https://api.example",
+                "connectors": [
+                    {
+                        "name": "zapier",
+                        "display_name": "Zapier Platform App",
+                        "package_name": "video-studio",
+                        "license": "MIT",
+                        "pricing": "free",
+                        "auth": "bearer_api_key",
+                        "actions": ["create_job"],
+                        "triggers": ["job_finished"],
+                        "marketplace_published": False,
+                    }
+                ],
+                "supported_events": ["job.succeeded", "job.failed", "job.canceled"],
+                "signature_header": "X-VS-Signature",
+                "delivery_header": "X-VS-Delivery",
+                "event_header": "X-VS-Event",
+                "valid": True,
+                "template_count": 7,
+                "voice_count": 6,
+            },
+        )
+    if path == "/v1/integrations/connectors/validate":
+        return httpx.Response(
+            200,
+            json={
+                "valid": True,
+                "base_url": "https://api.example",
+                "connectors": ["n8n", "make", "zapier"],
+                "template_ids": ["bold"],
+                "voice_ids": ["af_bella"],
+                "events": ["job.succeeded", "job.failed", "job.canceled"],
+            },
+        )
+    if path.startswith("/v1/integrations/connectors/"):
+        conn = path.rsplit("/", 1)[-1]
+        return httpx.Response(
+            200,
+            json={"connector": conn, "base_url": "https://api.example", "valid": True, "descriptor": {"name": conn}},
+        )
+    if path == "/v1/integrations/webhooks/verify":
+        return httpx.Response(
+            200,
+            json={"valid": True, "timestamp": 1765645000, "delivery_id": "deliv-1", "event": "job.succeeded"},
+        )
+    if path == "/v1/webhooks/subscriptions":
+        sub_doc = {
+            "id": "sub_1",
+            "tenant_id": "t1",
+            "connector": "zapier",
+            "target_url": "https://hooks.zapier.com/hooks/catch/1/2",
+            "events": ["job.succeeded"],
+            "active": True,
+            "created_at": "2026-12-13T00:00:00+00:00",
+        }
+        return httpx.Response(200 if method == "GET" else 201, json=[sub_doc] if method == "GET" else sub_doc)
+    if path.startswith("/v1/webhooks/subscriptions/"):
+        if path.endswith("/deliveries"):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "dlv_1",
+                        "subscription_id": "sub_1",
+                        "connector": "zapier",
+                        "delivery_id": "deliv-1",
+                        "event": "job.succeeded",
+                        "status": "delivered",
+                        "status_code": 200,
+                        "error": None,
+                        "target_url": "https://hooks.zapier.com/hooks/catch/1/2",
+                        "created_at": "2026-12-13T00:00:00+00:00",
+                    }
+                ],
+            )
+        if path.endswith("/test"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": "dlv_test",
+                    "subscription_id": "sub_1",
+                    "connector": "zapier",
+                    "delivery_id": "deliv-test",
+                    "event": "job.succeeded",
+                    "status": "delivered",
+                    "status_code": 200,
+                    "error": None,
+                    "target_url": "https://hooks.zapier.com/hooks/catch/1/2",
+                    "created_at": "2026-12-13T00:00:00+00:00",
+                },
+            )
+        if method == "DELETE":
+            return httpx.Response(200, json={"id": "sub_1", "unsubscribed": True})
+        return httpx.Response(
+            200,
+            json={
+                "id": "sub_1",
+                "tenant_id": "t1",
+                "connector": "zapier",
+                "target_url": "https://hooks.zapier.com/hooks/catch/1/2",
+                "events": ["job.succeeded"],
+                "active": True,
+                "created_at": "2026-12-13T00:00:00+00:00",
+            },
+        )
 
     # Auto-reframe (VS-07-004)
     if path == "/v1/reframe/status":
@@ -3122,6 +3232,49 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ),
     ("gallery remix verify", lambda f: ["gallery", "remix", "verify", "rmx_0123456789abcdef", "--json"]),
     ("gallery remix delete", lambda f: ["gallery", "remix", "delete", "rmx_0123456789abcdef", "--yes", "--json"]),
+    # Automation integrations (VS-09-003)
+    ("integrations connectors", lambda _f: ["integrations", "connectors", "--json"]),
+    ("integrations export", lambda _f: ["integrations", "export", "zapier", "--json"]),
+    ("integrations validate", lambda _f: ["integrations", "validate", "--json"]),
+    (
+        "integrations verify-webhook",
+        lambda _f: [
+            "integrations",
+            "verify-webhook",
+            "--signature",
+            "t=1,v1=abc",
+            "--body",
+            '{"id":"d1","event":"job.succeeded"}',
+            "--json",
+        ],
+    ),
+    ("integrations subscriptions list", lambda _f: ["integrations", "subscriptions", "list", "--json"]),
+    (
+        "integrations subscriptions create",
+        lambda _f: [
+            "integrations",
+            "subscriptions",
+            "create",
+            "--connector",
+            "zapier",
+            "--target-url",
+            "https://hooks.zapier.com/hooks/catch/1/2",
+            "--json",
+        ],
+    ),
+    ("integrations subscriptions show", lambda _f: ["integrations", "subscriptions", "show", "sub_1", "--json"]),
+    (
+        "integrations subscriptions delete",
+        lambda _f: ["integrations", "subscriptions", "delete", "sub_1", "--yes", "--json"],
+    ),
+    (
+        "integrations subscriptions deliveries",
+        lambda _f: ["integrations", "subscriptions", "deliveries", "sub_1", "--json"],
+    ),
+    (
+        "integrations subscriptions test",
+        lambda _f: ["integrations", "subscriptions", "test", "sub_1", "--yes", "--json"],
+    ),
 ]
 
 
