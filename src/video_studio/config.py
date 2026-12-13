@@ -440,6 +440,8 @@ def production_problems(settings: Settings) -> list[tuple[str, str]]:
         problems.append(("VS_METRICS_TOKEN", "must be set, or /metrics cannot be scraped securely"))
     if settings.stripe_secret_key.strip() and not settings.stripe_webhook_secret.strip():
         problems.append(("VS_STRIPE_WEBHOOK_SECRET", "must be set when VS_STRIPE_SECRET_KEY is set"))
+    if settings.fish_api_key.strip() and not settings.fish_webhook_secret.strip():
+        problems.append(("VS_FISH_WEBHOOK_SECRET", "must be set when VS_FISH_API_KEY is set"))
     return problems
 
 

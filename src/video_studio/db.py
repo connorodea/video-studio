@@ -101,6 +101,15 @@ class StripeEvent(Base):
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class FishWebhookEvent(Base):
+    """Fish Audio webhook event ids already handled. Deliveries repeat across workers and restarts, so the set lives in
+    the database, not in a process cache."""
+
+    __tablename__ = "fish_webhook_events"
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class StripeSubscription(Base):
     """Per-tenant Stripe subscription ordering and terminal-cancellation state."""
 
