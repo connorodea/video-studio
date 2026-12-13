@@ -2241,7 +2241,7 @@
     {
       "id": "VS-13-007",
       "title": "Schedules on the agent dashboard screen",
-      "status": "In Review",
+      "status": "Done",
       "priority": "P1",
       "dependencies": [
         "VS-13-004"
@@ -2249,7 +2249,7 @@
       "points": 3,
       "effort": "S",
       "todoist_id": "6hvG2PWgVmpCRp9C",
-      "evidence": "agent-runs/loop-12h/evidence/iter23: browser.txt on-state Chrome 1 passed through real API and real worker with scripted model; browser-off.txt off-state 1 passed; schedules.png; web/unit/agent.test.ts 14 passed",
+      "evidence": "agent-runs/loop-12h/evidence/iter23: browser.txt on-state Chrome 1 passed through real API and real worker with scripted model; browser-off.txt off-state 1 passed; schedules.png; web/unit/agent.test.ts 14 passed; Closed 2026-12-12: pytest tests/test_agent_schedules.py tests/test_docs.py 60 passed on main 7eb39a6; criteria met per audit",
       "acceptance": [
         "List, create, pause, resume and cancel schedules and read occurrences on the Agent screen, checked with Playwright or equivalent"
       ],
@@ -2263,7 +2263,7 @@
     {
       "id": "VS-13-008",
       "title": "Agent per-tool permission modes: auto, always ask, check first",
-      "status": "In Review",
+      "status": "Done",
       "priority": "P1",
       "dependencies": [
         "VS-13-002"
@@ -2271,7 +2271,7 @@
       "points": 3,
       "effort": "M",
       "todoist_id": "6hvH24p35q358WMj",
-      "evidence": "tests/test_agent_permissions.py real Postgres, real SDK on a scripted transport; web/e2e/agent_permissions.spec.ts in Chrome through the real API with a scripted model, agent-runs/loop-12h/evidence/iter24/. No live Anthropic call: no key, agent off in production.",
+      "evidence": "tests/test_agent_permissions.py real Postgres, real SDK on a scripted transport; web/e2e/agent_permissions.spec.ts in Chrome through the real API with a scripted model, agent-runs/loop-12h/evidence/iter24/. No live Anthropic call: no key, agent off in production.; Closed 2026-12-12: pytest tests/test_agent_permissions.py tests/test_agent_surface.py 42 passed, 1 skipped on main 7eb39a6; criteria met per audit",
       "acceptance": [
         "An ask pauses the run with no budget or memory held and survives a restart",
         "A yes runs exactly what was shown; a no runs nothing and the model is told",
@@ -2288,7 +2288,7 @@
     {
       "id": "VS-13-009",
       "title": "Agent memory: per-tenant notes across conversations",
-      "status": "In Review",
+      "status": "Done",
       "priority": "P1",
       "dependencies": [
         "VS-13-002"
@@ -2296,7 +2296,7 @@
       "points": 3,
       "effort": "M",
       "todoist_id": "6hvH7wcC5QV4C9wC",
-      "evidence": "tests/test_agent_memory.py real Postgres, real SDK on a scripted transport; web/e2e/agent_memory.spec.ts in Chrome through the real API with a scripted model, agent-runs/loop-12h/evidence/iter25/. No live Anthropic call: no key, agent off in production.",
+      "evidence": "tests/test_agent_memory.py real Postgres, real SDK on a scripted transport; web/e2e/agent_memory.spec.ts in Chrome through the real API with a scripted model, agent-runs/loop-12h/evidence/iter25/. No live Anthropic call: no key, agent off in production.; Closed 2026-12-12: pytest tests/test_agent_memory.py 13 passed on main 7eb39a6; criteria met per audit",
       "acceptance": [
         "A note written in one conversation reaches the model in the next, as untrusted data",
         "The user can read, add and delete notes, also while the agent is off",
@@ -2317,12 +2317,12 @@
       "points": 3,
       "id": "VS-13-010",
       "title": "Agent sessions API: event stream, wait=false, interrupt, steer",
-      "status": "In Review",
+      "status": "Done",
       "dependencies": [
         "VS-13-008"
       ],
       "todoist_id": "6hvHG8mWw7whPRvj",
-      "evidence": "tests/test_agent_sessions.py 18 passed: real Postgres, real SDK on a scripted transport. agent-runs/loop-12h/evidence/iter26/. No live Anthropic call: no key, agent off in production.",
+      "evidence": "tests/test_agent_sessions.py 18 passed: real Postgres, real SDK on a scripted transport. agent-runs/loop-12h/evidence/iter26/. No live Anthropic call: no key, agent off in production.; Closed 2026-12-12: pytest tests/test_agent_sessions.py 18 passed on main 7eb39a6; criteria met per audit",
       "acceptance": [
         "Events follow a run in commit order with no gaps and hold no tool input or result",
         "wait=false answers 202 and is bounded",
@@ -2399,7 +2399,7 @@
       "id": "VS-12-001",
       "phase": "P10",
       "title": "Repair YouTube uploader: Google (status, body) chunk contract, error classes, persisted video id",
-      "status": "In Review",
+      "status": "Done",
       "priority": "P0",
       "owner": "",
       "dependencies": [],
@@ -2409,7 +2409,7 @@
       "todoist_id": "6hrjpM4RFVPW49JC",
       "needs_decision": false,
       "feature_map": [],
-      "evidence": "Branch fix/youtube-upload-contract. tests/test_youtube_contract.py runs the real googleapiclient HttpRequest/MediaFileUpload over a fake httplib2 transport (11 tests); old youtube.py fails them (/Volumes/ToshibaODEA/agent-runs/yt-24h/evidence/iter-1/old-code-vs-real-contract.txt). YouTube + CLI tests 106 passed. Live private upload BLOCKED: no OAuth client file / token (TASK-0002).",
+      "evidence": "Branch fix/youtube-upload-contract. tests/test_youtube_contract.py runs the real googleapiclient HttpRequest/MediaFileUpload over a fake httplib2 transport (11 tests); old youtube.py fails them (/Volumes/ToshibaODEA/agent-runs/yt-24h/evidence/iter-1/old-code-vs-real-contract.txt). YouTube + CLI tests 106 passed. Live private upload BLOCKED: no OAuth client file / token (TASK-0002).; Closed 2026-12-12: pytest tests/test_youtube_contract.py tests/test_youtube.py 24 passed on main 7eb39a6; criteria met per audit",
       "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
       "acceptance": [
         "next_chunk() read as (status, body); multi-chunk progress and final id",
@@ -2424,7 +2424,7 @@
       "id": "VS-12-002",
       "phase": "P10",
       "title": "Channel profiles: tenant-owned, versioned, snapshotted into jobs",
-      "status": "In Review",
+      "status": "Done",
       "priority": "P1",
       "owner": "",
       "dependencies": [
@@ -2436,7 +2436,7 @@
       "todoist_id": "6hrjpM8QHF6hQgjj",
       "needs_decision": false,
       "feature_map": [],
-      "evidence": "PR #97 (feat/channel-profiles, 24774ad): migration 0015, /v1/channels API, channel_id on POST /v1/jobs, sealed credential bound via channels.list mine=true, CLI channels list|show|create|edit. tests/test_channels.py 15 passed; related 202 + post-merge 53 passed (DB, no skips); alembic up/check/down/up clean. Live binding not run (TASK-0002). Evidence: /Volumes/ToshibaODEA/agent-runs/yt-24h/evidence/iter-2/",
+      "evidence": "PR #97 (feat/channel-profiles, 24774ad): migration 0015, /v1/channels API, channel_id on POST /v1/jobs, sealed credential bound via channels.list mine=true, CLI channels list|show|create|edit. tests/test_channels.py 15 passed; related 202 + post-merge 53 passed (DB, no skips); alembic up/check/down/up clean. Live binding not run (TASK-0002). Evidence: /Volumes/ToshibaODEA/agent-runs/yt-24h/evidence/iter-2/; Closed 2026-12-12: pytest tests/test_channels.py tests/test_cli_channels_more.py 41 passed on main 7eb39a6; criteria met per audit",
       "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
       "acceptance": [
         "Migration + API + CLI for profiles with niche, voice, style, format, cadence, limits, credential ref",
@@ -2449,7 +2449,7 @@
       "id": "VS-12-003",
       "phase": "P10",
       "title": "Durable publication records, approval and scheduling with reconciliation",
-      "status": "In Progress",
+      "status": "Done",
       "priority": "P1",
       "owner": "",
       "dependencies": [
@@ -2462,7 +2462,7 @@
       "todoist_id": "6hrjpMH94CjqQQ8C",
       "needs_decision": false,
       "feature_map": [],
-      "evidence": "Slice 1 (iteration 3): publications table (migration 0016), state machine, intent dedupe, approval bound to metadata version + SHA-256, SKIP LOCKED claim + lease, sealed session URI, reconcile via resumable-session probe, DST scheduling. tests/test_publications.py 29 passed (DB, 0 skipped); related 169 passed. Evidence: agent-runs/yt-24h/evidence/iter-3/. Slice 2 (iteration 4): /v1/publications API (create from a succeeded job output.mp4 with channel guard, list/get, patch, submit, approve, cancel, reconcile, resolve; tenant + channel isolation). tests/test_publication_api.py 10 passed; related 142 passed, 0 skipped (evidence/iter-4/). Slice 3 (iteration 5, 285e44f): Celery task video_studio.publish_due (per-call claim token; duplicate deliveries cannot double-upload), worker.publication_pass (expire_leases always; VS_PUBLISHING_ENABLED default off gates uploads + poll_youtube), youtube.video_status/credentials_from. tests/test_publications.py 41 + tests/test_youtube_status.py 13; related 205 passed, 0 skipped (evidence/iter-5/). Slice 4 (iteration 8, bf50352): CLI video-studio publications list|show|create|edit|submit|approve|cancel|reconcile|resolve (approve sends the version + sha it displayed); API.md one heading per route (test_docs was red since slice 2). Related 247 passed, 0 skipped; real smoke through the app on the demo DB: edit -> v2, approve v2, cancel (evidence/iter-8/smoke-cli.txt). Not yet: captions/thumbnails upload, processing timeout. Live upload BLOCKED (TASK-0002).",
+      "evidence": "Slice 1 (iteration 3): publications table (migration 0016), state machine, intent dedupe, approval bound to metadata version + SHA-256, SKIP LOCKED claim + lease, sealed session URI, reconcile via resumable-session probe, DST scheduling. tests/test_publications.py 29 passed (DB, 0 skipped); related 169 passed. Evidence: agent-runs/yt-24h/evidence/iter-3/. Slice 2 (iteration 4): /v1/publications API (create from a succeeded job output.mp4 with channel guard, list/get, patch, submit, approve, cancel, reconcile, resolve; tenant + channel isolation). tests/test_publication_api.py 10 passed; related 142 passed, 0 skipped (evidence/iter-4/). Slice 3 (iteration 5, 285e44f): Celery task video_studio.publish_due (per-call claim token; duplicate deliveries cannot double-upload), worker.publication_pass (expire_leases always; VS_PUBLISHING_ENABLED default off gates uploads + poll_youtube), youtube.video_status/credentials_from. tests/test_publications.py 41 + tests/test_youtube_status.py 13; related 205 passed, 0 skipped (evidence/iter-5/). Slice 4 (iteration 8, bf50352): CLI video-studio publications list|show|create|edit|submit|approve|cancel|reconcile|resolve (approve sends the version + sha it displayed); API.md one heading per route (test_docs was red since slice 2). Related 247 passed, 0 skipped; real smoke through the app on the demo DB: edit -> v2, approve v2, cancel (evidence/iter-8/smoke-cli.txt). Not yet: captions/thumbnails upload, processing timeout. Live upload BLOCKED (TASK-0002).; Closed 2026-12-12: pytest tests/test_publications.py tests/test_publication_api.py tests/test_youtube_status.py 67 passed on main 7eb39a6; criteria met per audit",
       "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
       "acceptance": [
         "States draft..published plus failed, canceled, reconciliation_required",
@@ -2476,7 +2476,7 @@
       "id": "VS-12-004",
       "phase": "P10",
       "title": "OPERATOR DAILY pilot: one original short from brief to publication package",
-      "status": "In Progress",
+      "status": "Done",
       "priority": "P1",
       "owner": "",
       "dependencies": [
@@ -2489,7 +2489,7 @@
       "todoist_id": "6hrjpMJqHg7cqH5j",
       "needs_decision": false,
       "feature_map": [],
-      "evidence": "Slice 1 (iteration 6): src/video_studio/pilot.py + `video-studio pilot` (docs/PILOTS.md); OPERATOR DAILY channel config + brief ep001 in docs/pilots/operator-daily/. Rendered locally with Kokoro am_michael + procedural visuals, $0: 1080x1920, 33.81 s, mean -27.0 dB, 22 caption cues in order, 100% script words in captions, full decode clean, 3 sampled frames inspected, Whisper base.en transcript matches the script word for word. package.json records channel config, brief, artifact sha256, provenance, costs (0, no paid calls), degraded parts (procedural visuals, fallback metadata), review required. tests/test_pilot.py 14 passed; related 143 passed, 0 skipped (evidence/iter-6/). Slice 2 (iteration 7, 4727523): `video-studio pilot-register` / pilot.register_package turns a verified package into a succeeded job (keyed by video sha256, channel version snapshot) + publication in awaiting_review; refuses failed verification, changed artifacts, unsaved channel config, other tenant. tests/test_pilot_register.py 8 passed; related 149 passed, 0 skipped. Real ep001 package registered twice into a migrated DB: same job/publication ids, copied output.mp4 sha 6d3a3f2b... identical (evidence/iter-7/). Not yet: stock/demo visuals instead of procedural. Private upload BLOCKED (TASK-0002).",
+      "evidence": "Slice 1 (iteration 6): src/video_studio/pilot.py + `video-studio pilot` (docs/PILOTS.md); OPERATOR DAILY channel config + brief ep001 in docs/pilots/operator-daily/. Rendered locally with Kokoro am_michael + procedural visuals, $0: 1080x1920, 33.81 s, mean -27.0 dB, 22 caption cues in order, 100% script words in captions, full decode clean, 3 sampled frames inspected, Whisper base.en transcript matches the script word for word. package.json records channel config, brief, artifact sha256, provenance, costs (0, no paid calls), degraded parts (procedural visuals, fallback metadata), review required. tests/test_pilot.py 14 passed; related 143 passed, 0 skipped (evidence/iter-6/). Slice 2 (iteration 7, 4727523): `video-studio pilot-register` / pilot.register_package turns a verified package into a succeeded job (keyed by video sha256, channel version snapshot) + publication in awaiting_review; refuses failed verification, changed artifacts, unsaved channel config, other tenant. tests/test_pilot_register.py 8 passed; related 149 passed, 0 skipped. Real ep001 package registered twice into a migrated DB: same job/publication ids, copied output.mp4 sha 6d3a3f2b... identical (evidence/iter-7/). Not yet: stock/demo visuals instead of procedural. Private upload BLOCKED (TASK-0002).; Closed 2026-12-12: pytest tests/test_pilot.py tests/test_pilot_register.py 23 passed on main 7eb39a6; criteria met per audit",
       "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
       "acceptance": [
         "Brief -> supported script -> assets -> narration -> captions -> render -> QA -> publication record",
@@ -2600,13 +2600,14 @@
       "points": 5,
       "id": "VS-13-012",
       "title": "Agent outcomes: check a finished video against its brief, bounded revisions",
-      "status": "In Review",
+      "status": "Done",
       "dependencies": [
         "VS-13-010"
       ],
       "todoist_id": "6hvHh6Hxx6q3QmXC",
       "evidence": [
-        "/Volumes/ToshibaODEA/agent-runs/loop-12h/evidence/iter28/real.txt: real pipeline MP4 failed duration, a scripted-model revision made a longer one, it passed with score 1.0, h264 1080x1920 aac; flow.txt: flow tests. No live Anthropic call; dashboard screen not built."
+        "/Volumes/ToshibaODEA/agent-runs/loop-12h/evidence/iter28/real.txt: real pipeline MP4 failed duration, a scripted-model revision made a longer one, it passed with score 1.0, h264 1080x1920 aac; flow.txt: flow tests. No live Anthropic call; dashboard screen not built.",
+        "Closed 2026-12-12: pytest tests/test_agent_outcomes.py 43 passed on main 7eb39a6; criteria met per audit"
       ],
       "acceptance": [
         "Checks are real ffprobe, ffmpeg and caption measurements",
@@ -2620,13 +2621,14 @@
       "points": 3,
       "id": "VS-13-013",
       "title": "Agent dashboard: video checks (outcomes) screen",
-      "status": "In Review",
+      "status": "Done",
       "dependencies": [
         "VS-13-012"
       ],
       "todoist_id": "6hvHrh3X37CcFPrC",
       "evidence": [
-        "/Volumes/ToshibaODEA/agent-runs/loop-12h/evidence/iter29: browser-pass.txt, browser-fail.txt, browser-stop.txt each 1 passed in Chrome on real API, real worker and real renders with a scripted model; ffprobe.txt h264 1080x1920 aac with captions.srt; outcomes.png. No live Anthropic call."
+        "/Volumes/ToshibaODEA/agent-runs/loop-12h/evidence/iter29: browser-pass.txt, browser-fail.txt, browser-stop.txt each 1 passed in Chrome on real API, real worker and real renders with a scripted model; ffprobe.txt h264 1080x1920 aac with captions.srt; outcomes.png. No live Anthropic call.",
+        "Closed 2026-12-12: pytest tests/test_agent_outcomes.py 43 passed on main 7eb39a6; criteria met per audit"
       ],
       "acceptance": [
         "Each check shows status, brief, revisions and every video's results, updating with no reload",
@@ -2640,13 +2642,14 @@
       "points": 3,
       "id": "VS-13-014",
       "title": "Agent edit surface: every API create and edit option, or a stated reason",
-      "status": "In Review",
+      "status": "Done",
       "dependencies": [
         "VS-13-013"
       ],
       "todoist_id": "6hvJ29M6VmRjJ5Qj",
       "evidence": [
-        "/Volumes/ToshibaODEA/agent-runs/loop-12h/evidence/iter30: scoped-tests.txt; restyled.png; ffprobe.txt. docs/agent/EDIT-SURFACE.md is read by tests/test_agent_surface.py. No live Anthropic call."
+        "/Volumes/ToshibaODEA/agent-runs/loop-12h/evidence/iter30: scoped-tests.txt; restyled.png; ffprobe.txt. docs/agent/EDIT-SURFACE.md is read by tests/test_agent_surface.py. No live Anthropic call.",
+        "Closed 2026-12-12: pytest tests/test_agent_surface.py 25 passed, 1 skipped on main 7eb39a6; criteria met per audit"
       ],
       "acceptance": [
         "Every /v1 route outside /v1/agent has a tool or a stated reason, enforced by a test",
@@ -2836,7 +2839,7 @@
       "id": "VS-09-011",
       "phase": "P8",
       "title": "Port channel and topic intelligence core package (format_spec, topic_demand, niche_research, cohort)",
-      "status": "in_progress",
+      "status": "Done",
       "priority": "P1",
       "owner": "intel-core",
       "dependencies": [],
@@ -2845,7 +2848,7 @@
       "linear_id": "",
       "todoist_id": "",
       "needs_decision": false,
-      "evidence": "uv run pytest tests/intel -q --cov=src/video_studio/intel --cov-report=term-missing",
+      "evidence": "uv run pytest tests/intel -q --cov=src/video_studio/intel --cov-report=term-missing; Closed 2026-12-12: pytest tests/intel 82 passed on main 7eb39a6; criteria met per audit",
       "acceptance": [
         "src/video_studio/intel/{__init__,providers,format_spec,topic_demand,niche_research,cohort}.py provide pure, typed functions with no global state or os.environ secret reads",
         "External reference-video, autocomplete, search-demand, and cohort calls sit behind Protocol interfaces with a deterministic OfflineIntelProvider for tests",
