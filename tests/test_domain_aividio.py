@@ -32,6 +32,8 @@ def test_production_settings_accept_studio_aividio_and_derive_urls() -> None:
         signing_secret="s" * 32,
         public_base_url=PRODUCTION_PUBLIC_BASE_URL,
         metrics_token="metrics-token",
+        resend_api_key="re_prod_example_key",
+        auth_email_from="no-reply@aividio.com",
     )
     assert s.public_base_url == "https://studio.aividio.com"
     assert s.web_origin == "https://studio.aividio.com"
@@ -64,6 +66,8 @@ def test_openapi_servers_advertise_studio_aividio(monkeypatch) -> None:
         signing_secret="s" * 32,
         public_base_url="https://studio.aividio.com",
         metrics_token="tok",
+        resend_api_key="re_prod_example_key",
+        auth_email_from="no-reply@aividio.com",
     )
     monkeypatch.setattr(openapi_doc, "get_settings", lambda: prod_settings)
     prod_schema = openapi_doc.build(app)
