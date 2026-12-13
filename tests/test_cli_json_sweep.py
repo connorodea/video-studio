@@ -1043,6 +1043,149 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             },
         )
 
+    if path == "/v1/team/workspace":
+        return httpx.Response(
+            200,
+            json={
+                "tenant_id": "t1",
+                "name": "Acme",
+                "plan": "business",
+                "billing_status": "active",
+                "role": "owner",
+                "member_count": 2,
+                "pending_invite_count": 1,
+                "active_session_count": 1,
+                "oidc_configured": True,
+                "oidc_enabled": True,
+                "oidc_slug": "acme",
+            },
+        )
+    if path == "/v1/auth/workspaces":
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "tenant_id": "t1",
+                    "name": "Acme",
+                    "plan": "business",
+                    "billing_status": "active",
+                    "role": "owner",
+                    "current": True,
+                }
+            ],
+        )
+    if path.startswith("/v1/team/members"):
+        member = {
+            "id": "m1",
+            "user_id": "u1",
+            "email": "owner@acme.com",
+            "display_name": "Owner",
+            "role": "owner",
+            "email_verified": True,
+            "created_at": "2026-12-10T00:00:00Z",
+            "updated_at": "2026-12-10T00:00:00Z",
+        }
+        return httpx.Response(200, json=[member] if path == "/v1/team/members" else member)
+    if path.startswith("/v1/team/invites"):
+        invite = {
+            "id": "inv1",
+            "tenant_id": "t1",
+            "email": "dev@acme.com",
+            "role": "editor",
+            "status": "pending",
+            "invited_by_user_id": "u1",
+            "created_at": "2026-12-10T00:00:00Z",
+            "expires_at": "2026-12-17T00:00:00Z",
+            "accepted_at": None,
+            "revoked_at": None,
+        }
+        if method == "POST":
+            return httpx.Response(
+                201,
+                json={
+                    **invite,
+                    "invite_token": "vsi_tok_1234567890123456",
+                    "invite_url": "https://studio.aividio.com/invites/accept?token=vsi_tok_1234567890123456",
+                },
+            )
+        return httpx.Response(200, json=[invite] if path == "/v1/team/invites" else invite)
+    if path == "/v1/auth/invites/accept":
+        return httpx.Response(
+            200,
+            json={
+                "tenant_id": "t1",
+                "name": "Acme",
+                "plan": "business",
+                "status": "active",
+                "billing_status": "active",
+                "active": True,
+                "pricing_url": "https://studio.aividio.com/pricing",
+                "auth_method": "session",
+                "role": "editor",
+                "user_id": "u2",
+                "email": "dev@acme.com",
+                "email_verified": True,
+            },
+        )
+    if path == "/v1/auth/sessions/revoke-all":
+        return httpx.Response(200, json={"ok": True, "revoked": 1})
+    if path.startswith("/v1/auth/sessions"):
+        sess = {
+            "id": "s1",
+            "tenant_id": "t1",
+            "user_id": "u1",
+            "email": "owner@acme.com",
+            "role": "owner",
+            "auth_method": "api_key",
+            "user_agent": "pytest",
+            "ip_address": "127.0.0.1",
+            "created_at": "2026-12-10T00:00:00Z",
+            "last_seen_at": "2026-12-10T00:00:00Z",
+            "expires_at": "2026-12-17T00:00:00Z",
+            "revoked_at": None,
+            "active": True,
+            "current": True,
+        }
+        if method == "POST":
+            return httpx.Response(201, json=sess)
+        return httpx.Response(200, json=[sess] if path == "/v1/auth/sessions" else sess)
+    if path == "/v1/team/sso/oidc":
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={
+                "id": "oidc1",
+                "tenant_id": "t1",
+                "slug": "acme",
+                "issuer": "https://idp.acme.com",
+                "client_id": "vs-client",
+                "has_client_secret": True,
+                "authorization_endpoint": None,
+                "token_endpoint": None,
+                "jwks_uri": None,
+                "userinfo_endpoint": None,
+                "scopes": "openid email profile",
+                "allowed_domains": ["acme.com"],
+                "default_role": "viewer",
+                "auto_provision": True,
+                "enabled": True,
+                "callback_url": "https://studio.aividio.com/auth/oidc/acme/callback",
+                "created_at": "2026-12-10T00:00:00Z",
+                "updated_at": "2026-12-10T00:00:00Z",
+            },
+        )
+    if path.startswith("/v1/auth/oidc/") and path.endswith("/start"):
+        return httpx.Response(
+            200,
+            json={
+                "authorization_url": "https://idp.acme.com/authorize?state=st1",
+                "state": "st1",
+                "expires_at": "2026-12-10T00:10:00Z",
+                "slug": "acme",
+            },
+        )
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -1635,6 +1778,58 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("render-templates preview", lambda f: ["render-templates", "preview", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates render", lambda f: ["render-templates", "render", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates batch", lambda f: ["render-templates", "batch", "tpl1", str(f["template_rows"]), "--json"]),
+    # Team workspaces, invites, server-side sessions, OIDC SSO
+    ("team workspace", lambda f: ["team", "workspace", "--json"]),
+    ("team workspaces", lambda f: ["team", "workspaces", "--json"]),
+    ("team members list", lambda f: ["team", "members", "list", "--json"]),
+    ("team members show", lambda f: ["team", "members", "show", "u1", "--json"]),
+    ("team members set-role", lambda f: ["team", "members", "set-role", "u1", "--role", "editor", "--json"]),
+    ("team members remove", lambda f: ["team", "members", "remove", "u1", "--yes", "--json"]),
+    (
+        "team invites create",
+        lambda f: ["team", "invites", "create", "--email", "dev@acme.com", "--role", "editor", "--json"],
+    ),
+    ("team invites list", lambda f: ["team", "invites", "list", "--json"]),
+    ("team invites show", lambda f: ["team", "invites", "show", "inv1", "--json"]),
+    ("team invites revoke", lambda f: ["team", "invites", "revoke", "inv1", "--yes", "--json"]),
+    (
+        "team invites accept",
+        lambda f: [
+            "team",
+            "invites",
+            "accept",
+            "--token",
+            "vsi_tok_1234567890123456",
+            "--password",
+            "secret-pass-123",
+            "--yes",
+            "--json",
+        ],
+    ),
+    ("team sessions create", lambda f: ["team", "sessions", "create", "--json"]),
+    ("team sessions list", lambda f: ["team", "sessions", "list", "--json"]),
+    ("team sessions revoke", lambda f: ["team", "sessions", "revoke", "s1", "--yes", "--json"]),
+    ("team sessions revoke-all", lambda f: ["team", "sessions", "revoke-all", "--yes", "--json"]),
+    ("team sso show", lambda f: ["team", "sso", "show", "--json"]),
+    (
+        "team sso set",
+        lambda f: [
+            "team",
+            "sso",
+            "set",
+            "--slug",
+            "acme",
+            "--issuer",
+            "https://idp.acme.com",
+            "--client-id",
+            "vs-client",
+            "--allowed-domain",
+            "acme.com",
+            "--json",
+        ],
+    ),
+    ("team sso delete", lambda f: ["team", "sso", "delete", "--yes", "--json"]),
+    ("team sso start", lambda f: ["team", "sso", "start", "--slug", "acme", "--json"]),
 ]
 
 

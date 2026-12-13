@@ -122,6 +122,11 @@ INGEST_SERVE_DESTINATION_TOOLS = {
     "delete_serve_asset", "create_destination", "list_destinations", "get_destination", "delete_destination",
     "list_destination_deliveries", "retry_destination_delivery",
 }  # fmt: skip
+TEAM_TOOLS = {
+    "get_team_workspace", "list_team_members", "get_team_member", "update_team_member_role",
+    "remove_team_member", "list_team_invites", "get_team_invite", "revoke_team_invite",
+    "list_auth_sessions", "revoke_auth_session", "get_team_oidc_config",
+}  # fmt: skip
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -136,6 +141,7 @@ TOOLS = (
     | RENDER_SPEC_TOOLS
     | RENDER_TEMPLATE_TOOLS
     | INGEST_SERVE_DESTINATION_TOOLS
+    | TEAM_TOOLS
 )
 
 

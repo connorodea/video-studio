@@ -177,6 +177,7 @@ uv run video-studio                                       # interactive app (the
 uv run video-studio login --url http://localhost:8080     # prompts for the key (or --email for password login); saved with mode 600
 uv run video-studio signup --email you@example.com        # create an account and get the Stripe checkout URL
 uv run video-studio auth me --json                        # self-serve auth: me | verify-email | reset-request | reset-confirm (and `logout`)
+uv run video-studio team workspace --json                 # team workspaces: workspace | workspaces | members | invites | sessions | sso
 uv run video-studio account                               # plan, limits and usage (--json for raw JSON)
 uv run video-studio doctor                                # check API, clock, /ready, key, latency, ffmpeg/ffprobe
 uv run video-studio make "How tides work" --open          # live progress, then downloads and preview

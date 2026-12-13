@@ -1528,3 +1528,31 @@ video-studio render-templates batch <template_id> rows.json [--format json|csv] 
 - `delete` never prompts when `--yes`, `--json`, or non-TTY stdin is used.
 - `preview` exits `7` when the merged `RenderSpec` fails validation.
 - See [docs/RENDER_TEMPLATES.md](RENDER_TEMPLATES.md) and [docs/RENDER_SPEC.md](RENDER_SPEC.md) for variable types (`string`, `integer`, `number`, `boolean`, `color`, `uuid`), idempotency, and v2 FX fields.
+
+## Team workspaces, invites, server-side sessions, and OIDC SSO (`video-studio team`)
+
+Manage workspace membership roles (`owner`, `editor`, `viewer`), email invitations, server-side `vs_session` sessions (replacing raw API-key cookies), multi-workspace listings, and business-plan OIDC SSO over the HTTP API (`/v1/team/*`, `/v1/auth/sessions*`, `/v1/auth/invites/accept`, `/v1/auth/oidc/*`):
+
+```bash
+video-studio team workspace --json                                                    # workspace summary & live counts
+video-studio team workspaces --json                                                   # workspaces the user belongs to
+video-studio team members list --json                                                 # list members & roles
+video-studio team members show <user_id> --json                                       # inspect one member
+video-studio team members set-role <user_id> --role editor --json                     # change member role (owner)
+video-studio team members remove <user_id> --yes --json                               # remove member & revoke sessions
+video-studio team invites create --email dev@acme.com --role editor --json            # create email invite (owner)
+video-studio team invites list [--status pending|accepted|revoked|expired] --json     # list invites (owner)
+video-studio team invites show <invite_id> --json                                     # inspect one invite
+video-studio team invites revoke <invite_id> --yes --json                             # revoke pending invite (owner)
+video-studio team invites accept --token <vsi_...> --password <pw> --yes --json       # accept invite token
+video-studio team sessions create --json                                              # exchange credentials for server session
+video-studio team sessions list [--user-id <uuid>] [--include-revoked] --json         # list active server sessions
+video-studio team sessions revoke <session_id> --yes --json                           # revoke one server session
+video-studio team sessions revoke-all [--user-id <uuid>] [--all-tenant] --yes --json  # revoke sessions in bulk
+video-studio team sso show --json                                                     # read OIDC config (no secret)
+video-studio team sso set --slug acme --issuer https://idp.acme.com --client-id vs --allowed-domain acme.com --json
+video-studio team sso start --slug acme [--return-to /] --json                        # start OIDC PKCE login flow
+video-studio team sso delete --yes --json                                             # remove OIDC config (owner)
+```
+
+- Every command calls the live HTTP API via `Client`, emits one valid JSON document on stdout under `--json`, never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with semantic non-zero exit codes on errors (e.g., `3` for `403` role or plan violations, `4` for cross-tenant `404`).

@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **359** `video-studio` commands.
+Auto-generated reference for all **378** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -120,6 +120,7 @@ Global flags work both before and after any subcommand.
 | [`style-bible`](#style-bible) | 6 | Per-tenant versioned style bibles (create, list, show, edit, use) |
 | [`styles`](#styles) | 3 | Video types and AI models in plain words; make-like writes a prompt to start from |
 | [`subtitles`](#subtitles) | 3 | Validate, optimize, and export subtitles (SRT/VTT/ASS) |
+| [`team`](#team) | 19 | Team workspaces: members, roles, invites, sessions, and OIDC SSO |
 | [`templates`](#templates) | 1 | List video templates |
 | [`tools`](#tools) | 3 | Single-purpose media tools: list, show, run |
 | [`transitions`](#transitions) | 1 | List scene transitions for `make --transition` |
@@ -5370,6 +5371,259 @@ video-studio subtitles validate --json
 | `--max-cps` | `number` | no | — | — | Maximum reading speed in chars/sec |
 | `--allow-orphans` | `boolean` | no | `false` | — | Allow orphan words |
 | `--strict` | `boolean` | no | `false` | — | Exit 1 when validation fails |
+
+
+## team
+
+Team workspaces: members, roles, invites, sessions, and OIDC SSO
+
+### `video-studio team invites accept`
+
+Accept a workspace email invite token
+
+```bash
+video-studio team invites accept --token <token> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--token` | `string` | yes | — | — | One-time invite token (vsi_...) |
+| `--password` | `string` | no | — | — | Account password (required for new accounts) |
+| `--password-stdin` | `boolean` | no | `false` | — | Read password from stdin |
+| `--display-name` | `string` | no | — | — | Optional display name |
+| `--mint-api-key` | `boolean` | no | `false` | — | Mint and save a CLI API key |
+| `--yes` | `boolean` | no | `false` | — | Non-interactive mode |
+
+### `video-studio team invites create`
+
+Invite a user by email with an owner, editor, or viewer role
+
+```bash
+video-studio team invites create --email <email> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--email` | `string` | yes | — | — | Invitee email address |
+| `--role` | `string` | no | `editor` | `owner`, `editor`, `viewer` | Workspace role (default: editor) |
+| `--expires-hours` | `integer` | no | `168` | — | Expiry in hours (1-336) |
+
+### `video-studio team invites list`
+
+List workspace invitations (owner only)
+
+```bash
+video-studio team invites list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--status` | `string` | no | — | `pending`, `accepted`, `revoked`, `expired` | Filter by invite status |
+
+### `video-studio team invites revoke`
+
+Revoke a pending workspace invite (owner only)
+
+```bash
+video-studio team invites revoke <invite-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `invite_id` | `string` | yes | — | — | Invite UUID |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio team invites show`
+
+Inspect one workspace invite by UUID
+
+```bash
+video-studio team invites show <invite-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `invite_id` | `string` | yes | — | — | Invite UUID |
+
+### `video-studio team members list`
+
+List all members and roles in this workspace
+
+```bash
+video-studio team members list --json
+```
+
+No command-specific arguments.
+
+### `video-studio team members remove`
+
+Remove a member and revoke their sessions (owner only)
+
+```bash
+video-studio team members remove <user-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `user_id` | `string` | yes | — | — | Member user UUID |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio team members set-role`
+
+Update a member's role or display name (owner only)
+
+```bash
+video-studio team members set-role <user-id> --role owner --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `user_id` | `string` | yes | — | — | Member user UUID |
+| `--role` | `string` | yes | — | `owner`, `editor`, `viewer` | New workspace role |
+| `--display-name` | `string` | no | — | — | Optional display name |
+
+### `video-studio team members show`
+
+Show one workspace member by user UUID
+
+```bash
+video-studio team members show <user-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `user_id` | `string` | yes | — | — | Member user UUID |
+
+### `video-studio team sessions create`
+
+Exchange current credentials for a server-side session
+
+```bash
+video-studio team sessions create --json
+```
+
+No command-specific arguments.
+
+### `video-studio team sessions list`
+
+List server-side sessions in this workspace
+
+```bash
+video-studio team sessions list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--user-id` | `string` | no | — | — | Filter sessions by user UUID (owner only) |
+| `--include-revoked` | `boolean` | no | `false` | — | Include revoked sessions |
+
+### `video-studio team sessions revoke`
+
+Revoke one server-side session by UUID
+
+```bash
+video-studio team sessions revoke <session-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `session_id` | `string` | yes | — | — | Session UUID |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio team sessions revoke-all`
+
+Revoke all sessions for yourself, a user, or the workspace
+
+```bash
+video-studio team sessions revoke-all --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--user-id` | `string` | no | — | — | Target user UUID (owner only) |
+| `--all-tenant` | `boolean` | no | `false` | — | Revoke all tenant sessions (owner) |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio team sso delete`
+
+Delete this workspace's OIDC SSO configuration (owner only)
+
+```bash
+video-studio team sso delete --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio team sso set`
+
+Configure OIDC SSO for a business-plan workspace (owner only)
+
+```bash
+video-studio team sso set --slug my-channel --issuer <issuer> --client-id <client-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--slug` | `string` | yes | — | — | Workspace SSO slug (3-64 lowercase chars/digits/hyphens) |
+| `--issuer` | `string` | yes | — | — | Public HTTPS OIDC issuer URL |
+| `--client-id` | `string` | yes | — | — | OIDC client ID |
+| `--client-secret` | `string` | no | — | — | Optional OIDC client secret (sealed at rest) |
+| `--client-secret-stdin` | `boolean` | no | `false` | — | Read secret from stdin |
+| `--scopes` | `string` | no | `openid email profile` | — | Space-separated OIDC scopes |
+| `--allowed-domain` | `string` | no | — | — | Allowed email domain (repeatable) |
+| `--default-role` | `string` | no | `viewer` | `owner`, `editor`, `viewer` | Auto-provisioned role |
+| `--auto-provision`, `--no-auto-provision` | `boolean` | no | `true` | — | Automatically provision workspace members on first OIDC login |
+| `--enabled`, `--no-enabled` | `boolean` | no | `true` | — | Enable or disable OIDC login for this workspace |
+| `--authorization-endpoint` | `string` | no | — | — | Override authorization endpoint |
+| `--token-endpoint` | `string` | no | — | — | Override token endpoint |
+| `--jwks-uri` | `string` | no | — | — | Override JWKS URI |
+| `--userinfo-endpoint` | `string` | no | — | — | Override userinfo endpoint |
+
+### `video-studio team sso show`
+
+Show this workspace's OIDC SSO configuration (owner only)
+
+```bash
+video-studio team sso show --json
+```
+
+No command-specific arguments.
+
+### `video-studio team sso start`
+
+Start an OIDC PKCE login flow and print the authorization URL
+
+```bash
+video-studio team sso start --slug my-channel --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--slug` | `string` | yes | — | — | Workspace SSO slug |
+| `--return-to` | `string` | no | — | — | Relative return path after login (e.g. /) |
+| `--redirect-uri` | `string` | no | — | — | Override public HTTPS redirect URI |
+
+### `video-studio team workspace`
+
+Show workspace summary, member counts, and OIDC status
+
+```bash
+video-studio team workspace --json
+```
+
+No command-specific arguments.
+
+### `video-studio team workspaces`
+
+List all workspaces the authenticated user belongs to
+
+```bash
+video-studio team workspaces --json
+```
+
+No command-specific arguments.
 
 
 ## templates
