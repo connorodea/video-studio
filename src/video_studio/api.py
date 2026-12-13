@@ -619,7 +619,9 @@ def metrics(db: DbSession, authorization: Annotated[str | None, Header()] = None
     from sqlalchemy import func
 
     from video_studio.jobs import count_quarantined_jobs
+    from video_studio.observability_metrics import refresh_observability_metrics
 
+    refresh_observability_metrics(db, get_settings())
     counts = dict(db.execute(select(Job.status, func.count()).group_by(Job.status)).all())
     lines = ["# HELP video_studio_jobs Jobs currently in each status (all tenants).", "# TYPE video_studio_jobs gauge"]
     lines += [f'video_studio_jobs{{status="{s.value}"}} {counts.get(s, 0)}' for s in JobStatus]
