@@ -454,6 +454,26 @@ curl -s -X POST "$BASE/v1/jobs" -H "Authorization: Bearer $KEY" -H "Content-Type
   -d "{\"source_upload_id\": \"$UPLOAD_ID\", \"captions\": {\"style\": \"highlight\", \"zoom\": true}}"
 ```
 
+### `POST /v1/jobs/estimate`
+
+Validate a `JobCreate` request (same request body as `POST /v1/jobs`) and return quota availability, expected duration,
+and provider cost estimates without creating a job, charging quota, or calling external providers.
+
+Parameters: `Authorization` header. Request body (`application/json`, required): `JobCreate`.
+
+Responses: `200` — `{resolved, quota, duration, cost}` where:
+- `resolved` reports the resolved `kind`, `template`, `pipeline`, `visuals`, `voice`, `speed`, `preset`, `brand_kit`, and `channel`.
+- `quota` reports `plan`, `allowed`, `reason`, `retry_after_s`, `render_seconds_used`, `monthly_render_seconds`, `render_seconds_remaining`, `jobs_running`, `max_concurrent_jobs`, and `max_video_seconds`.
+- `duration` reports `expected_seconds` (derived from the script word count + template pacing/pauses, upload duration, or plan-clamped `ESTIMATED_VIDEO_SECONDS`), `scenes` (when known), and `basis`.
+- `cost` reports `estimated_usd` (derived from server pricing config; `null` with `reason` whenever unit pricing is not configured or scene count is unknown), `max_usd` (sum of configured caps when bounded), `reason`, and per-component `breakdown`.
+
+Errors: `401` without a valid key; `404` for an unknown or another tenant's preset, brand kit, channel, font, or upload; `409` if a referenced upload is not `ready`; `422` for validation errors.
+
+```bash
+curl -s -X POST "$BASE/v1/jobs/estimate" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"topic": "How tides work", "visuals": "stock"}'
+```
+
 ### `POST /v1/scripts`
 
 The narration a topic job would speak, without starting a job. Nothing is stored. The dashboard's **Voicebox on

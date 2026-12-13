@@ -2167,6 +2167,21 @@ def build_server(
         cid = _validate_uuid(channel_id, "channel_id") if channel_id else None
         return make_client().delete_glossary_term(src, channel_id=cid)
 
+    @server.resource(
+        "video-studio://cli/catalog",
+        name="cli_catalog",
+        description=(
+            "Machine-readable JSON catalog of every video-studio CLI command, argument schema, "
+            "global flag, exit code, and example."
+        ),
+        mime_type="application/json",
+    )
+    def cli_catalog() -> str:
+        """JSON catalog of every video-studio CLI command."""
+        from video_studio.cli_catalog import build_catalog
+
+        return json.dumps(build_catalog(), ensure_ascii=False)
+
     return server
 
 

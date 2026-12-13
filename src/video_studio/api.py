@@ -32,6 +32,7 @@ from video_studio.db import (
     utcnow,
 )
 from video_studio.edits import EditRequest
+from video_studio.estimate import JobEstimateOut, estimate_job_plan
 from video_studio.observability import RequestContextMiddleware, audit, bind, configure_logging, render_prometheus
 from video_studio.storage import (
     DOWNLOADABLE,
@@ -751,6 +752,88 @@ def create_job(
     db.refresh(job)
     audit("job.created", job_id=str(job.id))
     return _out(job)
+
+
+@app.post("/v1/jobs/estimate", response_model=JobEstimateOut)
+def estimate_job(body: JobCreate, tenant_id: TenantId, db: DbSession) -> JobEstimateOut:
+    """Validate a job request and estimate quota, expected duration and provider cost without creating a job."""
+    from video_studio.db import Upload, UploadStatus
+    from video_studio.ingest import is_audio, upload_kind
+    from video_studio.usage import current_usage, plan_for
+
+    saved_presets = _apply_presets(db, tenant_id, body)
+    channel = _apply_channel(db, tenant_id, body) if body.channel_id is not None else None
+    _check_voice(db, tenant_id, body.voice)
+    if body.webhook_url is not None:
+        from video_studio.webhooks import target_problem
+
+        problem = target_problem(db, tenant_id, body.webhook_url)
+        if problem:
+            raise _unprocessable("webhook_url", problem)
+
+    tenant = db.get(Tenant, tenant_id)
+    now = utcnow()
+    plan = plan_for(tenant)
+    usage = current_usage(db, tenant, now, include_reserved=True)
+    upload_duration_ms: int | None = None
+
+    if body.source_upload_id is not None:
+        upload = db.execute(
+            select(Upload).where(Upload.id == body.source_upload_id, Upload.tenant_id == tenant_id)
+        ).scalar_one_or_none()
+        if upload is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "upload not found")
+        if upload.status != UploadStatus.READY:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"upload is {upload.status.value}, not ready")
+        if upload_kind(upload.filename) == "image":
+            raise _unprocessable("source_upload_id", "captioning requires a video upload")
+        if is_audio(upload.filename):
+            raise _unprocessable(
+                "source_upload_id", "this upload is audio; pass it as voiceover_upload_id with a topic"
+            )
+        upload_duration_ms = upload.duration_ms
+        template = (body.captions or CaptionOptions()).style
+    else:
+        template = _resolve_template(db, tenant_id, body.template)
+        if body.voiceover_upload_id is not None:
+            upload = db.execute(
+                select(Upload).where(Upload.id == body.voiceover_upload_id, Upload.tenant_id == tenant_id)
+            ).scalar_one_or_none()
+            if upload is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "voiceover upload not found")
+            if upload.status != UploadStatus.READY:
+                raise HTTPException(status.HTTP_409_CONFLICT, f"voiceover upload is {upload.status.value}, not ready")
+            if not is_audio(upload.filename):
+                raise _unprocessable(
+                    "voiceover_upload_id", "this upload is a video; a voiceover is a .wav, .mp3, .m4a or .flac upload"
+                )
+            upload_duration_ms = upload.duration_ms
+        if body.caption_font is not None:
+            from video_studio.caption_api import owned_font
+
+            owned_font(db, tenant_id, body.caption_font)
+
+    return estimate_job_plan(
+        topic=body.topic,
+        template=template,
+        script=body.script,
+        voice=body.voice,
+        speed=body.speed,
+        visuals=body.visuals,
+        source_upload_id=body.source_upload_id,
+        voiceover_upload_id=body.voiceover_upload_id,
+        captions=body.captions,
+        caption_style=body.caption_style,
+        settings=get_settings(),
+        plan=plan,
+        usage=usage,
+        now=now,
+        anchor_day=tenant.created_at.day,
+        upload_duration_ms=upload_duration_ms,
+        preset_snapshot=saved_presets.get("preset"),
+        brand_kit_snapshot=saved_presets.get("brand_kit"),
+        channel_snapshot=channel,
+    )
 
 
 def _fill_preset_defaults(body: JobCreate, defaults_by_kind: dict[str, dict]) -> None:

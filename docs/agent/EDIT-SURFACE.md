@@ -30,6 +30,7 @@ the model to send that caption's present words.
 | Route | Tool | Why none |
 |---|---|---|
 | `POST /v1/jobs` | `create_job`, `caption_upload` | |
+| `POST /v1/jobs/estimate` | none | read-only price and quota preview; people and agents use the CLI or MCP estimate before starting a job |
 | `GET /v1/jobs` | `list_jobs` | |
 | `GET /v1/jobs/{job_id}` | `get_job` | |
 | `GET /v1/jobs/{job_id}/events` | none | clients stream progress; the agent reads status with get_job |

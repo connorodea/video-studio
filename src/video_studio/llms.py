@@ -2,6 +2,8 @@
 
 # ruff: noqa: E501
 
+from functools import lru_cache
+
 TEXT = """# Video Studio
 
 > API that turns a topic or script into a narrated, captioned vertical video (1080x1920 MP4), and captions videos you upload.
@@ -19,15 +21,21 @@ Every response includes an `X-Request-ID` header (send 8-64 ASCII letters, digit
 4. Dead-letter queue: jobs quarantined after repeated worker crashes appear in GET /v1/jobs/dead-letter (and GET /v1/jobs/dead-letter/{{id}}) and can be replayed with POST /v1/jobs/{{id}}/requeue or `video-studio dlq list|show|requeue <id> [--json] [--yes]`.
 
 Options: GET /v1/templates, GET /v1/voices, GET /v1/visuals, GET /v1/transitions, GET /v1/caption-styles.
-Review a script first: POST /v1/drafts, PATCH /v1/drafts/{{id}}, POST /v1/drafts/{{id}}/render.
+Dry-run estimate (quota, duration, provider cost): POST /v1/jobs/estimate (or `video-studio estimate` / `video-studio make --dry-run`).
+Presets & brand kits: GET/POST /v1/presets, GET/PATCH/DELETE /v1/presets/{{id}} (`video-studio presets list|create|show|update|delete`).
+Review a script first: POST /v1/scripts (`video-studio scripts create`), or POST /v1/drafts, PATCH /v1/drafts/{{id}}, POST /v1/drafts/{{id}}/render.
+Edit or translate finished captions: POST /v1/jobs/{{id}}/edits (`video-studio jobs edit`), POST /v1/jobs/{{id}}/translations (`video-studio jobs translate`).
 Caption your own video: POST /v1/uploads, then POST /v1/jobs with source_upload_id.
 Creative renders: POST /v1/creative/renders/estimate, POST /v1/creative/renders (requires Idempotency-Key; returns 202), and POST /v1/creative/batches.
+Suggest clips from a transcript: POST /v1/clips/suggest (`video-studio clips suggest`).
+Voicebox & billing: `video-studio voicebox show|set|delete|test`, `video-studio billing checkout|portal`, `video-studio batches show`.
 
 ## Edit your own media
 
 POST /v1/studio/media (multipart) or POST /v1/studio/media/import (a public https url) makes a project. POST /v1/studio/projects/<id>/transcribe, then GET /v1/studio/projects/<id>/transcript gives numbered words.
 POST /v1/studio/projects/<id>/edits with a list of ops (delete_words, keep_words, move_words, remove_fillers, remove_silences ...) edits by word number and returns a diff; POST .../edits/undo takes it back. Nothing is rendered until POST .../render (or .../clips, .../cleanup, .../revoice).
 Long work is a job: GET /v1/jobs/<id> with wait_s=25 waits up to 25 s. POST .../instructions with plain words ("tighten the intro") lets the server's agent do the edit; conversational agent run events follow GET /v1/agent/conversations/{{id}}/events?after=0. POST /v1/studio/animations makes a whole animated video from a topic when the operator enabled it. Details: docs/AGENT_API.md.
+CLI: `video-studio studio` wraps every Studio and editing-workflow route (projects, folders, media, transcribe, transcript, edits, render, clips, cleanup, revoice, timeline, instructions, markers, compositions, audio-effects, animate, usage, capabilities, workflow) with `--json` output (docs/CLI.md).
 
 ## Errors
 
@@ -79,11 +87,26 @@ Manage versioned channel rules: POST/GET/PATCH/DELETE /v1/style-bibles, POST /v1
 List 23 built-in animation styles: GET /v1/films/styles; render side-by-side comparisons: POST /v1/films/style-test (CLI: `video-studio film styles`, `video-studio film style-test`).
 Approval-gated film workflow: POST /v1/films/ideas (with optional reference screenshot), POST /v1/films/plan (starts `awaiting_approval`), POST /v1/films/{{id}}/approve or /revise, POST /v1/films/{{id}}/render (enforces reference-frame gate unless `skip_frame_gate: true`), POST /v1/films/{{id}}/fix, POST /v1/films/{{id}}/export, POST /v1/films/{{id}}/thumbnails (3 at 1280x720, <= 3 words), POST /v1/films/{{id}}/titles (5). Shot frame gates: POST /v1/films/shots/preview, POST /v1/films/shots/<gate_id>/approve|reject|render. CLI: `video-studio film ideas|plan|approve|revise|render|fix|export|thumbnails|titles|shot`. Details: docs/FILM_WORKFLOW.md.
 
+## CLI reference and automation
+
+Agents can drive all commands via `video-studio` with global flags `--json` (one JSON doc on stdout, structured JSON error envelope with code, message, status, retryable, and request_id on stderr), `--no-input` (auto when stdin is not a TTY), `--url`, `--api-key`, `--idempotency-key` (forwarded on POST-creating commands), `--timeout` (HTTP request timeout in seconds, default 30), `--quiet`, and `--wait`/`--no-wait` on `make`, `batch`, and `export`. Semantic exit codes: 0 ok, 1 generic, 2 usage, 3 auth (401/403), 4 not found, 5 conflict (409), 6 rate limited (429), 7 validation (422), 8 server/network (5xx or transport error), 9 timeout, 130 interrupted.
+Command groups include `ask --once --json` and `agent` (status, tools, conversations, send, events, runs, interrupt, steer, answer, actions, outcomes, trace, grants, tool-modes, memory, schedules, alerts, costs), `studio` (all 34 Studio and editing-workflow routes), `descript` (Descript-compatible adapter, drive media, publications, handoffs), `creative remote` (elements, resolve, estimate, render, batch), `uploads` (list, show, add --resume, put, delete), `presets`, `scripts`, `jobs edit|translate|events`, `batches show`, `clips suggest`, `voicebox`, `billing`, `estimate`, `dlq`, `tools`, `model3d`, `style-bible`, `film`, `translate`, `subtitles`, `dub`, `version --json`, and `completion bash|zsh|fish`.
+Run `video-studio commands --json` for the complete machine-readable catalog of every command path, argument schema, global flag, exit code, and example, or `video-studio commands --markdown` for the full Markdown reference.
+
+{cli_catalog}
+
 ## Docs
 
-Full route reference: docs/API.md. Error catalog: docs/ERRORS.md. Agent editing API: docs/AGENT_API.md. CLI reference: docs/CLI.md. MCP coverage: docs/MCP.md. Ask the operator for a copy.
+Full route reference: docs/API.md. Error catalog: docs/ERRORS.md. Agent editing API: docs/AGENT_API.md. CLI guide: docs/CLI.md. CLI reference: docs/CLI_REFERENCE.md. MCP coverage: docs/MCP.md. Ask the operator for a copy.
 """
 
 
+@lru_cache(maxsize=1)
+def _cli_catalog_section() -> str:
+    from video_studio.cli_catalog import render_llms_section
+
+    return render_llms_section()
+
+
 def render(base_url: str) -> str:
-    return TEXT.format(base=base_url.rstrip("/"))
+    return TEXT.format(base=base_url.rstrip("/"), cli_catalog=_cli_catalog_section())

@@ -23,11 +23,13 @@ class ClientError(RuntimeError):
         status: int | None = None,
         retry_after: float | None = None,
         code: str | None = None,
+        request_id: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
         self.code = code
+        self.request_id = request_id
 
 
 @dataclass
@@ -36,15 +38,19 @@ class ClientConfig:
     api_key: str
 
     @classmethod
-    def load(cls) -> "ClientConfig":
-        url = os.environ.get("VS_API_URL")
-        key = os.environ.get("VS_API_KEY")
+    def load(cls, url: str | None = None, api_key: str | None = None) -> "ClientConfig":
+        resolved_url = url or os.environ.get("VS_API_URL")
+        resolved_key = api_key or os.environ.get("VS_API_KEY")
         if CONFIG_PATH.exists():
             data = json.loads(CONFIG_PATH.read_text())
-            url, key = url or data.get("url"), key or data.get("api_key")
-        if not url or not key:
-            raise ClientError("not logged in: run `video-studio login --url <api> ` or set VS_API_URL and VS_API_KEY")
-        return cls(url.rstrip("/"), key)
+            resolved_url = resolved_url or data.get("url")
+            resolved_key = resolved_key or data.get("api_key")
+        if not resolved_url or not resolved_key:
+            raise ClientError(
+                "not logged in: run `video-studio login --url <api> ` or set VS_API_URL and VS_API_KEY",
+                code="not_logged_in",
+            )
+        return cls(resolved_url.rstrip("/"), resolved_key)
 
     def save(self) -> Path:
         CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -59,11 +65,24 @@ class ClientConfig:
 
 
 class Client:
-    def __init__(self, cfg: ClientConfig, http: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        cfg: ClientConfig,
+        http: httpx.Client | None = None,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+    ) -> None:
         self.cfg = cfg
+        self.idempotency_key = idempotency_key
+        self._explicit_timeout: float | None = float(timeout) if timeout is not None else None
+        self.timeout: float = 30.0 if timeout is None else float(timeout)
         self.http = http or httpx.Client(
-            base_url=cfg.url, timeout=30, headers={"Authorization": f"Bearer {cfg.api_key}"}
+            base_url=cfg.url, timeout=self.timeout, headers={"Authorization": f"Bearer {cfg.api_key}"}
         )
+        if timeout is not None and http is not None:
+            self.set_timeout(self.timeout)
+        if idempotency_key:
+            self.set_idempotency_key(idempotency_key)
 
     def _get(self, path: str, **kw) -> httpx.Response:
         """GETs are idempotent, so retry transport errors (e.g. a keep-alive connection the server just closed)."""
@@ -79,6 +98,7 @@ class Client:
     def _check(self, r: httpx.Response) -> dict | list:
         if r.is_error:
             code = None
+            body = None
             try:
                 body = r.json()
                 detail = body.get("detail") if isinstance(body, dict) else body
@@ -90,11 +110,13 @@ class Client:
             except ValueError:
                 detail = r.text[:200]
             retry = r.headers.get("Retry-After")
+            request_id = r.headers.get("X-Request-Id") or (body.get("request_id") if isinstance(body, dict) else None)
             raise ClientError(
                 f"HTTP {r.status_code}: {detail}",
                 status=r.status_code,
                 retry_after=float(retry) if retry and retry.replace(".", "", 1).isdigit() else None,
                 code=code if isinstance(code, str) else None,
+                request_id=request_id if isinstance(request_id, str) else None,
             )
         return r.json()
 
@@ -534,7 +556,7 @@ class Client:
             if job["status"] in ("failed", "cancelled"):
                 raise ClientError(f"job {job_id} {job['status']}: {job.get('error') or job.get('detail') or ''}")
             if time.monotonic() >= deadline:
-                raise ClientError(f"job {job_id} still {job['status']} after {timeout_s:.0f}s")
+                raise ClientError(f"job {job_id} still {job['status']} after {timeout_s:.0f}s", code="timeout")
             sleep(poll_s)
 
     def jobs(self, limit: int = 20, before: str | None = None) -> list:
@@ -556,7 +578,8 @@ class Client:
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(dest.suffix + ".part")
         # Signed URLs carry their own auth; never send the API key to them.
-        with httpx.stream("GET", url, timeout=120) as r:
+        dl_timeout = self._explicit_timeout if self._explicit_timeout is not None else 120
+        with httpx.stream("GET", url, timeout=dl_timeout) as r:
             if r.is_error:
                 raise ClientError(f"download failed: HTTP {r.status_code}")
             with tmp.open("wb") as f:
@@ -709,7 +732,198 @@ class Client:
             if trailing is not None:
                 yield trailing
 
-    # ---------- mcp parity helpers ----------
+    def set_idempotency_key(self, idempotency_key: str | None) -> None:
+        """Attach (or clear) a default Idempotency-Key header on POST requests that do not already send one."""
+        self.idempotency_key = idempotency_key
+        if not hasattr(self.http, "event_hooks"):
+            return
+        hooks = self.http.event_hooks.setdefault("request", [])
+        hooks[:] = [h for h in hooks if not getattr(h, "_vs_idempotency_hook", False)]
+        if not idempotency_key:
+            return
+        key = idempotency_key
+
+        def _inject(request: httpx.Request) -> None:
+            if request.method == "POST" and "Idempotency-Key" not in request.headers:
+                request.headers["Idempotency-Key"] = key
+
+        _inject._vs_idempotency_hook = True  # type: ignore[attr-defined]
+        hooks.append(_inject)
+
+    def studio_bytes(self, path: str, params: dict | None = None) -> bytes:
+        """A studio GET whose answer is raw bytes (e.g. an editing-workflow preview PNG)."""
+        r = self._get(path, params=params)
+        if r.is_error:
+            self._check(r)
+        return r.content
+
+    # ---------- full agent suite (agent_api, agent_cost_api, agent_memory_api, agent_schedule_api) ----------
+
+    def agent_create_conversation(self, title: str | None = None, project_id: str | None = None) -> dict:
+        body: dict = {}
+        if title is not None:
+            body["title"] = title
+        if project_id is not None:
+            body["project_id"] = project_id
+        return self._check(self.http.post("/v1/agent/conversations", json=body))
+
+    def agent_conversations(self, limit: int = 50) -> list:
+        return self._check(self._get("/v1/agent/conversations", params={"limit": limit}))
+
+    def agent_conversation(self, conversation_id: str) -> dict:
+        cid = quote(conversation_id, safe="")
+        return self._check(self._get(f"/v1/agent/conversations/{cid}"))
+
+    def agent_send_message(self, conversation_id: str, text: str, *, wait: bool = False) -> dict:
+        cid = quote(conversation_id, safe="")
+        params = {"wait": "true" if wait else "false"}
+        timeout = 300 if wait else 30
+        return self._check(
+            self.http.post(
+                f"/v1/agent/conversations/{cid}/messages", params=params, json={"text": text}, timeout=timeout
+            )
+        )
+
+    def agent_events_page(self, conversation_id: str, after: int = 0, limit: int = 200) -> list:
+        cid = quote(conversation_id, safe="")
+        return self._check(self._get(f"/v1/agent/conversations/{cid}/events", params={"after": after, "limit": limit}))
+
+    def agent_runs(self, conversation_id: str, limit: int = 50) -> list:
+        cid = quote(conversation_id, safe="")
+        return self._check(self._get(f"/v1/agent/conversations/{cid}/runs", params={"limit": limit}))
+
+    def agent_interrupt_run(self, conversation_id: str, run_id: str) -> dict:
+        cid = quote(conversation_id, safe="")
+        rid = quote(run_id, safe="")
+        return self._check(self.http.post(f"/v1/agent/conversations/{cid}/runs/{rid}/interrupt"))
+
+    def agent_interrupt(self, conversation_id: str, run_id: str) -> dict:
+        return self.agent_interrupt_run(conversation_id, run_id)
+
+    def agent_steer_run(self, conversation_id: str, run_id: str, text: str) -> dict:
+        cid = quote(conversation_id, safe="")
+        rid = quote(run_id, safe="")
+        return self._check(self.http.post(f"/v1/agent/conversations/{cid}/runs/{rid}/steer", json={"text": text}))
+
+    def agent_steer(self, conversation_id: str, run_id: str, text: str) -> dict:
+        return self.agent_steer_run(conversation_id, run_id, text)
+
+    def agent_answer_run(self, conversation_id: str, run_id: str, approve: bool, *, wait: bool = False) -> dict:
+        cid = quote(conversation_id, safe="")
+        rid = quote(run_id, safe="")
+        params = {"wait": "true" if wait else "false"}
+        timeout = 300 if wait else 30
+        return self._check(
+            self.http.post(
+                f"/v1/agent/conversations/{cid}/runs/{rid}/answer",
+                params=params,
+                json={"approve": approve},
+                timeout=timeout,
+            )
+        )
+
+    def agent_actions(self, conversation_id: str, run_id: str | None = None, limit: int = 100) -> list:
+        cid = quote(conversation_id, safe="")
+        params: dict = {"limit": limit}
+        if run_id is not None:
+            params["run_id"] = run_id
+        return self._check(self._get(f"/v1/agent/conversations/{cid}/actions", params=params))
+
+    def agent_outcomes_list(self, conversation_id: str, limit: int = 50) -> list:
+        cid = quote(conversation_id, safe="")
+        return self._check(self._get(f"/v1/agent/conversations/{cid}/outcomes", params={"limit": limit}))
+
+    def agent_outcomes_page(self, conversation_id: str, limit: int = 50) -> list:
+        return self.agent_outcomes_list(conversation_id, limit=limit)
+
+    def agent_cancel_outcome(self, conversation_id: str, outcome_id: str) -> dict:
+        cid = quote(conversation_id, safe="")
+        oid = quote(outcome_id, safe="")
+        return self._check(self.http.post(f"/v1/agent/conversations/{cid}/outcomes/{oid}/cancel"))
+
+    def agent_set_grants(self, conversation_id: str, tools: list[str]) -> dict:
+        cid = quote(conversation_id, safe="")
+        return self._check(self.http.put(f"/v1/agent/conversations/{cid}/grants", json={"tools": tools}))
+
+    def agent_set_tool_modes(self, conversation_id: str, modes: dict[str, str]) -> dict:
+        cid = quote(conversation_id, safe="")
+        return self._check(self.http.put(f"/v1/agent/conversations/{cid}/tool-modes", json={"modes": modes}))
+
+    def agent_tools(self, conversation_id: str | None = None) -> list:
+        params = {"conversation_id": conversation_id} if conversation_id is not None else None
+        return self._check(self._get("/v1/agent/tools", params=params))
+
+    def agent_costs(self, month: str | None = None) -> dict:
+        params = {"month": month} if month is not None else None
+        return self._check(self._get("/v1/agent/costs", params=params))
+
+    def agent_trace_list(self, conversation_id: str, limit: int = 20) -> list:
+        cid = quote(conversation_id, safe="")
+        return self._check(self._get(f"/v1/agent/conversations/{cid}/trace", params={"limit": limit}))
+
+    def agent_trace_page(self, conversation_id: str, limit: int = 20) -> list:
+        return self.agent_trace_list(conversation_id, limit=limit)
+
+    def agent_memory_list(self) -> list:
+        return self._check(self._get("/v1/agent/memory"))
+
+    def agent_memory(self) -> list:
+        return self.agent_memory_list()
+
+    def agent_memory_add(self, text: str) -> dict:
+        return self._check(self.http.post("/v1/agent/memory", json={"text": text}))
+
+    def agent_add_memory(self, text: str) -> dict:
+        return self.agent_memory_add(text)
+
+    def agent_memory_delete(self, note_id: str) -> dict:
+        nid = quote(note_id, safe="")
+        return self._check(self.http.delete(f"/v1/agent/memory/{nid}"))
+
+    def agent_delete_memory(self, note_id: str) -> dict:
+        return self.agent_memory_delete(note_id)
+
+    def agent_schedule_create(self, body: dict) -> dict:
+        return self._check(self.http.post("/v1/agent/schedules", json=body))
+
+    def agent_create_schedule(self, body: dict) -> dict:
+        return self.agent_schedule_create(body)
+
+    def agent_schedules(self, limit: int = 50) -> list:
+        return self._check(self._get("/v1/agent/schedules", params={"limit": limit}))
+
+    def agent_schedule(self, schedule_id: str) -> dict:
+        sid = quote(schedule_id, safe="")
+        return self._check(self._get(f"/v1/agent/schedules/{sid}"))
+
+    def agent_schedule_action(self, schedule_id: str, action: str) -> dict:
+        sid = quote(schedule_id, safe="")
+        return self._check(self.http.post(f"/v1/agent/schedules/{sid}/{action}"))
+
+    def agent_schedule_pause(self, schedule_id: str) -> dict:
+        return self.agent_schedule_action(schedule_id, "pause")
+
+    def agent_schedule_resume(self, schedule_id: str) -> dict:
+        return self.agent_schedule_action(schedule_id, "resume")
+
+    def agent_schedule_cancel(self, schedule_id: str) -> dict:
+        return self.agent_schedule_action(schedule_id, "cancel")
+
+    def agent_schedule_occurrences(self, schedule_id: str, limit: int = 50) -> list:
+        sid = quote(schedule_id, safe="")
+        return self._check(self._get(f"/v1/agent/schedules/{sid}/occurrences", params={"limit": limit}))
+
+    def agent_alerts(self, unread: bool = False, limit: int = 50) -> list:
+        return self._check(self._get("/v1/agent/alerts", params={"unread": str(unread).lower(), "limit": limit}))
+
+    def agent_alert_read(self, alert_id: str) -> dict:
+        aid = quote(alert_id, safe="")
+        return self._check(self.http.post(f"/v1/agent/alerts/{aid}/read"))
+
+    def agent_read_alert(self, alert_id: str) -> dict:
+        return self.agent_alert_read(alert_id)
+
+    # ---------- core extra parity (presets, scripts, translations, voicebox, billing, estimate) & mcp parity ----------
 
     def preset(self, preset_id: str) -> dict:
         return self._check(self._get(f"/v1/presets/{quote(preset_id, safe='')}"))
@@ -718,12 +932,12 @@ class Client:
         body = {k: v for k, v in (("name", name), ("config", config)) if v is not None}
         return self._check(self.http.patch(f"/v1/presets/{quote(preset_id, safe='')}", json=body))
 
-    def get_upload(self, upload_id: str) -> dict:
-        return self._check(self._get(f"/v1/uploads/{quote(upload_id, safe='')}"))
-
-    def write_script(self, topic: str, script: str | None = None) -> dict:
+    def create_script(self, topic: str, script: str | None = None) -> dict:
         body = {"topic": topic, **({"script": script} if script is not None else {})}
         return self._check(self.http.post("/v1/scripts", json=body, timeout=120))
+
+    def write_script(self, topic: str, script: str | None = None) -> dict:
+        return self.create_script(topic, script=script)
 
     def translate_job(
         self,
@@ -739,152 +953,587 @@ class Client:
             body["hook"] = hook
         return self._check(self.http.post(f"/v1/jobs/{quote(job_id, safe='')}/translations", json=body, timeout=120))
 
-    def save_creative_element(self, manifest: dict) -> dict:
+    def voicebox(self) -> dict:
+        return self._check(self._get("/v1/integrations/voicebox"))
+
+    def set_voicebox(self, base_url: str, *, token: str | None = None, clear_token: bool = False) -> dict:
+        body: dict = {"base_url": base_url}
+        if clear_token:
+            body["token"] = ""
+        elif token is not None:
+            body["token"] = token
+        return self._check(self.http.put("/v1/integrations/voicebox", json=body))
+
+    def delete_voicebox(self) -> None:
+        r = self.http.delete("/v1/integrations/voicebox")
+        if r.is_error:
+            self._check(r)
+
+    def test_voicebox(self) -> dict:
+        return self._check(self.http.post("/v1/integrations/voicebox/test", timeout=60))
+
+    def billing_checkout(self, plan: str) -> dict:
+        return self._check(self.http.post("/v1/billing/checkout", json={"plan": plan}))
+
+    def billing_portal(self) -> dict:
+        return self._check(self.http.post("/v1/billing/portal"))
+
+    def estimate_job(
+        self,
+        topic: str | None = None,
+        template: str = "bold",
+        script: str | None = None,
+        voice: str | None = None,
+        speed: float | None = None,
+        transition: str | None = None,
+        effects: bool | None = None,
+        voiceover_upload_id: str | None = None,
+        source_upload_id: str | None = None,
+        captions: dict | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        visuals: str | None = None,
+        channel_id: str | None = None,
+        webhook_url: str | None = None,
+        preset_id: str | None = None,
+        brand_kit_id: str | None = None,
+    ) -> dict:
+        """Dry-run validation and quota/duration/cost estimate via POST /v1/jobs/estimate."""
+        options = {
+            "topic": topic,
+            "visuals": visuals,
+            "script": script,
+            "voice": voice,
+            "speed": speed,
+            "transition": transition,
+            "effects": effects,
+            "voiceover_upload_id": voiceover_upload_id,
+            "source_upload_id": source_upload_id,
+            "captions": captions,
+            "caption_style": caption_style,
+            "caption_font": caption_font,
+            "caption_emoji": caption_emoji,
+            "channel_id": channel_id,
+            "webhook_url": webhook_url,
+            "preset_id": preset_id,
+            "brand_kit_id": brand_kit_id,
+        }
+        body = {k: v for k, v in options.items() if v is not None}
+        if source_upload_id is None and not ((preset_id or brand_kit_id or channel_id) and template == "bold"):
+            body["template"] = template
+        return self._check(self.http.post("/v1/jobs/estimate", json=body))
+
+    # ---------- creative elements, uploads resume/direct PUT, and descript API ----------
+
+    def upload_creative_element(self, manifest: dict) -> dict:
+        """Publish an immutable creative element revision (POST /v1/creative/elements)."""
         return self._check(self.http.post("/v1/creative/elements", json=manifest))
+
+    def save_creative_element(self, manifest: dict) -> dict:
+        """Publish an immutable creative element revision (POST /v1/creative/elements)."""
+        return self.upload_creative_element(manifest)
 
     def resolve_creative_element(
         self,
         library_id: str,
         design_id: str,
         revision: int,
-        sha256: str,
+        body_or_sha256: dict | str | None = None,
         values: dict | None = None,
+        *,
+        sha256: str | None = None,
+        body: dict | None = None,
     ) -> dict:
+        """Resolve a saved creative element revision with optional overrides.
+
+        Accepts either `(library_id, design_id, revision, body_dict)` or
+        `(library_id, design_id, revision, sha256, values=...)`.
+        """
         path = "/".join(quote(str(part), safe="") for part in (library_id, design_id, revision))
-        body: dict = {"sha256": sha256}
-        if values is not None:
-            body["values"] = values
-        return self._check(self.http.post(f"/v1/creative/elements/{path}/resolve", json=body))
+        if body is not None:
+            payload = body
+        elif isinstance(body_or_sha256, dict):
+            payload = body_or_sha256
+        else:
+            digest = sha256 if sha256 is not None else body_or_sha256
+            payload = {"sha256": digest}
+            if values is not None:
+                payload["values"] = values
+        return self._check(self.http.post(f"/v1/creative/elements/{path}/resolve", json=payload))
 
-    def agent_create_conversation(self, title: str | None = None, project_id: str | None = None) -> dict:
-        body = {k: v for k, v in (("title", title), ("project_id", project_id)) if v is not None}
-        return self._check(self.http.post("/v1/agent/conversations", json=body))
+    def get_upload(self, upload_id: str) -> dict:
+        """Read one upload's state, including received_bytes for resuming (GET /v1/uploads/{id})."""
+        return self._check(self._get(f"/v1/uploads/{quote(upload_id, safe='')}"))
 
-    def agent_conversations(self, limit: int = 50) -> list:
-        return self._check(self._get("/v1/agent/conversations", params={"limit": limit}))
+    def resume_upload(self, upload_id: str, path: Path, on_progress=lambda sent, total: None) -> dict:
+        """Resume an existing chunked upload from the server's received_bytes offset, then complete it."""
+        total = path.stat().st_size
+        up = self.get_upload(upload_id)
+        if up.get("size_bytes") != total:
+            raise ClientError(
+                f"file size ({total} bytes) does not match upload {upload_id} ({up.get('size_bytes')} bytes)"
+            )
+        if up.get("status") == "ready":
+            on_progress(total, total)
+            return up
+        offset = int(up.get("received_bytes") or 0)
+        chunk_size = int(up.get("chunk_size") or (4 * 1024 * 1024))
+        on_progress(offset, total)
+        failures = 0
+        encoded_id = quote(upload_id, safe="")
+        with path.open("rb") as f:
+            while offset < total:
+                f.seek(offset)
+                chunk = f.read(chunk_size)
+                try:
+                    r = self.http.patch(
+                        f"/v1/uploads/{encoded_id}",
+                        content=chunk,
+                        headers={"Upload-Offset": str(offset)},
+                        timeout=120,
+                    )
+                except httpx.TransportError:
+                    failures += 1
+                    if failures > 5:
+                        raise
+                    time.sleep(min(10, 2**failures))
+                    offset = int(self.get_upload(upload_id)["received_bytes"])
+                    continue
+                if r.status_code == 409 and r.headers.get("Upload-Offset", "").isdigit():
+                    offset = int(r.headers["Upload-Offset"])
+                    continue
+                offset = int(self._check(r)["received_bytes"])
+                on_progress(offset, total)
+        return self._check(self.http.post(f"/v1/uploads/{encoded_id}/complete", timeout=300))
 
-    def agent_conversation(self, conversation_id: str) -> dict:
-        return self._check(self._get(f"/v1/agent/conversations/{quote(conversation_id, safe='')}"))
+    def put_direct_upload(
+        self,
+        upload_url: str,
+        path: Path,
+        *,
+        retries: int = 5,
+        on_progress=lambda sent, total: None,
+        sleep=time.sleep,
+    ) -> dict:
+        """Stream a file to a signed direct PUT URL (import-uploads or drive-media/uploads) with retries.
 
-    def agent_send_message(self, conversation_id: str, text: str, *, wait: bool = False) -> dict:
-        return self._check(
+        Signed PUT URLs carry their own signature query parameter; never send the tenant Bearer API key.
+        """
+        total = path.stat().st_size
+        retryable_statuses = {408, 429, 500, 502, 503, 504}
+        last_exc: Exception | None = None
+        for attempt in range(max(0, retries) + 1):
+            sent = 0
+
+            def _chunks():
+                nonlocal sent
+                sent = 0
+                with path.open("rb") as fh:
+                    while True:
+                        chunk = fh.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        sent += len(chunk)
+                        on_progress(sent, total)
+                        yield chunk
+
+            req = self.http.build_request(
+                "PUT",
+                upload_url,
+                content=_chunks(),
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(total),
+                },
+                timeout=600,
+            )
+            req.headers.pop("authorization", None)
+            try:
+                r = self.http.send(req)
+            except httpx.TransportError as exc:
+                last_exc = exc
+                if attempt >= retries:
+                    raise ClientError(f"direct PUT failed after {attempt + 1} attempts: {exc}") from exc
+                sleep(min(10.0, float(2**attempt)))
+                continue
+
+            if not r.is_error:
+                return {
+                    "ok": True,
+                    "status": r.status_code,
+                    "filename": path.name,
+                    "size_bytes": total,
+                    "attempts": attempt + 1,
+                }
+
+            detail_lower = r.text.lower()
+            transient_409 = r.status_code == 409 and any(
+                token in detail_lower for token in ("interrupted", "another put", "retry")
+            )
+            if (r.status_code in retryable_statuses or transient_409) and attempt < retries:
+                retry_hdr = r.headers.get("Retry-After")
+                delay = (
+                    float(retry_hdr)
+                    if retry_hdr and retry_hdr.replace(".", "", 1).isdigit()
+                    else min(10.0, float(2**attempt))
+                )
+                sleep(delay)
+                continue
+            self._check_descript(r)
+        raise ClientError(f"direct PUT failed: {last_exc}")
+
+    def _check_descript(self, r: httpx.Response):
+        """Parse Descript-style error bodies ({error, message}) as well as standard FastAPI ({detail})."""
+        if r.is_error:
+            code = None
+            try:
+                body = r.json()
+                if isinstance(body, dict):
+                    code = body.get("error") or body.get("code")
+                    detail = body.get("message") or body.get("detail") or body
+                    if isinstance(detail, dict):
+                        code = code or detail.get("code")
+                        detail = detail.get("message") or detail.get("detail") or detail
+                else:
+                    detail = body
+            except ValueError:
+                detail = r.text[:200]
+            retry = r.headers.get("Retry-After")
+            request_id = r.headers.get("X-Request-Id") or (body.get("request_id") if isinstance(body, dict) else None)
+            raise ClientError(
+                f"HTTP {r.status_code}: {detail}",
+                status=r.status_code,
+                retry_after=float(retry) if retry and retry.replace(".", "", 1).isdigit() else None,
+                code=code if isinstance(code, str) else None,
+                request_id=request_id if isinstance(request_id, str) else None,
+            )
+        if r.status_code == 204 or not r.content:
+            return None
+        return r.json()
+
+    def _descript_download(
+        self, path: str, dest: Path, *, params: dict | None = None, authenticated: bool = True
+    ) -> dict:
+        req = self.http.build_request("GET", path, params=params, timeout=300)
+        if not authenticated:
+            req.headers.pop("authorization", None)
+        r = self.http.send(req)
+        if r.is_error:
+            self._check_descript(r)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(r.content)
+        return {
+            "path": str(dest),
+            "bytes": len(r.content),
+            "content_type": r.headers.get("content-type", ""),
+        }
+
+    def descript_status(self) -> dict:
+        return self._check_descript(self._get("/v1/descript/status"))
+
+    def descript_projects(
+        self,
+        *,
+        name: str | None = None,
+        folder_path: str | None = None,
+        created_after: str | None = None,
+        created_before: str | None = None,
+        updated_after: str | None = None,
+        updated_before: str | None = None,
+        sort: str | None = None,
+        direction: str | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> dict:
+        raw = {
+            "name": name,
+            "folder_path": folder_path,
+            "created_after": created_after,
+            "created_before": created_before,
+            "updated_after": updated_after,
+            "updated_before": updated_before,
+            "sort": sort,
+            "direction": direction,
+            "cursor": cursor,
+            "limit": limit,
+        }
+        params = {k: v for k, v in raw.items() if v is not None}
+        return self._check_descript(self._get("/v1/descript/projects", params=params))
+
+    def descript_project(self, project_id: str) -> dict:
+        return self._check_descript(self._get(f"/v1/descript/projects/{quote(project_id, safe='')}"))
+
+    def descript_search(
+        self,
+        query: str,
+        *,
+        types: list[str] | None = None,
+        match: list[str] | None = None,
+        updated_after: str | None = None,
+        updated_before: str | None = None,
+        sort: str | None = None,
+        limit: int | None = None,
+    ) -> dict:
+        params: list[tuple[str, str | int]] = [("query", query)]
+        for item in types or []:
+            params.append(("type", item))
+        for item in match or []:
+            params.append(("match", item))
+        if updated_after is not None:
+            params.append(("updated_after", updated_after))
+        if updated_before is not None:
+            params.append(("updated_before", updated_before))
+        if sort is not None:
+            params.append(("sort", sort))
+        if limit is not None:
+            params.append(("limit", limit))
+        return self._check_descript(self._get("/v1/descript/search", params=params))
+
+    def descript_jobs(
+        self,
+        *,
+        project_id: str | None = None,
+        job_type: str | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+        created_after: str | None = None,
+        created_before: str | None = None,
+    ) -> dict:
+        raw = {
+            "project_id": project_id,
+            "type": job_type,
+            "cursor": cursor,
+            "limit": limit,
+            "created_after": created_after,
+            "created_before": created_before,
+        }
+        params = {k: v for k, v in raw.items() if v is not None}
+        return self._check_descript(self._get("/v1/descript/jobs", params=params))
+
+    def descript_job(self, job_id: str) -> dict:
+        return self._check_descript(self._get(f"/v1/descript/jobs/{quote(job_id, safe='')}"))
+
+    def descript_cancel_job(self, job_id: str) -> None:
+        r = self.http.delete(f"/v1/descript/jobs/{quote(job_id, safe='')}")
+        self._check_descript(r)
+
+    def descript_import_project_media(self, body: dict, *, idempotency_key: str | None = None) -> dict:
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        return self._check_descript(
+            self.http.post("/v1/descript/jobs/import/project_media", json=body, headers=headers)
+        )
+
+    def descript_import_drive_media(self, body: dict, *, rights: str, idempotency_key: str | None = None) -> dict:
+        headers = {"X-Studio-Media-Rights": rights}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
+        return self._check_descript(self.http.post("/v1/descript/jobs/import/drive_media", json=body, headers=headers))
+
+    def descript_drive_folder(self, folder_id: str) -> dict:
+        return self._check_descript(self._get(f"/v1/studio/drive-media/folders/{quote(folder_id, safe='')}"))
+
+    def descript_drive_import_assets(self, job_id: str) -> list:
+        return self._check_descript(self._get(f"/v1/studio/drive-media/imports/{quote(job_id, safe='')}/assets"))
+
+    def descript_drive_asset(self, asset_id: str) -> dict:
+        return self._check_descript(self._get(f"/v1/studio/drive-media/assets/{quote(asset_id, safe='')}"))
+
+    def descript_drive_asset_download(self, asset_id: str, dest: Path) -> dict:
+        return self._descript_download(
+            f"/v1/studio/drive-media/assets/{quote(asset_id, safe='')}/content", dest, authenticated=True
+        )
+
+    def descript_agent_models(self) -> dict:
+        return self._check_descript(self._get("/v1/descript/agent/models"))
+
+    def descript_agent_job(self, body: dict, *, idempotency_key: str | None = None) -> dict:
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        return self._check_descript(self.http.post("/v1/descript/jobs/agent", json=body, headers=headers))
+
+    def descript_export_transcript(self, body: dict) -> tuple[bytes, str, str | None]:
+        r = self.http.post("/v1/descript/export/transcript", json=body, timeout=120)
+        if r.is_error:
+            self._check_descript(r)
+        return r.content, r.headers.get("content-type", ""), r.headers.get("x-composition-id")
+
+    def descript_publish(self, body: dict, *, idempotency_key: str | None = None) -> dict:
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        return self._check_descript(self.http.post("/v1/descript/jobs/publish", json=body, headers=headers))
+
+    def descript_private_publish(self, project_id: str, render_job_id: str) -> dict:
+        return self._check_descript(
             self.http.post(
-                f"/v1/agent/conversations/{quote(conversation_id, safe='')}/messages",
-                params={"wait": str(wait).lower()},
-                json={"text": text},
-                timeout=300 if wait else 30,
+                f"/v1/studio/projects/{quote(project_id, safe='')}/private-publications",
+                json={"render_job_id": render_job_id},
             )
         )
 
-    def agent_events_page(self, conversation_id: str, after: int = 0, limit: int = 200) -> list:
-        return self._check(
-            self._get(
-                f"/v1/agent/conversations/{quote(conversation_id, safe='')}/events",
-                params={"after": after, "limit": limit},
-            )
+    def descript_published_project(self, slug: str) -> dict:
+        r = self._get(f"/v1/descript/published_projects/{quote(slug, safe='')}")
+        data = self._check_descript(r)
+        if isinstance(data, dict) and (rev := r.headers.get("x-studio-playback-revision")):
+            data["playback_revision"] = rev
+        return data
+
+    def descript_shared_project(self, slug: str) -> dict:
+        req = self.http.build_request("GET", f"/v1/studio/shared/{quote(slug, safe='')}")
+        req.headers.pop("authorization", None)
+        r = self.http.send(req)
+        data = self._check_descript(r)
+        if isinstance(data, dict) and (rev := r.headers.get("x-studio-playback-revision")):
+            data["playback_revision"] = rev
+        return data
+
+    def descript_published_download(
+        self, slug: str, token: str, dest: Path, *, shared: bool = False, captions: bool = False
+    ) -> dict:
+        scope = "shared" if shared else "published"
+        params = {"captions": "true"} if captions else None
+        return self._descript_download(
+            f"/v1/studio/{scope}/{quote(slug, safe='')}/media/{quote(token, safe='')}",
+            dest,
+            params=params,
+            authenticated=not shared,
         )
 
-    def agent_runs(self, conversation_id: str, limit: int = 50) -> list:
-        return self._check(
-            self._get(f"/v1/agent/conversations/{quote(conversation_id, safe='')}/runs", params={"limit": limit})
+    def descript_published_playback(
+        self, slug: str, revision: str, dest: Path, *, shared: bool = False, captions: bool = False
+    ) -> dict:
+        scope = "shared" if shared else "published"
+        params = {"captions": "true"} if captions else None
+        return self._descript_download(
+            f"/v1/studio/{scope}/{quote(slug, safe='')}/playback/{quote(revision, safe='')}",
+            dest,
+            params=params,
+            authenticated=not shared,
         )
 
-    def agent_interrupt(self, conversation_id: str, run_id: str) -> dict:
-        cid, rid = quote(conversation_id, safe=""), quote(run_id, safe="")
-        return self._check(self.http.post(f"/v1/agent/conversations/{cid}/runs/{rid}/interrupt"))
+    def descript_handoff_issue(self, body: dict) -> dict:
+        return self._check_descript(self.http.post("/v1/descript/edit_in_descript/schema", json=body))
 
-    def agent_steer(self, conversation_id: str, run_id: str, text: str) -> dict:
-        cid, rid = quote(conversation_id, safe=""), quote(run_id, safe="")
-        return self._check(self.http.post(f"/v1/agent/conversations/{cid}/runs/{rid}/steer", json={"text": text}))
+    def descript_handoff_preview(self, nonce: str) -> dict:
+        return self._check_descript(self.http.post("/v1/studio/partner-handoffs/preview", json={"nonce": nonce}))
 
-    def agent_answer_run(self, conversation_id: str, run_id: str, approve: bool, *, wait: bool = False) -> dict:
-        cid, rid = quote(conversation_id, safe=""), quote(run_id, safe="")
-        return self._check(
+    def descript_handoff_redeem(self, nonce: str, drive_id: str, folder: str = "/") -> dict:
+        return self._check_descript(
             self.http.post(
-                f"/v1/agent/conversations/{cid}/runs/{rid}/answer",
-                params={"wait": str(wait).lower()},
-                json={"approve": approve},
-                timeout=300 if wait else 30,
+                "/v1/studio/partner-handoffs/import",
+                json={"nonce": nonce, "drive_id": drive_id, "folder": folder},
             )
         )
 
-    def agent_actions(self, conversation_id: str, run_id: str | None = None, limit: int = 100) -> list:
-        params: dict = {"limit": limit}
-        if run_id is not None:
-            params["run_id"] = run_id
-        return self._check(
-            self._get(f"/v1/agent/conversations/{quote(conversation_id, safe='')}/actions", params=params)
+    # ---------- fish agent, research & graphql (cli_misc_api.py) ----------
+
+    def fish_agent_status(self) -> dict:
+        """Return the Fish Audio Voice Agent API configuration and supported Studio actions."""
+        return self._check(self._get("/v1/fish-agent/status"))
+
+    def fish_agent_session(self, *, client_timezone: str | None = None, agent_id: str | None = None) -> dict:
+        """Mint a LiveKit WebRTC voice session token via POST /v1/fish-agent/session."""
+        body = {k: v for k, v in (("client_timezone", client_timezone), ("agent_id", agent_id)) if v is not None}
+        return self._check(self.http.post("/v1/fish-agent/session", json=body))
+
+    def fish_agent_action(self, action: str, arguments: dict | str | None = None, *, confirm: bool = False) -> dict:
+        """Dispatch a Studio action through POST /v1/fish-agent/action."""
+        body: dict = {"action": action, "confirm": confirm}
+        if arguments is not None:
+            body["arguments"] = arguments
+        return self._check(self.http.post("/v1/fish-agent/action", json=body, timeout=120))
+
+    def research(self, topic: str, mode: str = "auto") -> dict:
+        """Research a video topic or medical subject via POST /v1/research."""
+        return self._check(self.http.post("/v1/research", json={"topic": topic, "mode": mode}, timeout=120))
+
+    def _fish_webhook_post(
+        self, path: str, payload: dict, *, signature: str | None = None, webhook_secret: str | None = None
+    ) -> dict:
+        raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if signature:
+            headers["X-Fish-Webhook-Signature"] = signature
+        elif webhook_secret:
+            import hashlib
+            import hmac
+
+            ts = int(time.time())
+            digest = hmac.new(
+                webhook_secret.encode("utf-8"),
+                f"{ts}.".encode("ascii") + raw,
+                hashlib.sha256,
+            ).hexdigest()
+            headers["X-Fish-Webhook-Signature"] = f"t={ts},v1={digest}"
+        return self._check(self.http.post(path, content=raw, headers=headers))
+
+    def fish_agent_webhook_inbound(
+        self, payload: dict, *, signature: str | None = None, webhook_secret: str | None = None
+    ) -> dict:
+        """Send a call.inbound webhook payload to POST /v1/fish-agent/webhooks/inbound."""
+        return self._fish_webhook_post(
+            "/v1/fish-agent/webhooks/inbound", payload, signature=signature, webhook_secret=webhook_secret
         )
 
-    def agent_trace_page(self, conversation_id: str, limit: int = 20) -> list:
-        return self._check(
-            self._get(f"/v1/agent/conversations/{quote(conversation_id, safe='')}/trace", params={"limit": limit})
+    def fish_agent_webhook_events(
+        self, payload: dict, *, signature: str | None = None, webhook_secret: str | None = None
+    ) -> dict:
+        """Send a post-call webhook event to POST /v1/fish-agent/webhooks/events."""
+        return self._fish_webhook_post(
+            "/v1/fish-agent/webhooks/events", payload, signature=signature, webhook_secret=webhook_secret
         )
 
-    def agent_outcomes_page(self, conversation_id: str, limit: int = 50) -> list:
-        return self._check(
-            self._get(f"/v1/agent/conversations/{quote(conversation_id, safe='')}/outcomes", params={"limit": limit})
-        )
+    def fish_agent_preview_page(self) -> dict:
+        """Fetch GET /fish-agent/preview and return metadata alongside the HTML document."""
+        r = self._get("/fish-agent/preview")
+        if r.is_error:
+            self._check(r)
+        import re
 
-    def agent_cancel_outcome(self, conversation_id: str, outcome_id: str) -> dict:
-        cid, oid = quote(conversation_id, safe=""), quote(outcome_id, safe="")
-        return self._check(self.http.post(f"/v1/agent/conversations/{cid}/outcomes/{oid}/cancel"))
+        html = r.text
+        auto_m = re.search(r'data-auto-connected="([^"]*)"', html)
+        csrf_m = re.search(r'data-preview-csrf="([^"]*)"', html)
+        return {
+            "status_code": r.status_code,
+            "content_type": r.headers.get("content-type", ""),
+            "auto_connected": (auto_m.group(1) == "true") if auto_m else False,
+            "csrf_token": csrf_m.group(1) if csrf_m and csrf_m.group(1) else None,
+            "cookie": r.headers.get("set-cookie"),
+            "html": html,
+        }
 
-    def agent_set_grants(self, conversation_id: str, tools: list[str]) -> dict:
-        return self._check(
-            self.http.put(
-                f"/v1/agent/conversations/{quote(conversation_id, safe='')}/grants",
-                json={"tools": tools},
-            )
-        )
+    def fish_agent_preview_session(
+        self,
+        *,
+        client_timezone: str | None = None,
+        agent_id: str | None = None,
+        csrf_token: str | None = None,
+        cookie: str | None = None,
+    ) -> dict:
+        """Mint a preview voice session via POST /fish-agent/preview/session."""
+        body = {k: v for k, v in (("client_timezone", client_timezone), ("agent_id", agent_id)) if v is not None}
+        headers: dict[str, str] = {}
+        if csrf_token:
+            headers["X-Preview-CSRF"] = csrf_token
+        if cookie:
+            headers["Cookie"] = cookie
+        return self._check(self.http.post("/fish-agent/preview/session", json=body, headers=headers))
 
-    def agent_set_tool_modes(self, conversation_id: str, modes: dict[str, str]) -> dict:
-        return self._check(
-            self.http.put(
-                f"/v1/agent/conversations/{quote(conversation_id, safe='')}/tool-modes",
-                json={"modes": modes},
-            )
-        )
+    def fish_agent_preview_feed(self, *, csrf_token: str | None = None, cookie: str | None = None) -> dict:
+        """Fetch the preview jobs & drafts feed via GET /fish-agent/preview/feed."""
+        headers: dict[str, str] = {}
+        if csrf_token:
+            headers["X-Preview-CSRF"] = csrf_token
+        if cookie:
+            headers["Cookie"] = cookie
+        return self._check(self._get("/fish-agent/preview/feed", headers=headers))
 
-    def agent_tools(self, conversation_id: str | None = None) -> list:
-        params = {"conversation_id": conversation_id} if conversation_id is not None else None
-        return self._check(self._get("/v1/agent/tools", params=params))
-
-    def agent_costs(self, month: str | None = None) -> dict:
-        params = {"month": month} if month is not None else None
-        return self._check(self._get("/v1/agent/costs", params=params))
-
-    def agent_memory(self) -> list:
-        return self._check(self._get("/v1/agent/memory"))
-
-    def agent_add_memory(self, text: str) -> dict:
-        return self._check(self.http.post("/v1/agent/memory", json={"text": text}))
-
-    def agent_delete_memory(self, note_id: str) -> dict:
-        return self._check(self.http.delete(f"/v1/agent/memory/{quote(note_id, safe='')}"))
-
-    def agent_schedules(self, limit: int = 50) -> list:
-        return self._check(self._get("/v1/agent/schedules", params={"limit": limit}))
-
-    def agent_schedule(self, schedule_id: str) -> dict:
-        return self._check(self._get(f"/v1/agent/schedules/{quote(schedule_id, safe='')}"))
-
-    def agent_create_schedule(self, body: dict) -> dict:
-        return self._check(self.http.post("/v1/agent/schedules", json=body))
-
-    def agent_schedule_action(self, schedule_id: str, action: str) -> dict:
-        return self._check(self.http.post(f"/v1/agent/schedules/{quote(schedule_id, safe='')}/{action}"))
-
-    def agent_schedule_occurrences(self, schedule_id: str, limit: int = 50) -> list:
-        return self._check(
-            self._get(f"/v1/agent/schedules/{quote(schedule_id, safe='')}/occurrences", params={"limit": limit})
-        )
-
-    def agent_alerts(self, unread: bool = False, limit: int = 50) -> list:
-        return self._check(self._get("/v1/agent/alerts", params={"unread": str(unread).lower(), "limit": limit}))
-
-    def agent_read_alert(self, alert_id: str) -> dict:
-        return self._check(self.http.post(f"/v1/agent/alerts/{quote(alert_id, safe='')}/read"))
+    def graphql(self, query: str, variables: dict | None = None, operation_name: str | None = None) -> dict:
+        """Execute a GraphQL query or mutation via POST /v1/graphql."""
+        body: dict = {"query": query}
+        if variables is not None:
+            body["variables"] = variables
+        if operation_name is not None:
+            body["operationName"] = operation_name
+        return self._check(self.http.post("/v1/graphql", json=body))
 
     # ---------- style bibles & film director workflow ----------
 
@@ -1264,3 +1913,10 @@ class Client:
     def requeue_job(self, job_id: str, reason: str | None = None) -> dict:
         body = {"reason": reason} if reason else {}
         return self._check(self.http.post(f"/v1/jobs/{quote(str(job_id), safe='')}/requeue", json=body))
+
+    def set_timeout(self, timeout: float) -> None:
+        """Update the HTTP client's default request timeout in seconds."""
+        self._explicit_timeout = float(timeout)
+        self.timeout = self._explicit_timeout
+        if hasattr(self.http, "timeout"):
+            self.http.timeout = httpx.Timeout(self.timeout)
