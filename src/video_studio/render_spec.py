@@ -34,6 +34,18 @@ from video_studio.graphics.creative_spec import (
 )
 from video_studio.ingest import IMAGE_EXTENSIONS, is_audio, upload_kind
 from video_studio.quotas import charge
+from video_studio.render_filters import ClipFilterSpec
+from video_studio.render_transforms import (
+    AnchorName,
+    CropSpec,
+    LumaGradient,
+    LumaMatteSpec,
+    LumaShape,
+    OverlayTransitionSpec,
+    OverlayTransitionType,
+    ShapeKind,
+    TransformSpec,
+)
 from video_studio.timeline import (
     VERTICAL_CANVAS,
     CanvasDimension,
@@ -46,19 +58,39 @@ from video_studio.timeline import (
 from video_studio.usage import current_usage, plan_for
 
 SCHEMA_VERSION: Literal["1"] = "1"
+SUPPORTED_SCHEMA_VERSIONS: frozenset[str] = frozenset({"1", "2"})
+SchemaVersion = Literal["1", "2"]
 MAX_RENDER_SPEC_BYTES = 256 * 1024
 MAX_TRACKS = 16
 MAX_CLIPS_PER_TRACK = 128
 MAX_TOTAL_CLIPS = 256
 MAX_TRANSITIONS = 64
 MAX_DURATION_MS = 600_000
+MAX_FILTERS_PER_CLIP = 16
 
 RenderOutputFormat = Literal["mp4", "mov", "webm"]
-TrackKind = Literal["video", "image", "audio", "caption", "text", "motion"]
+TrackKind = Literal["video", "image", "audio", "caption", "text", "motion", "shape", "luma"]
 FitMode = Literal["cover", "contain", "fill"]
 
 _SAFE_ASSET_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_FREE_PROVIDERS = frozenset({"local", "procedural", "espeak", "kokoro", "pexels", "pixabay"})
+_FREE_PROVIDERS = frozenset({"local", "procedural", "espeak", "kokoro", "pexels", "pixabay", "effects_pack"})
+
+__all__ = [
+    "AnchorName",
+    "ClipFilterSpec",
+    "CropSpec",
+    "LumaClipSpec",
+    "LumaGradient",
+    "LumaMatteSpec",
+    "LumaShape",
+    "OverlayTransitionSpec",
+    "OverlayTransitionType",
+    "ProviderRef",
+    "RenderSpec",
+    "ShapeClipSpec",
+    "ShapeKind",
+    "TransformSpec",
+]
 
 
 class _StrictModel(BaseModel):
@@ -66,11 +98,15 @@ class _StrictModel(BaseModel):
 
 
 class ProviderRef(_StrictModel):
-    """Declarative media/audio provider reference used for cost estimation."""
+    """Declarative media/audio provider reference used for cost estimation and inline materialization."""
 
     name: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    kind: Literal["tts", "image", "video", "music"] | None = None
     model: str | None = Field(default=None, min_length=1, max_length=128)
     prompt: str | None = Field(default=None, min_length=1, max_length=1000)
+    voice: str | None = Field(default=None, min_length=1, max_length=128)
+    speed: float | None = Field(default=None, ge=0.5, le=2.0)
+    params: dict[str, Any] = Field(default_factory=dict)
 
 
 class OutputSpec(_StrictModel):
@@ -130,7 +166,7 @@ class _ClipTiming(_StrictModel):
 
 
 class VideoClipSpec(_ClipTiming):
-    """A video clip from a tenant upload or asset library file."""
+    """A video clip from a tenant upload, asset library file, or inline provider."""
 
     kind: Literal["video"] = "video"
     upload_id: uuid.UUID | None = None
@@ -142,6 +178,11 @@ class VideoClipSpec(_ClipTiming):
     volume_db: float = Field(default=0.0, ge=-60.0, le=24.0)
     muted: bool = False
     opacity: float = Field(default=1.0, gt=0.0, le=1.0)
+    transform: TransformSpec | None = None
+    filters: list[ClipFilterSpec] = Field(default_factory=list, max_length=MAX_FILTERS_PER_CLIP)
+    transition_in: OverlayTransitionSpec | None = None
+    transition_out: OverlayTransitionSpec | None = None
+    luma_matte: LumaMatteSpec | None = None
 
     @model_validator(mode="after")
     def _validate_source(self) -> VideoClipSpec:
@@ -154,7 +195,7 @@ class VideoClipSpec(_ClipTiming):
 
 
 class ImageClipSpec(_ClipTiming):
-    """A still image clip from a tenant upload or deterministic solid color."""
+    """A still image clip from a tenant upload, deterministic solid color, or inline provider."""
 
     kind: Literal["image"] = "image"
     upload_id: uuid.UUID | None = None
@@ -164,6 +205,11 @@ class ImageClipSpec(_ClipTiming):
     motion: Motion = "none"
     fit: FitMode = "cover"
     opacity: float = Field(default=1.0, gt=0.0, le=1.0)
+    transform: TransformSpec | None = None
+    filters: list[ClipFilterSpec] = Field(default_factory=list, max_length=MAX_FILTERS_PER_CLIP)
+    transition_in: OverlayTransitionSpec | None = None
+    transition_out: OverlayTransitionSpec | None = None
+    luma_matte: LumaMatteSpec | None = None
 
     @model_validator(mode="after")
     def _validate_source(self) -> ImageClipSpec:
@@ -174,7 +220,7 @@ class ImageClipSpec(_ClipTiming):
 
 
 class AudioClipSpec(_ClipTiming):
-    """An audio clip from a tenant upload, deterministic tone, or silence."""
+    """An audio clip from a tenant upload, deterministic tone, silence, or inline provider (TTS/music)."""
 
     kind: Literal["audio"] = "audio"
     upload_id: uuid.UUID | None = None
@@ -185,6 +231,7 @@ class AudioClipSpec(_ClipTiming):
     gain_db: float = Field(default=0.0, ge=-60.0, le=24.0)
     fade_in_ms: int = Field(default=0, ge=0)
     fade_out_ms: int = Field(default=0, ge=0)
+    speed: float = Field(default=1.0, ge=0.25, le=4.0)
 
     @model_validator(mode="after")
     def _validate_source(self) -> AudioClipSpec:
@@ -220,6 +267,54 @@ class TextClipSpec(_ClipTiming):
     lines: list[Annotated[str, Field(max_length=120)]] = Field(default_factory=list, max_length=12)
     footer: str = Field(default="", max_length=120)
     style: CaptionStyle | None = None
+    opacity: float = Field(default=1.0, gt=0.0, le=1.0)
+    transform: TransformSpec | None = None
+    filters: list[ClipFilterSpec] = Field(default_factory=list, max_length=MAX_FILTERS_PER_CLIP)
+    transition_in: OverlayTransitionSpec | None = None
+    transition_out: OverlayTransitionSpec | None = None
+
+
+class ShapeClipSpec(_ClipTiming):
+    """A deterministic vector shape clip (rect, circle, pill, or line) rendered via FFmpeg filter graph."""
+
+    kind: Literal["shape"] = "shape"
+    shape: ShapeKind = "rect"
+    fill_color: Color = "#FFFFFF"
+    stroke_color: Color | None = None
+    stroke_width: int = Field(default=0, ge=0, le=64)
+    corner_radius: int = Field(default=0, ge=0, le=512)
+    width: int | None = Field(default=None, ge=2, le=4096)
+    height: int | None = Field(default=None, ge=2, le=4096)
+    line_start: tuple[int, int] | None = None
+    line_end: tuple[int, int] | None = None
+    line_width: int = Field(default=6, ge=1, le=128)
+    opacity: float = Field(default=1.0, gt=0.0, le=1.0)
+    transform: TransformSpec | None = None
+    filters: list[ClipFilterSpec] = Field(default_factory=list, max_length=MAX_FILTERS_PER_CLIP)
+    transition_in: OverlayTransitionSpec | None = None
+    transition_out: OverlayTransitionSpec | None = None
+    luma_matte: LumaMatteSpec | None = None
+
+
+class LumaClipSpec(_ClipTiming):
+    """A standalone luma matte clip targeting a clip by ``target_clip_id`` or the track beneath it."""
+
+    kind: Literal["luma"] = "luma"
+    upload_id: uuid.UUID | None = None
+    sha256: Sha256 | None = None
+    gradient: LumaGradient | None = None
+    shape: LumaShape | None = None
+    invert: bool = False
+    feather_px: int = Field(default=0, ge=0, le=128)
+    target_clip_id: Identifier | None = None
+    transform: TransformSpec | None = None
+
+    @model_validator(mode="after")
+    def _validate_source(self) -> LumaClipSpec:
+        sources = sum(x is not None for x in (self.upload_id, self.gradient, self.shape))
+        if sources != 1:
+            raise ValueError("luma clip requires exactly one of upload_id, gradient, or shape")
+        return self
 
 
 class MotionClipSpec(_ClipTiming):
@@ -232,7 +327,14 @@ class MotionClipSpec(_ClipTiming):
 
 
 ClipSpec = Annotated[
-    VideoClipSpec | ImageClipSpec | AudioClipSpec | CaptionClipSpec | TextClipSpec | MotionClipSpec,
+    VideoClipSpec
+    | ImageClipSpec
+    | AudioClipSpec
+    | CaptionClipSpec
+    | TextClipSpec
+    | ShapeClipSpec
+    | LumaClipSpec
+    | MotionClipSpec,
     Field(discriminator="kind"),
 ]
 
@@ -244,6 +346,7 @@ class TrackSpec(_StrictModel):
     kind: TrackKind
     z_index: int = Field(default=0, ge=-100, le=100)
     muted: bool = False
+    filters: list[ClipFilterSpec] = Field(default_factory=list, max_length=MAX_FILTERS_PER_CLIP)
     clips: list[ClipSpec] = Field(min_length=1, max_length=MAX_CLIPS_PER_TRACK)
 
 
@@ -256,9 +359,9 @@ class TransitionSpec(_StrictModel):
 
 
 class RenderSpec(_StrictModel):
-    """Versioned declarative multi-track render specification (v1)."""
+    """Versioned declarative multi-track render specification (v1 / v2 additive)."""
 
-    schema_version: Literal["1"] = Field(default=SCHEMA_VERSION, description="Render spec schema version")
+    schema_version: SchemaVersion = Field(default=SCHEMA_VERSION, description="Render spec schema version ('1' or '2')")
     name: str | None = Field(default=None, min_length=1, max_length=200, description="Optional human-readable title")
     seed: int = Field(default=0, ge=0, le=2**31 - 1, description="Fixed seed for deterministic rendering")
     output: OutputSpec = Field(default_factory=OutputSpec)
@@ -303,7 +406,7 @@ class RenderSpecSummary(BaseModel):
 
 class ValidationResult(BaseModel):
     valid: bool
-    schema_version: Literal["1"] = SCHEMA_VERSION
+    schema_version: SchemaVersion = SCHEMA_VERSION
     errors: list[ValidationIssue] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     summary: RenderSpecSummary | None = None
@@ -334,7 +437,7 @@ class QuotaEstimate(BaseModel):
 
 
 class RenderEstimateOut(BaseModel):
-    schema_version: Literal["1"] = SCHEMA_VERSION
+    schema_version: SchemaVersion = SCHEMA_VERSION
     duration_ms: int
     width: int
     height: int
@@ -373,6 +476,8 @@ def _pydantic_loc_to_pointer(loc: tuple[str | int, ...]) -> str:
         "AudioClipSpec",
         "CaptionClipSpec",
         "TextClipSpec",
+        "ShapeClipSpec",
+        "LumaClipSpec",
         "MotionClipSpec",
         "RectangleLayer",
         "TextLayer",
@@ -388,7 +493,19 @@ def _pydantic_loc_to_pointer(loc: tuple[str | int, ...]) -> str:
             and isinstance(loc[idx - 1], int)
             and loc[idx - 2] in ("clips", "layers")
             and isinstance(seg, str)
-            and seg in ("video", "image", "audio", "caption", "text", "motion", "rectangle", "pixel_magnifier_v1")
+            and seg
+            in (
+                "video",
+                "image",
+                "audio",
+                "caption",
+                "text",
+                "shape",
+                "luma",
+                "motion",
+                "rectangle",
+                "pixel_magnifier_v1",
+            )
             and idx + 1 < len(loc)
         ):
             continue
@@ -475,7 +592,9 @@ def build_combined_motion_spec(
 
 def _compatible_clip_kind(track_kind: TrackKind, clip_kind: str) -> bool:
     if track_kind == "video":
-        return clip_kind in ("video", "image")
+        return clip_kind in ("video", "image", "shape")
+    if track_kind == "image":
+        return clip_kind in ("image", "shape")
     return clip_kind == track_kind
 
 
@@ -686,6 +805,13 @@ def _validate_tenant_resources(
             clip_ptr = json_pointer("tracks", ti, "clips", ci)
             if isinstance(clip, (VideoClipSpec, ImageClipSpec, AudioClipSpec)) and clip.upload_id is not None:
                 upload_refs.append((clip_ptr, clip.kind, clip.upload_id, clip.sha256, clip.effective_out_ms))
+            if isinstance(clip, (VideoClipSpec, ImageClipSpec, ShapeClipSpec)) and clip.luma_matte is not None:
+                if clip.luma_matte.upload_id is not None:
+                    upload_refs.append(
+                        (clip_ptr + "/luma_matte", "image", clip.luma_matte.upload_id, clip.luma_matte.sha256, 0)
+                    )
+            if isinstance(clip, LumaClipSpec) and clip.upload_id is not None:
+                upload_refs.append((clip_ptr, "image", clip.upload_id, clip.sha256, 0))
             if isinstance(clip, VideoClipSpec) and clip.asset_name is not None:
                 asset_refs.append((clip_ptr, clip.asset_name))
             if isinstance(clip, MotionClipSpec):
@@ -829,14 +955,17 @@ def validate_spec_payload(
         )
 
     schema_ver = raw.get("schema_version")
-    if schema_ver is not None and schema_ver != SCHEMA_VERSION:
+    if schema_ver is not None and schema_ver not in SUPPORTED_SCHEMA_VERSIONS:
         return None, ValidationResult(
             valid=False,
             errors=[
                 ValidationIssue(
                     pointer="/schema_version",
                     code="unsupported_schema_version",
-                    message=f"unsupported schema_version {schema_ver!r}; expected {SCHEMA_VERSION!r}",
+                    message=(
+                        f"unsupported schema_version {schema_ver!r}; "
+                        f"expected one of {sorted(SUPPORTED_SCHEMA_VERSIONS)}"
+                    ),
                 )
             ],
         )
@@ -872,7 +1001,13 @@ def validate_spec_payload(
         clip_count=sum(len(t.clips) for t in spec.tracks),
         transition_count=len(spec.transitions),
     )
-    return spec, ValidationResult(valid=not errors, errors=errors, warnings=warnings, summary=summary)
+    return spec, ValidationResult(
+        valid=not errors,
+        schema_version=spec.schema_version,
+        errors=errors,
+        warnings=warnings,
+        summary=summary,
+    )
 
 
 # ---------- Cost & quota estimation ----------
@@ -1022,7 +1157,7 @@ def estimate_render_spec(
         provider_cost_reason = None
 
     return RenderEstimateOut(
-        schema_version=SCHEMA_VERSION,
+        schema_version=spec.schema_version,
         duration_ms=duration_ms,
         width=spec.output.width,
         height=spec.output.height,
