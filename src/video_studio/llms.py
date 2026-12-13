@@ -34,8 +34,14 @@ Delivery state: GET /v1/jobs/{{id}}/webhook.
 
 ## MCP
 
-The MCP server (`video-studio-mcp`, stdio by default or `--http --port 8765` for Streamable HTTP) exposes 139 tools covering videos (create_job, job_status, job_files, list_templates, list_voices, write_script, create_batch, create_experiment), drafts (create_draft, update_draft, render_draft), uploads (upload_file, list_uploads, create_caption_job), presets, clips (suggest_clips, make_clips), studio editing (upload_media, transcribe, edit_transcript, render, compose_project_sources, start_editing_workflow, wait_for_job), creative elements/renders/batches, conversational agent runs/schedules/memory, and channels/publications. Tool errors return structured JSON with `code` and `retryable`.
+The MCP server (`video-studio-mcp`, stdio by default or `--http --port 8765` for Streamable HTTP) exposes tools covering videos (create_job, job_status, job_files, list_templates, list_voices, write_script, create_batch, create_experiment), drafts (create_draft, update_draft, render_draft), uploads (upload_file, list_uploads, create_caption_job), presets, clips (suggest_clips, make_clips), studio editing (upload_media, transcribe, edit_transcript, render, compose_project_sources, start_editing_workflow, wait_for_job), creative elements/renders/batches, conversational agent runs/schedules/memory, channels/publications, and film director tools (create_style_bible, use_style_bible, list_film_styles, run_film_style_test, generate_film_ideas, plan_film, approve_film, revise_film, render_film, fix_film, export_film, generate_film_thumbnails, generate_film_titles, preview_shot_frame, approve_shot_frame, render_shot_from_gate). Tool errors return structured JSON with `code` and `retryable`.
 Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_KEY, and run `video-studio-mcp`. See docs/MCP.md for the full REST-to-MCP coverage table.
+
+## Style bibles and no-voiceover animated films
+
+Manage versioned channel rules: POST/GET/PATCH/DELETE /v1/style-bibles, POST /v1/style-bibles/{{id}}/use (CLI: `video-studio style-bible create|list|show|edit|use`).
+List 23 built-in animation styles: GET /v1/films/styles; render side-by-side comparisons: POST /v1/films/style-test (CLI: `video-studio film styles`, `video-studio film style-test`).
+Approval-gated film workflow: POST /v1/films/ideas (with optional reference screenshot), POST /v1/films/plan (starts `awaiting_approval`), POST /v1/films/{{id}}/approve or /revise, POST /v1/films/{{id}}/render (enforces reference-frame gate unless `skip_frame_gate: true`), POST /v1/films/{{id}}/fix, POST /v1/films/{{id}}/export, POST /v1/films/{{id}}/thumbnails (3 at 1280x720, <= 3 words), POST /v1/films/{{id}}/titles (5). Shot frame gates: POST /v1/films/shots/preview, POST /v1/films/shots/{{gate_id}}/approve|reject|render. CLI: `video-studio film ideas|plan|approve|revise|render|fix|export|thumbnails|titles|shot`. Details: docs/FILM_WORKFLOW.md.
 
 ## Docs
 

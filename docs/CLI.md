@@ -538,3 +538,46 @@ shot with an unknown charge. The service can omit its generation ID. The local d
 Studio stores legacy job receipts in `media/` and Director receipts in `director/candidates/`.
 
 [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
+
+## Style bible commands (`video-studio style-bible`)
+
+Manage per-tenant, versioned style bible documents (`/v1/style-bibles`). Every command calls the HTTP API,
+supports `--json` (single JSON document on stdout), never prompts when `--yes` or non-TTY, and exits
+non-zero on error.
+
+```bash
+video-studio style-bible create "Night Desk" --style pixel_art --activate --json
+video-studio style-bible list --json
+video-studio style-bible show "Night Desk" --version 1 --json
+video-studio style-bible edit "Night Desk" --set narrator_max_words=6 --json
+video-studio style-bible use "Night Desk" --json
+video-studio style-bible delete "Night Desk" --yes --json
+```
+
+## Film director commands (`video-studio film`)
+
+Drive the full no-voiceover animated film workflow, 23-style catalog, side-by-side style comparison,
+and cinematic shot reference-frame gates over the HTTP API (see [FILM_WORKFLOW.md](FILM_WORKFLOW.md)).
+Every command supports `--json`, never prompts in non-TTY mode, and returns non-zero on error.
+
+```bash
+video-studio film styles --json
+video-studio film style-test pixel_art paper_cutout ink_wash chalkboard neon_line_art --wait --json
+video-studio film ideas --reference channel.png --topic "habits" --wait --json
+video-studio film plan "A runner builds a 30-day streak" --style ink_wash --wait --json
+video-studio film list --json
+video-studio film show <FILM_ID> --json
+video-studio film revise <FILM_ID> "Faster montage in the middle" --wait --json
+video-studio film approve <FILM_ID> --json
+video-studio film render <FILM_ID> --wait --json
+video-studio film render <FILM_ID> --skip-frame-gate --wait --json
+video-studio film fix <FILM_ID> "Make the title card punchier" --wait --json
+video-studio film export <FILM_ID> --wait --json
+video-studio film thumbnails <FILM_ID> --wait --json
+video-studio film titles <FILM_ID> --wait --json
+video-studio film shot preview --film <FILM_ID> --shot-id s1 --wait --json
+video-studio film shot show <GATE_ID> --json
+video-studio film shot approve <GATE_ID> --json
+video-studio film shot reject <GATE_ID> --notes "Too dark" --json
+video-studio film shot render <GATE_ID> --wait --json
+```
