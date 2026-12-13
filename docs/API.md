@@ -2298,14 +2298,16 @@ Unified Studio voice tool gateway (`{"action": str, "arguments": object | string
 
 ### `POST /v1/fish-agent/webhooks/inbound`
 
-Fish Audio `call.inbound` conversation-init webhook for WhatsApp and telephony calls (verified via
-`X-Fish-Webhook-Signature` HMAC-SHA256 when `VS_FISH_WEBHOOK_SECRET` is configured; no bearer token). Returns
-`dynamic_variables` (`caller_number`, `called_number`, `channel`, `studio_name`).
+Fish Audio `call.inbound` conversation-init webhook for WhatsApp and telephony calls. Every request must carry a valid
+`X-Fish-Webhook-Signature` HMAC-SHA256 (no bearer token): `503` when `VS_FISH_WEBHOOK_SECRET` is unset (fails closed),
+`401` when the signature is missing, stale, or wrong. Returns `dynamic_variables` (`caller_number`, `called_number`,
+`channel`, `studio_name`).
 
 ### `POST /v1/fish-agent/webhooks/events`
 
-Fish Audio post-call (`call.ended`, `call.analyzed`) webhook receiver with `X-Fish-Webhook-Signature` verification and
-`event_id` deduplication. Returns `{"received": true, "duplicate": bool, "event_type": str, "session_id": str}`.
+Fish Audio post-call (`call.ended`, `call.analyzed`) webhook receiver with `X-Fish-Webhook-Signature` verification (same
+`503`/`401` rules as the inbound webhook) and `event_id` deduplication. Seen event ids are stored in the database
+(`fish_webhook_events`), so a replay is flagged as a duplicate across workers and restarts. Returns `{"received": true, "duplicate": bool, "event_type": str, "session_id": str}`.
 
 ## 3D modeling (Sculta)
 
