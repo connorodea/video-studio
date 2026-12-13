@@ -12,6 +12,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
 DEFAULT_PUBLIC_BASE_URL = "http://localhost:8080"
+PRODUCTION_PUBLIC_BASE_URL = "https://studio.aividio.com"
 # The Next.js web UI on 3100 is where Stripe returns the user in development.
 DEV_BILLING_SUCCESS_URL = "http://localhost:3100/?billing=success"
 DEV_BILLING_CANCEL_URL = "http://localhost:3100/?billing=cancelled"

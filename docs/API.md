@@ -5,7 +5,7 @@ OpenAPI 3.1 schema (API version 0.6.0). Requests and responses are JSON except `
 (Prometheus text format) and media downloads. Examples use two shell variables:
 
 ```bash
-BASE=https://aividio.com     # the hosted product; a self-hosted deployment uses its own origin
+BASE=https://studio.aividio.com     # the hosted product; a self-hosted deployment uses its own origin
 KEY=your-api-key             # an API key issued to you
 ```
 
@@ -2579,7 +2579,7 @@ Create a job, poll it to completion, fetch the signed links, download. Needs `cu
 and `jq`:
 
 ```bash
-BASE=https://aividio.com
+BASE=https://studio.aividio.com
 KEY=your-api-key
 
 # 1) Create the job. Re-running this script with the same Idempotency-Key

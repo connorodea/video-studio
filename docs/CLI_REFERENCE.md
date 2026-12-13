@@ -2894,7 +2894,7 @@ video-studio fish-agent setup --json
 
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
-| `--studio-url` | `string` | no | — | — | Public HTTPS base URL of FilmFusion (default: https://studio.medicalrxlab.com) |
+| `--studio-url` | `string` | no | — | — | Public HTTPS base URL of FilmFusion (default: https://studio.aividio.com) |
 | `--studio-api-key` | `string` | no | — | — | Tenant API key for FilmFusion webhook tools (or set VS_API_KEY) |
 | `--fish-api-key` | `string` | no | — | — | Fish Audio API key (default: VS_FISH_API_KEY) |
 | `--agent-id` | `string` | no | — | — | Existing Fish Audio agent ID to update |

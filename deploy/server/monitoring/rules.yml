@@ -107,7 +107,7 @@ groups:
         annotations:
           summary: "TLS certificate for {{ $labels.instance }} expires soon"
           description: "The certificate served at {{ $labels.instance }} expires at {{ $value | humanizeTimestamp }}, which is less than 14 days away."
-          runbook: "Renew via certbot or the DNS provider, reload nginx, verify with openssl s_client -connect studio.medicalrxlab.com:443 -servername studio.medicalrxlab.com."
+          runbook: "Renew via certbot or the DNS provider, reload nginx, verify with openssl s_client -connect studio.aividio.com:443 -servername studio.aividio.com."
 
       - alert: ScrapeTargetDown
         expr: up == 0
