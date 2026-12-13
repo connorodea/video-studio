@@ -3178,3 +3178,41 @@ Merge typed `{{merge}}` variables into an owned template and enqueue one determi
 ### `POST /v1/render-templates/{template_id}/batch`
 
 Stamp JSON `rows[]` or `csv` text (1–100 rows) through an owned render template and enqueue one `timeline_render` job per valid row (`202 Accepted`; supports `Idempotency-Key`, `409` on key mismatch, `429` when batch exceeds quota, `404` cross-tenant).
+
+## Face-tracking auto-reframe
+
+### `GET /v1/reframe/status`
+
+Report availability of FFmpeg, FFprobe, MediaPipe (Apache-2.0), and the built-in active-speaker face detector, plus default output dimensions (`1080x1920`) and frame rate (`30` fps).
+
+Responses: `200` — status JSON object; `401` — missing or invalid API key.
+
+### `POST /v1/reframe`
+
+Queue an asynchronous `auto_reframe` job (`202 Accepted`, `JobOut`) that crops a landscape source to `9:16` (`1080x1920@30fps` by default) following the active speaker's face with smoothed horizontal pan and automatic center-crop fallback when no face is found. Supply exactly one of `source_upload_id` (ready tenant-owned video upload) or `source_job_id` (succeeded tenant-owned job with an MP4 output). Optional fields: `detector` (`auto`, `mediapipe`, `builtin`), `output_width`, `output_height`, `fps`, `sample_fps`, `min_face_ratio`, `min_hold_s`, `max_pan_px_per_sec`, `deadband_px`, `smoothing_alpha`. Supports `Idempotency-Key` (`409` on mismatch).
+
+Responses: `202` — `JobOut`; `404` — unknown or cross-tenant upload/job; `409` — source not ready/succeeded or idempotency conflict; `422` — invalid parameters or non-video source; `429` — quota/rate limit; `503` — storage unavailable or `detector="mediapipe"` requested when MediaPipe is not installed.
+
+### `GET /v1/reframe`
+
+List this tenant's `auto_reframe` jobs, newest first. Query parameters: `limit` (1–100, default 20), `before` (optional UTC ISO 8601 cursor).
+
+Responses: `200` — array of `JobOut`.
+
+### `GET /v1/reframe/{job_id}`
+
+Fetch one tenant-owned `auto_reframe` job, including its `reframe` telemetry, recorded `verify.json` payload, and signed download links (`output.mp4`, `verify.json`) once succeeded. Optional query `wait_s` (0–30) long-polls until terminal.
+
+Responses: `200` — `ReframeJobOut`; `404` — unknown, non-reframe, purged, or cross-tenant job.
+
+### `GET /v1/reframe/{job_id}/verify`
+
+Return the `verify.json` telemetry for a succeeded tenant-owned `auto_reframe` job, including `reframe.mode` (`face_tracked` or `center_fallback`), `reframe.fallback_center_crop`, `reframe.fallback_reason`, `reframe.detector`, and `reframe.speaker_in_frame_ratio`.
+
+Responses: `200` — JSON object; `404` — unknown or cross-tenant job, or missing `verify.json`; `409` — job has not succeeded.
+
+### `GET /v1/reframe/{job_id}/files/{filename}`
+
+Download `output.mp4` or `verify.json` from a succeeded tenant-owned `auto_reframe` job.
+
+Responses: `200` — file stream; `404` — unknown/cross-tenant job or disallowed/missing filename; `409` — job has not succeeded.

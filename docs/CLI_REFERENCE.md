@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **359** `video-studio` commands.
+Auto-generated reference for all **365** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -103,6 +103,7 @@ Global flags work both before and after any subcommand.
 | [`purge`](#purge) | 1 | Delete a downloaded job's video from the server |
 | [`recommend`](#recommend) | 1 | Best template for you, from your A/B experiments |
 | [`record`](#record) | 2 | Record yourself with Cap and send the video to FilmFusion |
+| [`reframe`](#reframe) | 6 | Face-tracking 9:16 auto-reframe for landscape sources: status, create, list, show, verify, download |
 | [`render`](#render) | 1 | [server] Run the pipeline locally for one topic, no API |
 | [`render-templates`](#render-templates) | 8 | Parameterized RenderSpec merge templates: list, create, show, update, delete, preview, render, batch |
 | [`renders`](#renders) | 8 | Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame, benchmark |
@@ -3950,6 +3951,102 @@ video-studio record import input.mp4 --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `file` | `string` | yes | — | — | — |
+
+
+## reframe
+
+Face-tracking 9:16 auto-reframe for landscape sources: status, create, list, show, verify, download
+
+### `video-studio reframe create`
+
+Queue a 9:16 face-tracking auto-reframe job for a landscape video
+
+```bash
+video-studio reframe create --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--upload-id` | `string` | no | — | — | ready tenant-owned video upload UUID |
+| `--job-id` | `string` | no | — | — | succeeded tenant-owned job UUID with a video output |
+| `--file` | `string` | no | — | — | local landscape video path (uploaded over HTTP before queuing reframe) |
+| `--detector` | `string` | no | `auto` | `auto`, `mediapipe`, `builtin` | face detector backend (default: auto) |
+| `--width` | `integer` | no | `1080` | — | even output width in pixels (default: 1080) |
+| `--height` | `integer` | no | `1920` | — | even output height in pixels (default: 1920) |
+| `--fps` | `integer` | no | `30` | — | output frame rate 15-60 (default: 30) |
+| `--sample-fps` | `number` | no | `12.0` | — | analysis sampling fps (default: 12) |
+| `--min-face-ratio` | `number` | no | — | — | minimum fraction of frames with a face before falling back to center crop |
+| `--min-hold-s` | `number` | no | — | — | minimum seconds to hold active speaker before switching |
+| `--max-pan` | `number` | no | — | — | maximum horizontal pan speed in pixels/sec |
+| `--deadband` | `number` | no | — | — | deadband in pixels to suppress micro-jitter |
+| `--smoothing` | `number` | no | — | — | exponential smoothing alpha (0..1] |
+| `--idempotency-key` | `string` | no | — | — | idempotency key for safe retries |
+| `--wait` | `boolean` | no | `false` | — | wait for the reframe job to finish |
+| `--download` | `string` | no | — | — | wait and download output.mp4 to PATH |
+| `--yes` | `boolean` | no | `false` | — | overwrite existing output path without prompting |
+
+### `video-studio reframe download`
+
+Download output.mp4 or verify.json from a succeeded auto-reframe job
+
+```bash
+video-studio reframe download <job-id> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | auto-reframe job UUID |
+| `--file` | `string` | no | `output.mp4` | `output.mp4`, `verify.json` | artifact to download |
+| `-o`, `--out` | `string` | yes | — | — | destination file path |
+| `--yes` | `boolean` | no | `false` | — | overwrite existing destination file without prompting |
+
+### `video-studio reframe list`
+
+List this tenant's auto-reframe jobs, newest first
+
+```bash
+video-studio reframe list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `20` | — | maximum jobs to return (1-100) |
+| `--before` | `string` | no | — | — | only jobs created before this UTC ISO timestamp |
+
+### `video-studio reframe show`
+
+Show one auto-reframe job, telemetry, verify.json, and signed download links
+
+```bash
+video-studio reframe show <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | auto-reframe job UUID |
+| `--wait-s` | `integer` | no | `0` | — | long-poll up to 30 seconds for completion |
+
+### `video-studio reframe status`
+
+Show face-tracking detector and FFmpeg availability
+
+```bash
+video-studio reframe status --json
+```
+
+No command-specific arguments.
+
+### `video-studio reframe verify`
+
+Show verify.json telemetry for a succeeded auto-reframe job
+
+```bash
+video-studio reframe verify <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | auto-reframe job UUID |
 
 
 ## render

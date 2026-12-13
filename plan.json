@@ -826,16 +826,16 @@
       "id": "VS-07-004",
       "phase": "P6",
       "title": "Face-tracking auto-reframe for landscape sources",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P1",
-      "owner": "",
+      "owner": "p1-vs-07-004",
       "dependencies": [
         "VS-07-003"
       ],
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWcrmFp886CfC",
-      "evidence": "",
+      "evidence": "Implemented src/video_studio/auto_reframe.py (ported from PR #252 with all subprocess calls migrated to video_studio.proc.run_bounded and zero preexec_fn), /v1/reframe/* REST API & worker runner (reframe_api.py, auto_reframe job kind, strict 404 tenant isolation), Client methods, `video-studio reframe` CLI group (status|create|list|show|verify|download with Whop-style help and --json), and 5 MCP tools (201 total). Real playable MP4 proof rendered end-to-end via API+worker and saved at /Volumes/GDriveODEA/lanes/video-studio-cli-loop-24h/p1-vs-07-004/evidence/reframed_two_person_1080x1920.mp4: ffprobe 1080x1920 H.264 yuv420p 30fps (180 frames) + 48 kHz AAC, 6.000000s (0 ms drift), 67/72 (93.06%) ground-truth active speaker in frame (verify.json speaker_in_frame_ratio=0.9444), sampled frames verify Speaker A (t=1.5s) and Speaker B (t=4.5s) centered; faceless landscape clip falls back to center crop recorded in verify.json (mode=center_fallback, fallback_center_crop=true, fallback_reason=no_face_detected). Alembic single head (render_templates_merge_01) & alembic check clean on Postgres :55432.",
       "acceptance": [
         "Landscape input is cropped to 9:16 following the main face (MediaPipe, Apache-2.0) with smoothed motion",
         "Falls back to center crop when no face is found; the fallback is recorded in verify.json",

@@ -122,6 +122,9 @@ INGEST_SERVE_DESTINATION_TOOLS = {
     "delete_serve_asset", "create_destination", "list_destinations", "get_destination", "delete_destination",
     "list_destination_deliveries", "retry_destination_delivery",
 }  # fmt: skip
+REFRAME_TOOLS = {
+    "reframe_status", "create_reframe", "list_reframes", "get_reframe", "get_reframe_verify",
+}  # fmt: skip
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -136,6 +139,7 @@ TOOLS = (
     | RENDER_SPEC_TOOLS
     | RENDER_TEMPLATE_TOOLS
     | INGEST_SERVE_DESTINATION_TOOLS
+    | REFRAME_TOOLS
 )
 
 
@@ -591,3 +595,37 @@ def test_media_tools_mcp_list_and_run_and_rejects_traversal():
 
     bad = _call(server, "tools_run", name="../escape", inputs={"video": "u-1"})
     assert bad.isError
+
+
+def test_reframe_mcp_tools_and_uuid_validation():
+    api = mock.Mock()
+    uid = "11111111-2222-4333-8444-555555555555"
+    jid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    api.reframe_status.return_value = {"available": True, "default_detector": "builtin_skin_speaker"}
+    api.create_reframe.return_value = {"id": jid, "status": "queued", "kind": "auto_reframe"}
+    api.list_reframes.return_value = [{"id": jid, "status": "succeeded", "kind": "auto_reframe"}]
+    api.get_reframe.return_value = {"id": jid, "status": "succeeded", "reframe": {"mode": "face_tracked"}}
+    api.get_reframe_verify.return_value = {"reframe": {"mode": "face_tracked", "fallback_center_crop": False}}
+    server = build_server(lambda: api)
+
+    assert _json(_call(server, "reframe_status"))["available"] is True
+    created = _json(_call(server, "create_reframe", source_upload_id=uid, detector="builtin", idempotency_key="rf-1"))
+    assert created["id"] == jid
+    api.create_reframe.assert_called_once_with(
+        source_upload_id=uid,
+        source_job_id=None,
+        detector="builtin",
+        output_width=1080,
+        output_height=1920,
+        fps=30,
+        sample_fps=12.0,
+        idempotency_key="rf-1",
+    )
+    listed = _call(server, "list_reframes", limit=5)
+    assert not listed.isError and json.loads(listed.content[0].text)["id"] == jid
+    api.list_reframes.assert_called_once_with(limit=5, before=None)
+    assert _json(_call(server, "get_reframe", job_id=jid))["reframe"]["mode"] == "face_tracked"
+    assert _json(_call(server, "get_reframe_verify", job_id=jid))["reframe"]["fallback_center_crop"] is False
+
+    assert _call(server, "get_reframe", job_id="../escape").isError
+    assert _call(server, "create_reframe", source_upload_id="../escape").isError

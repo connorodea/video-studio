@@ -1528,3 +1528,20 @@ video-studio render-templates batch <template_id> rows.json [--format json|csv] 
 - `delete` never prompts when `--yes`, `--json`, or non-TTY stdin is used.
 - `preview` exits `7` when the merged `RenderSpec` fails validation.
 - See [docs/RENDER_TEMPLATES.md](RENDER_TEMPLATES.md) and [docs/RENDER_SPEC.md](RENDER_SPEC.md) for variable types (`string`, `integer`, `number`, `boolean`, `color`, `uuid`), idempotency, and v2 FX fields.
+
+## Face-tracking auto-reframe (`video-studio reframe`)
+
+Crop landscape videos to `9:16` (`1080x1920@30fps`) following the active speaker's face (MediaPipe Apache-2.0 when installed, with a built-in active-speaker detector and deterministic center-crop fallback recorded in `verify.json`) over `/v1/reframe`:
+
+```bash
+video-studio reframe status --json
+video-studio reframe create --upload-id <upload-id> [--detector auto|mediapipe|builtin] [--wait] [--download out.mp4] [--yes] [--json]
+video-studio reframe create --job-id <job-id> [--idempotency-key <key>] [--json]
+video-studio reframe create --file interview_16_9.mp4 --wait --download short_9_16.mp4 --yes --json
+video-studio reframe list [--limit 20] [--before 2026-12-13T00:00:00Z] [--json]
+video-studio reframe show <job-id> [--wait-s 30] [--json]
+video-studio reframe verify <job-id> [--json]
+video-studio reframe download <job-id> [--file output.mp4|verify.json] -o out.mp4 [--yes] [--json]
+```
+
+- Every command talks to the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
