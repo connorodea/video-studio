@@ -164,3 +164,17 @@ ssh HetznerVS "docker stats --format 'table {{.Name}}\t{{.MemUsage}}\t{{.MemPerc
 `MemUsage` must stay well below `3.418GiB` (3500m) and `PIDs` below 2048 for both renders. If either gets
 close, or a job ends with an OOM kill (`docker inspect -f '{{.State.OOMKilled}}' video-studio-worker-1`),
 raise `VS_WORKER_MEM_LIMIT` or remove effect layers from the template before more customers use it.
+
+## Alembic Migration Chain
+
+Migrations in `migrations/versions/` must always form a single linear chain (one head, no duplicate revision IDs,
+strictly forward-only and backward-compatible with rollback). `tests/test_migration_heads.py` enforces the
+single-head invariant without needing Postgres, and `scripts/gate.sh` verifies `uv run alembic upgrade head` and
+`uv run alembic check`.
+
+Linear merge chain for queued branches:
+
+1. `studio_named_compositions_01` -> `film_director_manifest_01` (landed in `release/train-1`)
+2. Subsequent queued migrations (e.g., `job_events_webhooks_01` -> `signup_paywall_01` -> `budget_recovery_01`)
+   must update `down_revision` to the latest `main` head before merge and confirm `uv run alembic heads` outputs
+   exactly one revision.
