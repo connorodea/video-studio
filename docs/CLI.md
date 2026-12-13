@@ -245,7 +245,7 @@ in a browser; some SVG rasterizers (e.g. `rsvg-convert`) collapse leading spaces
 Drive the declarative multi-track render API (`/v1/renders`, see [RENDER_SPEC.md](RENDER_SPEC.md)) directly from the CLI or an agent. Every command supports `--json` (a single JSON document on stdout, nothing else) and returns a non-zero exit code on failure.
 
 ```bash
-video-studio renders init --preset vertical -o spec.json            # starter 9:16 RenderSpec v1 (or landscape | square)
+video-studio renders init --preset vertical [--with-fx] -o spec.json  # starter 9:16 RenderSpec (add --with-fx for v2 FX)
 video-studio renders schema -o render-spec-v1.schema.json           # fetch GET /v1/schemas/render-spec/1
 video-studio renders validate spec.json                             # POST /v1/renders/validate (exits 7 on invalid)
 video-studio renders estimate spec.json                             # POST /v1/renders/estimate (duration, quota, cost)
@@ -1447,3 +1447,23 @@ video-studio logout --yes --json
 ```
 
 Every auth and billing command accepts `--json` for single-document machine output on stdout and `--yes` for non-interactive runs (never prompts when `--yes` or non-TTY; pass `--password`, `--password-stdin`, or `VS_PASSWORD`). API-key login (`video-studio login --url <url> --key <key>`) remains available for agents. See [BILLING.md](BILLING.md) for Stripe configuration and webhook details.
+
+## Parameterized render templates (`video-studio render-templates`)
+
+Manage tenant-scoped reusable `RenderSpec` blueprints with typed `{{merge}}` variables and stamp single or batch renders over the HTTP API (`/v1/render-templates`):
+
+```bash
+video-studio render-templates list [--limit 50] [--offset 0] [--json]
+video-studio render-templates create blueprint.json --name "Promo Short" [--description TEXT] [--vars-file vars.json] [--json]
+video-studio render-templates show <template_id> [--json]
+video-studio render-templates update <template_id> [--name NAME] [--description TEXT] [--spec blueprint.json] [--vars-file vars.json] [--json]
+video-studio render-templates delete <template_id> [--yes] [--json]
+video-studio render-templates preview <template_id> [--var KEY=VAL ...] [--vars-file vars.json] [--vars-json '{}'] [--json]
+video-studio render-templates render <template_id> [--var KEY=VAL ...] [--idempotency-key KEY] [--wait] [--download out.mp4] [--json]
+video-studio render-templates batch <template_id> rows.json [--format json|csv] [--name TEXT] [--strict] [--idempotency-key KEY] [--json]
+```
+
+- Every command calls the live HTTP API via `Client` and supports `--json` (single JSON document on stdout, non-zero exit on error).
+- `delete` never prompts when `--yes`, `--json`, or non-TTY stdin is used.
+- `preview` exits `7` when the merged `RenderSpec` fails validation.
+- See [docs/RENDER_TEMPLATES.md](RENDER_TEMPLATES.md) and [docs/RENDER_SPEC.md](RENDER_SPEC.md) for variable types (`string`, `integer`, `number`, `boolean`, `color`, `uuid`), idempotency, and v2 FX fields.

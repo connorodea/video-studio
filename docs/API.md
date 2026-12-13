@@ -3020,3 +3020,35 @@ Return the public catalog of subscription plans, limits, and configured Stripe l
 ### `GET /v1/billing/status`
 
 Return the authenticated workspace's plan, `billing_status`, active entitlement flag, and pricing URL (exempt from `402` payment gating).
+
+### `POST /v1/render-templates`
+
+Create a tenant-scoped parameterized `RenderSpec` template with typed `{{merge}}` variables (`201 Created`, `409` on duplicate name, `422` on invalid blueprint or undeclared placeholders). See [RENDER_TEMPLATES.md](RENDER_TEMPLATES.md).
+
+### `GET /v1/render-templates`
+
+List this tenant's parameterized render templates, newest first (`?limit=50&offset=0`).
+
+### `GET /v1/render-templates/{template_id}`
+
+Fetch one parameterized render template owned by this tenant (`404` for unknown or cross-tenant IDs).
+
+### `PATCH /v1/render-templates/{template_id}`
+
+Update a render template's metadata, blueprint, or typed variable declarations and increment its `version` (`404` cross-tenant, `409` duplicate name).
+
+### `DELETE /v1/render-templates/{template_id}`
+
+Delete an owned render template (`204 No Content`, `404` cross-tenant). Previously created render jobs remain intact.
+
+### `POST /v1/render-templates/{template_id}/preview`
+
+Dry-run typed `{{merge}}` variable substitution and validate the resulting `RenderSpec` without queuing a render job.
+
+### `POST /v1/render-templates/{template_id}/render`
+
+Merge typed `{{merge}}` variables into an owned template and enqueue one deterministic `timeline_render` job (`202 Accepted`; supports `Idempotency-Key`, `409` on key mismatch, `404` cross-tenant).
+
+### `POST /v1/render-templates/{template_id}/batch`
+
+Stamp JSON `rows[]` or `csv` text (1–100 rows) through an owned render template and enqueue one `timeline_render` job per valid row (`202 Accepted`; supports `Idempotency-Key`, `409` on key mismatch, `429` when batch exceeds quota, `404` cross-tenant).

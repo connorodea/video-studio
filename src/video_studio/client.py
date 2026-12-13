@@ -2072,3 +2072,109 @@ class Client:
 
     def billing_plans(self) -> list[dict]:
         return self._check(self._get("/v1/billing/plans"))
+
+    # ---------- parameterized render templates ({{merge}}) ----------
+
+    def list_render_templates(self, *, limit: int = 50, offset: int = 0) -> list[dict]:
+        """List this tenant's parameterized RenderSpec templates."""
+        return self._check(self._get("/v1/render-templates", params={"limit": limit, "offset": offset}))
+
+    def create_render_template(
+        self,
+        *,
+        name: str,
+        spec_template: dict,
+        description: str | None = None,
+        variables: list[dict] | None = None,
+    ) -> dict:
+        """Create a tenant-scoped parameterized RenderSpec template."""
+        body: dict = {"name": name, "spec_template": spec_template}
+        if description is not None:
+            body["description"] = description
+        if variables is not None:
+            body["variables"] = variables
+        return self._check(self.http.post("/v1/render-templates", json=body))
+
+    def get_render_template(self, template_id: str) -> dict:
+        """Fetch one render template owned by this tenant."""
+        return self._check(self._get(f"/v1/render-templates/{quote(str(template_id), safe='')}"))
+
+    def update_render_template(
+        self,
+        template_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        spec_template: dict | None = None,
+        variables: list[dict] | None = None,
+    ) -> dict:
+        """Update a render template and bump its version."""
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if description is not None:
+            body["description"] = description
+        if spec_template is not None:
+            body["spec_template"] = spec_template
+        if variables is not None:
+            body["variables"] = variables
+        return self._check(self.http.patch(f"/v1/render-templates/{quote(str(template_id), safe='')}", json=body))
+
+    def delete_render_template(self, template_id: str) -> None:
+        """Delete one render template owned by this tenant."""
+        r = self.http.delete(f"/v1/render-templates/{quote(str(template_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def preview_render_template(self, template_id: str, variables: dict | None = None) -> dict:
+        """Dry-run ``{{merge}}`` substitution and RenderSpec validation without queuing a job."""
+        return self._check(
+            self.http.post(
+                f"/v1/render-templates/{quote(str(template_id), safe='')}/preview",
+                json={"variables": variables or {}},
+            )
+        )
+
+    def render_from_template(
+        self,
+        template_id: str,
+        variables: dict | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Merge typed variables into a render template and enqueue one deterministic render job."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(
+            self.http.post(
+                f"/v1/render-templates/{quote(str(template_id), safe='')}/render",
+                json={"variables": variables or {}},
+                headers=headers,
+            )
+        )
+
+    def batch_render_from_template(
+        self,
+        template_id: str,
+        *,
+        rows: list[dict] | None = None,
+        csv_data: str | None = None,
+        name: str | None = None,
+        strict: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Stamp JSON rows or CSV text through a render template and enqueue a batch of render jobs."""
+        body: dict = {"strict": strict}
+        if name is not None:
+            body["name"] = name
+        if rows is not None:
+            body["rows"] = rows
+        if csv_data is not None:
+            body["csv"] = csv_data
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(
+            self.http.post(
+                f"/v1/render-templates/{quote(str(template_id), safe='')}/batch",
+                json=body,
+                headers=headers,
+            )
+        )

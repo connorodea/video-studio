@@ -87,6 +87,7 @@ def test_readme_env_vars_and_cli_commands_exist_in_the_repo():
     # registered command(s) differ from the module suffix map explicitly here.
     group_commands = {
         "style_bible": ("style-bible",),
+        "render_templates": ("render-templates",),
         "localize": ("translate", "subtitles", "dub"),
         "catalog": ("commands",),
     }

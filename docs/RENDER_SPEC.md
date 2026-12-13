@@ -30,3 +30,15 @@ The declarative render API (`/v1/renders`) lets agents describe a multi-track ti
 ## Determinism
 
 Every declarative render runs through `video_studio.render.render(..., deterministic=True)` with single-threaded deterministic x264 (`threads=1:sliced-threads=0:non-deterministic=0`), `-fflags +bitexact`, `-flags:v +bitexact`, `-flags:a +bitexact`, `-map_metadata -1`, and `-sws_flags accurate_rnd+bitexact`. Re-rendering the same spec with the same inputs produces identical SHA-256 hashes.
+
+## Additive v2 Extensions (`schema_version: "1"` or `"2"`)
+
+All v1 documents continue to validate and render identically. Additive fields unlock Shotstack-class composition on top of the same deterministic FFmpeg compositor:
+
+- **Spatial transforms (`clip.transform`)**: `x`, `y`, `width`, `height`, `scale`, `rotation` (degrees), `anchor` (`top_left`..`bottom_right`, default `center`), `crop` (normalized `top/bottom/left/right` or pixel `x/y/width/height`), and `speed` (`0.25..4.0` video + `atempo` audio). Audio clips also accept top-level `speed`.
+- **Overlay transitions (`clip.transition_in`, `clip.transition_out`)**: `fade`, `slide_left`, `slide_right`, `slide_up`, `slide_down`, `wipe_left`, `wipe_right`, `wipe_up`, `wipe_down`, `zoom_in`, `zoom_out` (`duration_ms`: `50..5000`).
+- **Per-clip and per-track filters (`filters[]`)**: `grayscale`, `sepia`, `blur` (`radius`), `contrast` (`value`, `brightness`, `saturation`), `boost`, `darken`, `lighten`, `vignette`, and `lut` (`lut_id`, resolved safely from the verified effects pack manifest with SHA-256 check).
+- **Vector shapes (`kind: "shape"`, track kind `"shape"` or visual tracks)**: `rect` (optional `corner_radius`), `circle`, `pill`, and `line` (`line_start`, `line_end`, `line_width`) with `fill_color`, `stroke_color`, and `stroke_width`.
+- **Luma mattes (`clip.luma_matte` or `kind: "luma"` track)**: mask any visual/shape clip using a tenant `upload_id`, procedural `gradient` (`horizontal` | `vertical` | `radial`), or `shape` (`rect` | `circle` | `pill`) with optional `invert` and `feather_px`.
+- **Inline `ProviderRef` materialization (`clip.provider`)**: resolves `image` (`procedural`, `openrouter_image`, `replicate`, `fal`), `video` (`procedural`, `pexels`, `pixabay`, `replicate`, `fal`), `tts` (`espeak`, `kokoro`, `fish_audio`, `deepgram`), and `music` (`procedural`, `effects_pack`, `local`) clips prior to FFmpeg compositing. Every call goes through `providers/budget.py` persisted reservations with tenant-scoped content-hash caching and full provenance recorded in `timeline.json`.
+- **Parameterized templates**: see [docs/RENDER_TEMPLATES.md](RENDER_TEMPLATES.md) for `/v1/render-templates` CRUD, typed `{{merge}}` rendering, and JSON/CSV batching.

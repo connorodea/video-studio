@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **335** `video-studio` commands.
+Auto-generated reference for all **343** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -102,6 +102,7 @@ Global flags work both before and after any subcommand.
 | [`recommend`](#recommend) | 1 | Best template for you, from your A/B experiments |
 | [`record`](#record) | 2 | Record yourself with Cap and send the video to FilmFusion |
 | [`render`](#render) | 1 | [server] Run the pipeline locally for one topic, no API |
+| [`render-templates`](#render-templates) | 8 | Parameterized RenderSpec merge templates: list, create, show, update, delete, preview, render, batch |
 | [`renders`](#renders) | 7 | Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame |
 | [`repurpose`](#repurpose) | 1 | Cut the best vertical clips out of a long video (needs the asr extra) |
 | [`research`](#research) | 1 | Research a video topic or medical subject via POST /v1/research |
@@ -3787,6 +3788,133 @@ video-studio render "How ocean tides work" --out output --json
 | `--visuals` | `string` | no | — | `ai`, `stock` | ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`) |
 
 
+## render-templates
+
+Parameterized RenderSpec merge templates: list, create, show, update, delete, preview, render, batch
+
+### `video-studio render-templates batch`
+
+Stamp JSON rows or CSV data through a render template to enqueue batch renders
+
+```bash
+video-studio render-templates batch <template-id> data.csv --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `template_id` | `string` | yes | — | — | render template UUID |
+| `data` | `string` | yes | — | — | path to JSON rows array or CSV file (or '-' for stdin) |
+| `--format` | `string` | no | — | `json`, `csv` | input format (auto-detected from file extension) |
+| `--name` | `string` | no | — | — | optional batch display name |
+| `--strict` | `boolean` | no | `false` | — | fail the whole batch if any row fails validation |
+| `--idempotency-key` | `string` | no | — | — | idempotency key for safe batch retries (1-128 ASCII chars) |
+
+### `video-studio render-templates create`
+
+Create a new parameterized render template from a blueprint JSON file
+
+```bash
+video-studio render-templates create <spec> --name my-item --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `spec` | `string` | yes | — | — | path to RenderSpec blueprint JSON file (or '-' for stdin) |
+| `--name` | `string` | yes | — | — | unique template name within this tenant |
+| `--description` | `string` | no | — | — | optional template description |
+| `--vars-file` | `string` | no | — | — | optional JSON file declaring typed variables (array of variable specs) |
+
+### `video-studio render-templates delete`
+
+Delete a render template
+
+```bash
+video-studio render-templates delete <template-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `template_id` | `string` | yes | — | — | render template UUID |
+| `--yes` | `boolean` | no | `false` | — | skip interactive confirmation prompt |
+
+### `video-studio render-templates list`
+
+List this tenant's parameterized render templates
+
+```bash
+video-studio render-templates list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `50` | — | maximum templates to return (1-100, default: 50) |
+| `--offset` | `integer` | no | `0` | — | pagination offset (default: 0) |
+
+### `video-studio render-templates preview`
+
+Dry-run merge variable substitution and validate without queuing a job
+
+```bash
+video-studio render-templates preview <template-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `template_id` | `string` | yes | — | — | render template UUID |
+| `--var` | `string` | no | `[]` | — | merge variable (repeatable) |
+| `--var-str` | `string` | no | `[]` | — | merge variable forced as string (repeatable) |
+| `--vars-file` | `string` | no | — | — | JSON file containing a variable object |
+| `--vars-json` | `string` | no | — | — | inline JSON object of variable values |
+
+### `video-studio render-templates render`
+
+Merge typed variables into a template and enqueue one deterministic render job
+
+```bash
+video-studio render-templates render <template-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `template_id` | `string` | yes | — | — | render template UUID |
+| `--var` | `string` | no | `[]` | — | merge variable (repeatable) |
+| `--var-str` | `string` | no | `[]` | — | merge variable forced as string (repeatable) |
+| `--vars-file` | `string` | no | — | — | JSON file containing a variable object |
+| `--vars-json` | `string` | no | — | — | inline JSON object of variable values |
+| `--idempotency-key` | `string` | no | — | — | idempotency key for safe retries (1-128 ASCII chars) |
+| `--wait` | `boolean` | no | `false` | — | poll until the render reaches a terminal state |
+| `--timeout` | `number` | no | `600.0` | — | wait timeout in seconds (default: 600) |
+| `--download` | `path` | no | — | — | wait and download the rendered file to PATH |
+
+### `video-studio render-templates show`
+
+Show a render template and its typed variable definitions
+
+```bash
+video-studio render-templates show <template-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `template_id` | `string` | yes | — | — | render template UUID |
+
+### `video-studio render-templates update`
+
+Update a render template and bump its version
+
+```bash
+video-studio render-templates update <template-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `template_id` | `string` | yes | — | — | render template UUID |
+| `--name` | `string` | no | — | — | new template name |
+| `--description` | `string` | no | — | — | new description |
+| `--spec` | `string` | no | — | — | path to updated RenderSpec blueprint JSON file (or '-' for stdin) |
+| `--vars-file` | `string` | no | — | — | path to updated JSON array of variable declarations |
+
+
 ## renders
 
 Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame
@@ -3847,6 +3975,7 @@ video-studio renders init --json
 | `-o`, `--output` | `path` | no | — | — | destination JSON file (omit to print to stdout) |
 | `--name` | `string` | no | — | — | optional render title recorded in the starter spec |
 | `--duration-ms` | `integer` | no | `3000` | — | starter render duration in ms (default: 3000) |
+| `--with-fx` | `boolean` | no | `false` | — | emit a v2 starter spec with spatial FX, shape, and filter |
 | `--force` | `boolean` | no | `false` | — | overwrite an existing output file |
 | `--yes` | `boolean` | no | `false` | — | non-interactive alias for --force when overwriting |
 
