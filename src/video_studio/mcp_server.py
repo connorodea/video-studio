@@ -882,6 +882,56 @@ def build_server(
         )
 
     @server.tool()
+    def create_magic_clips(
+        upload_id: Annotated[str, Field(description="Ready uploaded long video UUID.")],
+        count: Annotated[int, Field(description="Number of vertical captioned Shorts to produce (1-20).")] = 5,
+        min_seconds: Annotated[int, Field(description="Minimum clip duration in seconds (15-300).")] = 15,
+        max_seconds: Annotated[int, Field(description="Maximum clip duration in seconds (15-300).")] = 60,
+        srt: Annotated[str | None, Field(description="Optional SRT transcript text.")] = None,
+        segments: Annotated[
+            list[dict] | None, Field(description="Optional list of {start_ms, end_ms, text} transcript segments.")
+        ] = None,
+        caption_style: Annotated[str | None, Field(description="Optional caption style ID.")] = None,
+        language: Annotated[str | None, Field(description="Optional ISO 639-1 language code.")] = None,
+        name: Annotated[str | None, Field(description="Optional batch display name.")] = None,
+    ) -> dict:
+        """Turn an uploaded long video into N child jobs, one vertical captioned 1080x1920 Short each (POST /v1/clips).
+
+        Quota counts render seconds of the produced clips; long sources over the plan cap (e.g. 60-min on free)
+        are rejected with 429. Each child clip carries its score, virality breakdown, and reasons from clips.py."""
+        return make_client().create_magic_clips(
+            _validate_uuid(upload_id, "upload_id"),
+            count=count,
+            min_seconds=min_seconds,
+            max_seconds=max_seconds,
+            srt=srt,
+            segments=segments,
+            caption_style=caption_style,
+            language=language,
+            name=name,
+        )
+
+    @server.tool()
+    def list_magic_clips(
+        upload_id: Annotated[str | None, Field(description="Optional parent upload UUID filter.")] = None,
+        batch_id: Annotated[str | None, Field(description="Optional Magic Clips batch UUID filter.")] = None,
+        limit: Annotated[int, Field(description="Maximum clips to return (1-200).")] = 50,
+    ) -> dict:
+        """List Magic Clips child Short jobs sorted strictly by score descending (GET /v1/clips)."""
+        return make_client().list_magic_clips(
+            upload_id=_validate_uuid(upload_id, "upload_id") if upload_id is not None else None,
+            batch_id=_validate_uuid(batch_id, "batch_id") if batch_id is not None else None,
+            limit=limit,
+        )
+
+    @server.tool()
+    def get_magic_clips_batch(
+        batch_id: Annotated[str, Field(description="Magic Clips batch UUID.")],
+    ) -> dict:
+        """Inspect one Magic Clips batch and its child Short jobs sorted by score descending (GET /v1/clips/{id})."""
+        return make_client().get_magic_clips_batch(_validate_uuid(batch_id, "batch_id"))
+
+    @server.tool()
     def list_assets() -> list:
         """The B-roll clips in this account's library (name, size, tags, license, author). Captioned videos match a
         clip's tags to the narration and use it before any stock footage."""

@@ -1528,3 +1528,16 @@ video-studio render-templates batch <template_id> rows.json [--format json|csv] 
 - `delete` never prompts when `--yes`, `--json`, or non-TTY stdin is used.
 - `preview` exits `7` when the merged `RenderSpec` fails validation.
 - See [docs/RENDER_TEMPLATES.md](RENDER_TEMPLATES.md) and [docs/RENDER_SPEC.md](RENDER_SPEC.md) for variable types (`string`, `integer`, `number`, `boolean`, `color`, `uuid`), idempotency, and v2 FX fields.
+
+## Magic Clips (`video-studio magic-clips`)
+
+Turn an uploaded long-form video (`video-studio uploads`) into `N` vertical (`1080x1920@30fps`) captioned Short child jobs over `/v1/clips`, with scores and reasons from `clips.py` and clip-seconds quota accounting:
+
+```bash
+video-studio magic-clips create <upload-id> [--count 5] [--min 15] [--max 60] [--srt-file talk.srt | --srt TEXT | --segments-file segs.json] [--caption-style pop] [--language en] [--name "Keynote Shorts"] [--yes] [--json]
+video-studio magic-clips list [--upload-id <upload-id>] [--batch-id <batch-id>] [--limit 50] [--json]
+video-studio magic-clips show <batch-id> [--json]
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout) and `--format jsonl`, never prompts under `--yes`/`--no-input`/non-TTY, and returns semantic non-zero exit codes (`4` on 404, `6` on 429 quota/plan cap, `7` on 422 validation).
+- `list` and `show` return clips sorted strictly by `score` descending; download individual Shorts with `video-studio show <job-id>`.

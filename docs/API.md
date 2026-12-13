@@ -692,6 +692,45 @@ curl -s -X POST "$BASE/v1/clips/suggest" -H "Authorization: Bearer $KEY" -H 'Con
   -d '{"srt": "1\n00:00:00,000 --> 00:00:30,000\nHello there", "count": 3}'
 ```
 
+### `POST /v1/clips`
+
+Turn an uploaded long-form video (`POST /v1/uploads`) into `N` child jobs, each rendering one vertical (`1080x1920@30fps` H.264 + AAC) captioned Short with burned-in word-highlighted captions, shifted `captions.srt`, `timeline.json`, and `verify.json`. Each clip carries its `score`, `reasons`, `title`, and `virality` breakdown from `clips.py`, sorted strictly by score descending.
+
+Quota counts render seconds of the **produced clips** (not the source video's duration). Long-source plan limits apply (`free`: 15 min / 900 s, `pro`: 60 min / 3600 s, `business`: 180 min / 10800 s) — a 60-minute source on the `free` plan is rejected with `429`.
+
+Body: `upload_id` (required ready video upload UUID), `count` (1–20, default 5), `min_seconds` (15–300, default 15), `max_seconds` (15–300, default 60), optional `srt` or `segments` (at most one; omitted transcribes the uploaded video's audio), optional `caption_style` (from `GET /v1/caption-styles`), `language`, and `name`.
+
+Responses: `202` — `MagicClipsBatchOut` (`batch_id`, `upload_id`, `name`, `source_duration_ms`, `planned_render_seconds`, `clip_count`, `counts`, `progress`, `created_at`, `clips` sorted by score descending); `404` — upload missing or belongs to another tenant; `409` — upload is not `ready`; `422` — invalid parameters, non-video upload, or no matching clip windows; `429` — source duration exceeds plan cap, concurrency/queue limit reached, per-clip cap exceeded, or monthly render quota exceeded (`Retry-After` set when applicable).
+
+Each returned clip has a `job_id` compatible with `GET /v1/jobs/{job_id}`, `GET /v1/jobs/{job_id}/files`, `GET /v1/jobs/{job_id}/events`, and `POST /v1/jobs/{job_id}/cancel`.
+
+```bash
+curl -s -X POST "$BASE/v1/clips" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d "{\"upload_id\": \"$UPLOAD_ID\", \"count\": 3, \"min_seconds\": 15, \"max_seconds\": 45}"
+```
+
+### `GET /v1/clips`
+
+List this tenant's Magic Clips child jobs sorted strictly by `score` descending (dashboard view).
+
+Query parameters: optional `upload_id` (UUID), optional `batch_id` (UUID), `limit` (1–200, default 50).
+
+Responses: `200` — `{"clips": [...], "total": <int>}`; `404` — specified `upload_id` or `batch_id` does not exist or belongs to another tenant.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/clips?upload_id=$UPLOAD_ID&limit=20"
+```
+
+### `GET /v1/clips/{batch_id}`
+
+Inspect one Magic Clips batch and its child Short jobs sorted strictly by `score` descending.
+
+Responses: `200` — `MagicClipsBatchOut`; `404` — batch does not exist or belongs to another tenant.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/clips/$BATCH_ID"
+```
+
 ### `GET /v1/templates`
 
 List the templates usable by job and batch creation. Each entry's identifier is what

@@ -590,6 +590,70 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"topic": "tides", "mode_used": "general", "title": "Tides", "summary": "ok"})
     if path == "/v1/clips/suggest":
         return httpx.Response(200, json={"clips": [{"start_ms": 0, "end_ms": 25000, "score": 0.9, "title": "Hook"}]})
+    if path == "/v1/clips":
+        sample_clip = {
+            "job_id": "11111111-1111-4111-8111-111111111111",
+            "batch_id": "22222222-2222-4222-8222-222222222222",
+            "upload_id": "33333333-3333-4333-8333-333333333333",
+            "clip_index": 1,
+            "status": "queued",
+            "progress": 0.0,
+            "stage": None,
+            "error": None,
+            "start_ms": 0,
+            "end_ms": 21000,
+            "duration_ms": 21000,
+            "render_seconds": 21,
+            "score": 12.5,
+            "reasons": ["hook:question"],
+            "title": "Why do 90% of creators fail?",
+            "virality": {
+                "total": 90,
+                "shareability": 85,
+                "hook_strength": 95,
+                "story_quality": 90,
+                "emotional_impact": 80,
+            },
+            "hook_preview": "Why do 90% of creators fail?",
+            "transcript_text": "Why do 90% of creators fail?",
+            "caption_style": None,
+            "created_at": "2026-12-13T00:00:00Z",
+            "finished_at": None,
+            "result": None,
+        }
+        if method == "POST":
+            return httpx.Response(
+                202,
+                json={
+                    "batch_id": "22222222-2222-4222-8222-222222222222",
+                    "upload_id": "33333333-3333-4333-8333-333333333333",
+                    "name": "Magic Clips: talk.mp4",
+                    "source_duration_ms": 75000,
+                    "planned_render_seconds": 21,
+                    "clip_count": 1,
+                    "counts": {"queued": 1, "running": 0, "succeeded": 0, "failed": 0, "cancelled": 0},
+                    "progress": 0.0,
+                    "created_at": "2026-12-13T00:00:00Z",
+                    "clips": [sample_clip],
+                },
+            )
+        return httpx.Response(200, json={"clips": [sample_clip], "total": 1})
+    if path.startswith("/v1/clips/"):
+        return httpx.Response(
+            200,
+            json={
+                "batch_id": "22222222-2222-4222-8222-222222222222",
+                "upload_id": "33333333-3333-4333-8333-333333333333",
+                "name": "Magic Clips: talk.mp4",
+                "source_duration_ms": 75000,
+                "planned_render_seconds": 21,
+                "clip_count": 1,
+                "counts": {"queued": 1, "running": 0, "succeeded": 0, "failed": 0, "cancelled": 0},
+                "progress": 0.0,
+                "created_at": "2026-12-13T00:00:00Z",
+                "clips": [],
+            },
+        )
     if path == "/v1/graphql":
         return httpx.Response(200, json={"data": {"health": "ok"}})
     if path == "/v1/fish-agent/status":
@@ -1635,6 +1699,20 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("render-templates preview", lambda f: ["render-templates", "preview", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates render", lambda f: ["render-templates", "render", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates batch", lambda f: ["render-templates", "batch", "tpl1", str(f["template_rows"]), "--json"]),
+    # Magic Clips
+    (
+        "magic-clips create",
+        lambda f: [
+            "magic-clips",
+            "create",
+            "33333333-3333-4333-8333-333333333333",
+            "--srt-file",
+            str(f["srt"]),
+            "--json",
+        ],
+    ),
+    ("magic-clips list", lambda f: ["magic-clips", "list", "--json"]),
+    ("magic-clips show", lambda f: ["magic-clips", "show", "22222222-2222-4222-8222-222222222222", "--json"]),
 ]
 
 

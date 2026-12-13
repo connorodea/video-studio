@@ -2339,3 +2339,54 @@ class Client:
                 headers=headers,
             )
         )
+
+    def create_magic_clips(
+        self,
+        upload_id: str,
+        *,
+        count: int = 5,
+        min_seconds: int = 15,
+        max_seconds: int = 60,
+        srt: str | None = None,
+        segments: list[dict] | None = None,
+        caption_style: str | None = None,
+        language: str | None = None,
+        name: str | None = None,
+    ) -> dict:
+        """Create N vertical captioned Short child jobs from an uploaded long video (POST /v1/clips)."""
+        body: dict = {
+            "upload_id": str(upload_id),
+            "count": count,
+            "min_seconds": min_seconds,
+            "max_seconds": max_seconds,
+        }
+        if srt is not None:
+            body["srt"] = srt
+        if segments is not None:
+            body["segments"] = segments
+        if caption_style is not None:
+            body["caption_style"] = caption_style
+        if language is not None:
+            body["language"] = language
+        if name is not None:
+            body["name"] = name
+        return self._check(self.http.post("/v1/clips", json=body))
+
+    def list_magic_clips(
+        self,
+        *,
+        upload_id: str | None = None,
+        batch_id: str | None = None,
+        limit: int = 50,
+    ) -> dict:
+        """List Magic Clips child jobs sorted by score descending (GET /v1/clips)."""
+        params: dict[str, object] = {"limit": limit}
+        if upload_id is not None:
+            params["upload_id"] = str(upload_id)
+        if batch_id is not None:
+            params["batch_id"] = str(batch_id)
+        return self._check(self.http.get("/v1/clips", params=params))
+
+    def get_magic_clips_batch(self, batch_id: str) -> dict:
+        """Fetch one Magic Clips batch and its child jobs sorted by score descending (GET /v1/clips/{batch_id})."""
+        return self._check(self.http.get(f"/v1/clips/{quote(str(batch_id), safe='')}"))
