@@ -3056,3 +3056,91 @@ Return the public catalog of subscription plans, limits, and configured Stripe l
 ### `GET /v1/billing/status`
 
 Return the authenticated workspace's plan, `billing_status`, active entitlement flag, and pricing URL (exempt from `402` payment gating).
+
+## Ingest transforms, Serve asset registry, and tenant destinations
+
+Transcode uploaded or public-HTTPS sources into durable normalized renditions, inspect hosted assets with retention policies, and deliver finished renders to tenant-owned external destinations (see [DESTINATIONS.md](DESTINATIONS.md)).
+
+### `POST /v1/ingest/transforms`
+
+Transcode a tenant-owned ready `upload_id` or a public HTTPS `url` (guarded by `netguard.py` SSRF checks and redirect re-checking) into one or more normalized renditions (`cfr_proxy`, `extract_audio`, `thumbnail`, `contact_sheet`), registering each produced file in the durable Serve asset registry.
+
+Responses: `201` — `IngestTransformOut` (`source` summary + `assets[]`); `404` — unknown or cross-tenant `upload_id`; `422` — SSRF violation (non-HTTPS, private/loopback IP, malicious redirect) or invalid transform options.
+
+### `GET /v1/serve/assets`
+
+List durable hosted Serve assets belonging to the authenticated tenant, newest first. Query parameters: `kind`, `job_id`, `include_expired` (default `false`), `limit` (1–200, default 50).
+
+Responses: `200` — array of `ServeAssetOut`.
+
+### `GET /v1/serve/assets/{asset_id}`
+
+Inspect one durable Serve asset owned by the authenticated tenant (dimensions, codecs, fps, duration, bytes, SHA-256, `signed_url`, optional `cdn_url`, `retention_ttl_s`, `expires_at`).
+
+Responses: `200` — `ServeAssetOut`; `404` — unknown, deleted, or cross-tenant asset.
+
+### `DELETE /v1/serve/assets/{asset_id}`
+
+Delete one tenant-owned durable Serve asset and its stored bytes.
+
+Responses: `204`; `404` — unknown, deleted, or cross-tenant asset.
+
+### `GET /v1/serve/renders/{render_id}`
+
+Look up all durable Serve assets and destination delivery receipts for a tenant-owned render job (auto-registering finished render outputs on first lookup).
+
+Responses: `200` — `ServeRenderOut`; `404` — unknown or cross-tenant render job.
+
+### `GET /v1/serve/media/{token}`
+
+Stream a durable Serve asset file authorized by its HMAC-signed token (no API key required).
+
+Responses: `200` — media bytes; `403` — invalid or expired token; `404` — file not found.
+
+### `POST /v1/destinations`
+
+Create a tenant-owned encrypted delivery destination (`s3`, `r2`, `gcs`, `azure_blob`, `mux`, `vimeo`, `http_push`). Credentials are sealed at rest with `tenant_secrets.py` (never returned or logged); all destination URLs are checked via `netguard.py`.
+
+Responses: `201` — `DestinationOut`; `409` — duplicate destination name; `422` — SSRF violation or invalid config/credentials.
+
+### `GET /v1/destinations`
+
+List this tenant's configured delivery destinations with redacted credentials. Query parameters: `kind`, `limit` (1–200, default 50).
+
+Responses: `200` — array of `DestinationOut`.
+
+### `GET /v1/destinations/{destination_id}`
+
+Inspect one tenant-owned delivery destination (credentials are never returned).
+
+Responses: `200` — `DestinationOut`; `404` — unknown or cross-tenant destination.
+
+### `PATCH /v1/destinations/{destination_id}`
+
+Update a tenant-owned delivery destination's `name`, `config`, `enabled` flag, or rotate encrypted `credentials`.
+
+Responses: `200` — `DestinationOut`; `404` — unknown or cross-tenant destination; `409` — duplicate name; `422` — SSRF violation or invalid config/credentials.
+
+### `DELETE /v1/destinations/{destination_id}`
+
+Soft-delete a tenant-owned delivery destination.
+
+Responses: `204`; `404` — unknown or cross-tenant destination.
+
+### `GET /v1/destinations/{destination_id}/deliveries`
+
+List durable delivery receipts for one tenant-owned destination, newest first. Query parameters: `job_id`, `limit` (1–200, default 50).
+
+Responses: `200` — array of `DestinationDeliveryOut`; `404` — unknown or cross-tenant destination.
+
+### `GET /v1/destinations/deliveries/{delivery_id}`
+
+Inspect one durable destination delivery receipt owned by the authenticated tenant.
+
+Responses: `200` — `DestinationDeliveryOut`; `404` — unknown or cross-tenant delivery.
+
+### `POST /v1/destinations/deliveries/{delivery_id}/retry`
+
+Trigger an immediate delivery retry for a `pending` or `failed` destination delivery.
+
+Responses: `200` — updated `DestinationDeliveryOut`; `404` — unknown or cross-tenant delivery; `409` — delivery already succeeded; `410` — source render file no longer on disk.

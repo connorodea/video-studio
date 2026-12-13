@@ -2200,6 +2200,105 @@ def build_server(
         """Validate and enqueue a deterministic RenderSpec v1 render job (POST /v1/renders). Uses workspace quota."""
         return make_client().submit_render(spec, idempotency_key=idempotency_key)
 
+    @server.tool()
+    def create_ingest_transform(
+        transforms: list[dict],
+        upload_id: Annotated[str | None, Field(description="Ready upload UUID owned by this tenant.")] = None,
+        url: Annotated[str | None, Field(description="Public HTTPS URL to fetch and transform.")] = None,
+        filename: Annotated[str | None, Field(description="Optional source filename override.")] = None,
+        retention_ttl_s: Annotated[int | None, Field(ge=60, le=365 * 86400)] = None,
+    ) -> dict:
+        """Transcode an upload or HTTPS URL into CFR proxy, WAV audio, thumbnail, or sprite Serve assets."""
+        uid = _validate_uuid(upload_id, "upload_id") if upload_id else None
+        return make_client().ingest_transform(
+            transforms=transforms,
+            upload_id=uid,
+            url=url,
+            filename=filename,
+            retention_ttl_s=retention_ttl_s,
+        )
+
+    @server.tool()
+    def list_serve_assets(
+        kind: str | None = None,
+        job_id: str | None = None,
+        include_expired: bool = False,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+    ) -> list[dict]:
+        """List durable Serve assets belonging to this tenant (GET /v1/serve/assets)."""
+        jid = _validate_uuid(job_id, "job_id") if job_id else None
+        return make_client().serve_assets(kind=kind, job_id=jid, include_expired=include_expired, limit=limit)
+
+    @server.tool()
+    def get_serve_asset(asset_id: str) -> dict:
+        """Inspect one durable Serve asset with metadata and signed/CDN URLs (GET /v1/serve/assets/{id})."""
+        return make_client().serve_asset(_validate_uuid(asset_id, "asset_id"))
+
+    @server.tool()
+    def get_serve_render_assets(render_id: str) -> dict:
+        """List durable Serve assets and delivery receipts for one render job (GET /v1/serve/renders/{id})."""
+        return make_client().serve_render(_validate_uuid(render_id, "render_id"))
+
+    @server.tool()
+    def delete_serve_asset(asset_id: str) -> dict:
+        """Delete one durable Serve asset and its stored bytes (DELETE /v1/serve/assets/{id})."""
+        aid = _validate_uuid(asset_id, "asset_id")
+        make_client().delete_serve_asset(aid)
+        return {"id": aid, "deleted": True}
+
+    @server.tool()
+    def list_destinations(
+        kind: str | None = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+    ) -> list[dict]:
+        """List this tenant's encrypted delivery destinations (GET /v1/destinations)."""
+        return make_client().destinations(kind=kind, limit=limit)
+
+    @server.tool()
+    def create_destination(
+        name: str,
+        kind: str,
+        config: dict | None = None,
+        credentials: dict | None = None,
+        enabled: bool = True,
+    ) -> dict:
+        """Create an encrypted tenant delivery destination (S3, R2, GCS, Azure Blob, Mux, Vimeo, HTTP push)."""
+        return make_client().create_destination(
+            name,
+            kind,
+            config=config,
+            credentials=credentials,
+            enabled=enabled,
+        )
+
+    @server.tool()
+    def get_destination(destination_id: str) -> dict:
+        """Inspect one tenant delivery destination with redacted credentials (GET /v1/destinations/{id})."""
+        return make_client().destination(_validate_uuid(destination_id, "destination_id"))
+
+    @server.tool()
+    def delete_destination(destination_id: str) -> dict:
+        """Delete a tenant delivery destination (DELETE /v1/destinations/{id})."""
+        did = _validate_uuid(destination_id, "destination_id")
+        make_client().delete_destination(did)
+        return {"id": did, "deleted": True}
+
+    @server.tool()
+    def list_destination_deliveries(
+        destination_id: str,
+        job_id: str | None = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+    ) -> list[dict]:
+        """List delivery receipts for a tenant destination (GET /v1/destinations/{id}/deliveries)."""
+        did = _validate_uuid(destination_id, "destination_id")
+        jid = _validate_uuid(job_id, "job_id") if job_id else None
+        return make_client().destination_deliveries(did, job_id=jid, limit=limit)
+
+    @server.tool()
+    def retry_destination_delivery(delivery_id: str) -> dict:
+        """Trigger an immediate retry for a pending or failed destination delivery receipt."""
+        return make_client().retry_destination_delivery(_validate_uuid(delivery_id, "delivery_id"))
+
     return server
 
 

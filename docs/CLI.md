@@ -1470,3 +1470,40 @@ video-studio renders benchmark --width 1080 --height 1920 --fps 30 --duration 10
   `seam_hashes_identical`) and writes structured errors to stderr.
 - Never prompts (`--yes` is accepted as a no-op for non-interactive automation); returns semantic non-zero exit codes
   on API or transport errors.
+
+## Ingest transforms (`video-studio ingest`)
+
+Transcode a tenant-owned ready upload or a public HTTPS URL into durable Serve renditions (CFR proxy MP4, PCM WAV audio, thumbnail, and/or contact-sheet sprite):
+
+```bash
+video-studio ingest transform --upload-id <upload-id> --cfr-proxy --fps 30 --extract-audio --thumbnail --contact-sheet --json
+video-studio ingest transform --url https://media.example.com/clip.mp4 --cfr-proxy --retention-ttl-s 86400 --json
+```
+
+## Durable Serve asset registry (`video-studio serve`)
+
+List, inspect, look up by render ID, and delete durable hosted assets (metadata, codec, dimensions, SHA-256, signed/CDN URLs, and retention TTL):
+
+```bash
+video-studio serve list [--kind render|cfr_proxy|audio|thumbnail|contact_sheet] [--job-id <id>] [--json]
+video-studio serve show <asset-id> --json
+video-studio serve render <render-id> --json
+video-studio serve delete <asset-id> --yes --json
+```
+
+## Tenant delivery destinations (`video-studio destinations`)
+
+Configure tenant-owned encrypted external delivery destinations (`s3`, `r2`, `gcs`, `azure_blob`, `mux`, `vimeo`, `http_push`) referenced in `RenderSpec.output.destinations[]`, inspect durable delivery receipts, and retry transient failures:
+
+```bash
+video-studio destinations create prod-s3 --kind s3 --bucket my-renders --region us-east-1 --credentials '{"access_key_id":"...","secret_access_key":"..."}' --json
+video-studio destinations list [--kind s3] --json
+video-studio destinations show <destination-id> --json
+video-studio destinations update <destination-id> --no-enabled --json
+video-studio destinations deliveries <destination-id> --json
+video-studio destinations delivery <delivery-id> --json
+video-studio destinations retry <delivery-id> --json
+video-studio destinations delete <destination-id> --yes --json
+```
+
+Every `ingest`, `serve`, and `destinations` command supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with semantic non-zero codes on error. See [DESTINATIONS.md](DESTINATIONS.md) for full details.

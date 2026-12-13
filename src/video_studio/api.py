@@ -2726,17 +2726,20 @@ from video_studio.descript_projects import router as _descript_projects_router  
 from video_studio.descript_publish import router as _descript_publish_router  # noqa: E402
 from video_studio.descript_publish_jobs import router as _descript_publish_jobs_router  # noqa: E402
 from video_studio.descript_search import router as _descript_search_router  # noqa: E402
+from video_studio.destinations_api import router as _destinations_router  # noqa: E402
 from video_studio.direct_upload import router as _direct_upload_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.film_api import router as _film_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
+from video_studio.ingest_transforms import router as _ingest_transforms_router  # noqa: E402
 from video_studio.job_events import build_router as _build_job_events_router  # noqa: E402
 from video_studio.localize_api import build_router as _localize_router  # noqa: E402
 from video_studio.model3d_api import router as _model3d_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
 from video_studio.render_spec_api import router as _render_spec_router  # noqa: E402
+from video_studio.serve_api import router as _serve_router  # noqa: E402
 from video_studio.spend_api import router as _spend_router  # noqa: E402
 from video_studio.studio.drive_put import router as _drive_put_router  # noqa: E402
 from video_studio.studio_api import router as _studio_router  # noqa: E402
@@ -2755,6 +2758,9 @@ app.include_router(_creative_element_router)
 app.include_router(_creative_batch_router)
 app.include_router(_creative_render_router)
 app.include_router(_render_spec_router)
+app.include_router(_serve_router)
+app.include_router(_ingest_transforms_router)
+app.include_router(_destinations_router)
 app.include_router(_channel_router)
 app.include_router(_commissioning_router)
 app.include_router(_preset_router)

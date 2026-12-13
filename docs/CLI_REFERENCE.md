@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **336** `video-studio` commands.
+Auto-generated reference for all **350** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -74,6 +74,7 @@ Global flags work both before and after any subcommand.
 | [`demo`](#demo) | 1 | Run a full end-to-end product check with PASS/FAIL results |
 | [`descript`](#descript) | 25 | Descript-compatible API: status, projects, search, jobs, import, drive, agent, export, publish, handoff |
 | [`desktop`](#desktop) | 1 | Run a private media task on a trusted desktop |
+| [`destinations`](#destinations) | 8 | Tenant-owned delivery destinations (S3, R2, GCS, Azure, Mux, Vimeo, HTTP push) and delivery receipts |
 | [`dlq`](#dlq) | 3 | Dead-letter queue for quarantined poison-pill jobs: list, show, requeue |
 | [`doctor`](#doctor) | 1 | Check the API, its dependencies and local tools; exit 1 if any fails |
 | [`drafts`](#drafts) | 6 | Script drafts: write or store a script, edit it, then render it |
@@ -85,6 +86,7 @@ Global flags work both before and after any subcommand.
 | [`fish-agent`](#fish-agent) | 11 | Fish Audio WhatsApp Voice Agent (docs/FISH_WHATSAPP_AGENT.md): setup, status, bind-whatsapp |
 | [`fonts`](#fonts) | 4 | Your caption fonts: list, upload (TTF/OTF), show or delete |
 | [`graphql`](#graphql) | 1 | Run a GraphQL query or mutation via POST /v1/graphql |
+| [`ingest`](#ingest) | 1 | Ingest media transforms: transcode uploads or HTTPS sources into CFR proxies, WAV audio, and sprites |
 | [`jobs`](#jobs) | 5 | List recent jobs, edit/translate captions, or stream live events (`jobs events ID`) |
 | [`keys`](#keys) | 4 | List, create, revoke or rotate this tenant's API keys |
 | [`login`](#login) | 1 | Save API URL and key, or sign in with --email |
@@ -102,13 +104,14 @@ Global flags work both before and after any subcommand.
 | [`recommend`](#recommend) | 1 | Best template for you, from your A/B experiments |
 | [`record`](#record) | 2 | Record yourself with Cap and send the video to FilmFusion |
 | [`render`](#render) | 1 | [server] Run the pipeline locally for one topic, no API |
-| [`renders`](#renders) | 7 | Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame |
+| [`renders`](#renders) | 8 | Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame, benchmark |
 | [`repurpose`](#repurpose) | 1 | Cut the best vertical clips out of a long video (needs the asr extra) |
 | [`research`](#research) | 1 | Research a video topic or medical subject via POST /v1/research |
 | [`revoke-key`](#revoke-key) | 1 | [server] Revoke an API key by id (a leaked or lost key) |
 | [`scenes`](#scenes) | 1 | List the scenes (shots) of a video file |
 | [`scout`](#scout) | 1 | Rank faceless-channel niche ideas for a topic, each with its evidence |
 | [`scripts`](#scripts) | 1 | Generate or normalize narration scripts via POST /v1/scripts |
+| [`serve`](#serve) | 4 | Durable Serve asset registry: list, show, inspect render assets, and delete hosted assets |
 | [`show`](#show) | 1 | Download and preview a finished job |
 | [`signup`](#signup) | 1 | Create an account and get the payment URL |
 | [`stats`](#stats) | 1 | Usage analytics for your account |
@@ -2212,6 +2215,128 @@ video-studio desktop proxy <input> <output> --host <host> --json
 | `--timeout` | `integer` | no | `3600` | — | Total deadline (default 3600) |
 
 
+## destinations
+
+Tenant-owned delivery destinations (S3, R2, GCS, Azure, Mux, Vimeo, HTTP push) and delivery receipts
+
+### `video-studio destinations create`
+
+Create an encrypted tenant delivery destination
+
+```bash
+video-studio destinations create my-item --kind s3 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `name` | `string` | yes | — | — | unique destination name (letters, digits, ., _, -) |
+| `--kind` | `string` | yes | — | `s3`, `r2`, `gcs`, `azure_blob`, `mux`, `vimeo`, `http_push` | destination provider kind |
+| `--config` | `string` | no | — | — | non-secret destination config as JSON object |
+| `--config-file` | `path` | no | — | — | path to JSON file with non-secret config |
+| `--credentials` | `string` | no | — | — | secret credentials as JSON object (encrypted at rest) |
+| `--credentials-file` | `path` | no | — | — | path to JSON file with credentials |
+| `--url` | `string` | no | — | — | convenience config.url for http_push destinations |
+| `--bucket` | `string` | no | — | — | convenience config.bucket for s3/r2/gcs destinations |
+| `--region` | `string` | no | — | — | convenience config.region for s3 destinations |
+| `--prefix` | `string` | no | — | — | convenience config.prefix for bucket/blob destinations |
+| `--endpoint-url` | `string` | no | — | — | convenience config.endpoint_url (HTTPS public host only) |
+| `--disabled` | `boolean` | no | `false` | — | create the destination in disabled state |
+
+### `video-studio destinations delete`
+
+Delete a tenant delivery destination
+
+```bash
+video-studio destinations delete <destination-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `destination_id` | `string` | yes | — | — | destination UUID |
+| `--yes`, `-y` | `boolean` | no | `false` | — | skip confirmation prompt |
+
+### `video-studio destinations deliveries`
+
+List delivery receipts for a destination
+
+```bash
+video-studio destinations deliveries <destination-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `destination_id` | `string` | yes | — | — | destination UUID |
+| `--job-id` | `string` | no | — | — | filter deliveries by render job UUID |
+| `--limit` | `integer` | no | `50` | — | maximum receipts to return (1-200) |
+
+### `video-studio destinations delivery`
+
+Show one destination delivery receipt
+
+```bash
+video-studio destinations delivery <delivery-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `delivery_id` | `string` | yes | — | — | delivery receipt UUID |
+
+### `video-studio destinations list`
+
+List configured delivery destinations
+
+```bash
+video-studio destinations list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--kind` | `string` | no | — | `s3`, `r2`, `gcs`, `azure_blob`, `mux`, `vimeo`, `http_push` | filter by destination kind |
+| `--limit` | `integer` | no | `50` | — | maximum destinations to return (1-200) |
+
+### `video-studio destinations retry`
+
+Trigger an immediate retry for a pending or failed destination delivery
+
+```bash
+video-studio destinations retry <delivery-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `delivery_id` | `string` | yes | — | — | delivery receipt UUID |
+
+### `video-studio destinations show`
+
+Show one delivery destination (credentials are redacted)
+
+```bash
+video-studio destinations show <destination-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `destination_id` | `string` | yes | — | — | destination UUID |
+
+### `video-studio destinations update`
+
+Update a delivery destination's name, config, enabled state, or credentials
+
+```bash
+video-studio destinations update <destination-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `destination_id` | `string` | yes | — | — | destination UUID |
+| `--name` | `string` | no | — | — | new destination name |
+| `--config` | `string` | no | — | — | replacement non-secret config JSON object |
+| `--config-file` | `path` | no | — | — | path to replacement config JSON file |
+| `--credentials` | `string` | no | — | — | replacement credentials JSON object (rotates sealed secrets) |
+| `--credentials-file` | `path` | no | — | — | path to replacement credentials JSON file |
+| `--enabled`, `--no-enabled` | `boolean` | no | — | — | enable or disable destination delivery |
+
+
 ## dlq
 
 Dead-letter queue for quarantined poison-pill jobs: list, show, requeue
@@ -3047,6 +3172,43 @@ video-studio graphql --json
 | `--operation-name` | `string` | no | — | — | GraphQL operationName |
 
 
+## ingest
+
+Ingest media transforms: transcode uploads or HTTPS sources into CFR proxies, WAV audio, and sprites
+
+### `video-studio ingest transform`
+
+Transcode an upload or public HTTPS URL into durable Serve renditions
+
+```bash
+video-studio ingest transform --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--upload-id` | `string` | no | — | — | ready upload UUID to transform |
+| `--url` | `string` | no | — | — | public HTTPS URL to fetch and transform |
+| `--filename` | `string` | no | — | — | optional filename override |
+| `--transforms` | `string` | no | — | — | JSON array of transform specs (overrides individual flags) |
+| `--cfr-proxy` | `boolean` | no | `false` | — | produce a normalized constant-frame-rate H.264/AAC MP4 proxy |
+| `--fps` | `integer` | no | `30` | — | target FPS for --cfr-proxy (default: 30) |
+| `--max-width` | `integer` | no | — | — | maximum width for --cfr-proxy |
+| `--max-height` | `integer` | no | — | — | maximum height for --cfr-proxy |
+| `--extract-audio` | `boolean` | no | `false` | — | extract uncompressed PCM WAV audio |
+| `--sample-rate` | `integer` | no | `48000` | `16000`, `22050`, `44100`, `48000` | WAV sample rate |
+| `--channels` | `integer` | no | `2` | `1`, `2` | WAV channel count |
+| `--normalize-lufs` | `number` | no | — | — | optional loudness target in LUFS (e.g. -16.0) |
+| `--thumbnail` | `boolean` | no | `false` | — | extract a single JPEG/PNG thumbnail frame |
+| `--at-s` | `number` | no | `0.0` | — | timestamp in seconds for --thumbnail (default: 0.0) |
+| `--thumb-width` | `integer` | no | — | — | optional width for --thumbnail |
+| `--contact-sheet` | `boolean` | no | `false` | — | generate a tiled contact-sheet sprite |
+| `--columns` | `integer` | no | `4` | — | sprite columns for --contact-sheet (default: 4) |
+| `--rows` | `integer` | no | `3` | — | sprite rows for --contact-sheet (default: 3) |
+| `--tile-width` | `integer` | no | `320` | — | tile width in pixels for --contact-sheet (default: 320) |
+| `--image-format` | `string` | no | `jpg` | `jpg`, `png` | image format for thumbnail/contact-sheet |
+| `--retention-ttl-s` | `integer` | no | — | — | retention TTL in seconds for produced Serve assets |
+
+
 ## jobs
 
 List recent jobs, edit/translate captions, or stream live events (`jobs events ID`)
@@ -3801,7 +3963,26 @@ video-studio render "How ocean tides work" --out output --json
 
 ## renders
 
-Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame
+Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame, benchmark
+
+### `video-studio renders benchmark`
+
+Benchmark serial 1-chunk vs parallel N-chunk Chromium graphics rendering via the API
+
+```bash
+video-studio renders benchmark --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--width` | `integer` | no | `1080` | — | Canvas width in pixels (default 1080) |
+| `--height` | `integer` | no | `1920` | — | Canvas height in pixels (default 1920) |
+| `--fps` | `integer` | no | `30` | — | Frames per second (1-60, default 30) |
+| `--duration` | `number` | no | `10.0` | — | Duration in seconds (0-30, default 10.0) |
+| `--chunk-frames` | `integer` | no | `90` | — | Frames per chunk (default 90) |
+| `--concurrency` | `integer` | no | `4` | — | Parallel worker count (1-16, default 4) |
+| `--no-verify-hashes` | `boolean` | no | `false` | — | Skip per-frame MD5 parity verification |
+| `--yes` | `boolean` | no | `false` | — | Non-interactive confirmation (no-op; never prompts) |
 
 ### `video-studio renders create`
 
@@ -4015,6 +4196,63 @@ video-studio scripts create "How ocean tides work" --json
 | `topic` | `string` | yes | — | — | — |
 | `--script` | `string` | no | — | — | inline script text (normalized with markup stripped) |
 | `--script-file` | `string` | no | — | — | UTF-8 script file |
+
+
+## serve
+
+Durable Serve asset registry: list, show, inspect render assets, and delete hosted assets
+
+### `video-studio serve delete`
+
+Delete a durable Serve asset and its stored bytes
+
+```bash
+video-studio serve delete <asset-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `asset_id` | `string` | yes | — | — | serve asset UUID |
+| `--yes`, `-y` | `boolean` | no | `false` | — | skip confirmation prompt |
+
+### `video-studio serve list`
+
+List durable hosted Serve assets
+
+```bash
+video-studio serve list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--kind` | `string` | no | — | — | filter by asset kind (render, cfr_proxy, audio, thumbnail, contact_sheet) |
+| `--job-id` | `string` | no | — | — | filter by producing render/job UUID |
+| `--include-expired` | `boolean` | no | `false` | — | include assets past their retention TTL |
+| `--limit` | `integer` | no | `50` | — | maximum assets to return (1-200) |
+
+### `video-studio serve render`
+
+Show durable Serve assets and destination delivery receipts for a render job
+
+```bash
+video-studio serve render <render-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `render_id` | `string` | yes | — | — | render job UUID |
+
+### `video-studio serve show`
+
+Show durable metadata and signed/CDN URL for one Serve asset
+
+```bash
+video-studio serve show <asset-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `asset_id` | `string` | yes | — | — | serve asset UUID |
 
 
 ## show
