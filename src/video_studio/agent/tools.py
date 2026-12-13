@@ -529,7 +529,9 @@ def _create_job(c: Context, p: CreateJob) -> api.JobOut:
 
 
 def _list_templates(c: Context, _p: Nothing) -> list[dict]:
-    return api.templates(c.tenant_id)
+    from video_studio.custom_templates_api import list_templates
+
+    return list_templates(c.tenant_id)
 
 
 def _list_voices(c: Context, _p: Nothing) -> list[dict]:
