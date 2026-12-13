@@ -1,4 +1,4 @@
-"""Tests for `video-studio descript ...` covering every Descript-compatible route via mocked HTTP."""
+"""Tests for `video-studio publish-adapter ...` covering every compatibility adapter route via mocked HTTP."""
 
 from __future__ import annotations
 
@@ -66,13 +66,13 @@ def test_descript_status_projects_and_search(monkeypatch, capsys):
         raise AssertionError(f"unexpected {req.method} {req.url}")
 
     with _mock_client(monkeypatch, reply):
-        assert cli.main(["descript", "status", "--json"]) == 0
+        assert cli.main(["publish-adapter", "status", "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["drive_name"] == "Acme"
 
         assert (
             cli.main(
                 [
-                    "descript",
+                    "publish-adapter",
                     "projects",
                     "list",
                     "--name",
@@ -102,13 +102,13 @@ def test_descript_status_projects_and_search(monkeypatch, capsys):
             "limit": "10",
         }
 
-        assert cli.main(["descript", "projects", "show", "p1", "--json"]) == 0
+        assert cli.main(["publish-adapter", "projects", "show", "p1", "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["id"] == "p1"
 
         assert (
             cli.main(
                 [
-                    "descript",
+                    "publish-adapter",
                     "search",
                     "demo",
                     "--type",
@@ -179,18 +179,20 @@ def test_descript_jobs_list_show_wait_and_cancel(monkeypatch, capsys):
 
     with _mock_client(monkeypatch, reply):
         assert (
-            cli.main(["descript", "jobs", "list", "--project-id", "p1", "--type", "agent", "--limit", "5", "--json"])
+            cli.main(
+                ["publish-adapter", "jobs", "list", "--project-id", "p1", "--type", "agent", "--limit", "5", "--json"]
+            )
             == 0
         )
         assert json.loads(capsys.readouterr().out)["data"][0]["job_id"] == "j1"
         assert dict(calls[-1].url.params) == {"project_id": "p1", "type": "agent", "limit": "5"}
 
-        assert cli.main(["descript", "jobs", "show", "j1", "--wait", "--poll-interval", "0", "--json"]) == 0
+        assert cli.main(["publish-adapter", "jobs", "show", "j1", "--wait", "--poll-interval", "0", "--json"]) == 0
         lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
         assert [line["event"] for line in lines] == ["progress", "final"]
         assert lines[-1]["result"]["status"] == "success"
 
-        assert cli.main(["descript", "jobs", "cancel", "j1", "--yes", "--json"]) == 0
+        assert cli.main(["publish-adapter", "jobs", "cancel", "j1", "--yes", "--json"]) == 0
         assert json.loads(capsys.readouterr().out) == {"job_id": "j1", "cancelled": True}
 
     assert [(r.method, r.url.path) for r in calls] == [
@@ -252,7 +254,7 @@ def test_descript_import_project_and_drive_with_direct_put(tmp_path, monkeypatch
         assert (
             cli.main(
                 [
-                    "descript",
+                    "publish-adapter",
                     "import",
                     "project",
                     "--project-name",
@@ -284,7 +286,7 @@ def test_descript_import_project_and_drive_with_direct_put(tmp_path, monkeypatch
         assert (
             cli.main(
                 [
-                    "descript",
+                    "publish-adapter",
                     "import",
                     "drive",
                     "--rights",
@@ -329,16 +331,16 @@ def test_descript_drive_inspection_and_download(tmp_path, monkeypatch, capsys):
 
     dest = tmp_path / "downloaded.wav"
     with _mock_client(monkeypatch, reply):
-        assert cli.main(["descript", "drive", "folder", "f1", "--json"]) == 0
+        assert cli.main(["publish-adapter", "drive", "folder", "f1", "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["folder_id"] == "f1"
 
-        assert cli.main(["descript", "drive", "import-assets", "j1", "--json"]) == 0
+        assert cli.main(["publish-adapter", "drive", "import-assets", "j1", "--json"]) == 0
         assert json.loads(capsys.readouterr().out)[0]["asset_id"] == "a1"
 
-        assert cli.main(["descript", "drive", "asset", "a1", "--json"]) == 0
+        assert cli.main(["publish-adapter", "drive", "asset", "a1", "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["filename"] == "a.wav"
 
-        assert cli.main(["descript", "drive", "download", "a1", "--out", str(dest), "--json"]) == 0
+        assert cli.main(["publish-adapter", "drive", "download", "a1", "--out", str(dest), "--json"]) == 0
         info = json.loads(capsys.readouterr().out)
         assert info["bytes"] == 4
         assert dest.read_bytes() == b"RIFF"
@@ -383,17 +385,17 @@ def test_descript_agent_and_export_transcript(tmp_path, monkeypatch, capsys):
         raise AssertionError(f"unexpected {req.method} {req.url}")
 
     with _mock_client(monkeypatch, reply):
-        assert cli.main(["descript", "agent", "models", "--json"]) == 0
+        assert cli.main(["publish-adapter", "agent", "models", "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["availableModels"][0]["id"] == "auto"
 
         # Validation: cannot omit both --project-id and --project-name
-        assert cli.main(["descript", "agent", "run", "--prompt", "Trim intro"]) == 1
+        assert cli.main(["publish-adapter", "agent", "run", "--prompt", "Trim intro"]) == 1
         assert "exactly one" in capsys.readouterr().err
 
         assert (
             cli.main(
                 [
-                    "descript",
+                    "publish-adapter",
                     "agent",
                     "run",
                     "--project-id",
@@ -416,7 +418,7 @@ def test_descript_agent_and_export_transcript(tmp_path, monkeypatch, capsys):
         assert (
             cli.main(
                 [
-                    "descript",
+                    "publish-adapter",
                     "export",
                     "transcript",
                     "p1",
@@ -435,12 +437,14 @@ def test_descript_agent_and_export_transcript(tmp_path, monkeypatch, capsys):
         assert json.loads(calls[-1].content)["timecodes"] == {"on_paragraphs": True}
 
         # Binary docx requires --out
-        assert cli.main(["descript", "export", "transcript", "p1", "--format", "docx"]) == 1
+        assert cli.main(["publish-adapter", "export", "transcript", "p1", "--format", "docx"]) == 1
         assert "--out" in capsys.readouterr().err
 
         out_file = tmp_path / "transcript.srt"
         assert (
-            cli.main(["descript", "export", "transcript", "p1", "--format", "srt", "--out", str(out_file), "--json"])
+            cli.main(
+                ["publish-adapter", "export", "transcript", "p1", "--format", "srt", "--out", str(out_file), "--json"]
+            )
             == 0
         )
         assert out_file.read_text().startswith("1\n")
@@ -505,7 +509,7 @@ def test_descript_publish_and_handoff_routes(tmp_path, monkeypatch, capsys):
         assert (
             cli.main(
                 [
-                    "descript",
+                    "publish-adapter",
                     "publish",
                     "create",
                     "p1",
@@ -522,14 +526,14 @@ def test_descript_publish_and_handoff_routes(tmp_path, monkeypatch, capsys):
         )
         assert json.loads(capsys.readouterr().out)["job_id"] == "pub-1"
 
-        assert cli.main(["descript", "publish", "private", "p1", "--render-job-id", "rj-1", "--json"]) == 0
+        assert cli.main(["publish-adapter", "publish", "private", "p1", "--render-job-id", "rj-1", "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["slug"] == slug
 
-        assert cli.main(["descript", "publish", "show", slug, "--json"]) == 0
+        assert cli.main(["publish-adapter", "publish", "show", slug, "--json"]) == 0
         show_out = json.loads(capsys.readouterr().out)
         assert show_out["playback_revision"] == rev
 
-        assert cli.main(["descript", "publish", "shared", slug, "--json"]) == 0
+        assert cli.main(["publish-adapter", "publish", "shared", slug, "--json"]) == 0
         shared_out = json.loads(capsys.readouterr().out)
         assert shared_out["playback_revision"] == shared_rev
 
@@ -537,7 +541,7 @@ def test_descript_publish_and_handoff_routes(tmp_path, monkeypatch, capsys):
         assert (
             cli.main(
                 [
-                    "descript",
+                    "publish-adapter",
                     "publish",
                     "download",
                     slug,
@@ -559,7 +563,7 @@ def test_descript_publish_and_handoff_routes(tmp_path, monkeypatch, capsys):
         assert (
             cli.main(
                 [
-                    "descript",
+                    "publish-adapter",
                     "publish",
                     "download",
                     slug,
@@ -578,14 +582,24 @@ def test_descript_publish_and_handoff_routes(tmp_path, monkeypatch, capsys):
         capsys.readouterr()
 
         mp4_priv = tmp_path / "priv.mp4"
-        assert cli.main(["descript", "publish", "playback", slug, rev, "--out", str(mp4_priv), "--json"]) == 0
+        assert cli.main(["publish-adapter", "publish", "playback", slug, rev, "--out", str(mp4_priv), "--json"]) == 0
         assert mp4_priv.read_bytes() == b"MP4BYTES"
         capsys.readouterr()
 
         mp4_shared = tmp_path / "shared.mp4"
         assert (
             cli.main(
-                ["descript", "publish", "playback", slug, shared_rev, "--shared", "--out", str(mp4_shared), "--json"]
+                [
+                    "publish-adapter",
+                    "publish",
+                    "playback",
+                    slug,
+                    shared_rev,
+                    "--shared",
+                    "--out",
+                    str(mp4_shared),
+                    "--json",
+                ]
             )
             == 0
         )
@@ -595,7 +609,7 @@ def test_descript_publish_and_handoff_routes(tmp_path, monkeypatch, capsys):
         assert (
             cli.main(
                 [
-                    "descript",
+                    "publish-adapter",
                     "handoff",
                     "issue",
                     "--partner-drive-id",
@@ -614,11 +628,14 @@ def test_descript_publish_and_handoff_routes(tmp_path, monkeypatch, capsys):
         assert "partner_import=" in json.loads(capsys.readouterr().out)["url"]
 
         nonce = "A" * 43
-        assert cli.main(["descript", "handoff", "preview", nonce, "--json"]) == 0
+        assert cli.main(["publish-adapter", "handoff", "preview", nonce, "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["name"] == "clip.mp4"
 
         assert (
-            cli.main(["descript", "handoff", "redeem", nonce, "--drive-id", "d1", "--folder", "/inbox", "--json"]) == 0
+            cli.main(
+                ["publish-adapter", "handoff", "redeem", nonce, "--drive-id", "d1", "--folder", "/inbox", "--json"]
+            )
+            == 0
         )
         assert json.loads(capsys.readouterr().out)["project_id"] == "p2"
 
@@ -637,12 +654,38 @@ def test_descript_publish_and_handoff_routes(tmp_path, monkeypatch, capsys):
     ]
 
 
-def test_descript_error_body_surfaces_message_and_exits_1(monkeypatch, capsys):
+def test_publish_adapter_error_body_surfaces_message_and_exits_4(monkeypatch, capsys):
     def reply(_req: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={"error": "not_found", "message": "Job not found."})
 
     with _mock_client(monkeypatch, reply):
-        assert cli.main(["descript", "jobs", "show", "missing", "--json"]) == 4
+        assert cli.main(["publish-adapter", "jobs", "show", "missing", "--json"]) == 4
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "HTTP 404: Job not found." in captured.err
+
+
+def test_cli_help_and_docs_have_no_competitor_named_top_level_group():
+    from pathlib import Path
+
+    parser = cli.build_parser()
+    root_help = parser.format_help()
+    assert "publish-adapter" in root_help
+    assert "descript" not in root_help.lower()
+
+    sub = next(a for a in parser._actions if hasattr(a, "choices") and isinstance(a.choices, dict))
+    assert "publish-adapter" in sub.choices
+    assert "descript" not in sub.choices
+
+    group_parser = sub.choices["publish-adapter"]
+    assert "descript" not in group_parser.format_help().lower()
+
+    for sub_name, sub_parser in group_parser._subparsers._group_actions[0].choices.items():
+        text = sub_parser.format_help()
+        assert "descript" not in text.lower(), f"competitor name leaked into publish-adapter {sub_name} --help"
+
+    cli_doc = Path(__file__).resolve().parents[1] / "docs" / "CLI.md"
+    doc_text = cli_doc.read_text(encoding="utf-8")
+    assert "## Studio publish & media adapter (`publish-adapter`)" in doc_text
+    assert "Descript-compatible" not in doc_text
+    assert "video-studio descript" not in doc_text

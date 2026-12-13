@@ -83,7 +83,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "dlq": "RENDER",
     # STUDIO
     "studio": "STUDIO",
-    "descript": "STUDIO",
+    "publish-adapter": "STUDIO",
     "creative": "STUDIO",
     "model3d": "STUDIO",
     # AGENT

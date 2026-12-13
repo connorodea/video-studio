@@ -307,6 +307,56 @@ def _jobs_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _jobs_show(args: argparse.Namespace) -> int:
+    from rich.table import Table
+
+    from video_studio import cli, cli_output
+
+    c = cli._client()
+    job = c.job(args.job_id)
+    if args.download:
+        if job.get("status") != "succeeded":
+            msg = f"job is {job.get('status')}: {job.get('error') or job.get('detail') or ''}".rstrip(": ")
+            if cli_output.is_json(args):
+                return cli_output.emit_error(RuntimeError(msg), args=args, code="job_not_succeeded")
+            cli._console().print(msg)
+            return 1
+        files = cli._download_files(c, job, Path(args.out))
+        payload: dict[str, Any] = {**job, "files": {name: str(path) for name, path in files.items()}}
+    else:
+        payload = job
+
+    def _render_human() -> None:
+        t = Table(title=f"Job {job['id']}", show_header=False)
+        t.add_column("field", style="bold")
+        t.add_column("value", overflow="fold")
+        for key in (
+            "id",
+            "kind",
+            "topic",
+            "template",
+            "status",
+            "stage",
+            "progress",
+            "detail",
+            "error",
+            "created_at",
+            "started_at",
+            "finished_at",
+        ):
+            if key in job and job[key] is not None:
+                val = f"{job[key]:.0%}" if key == "progress" else str(job[key])
+                t.add_row(key, val)
+        if job.get("result") is not None:
+            t.add_row("result", json.dumps(job["result"], ensure_ascii=False))
+        if payload.get("files"):
+            t.add_row("files", json.dumps(payload["files"], ensure_ascii=False))
+        cli._console().print(t)
+
+    cli_output.emit(payload, _render_human, args=args, quiet_value=str(job["id"]))
+    return 0
+
+
 def _jobs_edit(args: argparse.Namespace) -> int:
     from video_studio import cli
 
@@ -721,6 +771,13 @@ def _register_jobs_subcommands(sub: argparse._SubParsersAction) -> None:
     p_list.add_argument("--before", help="ISO 8601 timestamp cursor")
     p_list.add_argument("--json", action="store_true", help="print raw JSON")
     p_list.set_defaults(func=_jobs_list)
+
+    p_show = jobs_sub.add_parser("show", help="Show one job's status and metadata (optionally download files)")
+    p_show.add_argument("job_id")
+    p_show.add_argument("--download", action="store_true", help="download finished job files into --out")
+    p_show.add_argument("--out", default="videos", help="destination directory with --download")
+    p_show.add_argument("--json", action="store_true", help="print raw JSON")
+    p_show.set_defaults(func=_jobs_show)
 
     p_edit = jobs_sub.add_parser("edit", help="Re-render a finished job with edited captions")
     p_edit.add_argument("job_id")

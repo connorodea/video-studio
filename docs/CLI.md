@@ -28,7 +28,7 @@ interactive prompts or ANSI formatting. Global flags work both before and after 
 | `--url URL` | Override `VS_API_URL` and the saved config URL. |
 | `--api-key KEY` | Override `VS_API_KEY` and the saved config API key. |
 | `--idempotency-key KEY` | Pass `Idempotency-Key: KEY` on POST-creating commands (`make`, `batch`, `export`, `drafts create/render`, `channels create`, `publications create`, `experiment create`, `keys create`, etc.). |
-| `--timeout SECONDS` | Set the HTTP client request timeout in seconds (default `30`). Works before or after any subcommand; for subcommands with their own wait/deadline `--timeout` (`ask`, `studio`, `descript`, `creative remote`, `desktop proxy`), pass the HTTP request timeout before the subcommand. |
+| `--timeout SECONDS` | Set the HTTP client request timeout in seconds (default `30`). Works before or after any subcommand; for subcommands with their own wait/deadline `--timeout` (`ask`, `studio`, `publish-adapter`, `creative remote`, `desktop proxy`), pass the HTTP request timeout before the subcommand. |
 | `--wait` / `--no-wait` | Supported on `make`, `batch`, and `export` (default `--wait`). `--no-wait` returns immediately after queuing; combined with `--json`, emits the job/batch JSON right away. |
 | `--quiet` | Suppress tables and progress chatter; print minimal IDs where applicable. |
 | `--no-color` | Disable ANSI colors (same as `NO_COLOR=1`; also disabled automatically when not attached to a TTY). |
@@ -1075,12 +1075,13 @@ video-studio scripts create "How tides work" [--json]
 video-studio scripts create "How tides work" --script-file script.txt [--json]
 ```
 
-### Job edits and translations (`jobs edit`, `jobs translate`, `jobs list`)
+### Job inspection, edits, and translations (`jobs list`, `jobs show`, `jobs edit`, `jobs translate`)
 
-Re-render a finished job with edited captions (`POST /v1/jobs/{id}/edits`) or translated captions (`POST /v1/jobs/{id}/translations`):
+Inspect a job (`GET /v1/jobs/{id}`), or re-render a finished job with edited captions (`POST /v1/jobs/{id}/edits`) or translated captions (`POST /v1/jobs/{id}/translations`):
 
 ```bash
 video-studio jobs list --limit 20 [--before ISO] [--json]
+video-studio jobs show <job_id> [--download] [--out videos] [--json]
 video-studio jobs edit <job_id> --caption "0=New opening line" --caption "2=Fixed typo" [--watch] [--json]
 video-studio jobs edit <job_id> --edits-file edits.json [--json]
 video-studio jobs translate <job_id> --language es [--captions-file es.txt] [--hook "Mira esto"] [--watch] [--json]
@@ -1144,7 +1145,7 @@ video-studio make "How tides work" --preset-id <id> --brand-kit-id <id> --webhoo
 | `POST /v1/jobs` | `video-studio make` (`--preset-id`, `--brand-kit-id`, `--webhook-url`, `--dry-run`, `--json`), `video-studio caption` |
 | `POST /v1/jobs/estimate` | `video-studio estimate [--json]`, `video-studio make --dry-run [--json]` |
 | `GET /v1/jobs` | `video-studio jobs`, `video-studio jobs list [--json]` |
-| `GET /v1/jobs/{job_id}` | `video-studio watch`, `video-studio show` |
+| `GET /v1/jobs/{job_id}` | `video-studio jobs show <job_id> [--download] [--json]`, `video-studio watch`, `video-studio show` |
 | `POST /v1/jobs/{job_id}/cancel` | `video-studio cancel` |
 | `POST /v1/jobs/{job_id}/purge` | `video-studio purge` |
 | `GET /v1/jobs/{job_id}/files` | `video-studio show`, `video-studio watch --download` |
@@ -1232,69 +1233,69 @@ video-studio uploads delete <upload-id> --yes --json
 | `PUT /v1/studio/import-uploads/{job_id}/{artifact_id}` | `video-studio uploads put <upload_url> <file> [--retries N] [--json]` |
 | `PUT /v1/studio/drive-media/uploads/{job_id}/{artifact_id}` | `video-studio uploads put <upload_url> <file> [--retries N] [--json]` |
 
-## Descript-compatible API (`descript`)
+## Studio publish & media adapter (`publish-adapter`)
 
-Drive every Descript adapter endpoint (`docs/AGENT_API.md#descript-compatible-clients`) from the CLI. All commands support `--json`; long-running job commands also support `--wait` (streaming JSON lines with `--wait --json`).
+Drive the Studio publish & media compatibility adapter endpoints from the CLI. Wire-level HTTP routes (`/v1/descript/*` and `/v1/studio/*`) are preserved while exposing a neutral AIVIDIO CLI surface. All commands support `--json`; long-running job commands also support `--wait` (streaming JSON lines with `--wait --json`).
 
 ```bash
-video-studio descript status --json
-video-studio descript projects list --sort updated_at --limit 20 --json
-video-studio descript projects show <project-id> --json
-video-studio descript search "interview" --type project --match content --json
-video-studio descript jobs list --type import/project_media --json
-video-studio descript jobs show <job-id> --wait --json
-video-studio descript jobs cancel <job-id> --yes --json
-video-studio descript import project --project-name "Field study" --file interview.mp4=./interview.mp4 --upload --wait --json
-video-studio descript import drive --rights customer-owned --file clips/a.mp4=./a.mp4 --upload --wait --json
-video-studio descript drive folder <folder-id> --json
-video-studio descript drive import-assets <job-id> --json
-video-studio descript drive asset <asset-id> --json
-video-studio descript drive download <asset-id> --out ./a.mp4 --json
-video-studio descript agent models --json
-video-studio descript agent run --project-id <project-id> --prompt "Remove filler words" --wait --json
-video-studio descript export transcript <project-id> --format srt --out transcript.srt --json
-video-studio descript publish create <project-id> --media-type Video --resolution 1080p --access-level unlisted --wait --json
-video-studio descript publish private <project-id> --render-job-id <job-id> --json
-video-studio descript publish show <slug> --json
-video-studio descript publish shared <slug> --json
-video-studio descript publish download <slug> --token <token> --out out.mp4 [--shared] [--captions] --json
-video-studio descript publish playback <slug> <revision> --out out.mp4 [--shared] [--captions] --json
-video-studio descript handoff issue --partner-drive-id <uuid> --uri https://media.example.com/clip.mp4 --json
-video-studio descript handoff preview <nonce> --json
-video-studio descript handoff redeem <nonce> --drive-id <uuid> --folder /inbox --json
+video-studio publish-adapter status --json
+video-studio publish-adapter projects list --sort updated_at --limit 20 --json
+video-studio publish-adapter projects show <project-id> --json
+video-studio publish-adapter search "interview" --type project --match content --json
+video-studio publish-adapter jobs list --type import/project_media --json
+video-studio publish-adapter jobs show <job-id> --wait --json
+video-studio publish-adapter jobs cancel <job-id> --yes --json
+video-studio publish-adapter import project --project-name "Field study" --file interview.mp4=./interview.mp4 --upload --wait --json
+video-studio publish-adapter import drive --rights customer-owned --file clips/a.mp4=./a.mp4 --upload --wait --json
+video-studio publish-adapter drive folder <folder-id> --json
+video-studio publish-adapter drive import-assets <job-id> --json
+video-studio publish-adapter drive asset <asset-id> --json
+video-studio publish-adapter drive download <asset-id> --out ./a.mp4 --json
+video-studio publish-adapter agent models --json
+video-studio publish-adapter agent run --project-id <project-id> --prompt "Remove filler words" --wait --json
+video-studio publish-adapter export transcript <project-id> --format srt --out transcript.srt --json
+video-studio publish-adapter publish create <project-id> --media-type Video --resolution 1080p --access-level unlisted --wait --json
+video-studio publish-adapter publish private <project-id> --render-job-id <job-id> --json
+video-studio publish-adapter publish show <slug> --json
+video-studio publish-adapter publish shared <slug> --json
+video-studio publish-adapter publish download <slug> --token <token> --out out.mp4 [--shared] [--captions] --json
+video-studio publish-adapter publish playback <slug> <revision> --out out.mp4 [--shared] [--captions] --json
+video-studio publish-adapter handoff issue --partner-drive-id <uuid> --uri https://media.example.com/clip.mp4 --json
+video-studio publish-adapter handoff preview <nonce> --json
+video-studio publish-adapter handoff redeem <nonce> --drive-id <uuid> --folder /inbox --json
 ```
 
-### Descript route coverage
+### Publish adapter route coverage
 
 | Method & Route | CLI Command |
 |---|---|
-| `GET /v1/descript/status` | `video-studio descript status [--json]` |
-| `GET /v1/descript/projects` | `video-studio descript projects list [filters...] [--json]` |
-| `GET /v1/descript/projects/{project_id}` | `video-studio descript projects show <project_id> [--json]` |
-| `GET /v1/descript/search` | `video-studio descript search <query> [--type ...] [--match ...] [--json]` |
-| `GET /v1/descript/jobs` | `video-studio descript jobs list [--project-id ID] [--type TYPE] [--json]` |
-| `GET /v1/descript/jobs/{job_id}` | `video-studio descript jobs show <job_id> [--wait] [--json]` |
-| `DELETE /v1/descript/jobs/{job_id}` | `video-studio descript jobs cancel <job_id> [--yes] [--json]` |
-| `POST /v1/descript/jobs/import/project_media` | `video-studio descript import project [--request FILE \| --url/--file/--composition ...] [--upload] [--wait] [--json]` |
-| `POST /v1/descript/jobs/import/drive_media` | `video-studio descript import drive --rights RIGHTS [--request FILE \| --url/--file ...] [--upload] [--wait] [--json]` |
-| `GET /v1/studio/drive-media/folders/{folder_id}` | `video-studio descript drive folder <folder_id> [--json]` |
-| `GET /v1/studio/drive-media/imports/{job_id}/assets` | `video-studio descript drive import-assets <job_id> [--json]` |
-| `GET /v1/studio/drive-media/assets/{asset_id}` | `video-studio descript drive asset <asset_id> [--json]` |
-| `GET /v1/studio/drive-media/assets/{asset_id}/content` | `video-studio descript drive download <asset_id> --out PATH [--json]` |
-| `GET /v1/descript/agent/models` | `video-studio descript agent models [--json]` |
-| `POST /v1/descript/jobs/agent` | `video-studio descript agent run --prompt TEXT (--project-id ID \| --project-name NAME) [--wait] [--json]` |
-| `POST /v1/descript/export/transcript` | `video-studio descript export transcript <project_id> --format FMT [--out PATH] [--json]` |
-| `POST /v1/descript/jobs/publish` | `video-studio descript publish create <project_id> [--media-type ...] [--resolution ...] [--access-level ...] [--wait] [--json]` |
-| `POST /v1/studio/projects/{project_id}/private-publications` | `video-studio descript publish private <project_id> --render-job-id JOB_ID [--json]` |
-| `GET /v1/descript/published_projects/{publishedProjectSlug}` | `video-studio descript publish show <slug> [--json]` |
-| `GET /v1/studio/published/{slug}/media/{token}` | `video-studio descript publish download <slug> --token TOKEN --out PATH [--captions] [--json]` |
-| `GET /v1/studio/shared/{slug}` | `video-studio descript publish shared <slug> [--json]` |
-| `GET /v1/studio/shared/{slug}/media/{token}` | `video-studio descript publish download <slug> --token TOKEN --shared --out PATH [--captions] [--json]` |
-| `GET /v1/studio/shared/{slug}/playback/{revision}` | `video-studio descript publish playback <slug> <revision> --shared --out PATH [--captions] [--json]` |
-| `GET /v1/studio/published/{slug}/playback/{revision}` | `video-studio descript publish playback <slug> <revision> --out PATH [--captions] [--json]` |
-| `POST /v1/descript/edit_in_descript/schema` | `video-studio descript handoff issue [--request FILE \| --partner-drive-id ID --uri URL] [--json]` |
-| `POST /v1/studio/partner-handoffs/preview` | `video-studio descript handoff preview <nonce> [--json]` |
-| `POST /v1/studio/partner-handoffs/import` | `video-studio descript handoff redeem <nonce> --drive-id ID [--folder PATH] [--json]` |
+| `GET /v1/descript/status` | `video-studio publish-adapter status [--json]` |
+| `GET /v1/descript/projects` | `video-studio publish-adapter projects list [filters...] [--json]` |
+| `GET /v1/descript/projects/{project_id}` | `video-studio publish-adapter projects show <project_id> [--json]` |
+| `GET /v1/descript/search` | `video-studio publish-adapter search <query> [--type ...] [--match ...] [--json]` |
+| `GET /v1/descript/jobs` | `video-studio publish-adapter jobs list [--project-id ID] [--type TYPE] [--json]` |
+| `GET /v1/descript/jobs/{job_id}` | `video-studio publish-adapter jobs show <job_id> [--wait] [--json]` |
+| `DELETE /v1/descript/jobs/{job_id}` | `video-studio publish-adapter jobs cancel <job_id> [--yes] [--json]` |
+| `POST /v1/descript/jobs/import/project_media` | `video-studio publish-adapter import project [--request FILE \| --url/--file/--composition ...] [--upload] [--wait] [--json]` |
+| `POST /v1/descript/jobs/import/drive_media` | `video-studio publish-adapter import drive --rights RIGHTS [--request FILE \| --url/--file ...] [--upload] [--wait] [--json]` |
+| `GET /v1/studio/drive-media/folders/{folder_id}` | `video-studio publish-adapter drive folder <folder_id> [--json]` |
+| `GET /v1/studio/drive-media/imports/{job_id}/assets` | `video-studio publish-adapter drive import-assets <job_id> [--json]` |
+| `GET /v1/studio/drive-media/assets/{asset_id}` | `video-studio publish-adapter drive asset <asset_id> [--json]` |
+| `GET /v1/studio/drive-media/assets/{asset_id}/content` | `video-studio publish-adapter drive download <asset_id> --out PATH [--json]` |
+| `GET /v1/descript/agent/models` | `video-studio publish-adapter agent models [--json]` |
+| `POST /v1/descript/jobs/agent` | `video-studio publish-adapter agent run --prompt TEXT (--project-id ID \| --project-name NAME) [--wait] [--json]` |
+| `POST /v1/descript/export/transcript` | `video-studio publish-adapter export transcript <project_id> --format FMT [--out PATH] [--json]` |
+| `POST /v1/descript/jobs/publish` | `video-studio publish-adapter publish create <project_id> [--media-type ...] [--resolution ...] [--access-level ...] [--wait] [--json]` |
+| `POST /v1/studio/projects/{project_id}/private-publications` | `video-studio publish-adapter publish private <project_id> --render-job-id JOB_ID [--json]` |
+| `GET /v1/descript/published_projects/{publishedProjectSlug}` | `video-studio publish-adapter publish show <slug> [--json]` |
+| `GET /v1/studio/published/{slug}/media/{token}` | `video-studio publish-adapter publish download <slug> --token TOKEN --out PATH [--captions] [--json]` |
+| `GET /v1/studio/shared/{slug}` | `video-studio publish-adapter publish shared <slug> [--json]` |
+| `GET /v1/studio/shared/{slug}/media/{token}` | `video-studio publish-adapter publish download <slug> --token TOKEN --shared --out PATH [--captions] [--json]` |
+| `GET /v1/studio/shared/{slug}/playback/{revision}` | `video-studio publish-adapter publish playback <slug> <revision> --shared --out PATH [--captions] [--json]` |
+| `GET /v1/studio/published/{slug}/playback/{revision}` | `video-studio publish-adapter publish playback <slug> <revision> --out PATH [--captions] [--json]` |
+| `POST /v1/descript/edit_in_descript/schema` | `video-studio publish-adapter handoff issue [--request FILE \| --partner-drive-id ID --uri URL] [--json]` |
+| `POST /v1/studio/partner-handoffs/preview` | `video-studio publish-adapter handoff preview <nonce> [--json]` |
+| `POST /v1/studio/partner-handoffs/import` | `video-studio publish-adapter handoff redeem <nonce> --drive-id ID [--folder PATH] [--json]` |
 ## Misc API
 
 Machine-friendly HTTP CLI commands covering `fish_agent_api.py`, `catalog_api.py`, `clips_api.py`, and `graphql_api.py` (implemented in `src/video_studio/cli_misc_api.py`). Every command calls the live HTTP API through `Client`, supports `--json` (a single JSON document on stdout), never prompts interactively, and exits non-zero on error.

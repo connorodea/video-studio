@@ -106,11 +106,11 @@ def test_commands_catalog_argument_schema_and_edge_cases():
     assert "voicebox status" in by_path["voicebox show"]["aliases"]
     assert "voicebox status" not in by_path
 
-    # Command-specific --url overrides (login, descript import project) are preserved
+    # Command-specific --url overrides (login, publish-adapter import project) are preserved
     login_args = {a["name"]: a for a in by_path["login"]["arguments"]}
     assert "--url" in login_args
-    descript_import_args = {a["name"]: a for a in by_path["descript import project"]["arguments"]}
-    assert "--url" in descript_import_args
+    adapter_import_args = {a["name"]: a for a in by_path["publish-adapter import project"]["arguments"]}
+    assert "--url" in adapter_import_args
 
     # Suppressed inherited global flags are not duplicated onto every subcommand
     templates_flags = {a["name"] for a in by_path["templates"]["arguments"]}
@@ -251,7 +251,7 @@ def test_llms_txt_includes_cli_catalog_and_has_no_stray_braces():
     assert "## CLI" in text
     assert "video-studio commands --json" in text
     assert "docs/CLI_REFERENCE.md" in text
-    for group in ("studio", "agent", "descript", "presets", "commands", "make"):
+    for group in ("studio", "agent", "publish-adapter", "presets", "commands", "make"):
         assert f"`video-studio {group}`" in text
     # Matches the invariant asserted by tests/test_webhooks.py::test_llms_txt_is_public_and_names_every_tool_and_route
     stripped = text.replace('{"topic": "How tides work"}', "").replace("{id}", "")
