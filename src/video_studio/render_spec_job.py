@@ -16,7 +16,8 @@ import stat
 import subprocess
 import tempfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +27,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from video_studio.asset_library import VIDEO_SUFFIXES, library_dir
+from video_studio.config import Settings, get_settings
 from video_studio.db import Job, JobStatus, Upload, UploadStatus, session_scope, utcnow
 from video_studio.graphics.creative_spec import compile_scene, image_refs
 from video_studio.graphics.render import GraphicsRenderError, render_scene
@@ -33,6 +35,8 @@ from video_studio.ingest import source_path
 from video_studio.objectstore import S3ObjectStore, from_settings, object_key, upload_key
 from video_studio.pipeline import Cancelled
 from video_studio.proc import OutputLimitExceeded, run_bounded
+from video_studio.provider_materialize import ProviderHandler, materialize_provider_clip
+from video_studio.providers.budget import CostBudget
 from video_studio.render import (
     RenderError,
     _ffmpeg,
@@ -44,15 +48,31 @@ from video_studio.render import (
     render_card_png,
     verify_output,
 )
+from video_studio.render_filters import ClipFilterSpec, build_filter_graph
 from video_studio.render_spec import (
     AudioClipSpec,
     CaptionClipSpec,
     ImageClipSpec,
+    LumaClipSpec,
     MotionClipSpec,
     RenderSpec,
+    ShapeClipSpec,
     TextClipSpec,
     VideoClipSpec,
     build_combined_motion_spec,
+)
+from video_studio.render_transforms import (
+    LumaMatteSpec,
+    OverlayTransitionSpec,
+    TransformSpec,
+    build_clip_transform_filters,
+    build_luma_alphamerge_graph,
+    build_luma_matte_source_filter,
+    build_overlay_transition_graph,
+    build_shape_filter_graph,
+    build_speed_audio_filter,
+    overlay_position_expressions,
+    resolve_target_box,
 )
 from video_studio.storage import DOWNLOADABLE, job_dir
 from video_studio.studio import usage as meter
@@ -248,6 +268,163 @@ def _fit_filter(width: int, height: int, fit: str, bg_hex: str) -> str:
     return f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},setsar=1"
 
 
+@dataclass(frozen=True)
+class _OverlayItem:
+    path: Path
+    start_ms: int
+    end_ms: int
+    x_expr: str
+    y_expr: str
+    opacity: float = 1.0
+    is_still: bool = True
+    transition_in: OverlayTransitionSpec | None = None
+    transition_out: OverlayTransitionSpec | None = None
+    luma_matte_path: Path | None = None
+    luma_invert: bool = False
+    luma_feather_px: int = 0
+    matte_w: int = 0
+    matte_h: int = 0
+
+
+def _render_lavfi_png(filter_graph: str, dest: Path, *, timeout_s: int = 60) -> str:
+    """Render one deterministic bitexact RGBA/gray PNG from a pure FFmpeg ``lavfi`` filter graph."""
+    _run(
+        [
+            _ffmpeg(),
+            "-hide_banner",
+            "-y",
+            "-threads",
+            "1",
+            "-filter_threads",
+            "1",
+            "-f",
+            "lavfi",
+            "-i",
+            filter_graph,
+            "-frames:v",
+            "1",
+            "-fflags",
+            "+bitexact",
+            "-flags:v",
+            "+bitexact",
+            "-map_metadata",
+            "-1",
+            str(dest),
+        ],
+        timeout_s,
+    )
+    return _sha256_file(dest)
+
+
+def _prepare_still_clip(
+    src: Path,
+    dest: Path,
+    *,
+    canvas_w: int,
+    canvas_h: int,
+    fit: str,
+    bg_hex: str,
+    transform: TransformSpec | None,
+    filters: list[ClipFilterSpec],
+    luma_matte_path: Path | None,
+    luma_invert: bool,
+    luma_feather_px: int,
+    composite_on_canvas: bool,
+    effects_dir: Path | None,
+    local_luts: Mapping[str, Path] | None,
+    timeout_s: int,
+) -> str:
+    """Apply transform, visual filters, and optional luma matte to a still image via FFmpeg."""
+    inputs: list[str] = ["-threads", "1", "-protocol_whitelist", "file", "-i", str(src)]
+    graph_lines: list[str] = []
+
+    tf_steps = build_clip_transform_filters(
+        transform,
+        canvas_w=canvas_w,
+        canvas_h=canvas_h,
+        fit=fit,
+        bg_hex=bg_hex,
+        is_video=False,
+        transparent_pad=not composite_on_canvas or (transform is not None and not transform.is_identity()),
+    )
+    box_w, box_h = resolve_target_box(transform, canvas_w, canvas_h)
+    cur = "st0"
+    graph_lines.append(f"[0:v]{','.join(tf_steps)},format=rgba[{cur}]")
+
+    if filters:
+        flt_out = "st_flt"
+        graph_lines.extend(
+            build_filter_graph(
+                filters,
+                in_label=cur,
+                out_label=flt_out,
+                effects_dir=effects_dir,
+                local_luts=local_luts,
+                preserve_alpha=True,
+            )
+        )
+        cur = flt_out
+
+    if luma_matte_path is not None:
+        inputs += ["-threads", "1", "-protocol_whitelist", "file", "-i", str(luma_matte_path)]
+        matted = "st_mat"
+        graph_lines.extend(
+            build_luma_alphamerge_graph(
+                cur,
+                "1:v",
+                matted,
+                width=box_w,
+                height=box_h,
+                invert=luma_invert,
+                feather_px=luma_feather_px,
+            )
+        )
+        cur = matted
+
+    if composite_on_canvas:
+        bg_rgb = bg_hex.lstrip("#")[:6]
+        x_expr, y_expr = overlay_position_expressions(transform)
+        graph_lines.append(f"color=c=0x{bg_rgb}:s={canvas_w}x{canvas_h}:d=1,format=rgba[bg]")
+        graph_lines.append(f"[bg][{cur}]overlay=x='{x_expr}':y='{y_expr}':format=auto,format=rgb24[out]")
+        final_label = "out"
+    else:
+        final_label = cur
+
+    graph_file = dest.with_suffix(".graph.txt")
+    graph_file.write_text(";\n".join(graph_lines), encoding="utf-8")
+    _run(
+        [
+            _ffmpeg(),
+            "-hide_banner",
+            "-y",
+            *inputs,
+            "-/filter_complex",
+            str(graph_file),
+            "-map",
+            f"[{final_label}]",
+            "-frames:v",
+            "1",
+            "-threads",
+            "1",
+            "-filter_threads",
+            "1",
+            "-filter_complex_threads",
+            "1",
+            "-fflags",
+            "+bitexact",
+            "-flags:v",
+            "+bitexact",
+            "-map_metadata",
+            "-1",
+            "-sws_flags",
+            "accurate_rnd+bitexact",
+            str(dest),
+        ],
+        timeout_s,
+    )
+    return _sha256_file(dest)
+
+
 def _trim_video_source(
     src: Path,
     dest: Path,
@@ -260,20 +437,69 @@ def _trim_video_source(
     fit: str,
     bg_hex: str,
     timeout_s: int,
+    transform: TransformSpec | None = None,
+    filters: list[ClipFilterSpec] | None = None,
+    luma_matte_path: Path | None = None,
+    luma_invert: bool = False,
+    luma_feather_px: int = 0,
+    composite_on_canvas: bool = True,
+    effects_dir: Path | None = None,
+    local_luts: Mapping[str, Path] | None = None,
 ) -> str:
     """Deterministically slice `[in_ms, in_ms + duration_ms)` from a video file into a frame-0 segment."""
     frames = max(1, round(duration_ms * fps / 1000))
-    vf = (
-        f"{_fit_filter(width, height, fit, bg_hex)},fps={fps},"
-        "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
-    )
-    cmd = [
-        _ffmpeg(),
-        "-hide_banner",
-        "-y",
+    has_fx = (transform is not None and not transform.is_identity()) or bool(filters) or luma_matte_path is not None
+    if not has_fx:
+        vf = (
+            f"{_fit_filter(width, height, fit, bg_hex)},fps={fps},"
+            "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+        )
+        cmd = [
+            _ffmpeg(),
+            "-hide_banner",
+            "-y",
+            "-threads",
+            "1",
+            "-filter_threads",
+            "1",
+            "-protocol_whitelist",
+            "file",
+            "-ss",
+            f"{in_ms / 1000:.6f}",
+            "-i",
+            str(src),
+            "-vf",
+            vf,
+            "-frames:v",
+            str(frames),
+            "-an",
+            "-fflags",
+            "+bitexact",
+            "-flags:v",
+            "+bitexact",
+            "-map_metadata",
+            "-1",
+            "-sws_flags",
+            "accurate_rnd+bitexact",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-x264-params",
+            _DETERMINISTIC_X264,
+            "-r",
+            str(fps),
+            str(dest),
+        ]
+        _run(cmd, timeout_s)
+        return _sha256_file(dest)
+
+    inputs: list[str] = [
         "-threads",
-        "1",
-        "-filter_threads",
         "1",
         "-protocol_whitelist",
         "file",
@@ -281,34 +507,143 @@ def _trim_video_source(
         f"{in_ms / 1000:.6f}",
         "-i",
         str(src),
-        "-vf",
-        vf,
-        "-frames:v",
-        str(frames),
-        "-an",
-        "-fflags",
-        "+bitexact",
-        "-flags:v",
-        "+bitexact",
-        "-map_metadata",
-        "-1",
-        "-sws_flags",
-        "accurate_rnd+bitexact",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "18",
-        "-pix_fmt",
-        "yuv420p",
-        "-x264-params",
-        _DETERMINISTIC_X264,
-        "-r",
-        str(fps),
-        str(dest),
     ]
-    _run(cmd, timeout_s)
+    graph_lines: list[str] = []
+    tf_steps = build_clip_transform_filters(
+        transform,
+        canvas_w=width,
+        canvas_h=height,
+        fit=fit,
+        bg_hex=bg_hex,
+        is_video=True,
+        transparent_pad=True,
+    )
+    box_w, box_h = resolve_target_box(transform, width, height)
+    cur = "v0"
+    graph_lines.append(f"[0:v]{','.join(tf_steps)},fps={fps},format=rgba[{cur}]")
+
+    if filters:
+        flt_out = "v_flt"
+        graph_lines.extend(
+            build_filter_graph(
+                filters,
+                in_label=cur,
+                out_label=flt_out,
+                effects_dir=effects_dir,
+                local_luts=local_luts,
+                preserve_alpha=True,
+            )
+        )
+        cur = flt_out
+
+    if luma_matte_path is not None:
+        inputs += [
+            "-threads",
+            "1",
+            "-protocol_whitelist",
+            "file",
+            "-loop",
+            "1",
+            "-framerate",
+            str(fps),
+            "-i",
+            str(luma_matte_path),
+        ]
+        matted = "v_mat"
+        graph_lines.extend(
+            build_luma_alphamerge_graph(
+                cur,
+                "1:v",
+                matted,
+                width=box_w,
+                height=box_h,
+                invert=luma_invert,
+                feather_px=luma_feather_px,
+            )
+        )
+        cur = matted
+
+    dur_s = duration_ms / 1000.0
+    if composite_on_canvas:
+        bg_rgb = bg_hex.lstrip("#")[:6]
+        x_expr, y_expr = overlay_position_expressions(transform)
+        graph_lines.append(f"color=c=0x{bg_rgb}:s={width}x{height}:r={fps}:d={dur_s:.6f},format=rgba[bg]")
+        graph_lines.append(
+            f"[bg][{cur}]overlay=x='{x_expr}':y='{y_expr}':shortest=1,"
+            "format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[out]"
+        )
+        codec_args = [
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-x264-params",
+            _DETERMINISTIC_X264,
+        ]
+    else:
+        # Preserve alpha channel for overlay video clips (e.g. rotated or luma-matted overlays) using qtrle;
+        # opaque overlays stay yuv420p.
+        needs_alpha = luma_matte_path is not None or (transform is not None and abs(transform.rotation) > 1e-6)
+        if needs_alpha:
+            graph_lines.append(f"[{cur}]format=rgba[out]")
+            codec_args = ["-c:v", "qtrle", "-pix_fmt", "argb"]
+        else:
+            graph_lines.append(
+                f"[{cur}]format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[out]"
+            )
+            codec_args = [
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "18",
+                "-pix_fmt",
+                "yuv420p",
+                "-x264-params",
+                _DETERMINISTIC_X264,
+            ]
+
+    graph_file = dest.with_suffix(".graph.txt")
+    graph_file.write_text(";\n".join(graph_lines), encoding="utf-8")
+    _run(
+        [
+            _ffmpeg(),
+            "-hide_banner",
+            "-y",
+            *inputs,
+            "-/filter_complex",
+            str(graph_file),
+            "-map",
+            "[out]",
+            "-frames:v",
+            str(frames),
+            "-an",
+            "-threads",
+            "1",
+            "-filter_threads",
+            "1",
+            "-filter_complex_threads",
+            "1",
+            "-fflags",
+            "+bitexact",
+            "-flags:v",
+            "+bitexact",
+            "-map_metadata",
+            "-1",
+            "-sws_flags",
+            "accurate_rnd+bitexact",
+            *codec_args,
+            "-r",
+            str(fps),
+            str(dest),
+        ],
+        timeout_s,
+    )
     return _sha256_file(dest)
 
 
@@ -322,17 +657,22 @@ def _trim_audio_source(
     channels: int,
     fade_in_ms: int = 0,
     fade_out_ms: int = 0,
+    speed: float = 1.0,
     timeout_s: int = 60,
 ) -> str:
     cl = "mono" if channels == 1 else "stereo"
     start_s = in_ms / 1000
-    end_s = (in_ms + duration_ms) / 1000
+    source_span_s = (duration_ms * speed) / 1000
+    end_s = start_s + source_span_s
     af_parts = [
         f"aresample={sample_rate}",
         f"aformat=sample_rates={sample_rate}:channel_layouts={cl}",
         f"atrim=start={start_s:.6f}:end={end_s:.6f}",
         "asetpts=PTS-STARTPTS",
     ]
+    speed_af = build_speed_audio_filter(speed)
+    if speed_af is not None:
+        af_parts.append(speed_af)
     if fade_in_ms > 0:
         af_parts.append(f"afade=t=in:st=0:d={fade_in_ms / 1000:.6f}")
     if fade_out_ms > 0:
@@ -385,7 +725,7 @@ def _has_audio_stream(path: Path) -> bool:
 
 def _apply_extra_overlays(
     base_mp4: Path,
-    overlays: list[tuple[Path, int, int, int, int, float]],
+    overlays: list[_OverlayItem],
     out_mp4: Path,
     *,
     fps: int,
@@ -393,24 +733,103 @@ def _apply_extra_overlays(
     audio_channels: int,
     timeout_s: int,
 ) -> Path:
-    """Composite secondary visual / custom-styled text overlays deterministically on top of ``base_mp4``."""
+    """Composite secondary visual, shape, luma-matted, and styled text overlays deterministically onto ``base_mp4``."""
     if not overlays:
         return base_mp4
     inputs: list[str] = ["-i", str(base_mp4)]
     filters: list[str] = []
     v_label = "0:v"
-    for idx, (ov_path, start_ms, end_ms, x, y, opacity) in enumerate(overlays):
-        in_idx = idx + 1
-        inputs += ["-threads", "1", "-protocol_whitelist", "file", "-i", str(ov_path)]
-        ov_label = f"ov{idx}"
-        if opacity < 1.0:
-            filters.append(f"[{in_idx}:v]format=rgba,colorchannelmixer=aa={opacity:.4f}[{ov_label}]")
+    next_in = 1
+    for idx, item in enumerate(overlays):
+        in_idx = next_in
+        next_in += 1
+        dur_s = max(0.001, (item.end_ms - item.start_ms) / 1000.0)
+        needs_timed_loop = item.is_still and (item.transition_in is not None or item.transition_out is not None)
+        if needs_timed_loop:
+            inputs += [
+                "-threads",
+                "1",
+                "-protocol_whitelist",
+                "file",
+                "-loop",
+                "1",
+                "-framerate",
+                str(fps),
+                "-t",
+                f"{dur_s:.6f}",
+                "-i",
+                str(item.path),
+            ]
         else:
-            filters.append(f"[{in_idx}:v]format=rgba[{ov_label}]")
+            inputs += ["-threads", "1", "-protocol_whitelist", "file", "-i", str(item.path)]
+
+        cur_label = f"{in_idx}:v"
+        if item.luma_matte_path is not None and item.matte_w > 0 and item.matte_h > 0:
+            matte_idx = next_in
+            next_in += 1
+            if needs_timed_loop or not item.is_still:
+                inputs += [
+                    "-threads",
+                    "1",
+                    "-protocol_whitelist",
+                    "file",
+                    "-loop",
+                    "1",
+                    "-framerate",
+                    str(fps),
+                    "-t",
+                    f"{dur_s:.6f}",
+                    "-i",
+                    str(item.luma_matte_path),
+                ]
+            else:
+                inputs += ["-threads", "1", "-protocol_whitelist", "file", "-i", str(item.luma_matte_path)]
+            matted_label = f"ovm{idx}"
+            filters.extend(
+                build_luma_alphamerge_graph(
+                    cur_label,
+                    f"{matte_idx}:v",
+                    matted_label,
+                    width=item.matte_w,
+                    height=item.matte_h,
+                    invert=item.luma_invert,
+                    feather_px=item.luma_feather_px,
+                )
+            )
+            cur_label = matted_label
+
+        ov_label = f"ov{idx}"
+        if item.transition_in is not None or item.transition_out is not None:
+            tr_filters, x_expr, y_expr = build_overlay_transition_graph(
+                cur_label,
+                ov_label,
+                start_ms=item.start_ms,
+                end_ms=item.end_ms,
+                base_x_expr=item.x_expr,
+                base_y_expr=item.y_expr,
+                transition_in=item.transition_in,
+                transition_out=item.transition_out,
+                opacity=item.opacity,
+            )
+            filters.extend(tr_filters)
+        else:
+            if not item.is_still and item.start_ms > 0:
+                pts_shift = f",setpts=PTS+{item.start_ms / 1000:.6f}/TB"
+            else:
+                pts_shift = ""
+            if item.opacity < 1.0:
+                filters.append(
+                    f"[{cur_label}]format=rgba,colorchannelmixer=aa={item.opacity:.4f}{pts_shift}[{ov_label}]"
+                )
+            else:
+                filters.append(f"[{cur_label}]format=rgba{pts_shift}[{ov_label}]")
+            x_expr, y_expr = item.x_expr, item.y_expr
+
         nxt = f"vc{idx}"
-        st, en = start_ms / 1000, end_ms / 1000
+        st, en = item.start_ms / 1000, item.end_ms / 1000
+        eof_action = "repeat" if item.is_still and not needs_timed_loop else "pass"
         filters.append(
-            f"[{v_label}][{ov_label}]overlay=x={x}:y={y}:eof_action=pass:enable='gte(t,{st:.3f})*lt(t,{en:.3f})'[{nxt}]"
+            f"[{v_label}][{ov_label}]overlay=x='{x_expr}':y='{y_expr}':eof_action={eof_action}:enable='gte(t,{st:.3f})*lt(t,{en:.3f})'[{nxt}]"
         )
         v_label = nxt
     graph = out_mp4.parent / "extra_overlays.txt"
@@ -528,9 +947,16 @@ def render_spec_sync(
     *,
     db: Session | None = None,
     tenant_id: uuid.UUID | None = None,
+    job_id: uuid.UUID | None = None,
     data_dir: Path | None = None,
     object_store: S3ObjectStore | None = None,
     local_files: dict[str, Path] | None = None,
+    effects_dir: Path | None = None,
+    local_luts: Mapping[str, Path] | None = None,
+    settings: Settings | None = None,
+    budget: CostBudget | None = None,
+    provider_cache_dir: Path | None = None,
+    provider_overrides: Mapping[Any, ProviderHandler] | None = None,
     timeout_s: int = 300,
     progress: Callable[[float, str], None] = lambda _f, _d: None,
 ) -> dict:
@@ -550,7 +976,43 @@ def render_spec_sync(
 
     assets: dict[str, Asset] = {}
     items: list = []
-    extra_overlays: list[tuple[Path, int, int, int, int, float]] = []
+    extra_overlays: list[_OverlayItem] = []
+
+    cfg = settings if settings is not None else get_settings()
+    resolved_cache_dir = (
+        provider_cache_dir
+        if provider_cache_dir is not None
+        else ((data_dir / "provider-cache") if data_dir is not None else (work_dir / "provider-cache"))
+    )
+    shared_budget = budget
+    if shared_budget is None and any(getattr(c, "provider", None) is not None for t in spec.tracks for c in t.clips):
+        cap = max(float(cfg.replicate_max_usd_per_job), float(cfg.openrouter_image_max_usd_per_job), 1.0)
+        shared_budget = CostBudget.for_job(
+            cfg,
+            cap,
+            tenant_id=tenant_id,
+            job_id=job_id,
+            provider="render_spec",
+            model="inline",
+        )
+
+    def materialize_clip(clip: Any, stem: str, box_w: int, box_h: int):
+        return materialize_provider_clip(
+            clip.provider,
+            clip_kind=clip.kind,
+            dest_dir=asset_root,
+            dest_stem=stem,
+            width=box_w,
+            height=box_h,
+            duration_ms=clip.effective_duration_ms,
+            seed=spec.seed,
+            tenant_id=tenant_id,
+            job_id=job_id,
+            settings=cfg,
+            budget=shared_budget,
+            cache_dir=resolved_cache_dir,
+            provider_overrides=provider_overrides,
+        )
 
     def ensure_bg_asset() -> str:
         bg_id = "canvas_bg"
@@ -596,6 +1058,77 @@ def render_spec_sync(
             return dest, digest, "tenant-library"
         raise RenderError("clip has no renderable local media source")
 
+    # Collect standalone luma track clips so they can mask targeted or underlying clips.
+    luma_by_target: dict[str, LumaClipSpec] = {}
+    luma_untargeted: list[tuple[int, LumaClipSpec]] = []
+    for track in spec.tracks:
+        if track.kind == "luma" and not track.muted:
+            for lclip in track.clips:
+                assert isinstance(lclip, LumaClipSpec)
+                if lclip.target_clip_id is not None:
+                    luma_by_target[lclip.target_clip_id] = lclip
+                else:
+                    luma_untargeted.append((track.z_index, lclip))
+
+    def resolve_luma_for_clip(
+        clip: Any,
+        track_z: int,
+        box_w: int,
+        box_h: int,
+        tag: str,
+    ) -> tuple[Path | None, bool, int]:
+        matte: LumaMatteSpec | None = getattr(clip, "luma_matte", None)
+        if matte is None and getattr(clip, "id", None) is not None and clip.id in luma_by_target:
+            lc = luma_by_target[clip.id]
+            matte = LumaMatteSpec(
+                upload_id=lc.upload_id,
+                sha256=lc.sha256,
+                gradient=lc.gradient,
+                shape=lc.shape,
+                invert=lc.invert,
+                feather_px=lc.feather_px,
+            )
+        if matte is None:
+            for lz, lc in luma_untargeted:
+                if lz >= track_z and lc.start_ms < clip.end_ms and lc.end_ms > clip.start_ms:
+                    matte = LumaMatteSpec(
+                        upload_id=lc.upload_id,
+                        sha256=lc.sha256,
+                        gradient=lc.gradient,
+                        shape=lc.shape,
+                        invert=lc.invert,
+                        feather_px=lc.feather_px,
+                    )
+                    break
+        if matte is None:
+            return None, False, 0
+        if matte.upload_id is not None:
+            m_path, _, _ = resolve_media(matte.upload_id, None, matte.sha256)
+            return m_path, matte.invert, matte.feather_px
+        matte_png = asset_root / f"luma_{tag}.png"
+        _render_lavfi_png(build_luma_matte_source_filter(matte, box_w, box_h), matte_png, timeout_s=timeout_s)
+        # Procedural source filter already applied invert and feather_px.
+        return matte_png, False, 0
+
+    def render_shape_clip_png(clip: ShapeClipSpec, tag: str) -> Path:
+        sw = clip.width or (clip.transform.width if clip.transform and clip.transform.width else w)
+        sh = clip.height or (clip.transform.height if clip.transform and clip.transform.height else h)
+        raw_png = asset_root / f"shape_raw_{tag}.png"
+        graph = build_shape_filter_graph(
+            shape=clip.shape,
+            width=sw,
+            height=sh,
+            fill_color=clip.fill_color,
+            stroke_color=clip.stroke_color,
+            stroke_width=clip.stroke_width,
+            corner_radius=clip.corner_radius,
+            line_start=clip.line_start,
+            line_end=clip.line_end,
+            line_width=clip.line_width,
+        )
+        _render_lavfi_png(graph, raw_png, timeout_s=timeout_s)
+        return raw_png
+
     # Separate tracks by role, ordering visual tracks by z_index ascending.
     visual_tracks = sorted(
         [(ti, t) for ti, t in enumerate(spec.tracks) if t.kind in ("video", "image")],
@@ -619,58 +1152,131 @@ def render_spec_sync(
             dur = clip.effective_duration_ms
             clip_counter += 1
             aid = f"v_{primary_ti}_{ci}_{clip_counter}"
+            combined_filters = [*primary_track.filters, *getattr(clip, "filters", ())]
+            clip_tf: TransformSpec | None = getattr(clip, "transform", None)
+            has_tf = clip_tf is not None and not clip_tf.is_identity()
+            box_w, box_h = resolve_target_box(clip_tf, w, h)
+            matte_path, matte_inv, matte_feather = resolve_luma_for_clip(clip, primary_track.z_index, box_w, box_h, aid)
+            has_fx = has_tf or bool(combined_filters) or matte_path is not None
+
             if isinstance(clip, ImageClipSpec):
                 if clip.provider is not None:
-                    raise RenderError("provider clips cannot be rendered directly; supply upload_id or solid_color")
-                if clip.solid_color is not None:
+                    mat = materialize_clip(clip, f"{aid}_prov", box_w, box_h)
+                    img_path = mat.path
+                    digest = mat.sha256
+                    prov = mat.provenance
+                elif clip.solid_color is not None:
                     img_path = asset_root / f"{aid}.png"
                     digest = _write_solid_png(img_path, w, h, clip.solid_color)
                     prov = Provenance(source="procedural", license="generated")
                 else:
                     src_path, digest, source_name = resolve_media(clip.upload_id, None, clip.sha256)
                     img_path = src_path
-                    if clip.fit != "cover":
-                        fitted = asset_root / f"{aid}_fit.png"
-                        _run(
-                            [
-                                _ffmpeg(),
-                                "-hide_banner",
-                                "-y",
-                                "-threads",
-                                "1",
-                                "-i",
-                                str(src_path),
-                                "-vf",
-                                _fit_filter(w, h, clip.fit, spec.output.background),
-                                "-frames:v",
-                                "1",
-                                "-fflags",
-                                "+bitexact",
-                                "-flags:v",
-                                "+bitexact",
-                                "-map_metadata",
-                                "-1",
-                                str(fitted),
-                            ],
-                            timeout_s,
-                        )
-                        img_path = fitted
-                        digest = _sha256_file(fitted)
                     prov = Provenance(
                         source=source_name,
                         license="user",
                         upload_id=str(clip.upload_id) if clip.upload_id else None,
                     )
+                if has_fx:
+                    fx_png = asset_root / f"{aid}_fx.png"
+                    digest = _prepare_still_clip(
+                        img_path,
+                        fx_png,
+                        canvas_w=w,
+                        canvas_h=h,
+                        fit=clip.fit,
+                        bg_hex=spec.output.background,
+                        transform=clip_tf,
+                        filters=combined_filters,
+                        luma_matte_path=matte_path,
+                        luma_invert=matte_inv,
+                        luma_feather_px=matte_feather,
+                        composite_on_canvas=True,
+                        effects_dir=effects_dir,
+                        local_luts=local_luts,
+                        timeout_s=timeout_s,
+                    )
+                    img_path = fx_png
+                elif clip.solid_color is None and clip.fit != "cover":
+                    fitted = asset_root / f"{aid}_fit.png"
+                    _run(
+                        [
+                            _ffmpeg(),
+                            "-hide_banner",
+                            "-y",
+                            "-threads",
+                            "1",
+                            "-i",
+                            str(img_path),
+                            "-vf",
+                            _fit_filter(w, h, clip.fit, spec.output.background),
+                            "-frames:v",
+                            "1",
+                            "-fflags",
+                            "+bitexact",
+                            "-flags:v",
+                            "+bitexact",
+                            "-map_metadata",
+                            "-1",
+                            str(fitted),
+                        ],
+                        timeout_s,
+                    )
+                    img_path = fitted
+                    digest = _sha256_file(fitted)
                 assets[aid] = Asset(id=aid, kind="image", path=img_path.name, sha256=digest, provenance=prov)
                 primary_visual_clips.append(
                     VisualClip(asset_id=aid, start_ms=clip.start_ms, duration_ms=dur, motion=clip.motion)
                 )
+            elif isinstance(clip, ShapeClipSpec):
+                raw_shape = render_shape_clip_png(clip, aid)
+                shape_box_w, shape_box_h = resolve_target_box(
+                    clip_tf, w, h, default_w=clip.width or w, default_h=clip.height or h
+                )
+                s_matte, s_inv, s_feather = resolve_luma_for_clip(
+                    clip, primary_track.z_index, shape_box_w, shape_box_h, aid
+                )
+                fx_png = asset_root / f"{aid}_shape.png"
+                shape_tf = (
+                    clip_tf if clip_tf is not None else TransformSpec(width=clip.width or w, height=clip.height or h)
+                )
+                digest = _prepare_still_clip(
+                    raw_shape,
+                    fx_png,
+                    canvas_w=w,
+                    canvas_h=h,
+                    fit="fill",
+                    bg_hex=spec.output.background,
+                    transform=shape_tf,
+                    filters=combined_filters,
+                    luma_matte_path=s_matte,
+                    luma_invert=s_inv,
+                    luma_feather_px=s_feather,
+                    composite_on_canvas=True,
+                    effects_dir=effects_dir,
+                    local_luts=local_luts,
+                    timeout_s=timeout_s,
+                )
+                prov = Provenance(source="procedural", license="generated")
+                assets[aid] = Asset(id=aid, kind="image", path=fx_png.name, sha256=digest, provenance=prov)
+                primary_visual_clips.append(
+                    VisualClip(asset_id=aid, start_ms=clip.start_ms, duration_ms=dur, motion="none")
+                )
             elif isinstance(clip, VideoClipSpec):
                 if clip.provider is not None:
-                    raise RenderError("provider clips cannot be rendered directly; supply upload_id or asset_name")
-                src_path, digest, source_name = resolve_media(clip.upload_id, clip.asset_name, clip.sha256)
+                    mat = materialize_clip(clip, f"{aid}_prov", box_w, box_h)
+                    src_path = mat.path
+                    digest = mat.sha256
+                    prov = mat.provenance
+                else:
+                    src_path, digest, source_name = resolve_media(clip.upload_id, clip.asset_name, clip.sha256)
+                    prov = Provenance(
+                        source=source_name,
+                        license="user",
+                        upload_id=str(clip.upload_id) if clip.upload_id else None,
+                    )
                 vid_path = src_path
-                if clip.in_ms > 0 or clip.fit != "cover":
+                if clip.in_ms > 0 or clip.fit != "cover" or has_fx:
                     trimmed = asset_root / f"{aid}_trim.mp4"
                     digest = _trim_video_source(
                         src_path,
@@ -683,13 +1289,16 @@ def render_spec_sync(
                         fit=clip.fit,
                         bg_hex=spec.output.background,
                         timeout_s=timeout_s,
+                        transform=clip_tf,
+                        filters=combined_filters or None,
+                        luma_matte_path=matte_path,
+                        luma_invert=matte_inv,
+                        luma_feather_px=matte_feather,
+                        composite_on_canvas=True,
+                        effects_dir=effects_dir,
+                        local_luts=local_luts,
                     )
                     vid_path = trimmed
-                prov = Provenance(
-                    source=source_name,
-                    license="user",
-                    upload_id=str(clip.upload_id) if clip.upload_id else None,
-                )
                 assets[aid] = Asset(id=aid, kind="video", path=vid_path.name, sha256=digest, provenance=prov)
                 primary_visual_clips.append(
                     VisualClip(asset_id=aid, start_ms=clip.start_ms, duration_ms=dur, motion=clip.motion)
@@ -698,6 +1307,7 @@ def render_spec_sync(
                 if not primary_track.muted and not clip.muted and _has_audio_stream(src_path):
                     vaid = f"va_{primary_ti}_{ci}_{clip_counter}"
                     wav_path = asset_root / f"{vaid}.wav"
+                    clip_speed = clip_tf.speed if clip_tf is not None else 1.0
                     wav_digest = _trim_audio_source(
                         src_path,
                         wav_path,
@@ -705,6 +1315,7 @@ def render_spec_sync(
                         duration_ms=dur,
                         sample_rate=sr,
                         channels=ch,
+                        speed=clip_speed,
                         timeout_s=timeout_s,
                     )
                     assets[vaid] = Asset(id=vaid, kind="audio", path=wav_path.name, sha256=wav_digest, provenance=prov)
@@ -723,53 +1334,140 @@ def render_spec_sync(
 
     items.extend(primary_visual_clips)
 
-    # Secondary visual tracks (higher z_index) become deterministic overlays.
-    for sec_ti, sec_track in visual_tracks[1:]:
+    # Secondary visual tracks + shape tracks (ordered by z_index ascending) become deterministic overlays.
+    overlay_tracks = sorted(
+        [
+            *visual_tracks[1:],
+            *[(ti, t) for ti, t in enumerate(spec.tracks) if t.kind == "shape" and not t.muted],
+        ],
+        key=lambda pair: (pair[1].z_index, pair[0]),
+    )
+    for sec_ti, sec_track in overlay_tracks:
         for ci, clip in enumerate(sec_track.clips):
             dur = clip.effective_duration_ms
             clip_counter += 1
-            ov_base = asset_root / f"ov_{sec_ti}_{ci}_{clip_counter}"
+            ov_tag = f"ov_{sec_ti}_{ci}_{clip_counter}"
+            ov_base = asset_root / ov_tag
+            combined_filters = [*sec_track.filters, *getattr(clip, "filters", ())]
+            clip_tf = getattr(clip, "transform", None)
+            x_expr, y_expr = overlay_position_expressions(clip_tf)
+            tr_in = getattr(clip, "transition_in", None)
+            tr_out = getattr(clip, "transition_out", None)
+
             if isinstance(clip, ImageClipSpec):
+                box_w, box_h = resolve_target_box(clip_tf, w, h)
+                matte_path, matte_inv, matte_feather = resolve_luma_for_clip(
+                    clip, sec_track.z_index, box_w, box_h, ov_tag
+                )
                 if clip.provider is not None:
-                    raise RenderError("provider clips cannot be rendered directly; supply upload_id or solid_color")
-                if clip.solid_color is not None:
-                    ov_png = ov_base.with_suffix(".png")
-                    _write_solid_png(ov_png, w, h, clip.solid_color)
-                else:
-                    src_path, _, _ = resolve_media(clip.upload_id, None, clip.sha256)
-                    ov_png = ov_base.with_suffix(".png")
-                    _run(
-                        [
-                            _ffmpeg(),
-                            "-hide_banner",
-                            "-y",
-                            "-threads",
-                            "1",
-                            "-i",
-                            str(src_path),
-                            "-vf",
-                            _fit_filter(w, h, clip.fit, spec.output.background),
-                            "-frames:v",
-                            "1",
-                            "-fflags",
-                            "+bitexact",
-                            "-flags:v",
-                            "+bitexact",
-                            "-map_metadata",
-                            "-1",
-                            str(ov_png),
-                        ],
-                        timeout_s,
+                    mat = materialize_clip(clip, f"{ov_tag}_prov", box_w, box_h)
+                    src_img = mat.path
+                    assets[ov_tag] = Asset(
+                        id=ov_tag, kind="image", path=mat.path.name, sha256=mat.sha256, provenance=mat.provenance
                     )
-                extra_overlays.append((ov_png, clip.start_ms, clip.end_ms, 0, 0, clip.opacity))
+                elif clip.solid_color is not None:
+                    src_img = asset_root / f"{ov_tag}_solid.png"
+                    _write_solid_png(src_img, box_w, box_h, clip.solid_color)
+                else:
+                    src_img, _, _ = resolve_media(clip.upload_id, None, clip.sha256)
+                ov_png = ov_base.with_suffix(".png")
+                _prepare_still_clip(
+                    src_img,
+                    ov_png,
+                    canvas_w=w,
+                    canvas_h=h,
+                    fit=clip.fit,
+                    bg_hex=spec.output.background,
+                    transform=clip_tf,
+                    filters=combined_filters,
+                    luma_matte_path=matte_path,
+                    luma_invert=matte_inv,
+                    luma_feather_px=matte_feather,
+                    composite_on_canvas=False,
+                    effects_dir=effects_dir,
+                    local_luts=local_luts,
+                    timeout_s=timeout_s,
+                )
+                extra_overlays.append(
+                    _OverlayItem(
+                        path=ov_png,
+                        start_ms=clip.start_ms,
+                        end_ms=clip.end_ms,
+                        x_expr=x_expr,
+                        y_expr=y_expr,
+                        opacity=clip.opacity,
+                        is_still=True,
+                        transition_in=tr_in,
+                        transition_out=tr_out,
+                    )
+                )
+            elif isinstance(clip, ShapeClipSpec):
+                raw_shape = render_shape_clip_png(clip, ov_tag)
+                shape_w = clip.width or (clip_tf.width if clip_tf and clip_tf.width else w)
+                shape_h = clip.height or (clip_tf.height if clip_tf and clip_tf.height else h)
+                box_w, box_h = resolve_target_box(clip_tf, w, h, default_w=shape_w, default_h=shape_h)
+                matte_path, matte_inv, matte_feather = resolve_luma_for_clip(
+                    clip, sec_track.z_index, box_w, box_h, ov_tag
+                )
+                shape_tf = (
+                    clip_tf.model_copy(
+                        update={
+                            "width": clip_tf.width if clip_tf.width is not None else shape_w,
+                            "height": clip_tf.height if clip_tf.height is not None else shape_h,
+                        }
+                    )
+                    if clip_tf is not None
+                    else TransformSpec(width=shape_w, height=shape_h)
+                )
+                ov_png = ov_base.with_suffix(".png")
+                _prepare_still_clip(
+                    raw_shape,
+                    ov_png,
+                    canvas_w=w,
+                    canvas_h=h,
+                    fit="fill",
+                    bg_hex=spec.output.background,
+                    transform=shape_tf,
+                    filters=combined_filters,
+                    luma_matte_path=matte_path,
+                    luma_invert=matte_inv,
+                    luma_feather_px=matte_feather,
+                    composite_on_canvas=False,
+                    effects_dir=effects_dir,
+                    local_luts=local_luts,
+                    timeout_s=timeout_s,
+                )
+                extra_overlays.append(
+                    _OverlayItem(
+                        path=ov_png,
+                        start_ms=clip.start_ms,
+                        end_ms=clip.end_ms,
+                        x_expr=x_expr,
+                        y_expr=y_expr,
+                        opacity=clip.opacity,
+                        is_still=True,
+                        transition_in=tr_in,
+                        transition_out=tr_out,
+                    )
+                )
             elif isinstance(clip, VideoClipSpec):
+                box_w, box_h = resolve_target_box(clip_tf, w, h)
                 if clip.provider is not None:
-                    raise RenderError("provider clips cannot be rendered directly; supply upload_id or asset_name")
-                src_path, _, _ = resolve_media(clip.upload_id, clip.asset_name, clip.sha256)
-                ov_mp4 = ov_base.with_suffix(".mp4")
+                    mat = materialize_clip(clip, f"{ov_tag}_prov", box_w, box_h)
+                    src_path = mat.path
+                    assets[ov_tag] = Asset(
+                        id=ov_tag, kind="video", path=mat.path.name, sha256=mat.sha256, provenance=mat.provenance
+                    )
+                else:
+                    src_path, _, _ = resolve_media(clip.upload_id, clip.asset_name, clip.sha256)
+                matte_path, matte_inv, matte_feather = resolve_luma_for_clip(
+                    clip, sec_track.z_index, box_w, box_h, ov_tag
+                )
+                needs_alpha = matte_path is not None or (clip_tf is not None and abs(clip_tf.rotation) > 1e-6)
+                ov_vid = ov_base.with_suffix(".mov" if needs_alpha else ".mp4")
                 _trim_video_source(
                     src_path,
-                    ov_mp4,
+                    ov_vid,
                     in_ms=clip.in_ms,
                     duration_ms=dur,
                     width=w,
@@ -778,8 +1476,28 @@ def render_spec_sync(
                     fit=clip.fit,
                     bg_hex=spec.output.background,
                     timeout_s=timeout_s,
+                    transform=clip_tf,
+                    filters=combined_filters or None,
+                    luma_matte_path=matte_path,
+                    luma_invert=matte_inv,
+                    luma_feather_px=matte_feather,
+                    composite_on_canvas=False,
+                    effects_dir=effects_dir,
+                    local_luts=local_luts,
                 )
-                extra_overlays.append((ov_mp4, clip.start_ms, clip.end_ms, 0, 0, clip.opacity))
+                extra_overlays.append(
+                    _OverlayItem(
+                        path=ov_vid,
+                        start_ms=clip.start_ms,
+                        end_ms=clip.end_ms,
+                        x_expr=x_expr,
+                        y_expr=y_expr,
+                        opacity=clip.opacity,
+                        is_still=False,
+                        transition_in=tr_in,
+                        transition_out=tr_out,
+                    )
+                )
 
     # Audio, caption, text, and motion tracks.
     motion_clips: list[MotionClipSpec] = []
@@ -787,15 +1505,26 @@ def render_spec_sync(
         if track.kind == "audio" and not track.muted:
             for ci, clip in enumerate(track.clips):
                 assert isinstance(clip, AudioClipSpec)
-                if clip.provider is not None:
-                    raise RenderError(
-                        "provider audio clips cannot be rendered directly; supply upload_id, tone_hz, or silence"
-                    )
                 dur = clip.effective_duration_ms
                 clip_counter += 1
                 aid = f"a_{ti}_{ci}_{clip_counter}"
                 wav_path = asset_root / f"{aid}.wav"
-                if clip.tone_hz is not None or clip.silence:
+                if clip.provider is not None:
+                    mat = materialize_clip(clip, f"{aid}_prov", w, h)
+                    digest = _trim_audio_source(
+                        mat.path,
+                        wav_path,
+                        in_ms=clip.in_ms,
+                        duration_ms=dur,
+                        sample_rate=sr,
+                        channels=ch,
+                        fade_in_ms=clip.fade_in_ms,
+                        fade_out_ms=clip.fade_out_ms,
+                        speed=clip.speed,
+                        timeout_s=timeout_s,
+                    )
+                    prov = mat.provenance
+                elif clip.tone_hz is not None or clip.silence:
                     digest = _generate_audio_wav(
                         wav_path,
                         duration_ms=dur,
@@ -818,6 +1547,7 @@ def render_spec_sync(
                         channels=ch,
                         fade_in_ms=clip.fade_in_ms,
                         fade_out_ms=clip.fade_out_ms,
+                        speed=clip.speed,
                         timeout_s=timeout_s,
                     )
                     prov = Provenance(
@@ -841,10 +1571,83 @@ def render_spec_sync(
         elif track.kind == "text":
             for ci, clip in enumerate(track.clips):
                 assert isinstance(clip, TextClipSpec)
-                if clip.style is not None:
+                combined_filters = [*track.filters, *clip.filters]
+                has_overlay_fx = (
+                    clip.style is not None
+                    or clip.transform is not None
+                    or clip.opacity < 1.0
+                    or bool(combined_filters)
+                    or clip.transition_in is not None
+                    or clip.transition_out is not None
+                )
+                if has_overlay_fx:
                     txt_png = asset_root / f"text_{ti}_{ci}.png"
-                    ci_img = render_caption_png(clip.text, clip.style, w, h, txt_png)
-                    extra_overlays.append((ci_img.path, clip.start_ms, clip.end_ms, ci_img.x, ci_img.y, 1.0))
+                    ci_img = render_caption_png(clip.text, clip.style or CaptionStyle(), w, h, txt_png)
+                    out_png = ci_img.path
+                    if clip.transform is not None:
+                        with Image.open(ci_img.path) as im_sz:
+                            tw, th = im_sz.size
+                        txt_tf = clip.transform.model_copy(
+                            update={
+                                "width": clip.transform.width if clip.transform.width is not None else tw,
+                                "height": clip.transform.height if clip.transform.height is not None else th,
+                            }
+                        )
+                        out_png = asset_root / f"text_{ti}_{ci}_fx.png"
+                        _prepare_still_clip(
+                            ci_img.path,
+                            out_png,
+                            canvas_w=w,
+                            canvas_h=h,
+                            fit="fill",
+                            bg_hex=spec.output.background,
+                            transform=txt_tf,
+                            filters=combined_filters,
+                            luma_matte_path=None,
+                            luma_invert=False,
+                            luma_feather_px=0,
+                            composite_on_canvas=False,
+                            effects_dir=effects_dir,
+                            local_luts=local_luts,
+                            timeout_s=timeout_s,
+                        )
+                        x_expr, y_expr = overlay_position_expressions(clip.transform)
+                    else:
+                        if combined_filters:
+                            with Image.open(ci_img.path) as im_sz:
+                                tw, th = im_sz.size
+                            out_png = asset_root / f"text_{ti}_{ci}_fx.png"
+                            _prepare_still_clip(
+                                ci_img.path,
+                                out_png,
+                                canvas_w=w,
+                                canvas_h=h,
+                                fit="fill",
+                                bg_hex=spec.output.background,
+                                transform=TransformSpec(width=tw, height=th),
+                                filters=combined_filters,
+                                luma_matte_path=None,
+                                luma_invert=False,
+                                luma_feather_px=0,
+                                composite_on_canvas=False,
+                                effects_dir=effects_dir,
+                                local_luts=local_luts,
+                                timeout_s=timeout_s,
+                            )
+                        x_expr, y_expr = str(ci_img.x), str(ci_img.y)
+                    extra_overlays.append(
+                        _OverlayItem(
+                            path=out_png,
+                            start_ms=clip.start_ms,
+                            end_ms=clip.end_ms,
+                            x_expr=x_expr,
+                            y_expr=y_expr,
+                            opacity=clip.opacity,
+                            is_still=True,
+                            transition_in=clip.transition_in,
+                            transition_out=clip.transition_out,
+                        )
+                    )
                 else:
                     items.append(
                         Card(
@@ -1128,8 +1931,11 @@ def run(ctx: Context) -> dict:
             work,
             db=db,
             tenant_id=ctx.job.tenant_id,
+            job_id=ctx.job.id,
             data_dir=ctx.settings.data_dir,
             object_store=store,
+            effects_dir=ctx.settings.effects_dir,
+            settings=ctx.settings,
             timeout_s=ctx.timeout,
             progress=lambda f, d: ctx.on_progress(0.1 + 0.8 * f, d),
         )

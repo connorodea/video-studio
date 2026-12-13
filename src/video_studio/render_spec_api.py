@@ -171,20 +171,22 @@ def _owned_render_job(db: Session, tenant_id: uuid.UUID, render_id: uuid.UUID) -
 
 
 def _provider_render_errors(spec: RenderSpec) -> list[ValidationIssue]:
+    from video_studio.provider_materialize import validate_provider_ref
+
     issues: list[ValidationIssue] = []
     for ti, track in enumerate(spec.tracks):
         for ci, clip in enumerate(track.clips):
-            if getattr(clip, "provider", None) is not None:
-                issues.append(
-                    ValidationIssue(
-                        pointer=json_pointer("tracks", ti, "clips", ci, "provider"),
-                        code="provider_render_unsupported",
-                        message=(
-                            "provider clips are supported for estimation only; supply a tenant upload_id, "
-                            "asset_name, solid_color, tone_hz, or silence to render"
-                        ),
+            provider = getattr(clip, "provider", None)
+            if provider is not None:
+                problem = validate_provider_ref(clip.kind, provider)
+                if problem is not None:
+                    issues.append(
+                        ValidationIssue(
+                            pointer=json_pointer("tracks", ti, "clips", ci, "provider"),
+                            code="provider_render_unsupported",
+                            message=problem,
+                        )
                     )
-                )
     return issues
 
 

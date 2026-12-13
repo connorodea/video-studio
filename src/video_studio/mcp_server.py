@@ -2197,7 +2197,7 @@ def build_server(
         spec: dict,
         idempotency_key: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[!-~]+$")] | None = None,
     ) -> dict:
-        """Validate and enqueue a deterministic RenderSpec v1 render job (POST /v1/renders). Uses workspace quota."""
+        """Validate and enqueue a deterministic RenderSpec render job (POST /v1/renders). Uses workspace quota."""
         return make_client().submit_render(spec, idempotency_key=idempotency_key)
 
     @server.tool()
@@ -2298,6 +2298,103 @@ def build_server(
     def retry_destination_delivery(delivery_id: str) -> dict:
         """Trigger an immediate retry for a pending or failed destination delivery receipt."""
         return make_client().retry_destination_delivery(_validate_uuid(delivery_id, "delivery_id"))
+
+    @server.tool()
+    def get_render(
+        render_id: str,
+        wait_s: Annotated[int, Field(ge=0, le=30)] = 0,
+    ) -> dict:
+        """Fetch status, output metadata, and signed download links for one RenderSpec job (GET /v1/renders/{id})."""
+        return make_client().render_job(_validate_uuid(render_id, "render_id"), wait_s=wait_s)
+
+    @server.tool()
+    def list_render_templates(
+        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> list[dict]:
+        """List this tenant's parameterized RenderSpec {{merge}} templates (GET /v1/render-templates)."""
+        return make_client().list_render_templates(limit=limit, offset=offset)
+
+    @server.tool()
+    def create_render_template(
+        name: Annotated[str, Field(min_length=1, max_length=128)],
+        spec_template: dict,
+        description: Annotated[str, Field(max_length=500)] | None = None,
+        variables: list[dict] | None = None,
+    ) -> dict:
+        """Create a tenant-scoped parameterized RenderSpec {{merge}} template (POST /v1/render-templates)."""
+        return make_client().create_render_template(
+            name=name,
+            spec_template=spec_template,
+            description=description,
+            variables=variables,
+        )
+
+    @server.tool()
+    def get_render_template(template_id: str) -> dict:
+        """Fetch one parameterized RenderSpec template (GET /v1/render-templates/{id})."""
+        return make_client().get_render_template(_validate_uuid(template_id, "template_id"))
+
+    @server.tool()
+    def update_render_template(
+        template_id: str,
+        name: Annotated[str, Field(min_length=1, max_length=128)] | None = None,
+        description: Annotated[str, Field(max_length=500)] | None = None,
+        spec_template: dict | None = None,
+        variables: list[dict] | None = None,
+    ) -> dict:
+        """Update a parameterized RenderSpec template and bump its version (PATCH /v1/render-templates/{id})."""
+        return make_client().update_render_template(
+            _validate_uuid(template_id, "template_id"),
+            name=name,
+            description=description,
+            spec_template=spec_template,
+            variables=variables,
+        )
+
+    @server.tool()
+    def delete_render_template(template_id: str) -> dict:
+        """Delete one parameterized RenderSpec template (DELETE /v1/render-templates/{id})."""
+        tid = _validate_uuid(template_id, "template_id")
+        make_client().delete_render_template(tid)
+        return {"deleted": True, "id": tid}
+
+    @server.tool()
+    def preview_render_template(template_id: str, variables: dict | None = None) -> dict:
+        """Dry-run {{merge}} substitution and validate a render template without queuing a job."""
+        return make_client().preview_render_template(_validate_uuid(template_id, "template_id"), variables=variables)
+
+    @server.tool()
+    def render_from_template(
+        template_id: str,
+        variables: dict | None = None,
+        idempotency_key: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[!-~]+$")] | None = None,
+    ) -> dict:
+        """Merge variables into a render template and enqueue one render job (POST /v1/render-templates/{id}/render)."""
+        return make_client().render_from_template(
+            _validate_uuid(template_id, "template_id"),
+            variables=variables,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def batch_render_from_template(
+        template_id: str,
+        rows: list[dict] | None = None,
+        csv_data: str | None = None,
+        name: Annotated[str, Field(min_length=1, max_length=200)] | None = None,
+        strict: bool = False,
+        idempotency_key: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[!-~]+$")] | None = None,
+    ) -> dict:
+        """Stamp JSON rows or CSV through a render template to enqueue batch renders."""
+        return make_client().batch_render_from_template(
+            _validate_uuid(template_id, "template_id"),
+            rows=rows,
+            csv_data=csv_data,
+            name=name,
+            strict=strict,
+            idempotency_key=idempotency_key,
+        )
 
     return server
 

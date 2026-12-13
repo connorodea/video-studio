@@ -183,7 +183,7 @@ uv run video-studio make "How tides work" --open          # live progress, then 
 uv run video-studio ask "How tides work"                  # talk to the agent (--once --json for headless)
 uv run video-studio agent status --json                   # agent control suite: status | tools | conversations | runs | memory | schedules | alerts | costs
 uv run video-studio studio projects list --json           # Studio media, transcript, text-based edits, render, clips, timeline, workflow
-uv run video-studio descript status --json                # Descript-compatible adapter: projects | search | jobs | import | drive | agent | export | publish | handoff
+uv run video-studio publish-adapter status --json          # Studio publish & media compatibility adapter: projects | search | jobs | import | drive | agent | export | publish | handoff
 uv run video-studio presets list --json                   # saved presets and brand kits: list | show | create | update | delete
 uv run video-studio scripts create "How tides work"       # generate a script without starting a job
 uv run video-studio estimate "How tides work" --json      # dry-run quota, duration and cost estimate
@@ -208,6 +208,7 @@ uv run video-studio renders init --preset vertical -o spec.json  # declarative r
 uv run video-studio ingest transform --upload-id <id> --cfr-proxy --json  # ingest media transforms (docs/DESTINATIONS.md)
 uv run video-studio serve list --json                         # durable Serve asset registry: list | show | render | delete
 uv run video-studio destinations list --json                  # tenant delivery destinations: list | create | show | update | delete | deliveries | delivery | retry
+uv run video-studio render-templates list --json                # parameterized {{merge}} templates: list | create | show | update | delete | preview | render | batch
 uv run video-studio production plan --help                  # five local agents plan a video sequence
 uv run video-studio budget summary --json                   # provider budget reservations, caps, and reconciliation
 uv run video-studio anim brief --job-dir DIR --topic "How a toilet flushes"   # cartoon plan stages: brief | research | cast | script | shotplan

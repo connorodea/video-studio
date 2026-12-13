@@ -80,6 +80,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "batches": "RENDER",
     "render": "RENDER",
     "renders": "RENDER",
+    "render-templates": "RENDER",
     "dlq": "RENDER",
     # STUDIO
     "studio": "STUDIO",

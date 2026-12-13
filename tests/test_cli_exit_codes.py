@@ -28,6 +28,21 @@ def _mock_client(monkeypatch, handler):
     monkeypatch.setattr(cli, "_client", _factory)
 
 
+def _parse_cli_error_json(stderr: str) -> dict:
+    """Extract the single CLI JSON error payload from stderr, tolerating structured httpx log lines."""
+    errors: list[dict] = []
+    for raw_line in stderr.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        doc = json.loads(line)
+        if isinstance(doc, dict) and "logger" in doc and "level" in doc and "exitCode" not in doc:
+            continue
+        errors.append(doc)
+    assert len(errors) == 1, f"expected exactly 1 CLI JSON error payload on stderr, got {errors!r} (raw={stderr!r})"
+    return errors[0]
+
+
 def test_voices_empty_returns_exit_ok_in_human_and_json_modes(monkeypatch, capsys):
     _mock_client(monkeypatch, lambda _req: httpx.Response(200, json=[]))
 
@@ -70,7 +85,7 @@ def test_login_failure_returns_consistent_semantic_exit_codes(monkeypatch, capsy
     assert rc_json == expected_rc
     captured = capsys.readouterr()
     assert captured.out == ""
-    err = json.loads(captured.err)
+    err = _parse_cli_error_json(captured.err)
     assert err["exitCode"] == expected_rc
 
 
@@ -109,7 +124,7 @@ def test_main_http_error_dispatch_returns_semantic_exit_codes(monkeypatch, capsy
     assert cli.main(["--json", "jobs"]) == expected_rc
     captured = capsys.readouterr()
     assert captured.out == ""
-    err = json.loads(captured.err)
+    err = _parse_cli_error_json(captured.err)
     assert err["exitCode"] == expected_rc
     assert err["status"] == status
 
@@ -138,5 +153,5 @@ def test_main_non_http_exception_dispatch_exit_codes(monkeypatch, capsys, exc, e
     assert cli.main(["--json", "jobs"]) == expected_rc
     captured = capsys.readouterr()
     assert captured.out == ""
-    err = json.loads(captured.err)
+    err = _parse_cli_error_json(captured.err)
     assert err["exitCode"] == expected_rc

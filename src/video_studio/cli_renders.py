@@ -34,8 +34,9 @@ def build_starter_spec(
     *,
     name: str | None = None,
     duration_ms: int = 3000,
+    with_fx: bool = False,
 ) -> dict[str, Any]:
-    """Build a valid, self-contained deterministic RenderSpec v1 dictionary for `preset`."""
+    """Build a valid, self-contained deterministic RenderSpec v1 (or v2 FX when ``with_fx=True``) dict."""
     if preset not in PRESETS:
         raise ValueError(f"unknown preset {preset!r}; choose from {', '.join(PRESETS)}")
     if duration_ms < 1000 or duration_ms > 600_000:
@@ -47,8 +48,8 @@ def build_starter_spec(
     card_ms = min(1200, half)
     fade_ms = min(150, duration_ms // 4)
     title = name or f"Starter {preset} render"
-    return {
-        "schema_version": "1",
+    spec: dict[str, Any] = {
+        "schema_version": "2" if with_fx else "1",
         "name": title,
         "seed": 42,
         "output": {
@@ -152,6 +153,31 @@ def build_starter_spec(
             }
         ],
     }
+    if with_fx:
+        spec["tracks"][0]["clips"][0]["filters"] = [{"name": "vignette", "strength": 0.4}]
+        spec["tracks"].append(
+            {
+                "id": "badge",
+                "kind": "shape",
+                "z_index": 15,
+                "clips": [
+                    {
+                        "id": "badge_pill",
+                        "kind": "shape",
+                        "shape": "pill",
+                        "width": min(420, width - 40),
+                        "height": 84,
+                        "fill_color": "#22DD88",
+                        "start_ms": 0,
+                        "duration_ms": card_ms,
+                        "transform": {"anchor": "top_center", "y": 80},
+                        "transition_in": {"type": "fade", "duration_ms": 200},
+                        "transition_out": {"type": "slide_up", "duration_ms": 200},
+                    }
+                ],
+            }
+        )
+    return spec
 
 
 def _emit_json(data: Any, *, pretty: bool = False) -> None:
@@ -485,7 +511,12 @@ def _schema(args: argparse.Namespace) -> int:
 def _init(args: argparse.Namespace) -> int:
     from video_studio import cli
 
-    spec = build_starter_spec(args.preset, name=args.name, duration_ms=args.duration_ms)
+    spec = build_starter_spec(
+        args.preset,
+        name=args.name,
+        duration_ms=args.duration_ms,
+        with_fx=bool(getattr(args, "with_fx", False)),
+    )
     if args.output is not None:
         _check_output_file(args.output, allow_existing=bool(args.force or args.yes))
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -539,6 +570,7 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("-o", "--output", type=Path, help="destination JSON file (omit to print to stdout)")
     p.add_argument("--name", help="optional render title recorded in the starter spec")
     p.add_argument("--duration-ms", type=int, default=3000, help="starter render duration in ms (default: 3000)")
+    p.add_argument("--with-fx", action="store_true", help="emit a v2 starter spec with spatial FX, shape, and filter")
     p.add_argument("--force", action="store_true", help="overwrite an existing output file")
     p.add_argument("--yes", action="store_true", help="non-interactive alias for --force when overwriting")
     p.add_argument("--json", action="store_true", help="emit one JSON document on stdout")

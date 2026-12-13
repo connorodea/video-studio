@@ -989,6 +989,60 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             json={"id": "d1", "name": "prod-s3", "kind": "s3", "config": {"bucket": "b"}, "enabled": True},
         )
 
+    # Parameterized render templates
+    if path == "/v1/render-templates":
+        tpl = {
+            "id": "tpl1",
+            "name": "Promo Short",
+            "description": "Promo blueprint",
+            "version": 1,
+            "spec_template": {"schema_version": "2", "tracks": []},
+            "variables": [{"name": "title", "type": "string", "required": True}],
+            "created_at": "2026-12-10T00:00:00Z",
+            "updated_at": "2026-12-10T00:00:00Z",
+        }
+        return httpx.Response(200 if method == "GET" else 201, json=[tpl] if method == "GET" else tpl)
+    if path.startswith("/v1/render-templates/"):
+        if path.endswith("/preview"):
+            return httpx.Response(
+                200,
+                json={
+                    "template_id": "tpl1",
+                    "template_version": 1,
+                    "spec": {"schema_version": "2", "tracks": []},
+                    "validation": {"valid": True, "errors": []},
+                },
+            )
+        if path.endswith("/render"):
+            return httpx.Response(202, json=job_obj)
+        if path.endswith("/batch"):
+            return httpx.Response(
+                202,
+                json={
+                    "id": "rtb1",
+                    "template_id": "tpl1",
+                    "name": "Promo Batch",
+                    "queued_count": 1,
+                    "rejected_count": 0,
+                    "rows": [{"row": 0, "status": "queued", "job_id": job_obj["id"], "error": None}],
+                },
+            )
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={
+                "id": "tpl1",
+                "name": "Promo Short",
+                "description": "Promo blueprint",
+                "version": 2 if method == "PATCH" else 1,
+                "spec_template": {"schema_version": "2", "tracks": []},
+                "variables": [{"name": "title", "type": "string", "required": True}],
+                "created_at": "2026-12-10T00:00:00Z",
+                "updated_at": "2026-12-10T00:00:00Z",
+            },
+        )
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -1566,6 +1620,21 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("destinations deliveries", lambda f: ["destinations", "deliveries", "d1", "--json"]),
     ("destinations delivery", lambda f: ["destinations", "delivery", "dl1", "--json"]),
     ("destinations retry", lambda f: ["destinations", "retry", "dl1", "--json"]),
+    # Parameterized render templates
+    ("render-templates list", lambda f: ["render-templates", "list", "--json"]),
+    (
+        "render-templates create",
+        lambda f: ["render-templates", "create", str(f["render_spec"]), "--name", "Promo Short", "--json"],
+    ),
+    ("render-templates show", lambda f: ["render-templates", "show", "tpl1", "--json"]),
+    (
+        "render-templates update",
+        lambda f: ["render-templates", "update", "tpl1", "--name", "Promo Updated", "--json"],
+    ),
+    ("render-templates delete", lambda f: ["render-templates", "delete", "tpl1", "--yes", "--json"]),
+    ("render-templates preview", lambda f: ["render-templates", "preview", "tpl1", "--var", "title=Hi", "--json"]),
+    ("render-templates render", lambda f: ["render-templates", "render", "tpl1", "--var", "title=Hi", "--json"]),
+    ("render-templates batch", lambda f: ["render-templates", "batch", "tpl1", str(f["template_rows"]), "--json"]),
 ]
 
 
@@ -1623,6 +1692,8 @@ def sweep_env(monkeypatch, tmp_path):
     glossary_file.write_text(json.dumps([{"src": "K8s", "tgt": "K8s"}]), encoding="utf-8")
     render_spec_file = tmp_path / "render-spec.json"
     render_spec_file.write_text(json.dumps({"schema_version": "1", "tracks": []}), encoding="utf-8")
+    template_rows_file = tmp_path / "template-rows.json"
+    template_rows_file.write_text(json.dumps([{"title": "Hi"}]), encoding="utf-8")
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     return {
@@ -1639,6 +1710,7 @@ def sweep_env(monkeypatch, tmp_path):
         "shot_mp4": tmp_path / "shot.mp4",
         "glossary": glossary_file,
         "render_spec": render_spec_file,
+        "template_rows": template_rows_file,
         "frame_png": tmp_path / "frame.png",
         "out": out_dir,
         "preview": tmp_path / "preview.png",

@@ -280,3 +280,11 @@ the model to send that caption's present words.
 | `GET /v1/destinations/{destination_id}/deliveries` | none | Listing destination delivery receipts is exposed via the CLI (`destinations deliveries`) and MCP (`list_destination_deliveries`). |
 | `GET /v1/destinations/deliveries/{delivery_id}` | none | Inspecting a destination delivery receipt stays on the CLI (`destinations delivery`) and HTTP API. |
 | `POST /v1/destinations/deliveries/{delivery_id}/retry` | none | Retrying a destination delivery is driven via the CLI (`destinations retry`) and MCP (`retry_destination_delivery`). |
+| `POST /v1/render-templates` | none | Creating parameterized RenderSpec merge templates is driven via the CLI (`render-templates create`) and MCP (`create_render_template`). |
+| `GET /v1/render-templates` | none | Listing parameterized RenderSpec merge templates is exposed via the CLI (`render-templates list`) and MCP (`list_render_templates`). |
+| `GET /v1/render-templates/{template_id}` | none | Inspecting one parameterized RenderSpec template is exposed via the CLI (`render-templates show`) and MCP (`get_render_template`). |
+| `PATCH /v1/render-templates/{template_id}` | none | Updating a parameterized RenderSpec template is driven via the CLI (`render-templates update`) and MCP (`update_render_template`). |
+| `DELETE /v1/render-templates/{template_id}` | none | Deleting a parameterized RenderSpec template is driven via the CLI (`render-templates delete`) and MCP (`delete_render_template`). |
+| `POST /v1/render-templates/{template_id}/preview` | none | Dry-run merge preview and RenderSpec validation is driven via the CLI (`render-templates preview`) and MCP (`preview_render_template`). |
+| `POST /v1/render-templates/{template_id}/render` | none | Stamping one deterministic render from a template is driven via the CLI (`render-templates render`) and MCP (`render_from_template`). |
+| `POST /v1/render-templates/{template_id}/batch` | none | Stamping a JSON/CSV batch of renders from a template is driven via the CLI (`render-templates batch`) and MCP (`batch_render_from_template`). |

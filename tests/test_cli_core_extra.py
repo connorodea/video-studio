@@ -420,7 +420,15 @@ def test_jobs_show_download_rejects_unfinished_job(mock_api, capsys, tmp_path):
     assert rc == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    err = json.loads(captured.err)["error"]
+    err_docs = [
+        doc
+        for line in captured.err.splitlines()
+        if line.strip()
+        for doc in (json.loads(line),)
+        if not (isinstance(doc, dict) and "logger" in doc and "level" in doc and "error" not in doc)
+    ]
+    assert len(err_docs) == 1, f"expected 1 CLI error JSON on stderr, got {err_docs!r}"
+    err = err_docs[0]["error"]
     assert err["code"] == "job_not_succeeded"
 
 

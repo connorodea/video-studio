@@ -848,6 +848,14 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("list_destination_deliveries", {}, "destination_id"),
         ("list_destination_deliveries", {"destination_id": valid_uuid}, "job_id"),
         ("retry_destination_delivery", {}, "delivery_id"),
+        # Declarative RenderSpec renders and parameterized merge templates
+        ("get_render", {}, "render_id"),
+        ("get_render_template", {}, "template_id"),
+        ("update_render_template", {"name": "Renamed"}, "template_id"),
+        ("delete_render_template", {}, "template_id"),
+        ("preview_render_template", {}, "template_id"),
+        ("render_from_template", {}, "template_id"),
+        ("batch_render_from_template", {"rows": [{"title": "Hi"}]}, "template_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

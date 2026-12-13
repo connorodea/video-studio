@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **187 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **196 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -192,13 +192,22 @@ The server registers **187 tools** (expanded from the original 46). Every REST r
 | `GET /v1/creative/batches/{batch_id}` | `get_creative_batch` | Covered |
 | `POST /v1/creative/batches/{batch_id}/cancel` | `cancel_creative_batch` | Covered |
 
-### Declarative RenderSpec Renders
+### Declarative RenderSpec Renders & Templates
 
 | REST Route | MCP Tool | Status |
 |---|---|---|
 | `POST /v1/renders/validate` | `validate_render_spec` | Covered |
 | `POST /v1/renders/estimate` | `estimate_render_spec` | Covered |
 | `POST /v1/renders` | `create_render` | Covered |
+| `GET /v1/renders/{render_id}` | `get_render` | Covered |
+| `GET /v1/render-templates` | `list_render_templates` | Covered |
+| `POST /v1/render-templates` | `create_render_template` | Covered |
+| `GET /v1/render-templates/{template_id}` | `get_render_template` | Covered |
+| `PATCH /v1/render-templates/{template_id}` | `update_render_template` | Covered |
+| `DELETE /v1/render-templates/{template_id}` | `delete_render_template` | Covered |
+| `POST /v1/render-templates/{template_id}/preview` | `preview_render_template` | Covered |
+| `POST /v1/render-templates/{template_id}/render` | `render_from_template` | Covered |
+| `POST /v1/render-templates/{template_id}/batch` | `batch_render_from_template` | Covered |
 
 ### Ingest Transforms, Serve Asset Registry & Tenant Destinations
 
