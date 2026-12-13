@@ -656,7 +656,7 @@ def build_server(
             Field(description="fal.ai model quality tier: 'standard', 'high', or 'ultra'."),
         ] = None,
     ) -> dict:
-        """Queue a batch of videos across topics; supports reusing saved presets/brand kits, custom templates, visual styles and quality tiers."""
+        """Queue a batch of videos across topics with presets, custom templates, visual styles, and quality tiers."""
         pid = _validate_uuid(preset_id, "preset_id") if preset_id is not None else None
         bkid = _validate_uuid(brand_kit_id, "brand_kit_id") if brand_kit_id is not None else None
         cfid = _validate_uuid(caption_font, "caption_font") if caption_font is not None else None
