@@ -342,19 +342,6 @@
       "title": "Implement feedback optimization and public API",
       "updated": "2026-10-22"
     },
-    "VS-09-011": {
-      "evidence": "Closed 2026-12-12: pytest tests/intel 82 passed on main 7eb39a6; criteria met per audit",
-      "linear_id": "",
-      "note": "closed from In Review/In Progress via inreview-audit 2026-12-12",
-      "phase": "P8",
-      "priority": "P1",
-      "prs": [
-        318
-      ],
-      "status": "Done",
-      "title": "Port channel and topic intelligence core package (format_spec, topic_demand, niche_research, cohort)",
-      "updated": "2026-12-12"
-    },
     "VS-12-001": {
       "evidence": "Closed 2026-12-12: pytest tests/test_youtube_contract.py tests/test_youtube.py 24 passed on main 7eb39a6; criteria met per audit",
       "linear_id": "",
