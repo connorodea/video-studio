@@ -2227,6 +2227,58 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json={"remix_id": "rmx_0123456789abcdef", "deleted": True})
         return httpx.Response(200, json=gallery_remix)
 
+    # Trend & idea research / Intel (VS-09-008)
+    if path.startswith("/v1/intel/"):
+        intel_report = {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "source_provider": "youtube_data_api_v3",
+            "source_license": "official_api",
+            "queries": ["woodworking tips"],
+            "quota_units_used": 100,
+            "suggestions": [],
+            "candidates": [],
+            "created_at": "2026-11-11T00:00:00Z",
+        }
+        if path == "/v1/intel/trends":
+            return httpx.Response(
+                201 if method == "POST" else 200, json=intel_report if method == "POST" else [intel_report]
+            )
+        if path.startswith("/v1/intel/trends/"):
+            return httpx.Response(204) if method == "DELETE" else httpx.Response(200, json=intel_report)
+        if path == "/v1/intel/outliers":
+            return httpx.Response(
+                201 if method == "POST" else 200, json=intel_report if method == "POST" else [intel_report]
+            )
+        if path.startswith("/v1/intel/outliers/"):
+            return httpx.Response(204) if method == "DELETE" else httpx.Response(200, json=intel_report)
+        if path == "/v1/intel/reference":
+            return httpx.Response(
+                200,
+                json={
+                    "video_id": "dQw4w9WgXcQ",
+                    "title": "Sample Reference",
+                    "channel_title": "Workshop",
+                    "views": 120000,
+                    "duration_s": 180,
+                    "quota_units_used": 1,
+                    "chapters": [],
+                },
+            )
+        if path == "/v1/intel/quota":
+            return httpx.Response(
+                200,
+                json={
+                    "utc_day": "2026-11-11",
+                    "key_source": "tenant",
+                    "units_used": 10,
+                    "units_reserved": 0,
+                    "units_left": 990,
+                    "daily_limit": 1000,
+                },
+            )
+        if path == "/v1/intel/youtube-key":
+            return httpx.Response(204)
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -3275,6 +3327,31 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         "integrations subscriptions test",
         lambda _f: ["integrations", "subscriptions", "test", "sub_1", "--yes", "--json"],
     ),
+    # Trend & idea research / Intel (VS-09-008)
+    ("intel trends suggest", lambda _f: ["intel", "trends", "suggest", "woodworking tips", "--json"]),
+    ("intel trends list", lambda _f: ["intel", "trends", "list", "--json"]),
+    (
+        "intel trends show",
+        lambda _f: ["intel", "trends", "show", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "intel trends delete",
+        lambda _f: ["intel", "trends", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    ("intel outliers discover", lambda _f: ["intel", "outliers", "discover", "woodworking tips", "--json"]),
+    ("intel outliers list", lambda _f: ["intel", "outliers", "list", "--json"]),
+    (
+        "intel outliers show",
+        lambda _f: ["intel", "outliers", "show", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "intel outliers delete",
+        lambda _f: ["intel", "outliers", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    ("intel reference", lambda _f: ["intel", "reference", "dQw4w9WgXcQ", "--json"]),
+    ("intel quota", lambda _f: ["intel", "quota", "--json"]),
+    ("intel youtube-key set", lambda f: ["intel", "youtube-key", "set", "--key-file", str(f["token"]), "--json"]),
+    ("intel youtube-key clear", lambda _f: ["intel", "youtube-key", "clear", "--yes", "--json"]),
 ]
 
 

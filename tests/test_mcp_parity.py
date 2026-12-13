@@ -941,6 +941,17 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("delete_trend_report", {}, "report_id"),
         ("get_outlier_report", {}, "report_id"),
         ("delete_outlier_report", {}, "report_id"),
+        # Multi-speaker dialogues (VS-10-011)
+        ("get_dialogue", {}, "dialogue_id"),
+        ("update_dialogue", {"title": "Updated"}, "dialogue_id"),
+        ("delete_dialogue", {}, "dialogue_id"),
+        ("render_dialogue", {}, "dialogue_id"),
+        # Motion-graphics scenes (VS-10-009)
+        ("get_motion_graphics_scene", {}, "scene_id"),
+        ("update_motion_graphics_scene", {"name": "Updated"}, "scene_id"),
+        ("delete_motion_graphics_scene", {}, "scene_id"),
+        ("preview_motion_graphics_scene", {}, "scene_id"),
+        ("render_motion_graphics_scene", {}, "scene_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

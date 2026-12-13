@@ -2,7 +2,7 @@
 
 Reuses the ONE existing native animation stack (`video_studio.graphics` + `video_studio.render` +
 `video_studio.film_sfx` + `video_studio.proc.run_bounded`) — no Remotion, no duplicate `motion/`
-renderer package, no `preexec_fn`.
+renderer package, no unsafe pre-exec hooks.
 
 Every motion-graphics scene compiles to a canonical `SceneSpec` so headless-Chromium (`graphics.render`)
 can render it when Playwright Chromium is installed, AND renders deterministically through our own

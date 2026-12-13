@@ -297,7 +297,7 @@ def _reference(args: argparse.Namespace) -> int:
     as_json = cli_output.is_json(args)
     with _quiet_http(as_json):
         try:
-            meta = cli._client().intel_reference(args.url)
+            meta = cli._client().intel_reference(args.video_url)
         except (ClientError, httpx.HTTPError) as exc:
             return _failed(exc)
     if as_json:
@@ -457,7 +457,7 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=_outliers_delete)
 
     p = g.add_parser("reference", help="Inspect one YouTube reference video's metadata and chapters")
-    p.add_argument("url", metavar="URL_OR_ID", help="YouTube watch/youtu.be/Shorts URL or 11-character video ID")
+    p.add_argument("video_url", metavar="URL_OR_ID", help="YouTube watch/youtu.be/Shorts URL or 11-character video ID")
     p.set_defaults(func=_reference)
 
     p = g.add_parser("quota", help="Show this tenant's daily YouTube Data API quota usage")
