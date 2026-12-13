@@ -1346,6 +1346,10 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         "budget reconcile",
         lambda f: ["budget", "reconcile", "res1", "--usd", "0.01", "--note", "confirmed", "--yes", "--json"],
     ),
+    # Quality scorecard and publish gate (VS-15-007)
+    ("scorecard show", lambda f: ["scorecard", "show", "j1", "--json"]),
+    ("scorecard run", lambda f: ["scorecard", "run", "j1", "--json"]),
+    ("scorecard verdict", lambda f: ["scorecard", "verdict", "j1", "reject", "--yes", "--json"]),
     # Self-serve auth & billing status/plans
     (
         "signup",
