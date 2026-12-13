@@ -55,6 +55,9 @@ localize = [
     "spacy>=3.8,<4",
     "uharfbuzz>=0.40",
 ]
+segment = [
+    "rembg[cpu]>=2.0.65",
+]
 
 [dependency-groups]
 dev = [

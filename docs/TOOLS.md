@@ -47,3 +47,15 @@ Pure-CPU Pillow/NumPy image utilities (no GPU or paid external APIs):
 | `coordinate-find` | image | Locate pixel and normalized percent coordinates (with bounding boxes and match scores) of a target RGB color or template patch inside an image. |
 | `speech-bubble` | image | Draw a speech or thought bubble with an angled tail and auto-wrapped text on an input image or transparent canvas. |
 | `image-board` | image | Compose multiple input images into a grid moodboard with configurable columns, tile dimensions, gutters, padding, rounded corners, optional header title, and per-tile captions. |
+
+## Segmentation & Background Removal (`video_studio.tools.segment`)
+
+Hosted-first (`fal`/`replicate` via BiRefNet MIT and Meta SAM 2 Apache-2.0) with optional local `rembg` (`segment` extra). Non-commercial weights (such as BRIA RMBG-2.0) are explicitly refused.
+
+| Tool | Category | Description |
+|---|---|---|
+| `bg-remove-image` | image | Remove image background to transparent PNG/WebP, solid composite, and optional grayscale alpha mask. |
+| `bg-remove-product` | image | Isolate a product cutout with tight crop, margin/square canvas, optional drop or contact shadow, and white/transparent/custom background. |
+| `bg-remove-video` | video | Per-frame video matting with motion-adaptive temporal smoothing (ProRes 4444 `.mov`, VP9 WebM alpha, or H.264 composite preserving audio). |
+| `video-mask` | video | Promptable video object tracking & segmentation (SAM 2 Apache-2.0) from click points and/or bounding boxes (`masks.json` + mask video). |
+| `text-behind-subject` | video | Render styled text and/or overlay graphics sandwiched between background and segmented foreground subject for images and videos. |

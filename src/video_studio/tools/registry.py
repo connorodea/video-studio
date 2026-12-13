@@ -22,6 +22,11 @@ TOOLS: dict[str, str] = {
     "coordinate-find": "video_studio.tools.image_basic:CoordinateFindTool",
     "speech-bubble": "video_studio.tools.image_basic:SpeechBubbleTool",
     "image-board": "video_studio.tools.image_basic:ImageBoardTool",
+    "bg-remove-image": "video_studio.tools.segment:BgRemoveImageTool",
+    "bg-remove-product": "video_studio.tools.segment:BgRemoveProductTool",
+    "bg-remove-video": "video_studio.tools.segment:BgRemoveVideoTool",
+    "video-mask": "video_studio.tools.segment:VideoMaskTool",
+    "text-behind-subject": "video_studio.tools.segment:TextBehindSubjectTool",
 }
 # fmt: on
 
