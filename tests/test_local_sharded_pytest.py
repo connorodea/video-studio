@@ -120,7 +120,7 @@ def test_settings_vs_env_file_blocks_live_dotenv_leak(tmp_path: Path):
             [
                 "VS_OPENROUTER_API_KEY=sk-or-live-secret",
                 "VS_ANTHROPIC_API_KEY=sk-ant-live-secret",
-                "VS_STRIPE_SECRET_KEY=sk_live_secret",
+                "VS_STRIPE_SECRET_KEY=sk_test_dotenv_secret",
                 "VS_FISH_API_KEY=fish-live-secret",
                 "VS_AGENT_ENABLED=true",
             ]
