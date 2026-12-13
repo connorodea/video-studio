@@ -1534,7 +1534,7 @@
       "id": "VS-09-004",
       "phase": "P8",
       "title": "Google Drive folder automation",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P3",
       "owner": "",
       "dependencies": [
@@ -1543,7 +1543,7 @@
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWj2xjr6WrWvC",
-      "evidence": "",
+      "evidence": "Ported PR #265 gdrive_automation.py (drive.file scope only, SSRF guard, SQLite WAL) + added AES-256-GCM tenant-bound token encryption, 15 REST endpoints (/v1/gdrive/* in gdrive_api.py) with TenantMediaLibrary + Upload + Job integration and explicit-approval multipart writeback, 15 Client methods, video-studio gdrive CLI group (cli_gdrive.py), 11 MCP tools (253 total), docs/API.md + docs/CLI.md + docs/CLI_REFERENCE.md + docs/MCP.md + README.md + llms.py. Verified with VS_ENV_FILE=/dev/null VS_GATE_REMOTE=0: ruff check+format clean, alembic check clean, 95 passed (gdrive unit+API real 9:16 ffprobe MP4+CLI+MCP+migrations+security+docs+route-auth+GraphQL), 478 passed (CLI catalog/Whop-help/JSON-sweep/groups/exit-codes).",
       "acceptance": [
         "A watched Drive folder creates jobs for new videos and writes results back to an output folder",
         "Uses the drive.file scope only",

@@ -3457,6 +3457,7 @@ from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.film_api import router as _film_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
 from video_studio.gallery_api import router as _gallery_router  # noqa: E402
+from video_studio.gdrive_api import router as _gdrive_router  # noqa: E402
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
 from video_studio.illustrated_api import router as _illustrated_router  # noqa: E402
 from video_studio.ingest_transforms import router as _ingest_transforms_router  # noqa: E402
@@ -3498,6 +3499,7 @@ app.include_router(_clips_router)
 app.include_router(_asset_router)
 app.include_router(_media_library_router)
 app.include_router(_broll_router())
+app.include_router(_gdrive_router)
 app.include_router(_auth_router)
 app.include_router(_brand_kit_router)
 app.include_router(_team_router)

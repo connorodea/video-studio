@@ -311,6 +311,11 @@ MUSIC_VIDEO_TOOLS = {
     "get_music_video_lyrics",
     "render_music_video",
 }
+GDRIVE_TOOLS = {
+    "list_gdrive_connections", "get_gdrive_connection", "list_gdrive_watches", "get_gdrive_watch",
+    "create_gdrive_watch", "update_gdrive_watch", "delete_gdrive_watch", "sync_gdrive_watch",
+    "list_gdrive_items", "get_gdrive_item", "writeback_gdrive_item",
+}  # fmt: skip
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -344,6 +349,7 @@ TOOLS = (
     | INTEL_TOOLS
     | PUBLIC_TOOLS
     | MUSIC_VIDEO_TOOLS
+    | GDRIVE_TOOLS
 )
 
 

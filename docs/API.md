@@ -4484,3 +4484,95 @@ Responses: `200` — JSON `LyricsDataOut`, `application/x-subrip` (`srt`), or `t
 Queue a `kind: "music_video"` render job (`202 JobOut`, supports `Idempotency-Key`, enforces tenant concurrency and monthly render quotas). Optional body overrides: `fps`, `cut_every_n_beats`, `start_beat`, `transition`, `caption_style`, `caption_font`, `caption_emoji`, `resync_lyrics`. The worker renders a canonical 1080x1920 H.264 + AAC MP4 with beat-aligned scene cuts, full song audio, and burned-in ASR-timed lyric captions, plus `beats.json`, `lyrics.json`, `captions.srt`, `captions.vtt`, `timeline.json`, and `verify.json`.
 
 Responses: `202` — `JobOut`; `404` — unknown or cross-tenant resource; `409` — active render job or idempotency conflict; `422` — invalid options; `429` — quota or concurrency limit; `503` — storage or queue unavailable.
+
+## Google Drive folder automation (`drive.file` least-privilege)
+
+### `POST /v1/gdrive/oauth/authorize-url`
+
+Build a PKCE `S256` Google OAuth 2.0 authorization URL locked strictly to the least-privilege `https://www.googleapis.com/auth/drive.file` scope (with optional identity scopes `openid`, `email`, `profile`). Sets `include_granted_scopes=false` and rejects any broader Drive scope (`drive`, `drive.readonly`, `drive.metadata*`, `drive.appdata`, `drive.scripts`, etc.) or non-HTTPS `redirect_uri` with `422`.
+
+Responses: `200` — `{"authorize_url": "...", "scopes": [...]}`; `422` — invalid scope, redirect URI, state, or PKCE challenge.
+
+### `POST /v1/gdrive/connections`
+
+Save a tenant-supplied Google Drive OAuth connection after verifying least-privilege `drive.file` scopes (and optionally verifying the token live against Google's `tokeninfo` endpoint when `verify_remote_scopes: true`). Tokens are encrypted at rest with AES-256-GCM bound to the tenant ID and are never returned in responses.
+
+Responses: `201` — `DriveConnectionOut` (metadata only, no tokens); `422` — empty token or disallowed/missing `drive.file` scope; `502` — upstream Google `tokeninfo` error.
+
+### `GET /v1/gdrive/connections`
+
+List this tenant's Google Drive OAuth connections (metadata only; tokens are never returned).
+
+Responses: `200` — array of `DriveConnectionOut`.
+
+### `GET /v1/gdrive/connections/{connection_id}`
+
+Inspect one tenant-owned Google Drive OAuth connection (metadata only).
+
+Responses: `200` — `DriveConnectionOut`; `404` — unknown or cross-tenant connection ID.
+
+### `PATCH /v1/gdrive/connections/{connection_id}`
+
+Rotate OAuth access/refresh tokens for a tenant-owned Google Drive connection and re-verify least-privilege `drive.file` scopes.
+
+Responses: `200` — updated `DriveConnectionOut`; `404` — unknown or cross-tenant connection ID; `422` — invalid token or forbidden scope.
+
+### `DELETE /v1/gdrive/connections/{connection_id}`
+
+Delete a tenant-owned Google Drive OAuth connection and its cascading folder watches.
+
+Responses: `200` — `{"deleted": true, "connection_id": "..."}`; `404` — unknown or cross-tenant connection ID.
+
+### `POST /v1/gdrive/watches`
+
+Create a watched Google Drive input/output folder pair referencing an owned connection. Enforces `input_folder_id != output_folder_id`, Drive ID sanitization, valid `template`, `voice`, and `clips_count` (`1..10`), and derives quota limits from the tenant's active plan.
+
+Responses: `201` — `DriveWatchOut`; `404` — unknown or cross-tenant `connection_id`; `422` — identical input/output folder IDs, invalid Drive ID, or invalid template/voice.
+
+### `GET /v1/gdrive/watches`
+
+List this tenant's watched Google Drive folder pairs.
+
+Responses: `200` — array of `DriveWatchOut`.
+
+### `GET /v1/gdrive/watches/{watch_id}`
+
+Inspect one tenant-owned Google Drive folder watch.
+
+Responses: `200` — `DriveWatchOut`; `404` — unknown or cross-tenant watch ID.
+
+### `PATCH /v1/gdrive/watches/{watch_id}`
+
+Update a watched folder pair's `name`, `template`, `voice` (or `clear_voice: true`), `clips_count`, or `paused` state.
+
+Responses: `200` — updated `DriveWatchOut`; `404` — unknown or cross-tenant watch ID; `422` — no fields supplied or invalid settings.
+
+### `DELETE /v1/gdrive/watches/{watch_id}`
+
+Delete a tenant-owned Google Drive folder watch.
+
+Responses: `200` — `{"deleted": true, "watch_id": "..."}`; `404` — unknown or cross-tenant watch ID.
+
+### `POST /v1/gdrive/watches/{watch_id}/sync`
+
+Poll the watched Drive `input_folder_id` using the tenant's `drive.file` OAuth credentials, skip `studio_generated=true` outputs and previously processed revisions idempotently, stream new videos within the tenant plan's upload cap, validate and catalog them via the tenant media library, and queue render jobs. Requires `rights_attested: true`.
+
+Responses: `200` — `DriveWatchCycleOut`; `404` — unknown or cross-tenant watch ID; `422` — missing rights attestation or disallowed scope; `502` — upstream Google Drive API error.
+
+### `GET /v1/gdrive/items`
+
+List Google Drive sync items for the authenticated tenant, optionally filtered by query parameter `watch_id`.
+
+Responses: `200` — array of `DriveSyncItemOut`; `404` — `watch_id` belongs to another tenant or does not exist.
+
+### `GET /v1/gdrive/items/{item_id}`
+
+Inspect one tenant-owned Google Drive sync item, including its state, associated `job_id`, and any written-back Drive file IDs.
+
+Responses: `200` — `DriveSyncItemOut`; `404` — unknown or cross-tenant item ID.
+
+### `POST /v1/gdrive/items/{item_id}/writeback`
+
+Upload a succeeded job's rendered `output.mp4` (plus optional `captions.srt` and provenance `manifest.json`) into the watch's `output_folder_id` via multipart Drive v3 upload tagged with `appProperties.studio_generated="true"`. Requires explicit approval (`approved: true`).
+
+Responses: `200` — `DriveWritebackOut`; `404` — unknown or cross-tenant sync item or associated job; `409` — associated job is not `succeeded` or `output.mp4` is missing; `422` — `approved` is not `true` or scope check failed; `502` — upstream Google Drive API error.

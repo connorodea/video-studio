@@ -2086,3 +2086,29 @@ video-studio music-videos delete <music_video_id> [--yes] [--json]
 
 - Requires rights-attested tenant music (`video-studio media upload song.wav --category music --rights-attested`) or a licensed track from the effects library.
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
+
+## Google Drive folder automation (`video-studio gdrive`)
+
+Connect a tenant-owned Google Drive OAuth account restricted strictly to the least-privilege `https://www.googleapis.com/auth/drive.file` scope, watch an input/output folder pair to automatically catalog and queue jobs for new videos, and write finished renders back to the output folder after explicit approval (`/v1/gdrive/*`):
+
+```bash
+video-studio gdrive authorize-url --client-id <id> --redirect-uri https://app.example.com/callback --state <csrf> --code-challenge <pkce> [--json]
+video-studio gdrive connections create --token-file ~/.config/gdrive.tok [--refresh-token-file ~/.config/gdrive.ref] [--email ops@example.com] [--verify-remote-scopes] [--json]
+video-studio gdrive connections list [--json]
+video-studio gdrive connections show <connection_id> [--json]
+video-studio gdrive connections update <connection_id> --token-stdin [--verify-remote-scopes] [--json]
+video-studio gdrive connections delete <connection_id> [--yes] [--json]
+video-studio gdrive watches create --connection-id <conn_id> --input-folder <in_id> --output-folder <out_id> [--name "Daily Intake"] [--template bold] [--clips 3] [--json]
+video-studio gdrive watches list [--json]
+video-studio gdrive watches show <watch_id> [--json]
+video-studio gdrive watches update <watch_id> [--name NAME] [--template bold] [--pause|--resume] [--json]
+video-studio gdrive watches delete <watch_id> [--yes] [--json]
+video-studio gdrive watches sync <watch_id> [--verify-remote-scopes] [--license-basis customer-owned] [--json]
+video-studio gdrive items list [--watch-id <watch_id>] [--json]
+video-studio gdrive items show <item_id> [--json]
+video-studio gdrive items writeback <item_id> --approve [--no-captions] [--include-manifest] [--verify-remote-scopes] [--json]
+```
+
+- OAuth tokens are never passed in argv: supply `--token-file PATH` or `--token-stdin`.
+- Writeback requires explicit approval (`--approve` or `--yes` in non-interactive/JSON mode).
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.

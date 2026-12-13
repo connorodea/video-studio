@@ -4587,3 +4587,207 @@ class Client:
                 headers=headers,
             )
         )
+
+    # ---------- Google Drive folder automation (VS-09-004) ----------
+
+    def gdrive_authorize_url(
+        self,
+        *,
+        client_id: str,
+        redirect_uri: str,
+        state: str,
+        code_challenge: str,
+        scopes: list[str] | None = None,
+        access_type: str = "offline",
+        prompt: str = "consent",
+    ) -> dict:
+        """Build a PKCE S256 Google OAuth authorize URL locked to drive.file."""
+        body: dict = {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "state": state,
+            "code_challenge": code_challenge,
+            "access_type": access_type,
+            "prompt": prompt,
+        }
+        if scopes is not None:
+            body["scopes"] = list(scopes)
+        return self._check(self.http.post("/v1/gdrive/oauth/authorize-url", json=body))
+
+    def gdrive_connections(self) -> list[dict]:
+        """List this tenant's Google Drive OAuth connections (no tokens)."""
+        return self._check(self.http.get("/v1/gdrive/connections"))
+
+    def gdrive_connection(self, connection_id: str) -> dict:
+        """Fetch one tenant-owned Google Drive OAuth connection."""
+        return self._check(self.http.get(f"/v1/gdrive/connections/{quote(str(connection_id), safe='')}"))
+
+    def create_gdrive_connection(
+        self,
+        *,
+        access_token: str,
+        granted_scopes: list[str] | None = None,
+        refresh_token: str | None = None,
+        account_email: str | None = None,
+        connection_id: str | None = None,
+        verify_remote_scopes: bool = False,
+    ) -> dict:
+        """Save a tenant-supplied Google Drive OAuth connection (drive.file scope only)."""
+        body: dict = {
+            "access_token": access_token,
+            "verify_remote_scopes": verify_remote_scopes,
+        }
+        if granted_scopes is not None:
+            body["granted_scopes"] = list(granted_scopes)
+        if refresh_token is not None:
+            body["refresh_token"] = refresh_token
+        if account_email is not None:
+            body["account_email"] = account_email
+        if connection_id is not None:
+            body["connection_id"] = connection_id
+        return self._check(self.http.post("/v1/gdrive/connections", json=body))
+
+    def update_gdrive_connection(
+        self,
+        connection_id: str,
+        *,
+        access_token: str,
+        granted_scopes: list[str] | None = None,
+        refresh_token: str | None = None,
+        verify_remote_scopes: bool = False,
+    ) -> dict:
+        """Rotate OAuth tokens for a tenant-owned Google Drive connection."""
+        body: dict = {
+            "access_token": access_token,
+            "verify_remote_scopes": verify_remote_scopes,
+        }
+        if granted_scopes is not None:
+            body["granted_scopes"] = list(granted_scopes)
+        if refresh_token is not None:
+            body["refresh_token"] = refresh_token
+        return self._check(self.http.patch(f"/v1/gdrive/connections/{quote(str(connection_id), safe='')}", json=body))
+
+    def delete_gdrive_connection(self, connection_id: str) -> dict:
+        """Delete a tenant-owned Google Drive connection and cascading watches."""
+        return self._check(self.http.delete(f"/v1/gdrive/connections/{quote(str(connection_id), safe='')}"))
+
+    def gdrive_watches(self) -> list[dict]:
+        """List this tenant's watched Google Drive folder pairs."""
+        return self._check(self.http.get("/v1/gdrive/watches"))
+
+    def gdrive_watch(self, watch_id: str) -> dict:
+        """Fetch one tenant-owned Google Drive folder watch."""
+        return self._check(self.http.get(f"/v1/gdrive/watches/{quote(str(watch_id), safe='')}"))
+
+    def create_gdrive_watch(
+        self,
+        *,
+        connection_id: str,
+        input_folder_id: str,
+        output_folder_id: str,
+        name: str = "Drive Watch",
+        template: str = "bold",
+        voice: str | None = None,
+        clips_count: int = 3,
+    ) -> dict:
+        """Create a watched input/output Google Drive folder pair."""
+        body: dict = {
+            "connection_id": connection_id,
+            "input_folder_id": input_folder_id,
+            "output_folder_id": output_folder_id,
+            "name": name,
+            "template": template,
+            "clips_count": clips_count,
+        }
+        if voice is not None:
+            body["voice"] = voice
+        return self._check(self.http.post("/v1/gdrive/watches", json=body))
+
+    def update_gdrive_watch(
+        self,
+        watch_id: str,
+        *,
+        name: str | None = None,
+        template: str | None = None,
+        voice: str | None = None,
+        clear_voice: bool = False,
+        clips_count: int | None = None,
+        paused: bool | None = None,
+    ) -> dict:
+        """Update settings or paused state on a watched Google Drive folder pair."""
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if template is not None:
+            body["template"] = template
+        if clear_voice:
+            body["clear_voice"] = True
+        elif voice is not None:
+            body["voice"] = voice
+        if clips_count is not None:
+            body["clips_count"] = clips_count
+        if paused is not None:
+            body["paused"] = paused
+        return self._check(self.http.patch(f"/v1/gdrive/watches/{quote(str(watch_id), safe='')}", json=body))
+
+    def delete_gdrive_watch(self, watch_id: str) -> dict:
+        """Delete a tenant-owned Google Drive folder watch."""
+        return self._check(self.http.delete(f"/v1/gdrive/watches/{quote(str(watch_id), safe='')}"))
+
+    def sync_gdrive_watch(
+        self,
+        watch_id: str,
+        *,
+        verify_remote_scopes: bool = False,
+        rights_attested: bool = True,
+        license_basis: str = "customer-owned",
+        attested_by: str | None = None,
+    ) -> dict:
+        """Poll a watched Drive input folder, validate/catalog new videos, and queue jobs."""
+        body: dict = {
+            "verify_remote_scopes": verify_remote_scopes,
+            "rights_attested": rights_attested,
+            "license_basis": license_basis,
+        }
+        if attested_by is not None:
+            body["attested_by"] = attested_by
+        return self._check(
+            self.http.post(
+                f"/v1/gdrive/watches/{quote(str(watch_id), safe='')}/sync",
+                json=body,
+                timeout=300,
+            )
+        )
+
+    def gdrive_items(self, *, watch_id: str | None = None) -> list[dict]:
+        """List Google Drive sync items for this tenant, optionally filtered by watch_id."""
+        params = {"watch_id": watch_id} if watch_id is not None else None
+        return self._check(self.http.get("/v1/gdrive/items", params=params))
+
+    def gdrive_item(self, item_id: str) -> dict:
+        """Fetch one tenant-owned Google Drive sync item."""
+        return self._check(self.http.get(f"/v1/gdrive/items/{quote(str(item_id), safe='')}"))
+
+    def writeback_gdrive_item(
+        self,
+        item_id: str,
+        *,
+        approved: bool = True,
+        include_captions: bool = True,
+        include_manifest_json: bool = False,
+        verify_remote_scopes: bool = False,
+    ) -> dict:
+        """Upload a succeeded job's rendered outputs back into the watched Drive output folder."""
+        body = {
+            "approved": approved,
+            "include_captions": include_captions,
+            "include_manifest_json": include_manifest_json,
+            "verify_remote_scopes": verify_remote_scopes,
+        }
+        return self._check(
+            self.http.post(
+                f"/v1/gdrive/items/{quote(str(item_id), safe='')}/writeback",
+                json=body,
+                timeout=300,
+            )
+        )
