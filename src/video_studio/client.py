@@ -699,7 +699,7 @@ class Client:
             body["project_id"] = project_id
         return self._check(self.http.post("/v1/agent/conversations", json=body))
 
-    def agent_conversations(self, *, limit: int = 50) -> list:
+    def agent_conversations(self, limit: int = 50) -> list:
         return self._check(self._get("/v1/agent/conversations", params={"limit": limit}))
 
     def agent_conversation(self, conversation_id: str) -> dict:
@@ -709,18 +709,18 @@ class Client:
     def agent_send_message(self, conversation_id: str, text: str, *, wait: bool = False) -> dict:
         cid = quote(conversation_id, safe="")
         params = {"wait": "true" if wait else "false"}
-        timeout = 180 if wait else 30
+        timeout = 300 if wait else 30
         return self._check(
             self.http.post(
                 f"/v1/agent/conversations/{cid}/messages", params=params, json={"text": text}, timeout=timeout
             )
         )
 
-    def agent_events_page(self, conversation_id: str, *, after: int = 0, limit: int = 200) -> list:
+    def agent_events_page(self, conversation_id: str, after: int = 0, limit: int = 200) -> list:
         cid = quote(conversation_id, safe="")
         return self._check(self._get(f"/v1/agent/conversations/{cid}/events", params={"after": after, "limit": limit}))
 
-    def agent_runs(self, conversation_id: str, *, limit: int = 50) -> list:
+    def agent_runs(self, conversation_id: str, limit: int = 50) -> list:
         cid = quote(conversation_id, safe="")
         return self._check(self._get(f"/v1/agent/conversations/{cid}/runs", params={"limit": limit}))
 
@@ -729,16 +729,22 @@ class Client:
         rid = quote(run_id, safe="")
         return self._check(self.http.post(f"/v1/agent/conversations/{cid}/runs/{rid}/interrupt"))
 
+    def agent_interrupt(self, conversation_id: str, run_id: str) -> dict:
+        return self.agent_interrupt_run(conversation_id, run_id)
+
     def agent_steer_run(self, conversation_id: str, run_id: str, text: str) -> dict:
         cid = quote(conversation_id, safe="")
         rid = quote(run_id, safe="")
         return self._check(self.http.post(f"/v1/agent/conversations/{cid}/runs/{rid}/steer", json={"text": text}))
 
+    def agent_steer(self, conversation_id: str, run_id: str, text: str) -> dict:
+        return self.agent_steer_run(conversation_id, run_id, text)
+
     def agent_answer_run(self, conversation_id: str, run_id: str, approve: bool, *, wait: bool = False) -> dict:
         cid = quote(conversation_id, safe="")
         rid = quote(run_id, safe="")
         params = {"wait": "true" if wait else "false"}
-        timeout = 180 if wait else 30
+        timeout = 300 if wait else 30
         return self._check(
             self.http.post(
                 f"/v1/agent/conversations/{cid}/runs/{rid}/answer",
@@ -748,16 +754,19 @@ class Client:
             )
         )
 
-    def agent_actions(self, conversation_id: str, *, run_id: str | None = None, limit: int = 100) -> list:
+    def agent_actions(self, conversation_id: str, run_id: str | None = None, limit: int = 100) -> list:
         cid = quote(conversation_id, safe="")
         params: dict = {"limit": limit}
         if run_id is not None:
             params["run_id"] = run_id
         return self._check(self._get(f"/v1/agent/conversations/{cid}/actions", params=params))
 
-    def agent_outcomes_list(self, conversation_id: str, *, limit: int = 50) -> list:
+    def agent_outcomes_list(self, conversation_id: str, limit: int = 50) -> list:
         cid = quote(conversation_id, safe="")
         return self._check(self._get(f"/v1/agent/conversations/{cid}/outcomes", params={"limit": limit}))
+
+    def agent_outcomes_page(self, conversation_id: str, limit: int = 50) -> list:
+        return self.agent_outcomes_list(conversation_id, limit=limit)
 
     def agent_cancel_outcome(self, conversation_id: str, outcome_id: str) -> dict:
         cid = quote(conversation_id, safe="")
@@ -772,82 +781,95 @@ class Client:
         cid = quote(conversation_id, safe="")
         return self._check(self.http.put(f"/v1/agent/conversations/{cid}/tool-modes", json={"modes": modes}))
 
-    def agent_tools(self, *, conversation_id: str | None = None) -> list:
+    def agent_tools(self, conversation_id: str | None = None) -> list:
         params = {"conversation_id": conversation_id} if conversation_id is not None else None
         return self._check(self._get("/v1/agent/tools", params=params))
 
-    def agent_costs(self, *, month: str | None = None) -> dict:
+    def agent_costs(self, month: str | None = None) -> dict:
         params = {"month": month} if month is not None else None
         return self._check(self._get("/v1/agent/costs", params=params))
 
-    def agent_trace_list(self, conversation_id: str, *, limit: int = 20) -> list:
+    def agent_trace_list(self, conversation_id: str, limit: int = 20) -> list:
         cid = quote(conversation_id, safe="")
         return self._check(self._get(f"/v1/agent/conversations/{cid}/trace", params={"limit": limit}))
+
+    def agent_trace_page(self, conversation_id: str, limit: int = 20) -> list:
+        return self.agent_trace_list(conversation_id, limit=limit)
 
     def agent_memory_list(self) -> list:
         return self._check(self._get("/v1/agent/memory"))
 
+    def agent_memory(self) -> list:
+        return self.agent_memory_list()
+
     def agent_memory_add(self, text: str) -> dict:
         return self._check(self.http.post("/v1/agent/memory", json={"text": text}))
+
+    def agent_add_memory(self, text: str) -> dict:
+        return self.agent_memory_add(text)
 
     def agent_memory_delete(self, note_id: str) -> dict:
         nid = quote(note_id, safe="")
         return self._check(self.http.delete(f"/v1/agent/memory/{nid}"))
 
+    def agent_delete_memory(self, note_id: str) -> dict:
+        return self.agent_memory_delete(note_id)
+
     def agent_schedule_create(self, body: dict) -> dict:
         return self._check(self.http.post("/v1/agent/schedules", json=body))
 
-    def agent_schedules(self, *, limit: int = 50) -> list:
+    def agent_create_schedule(self, body: dict) -> dict:
+        return self.agent_schedule_create(body)
+
+    def agent_schedules(self, limit: int = 50) -> list:
         return self._check(self._get("/v1/agent/schedules", params={"limit": limit}))
 
     def agent_schedule(self, schedule_id: str) -> dict:
         sid = quote(schedule_id, safe="")
         return self._check(self._get(f"/v1/agent/schedules/{sid}"))
 
-    def agent_schedule_pause(self, schedule_id: str) -> dict:
+    def agent_schedule_action(self, schedule_id: str, action: str) -> dict:
         sid = quote(schedule_id, safe="")
-        return self._check(self.http.post(f"/v1/agent/schedules/{sid}/pause"))
+        return self._check(self.http.post(f"/v1/agent/schedules/{sid}/{action}"))
+
+    def agent_schedule_pause(self, schedule_id: str) -> dict:
+        return self.agent_schedule_action(schedule_id, "pause")
 
     def agent_schedule_resume(self, schedule_id: str) -> dict:
-        sid = quote(schedule_id, safe="")
-        return self._check(self.http.post(f"/v1/agent/schedules/{sid}/resume"))
+        return self.agent_schedule_action(schedule_id, "resume")
 
     def agent_schedule_cancel(self, schedule_id: str) -> dict:
-        sid = quote(schedule_id, safe="")
-        return self._check(self.http.post(f"/v1/agent/schedules/{sid}/cancel"))
+        return self.agent_schedule_action(schedule_id, "cancel")
 
-    def agent_schedule_occurrences(self, schedule_id: str, *, limit: int = 50) -> list:
+    def agent_schedule_occurrences(self, schedule_id: str, limit: int = 50) -> list:
         sid = quote(schedule_id, safe="")
         return self._check(self._get(f"/v1/agent/schedules/{sid}/occurrences", params={"limit": limit}))
 
-    def agent_alerts(self, *, unread: bool = False, limit: int = 50) -> list:
-        params: dict = {"limit": limit}
-        if unread:
-            params["unread"] = "true"
-        return self._check(self._get("/v1/agent/alerts", params=params))
+    def agent_alerts(self, unread: bool = False, limit: int = 50) -> list:
+        return self._check(self._get("/v1/agent/alerts", params={"unread": str(unread).lower(), "limit": limit}))
 
     def agent_alert_read(self, alert_id: str) -> dict:
         aid = quote(alert_id, safe="")
         return self._check(self.http.post(f"/v1/agent/alerts/{aid}/read"))
 
-    # ---------- core extra parity (presets, scripts, translations, voicebox, billing, estimate) ----------
+    def agent_read_alert(self, alert_id: str) -> dict:
+        return self.agent_alert_read(alert_id)
+
+    # ---------- core extra parity (presets, scripts, translations, voicebox, billing, estimate) & mcp parity ----------
 
     def preset(self, preset_id: str) -> dict:
         return self._check(self._get(f"/v1/presets/{quote(preset_id, safe='')}"))
 
     def update_preset(self, preset_id: str, *, name: str | None = None, config: dict | None = None) -> dict:
-        body: dict = {}
-        if name is not None:
-            body["name"] = name
-        if config is not None:
-            body["config"] = config
+        body = {k: v for k, v in (("name", name), ("config", config)) if v is not None}
         return self._check(self.http.patch(f"/v1/presets/{quote(preset_id, safe='')}", json=body))
 
     def create_script(self, topic: str, script: str | None = None) -> dict:
-        body: dict = {"topic": topic}
-        if script is not None:
-            body["script"] = script
+        body = {"topic": topic, **({"script": script} if script is not None else {})}
         return self._check(self.http.post("/v1/scripts", json=body, timeout=120))
+
+    def write_script(self, topic: str, script: str | None = None) -> dict:
+        return self.create_script(topic, script=script)
 
     def translate_job(
         self,
@@ -940,10 +962,37 @@ class Client:
         """Publish an immutable creative element revision (POST /v1/creative/elements)."""
         return self._check(self.http.post("/v1/creative/elements", json=manifest))
 
-    def resolve_creative_element(self, library_id: str, design_id: str, revision: int, body: dict) -> dict:
-        """Resolve a saved creative element revision with optional overrides."""
+    def save_creative_element(self, manifest: dict) -> dict:
+        """Publish an immutable creative element revision (POST /v1/creative/elements)."""
+        return self.upload_creative_element(manifest)
+
+    def resolve_creative_element(
+        self,
+        library_id: str,
+        design_id: str,
+        revision: int,
+        body_or_sha256: dict | str | None = None,
+        values: dict | None = None,
+        *,
+        sha256: str | None = None,
+        body: dict | None = None,
+    ) -> dict:
+        """Resolve a saved creative element revision with optional overrides.
+
+        Accepts either `(library_id, design_id, revision, body_dict)` or
+        `(library_id, design_id, revision, sha256, values=...)`.
+        """
         path = "/".join(quote(str(part), safe="") for part in (library_id, design_id, revision))
-        return self._check(self.http.post(f"/v1/creative/elements/{path}/resolve", json=body))
+        if body is not None:
+            payload = body
+        elif isinstance(body_or_sha256, dict):
+            payload = body_or_sha256
+        else:
+            digest = sha256 if sha256 is not None else body_or_sha256
+            payload = {"sha256": digest}
+            if values is not None:
+                payload["values"] = values
+        return self._check(self.http.post(f"/v1/creative/elements/{path}/resolve", json=payload))
 
     def get_upload(self, upload_id: str) -> dict:
         """Read one upload's state, including received_bytes for resuming (GET /v1/uploads/{id})."""
