@@ -287,6 +287,16 @@ INTEL_TOOLS = {
     "inspect_reference_video",
     "get_research_quota",
 }
+LONGFORM_TOOLS = {
+    "get_longform_policy",
+    "list_longform_templates",
+    "validate_longform_job",
+    "create_longform_job",
+    "list_longform_jobs",
+    "get_longform_job",
+    "cancel_longform_job",
+    "get_longform_verify",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -318,6 +328,7 @@ TOOLS = (
     | GALLERY_TOOLS
     | INTEGRATION_TOOLS
     | INTEL_TOOLS
+    | LONGFORM_TOOLS
 )
 
 

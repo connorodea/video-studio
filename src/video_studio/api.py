@@ -940,6 +940,20 @@ def create_job(
     resolved_tpl_pair = None
     if body.source_upload_id is None:
         resolved_tpl_pair = _resolve_template_obj(db, tenant_id, body.template)
+        _tpl_obj = resolved_tpl_pair[1]
+        if _tpl_obj.allows_longform or _tpl_obj.is_landscape:
+            from video_studio.longform import LongformPlanRestrictionError, validate_template_and_plan_for_longform
+            from video_studio.usage import plan_for
+
+            try:
+                validate_template_and_plan_for_longform(
+                    _tpl_obj,
+                    plan_for(db.get(Tenant, tenant_id), get_settings()),
+                    origin="tenant",
+                    require_longform_template=False,
+                )
+            except LongformPlanRestrictionError as exc:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
     _check_voice(db, tenant_id, body.voice)
     style_snapshot = _resolve_job_visual_style_and_tier(db, tenant_id, body)
     if body.webhook_url is not None:
@@ -1069,6 +1083,20 @@ def estimate_job(body: JobCreate, tenant_id: TenantId, db: DbSession) -> JobEsti
     resolved_tpl_pair = None
     if body.source_upload_id is None:
         resolved_tpl_pair = _resolve_template_obj(db, tenant_id, body.template)
+        _tpl_obj = resolved_tpl_pair[1]
+        if _tpl_obj.allows_longform or _tpl_obj.is_landscape:
+            from video_studio.longform import LongformPlanRestrictionError, validate_template_and_plan_for_longform
+            from video_studio.usage import plan_for
+
+            try:
+                validate_template_and_plan_for_longform(
+                    _tpl_obj,
+                    plan_for(db.get(Tenant, tenant_id), get_settings()),
+                    origin="tenant",
+                    require_longform_template=False,
+                )
+            except LongformPlanRestrictionError as exc:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
     _check_voice(db, tenant_id, body.voice)
     _resolve_job_visual_style_and_tier(db, tenant_id, body)
     if body.webhook_url is not None:
@@ -3463,6 +3491,7 @@ from video_studio.ingest_transforms import router as _ingest_transforms_router  
 from video_studio.intel_api import router as _intel_router  # noqa: E402
 from video_studio.job_events import build_router as _build_job_events_router  # noqa: E402
 from video_studio.localize_api import build_router as _localize_router  # noqa: E402
+from video_studio.longform_api import router as _longform_router  # noqa: E402
 from video_studio.media_library_api import router as _media_library_router  # noqa: E402
 from video_studio.model3d_api import router as _model3d_router  # noqa: E402
 from video_studio.motion_graphics_api import router as _motion_graphics_router  # noqa: E402
@@ -3545,6 +3574,7 @@ app.include_router(_transcript_cuts_router())
 app.include_router(_demo_capture_router)
 app.include_router(_gallery_router)
 app.include_router(_intel_router)
+app.include_router(_longform_router)
 
 # Native job representations are already used by Studio clients. The compatibility API has its own base.
 app.add_exception_handler(DescriptHTTPError, descript_http_error)

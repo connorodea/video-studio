@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **338 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **346 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -550,6 +550,19 @@ The server registers **338 tools** (expanded from the original 46). Every REST r
 | `DELETE /v1/intel/outliers/{report_id}` | `delete_outlier_report` | Covered |
 | `GET /v1/intel/reference` | `inspect_reference_video` | Covered |
 | `GET /v1/intel/quota` | `get_research_quota` | Covered |
+
+### Long-Form 16:9 Jobs (Orientation & Plan Limits)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/longform/policy` | `get_longform_policy` | Covered |
+| `GET /v1/longform/templates` | `list_longform_templates` | Covered |
+| `POST /v1/longform/validate` | `validate_longform_job` | Covered |
+| `POST /v1/longform/jobs` | `create_longform_job` | Covered |
+| `GET /v1/longform/jobs` | `list_longform_jobs` | Covered |
+| `GET /v1/longform/jobs/{job_id}` | `get_longform_job` | Covered |
+| `POST /v1/longform/jobs/{job_id}/cancel` | `cancel_longform_job` | Covered |
+| `GET /v1/longform/jobs/{job_id}/verify` | `get_longform_verify` | Covered |
 
 ### Intentionally Excluded Routes
 

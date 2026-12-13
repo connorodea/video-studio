@@ -18,7 +18,7 @@ from video_studio.providers.base import ProviderError
 from video_studio.providers.budget import ReconcileOutcome, Reservation
 from video_studio.render import RenderError
 from video_studio.storage import DOWNLOADABLE, available_downloads, job_dir
-from video_studio.usage import CREATIVE_RENDER_KIND, MAGIC_CLIP_KIND, TIMELINE_RENDER_KIND
+from video_studio.usage import CREATIVE_RENDER_KIND, LONGFORM_JOB_KIND, MAGIC_CLIP_KIND, TIMELINE_RENDER_KIND
 
 log = logging.getLogger(__name__)
 
@@ -1414,13 +1414,163 @@ def _job_providers(
     return replace(providers, tts=tts, director=director)
 
 
-def _with_custom_script(providers: Providers, text: str) -> Providers:
+def _with_custom_script(providers: Providers, text: str, *, longform: bool = False) -> Providers:
     """The user's script replaces the script provider. The director would rewrite it, so it does not run."""
     from dataclasses import replace
 
-    from video_studio.script_text import CustomScriptProvider
+    from video_studio.script_text import (
+        LONGFORM_MAX_SCRIPT_CHARS,
+        LONGFORM_MAX_SENTENCES,
+        MAX_SCRIPT_CHARS,
+        MAX_SENTENCES,
+        CustomScriptProvider,
+    )
 
-    return replace(providers, script=CustomScriptProvider(text), director=None)
+    return replace(
+        providers,
+        script=CustomScriptProvider(
+            text,
+            max_chars=LONGFORM_MAX_SCRIPT_CHARS if longform else MAX_SCRIPT_CHARS,
+            max_sentences=LONGFORM_MAX_SENTENCES if longform else MAX_SENTENCES,
+        ),
+        director=None,
+    )
+
+
+def _run_longform_job(
+    job: Job,
+    settings: Settings,
+    directory: Path,
+    on_progress,
+    providers: Providers | None = None,
+) -> dict:
+    """Execute a long-form 16:9 job (chaptered pilot or canonical 16:9 timeline pipeline) under plan limits."""
+    import json
+
+    from video_studio.channels import ChannelConfig
+    from video_studio.db import Tenant
+    from video_studio.longform import (
+        LongformPlanRestrictionError,
+        LongformValidationError,
+        effective_max_duration_s,
+        validate_template_and_plan_for_longform,
+    )
+    from video_studio.longform_pilot import (
+        LongformCancelledError,
+        LongformPilotBrief,
+        build_longform_package,
+    )
+    from video_studio.pilot import PilotError
+    from video_studio.templates import Look, Template
+    from video_studio.usage import plan_for
+
+    opts = job.options or {}
+    lf = opts.get("longform")
+    if not isinstance(lf, dict):
+        raise RenderError("longform job metadata is missing")
+
+    with session_scope() as db:
+        tenant = db.get_one(Tenant, job.tenant_id)
+        plan = plan_for(tenant, settings)
+
+    tpl_raw = opts.get("_longform_template") or opts.get("_custom_template")
+    if not isinstance(tpl_raw, dict):
+        raise RenderError("longform template snapshot is missing")
+    template = Template.model_validate(tpl_raw)
+
+    target_duration_s = lf.get("target_duration_s")
+    try:
+        outcome = validate_template_and_plan_for_longform(
+            template,
+            plan,
+            origin=str(lf.get("template_origin") or "longform_builtin"),
+            requested_orientation=lf.get("orientation"),
+            requested_duration_s=int(target_duration_s) if target_duration_s is not None else None,
+            require_longform_template=True,
+        )
+    except (LongformValidationError, LongformPlanRestrictionError) as exc:
+        raise RenderError(str(exc)) from exc
+
+    mode = str(lf.get("mode") or "pipeline")
+    if mode == "chapters":
+        brief_raw = lf.get("brief")
+        if not isinstance(brief_raw, dict):
+            raise RenderError("chaptered longform job is missing brief")
+        brief = LongformPilotBrief.model_validate(brief_raw)
+        ch_cfg_raw = lf.get("channel_config") or {
+            "audience": "General educational audience",
+            "niche": "Long-form explainers",
+            "format": "long",
+            "duration_s": min(brief.max_duration_s, outcome.effective_max_duration_s),
+            "series": [{"key": brief.series, "title": brief.series.replace("-", " ").title()}],
+            "calls_to_action": [],
+            "disclosures": {"synthetic_media": False, "made_for_kids": False, "description_notice": ""},
+        }
+        channel_cfg = ChannelConfig.model_validate(ch_cfg_raw)
+        fps = int(lf.get("fps") or 30)
+        try:
+            manifest = build_longform_package(
+                channel_cfg,
+                brief,
+                directory,
+                channel_slug=str(lf.get("channel_slug") or "longform"),
+                fps=fps,
+                timeout_s=settings.render_timeout_s,
+                plan=plan,
+                is_cancelled=lambda: _cancel_requested(job.id),
+                on_progress=on_progress,
+            )
+        except LongformCancelledError as exc:
+            raise Cancelled("longform") from exc
+        except PilotError as exc:
+            raise RenderError(str(exc)) from exc
+
+        verify_path = directory / "verify.json"
+        verify_data = json.loads(verify_path.read_text(encoding="utf-8"))
+        verify_data["template"] = template.id
+        verify_data["plan"] = plan.name
+        verify_data["max_video_seconds"] = plan.max_video_seconds
+        verify_data["effective_max_duration_s"] = outcome.effective_max_duration_s
+        verify_data["chapter_reuse"] = manifest.get("chapter_reuse", {})
+        verify_path.write_text(json.dumps(verify_data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return verify_data
+
+    # Canonical timeline/pipeline mode (16:9 long-form template through pipeline.run_pipeline)
+    eff_max_ms = effective_max_duration_s(template, plan) * 1000
+    if target_duration_s is not None:
+        eff_max_ms = min(eff_max_ms, int(target_duration_s) * 1000)
+
+    look = Look(
+        transition=opts.get("transition", "auto"),
+        effects=opts.get("effects", True),
+        music=opts.get("music"),
+    )
+    active_providers = providers or _job_providers(settings, template, job.tenant_id, opts, job_id=job.id)
+    if opts.get("script"):
+        active_providers = _with_custom_script(active_providers, opts["script"], longform=True)
+
+    summary = run_pipeline(
+        job.topic,
+        directory,
+        active_providers,
+        settings,
+        on_stage=lambda s: _set(job.id, stage=s),
+        is_cancelled=lambda: _cancel_requested(job.id),
+        on_progress=on_progress,
+        template=template,
+        max_duration_ms=eff_max_ms,
+        look=look,
+        tenant_id=job.tenant_id,
+        job_id=job.id,
+    )
+    summary["template"] = template.id
+    summary["plan"] = plan.name
+    summary["max_video_seconds"] = plan.max_video_seconds
+    summary["effective_max_duration_s"] = outcome.effective_max_duration_s
+    summary["longform"] = True
+    verify_path = directory / "verify.json"
+    verify_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return summary
 
 
 def _with_dialogue_script(providers: Providers, payload: dict) -> Providers:
@@ -1741,19 +1891,29 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
             magic_clip = job.kind == MAGIC_CLIP_KIND
             transcript_cut = job.kind == "transcript_cut"
             broll_compose = job.kind == "broll_compose"
+            longform = job.kind == LONGFORM_JOB_KIND
             uploaded = (
                 (not dub)
                 and (not magic_clip)
                 and (not transcript_cut)
                 and (not broll_compose)
+                and (not longform)
                 and job.source_upload_id is not None
             )
-            studio = job.kind not in ("video", "dub", MAGIC_CLIP_KIND, "transcript_cut", "broll_compose")
+            studio = job.kind not in (
+                "video",
+                "dub",
+                MAGIC_CLIP_KIND,
+                "transcript_cut",
+                "broll_compose",
+                LONGFORM_JOB_KIND,
+            )
             sourced = (
                 (not dub)
                 and (not magic_clip)
                 and (not transcript_cut)
                 and (not broll_compose)
+                and (not longform)
                 and (not studio)
                 and (not uploaded)
                 and bool((job.options or {}).get("source"))
@@ -1767,6 +1927,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 and not magic_clip
                 and not transcript_cut
                 and not broll_compose
+                and not longform
                 and not sourced
             ):
                 opts = job.options or {}
@@ -1796,15 +1957,15 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     providers = _with_dialogue_script(providers, opts["dialogue"])
                     speaker_tts_factory = _speaker_tts_factory(settings, job.tenant_id)
                 elif opts.get("script"):
-                    providers = _with_custom_script(providers, job.options["script"])
+                    providers = _with_custom_script(providers, job.options["script"], longform=template.allows_longform)
             captions = (
                 None
-                if uploaded or studio or dub or magic_clip or transcript_cut or broll_compose or sourced
+                if uploaded or studio or dub or magic_clip or transcript_cut or broll_compose or longform or sourced
                 else _caption_choice(job, settings)
             )
             library_media = (
                 None
-                if uploaded or studio or dub or magic_clip or transcript_cut or broll_compose or sourced
+                if uploaded or studio or dub or magic_clip or transcript_cut or broll_compose or longform or sourced
                 else _library_media_options(job)
             )
             bk_meta = (job.options or {}).get("brand_kit") or {}
@@ -1816,6 +1977,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 and not magic_clip
                 and not transcript_cut
                 and not broll_compose
+                and not longform
                 and not sourced
                 and bk_meta.get("source") == "brand_kit_store"
                 else None
@@ -1837,6 +1999,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 and not magic_clip
                 and not transcript_cut
                 and not broll_compose
+                and not longform
                 and not sourced
             ):
                 voiceover = _voiceover(job, settings)
@@ -1848,6 +2011,8 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 summary = _run_transcript_cut_job(job, settings, directory, on_progress)
             elif broll_compose:
                 summary = _run_broll_compose_job(job, settings, directory, on_progress)
+            elif longform:
+                summary = _run_longform_job(job, settings, directory, on_progress, providers=providers)
             elif studio:
                 summary = _run_studio_job(job, settings, directory, on_progress)
             elif uploaded:
@@ -1874,6 +2039,9 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                             job.channel_profile_id,
                             version=ch_meta.get("version"),
                         ) or load_active_bible(db, job.tenant_id)
+                eff_max_ms = _max_duration_ms(job.tenant_id)
+                if template.max_duration_s is not None:
+                    eff_max_ms = min(eff_max_ms, template.max_duration_s * 1000)
                 summary = run_pipeline(
                     job.topic,
                     directory,
@@ -1883,7 +2051,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     is_cancelled=lambda: _cancel_requested(job_id),
                     on_progress=on_progress,
                     template=template,
-                    max_duration_ms=_max_duration_ms(job.tenant_id),
+                    max_duration_ms=eff_max_ms,
                     look=look,
                     voiceover=voiceover,
                     style_bible=active_bible,
@@ -1894,7 +2062,15 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     speaker_tts_factory=speaker_tts_factory,
                     **({"captions": captions} if captions is not None else {}),
                 )
-            if not uploaded and not studio and not dub and not magic_clip and not transcript_cut and not sourced:
+            if (
+                not uploaded
+                and not studio
+                and not dub
+                and not magic_clip
+                and not transcript_cut
+                and not longform
+                and not sourced
+            ):
                 _render_optional_exports(job, directory, summary, settings)
                 _record_visuals(summary, job, settings)
             if (job.options or {}).get("caption_language"):
@@ -1906,7 +2082,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 verify_path = directory / "verify.json"
                 if verify_path.is_file():
                     verify_path.write_text(_json.dumps(summary, indent=2, sort_keys=True))
-            if not studio and not dub and not magic_clip:
+            if not studio and not dub and not magic_clip and not longform:
                 from video_studio.metadata import write_bundle
 
                 try:

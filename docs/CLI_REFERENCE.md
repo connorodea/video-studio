@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **542** `video-studio` commands.
+Auto-generated reference for all **551** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -101,6 +101,7 @@ Global flags work both before and after any subcommand.
 | [`keys`](#keys) | 4 | List, create, revoke or rotate this tenant's API keys |
 | [`login`](#login) | 1 | Save API URL and key, or sign in with --email |
 | [`logout`](#logout) | 1 | Log out and remove saved CLI credentials |
+| [`longform`](#longform) | 9 | Long-form 16:9 jobs: policy, templates, validate, create, list, show, cancel, verify, download |
 | [`magic-clips`](#magic-clips) | 3 | Turn an uploaded long video into scored vertical captioned Shorts (POST/GET /v1/clips) |
 | [`make`](#make) | 1 | Create a video, watch it render, download and preview it |
 | [`media`](#media) | 6 | Reusable tenant media library: images, clips, logos, and music (/v1/media) |
@@ -4444,6 +4445,136 @@ video-studio logout --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `--yes` | `boolean` | no | `false` | — | Non-interactive mode |
+
+
+## longform
+
+Long-form 16:9 jobs: policy, templates, validate, create, list, show, cancel, verify, download
+
+### `video-studio longform cancel`
+
+Cancel a queued or running long-form 16:9 job
+
+```bash
+video-studio longform cancel <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | long-form job UUID |
+| `-y`, `--yes` | `boolean` | no | `false` | — | cancel without prompting |
+
+### `video-studio longform create`
+
+Queue a 16:9 long-form video job (pipeline or chaptered)
+
+```bash
+video-studio longform create --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--spec` | `string` | no | — | — | path to JSON job spec file (or '-' for stdin; supports chapters) |
+| `--topic` | `string` | no | — | — | episode topic / title |
+| `--template` | `string` | no | — | — | 16:9 long-form template id (default: landscape-explainer) |
+| `--orientation` | `string` | no | — | `16:9`, `landscape`, `9:16`, `vertical`, `portrait` | orientation |
+| `--duration` | `integer` | no | — | — | target max duration in seconds (bounded by plan) |
+| `--min-duration` | `integer` | no | — | — | minimum duration in seconds for chaptered episodes |
+| `--fps` | `integer` | no | — | `24`, `25`, `30`, `60` | frame rate (default: 30) |
+| `--script` | `string` | no | — | — | inline narration script text |
+| `--script-file` | `string` | no | — | — | path to narration script file |
+| `--voice` | `string` | no | — | — | voice id |
+| `--speed` | `number` | no | — | — | narration speed (0.7..1.3) |
+| `--visuals` | `string` | no | — | `ai`, `stock` | visuals source |
+| `--wait` | `boolean` | no | `false` | — | wait until the job reaches a terminal state |
+
+### `video-studio longform download`
+
+Download a verified output artifact from a succeeded long-form job
+
+```bash
+video-studio longform download <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | long-form job UUID |
+| `--file` | `string` | no | `output.mp4` | `output.mp4`, `captions.srt`, `captions.vtt`, `timeline.json`, `metadata.json`, `verify.json`, `verification.json`, `package.json` | artifact filename to download (default: output.mp4) |
+| `-o`, `--out` | `string` | no | — | — | destination file path (default: ./<file>) |
+| `-y`, `--yes` | `boolean` | no | `false` | — | overwrite existing file without prompting |
+
+### `video-studio longform list`
+
+List this tenant's long-form 16:9 jobs
+
+```bash
+video-studio longform list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `20` | — | maximum jobs to return (1..100) |
+| `--status` | `string` | no | — | `queued`, `running`, `succeeded`, `failed`, `cancelled` | filter status |
+
+### `video-studio longform policy`
+
+Show this tenant plan's long-form 16:9 policy, max_video_seconds, and quotas
+
+```bash
+video-studio longform policy --json
+```
+
+No command-specific arguments.
+
+### `video-studio longform show`
+
+Show one long-form 16:9 job
+
+```bash
+video-studio longform show <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | long-form job UUID |
+
+### `video-studio longform templates`
+
+List built-in 16:9 and custom long-form templates with plan caps
+
+```bash
+video-studio longform templates --json
+```
+
+No command-specific arguments.
+
+### `video-studio longform validate`
+
+Dry-run validate template, orientation, duration, and plan quotas
+
+```bash
+video-studio longform validate --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--spec` | `string` | no | — | — | path to JSON spec file (or '-' for stdin) |
+| `--template` | `string` | no | — | — | template id (default: landscape-explainer) |
+| `--orientation` | `string` | no | — | `16:9`, `landscape`, `9:16`, `vertical`, `portrait` | orientation |
+| `--duration` | `integer` | no | — | — | target duration in seconds |
+| `--script-file` | `string` | no | — | — | path to a narration script text file |
+
+### `video-studio longform verify`
+
+Read verify.json for a succeeded long-form 16:9 job
+
+```bash
+video-studio longform verify <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | long-form job UUID |
 
 
 ## magic-clips

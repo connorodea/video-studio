@@ -3,6 +3,7 @@
 A render is a pure function of (timeline, referenced asset files). Nothing else.
 """
 
+import math
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal, get_args
 
@@ -10,9 +11,26 @@ from pydantic import BaseModel, Field, model_validator
 
 TIMELINE_VERSION = "1"
 VERTICAL_CANVAS = (1080, 1920)
+LANDSCAPE_CANVAS = (1920, 1080)
+Orientation = Literal["vertical", "landscape", "square"]
 CanvasDimension = Annotated[int, Field(ge=240, le=4096, multiple_of=2)]
 Canvas = tuple[CanvasDimension, CanvasDimension]
 Motion = Literal["none", "zoom_in", "zoom_out", "push_in", "pull_out", "pan_left", "pan_right", "parallax"]
+
+
+def canvas_orientation(width: int, height: int) -> Orientation:
+    """Return canonical orientation for pixel dimensions."""
+    if width > height:
+        return "landscape"
+    if height > width:
+        return "vertical"
+    return "square"
+
+
+def aspect_ratio_label(width: int, height: int) -> str:
+    """Return simplified aspect ratio label such as '16:9', '9:16', '4:5', or '1:1'."""
+    g = math.gcd(int(width), int(height)) or 1
+    return f"{int(width) // g}:{int(height) // g}"
 
 
 class Provenance(BaseModel):
@@ -323,3 +341,15 @@ class Timeline(BaseModel):
 
     def asset(self, asset_id: str) -> Asset:
         return next(a for a in self.assets if a.id == asset_id)
+
+    @property
+    def orientation(self) -> Orientation:
+        return canvas_orientation(self.width, self.height)
+
+    @property
+    def aspect_ratio(self) -> str:
+        return aspect_ratio_label(self.width, self.height)
+
+    @property
+    def is_landscape(self) -> bool:
+        return self.width > self.height
