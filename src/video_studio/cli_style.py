@@ -124,6 +124,8 @@ COMMAND_SECTIONS: dict[str, str] = {
     "visual-styles": "ASSETS",
     "presets": "ASSETS",
     "brand-kits": "ASSETS",
+    "characters": "ASSETS",
+    "photo-effects": "STUDIO",
     "styles": "ASSETS",
     "style-bible": "ASSETS",
     "catalog": "ASSETS",

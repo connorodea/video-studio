@@ -20,6 +20,7 @@ from video_studio import (
     automation_api,
     broll_api,
     channel_api,
+    characters_api,
     intel_api,
     intel_service,
     motion_graphics_api,
@@ -32,6 +33,7 @@ from video_studio.db import JobStatus, PublicationState
 from video_studio.gql.agent_runs import AgentConversation, AgentQuery, AgentRun, AgentTurn
 from video_studio.gql.assets import Asset, BrollLayout, BrollManifest
 from video_studio.gql.channels import Channel, ChannelQuery, Publication
+from video_studio.gql.characters import Character, PhotoEffectClip
 from video_studio.gql.intel import OutlierReport, ReferenceMetadata, ResearchQuota, TrendReport
 from video_studio.gql.jobs import Job
 from video_studio.gql.motion_graphics import MotionGraphicsScene, MotionGraphicsTemplate
@@ -922,3 +924,68 @@ def test_music_video_mapper_accepts_future_rest_fields(monkeypatch):
     monkeypatch.setattr(music_video_api, "list_music_videos", lambda *_a, **_kw: [mv_out])
     listed = MusicVideoQuery().music_videos(_info(), limit=10)
     assert len(listed) == 1 and listed[0].id == mv_out.id
+
+
+def test_character_and_photo_effect_types_tolerate_future_rest_fields():
+    class FutureCharacterOut(characters_api.CharacterOut):
+        future_field: str = "added later"
+
+    class FuturePhotoEffectOut(characters_api.PhotoEffectClipOut):
+        future_field: str = "added later"
+
+    cid = uuid.uuid4()
+    c_out = FutureCharacterOut(
+        id=cid,
+        name="Bobbin",
+        slug="bobbin",
+        kind="rig",
+        description=None,
+        appearance_notes=None,
+        rig_id="bobbin",
+        doodle_sheet=None,
+        default_voice=None,
+        depicts_real_person=False,
+        consent_attestation=None,
+        rights_basis="original",
+        training_status="ready",
+        training_version=1,
+        identity_hash="a" * 64,
+        pose_sheet_sha256="b" * 64,
+        pose_sheet_size_bytes=1024,
+        references=[],
+        reference_count=0,
+        jobs_used_count=1,
+        recent_job_ids=[],
+        storage_bytes=2048,
+        trained_at=NOW,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    gql_c = Character.of(c_out)
+    assert gql_c.id == cid and gql_c.training_status == "ready"
+
+    clip_id = uuid.uuid4()
+    pe_out = FuturePhotoEffectOut(
+        id=clip_id,
+        effect="ken_burns_zoom_in",
+        motion="zoom_in",
+        aspect="vertical",
+        width=1080,
+        height=1920,
+        fps=30,
+        duration_ms=3000,
+        caption_text="Hi",
+        character_id=cid,
+        source_media_id=None,
+        source_sha256="c" * 64,
+        output_sha256="d" * 64,
+        output_size_bytes=9999,
+        depicts_real_person=False,
+        consent_attestation=None,
+        rights_basis="original",
+        verify={"width": 1080, "height": 1920},
+        provenance={"generator": "video-studio:photo-effects"},
+        created_at=NOW,
+    )
+    gql_pe = PhotoEffectClip.of(pe_out)
+    assert gql_pe.id == clip_id and gql_pe.effect == "ken_burns_zoom_in"

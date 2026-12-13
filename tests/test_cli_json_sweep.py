@@ -1458,6 +1458,106 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             json={"id": "d1", "name": "prod-s3", "kind": "s3", "config": {"bucket": "b"}, "enabled": True},
         )
 
+    if path == "/v1/characters/rigs":
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "rig_id": "bobbin",
+                    "version": 1,
+                    "parts": ["body", "head", "arm_l"],
+                    "mouth_shapes": ["A", "B", "X"],
+                    "rights_basis": "original",
+                    "rights_record_id": "rig-spike-vs-14-002-bobbin",
+                    "pose_sheet_sha256": "a" * 64,
+                }
+            ],
+        )
+    if path == "/v1/characters" or path.startswith("/v1/characters/"):
+        char = {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "name": "Captain Bobbin",
+            "slug": "captain-bobbin",
+            "kind": "rig",
+            "description": None,
+            "appearance_notes": None,
+            "rig_id": "bobbin",
+            "doodle_sheet": None,
+            "default_voice": None,
+            "depicts_real_person": False,
+            "consent_attestation": None,
+            "rights_basis": "original",
+            "training_status": "ready",
+            "training_version": 1,
+            "identity_hash": "a" * 64,
+            "pose_sheet_sha256": "b" * 64,
+            "pose_sheet_size_bytes": 1024,
+            "references": [],
+            "reference_count": 0,
+            "jobs_used_count": 0,
+            "recent_job_ids": [],
+            "storage_bytes": 2048,
+            "trained_at": "2026-12-13T00:00:00Z",
+            "created_at": "2026-12-13T00:00:00Z",
+            "updated_at": "2026-12-13T00:00:00Z",
+        }
+        if path == "/v1/characters":
+            return httpx.Response(200 if method == "GET" else 201, json=[char] if method == "GET" else char)
+        if path.endswith("/pose-sheet"):
+            return httpx.Response(200, content=b"\x89PNG\r\n\x1a\nFAKEPNG", headers={"content-type": "image/png"})
+        if path.endswith("/train"):
+            return httpx.Response(200, json={"character": char, "retrained": True})
+        if method == "DELETE":
+            return httpx.Response(200, json={"deleted": True, "id": char["id"]})
+        return httpx.Response(200, json=char)
+
+    if path == "/v1/photo-effects/presets":
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": "ken_burns_zoom_in",
+                    "label": "Ken Burns Zoom In",
+                    "description": "Smooth zoom-in",
+                    "motion": "zoom_in",
+                    "look": "natural",
+                    "vignette": 0.0,
+                }
+            ],
+        )
+    if path in ("/v1/photo-effects", "/v1/photo-effects/upload") or path.startswith("/v1/photo-effects/"):
+        clip = {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "effect": "ken_burns_zoom_in",
+            "motion": "zoom_in",
+            "aspect": "vertical",
+            "width": 1080,
+            "height": 1920,
+            "fps": 30,
+            "duration_ms": 3000,
+            "caption_text": None,
+            "character_id": "11111111-1111-4111-8111-111111111111",
+            "source_media_id": None,
+            "source_sha256": "c" * 64,
+            "output_sha256": "d" * 64,
+            "output_size_bytes": 4096,
+            "depicts_real_person": False,
+            "consent_attestation": None,
+            "rights_basis": "original",
+            "verify": {"width": 1080, "height": 1920},
+            "provenance": {"generator": "video-studio:photo-effects"},
+            "created_at": "2026-12-13T00:00:00Z",
+        }
+        if path == "/v1/photo-effects":
+            return httpx.Response(200 if method == "GET" else 201, json=[clip] if method == "GET" else clip)
+        if path == "/v1/photo-effects/upload":
+            return httpx.Response(201, json=clip)
+        if "/files/" in path:
+            return httpx.Response(200, content=b"\x00\x00\x00\x18ftypmp42", headers={"content-type": "video/mp4"})
+        if method == "DELETE":
+            return httpx.Response(200, json={"deleted": True, "id": clip["id"]})
+        return httpx.Response(200, json=clip)
+
     if path == "/v1/brand-kits":
         bk = {
             "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -3899,6 +3999,88 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         "gdrive items writeback",
         lambda f: ["gdrive", "items", "writeback", "gitem_1234567890abcdef", "--approve", "--json"],
     ),
+    # Consistent characters & photo-to-effect clips (VS-10-008)
+    ("characters rigs", lambda f: ["characters", "rigs", "--json"]),
+    ("characters list", lambda f: ["characters", "list", "--json"]),
+    ("characters show", lambda f: ["characters", "show", "11111111-1111-4111-8111-111111111111", "--json"]),
+    ("characters create", lambda f: ["characters", "create", "Captain Bobbin", "--kind", "rig", "--json"]),
+    (
+        "characters update",
+        lambda f: ["characters", "update", "11111111-1111-4111-8111-111111111111", "--name", "Bobbin v2", "--json"],
+    ),
+    (
+        "characters add-reference",
+        lambda f: [
+            "characters",
+            "add-reference",
+            "11111111-1111-4111-8111-111111111111",
+            str(f["logo_png"]),
+            "--json",
+        ],
+    ),
+    (
+        "characters set-rig",
+        lambda f: [
+            "characters",
+            "set-rig",
+            "11111111-1111-4111-8111-111111111111",
+            "--svg",
+            str(f["svg_file"]),
+            "--manifest",
+            str(f["json_obj"]),
+            "--json",
+        ],
+    ),
+    ("characters train", lambda f: ["characters", "train", "11111111-1111-4111-8111-111111111111", "--json"]),
+    (
+        "characters pose-sheet",
+        lambda f: [
+            "characters",
+            "pose-sheet",
+            "11111111-1111-4111-8111-111111111111",
+            "-o",
+            str(f["tmp"] / "pose_sheet.png"),
+            "--json",
+        ],
+    ),
+    (
+        "characters render-job",
+        lambda f: ["characters", "render-job", "11111111-1111-4111-8111-111111111111", "How clouds form", "--json"],
+    ),
+    (
+        "characters delete",
+        lambda f: ["characters", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    ("photo-effects presets", lambda f: ["photo-effects", "presets", "--json"]),
+    (
+        "photo-effects create",
+        lambda f: [
+            "photo-effects",
+            "create",
+            "--character-id",
+            "11111111-1111-4111-8111-111111111111",
+            "--effect",
+            "ken_burns_zoom_in",
+            "--json",
+        ],
+    ),
+    ("photo-effects list", lambda f: ["photo-effects", "list", "--json"]),
+    ("photo-effects show", lambda f: ["photo-effects", "show", "22222222-2222-4222-8222-222222222222", "--json"]),
+    (
+        "photo-effects download",
+        lambda f: [
+            "photo-effects",
+            "download",
+            "22222222-2222-4222-8222-222222222222",
+            "-o",
+            str(f["tmp"] / "pe.mp4"),
+            "--json",
+        ],
+    ),
+    (
+        "photo-effects delete",
+        lambda f: ["photo-effects", "delete", "22222222-2222-4222-8222-222222222222", "--yes", "--json"],
+    ),
 ]
 
 
@@ -3973,6 +4155,7 @@ def sweep_env(monkeypatch, tmp_path):
         "mp4": mp4,
         "ttf": ttf,
         "logo_png": logo_png,
+        "svg_file": svg_file,
         "topics": topics,
         "srt": srt,
         "cred": cred,

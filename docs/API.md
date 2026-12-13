@@ -4576,3 +4576,109 @@ Responses: `200` — `DriveSyncItemOut`; `404` — unknown or cross-tenant item 
 Upload a succeeded job's rendered `output.mp4` (plus optional `captions.srt` and provenance `manifest.json`) into the watch's `output_folder_id` via multipart Drive v3 upload tagged with `appProperties.studio_generated="true"`. Requires explicit approval (`approved: true`).
 
 Responses: `200` — `DriveWritebackOut`; `404` — unknown or cross-tenant sync item or associated job; `409` — associated job is not `succeeded` or `output.mp4` is missing; `422` — `approved` is not `true` or scope check failed; `502` — upstream Google Drive API error.
+
+## Consistent characters & photo-to-effect clips
+
+Train a tenant-owned consistent character once (reusing the native VS-14 SVG rig + pose-sheet stack, VS-15 doodle character-lock sheets, or consented photo references) and reuse it across multiple jobs via `character_id` in `POST /v1/jobs`. Render single-image photo-to-effect MP4 clips through the canonical FFmpeg timeline renderer (`video_studio.render`). Photos depicting real people require an explicit timezone-aware `consent_attestation` (`who`, `when`, `scope`, `confirmed: true`). Cross-tenant lookups return `404`.
+
+### `GET /v1/characters/rigs`
+
+List the built-in commercial-safe VS-14 SVG character rigs (`bobbin`, `stilt`, `tuff`) with part lists, mouth shapes, rights records, and pose-sheet SHA-256 digests.
+
+Responses: `200` — array of `RigSummaryOut`.
+
+### `POST /v1/characters`
+
+Create a tenant-owned consistent character definition (`kind`: `rig`, `doodle`, or `photo_reference`). When `depicts_real_person` is `true` (default for `photo_reference`), `consent_attestation` (`who`, timezone-aware `when`, `scope`, `confirmed: true`) is required. Commercial-license `rights_basis` values only (`original`, `customer-owned`, `cleared-commercial-license`, `public-domain`).
+
+Responses: `201` — `CharacterOut`; `422` — missing/invalid consent, unknown rig, invalid doodle sheet, or disallowed rights basis.
+
+### `GET /v1/characters`
+
+List this tenant's active consistent characters, newest first, including dynamic `jobs_used_count`, `recent_job_ids`, `reference_count`, and `storage_bytes`.
+
+Responses: `200` — array of `CharacterOut`.
+
+### `GET /v1/characters/{character_id}`
+
+Fetch one tenant-owned consistent character by UUID.
+
+Responses: `200` — `CharacterOut`; `404` — unknown, malformed, deleted, or cross-tenant character id.
+
+### `PATCH /v1/characters/{character_id}`
+
+Update mutable metadata (`name`, `description`, `appearance_notes`, `default_voice`) or `consent_attestation` on a tenant-owned character.
+
+Responses: `200` — updated `CharacterOut`; `404` — unknown or cross-tenant character id; `422` — invalid consent or field values.
+
+### `DELETE /v1/characters/{character_id}`
+
+Soft-delete a tenant-owned consistent character and unlink its stored reference photos, custom rig, and pose sheet.
+
+Responses: `200` — `{"deleted": true, "id": "<character_id>"}`; `404` — unknown or cross-tenant character id.
+
+### `PUT /v1/characters/{character_id}/references`
+
+Upload a verified PNG, JPEG, or WebP reference photo (raw image bytes as the request body; up to 25 MiB, <= 25 MP, up to 8 references per character). Query parameters: `filename`, `label`.
+
+Responses: `200` — updated `CharacterOut`; `404` — unknown or cross-tenant character id; `413` — exceeds 25 MiB; `422` — unsupported/corrupt image or missing real-person consent.
+
+### `PUT /v1/characters/{character_id}/rig`
+
+Attach a custom VS-14 layered SVG rig (`svg_text`) and `RigManifest` (`manifest`) validated through `video_studio.anim.rig.check_rig` (refuses DOCTYPE/ENTITY, mismatched viewBox, or missing part/mouth/eye ids).
+
+Responses: `200` — updated `CharacterOut`; `404` — unknown or cross-tenant character id; `422` — `check_rig` validation failure or non-rig character kind.
+
+### `POST /v1/characters/{character_id}/train`
+
+Compile/train a character's immutable SHA-256 identity pack and pose/reference sheet PNG once for cross-job reuse. Body: `{"force": false}`. Calling again with unchanged inputs and `force: false` is idempotent (`retrained: false`, `training_version` unchanged).
+
+Responses: `200` — `{"character": CharacterOut, "retrained": bool}`; `404` — unknown or cross-tenant character id; `422` — missing references/custom rig or missing real-person consent.
+
+### `GET /v1/characters/{character_id}/pose-sheet`
+
+Download the trained character's verified pose/reference sheet PNG (`image/png`).
+
+Responses: `200` — `image/png`; `404` — unknown, untrained, tampered, or cross-tenant character id.
+
+### `GET /v1/photo-effects/presets`
+
+List supported photo-to-effect presets (`ken_burns_zoom_in`, `ken_burns_zoom_out`, `cinematic_push`, `dramatic_pull`, `pan_left`, `pan_right`, `parallax_drift`, `noir_push`, `warm_glow`, `static_portrait`) and their canonical `VisualClip.motion` camera moves.
+
+Responses: `200` — array of `PhotoEffectPresetOut`.
+
+### `POST /v1/photo-effects`
+
+Render a verified H.264 + AAC playable MP4 photo-to-effect clip from one image (`character_id`, `source_media_id`, or `image_base64`) through the canonical `video_studio.render` stack. Enforces `consent_attestation` when `depicts_real_person` is `true` and refuses non-commercial model hints.
+
+Responses: `201` — `PhotoEffectClipOut` (includes `verify` ffprobe measurements and `provenance`); `404` — unknown or cross-tenant `character_id`/`source_media_id`; `422` — invalid effect/duration/aspect/fps, missing consent, or disallowed model/rights.
+
+### `POST /v1/photo-effects/upload`
+
+Render a verified H.264 + AAC playable MP4 photo-to-effect clip directly from a `multipart/form-data` uploaded PNG/JPEG/WebP image (`file`, `effect`, `duration_s`, `aspect`, `fps`, `caption_text`, `depicts_real_person`, `consent_who`, `consent_when`, `consent_scope`, `consent_attested_by`, `rights_basis`).
+
+Responses: `201` — `PhotoEffectClipOut`; `413` — exceeds 25 MiB; `422` — invalid image, missing real-person consent, or invalid parameters.
+
+### `GET /v1/photo-effects`
+
+List this tenant's rendered photo-to-effect clips, newest first.
+
+Responses: `200` — array of `PhotoEffectClipOut`.
+
+### `GET /v1/photo-effects/{clip_id}`
+
+Fetch one tenant-owned photo-to-effect clip including `verify` measurements and `provenance`.
+
+Responses: `200` — `PhotoEffectClipOut`; `404` — unknown, deleted, or cross-tenant clip id.
+
+### `GET /v1/photo-effects/{clip_id}/files/{filename}`
+
+Download `output.mp4` (`video/mp4`, SHA-256 verified) or `verify.json` (`application/json`) for a tenant-owned photo-to-effect clip.
+
+Responses: `200` — artifact bytes; `404` — unknown, tampered, disallowed filename, or cross-tenant clip id.
+
+### `DELETE /v1/photo-effects/{clip_id}`
+
+Soft-delete a tenant-owned photo-to-effect clip and unlink its stored media files.
+
+Responses: `200` — `{"deleted": true, "id": "<clip_id>"}`; `404` — unknown or cross-tenant clip id.

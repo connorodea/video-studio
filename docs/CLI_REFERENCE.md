@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **578** `video-studio` commands.
+Auto-generated reference for all **595** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -65,6 +65,7 @@ Global flags work both before and after any subcommand.
 | [`caption-styles`](#caption-styles) | 1 | List caption styles, or save a style's preview PNG |
 | [`catalog`](#catalog) | 4 | Style & model catalog API: models, types, show, make-like |
 | [`channels`](#channels) | 7 | Your channel profiles (docs/CHANNELS.md): list, show, create, edit, version, credential |
+| [`characters`](#characters) | 11 | Manage consistent characters trained once and reused across jobs |
 | [`chart`](#chart) | 1 | Make a bar chart video from a CSV file (a header row, then label,number rows) |
 | [`clip-suggest`](#clip-suggest) | 1 | Suggest scored highlight clips from a transcript via POST /v1/clips/suggest |
 | [`clips`](#clips) | 1 | Find the best short clips in a long video's SRT transcript |
@@ -109,6 +110,7 @@ Global flags work both before and after any subcommand.
 | [`model3d`](#model3d) | 3 | 3D modeling with Sculta (eval) and Three.js camera shots (shot) |
 | [`motion-graphics`](#motion-graphics) | 11 | Create, preview, and render animated text & diagram motion-graphics scenes |
 | [`music-videos`](#music-videos) | 11 | Music videos with librosa beat-synced cuts and ASR-timed lyric captions |
+| [`photo-effects`](#photo-effects) | 6 | Render photo-to-effect MP4 clips from a single image or character |
 | [`pilot`](#pilot) | 1 | [server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md) |
 | [`pilot-register`](#pilot-register) | 1 | [server] Register a verified pilot package as a job and a publication awaiting review |
 | [`post-analytics`](#post-analytics) | 6 | Pull YouTube, TikTok, and Instagram post metrics into A/B experiments and stats |
@@ -1686,6 +1688,175 @@ video-studio channels version <profile-id> 1 --json
 |---|---|---|---|---|---|
 | `profile_id` | `string` | yes | — | — | — |
 | `version` | `integer` | yes | — | — | — |
+
+
+## characters
+
+Manage consistent characters trained once and reused across jobs
+
+### `video-studio characters add-reference`
+
+Upload a reference photo (PNG/JPEG/WebP) to a character
+
+```bash
+video-studio characters add-reference <character-id> input.mp4 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `character_id` | `string` | yes | — | — | Character UUID |
+| `file` | `string` | yes | — | — | Path to PNG/JPEG/WebP reference photo |
+| `--label` | `string` | no | — | — | Optional label (e.g. front, profile, smiling) |
+
+### `video-studio characters create`
+
+Create a consistent character (rig, doodle, or photo_reference)
+
+```bash
+video-studio characters create my-item --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `name` | `string` | yes | — | — | Display name for the character |
+| `--kind` | `string` | no | `rig` | `rig`, `doodle`, `photo_reference` | Character backing kind |
+| `--slug` | `string` | no | — | — | Optional URL-safe slug |
+| `--description` | `string` | no | — | — | Character description |
+| `--appearance-notes` | `string` | no | — | — | Consistent wardrobe / visual identity notes |
+| `--rig-id` | `string` | no | — | — | Built-in VS-14 rig id (bobbin, stilt, tuff) or 'custom' |
+| `--default-voice` | `string` | no | — | — | Default TTS voice id for jobs reusing this character |
+| `--rights-basis` | `string` | no | — | `original`, `customer-owned`, `cleared-commercial-license`, `public-domain` | Commercial rights basis |
+| `--real-person` | `boolean` | no | `false` | — | Character depicts a real person (requires consent) |
+| `--not-real-person` | `boolean` | no | `false` | — | Character is fictional/non-human |
+| `--consent-who` | `string` | no | — | — | Name/identifier of the depicted person who gave consent |
+| `--consent-when` | `string` | no | — | — | Timezone-aware ISO-8601 timestamp when consent was recorded |
+| `--consent-scope` | `string` | no | — | — | Permitted scope of likeness usage |
+| `--consent-attested-by` | `string` | no | — | — | Who recorded/verified the consent attestation |
+| `--reference` | `string` | no | — | — | Reference PNG/JPEG/WebP path (repeatable) |
+| `--train` | `boolean` | no | `false` | — | Compile/train immediately after creating |
+
+### `video-studio characters delete`
+
+Delete a character and unlink its files
+
+```bash
+video-studio characters delete <character-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `character_id` | `string` | yes | — | — | Character UUID |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio characters list`
+
+List this tenant's consistent characters
+
+```bash
+video-studio characters list --json
+```
+
+No command-specific arguments.
+
+### `video-studio characters pose-sheet`
+
+Download the trained character's pose/reference sheet PNG
+
+```bash
+video-studio characters pose-sheet <character-id> --output <output> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `character_id` | `string` | yes | — | — | Character UUID |
+| `-o`, `--output` | `string` | yes | — | — | Output PNG file path |
+
+### `video-studio characters render-job`
+
+Queue a video job reusing a trained character
+
+```bash
+video-studio characters render-job <character-id> "How ocean tides work" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `character_id` | `string` | yes | — | — | Trained character UUID |
+| `topic` | `string` | yes | — | — | Video topic |
+| `--template` | `string` | no | `bold` | — | Video template (default: bold) |
+| `--script` | `string` | no | — | — | Optional custom narration script |
+| `--voice` | `string` | no | — | — | Override TTS voice |
+| `--speed` | `number` | no | — | — | Narration speed |
+| `--idempotency-key` | `string` | no | — | — | Optional Idempotency-Key header |
+
+### `video-studio characters rigs`
+
+List built-in commercial-safe VS-14 SVG character rigs
+
+```bash
+video-studio characters rigs --json
+```
+
+No command-specific arguments.
+
+### `video-studio characters set-rig`
+
+Attach a custom VS-14 SVG rig and rig.json manifest
+
+```bash
+video-studio characters set-rig <character-id> --svg <svg> --manifest <manifest> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `character_id` | `string` | yes | — | — | Character UUID |
+| `--svg` | `string` | yes | — | — | Path to layered character.svg |
+| `--manifest` | `string` | yes | — | — | Path to rig.json manifest |
+
+### `video-studio characters show`
+
+Inspect one character
+
+```bash
+video-studio characters show <character-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `character_id` | `string` | yes | — | — | Character UUID |
+
+### `video-studio characters train`
+
+Train/compile a character once into an immutable identity pack
+
+```bash
+video-studio characters train <character-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `character_id` | `string` | yes | — | — | Character UUID |
+| `--force` | `boolean` | no | `false` | — | Force re-compilation even if inputs are unchanged |
+
+### `video-studio characters update`
+
+Update character metadata or consent attestation
+
+```bash
+video-studio characters update <character-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `character_id` | `string` | yes | — | — | Character UUID |
+| `--name` | `string` | no | — | — | New display name |
+| `--description` | `string` | no | — | — | Updated description |
+| `--appearance-notes` | `string` | no | — | — | Updated appearance notes |
+| `--default-voice` | `string` | no | — | — | Updated default TTS voice |
+| `--consent-who` | `string` | no | — | — | Name/identifier of the depicted person who gave consent |
+| `--consent-when` | `string` | no | — | — | Timezone-aware ISO-8601 timestamp when consent was recorded |
+| `--consent-scope` | `string` | no | — | — | Permitted scope of likeness usage |
+| `--consent-attested-by` | `string` | no | — | — | Who recorded/verified the consent attestation |
 
 
 ## chart
@@ -5274,6 +5445,97 @@ video-studio music-videos update <id> --json
 | `--visuals` | `string` | no | — | `stock`, `ai`, `procedural` | Fallback visuals mode |
 | `--lyrics-language` | `string` | no | — | — | ASR language code |
 | `--max-duration-s` | `number` | no | — | — | Max duration in seconds |
+
+
+## photo-effects
+
+Render photo-to-effect MP4 clips from a single image or character
+
+### `video-studio photo-effects create`
+
+Render a photo-to-effect clip from one image, media item, or character
+
+```bash
+video-studio photo-effects create --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--image` | `string` | no | — | — | Path to a local PNG/JPEG/WebP image |
+| `--character-id` | `string` | no | — | — | Trained character UUID to animate |
+| `--media-id` | `string` | no | — | — | Tenant media library image UUID |
+| `--effect` | `string` | no | `ken_burns_zoom_in` | `ken_burns_zoom_in`, `ken_burns_zoom_out`, `cinematic_push`, `dramatic_pull`, `pan_left`, `pan_right`, `parallax_drift`, `noir_push`, `warm_glow`, `static_portrait` | Effect preset |
+| `--duration` | `number` | no | `4.0` | — | Clip duration in seconds (2..15) |
+| `--aspect` | `string` | no | `vertical` | `vertical`, `portrait45`, `square`, `landscape` | Output aspect ratio |
+| `--fps` | `integer` | no | `30` | `24`, `30` | Output framerate |
+| `--caption` | `string` | no | — | — | Optional burned-in caption text |
+| `--rights-basis` | `string` | no | — | `original`, `customer-owned`, `cleared-commercial-license`, `public-domain` | Commercial rights basis |
+| `--real-person` | `boolean` | no | `false` | — | Photo depicts a real person (requires consent) |
+| `--not-real-person` | `boolean` | no | `false` | — | Photo does not depict a real person |
+| `--consent-who` | `string` | no | — | — | Name/identifier of the depicted person who gave consent |
+| `--consent-when` | `string` | no | — | — | Timezone-aware ISO-8601 timestamp when consent was recorded |
+| `--consent-scope` | `string` | no | — | — | Permitted scope of likeness usage |
+| `--consent-attested-by` | `string` | no | — | — | Who recorded/verified the consent attestation |
+| `--download` | `string` | no | — | — | Download the rendered output.mp4 to this path |
+
+### `video-studio photo-effects delete`
+
+Delete a photo-to-effect clip and unlink its files
+
+```bash
+video-studio photo-effects delete <clip-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `clip_id` | `string` | yes | — | — | Photo-effect clip UUID |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio photo-effects download`
+
+Download output.mp4 or verify.json for a photo-to-effect clip
+
+```bash
+video-studio photo-effects download <clip-id> --output <output> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `clip_id` | `string` | yes | — | — | Photo-effect clip UUID |
+| `--file` | `string` | no | `output.mp4` | `output.mp4`, `verify.json` | Artifact to download |
+| `-o`, `--output` | `string` | yes | — | — | Destination file path |
+
+### `video-studio photo-effects list`
+
+List this tenant's photo-to-effect clips
+
+```bash
+video-studio photo-effects list --json
+```
+
+No command-specific arguments.
+
+### `video-studio photo-effects presets`
+
+List supported photo-to-effect presets and motions
+
+```bash
+video-studio photo-effects presets --json
+```
+
+No command-specific arguments.
+
+### `video-studio photo-effects show`
+
+Inspect one photo-to-effect clip and its ffprobe verification
+
+```bash
+video-studio photo-effects show <clip-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `clip_id` | `string` | yes | — | — | Photo-effect clip UUID |
 
 
 ## pilot

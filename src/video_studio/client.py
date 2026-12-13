@@ -4791,3 +4791,252 @@ class Client:
                 timeout=300,
             )
         )
+
+    # ---------- consistent characters & photo-to-effect clips (VS-10-008) ----------
+
+    def character_rigs(self) -> list[dict]:
+        """List shipped commercial-safe VS-14 SVG character rigs."""
+        return self._check(self._get("/v1/characters/rigs"))
+
+    def characters(self) -> list[dict]:
+        """List this tenant's active consistent characters."""
+        return self._check(self._get("/v1/characters"))
+
+    def character(self, character_id: str) -> dict:
+        """Fetch one tenant-owned character."""
+        return self._check(self._get(f"/v1/characters/{quote(str(character_id), safe='')}"))
+
+    def create_character(
+        self,
+        name: str,
+        *,
+        kind: str = "rig",
+        slug: str | None = None,
+        description: str | None = None,
+        appearance_notes: str | None = None,
+        rig_id: str | None = None,
+        doodle_sheet: dict | None = None,
+        default_voice: str | None = None,
+        depicts_real_person: bool | None = None,
+        consent_attestation: dict | None = None,
+        rights_basis: str | None = None,
+    ) -> dict:
+        """Create a tenant-owned character definition."""
+        body: dict = {"name": name, "kind": kind}
+        for key, value in (
+            ("slug", slug),
+            ("description", description),
+            ("appearance_notes", appearance_notes),
+            ("rig_id", rig_id),
+            ("doodle_sheet", doodle_sheet),
+            ("default_voice", default_voice),
+            ("depicts_real_person", depicts_real_person),
+            ("consent_attestation", consent_attestation),
+            ("rights_basis", rights_basis),
+        ):
+            if value is not None:
+                body[key] = value
+        return self._check(self.http.post("/v1/characters", json=body))
+
+    def update_character(
+        self,
+        character_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        appearance_notes: str | None = None,
+        default_voice: str | None = None,
+        consent_attestation: dict | None = None,
+    ) -> dict:
+        """Update metadata or consent attestation on a tenant-owned character."""
+        body: dict = {}
+        for key, value in (
+            ("name", name),
+            ("description", description),
+            ("appearance_notes", appearance_notes),
+            ("default_voice", default_voice),
+            ("consent_attestation", consent_attestation),
+        ):
+            if value is not None:
+                body[key] = value
+        return self._check(self.http.patch(f"/v1/characters/{quote(str(character_id), safe='')}", json=body))
+
+    def delete_character(self, character_id: str) -> dict:
+        """Soft-delete a tenant-owned character and unlink its files."""
+        return self._check(self.http.delete(f"/v1/characters/{quote(str(character_id), safe='')}"))
+
+    def upload_character_reference(self, character_id: str, path: Path, *, label: str | None = None) -> dict:
+        """Upload a verified PNG/JPEG/WebP reference photo for a character."""
+        file_path = Path(path)
+        params: dict[str, str] = {"filename": file_path.name}
+        if label is not None:
+            params["label"] = label
+        return self._check(
+            self.http.put(
+                f"/v1/characters/{quote(str(character_id), safe='')}/references",
+                params=params,
+                content=file_path.read_bytes(),
+                timeout=120,
+            )
+        )
+
+    def upload_character_rig(self, character_id: str, svg_text: str, manifest: dict) -> dict:
+        """Upload a custom VS-14 SVG rig + RigManifest for a character."""
+        return self._check(
+            self.http.put(
+                f"/v1/characters/{quote(str(character_id), safe='')}/rig",
+                json={"svg_text": svg_text, "manifest": manifest},
+                timeout=120,
+            )
+        )
+
+    def train_character(self, character_id: str, *, force: bool = False) -> dict:
+        """Train/compile a character's identity pack once for cross-job reuse."""
+        return self._check(
+            self.http.post(
+                f"/v1/characters/{quote(str(character_id), safe='')}/train",
+                json={"force": force},
+                timeout=300,
+            )
+        )
+
+    def download_character_pose_sheet(self, character_id: str, dest: Path) -> Path:
+        """Download a trained character's pose/reference sheet PNG to `dest`."""
+        resp = self.http.get(
+            f"/v1/characters/{quote(str(character_id), safe='')}/pose-sheet",
+            timeout=120,
+        )
+        if resp.is_error:
+            self._check(resp)
+        out = Path(dest)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(resp.content)
+        return out
+
+    def create_character_job(
+        self,
+        character_id: str,
+        topic: str,
+        *,
+        template: str = "bold",
+        script: str | None = None,
+        voice: str | None = None,
+        speed: float | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a video job via POST /v1/jobs reusing a trained consistent character."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        body: dict = {"topic": topic, "template": template, "character_id": str(character_id)}
+        for key, value in (("script", script), ("voice", voice), ("speed", speed)):
+            if value is not None:
+                body[key] = value
+        return self._check(self.http.post("/v1/jobs", json=body, headers=headers))
+
+    def photo_effect_presets(self) -> list[dict]:
+        """List supported photo-to-effect presets and their underlying canonical motion moves."""
+        return self._check(self._get("/v1/photo-effects/presets"))
+
+    def photo_effects(self) -> list[dict]:
+        """List this tenant's rendered photo-to-effect clips."""
+        return self._check(self._get("/v1/photo-effects"))
+
+    def photo_effect(self, clip_id: str) -> dict:
+        """Fetch one tenant-owned photo-to-effect clip."""
+        return self._check(self._get(f"/v1/photo-effects/{quote(str(clip_id), safe='')}"))
+
+    def create_photo_effect(
+        self,
+        *,
+        character_id: str | None = None,
+        source_media_id: str | None = None,
+        image_base64: str | None = None,
+        filename: str = "photo.png",
+        effect: str = "ken_burns_zoom_in",
+        duration_s: float = 4.0,
+        aspect: str = "vertical",
+        fps: int = 30,
+        caption_text: str | None = None,
+        depicts_real_person: bool | None = None,
+        consent_attestation: dict | None = None,
+        rights_basis: str | None = None,
+    ) -> dict:
+        """Render a photo-to-effect MP4 clip via POST /v1/photo-effects."""
+        body: dict = {
+            "effect": effect,
+            "duration_s": duration_s,
+            "aspect": aspect,
+            "fps": fps,
+            "filename": filename,
+        }
+        for key, value in (
+            ("character_id", character_id),
+            ("source_media_id", source_media_id),
+            ("image_base64", image_base64),
+            ("caption_text", caption_text),
+            ("depicts_real_person", depicts_real_person),
+            ("consent_attestation", consent_attestation),
+            ("rights_basis", rights_basis),
+        ):
+            if value is not None:
+                body[key] = value
+        return self._check(self.http.post("/v1/photo-effects", json=body, timeout=300))
+
+    def upload_photo_effect(
+        self,
+        path: Path,
+        *,
+        effect: str = "ken_burns_zoom_in",
+        duration_s: float = 4.0,
+        aspect: str = "vertical",
+        fps: int = 30,
+        caption_text: str | None = None,
+        depicts_real_person: bool = True,
+        consent_attestation: dict | None = None,
+        rights_basis: str = "customer-owned",
+    ) -> dict:
+        """Render a photo-to-effect MP4 clip from a local image file via POST /v1/photo-effects/upload."""
+        file_path = Path(path)
+        form: dict[str, str] = {
+            "effect": effect,
+            "duration_s": str(duration_s),
+            "aspect": aspect,
+            "fps": str(fps),
+            "depicts_real_person": "true" if depicts_real_person else "false",
+            "rights_basis": rights_basis,
+        }
+        if caption_text is not None:
+            form["caption_text"] = caption_text
+        if consent_attestation is not None:
+            if consent_attestation.get("who"):
+                form["consent_who"] = str(consent_attestation["who"])
+            if consent_attestation.get("when"):
+                form["consent_when"] = str(consent_attestation["when"])
+            if consent_attestation.get("scope"):
+                form["consent_scope"] = str(consent_attestation["scope"])
+            if consent_attestation.get("attested_by"):
+                form["consent_attested_by"] = str(consent_attestation["attested_by"])
+        return self._check(
+            self.http.post(
+                "/v1/photo-effects/upload",
+                data=form,
+                files={"file": (file_path.name, file_path.read_bytes(), "application/octet-stream")},
+                timeout=300,
+            )
+        )
+
+    def download_photo_effect_file(self, clip_id: str, filename: str, dest: Path) -> Path:
+        """Download `output.mp4` or `verify.json` from a tenant-owned photo-to-effect clip."""
+        resp = self.http.get(
+            f"/v1/photo-effects/{quote(str(clip_id), safe='')}/files/{quote(filename, safe='')}",
+            timeout=300,
+        )
+        if resp.is_error:
+            self._check(resp)
+        out = Path(dest)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(resp.content)
+        return out
+
+    def delete_photo_effect(self, clip_id: str) -> dict:
+        """Soft-delete a tenant-owned photo-to-effect clip."""
+        return self._check(self.http.delete(f"/v1/photo-effects/{quote(str(clip_id), safe='')}"))

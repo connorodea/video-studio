@@ -421,6 +421,8 @@ class JobCreate(BaseModel):
     preset_id: uuid.UUID | None = None
     brand_kit_id: uuid.UUID | None = None
     brand_kit: uuid.UUID | Literal["default"] | None = None
+    # Trained consistent character (POST /v1/characters + /train) reused across jobs.
+    character_id: uuid.UUID | None = None
     # Called once when the job finishes (docs/API.md "Webhooks"); needs POST /v1/webhooks/secret first.
     webhook_url: str | None = Field(default=None, max_length=2048)
     # Opt-in webhook event types for this job ("job.terminal", "job.stage"). None inherits key/tenant config.
@@ -512,6 +514,8 @@ class JobCreate(BaseModel):
             self.preset_id is not None or self.brand_kit_id is not None or self.brand_kit is not None
         ):
             raise ValueError("preset_id and brand_kit_id apply only to a job made from a topic")
+        if self.source_upload_id is not None and self.character_id is not None:
+            raise ValueError("character_id applies only to a job made from a topic")
         if self.voiceover_upload_id is not None:
             if self.source_upload_id is not None:
                 raise ValueError("voiceover_upload_id applies only to a job made from a topic")
@@ -876,6 +880,9 @@ def create_job(
                 wanted_bk = body.brand_kit_id or (body.brand_kit if isinstance(body.brand_kit, uuid.UUID) else None)
                 if used_bk != (str(wanted_bk) if wanted_bk else None) or existing_bk.get("requested") == "default":
                     raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different brand_kit")
+            used_char = ((existing.options or {}).get("character") or {}).get("id")
+            if used_char != (str(body.character_id) if body.character_id else None):
+                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different character_id")
             # Replay the preset/brand-kit defaults from the first request so later edits or deletes never 409/404.
             _fill_preset_defaults(body, (existing.options or {}).get("_preset_defaults") or {})
             if body.channel_id is not None:
@@ -940,6 +947,7 @@ def create_job(
     resolved_tpl_pair = None
     if body.source_upload_id is None:
         resolved_tpl_pair = _resolve_template_obj(db, tenant_id, body.template)
+    character_snapshot = _resolve_character(tenant_id, body) if body.character_id is not None else None
     _check_voice(db, tenant_id, body.voice)
     style_snapshot = _resolve_job_visual_style_and_tier(db, tenant_id, body)
     if body.webhook_url is not None:
@@ -1007,6 +1015,8 @@ def create_job(
             options["_visual_style_snapshot"] = style_snapshot
         if channel is not None:
             options["channel"] = channel
+        if character_snapshot is not None:
+            options["character"] = character_snapshot
         options.update(saved_presets)
         if template not in TEMPLATES:
             options["_custom_template"] = tpl_obj.model_dump(mode="json")
@@ -1053,6 +1063,10 @@ def create_job(
         publish_job_event(job.id, "job.failed", status="failed", error=job.error)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "job queue unavailable") from exc
     db.refresh(job)
+    if body.character_id is not None:
+        from video_studio import characters as ch
+
+        ch.record_character_job_use(ch.characters_root(get_settings().data_dir), tenant_id, body.character_id, job.id)
     audit("job.created", job_id=str(job.id))
     return _out(job)
 
@@ -1069,6 +1083,8 @@ def estimate_job(body: JobCreate, tenant_id: TenantId, db: DbSession) -> JobEsti
     resolved_tpl_pair = None
     if body.source_upload_id is None:
         resolved_tpl_pair = _resolve_template_obj(db, tenant_id, body.template)
+    if body.character_id is not None:
+        _resolve_character(tenant_id, body)
     _check_voice(db, tenant_id, body.voice)
     _resolve_job_visual_style_and_tier(db, tenant_id, body)
     if body.webhook_url is not None:
@@ -1204,6 +1220,40 @@ def _resolve_job_visual_style_and_tier(
             db.rollback()
             raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
     return style_snapshot
+
+
+def _resolve_character(tenant_id: uuid.UUID, body: JobCreate) -> dict:
+    """Validate ownership + trained status of `body.character_id`, apply default_voice if unset, return snapshot."""
+    from video_studio import characters as ch
+
+    assert body.character_id is not None
+    try:
+        char = ch.get_character(ch.characters_root(get_settings().data_dir), tenant_id, body.character_id)
+    except ch.CharacterNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    if char.training_status != "ready" or not char.identity_hash:
+        raise _unprocessable(
+            "character_id",
+            "character is not trained yet; run POST /v1/characters/{id}/train first",
+        )
+    if (
+        body.voice is None
+        and char.default_voice
+        and body.voiceover_upload_id is None
+        and not (body.source is not None and body.source.kind == "audio")
+    ):
+        body.voice = char.default_voice
+    return {
+        "id": str(char.character_id),
+        "name": char.name,
+        "kind": char.kind,
+        "rig_id": char.rig_id,
+        "training_version": char.training_version,
+        "identity_hash": char.identity_hash,
+        "pose_sheet_sha256": char.pose_sheet_sha256,
+        "rights_basis": char.rights_basis,
+        "depicts_real_person": char.depicts_real_person,
+    }
 
 
 def _fill_preset_defaults(body: "JobCreate | BatchCreate", defaults_by_kind: dict[str, dict]) -> None:
@@ -3429,6 +3479,7 @@ from video_studio.budget_api import router as _budget_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.catalog_api import router as _catalog_router  # noqa: E402
 from video_studio.channel_api import router as _channel_router  # noqa: E402
+from video_studio.characters_api import router as _characters_router  # noqa: E402
 from video_studio.clips_api import router as _clips_router  # noqa: E402
 from video_studio.commissioning_api import router as _commissioning_router  # noqa: E402
 from video_studio.creative_batch_api import router as _creative_batch_router  # noqa: E402
@@ -3503,6 +3554,7 @@ app.include_router(_gdrive_router)
 app.include_router(_auth_router)
 app.include_router(_brand_kit_router)
 app.include_router(_team_router)
+app.include_router(_characters_router)
 app.include_router(_creative_element_router)
 app.include_router(_creative_batch_router)
 app.include_router(_creative_render_router)
