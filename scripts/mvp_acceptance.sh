@@ -6,10 +6,18 @@
 # + drafts + MCP stdio flow, verifies the MP4 with ffprobe and captions, prints a
 # PASS/FAIL table, and exits non-zero on any failure.
 #
+# Spend safety (default = OFFLINE, zero paid provider calls even when .env has live keys):
+#   Paid providers (OpenRouter, Fish Audio, Deepgram, Pexels, Pixabay, etc.) are NEVER
+#   called unless ALL THREE opt-in guards are explicitly supplied:
+#     1. MVP_LIVE=1
+#     2. --allow-spend
+#     3. --max-spend-usd <USD> (or --budget-usd <USD> / MVP_MAX_SPEND_USD), 0 < USD <= 5.00
+#
 # Usage:
-#   scripts/mvp_acceptance.sh
-#   MVP_OFFLINE=1 scripts/mvp_acceptance.sh
-#   MVP_WORKER_MODE=eager scripts/mvp_acceptance.sh
+#   scripts/mvp_acceptance.sh                                              # offline default ($0 spend)
+#   MVP_LIVE=0 scripts/mvp_acceptance.sh                                   # explicit offline ($0 spend)
+#   MVP_WORKER_MODE=eager scripts/mvp_acceptance.sh                        # offline, inline Celery
+#   MVP_LIVE=1 scripts/mvp_acceptance.sh --allow-spend --max-spend-usd 0.50
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,10 +27,226 @@ export VS_GATE_REMOTE=0
 
 MVP_PORT="${MVP_PORT:-18080}"
 MVP_WORKER_MODE="${MVP_WORKER_MODE:-worker}"   # worker | eager
+MVP_LIVE_SET="${MVP_LIVE+1}"
+MVP_LIVE="${MVP_LIVE:-0}"
 MVP_OFFLINE="${MVP_OFFLINE:-0}"
+MVP_ALLOW_SPEND=0
+MVP_MAX_SPEND_USD="${MVP_MAX_SPEND_USD:-}"
+MVP_HARD_SPEND_CEILING_USD="5.00"
+MVP_ENV_FILE="${MVP_ENV_FILE:-${REPO_ROOT}/.env}"
 MVP_KEEP_WORKDIR="${MVP_KEEP_WORKDIR:-0}"
 MVP_STARTUP_TIMEOUT_S="${MVP_STARTUP_TIMEOUT_S:-300}"
 MVP_PROMPT="${MVP_PROMPT:-How ocean tides are shaped by the moon}"
+MVP_CHECK_SPEND_GATE=0
+
+usage() {
+  cat <<'USAGE'
+Usage: scripts/mvp_acceptance.sh [options]
+
+Default mode is OFFLINE (deterministic script, espeak TTS, procedural visuals, $0 paid spend)
+even when .env contains live provider API keys.
+
+Options:
+  --offline                   Force offline/local providers (default)
+  --allow-spend               Permit live paid provider calls (requires MVP_LIVE=1 and a USD cap)
+  --max-spend-usd <USD>       Explicit USD budget cap for live runs (0 < USD <= 5.00)
+  --budget-usd <USD>          Alias for --max-spend-usd
+  --check-spend-gate          Validate spend-gate policy, print JSON summary, and exit without running stack
+  -h, --help                  Show this help and exit
+
+Environment:
+  MVP_LIVE=0|1                Default 0 (offline). Must be 1 together with --allow-spend and --max-spend-usd.
+  MVP_MAX_SPEND_USD=<USD>     Alternative way to provide the USD budget cap alongside --allow-spend.
+  MVP_OFFLINE=0|1             Legacy offline override (1 forces offline).
+  MVP_WORKER_MODE=worker|eager
+  MVP_PORT=18080
+USAGE
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --allow-spend)
+      MVP_ALLOW_SPEND=1
+      shift
+      ;;
+    --max-spend-usd|--budget-usd)
+      if [[ $# -lt 2 ]]; then
+        echo "error: $1 requires a numeric USD amount (e.g. $1 0.50)" >&2
+        exit 2
+      fi
+      MVP_MAX_SPEND_USD="$2"
+      shift 2
+      ;;
+    --max-spend-usd=*|--budget-usd=*)
+      MVP_MAX_SPEND_USD="${1#*=}"
+      shift
+      ;;
+    --offline)
+      MVP_OFFLINE=1
+      shift
+      ;;
+    --check-spend-gate)
+      MVP_CHECK_SPEND_GATE=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "error: unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+SYS_PY="$(command -v python3 || true)"
+if [[ -z "$SYS_PY" ]]; then
+  echo "error: python3 is required on PATH" >&2
+  exit 2
+fi
+
+if [[ "$MVP_LIVE" != "0" && "$MVP_LIVE" != "1" ]]; then
+  echo "error: MVP_LIVE must be 0 or 1 (got: $MVP_LIVE)" >&2
+  exit 2
+fi
+if [[ "$MVP_OFFLINE" != "0" && "$MVP_OFFLINE" != "1" ]]; then
+  echo "error: MVP_OFFLINE must be 0 or 1 (got: $MVP_OFFLINE)" >&2
+  exit 2
+fi
+
+if [[ "$MVP_OFFLINE" == "1" && ( "$MVP_ALLOW_SPEND" == "1" || "$MVP_LIVE" == "1" ) ]]; then
+  echo "error: conflicting flags — offline mode (--offline / MVP_OFFLINE=1) cannot be combined with --allow-spend or MVP_LIVE=1" >&2
+  exit 2
+fi
+
+if [[ "$MVP_LIVE" == "1" && "$MVP_ALLOW_SPEND" != "1" ]]; then
+  echo "error: MVP_LIVE=1 refuses to make paid provider calls without explicit --allow-spend and --max-spend-usd <USD> (<= ${MVP_HARD_SPEND_CEILING_USD})." >&2
+  exit 2
+fi
+
+if [[ "$MVP_ALLOW_SPEND" == "1" && "$MVP_LIVE" != "1" ]]; then
+  if [[ -n "$MVP_LIVE_SET" ]]; then
+    echo "error: --allow-spend conflicts with MVP_LIVE=${MVP_LIVE}; set MVP_LIVE=1 to permit paid provider calls." >&2
+  else
+    echo "error: --allow-spend also requires MVP_LIVE=1 and --max-spend-usd <USD> (<= ${MVP_HARD_SPEND_CEILING_USD})." >&2
+  fi
+  exit 2
+fi
+
+LIVE_SPEND_ENABLED=0
+VALIDATED_BUDGET_USD="0.00"
+if [[ "$MVP_ALLOW_SPEND" == "1" && "$MVP_LIVE" == "1" ]]; then
+  if [[ -z "$MVP_MAX_SPEND_USD" ]]; then
+    echo "error: --allow-spend requires an explicit USD budget cap via --max-spend-usd <USD> (or MVP_MAX_SPEND_USD), e.g. --allow-spend --max-spend-usd 0.50 (max ${MVP_HARD_SPEND_CEILING_USD} USD)." >&2
+    exit 2
+  fi
+  if ! VALIDATED_BUDGET_USD="$("$SYS_PY" - "$MVP_MAX_SPEND_USD" "$MVP_HARD_SPEND_CEILING_USD" <<'PY'
+import math, sys
+try:
+    val = float(sys.argv[1])
+    ceiling = float(sys.argv[2])
+except ValueError:
+    sys.exit(1)
+if not math.isfinite(val) or val <= 0 or val > ceiling:
+    sys.exit(1)
+print(f"{val:.4f}")
+PY
+  )"; then
+    echo "error: invalid budget '${MVP_MAX_SPEND_USD}'; must be a finite USD amount > 0 and <= ${MVP_HARD_SPEND_CEILING_USD}." >&2
+    exit 2
+  fi
+  LIVE_SPEND_ENABLED=1
+elif [[ -n "$MVP_MAX_SPEND_USD" ]]; then
+  echo "error: --max-spend-usd / MVP_MAX_SPEND_USD requires MVP_LIVE=1 and --allow-spend (or omit it for offline mode)." >&2
+  exit 2
+fi
+
+PAID_PROVIDER_KEY_VARS=(
+  VS_OPENROUTER_API_KEY
+  VS_ANTHROPIC_API_KEY
+  VS_OPENAI_API_KEY
+  VS_LLM_API_KEY
+  VS_FISH_API_KEY
+  VS_DEEPGRAM_API_KEY
+  VS_ELEVENLABS_API_KEY
+  VS_PEXELS_API_KEY
+  VS_PIXABAY_API_KEY
+  VS_FAL_API_KEY
+  VS_REPLICATE_API_TOKEN
+  VS_RUNWAY_API_KEY
+  VS_HEDRA_API_KEY
+  OPENROUTER_API_KEY
+  ANTHROPIC_API_KEY
+  OPENAI_API_KEY
+  FISH_API_KEY
+  DEEPGRAM_API_KEY
+  ELEVENLABS_API_KEY
+  PEXELS_API_KEY
+  PIXABAY_API_KEY
+  FAL_KEY
+  REPLICATE_API_TOKEN
+)
+
+# Load .env safely (without printing values) for local DB/Redis settings; in offline mode,
+# all paid provider keys are blanked and VS_ENV_FILE=none prevents pydantic-settings from re-reading .env.
+if [[ -f "$MVP_ENV_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$MVP_ENV_FILE"
+  set +a
+fi
+
+if [[ "$LIVE_SPEND_ENABLED" == "0" ]]; then
+  export VS_ENV_FILE="none"
+  for _key_var in "${PAID_PROVIDER_KEY_VARS[@]}"; do
+    export "${_key_var}="
+  done
+  export VS_SCRIPT_PROVIDER="deterministic"
+  export VS_TTS_PROVIDER="espeak"
+  export VS_MEDIA_PROVIDER="procedural"
+  export VS_AGENT_ENABLED="false"
+  export VS_PROVIDER_MONTHLY_BUDGET_USD="0"
+  export VS_PROVIDER_TENANT_MONTHLY_BUDGET_USD="0"
+  export VS_AGENT_MONTHLY_BUDGET_USD="0"
+  export VS_AGENT_TENANT_MONTHLY_BUDGET_USD="0"
+  export VS_OPENROUTER_IMAGE_MAX_USD_PER_JOB="0"
+  export VS_METADATA_MAX_USD_PER_JOB="0"
+else
+  export VS_PROVIDER_MONTHLY_BUDGET_USD="$VALIDATED_BUDGET_USD"
+  export VS_PROVIDER_TENANT_MONTHLY_BUDGET_USD="$VALIDATED_BUDGET_USD"
+  export VS_AGENT_MONTHLY_BUDGET_USD="$VALIDATED_BUDGET_USD"
+  export VS_AGENT_TENANT_MONTHLY_BUDGET_USD="$VALIDATED_BUDGET_USD"
+  export VS_AGENT_MAX_USD_PER_RUN="$("$SYS_PY" -c "print(f'{min(0.25, float(\"$VALIDATED_BUDGET_USD\")):.4f}')")"
+  export VS_DIRECTOR_MAX_USD_PER_JOB="$("$SYS_PY" -c "print(f'{min(1.00, float(\"$VALIDATED_BUDGET_USD\")):.4f}')")"
+  export VS_RESEARCH_MAX_USD_PER_JOB="$("$SYS_PY" -c "print(f'{min(0.50, float(\"$VALIDATED_BUDGET_USD\")):.4f}')")"
+  export VS_OPENROUTER_IMAGE_MAX_USD_PER_JOB="$("$SYS_PY" -c "print(f'{min(0.10, float(\"$VALIDATED_BUDGET_USD\")):.4f}')")"
+  export VS_METADATA_MAX_USD_PER_JOB="$("$SYS_PY" -c "print(f'{min(0.02, float(\"$VALIDATED_BUDGET_USD\")):.4f}')")"
+  export VS_REPLICATE_MAX_USD_PER_JOB="$("$SYS_PY" -c "print(f'{min(0.25, float(\"$VALIDATED_BUDGET_USD\")):.4f}')")"
+  export VS_FAL_MAX_USD_PER_JOB="$("$SYS_PY" -c "print(f'{min(0.25, float(\"$VALIDATED_BUDGET_USD\")):.4f}')")"
+fi
+
+if [[ "$MVP_CHECK_SPEND_GATE" == "1" ]]; then
+  "$SYS_PY" - "$LIVE_SPEND_ENABLED" "$VALIDATED_BUDGET_USD" "${PAID_PROVIDER_KEY_VARS[@]}" <<'PY'
+import json, os, sys
+live = sys.argv[1] == "1"
+budget = float(sys.argv[2])
+key_vars = sys.argv[3:]
+non_empty_keys = [k for k in key_vars if os.environ.get(k, "").strip()]
+print(json.dumps({
+    "live_spend_enabled": live,
+    "max_spend_usd": budget,
+    "vs_env_file": os.environ.get("VS_ENV_FILE"),
+    "script_provider": os.environ.get("VS_SCRIPT_PROVIDER"),
+    "tts_provider": os.environ.get("VS_TTS_PROVIDER"),
+    "media_provider": os.environ.get("VS_MEDIA_PROVIDER"),
+    "provider_monthly_budget_usd": os.environ.get("VS_PROVIDER_MONTHLY_BUDGET_USD"),
+    "non_empty_paid_keys": non_empty_keys,
+}))
+PY
+  exit 0
+fi
 
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/vs-mvp-acceptance.XXXXXX")"
 API_LOG="${WORKDIR}/api.log"
@@ -81,21 +305,11 @@ if [[ ! -x "${REPO_ROOT}/.venv/bin/video-studio" || ! -x "${REPO_ROOT}/.venv/bin
 fi
 
 PY="${REPO_ROOT}/.venv/bin/python"
-# Use system python3 (local SSD) for stdlib-only JSON/ffprobe helpers to avoid extra .venv cold-import latency.
-SYS_PY="$(command -v python3 || echo "$PY")"
 VS="${REPO_ROOT}/.venv/bin/video-studio"
 VS_MCP="${REPO_ROOT}/.venv/bin/video-studio-mcp"
 ALEMBIC="${REPO_ROOT}/.venv/bin/alembic"
 UVICORN="${REPO_ROOT}/.venv/bin/uvicorn"
 CELERY="${REPO_ROOT}/.venv/bin/celery"
-
-# Load .env safely (without printing values) so real keys are available for probing
-if [[ -f "${REPO_ROOT}/.env" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "${REPO_ROOT}/.env"
-  set +a
-fi
 
 # Host Postgres (:55432) and host Redis (:6379) overrides (no Docker)
 export VS_DATABASE_URL="${VS_DATABASE_URL:-postgresql+psycopg://video:video@127.0.0.1:55432/video_studio}"
@@ -126,28 +340,42 @@ echo "=== Video Studio MVP Acceptance ==="
 echo "Workdir:      $WORKDIR"
 echo "API URL:      $VS_PUBLIC_BASE_URL"
 echo "Worker mode:  $MVP_WORKER_MODE"
+if [[ "$LIVE_SPEND_ENABLED" == "1" ]]; then
+  echo "Spend mode:   LIVE (cap: \$${VALIDATED_BUDGET_USD} USD)"
+else
+  echo "Spend mode:   OFFLINE (zero paid provider calls)"
+fi
 echo "Database:     ${VS_DATABASE_URL##*@}"
 echo "Redis:        $VS_REDIS_URL"
 
 # ---------------------------------------------------------------------------
-# Provider probe (real from .env when key works; offline fallback otherwise)
+# Provider selection (offline by default; live probe ONLY when LIVE_SPEND_ENABLED=1)
 # ---------------------------------------------------------------------------
 t0="$(now_s)"
 PROVIDER_JSON="${WORKDIR}/providers.json"
-"$PY" - "$MVP_OFFLINE" > "$PROVIDER_JSON" <<'PY'
+if [[ "$LIVE_SPEND_ENABLED" == "0" ]]; then
+  "$SYS_PY" - > "$PROVIDER_JSON" <<'PY'
+import json
+reason = "offline default (pass MVP_LIVE=1 --allow-spend --max-spend-usd <USD> to opt in)"
+print(json.dumps({
+    "script": {"provider": "deterministic", "mode": "offline", "reason": reason},
+    "tts": {"provider": "espeak", "mode": "offline", "reason": reason},
+    "media": {"provider": "procedural", "mode": "offline", "reason": reason},
+}, indent=2))
+PY
+else
+  "$PY" - > "$PROVIDER_JSON" <<'PY'
 import json
 import os
-import sys
 import httpx
 
-offline_forced = sys.argv[1] == "1"
 result = {
-    "script": {"provider": "deterministic", "mode": "offline", "reason": "MVP_OFFLINE=1"},
-    "tts": {"provider": "espeak", "mode": "offline", "reason": "MVP_OFFLINE=1"},
-    "media": {"provider": "procedural", "mode": "offline", "reason": "MVP_OFFLINE=1"},
+    "script": {"provider": "deterministic", "mode": "offline", "reason": "unprobed"},
+    "tts": {"provider": "espeak", "mode": "offline", "reason": "unprobed"},
+    "media": {"provider": "procedural", "mode": "offline", "reason": "unprobed"},
 }
 
-if not offline_forced:
+if True:
     # 1. Script: OpenRouter (anthropic/claude-haiku-5.5)
     or_key = os.environ.get("VS_OPENROUTER_API_KEY", "").strip()
     or_model = os.environ.get("VS_OPENROUTER_MODEL", "anthropic/claude-haiku-5.5").strip()
@@ -296,6 +524,7 @@ if not offline_forced:
 
 print(json.dumps(result, indent=2))
 PY
+fi
 
 VS_SCRIPT_PROVIDER="$("$SYS_PY" -c "import json; d=json.load(open('$PROVIDER_JSON')); print(d['script']['provider'])")"
 VS_TTS_PROVIDER="$("$SYS_PY" -c "import json; d=json.load(open('$PROVIDER_JSON')); print(d['tts']['provider'])")"

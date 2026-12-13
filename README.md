@@ -59,11 +59,14 @@ VS_CELERY_EAGER=true uv run --no-sync uvicorn video_studio.api:app --host 127.0.
 uv run --no-sync video-studio create-tenant "My team" --plan pro
 ```
 
-Run the end-to-end MVP acceptance harness (starts the local stack without Docker, runs the full CLI + Studio + MCP
-pipeline, verifies the MP4 with `ffprobe` and captions, and prints a PASS/FAIL table):
+Run the end-to-end MVP acceptance harness (defaults to offline providers with `$0` paid spend even when `.env` has live
+keys; starts the local stack without Docker, runs the full CLI + Studio + MCP pipeline, verifies the MP4 with `ffprobe`
+and captions, and prints a PASS/FAIL table):
 
 ```bash
 scripts/mvp_acceptance.sh
+# Opt into paid providers only with an explicit flag and USD cap:
+# MVP_LIVE=1 scripts/mvp_acceptance.sh --allow-spend --max-spend-usd 0.50
 ```
 
 Full walkthrough, provider fallback rules, and troubleshooting: [docs/MVP.md](docs/MVP.md).

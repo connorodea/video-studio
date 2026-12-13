@@ -79,19 +79,28 @@ export VS_API_URL="http://127.0.0.1:8080"
 export VS_API_KEY="vs_..."
 ```
 
-## 3. Provider configuration and fallback
+## 3. Provider configuration and spend safety
 
-When `.env` contains live provider keys, the acceptance harness probes each provider first and uses the real service
-when healthy, falling back to the free offline provider if a key is missing, returns HTTP `401`/`402`/`403`, or is
-unreachable (and prints exactly which providers were real vs offline):
+By default, `scripts/mvp_acceptance.sh` runs strictly **offline** (`MVP_LIVE=0`, zero paid provider calls) even when
+`.env` contains live API keys. All paid provider keys are blanked, `VS_ENV_FILE=none` prevents `pydantic-settings` from
+re-reading `.env`, provider spend caps are forced to `$0`, and the pipeline runs on free local providers:
 
-| Stage | Real provider (`.env`) | Offline fallback |
+| Stage | Offline default (`$0` spend) | Optional paid live provider (opt-in only) |
 |---|---|---|
-| Script | OpenRouter `anthropic/claude-haiku-5.5` (`VS_OPENROUTER_API_KEY`) | `deterministic` |
-| Narration (TTS) | Fish Audio (`VS_FISH_API_KEY`) or Deepgram (`VS_DEEPGRAM_API_KEY`) | `espeak` (`espeak-ng`) |
-| Stock visuals | Pexels (`VS_PEXELS_API_KEY`) or Pixabay (`VS_PIXABAY_API_KEY`) | `procedural` |
+| Script | `deterministic` | OpenRouter `anthropic/claude-haiku-5.5` (`VS_OPENROUTER_API_KEY`) |
+| Narration (TTS) | `espeak` (`espeak-ng`) | Fish Audio (`VS_FISH_API_KEY`) or Deepgram (`VS_DEEPGRAM_API_KEY`) |
+| Stock visuals | `procedural` | Pexels (`VS_PEXELS_API_KEY`) or Pixabay (`VS_PIXABAY_API_KEY`) |
 
-Pass `MVP_OFFLINE=1` to force all three stages to offline providers with zero external API calls.
+To allow paid provider calls, you must pass **all three** explicit opt-in guards:
+
+```bash
+MVP_LIVE=1 scripts/mvp_acceptance.sh --allow-spend --max-spend-usd 0.50
+```
+
+Passing `MVP_LIVE=1` without `--allow-spend` and a positive USD budget cap (capped at `$5.00`), or passing `--allow-spend`
+without `MVP_LIVE=1` and a budget cap, exits `2` immediately without making any network calls. When live mode is
+explicitly enabled, each provider is probed and falls back to its offline equivalent if its key is missing or returns an
+error, while enforcing `VS_PROVIDER_MONTHLY_BUDGET_USD` and per-job spend caps at the requested budget.
 
 ## 4. Agent CLI + MCP workflow
 
@@ -138,16 +147,23 @@ VS_API_URL=http://127.0.0.1:8080 VS_API_KEY=vs_... uv run --no-sync video-studio
 ## 5. Run the automated MVP acceptance script
 
 ```bash
+# Offline default (zero paid provider calls even when .env has live keys)
 scripts/mvp_acceptance.sh
+
+# Explicit paid opt-in with strict USD spend cap (<= 5.00 USD)
+MVP_LIVE=1 scripts/mvp_acceptance.sh --allow-spend --max-spend-usd 0.50
 ```
 
-Environment knobs:
+CLI flags and environment knobs:
 
-| Variable | Default | Meaning |
+| Knob | Default | Meaning |
 |---|---|---|
+| `MVP_LIVE` | `0` | Must be `1` together with `--allow-spend` and `--max-spend-usd <USD>` to permit paid provider calls |
+| `--allow-spend` | off | Required CLI flag to opt into paid provider calls (must be paired with `MVP_LIVE=1` and a budget cap) |
+| `--max-spend-usd` / `--budget-usd` / `MVP_MAX_SPEND_USD` | unset | Explicit USD spend cap (`0 < USD <= 5.00`) enforced on live runs |
+| `--offline` / `MVP_OFFLINE` | `0` | Explicit offline override (`1` forces offline providers; conflicts with `--allow-spend` / `MVP_LIVE=1`) |
 | `MVP_PORT` | `18080` | Local port for the ephemeral `uvicorn` API server |
 | `MVP_WORKER_MODE` | `worker` | `worker` (API + Celery `-P threads` worker) or `eager` (`VS_CELERY_EAGER=true`) |
-| `MVP_OFFLINE` | `0` | Set to `1` to force offline providers (`deterministic`, `espeak`, `procedural`) |
 | `MVP_PROMPT` | `"How ocean tides are shaped by the moon"` | Prompt passed to `video-studio make` |
 | `MVP_STARTUP_TIMEOUT_S` | `300` | Max seconds to wait for `uvicorn` `/ready` and Celery worker startup |
 | `MVP_KEEP_WORKDIR` | `0` | Set to `1` to keep the temporary artifacts/logs directory after exit |
