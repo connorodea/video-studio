@@ -36,6 +36,7 @@ def test_every_slice_is_mounted_on_the_root_types():
         "intel",
         "music_videos",
         "characters",
+        "avatars",
     )
     sdl = str(build_schema())
     queries = _root_fields(sdl, "Query")
@@ -70,6 +71,10 @@ def test_every_slice_is_mounted_on_the_root_types():
         "referenceProfile",
         "formatProfiles",
         "formatProfile",
+        "stockAvatars",
+        "avatarProviders",
+        "avatarScenes",
+        "avatarSceneDisclosure",
     } <= queries
     mutations = _root_fields(sdl, "Mutation")
     assert {
@@ -100,6 +105,9 @@ def test_every_slice_is_mounted_on_the_root_types():
         "analyzeReferenceFormat",
         "measureTopicDemand",
         "researchNiche",
+        "createCustomAvatar",
+        "createAvatarScene",
+        "renderAvatarScene",
     } <= mutations
 
 

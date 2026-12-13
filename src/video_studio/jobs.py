@@ -1938,6 +1938,59 @@ def _probe_budget(reservation: Reservation, settings: Settings) -> ReconcileOutc
     return ReconcileOutcome(status="unknown", note="provider outcome unconfirmed; operator reconciliation required")
 
 
+def _run_avatar_render_job(job: Job, settings: Settings, directory: Path, on_progress) -> dict:
+    """Render a talking AI avatar presenter scene queued with kind='avatar_render' (VS-10-004)."""
+    import shutil
+
+    from video_studio import avatars as av
+    from video_studio.db import AvatarScene
+
+    opts = job.options or {}
+    raw_sid = opts.get("avatar_scene_id")
+    if not raw_sid:
+        raise ValueError("avatar_render job missing avatar_scene_id")
+    scene_id = uuid.UUID(str(raw_sid))
+    approve_ext = bool(opts.get("approve_external_provider", False))
+    on_progress(0.1, "rendering avatar scene")
+    with session_scope() as db:
+        scene = db.execute(
+            select(AvatarScene).where(AvatarScene.id == scene_id, AvatarScene.tenant_id == job.tenant_id)
+        ).scalar_one_or_none()
+        if scene is None:
+            raise LookupError("avatar scene not found")
+        res = av.render_avatar_scene_files(
+            scene=scene,
+            settings=settings,
+            db=db,
+            approve_external_provider=approve_ext,
+        )
+        scene.status = "rendered"
+        scene.output_path = res["output_path"]
+        scene.output_sha256 = res["output_sha256"]
+        scene.duration_ms = res["duration_ms"]
+        scene.disclosure = res["disclosure"]
+        scene.provenance = res["provenance"]
+        scene.error = None
+        scene.updated_at = utcnow()
+
+    src_dir = av.scene_render_dir(settings.data_dir, job.tenant_id, scene_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in av.ALLOWED_ARTIFACT_NAMES:
+        src = src_dir / name
+        if src.is_file():
+            shutil.copy2(src, directory / name)
+    on_progress(1.0, "avatar rendered")
+    return {
+        "scene_type": "avatar",
+        "avatar_scene_id": str(scene_id),
+        "duration_ms": res["duration_ms"],
+        "output_sha256": res["output_sha256"],
+        "disclosure": res["disclosure"],
+        "provenance": res["provenance"],
+        "probe": res["probe"],
+    }
+
+
 def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
     job = claim(job_id)
     if job is None:
@@ -2021,6 +2074,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
             broll_compose = job.kind == "broll_compose"
             music_video = job.kind == "music_video"
             longform = job.kind == LONGFORM_JOB_KIND
+            avatar_render = job.kind == "avatar_render"
             uploaded = (
                 (not dub)
                 and (not magic_clip)
@@ -2028,6 +2082,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 and (not broll_compose)
                 and (not music_video)
                 and (not longform)
+                and (not avatar_render)
                 and job.source_upload_id is not None
             )
             studio = job.kind not in (
@@ -2038,6 +2093,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 "broll_compose",
                 "music_video",
                 LONGFORM_JOB_KIND,
+                "avatar_render",
             )
             sourced = (
                 (not dub)
@@ -2046,6 +2102,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 and (not broll_compose)
                 and (not music_video)
                 and (not longform)
+                and (not avatar_render)
                 and (not studio)
                 and (not uploaded)
                 and bool((job.options or {}).get("source"))
@@ -2061,6 +2118,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 and not broll_compose
                 and not music_video
                 and not longform
+                and not avatar_render
                 and not sourced
             ):
                 opts = job.options or {}
@@ -2101,6 +2159,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 or broll_compose
                 or music_video
                 or longform
+                or avatar_render
                 or sourced
                 else _caption_choice(job, settings)
             )
@@ -2114,6 +2173,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 or broll_compose
                 or music_video
                 or longform
+                or avatar_render
                 or sourced
                 else _library_media_options(job)
             )
@@ -2128,6 +2188,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 and not broll_compose
                 and not music_video
                 and not longform
+                and not avatar_render
                 and not sourced
                 and bk_meta.get("source") == "brand_kit_store"
                 else None
@@ -2171,6 +2232,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 and not broll_compose
                 and not music_video
                 and not longform
+                and not avatar_render
                 and not sourced
             ):
                 voiceover = _voiceover(job, settings)
@@ -2186,6 +2248,8 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 summary = _run_music_video_job(job, settings, directory, on_progress)
             elif longform:
                 summary = _run_longform_job(job, settings, directory, on_progress, providers=providers)
+            elif avatar_render:
+                summary = _run_avatar_render_job(job, settings, directory, on_progress)
             elif studio:
                 summary = _run_studio_job(job, settings, directory, on_progress)
             elif uploaded:

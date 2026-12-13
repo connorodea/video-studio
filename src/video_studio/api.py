@@ -3505,6 +3505,7 @@ from video_studio.asset_api import router as _asset_router  # noqa: E402
 from video_studio.audio_polish_api import router as _audio_polish_router  # noqa: E402
 from video_studio.auth_api import router as _auth_router  # noqa: E402
 from video_studio.automation_api import router as _automation_router  # noqa: E402
+from video_studio.avatars_api import router as _avatars_router  # noqa: E402
 from video_studio.brand_kit_api import router as _brand_kit_router  # noqa: E402
 from video_studio.broll_api import build_router as _broll_router  # noqa: E402
 from video_studio.budget_api import router as _budget_router  # noqa: E402
@@ -3581,6 +3582,7 @@ app.include_router(_agent_memory_router)
 app.include_router(_caption_router)
 app.include_router(_clips_router)
 app.include_router(_asset_router)
+app.include_router(_avatars_router)
 app.include_router(_media_library_router)
 app.include_router(_broll_router())
 app.include_router(_gdrive_router)

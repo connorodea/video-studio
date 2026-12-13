@@ -79,6 +79,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "gdrive",
     "characters",
     "longform",
+    "avatars",
 )
 # fmt: on
 

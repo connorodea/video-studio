@@ -24,6 +24,7 @@ SLICES = (
     "music_videos",
     "characters",
     "longform",
+    "avatars",
 )
 
 

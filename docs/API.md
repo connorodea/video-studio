@@ -4800,3 +4800,107 @@ Expand and rank long-tail topic candidates for a niche via the opt-in paid intel
 Request body (`application/json`, required): `niche`, optional `seeds` (up to 4), `forbidden_topics` (up to 10), `language` (default `en`).
 
 Responses: `200` — array of `NicheCandidate`; `401` — unauthorized; `422` — validation error; `503` — paid intel provider off, budget exhausted, or upstream unavailable.
+
+## Talking AI avatar presenters
+
+### `GET /v1/avatars/stock`
+
+List first-party commercially licensed stock talking avatars (`Apache-2.0`, synthetic presenters, no personal-likeness consent required).
+
+Responses: `200` — `list[StockAvatarOut]`; `401` — unauthorized.
+
+### `GET /v1/avatars/stock/{avatar_id}`
+
+Fetch details for one stock talking avatar by slug.
+
+Responses: `200` — `StockAvatarOut`; `404` — unknown stock avatar.
+
+### `GET /v1/avatars/providers`
+
+List supported commercial lip-sync providers (`native_lipsync` Apache-2.0, `musetalk_http` MIT, `heygen_api` Commercial API) along with this tenant's connection state, approval flag, and optional tenant-configured `cost_per_minute_usd`. Non-commercial models (`wav2lip`, `sadtalker`) are prohibited.
+
+Responses: `200` — `list[AvatarProviderOut]`.
+
+### `PUT /v1/avatars/providers/{provider}`
+
+Configure tenant-supplied HTTPS endpoint (`netguard` SSRF-validated), sealed API key, explicit `approved_for_live_calls` flag, and optional `cost_per_minute_usd` for an external commercial lip-sync provider (`musetalk_http` or `heygen_api`).
+
+Responses: `200` — `AvatarProviderOut`; `422` — unsupported, non-commercial, or unsafe URL.
+
+### `DELETE /v1/avatars/providers/{provider}`
+
+Disconnect a tenant's configured external lip-sync provider.
+
+Responses: `204` — disconnected; `404` — provider not configured for this tenant.
+
+### `POST /v1/avatars/custom`
+
+Register a tenant-private custom talking avatar from a portrait image (`image_base64`). Requires `license_attestation` and a structured timezone-aware `consent_attestation` from the person depicted (enforced server-side), enforces VS-10-011 `voice_consent_attestation` for `voicebox:` profiles, and rejects public-figure impersonation attempts.
+
+Responses: `201` — `CustomAvatarOut`; `422` — missing/invalid consent, impersonation violation, or invalid image/voice.
+
+### `GET /v1/avatars/custom`
+
+List this tenant's private custom consented avatars.
+
+Responses: `200` — `list[CustomAvatarOut]`.
+
+### `GET /v1/avatars/custom/{avatar_id}`
+
+Fetch one tenant-private custom avatar. Another tenant's key receives `404`.
+
+Responses: `200` — `CustomAvatarOut`; `404` — missing or cross-tenant avatar.
+
+### `DELETE /v1/avatars/custom/{avatar_id}`
+
+Delete one tenant-private custom avatar and remove its stored portrait file. Another tenant's key receives `404`.
+
+Responses: `204` — deleted; `404` — missing or cross-tenant avatar.
+
+### `POST /v1/avatars/scenes`
+
+Create a talking AI avatar presenter scene (`scene_type: "avatar"`) using a stock avatar slug or tenant-owned custom avatar UUID. Enforces commercial-licensed lip-sync providers, `voicebox:` voice consent attestation, mandatory AI-generated watermark text, and anti-impersonation checks, and computes a dynamic cost estimate from tenant-configured pricing (no hard-coded prices).
+
+Responses: `201` — `AvatarSceneOut`; `404` — unknown or cross-tenant avatar; `422` — non-commercial provider, missing voice consent, missing AI disclosure watermark, or impersonation violation.
+
+### `GET /v1/avatars/scenes`
+
+List this tenant's talking avatar scenes (optional `avatar_id`, `status`, and `limit` query filters).
+
+Responses: `200` — `list[AvatarSceneOut]`.
+
+### `GET /v1/avatars/scenes/{scene_id}`
+
+Fetch one talking avatar scene. Another tenant's key receives `404`.
+
+Responses: `200` — `AvatarSceneOut`; `404` — missing or cross-tenant scene.
+
+### `PATCH /v1/avatars/scenes/{scene_id}`
+
+Update a talking avatar scene and re-validate license, consent, watermark, and anti-impersonation rules. Another tenant's key receives `404`.
+
+Responses: `200` — `AvatarSceneOut`; `404` — missing or cross-tenant scene; `422` — validation or policy violation.
+
+### `DELETE /v1/avatars/scenes/{scene_id}`
+
+Delete a talking avatar scene and its rendered artifacts. Another tenant's key receives `404`.
+
+Responses: `204` — deleted; `404` — missing or cross-tenant scene.
+
+### `POST /v1/avatars/scenes/{scene_id}/render`
+
+Render an avatar scene to a verified H.264/AAC MP4 (default `1080x1920`, 9:16) with audio-driven lip-sync, burned-in captions, mandatory visual AI-disclosure watermark, MP4 container AI-generated metadata tags (verified by `ffprobe`), `metadata.json`, `provenance.json`, `captions.srt`, and `preview.png`. External commercial providers require tenant credentials and explicit `approve_external_provider: true`. Set `async_job: true` to queue an `avatar_render` worker job.
+
+Responses: `200` — `AvatarRenderOut`; `403` — missing external credentials or live-call approval; `404` — missing or cross-tenant scene; `422` — policy or license violation.
+
+### `GET /v1/avatars/scenes/{scene_id}/disclosure`
+
+Inspect the mandatory AI-generated disclosure metadata and cryptographic provenance digest for an avatar scene. Another tenant's key receives `404`.
+
+Responses: `200` — `AvatarDisclosureOut`; `404` — missing or cross-tenant scene.
+
+### `GET /v1/avatars/scenes/{scene_id}/artifacts/{filename}`
+
+Download a rendered avatar scene artifact (`output.mp4`, `preview.png`, `metadata.json`, `provenance.json`, or `captions.srt`). Another tenant's key receives `404`.
+
+Responses: `200` — artifact bytes; `404` — unrendered, unknown filename, or cross-tenant scene.

@@ -341,6 +341,22 @@ LONGFORM_TOOLS = {
     "cancel_longform_job",
     "get_longform_verify",
 }
+AVATAR_TOOLS = {
+    "list_stock_avatars",
+    "get_stock_avatar",
+    "list_avatar_providers",
+    "create_custom_avatar",
+    "list_custom_avatars",
+    "get_custom_avatar",
+    "delete_custom_avatar",
+    "create_avatar_scene",
+    "list_avatar_scenes",
+    "get_avatar_scene",
+    "update_avatar_scene",
+    "delete_avatar_scene",
+    "render_avatar_scene",
+    "get_avatar_scene_disclosure",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -377,6 +393,7 @@ TOOLS = (
     | GDRIVE_TOOLS
     | CHARACTER_TOOLS
     | LONGFORM_TOOLS
+    | AVATAR_TOOLS
 )
 
 
