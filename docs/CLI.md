@@ -462,6 +462,28 @@ browser (run `pnpm install` in `web/` once).
 video-studio chart "bar chart of monthly sales" --data sales.csv --out chart.mp4
 ```
 
+## Character explainer animation (`anim`)
+
+Local stage commands for the character-explainer pipeline ([pipeline README](animation-studio/pipeline/README.md)). Each stage reads upstream files from `--job-dir DIR` and writes its own schema-validated artifact there:
+
+```bash
+DIR=./out/flush/anim
+video-studio anim brief    --job-dir "$DIR" --topic "How a toilet flushes"
+video-studio anim research --job-dir "$DIR"
+video-studio anim cast     --job-dir "$DIR"
+video-studio anim script   --job-dir "$DIR"
+video-studio anim shotplan --job-dir "$DIR" --canvas 1920x1080 --fps 24
+video-studio anim voice    --job-dir "$DIR" --provider espeak --budget-usd 0 --json
+video-studio anim timing   --job-dir "$DIR" --fps 24 --aligner auto --json
+video-studio anim bind     --job-dir "$DIR" --json
+video-studio anim validate --job-dir "$DIR" --json
+```
+
+- `voice` writes `voice/voice.json` and one mono 16-bit PCM WAV per line using the existing TTS adapters (`espeak`, `kokoro`, `deepgram`, `fish_audio`), enforces a distinct `voice_profile_id` per character, caches unchanged lines, and checks `--budget-usd` before any paid call. Note: distinctness is enforced by `voice_profile_id`; offline eSpeak NG variants (`+f1..+f5`, `+m1..+m5`, `+whisper`, `+croak`) share one formant synthesizer and may sound alike, so use Kokoro, Deepgram, or Fish Audio for audibly distinct production voices.
+- `timing` measures every WAV on disk, aligns words via `video_studio.align.WhisperAligner` (`--aligner whisper`, measured word timestamps) or `--aligner envelope` (**line-level measured, word-level estimated**: WAV duration and audible span are measured from PCM while word and viseme positions inside each line are distributed proportionally by character weight), derives word-time Rhubarb-alphabet mouth shapes (`A`–`H`, `X`) without calling Rhubarb Lip Sync, and rewrites every shot, dialogue, action, and sound frame into `timing.json` and `episode.timed.json` so no model-written frame survives. `--json` reports which aligner ran (`"whisper"` or `"envelope"`).
+- `bind` verifies rig/background manifests, SVG/image hashes, approval records (`rights.human_checked`), `timing.json` frame parity, and viseme anchors on disk, then writes `episode.json` with `audio_ref` and `viseme_ref` on every line.
+- `validate` checks schema, cross-references, distinct voices, rig/background files and hashes on disk, required `timing.json` whenever dialogue exists (so hand-written frames cannot bypass timing), `audio_ref` SHA-256 hashes against `voice/voice.json`, `viseme_ref` anchors, and headless renderer drawability (`shot.build_shot_plan`), writes `validation.json`, and exits non-zero on any missing rig, missing timing, shot gap, or unknown/unsupported action.
+
 ## Testing
 
 - `tests/test_menu_app.py` drives every screen with Textual's Pilot against an in-memory fake client
