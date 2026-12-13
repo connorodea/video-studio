@@ -40,6 +40,9 @@ the model to send that caption's present words.
 | `POST /v1/jobs/{job_id}/purge` | `purge_job` | |
 | `GET /v1/jobs/{job_id}/files` | `list_job_files` | |
 | `GET /v1/jobs/{job_id}/webhook` | none | webhook set-up stays with the user |
+| `GET /v1/jobs/dead-letter` | none | operator dead-letter inspection; the user handles quarantined jobs |
+| `GET /v1/jobs/dead-letter/{job_id}` | none | operator dead-letter inspection; the user handles quarantined jobs |
+| `POST /v1/jobs/{job_id}/requeue` | none | requeuing quarantined jobs stays with the user or operator |
 | `GET /v1/media/{token}` | none | a download link works for anyone who holds it |
 | `POST /v1/scripts` | `write_script` | |
 | `POST /v1/drafts` | `create_draft` | |

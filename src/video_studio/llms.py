@@ -77,7 +77,7 @@ Install the `mcp` extra of the video-studio package, set VS_API_URL and VS_API_K
 
 Manage versioned channel rules: POST/GET/PATCH/DELETE /v1/style-bibles, POST /v1/style-bibles/{{id}}/use (CLI: `video-studio style-bible create|list|show|edit|use`).
 List 23 built-in animation styles: GET /v1/films/styles; render side-by-side comparisons: POST /v1/films/style-test (CLI: `video-studio film styles`, `video-studio film style-test`).
-Approval-gated film workflow: POST /v1/films/ideas (with optional reference screenshot), POST /v1/films/plan (starts `awaiting_approval`), POST /v1/films/{{id}}/approve or /revise, POST /v1/films/{{id}}/render (enforces reference-frame gate unless `skip_frame_gate: true`), POST /v1/films/{{id}}/fix, POST /v1/films/{{id}}/export, POST /v1/films/{{id}}/thumbnails (3 at 1280x720, <= 3 words), POST /v1/films/{{id}}/titles (5). Shot frame gates: POST /v1/films/shots/preview, POST /v1/films/shots/{{gate_id}}/approve|reject|render. CLI: `video-studio film ideas|plan|approve|revise|render|fix|export|thumbnails|titles|shot`. Details: docs/FILM_WORKFLOW.md.
+Approval-gated film workflow: POST /v1/films/ideas (with optional reference screenshot), POST /v1/films/plan (starts `awaiting_approval`), POST /v1/films/{{id}}/approve or /revise, POST /v1/films/{{id}}/render (enforces reference-frame gate unless `skip_frame_gate: true`), POST /v1/films/{{id}}/fix, POST /v1/films/{{id}}/export, POST /v1/films/{{id}}/thumbnails (3 at 1280x720, <= 3 words), POST /v1/films/{{id}}/titles (5). Shot frame gates: POST /v1/films/shots/preview, POST /v1/films/shots/<gate_id>/approve|reject|render. CLI: `video-studio film ideas|plan|approve|revise|render|fix|export|thumbnails|titles|shot`. Details: docs/FILM_WORKFLOW.md.
 
 ## Docs
 
