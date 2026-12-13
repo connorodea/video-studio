@@ -133,6 +133,8 @@ Every job endpoint returns `JobOut`, and `BatchOut.jobs` nests it.
 | `finished_at` | string (date-time) or null | When the job reached a terminal status |
 | `source_upload_id` | string (uuid) or null | The upload a captioning job was made from |
 | `options` | object or null | That job's `CaptionOptions` for a captioning job; for a topic job, only the options the caller set: `script`, `voice`, `speed`, `visuals`, and `transition`/`effects` when not the default (null when none), plus the values a channel profile filled in and `channel` (see `channel_id`) |
+| `quarantined` | boolean | `true` while the job is quarantined in the dead-letter state after exhausting worker-lost attempts |
+| `quarantine` | object or null | Dead-letter metadata (`quarantined`, `reason`, `error`, `attempts`, `quarantined_at`, `requeued_count`, and optional `last_requeued_at` / `requeue_reason`), or `null` if never quarantined |
 
 ## Endpoints
 
@@ -489,11 +491,41 @@ List your jobs, newest first.
 Parameters: `Authorization` header; query `limit` (integer, 1–100, default 20);
 query `before` (ISO 8601 date-time, e.g. `2025-01-15T00:00:00Z`) — only jobs created
 before this instant. Page by passing the oldest `created_at` on the current page.
+Optional query `quarantined` (boolean) filters to only dead-letter quarantined jobs
+(`true`) or non-quarantined jobs (`false`).
 
 Responses: `200` — array of `JobOut`; `422` — validation error.
 
 ```bash
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/jobs?limit=50"
+```
+
+### `GET /v1/jobs/dead-letter`
+
+List this tenant's poison-pill jobs currently quarantined in the dead-letter state after
+exhausting `max_attempts()` due to worker crashes, newest first.
+
+Parameters: `Authorization` header; query `limit` (integer, 1–100, default 20);
+query `before` (ISO 8601 date-time) — only jobs created before this instant.
+
+Responses: `200` — array of `JobOut` (each with `quarantined: true` and `quarantine` metadata);
+`422` — validation error.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/jobs/dead-letter?limit=20"
+```
+
+### `GET /v1/jobs/dead-letter/{job_id}`
+
+Inspect one quarantined dead-letter job owned by the authenticated tenant.
+
+Parameters: `Authorization` header; path `job_id` (string, uuid).
+
+Responses: `200` — `JobOut`; `404` — job not found, owned by another tenant, or not quarantined;
+`422` — validation error.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/jobs/dead-letter/$JOB_ID"
 ```
 
 ### `GET /v1/analytics`
@@ -1931,6 +1963,24 @@ Responses: `200` — `JobOut`; `422` — validation error.
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $KEY" "$BASE/v1/jobs/$JOB_ID/cancel"
+```
+
+### `POST /v1/jobs/{job_id}/requeue`
+
+Requeue a quarantined dead-letter job owned by the authenticated tenant with a fresh
+attempt budget (`attempts: 0`, `status: "queued"`, `quarantined: false`, and incremented
+`quarantine.requeued_count`).
+
+Parameters: `Authorization` header; path `job_id` (string, uuid). Optional JSON body:
+`{"reason": "<string up to 500 chars>"}` recorded in `quarantine.requeue_reason`.
+
+Responses: `202` — `JobOut`; `404` — job not found or owned by another tenant; `409` — job
+is not quarantined or its files were purged; `422` — validation error; `503` — storage or
+job queue unavailable.
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"reason":"worker memory raised"}' "$BASE/v1/jobs/$JOB_ID/requeue"
 ```
 
 ### `POST /v1/batches`
