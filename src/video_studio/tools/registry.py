@@ -32,6 +32,12 @@ TOOLS: dict[str, str] = {
     "depth-map": "video_studio.tools.enhance:DepthMapTool",
     "pose-map": "video_studio.tools.enhance:PoseMapTool",
     "noise-remove": "video_studio.tools.enhance:NoiseRemoveTool",
+    "stem-split": "video_studio.tools.audio_ai:StemSplitTool",
+    "vocal-remove": "video_studio.tools.audio_ai:VocalRemoveTool",
+    "transcribe": "video_studio.tools.audio_ai:TranscribeTool",
+    "tts": "video_studio.tools.audio_ai:TTSTool",
+    "voice-convert": "video_studio.tools.audio_ai:VoiceConvertTool",
+    "sfx-generate": "video_studio.tools.audio_ai:SfxGenerateTool",
 }
 # fmt: on
 

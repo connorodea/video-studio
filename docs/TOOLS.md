@@ -71,3 +71,16 @@ Hosted-first (`replicate`/`fal`) for GPU models with CPU fallbacks. Depth Anythi
 | `depth-map` | image | Depth Anything V2 Small (Apache-2.0) or MiDaS (MIT) monocular depth maps for images/videos with colormaps and inversion. |
 | `pose-map` | image | MediaPipe Pose (Apache-2.0) 33-landmark body pose JSON and skeleton overlay (OpenPose is never used). |
 | `noise-remove` | audio | Audio/video track denoising via `studio.audio_fx.denoise_audio` (`afftdn` / RNNoise `arnndn`) or DeepFilterNet (MIT/Apache-2.0) with optional speech EQ and two-pass EBU R128 loudness normalization. |
+
+## Audio AI & Synthesis (`video_studio.tools.audio_ai`)
+
+Unifies transcription onto `video_studio.align.WhisperAligner` (plus Deepgram Nova-3), procedural SFX onto `video_studio.film_sfx`, TTS onto existing `video_studio.providers` (`DeepgramTTS`, `FishAudioTTS`, `KokoroProcessTTS`, `EspeakTTS`), Demucs v4 (MIT) stem splitting, and OpenVoice v2 (MIT) voice conversion with mandatory consent attestation and container AI-disclosure tags.
+
+| Tool | Category | Description |
+|---|---|---|
+| `stem-split` | audio | 4-stem (`vocals`, `drums`, `bass`, `other`) or 2-stem source separation via Demucs v4 (MIT; hosted Replicate/fal or optional local `demucs`). |
+| `vocal-remove` | audio | 2-stem vocal/instrumental separation convenience wrapper around Demucs v4 (MIT). |
+| `transcribe` | audio | Word-level transcription to JSON/SRT/VTT/TXT via Deepgram Nova-3 or `video_studio.align.WhisperAligner`. |
+| `tts` | audio | Text-to-speech wrapping Deepgram Aura, Fish Audio, Kokoro, or eSpeak NG. |
+| `voice-convert` | audio | Voice conversion via OpenVoice v2 (MIT) with mandatory consent attestation and embedded container AI disclosure metadata. |
+| `sfx-generate` | audio | Deterministic offline procedural SFX via `video_studio.film_sfx` (8 presets) plus optional commercial hosted fal.ai/ElevenLabs SFX. |
