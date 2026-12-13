@@ -4,7 +4,7 @@ import secrets
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from functools import lru_cache
 
 from sqlalchemy import (
@@ -12,6 +12,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Enum,
     Float,
@@ -1482,6 +1483,54 @@ class VisualStylePreset(Base):
     default_quality_tier: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PostAnalyticsLink(Base):
+    """Links a tenant's published post to an experiment variant (explicitly or after sync) and records sync status."""
+
+    __tablename__ = "post_analytics_links"
+    __table_args__ = (Index("ix_post_analytics_links_tenant_exp", "tenant_id", "experiment_id"),)
+    publication_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("publications.id", ondelete="CASCADE"), primary_key=True
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    experiment_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("experiments.id", ondelete="SET NULL"), index=True
+    )
+    variant_key: Mapped[str | None] = mapped_column(String(1))
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_sync_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PostMetricSnapshot(Base):
+    """Idempotent daily post metrics pulled from YouTube, TikTok, or Instagram (VS-09-002)."""
+
+    __tablename__ = "post_metric_snapshots"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "publication_id", "metric_date", name="uq_post_metric_snapshots_tenant_pub_day"),
+        Index("ix_post_metric_snapshots_tenant_date", "tenant_id", "metric_date"),
+        Index("ix_post_metric_snapshots_tenant_exp", "tenant_id", "experiment_id", "variant_key"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    publication_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("publications.id", ondelete="CASCADE"), index=True)
+    experiment_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("experiments.id", ondelete="SET NULL"), index=True
+    )
+    variant_key: Mapped[str | None] = mapped_column(String(1))
+    platform: Mapped[str] = mapped_column(String(32))
+    external_post_id: Mapped[str] = mapped_column(String(128))
+    metric_date: Mapped[date] = mapped_column(Date)
+    views: Mapped[int] = mapped_column(Integer)
+    watch_seconds: Mapped[float] = mapped_column(Float)
+    likes: Mapped[int] = mapped_column(Integer)
+    comments: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    shares: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    impressions: Mapped[int | None] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(16), default="auto_sync", server_default="auto_sync")
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 @lru_cache

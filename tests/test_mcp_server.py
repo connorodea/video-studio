@@ -205,6 +205,14 @@ TEAM_TOOLS = {
     "remove_team_member", "list_team_invites", "get_team_invite", "revoke_team_invite",
     "list_auth_sessions", "revoke_auth_session", "get_team_oidc_config",
 }  # fmt: skip
+POST_ANALYTICS_TOOLS = {
+    "get_post_analytics",
+    "get_publication_analytics",
+    "sync_post_analytics",
+    "list_experiment_publications",
+    "bind_experiment_publication",
+    "sync_experiment_analytics",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -228,6 +236,7 @@ TOOLS = (
     | BRAND_KIT_TOOLS
     | BROLL_TOOLS
     | TEAM_TOOLS
+    | POST_ANALYTICS_TOOLS
 )
 
 
@@ -831,3 +840,51 @@ def test_broll_mcp_tools_delegate_and_validate_uuids():
 
     assert _call(server, "plan_broll_inserts", upload_id="not-a-uuid").isError
     assert _call(server, "get_broll_manifest", job_id="../escape").isError
+
+
+def test_post_analytics_mcp_tools_delegate_and_validate_uuids():
+    exp_id = "11111111-1111-4111-8111-111111111111"
+    pub_id = "22222222-2222-4222-8222-222222222222"
+    api = mock.Mock()
+    api.post_analytics.return_value = {"window_days": 14, "platform": "youtube", "posts": [], "totals": {"views": 100}}
+    api.post_analytics_item.return_value = {"publication_id": pub_id, "platform": "youtube", "totals": {"views": 100}}
+    api.sync_post_analytics.return_value = {"dry_run": True, "targeted_count": 1, "synced_count": 0, "outcomes": []}
+    api.experiment_publications.return_value = {"experiment_id": exp_id, "publications": []}
+    api.bind_experiment_publication.return_value = {
+        "experiment_id": exp_id,
+        "publication_id": pub_id,
+        "variant_key": "A",
+    }
+    api.sync_experiment_analytics.return_value = {"experiment_id": exp_id, "dry_run": False, "synced_count": 1}
+    server = build_server(lambda: api)
+
+    assert _json(_call(server, "get_post_analytics", days=14, platform="youtube"))["window_days"] == 14
+    api.post_analytics.assert_called_once_with(days=14, platform="youtube")
+
+    assert _json(_call(server, "get_publication_analytics", publication_id=pub_id, days=7))["publication_id"] == pub_id
+    api.post_analytics_item.assert_called_once_with(pub_id, days=7)
+
+    assert _json(_call(server, "sync_post_analytics", dry_run=True, platform="youtube"))["dry_run"] is True
+    api.sync_post_analytics.assert_called_once_with(
+        {"days": 30, "approve_live_pull": False, "dry_run": True, "partial_ok": True, "platform": "youtube"}
+    )
+
+    assert _json(_call(server, "list_experiment_publications", experiment_id=exp_id))["experiment_id"] == exp_id
+    api.experiment_publications.assert_called_once_with(exp_id)
+
+    bound = _json(
+        _call(server, "bind_experiment_publication", experiment_id=exp_id, publication_id=pub_id, variant="A")
+    )
+    assert bound["variant_key"] == "A"
+    api.bind_experiment_publication.assert_called_once_with(exp_id, {"publication_id": pub_id, "variant": "A"})
+
+    assert (
+        _json(_call(server, "sync_experiment_analytics", experiment_id=exp_id, approve_live_pull=True))["synced_count"]
+        == 1
+    )
+    api.sync_experiment_analytics.assert_called_once_with(
+        exp_id, {"days": 30, "approve_live_pull": True, "dry_run": False, "partial_ok": True}
+    )
+
+    assert _call(server, "get_publication_analytics", publication_id="not-a-uuid").isError
+    assert _call(server, "bind_experiment_publication", experiment_id="bad", publication_id=pub_id, variant="A").isError

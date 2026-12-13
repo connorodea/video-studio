@@ -131,6 +131,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "experiment": "PUBLISH",
     "recommend": "PUBLISH",
     "stats": "PUBLISH",
+    "post-analytics": "PUBLISH",
     # ACCOUNT
     "signup": "ACCOUNT",
     "logout": "ACCOUNT",

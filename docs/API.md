@@ -641,7 +641,8 @@ curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/jobs/dead-letter/$JOB_ID"
 
 ### `GET /v1/analytics`
 
-Aggregate usage over the trailing window.
+Aggregate usage and synced per-post engagement over the trailing window. Includes job render totals plus `posts`,
+`post_totals`, `by_platform` (`youtube`, `tiktok`, `instagram`), and `post_daily` from synced platform analytics.
 
 Parameters: `Authorization` header; query `days` (integer, 1–365, default 30).
 
@@ -651,6 +652,39 @@ server-defined); `422` — validation error.
 ```bash
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/analytics?days=7"
 ```
+
+### `GET /v1/analytics/posts`
+
+Per-post views, watch time, average watch duration, likes, comments, shares, engagement rate, and honest CTR
+(computed strictly from real impression-backed rows; `null` when impressions are absent) across YouTube, TikTok,
+and Instagram.
+
+Parameters: `Authorization` header; query `days` (integer, 1–365, default 30), optional `platform`
+(`youtube`, `tiktok`, or `instagram`).
+
+Responses: `200` — `window_days`, `platform`, `posts`, `totals`, `by_platform`, `daily`; `422` — validation error.
+
+### `GET /v1/analytics/posts/{publication_id}`
+
+Aggregated and daily metrics for one published post owned by the caller's tenant. Another tenant's publication
+returns `404`.
+
+Parameters: `Authorization` header; path `publication_id` (UUID); query `days` (integer, 1–365, default 30).
+
+Responses: `200` — publication metadata, `totals`, and `daily` snapshot rows; `404` — publication not found.
+
+### `POST /v1/analytics/posts/sync`
+
+Pull daily post metrics from YouTube Analytics API v2, TikTok, or Instagram using the tenant's own sealed OAuth
+credentials (`ChannelProfile` / `ChannelPlatformAccount`). Idempotently upserts daily snapshots without
+double-counting or modifying manual observations. Requires explicit approval (`approve_live_pull: true`) before
+calling external platform APIs, or `dry_run: true` to preview eligible targets without making network requests.
+
+Body: `{"days": 30, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "platform": "youtube|tiktok|instagram", "publication_id": "<uuid>", "approve_live_pull": true, "dry_run": false, "partial_ok": true}`.
+
+Responses: `200` — sync summary and per-publication `outcomes`; `404` — publication not found (including cross-tenant);
+`422` — missing approval or invalid date window; `501` — platform credentials not configured (when `partial_ok: false`);
+`502` — upstream platform error (when `partial_ok: false`, secrets scrubbed).
 
 ### `GET /v1/account`
 
@@ -2554,7 +2588,28 @@ Record performance for one variant: `{"variant": "A"-"D", "impressions", "views"
 
 Variants (template, job id, status) and `results`: per-variant totals, view rate, average watch time, like rate,
 and a `winner` only when every variant has >= 100 impressions and the leader's view rate beats the runner-up with
-a two-proportion z-test p < 0.05 (`z` and `p` are reported); otherwise `winner` is null with a `reason`.
+a two-proportion z-test p < 0.05 (`z` and `p` are reported); otherwise `winner` is null with a `reason`. Combines
+manual observations with impression-backed synced platform metrics (`auto_sync_observation_count`,
+`manual_observation_count`, `synced_post_totals`, and linked `publications`).
+
+### `GET /v1/experiments/{experiment_id}/publications`
+
+List published posts linked to an experiment's variants (auto-matched by variant `job_id` or explicitly bound)
+together with their synced per-post views, watch time, engagement, and honest CTR. Returns `404` for another
+tenant's experiment.
+
+### `POST /v1/experiments/{experiment_id}/publications`
+
+Explicitly bind a tenant-owned publication (`publication_id`) to one variant (`variant`: `A`–`D`) of a tenant-owned
+experiment, backfilling any existing daily snapshots into the experiment. Returns `201` with the binding, `404` if
+either the experiment or publication belongs to another tenant, or `422` for an unknown variant or conflicting binding.
+
+### `POST /v1/experiments/{experiment_id}/sync-analytics`
+
+Pull daily metrics from YouTube Analytics API v2 (and TikTok/Instagram) for all published variants of an experiment,
+updating daily snapshots idempotently while preserving manual observations, and returning the refreshed `experiment`
+summary (including statistical winner convergence). Requires `approve_live_pull: true` (or `dry_run: true` to preview
+targets with zero external calls). Returns `404` for another tenant's experiment.
 
 ### `GET /v1/recommendations`
 

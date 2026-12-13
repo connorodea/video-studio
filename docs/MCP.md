@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **272 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **278 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -273,6 +273,12 @@ The server registers **272 tools** (expanded from the original 46). Every REST r
 |---|---|---|
 | `GET /v1/account` | `get_account` | Covered |
 | `GET /v1/analytics` | `get_analytics` | Covered |
+| `GET /v1/analytics/posts` | `get_post_analytics` | Covered |
+| `GET /v1/analytics/posts/{publication_id}` | `get_publication_analytics` | Covered |
+| `POST /v1/analytics/posts/sync` | `sync_post_analytics` | Covered |
+| `GET /v1/experiments/{experiment_id}/publications` | `list_experiment_publications` | Covered |
+| `POST /v1/experiments/{experiment_id}/publications` | `bind_experiment_publication` | Covered |
+| `POST /v1/experiments/{experiment_id}/sync-analytics` | `sync_experiment_analytics` | Covered |
 | `POST /v1/jobs/{job_id}/preset` | `save_preset_from_job` | Covered |
 | `GET /v1/templates` | `list_templates` | Covered (built-ins + tenant custom templates with preview metadata) |
 | `POST /v1/templates` | `create_custom_template` | Covered |

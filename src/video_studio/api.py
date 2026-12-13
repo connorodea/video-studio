@@ -1554,6 +1554,7 @@ def analytics(tenant_id: TenantId, db: DbSession, days: Annotated[int, Query(ge=
     from datetime import timedelta
 
     from video_studio.analytics import JobRow, summarize
+    from video_studio.post_analytics import summarize_tenant_post_stats
 
     now = utcnow()
     jobs = db.execute(
@@ -1573,7 +1574,13 @@ def analytics(tenant_id: TenantId, db: DbSession, days: Annotated[int, Query(ge=
         )
         for j in jobs
     ]
-    return summarize(rows, now, days)
+    out = summarize(rows, now, days)
+    post_stats = summarize_tenant_post_stats(db, tenant_id, now=now, days=days)
+    out["posts"] = post_stats["posts"]
+    out["post_totals"] = post_stats["totals"]
+    out["by_platform"] = post_stats["by_platform"]
+    out["post_daily"] = post_stats["daily"]
+    return out
 
 
 @app.get("/v1/account")
@@ -3013,6 +3020,7 @@ class ObservationIn(BaseModel):
 def _experiment_out(db: Session, exp) -> dict:
     from video_studio.db import ExperimentObservation, ExperimentVariant
     from video_studio.experiments import Observation, Variant, summarize
+    from video_studio.post_analytics import experiment_synced_data
 
     rows = (
         db.execute(
@@ -3022,7 +3030,9 @@ def _experiment_out(db: Session, exp) -> dict:
         .all()
     )
     obs = db.execute(select(ExperimentObservation).where(ExperimentObservation.experiment_id == exp.id)).scalars()
-    observations = [Observation(o.variant, o.impressions, o.views, o.watch_seconds, o.likes) for o in obs]
+    manual_observations = [Observation(o.variant, o.impressions, o.views, o.watch_seconds, o.likes) for o in obs]
+    synced = experiment_synced_data(db, exp.tenant_id, exp.id, list(rows))
+    observations = [*manual_observations, *synced["auto_observations"]]
     jobs = {j.id: j for j in db.execute(select(Job).where(Job.id.in_([r.job_id for r in rows]))).scalars()}
     return {
         "id": str(exp.id),
@@ -3033,6 +3043,11 @@ def _experiment_out(db: Session, exp) -> dict:
             for r in rows
         ],
         "results": summarize([Variant(r.key, r.template) for r in rows], observations),
+        "manual_observation_count": len(manual_observations),
+        "auto_sync_observation_count": len(synced["auto_observations"]),
+        "clamped_anomalies_count": synced["clamped_anomalies_count"],
+        "synced_post_totals": synced["synced_post_totals"],
+        "publications": synced["publications"],
     }
 
 
@@ -3161,19 +3176,22 @@ def _resolve_template_obj(db: Session, tenant_id: uuid.UUID, template: str):
 
 
 def _recommendation(db: Session, tenant_id: uuid.UUID, half_life_days: float = 30.0) -> dict:
-    from video_studio.db import Experiment, ExperimentObservation, ExperimentVariant
+    from video_studio.db import Experiment, ExperimentObservation, ExperimentVariant, PostMetricSnapshot
     from video_studio.experiments import Observation
+    from video_studio.post_analytics import experiment_synced_data
     from video_studio.recommend import ExperimentResult, recommend
     from video_studio.templates import DEFAULT_TEMPLATE, TEMPLATES
 
     exps = db.execute(select(Experiment).where(Experiment.tenant_id == tenant_id)).scalars().all()
     ids = [e.id for e in exps]
     variants: dict = {i: {} for i in ids}
+    variant_rows: dict[uuid.UUID, list[ExperimentVariant]] = {i: [] for i in ids}
     observations: dict = {i: [] for i in ids}
     last_seen = {e.id: e.created_at for e in exps}
     if ids:
         for v in db.execute(select(ExperimentVariant).where(ExperimentVariant.experiment_id.in_(ids))).scalars():
             variants[v.experiment_id][v.key] = v.template
+            variant_rows[v.experiment_id].append(v)
         for o in db.execute(
             select(ExperimentObservation).where(ExperimentObservation.experiment_id.in_(ids))
         ).scalars():
@@ -3181,6 +3199,21 @@ def _recommendation(db: Session, tenant_id: uuid.UUID, half_life_days: float = 3
                 Observation(o.variant, o.impressions, o.views, o.watch_seconds, o.likes)
             )
             last_seen[o.experiment_id] = max(last_seen[o.experiment_id], o.recorded_at)
+        for e in exps:
+            synced = experiment_synced_data(db, tenant_id, e.id, variant_rows[e.id])
+            if synced["auto_observations"]:
+                observations[e.id].extend(synced["auto_observations"])
+                latest_sync = db.execute(
+                    select(PostMetricSnapshot.synced_at)
+                    .where(
+                        PostMetricSnapshot.tenant_id == tenant_id,
+                        PostMetricSnapshot.experiment_id == e.id,
+                    )
+                    .order_by(PostMetricSnapshot.synced_at.desc())
+                    .limit(1)
+                ).scalar_one_or_none()
+                if latest_sync is not None:
+                    last_seen[e.id] = max(last_seen[e.id], latest_sync)
     results = [ExperimentResult(str(i), last_seen[i], variants[i], observations[i]) for i in ids]
     return recommend(results, TEMPLATES, DEFAULT_TEMPLATE, datetime.now(UTC), half_life_days)
 
@@ -3368,6 +3401,7 @@ from video_studio.job_events import build_router as _build_job_events_router  # 
 from video_studio.localize_api import build_router as _localize_router  # noqa: E402
 from video_studio.media_library_api import router as _media_library_router  # noqa: E402
 from video_studio.model3d_api import router as _model3d_router  # noqa: E402
+from video_studio.post_analytics_api import router as _post_analytics_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
 from video_studio.reframe_api import router as _reframe_router  # noqa: E402
@@ -3389,6 +3423,7 @@ from video_studio.visual_styles_api import router as _visual_styles_router  # no
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402
 
 app.include_router(_upload_router)
+app.include_router(_post_analytics_router)
 app.include_router(_agent_memory_router)
 app.include_router(_caption_router)
 app.include_router(_clips_router)

@@ -1861,3 +1861,23 @@ video-studio team sso delete --yes --json                                       
 ```
 
 - Every command calls the live HTTP API via `Client`, emits one valid JSON document on stdout under `--json`, never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with semantic non-zero exit codes on errors (e.g., `3` for `403` role or plan violations, `4` for cross-tenant `404`).
+
+## Post analytics (`video-studio post-analytics`)
+
+Pull published post metrics from YouTube Analytics API v2, TikTok, and Instagram into A/B experiments and per-post stats over the HTTP API (`/v1/analytics/posts*`, `/v1/experiments/{id}/publications`, `/v1/experiments/{id}/sync-analytics`):
+
+```bash
+video-studio post-analytics stats [--days 30] [--platform youtube|tiktok|instagram] [--json]
+video-studio post-analytics show <publication_id> [--days 30] [--json]
+video-studio post-analytics sync --dry-run [--days 30] [--platform youtube] [--json]
+video-studio post-analytics sync --yes [--start-date 2026-12-01 --end-date 2026-12-13] [--publication-id <pub_id>] [--fail-fast] [--json]
+video-studio post-analytics bind <experiment_id> --publication <pub_id> --variant A [--json]
+video-studio post-analytics list-experiment <experiment_id> [--json]
+video-studio post-analytics sync-experiment <experiment_id> --dry-run [--json]
+video-studio post-analytics sync-experiment <experiment_id> --yes [--days 30] [--platform youtube] [--fail-fast] [--json]
+```
+
+- Live pulls (`sync`, `sync-experiment`) require explicit `--yes` to authorize external platform API calls (or `--dry-run` to preview eligible publications without network requests). Missing both exits with code `2` without prompting.
+- Synced metrics update daily snapshots idempotently (`source="auto_sync"`) while leaving manual observations (`video-studio experiment record`) untouched.
+- Honest CTR: `ctr` is computed strictly from real impression-backed platform rows and is `null` (`n/a`) whenever a platform omits impressions.
+- Another tenant's experiment or publication ID always returns HTTP `404` (exit code `4`).
