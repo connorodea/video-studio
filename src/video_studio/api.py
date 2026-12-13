@@ -744,6 +744,9 @@ def create_job(
             decision.reason,
             headers={"Retry-After": str(decision.retry_after_s or 60)},
         )
+    from video_studio.spend import require_spend_capacity
+
+    require_spend_capacity(db, get_settings(), tenant_id, operation="jobs.create", rollback_on_deny=True)
     if body.source_upload_id is not None:
         job = _upload_job(db, tenant_id, body, idempotency_key)
     else:
@@ -1647,6 +1650,9 @@ def create_batch(body: BatchCreate, tenant_id: TenantId, db: DbSession) -> Batch
     if reason := bulk_rejection(plan, usage, len(body.topics)):
         db.rollback()
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, reason)
+    from video_studio.spend import require_spend_capacity
+
+    require_spend_capacity(db, get_settings(), tenant_id, operation="batches.create", rollback_on_deny=True)
     template = _resolve_template(db, tenant_id, body.template)
     batch = Batch(tenant_id=tenant_id, name=body.name, template=template)
     db.add(batch)
@@ -2453,6 +2459,9 @@ def create_experiment(body: ExperimentCreate, tenant_id: TenantId, db: DbSession
     if reason := bulk_rejection(plan_for(tenant), usage, len(variants)):
         db.rollback()
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, reason)
+    from video_studio.spend import require_spend_capacity
+
+    require_spend_capacity(db, get_settings(), tenant_id, operation="experiments.create", rollback_on_deny=True)
     topic = " ".join(body.topic.split())
     exp = Experiment(tenant_id=tenant_id, topic=topic)
     db.add(exp)
@@ -2726,6 +2735,7 @@ from video_studio.model3d_api import router as _model3d_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
 from video_studio.render_spec_api import router as _render_spec_router  # noqa: E402
+from video_studio.spend_api import router as _spend_router  # noqa: E402
 from video_studio.studio.drive_put import router as _drive_put_router  # noqa: E402
 from video_studio.studio_api import router as _studio_router  # noqa: E402
 from video_studio.studio_workflow_api import router as _studio_workflow_router  # noqa: E402
@@ -2757,6 +2767,7 @@ app.include_router(_agent_router)
 app.include_router(_agent_schedule_router)
 app.include_router(_agent_cost_router)
 app.include_router(_budget_router)
+app.include_router(_spend_router)
 app.include_router(_graphql_router)
 app.include_router(_fish_agent_router)
 app.include_router(_studio_router)

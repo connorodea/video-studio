@@ -228,6 +228,63 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"status": "ok"})
     if path == "/ready":
         return httpx.Response(200, json={"status": "ok"})
+    if path == "/v1/account/spend":
+        return httpx.Response(
+            200,
+            json={
+                "tenant_id": "t1",
+                "plan": "pro",
+                "month": "2026-12",
+                "period_start": "2026-12-01T00:00:00+00:00",
+                "period_end": "2027-01-01T00:00:00+00:00",
+                "enforcement_mode": "warn",
+                "cap": {
+                    "monthly_usd": None,
+                    "reason": "not configured",
+                    "provider_cap_usd": None,
+                    "agent_cap_usd": None,
+                },
+                "totals": {
+                    "settled_usd": 0.12,
+                    "reserved_usd": 0.0,
+                    "uncertain_usd": 0.0,
+                    "charged_usd": 0.12,
+                    "remaining_usd": None,
+                    "utilization_pct": None,
+                    "over_cap": False,
+                    "blocked": False,
+                },
+                "sources": {
+                    "provider": {
+                        "settled_usd": 0.1,
+                        "reserved_usd": 0.0,
+                        "uncertain_usd": 0.0,
+                        "charged_usd": 0.1,
+                        "entries": 1,
+                        "unresolved": 0,
+                    },
+                    "agent": {
+                        "settled_usd": 0.02,
+                        "reserved_usd": 0.0,
+                        "uncertain_usd": 0.0,
+                        "charged_usd": 0.02,
+                        "entries": 1,
+                        "unresolved": 0,
+                    },
+                    "studio": {
+                        "settled_usd": 0.0,
+                        "reserved_usd": 0.0,
+                        "uncertain_usd": 0.0,
+                        "charged_usd": 0.0,
+                        "entries": 0,
+                        "unresolved": 0,
+                        "usage": {},
+                        "unpriced_kinds": [],
+                    },
+                },
+                "compute_quota": {"max_concurrent_cpu_ops": 2, "active_cpu_ops": 0},
+            },
+        )
     if path == "/v1/account":
         return httpx.Response(
             200,
@@ -976,6 +1033,7 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("webhooks secret show", lambda f: ["webhooks", "secret", "show", "--json"]),
     ("webhooks status", lambda f: ["webhooks", "status", "j1", "--json"]),
     ("account", lambda f: ["account", "--json"]),
+    ("account spend", lambda f: ["account", "spend", "--json"]),
     ("doctor", lambda f: ["doctor", "--json"]),
     ("ask", lambda f: ["ask", "--once", "--json", "say hi"]),
     ("agent status", lambda f: ["agent", "status", "--json"]),

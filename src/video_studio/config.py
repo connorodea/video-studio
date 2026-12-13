@@ -173,6 +173,23 @@ class Settings(BaseSettings):
     provider_monthly_budget_usd: float | None = Field(default=None, ge=0)
     provider_tenant_monthly_budget_usd: float | None = Field(default=None, ge=0)
     provider_reservation_stale_seconds: int = Field(default=600, ge=30, le=86400)
+    # Unified per-plan monthly USD spend caps across provider, agent, and studio ledger entries.
+    # Unset (None) means no hardcoded ceiling; toggle spend_cap_mode between "warn" (soft-warn default)
+    # and "enforce" (hard HTTP 429 rejection across paid endpoints).
+    spend_cap_mode: Literal["warn", "enforce"] = "warn"
+    spend_cap_free_monthly_usd: float | None = Field(default=None, ge=0)
+    spend_cap_pro_monthly_usd: float | None = Field(default=None, ge=0)
+    spend_cap_business_monthly_usd: float | None = Field(default=None, ge=0)
+    # Configurable Studio usage unit prices (USD per unit). Unset (None) reports null + reason (no fixed prices).
+    studio_usd_per_tts_char: float | None = Field(default=None, ge=0)
+    studio_usd_per_image: float | None = Field(default=None, ge=0)
+    studio_usd_per_animated_minute: float | None = Field(default=None, ge=0)
+    studio_usd_per_render: float | None = Field(default=None, ge=0)
+    studio_usd_per_media_minute: float | None = Field(default=None, ge=0)
+    # Optional per-plan overrides for synchronous heavy-subprocess concurrency (defaults in quotas.PLANS).
+    cpu_ops_free_max: int | None = Field(default=None, ge=1, le=64)
+    cpu_ops_pro_max: int | None = Field(default=None, ge=1, le=64)
+    cpu_ops_business_max: int | None = Field(default=None, ge=1, le=64)
     # Paid LLM calls per tenant per billing period for POST /v1/scripts and POST /v1/research (UPS-694). Every
     # attempted call counts, failed ones included; 0 turns that plan's calls off.
     llm_calls_free_monthly: int = Field(default=20, ge=0)
@@ -308,6 +325,17 @@ class Settings(BaseSettings):
         "agent_tenant_monthly_budget_usd",
         "provider_monthly_budget_usd",
         "provider_tenant_monthly_budget_usd",
+        "spend_cap_free_monthly_usd",
+        "spend_cap_pro_monthly_usd",
+        "spend_cap_business_monthly_usd",
+        "studio_usd_per_tts_char",
+        "studio_usd_per_image",
+        "studio_usd_per_animated_minute",
+        "studio_usd_per_render",
+        "studio_usd_per_media_minute",
+        "cpu_ops_free_max",
+        "cpu_ops_pro_max",
+        "cpu_ops_business_max",
         mode="before",
     )
     @classmethod

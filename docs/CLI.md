@@ -1418,7 +1418,11 @@ video-studio budget list --state uncertain --provider replicate --json
 video-studio budget show <reservation-id> --json
 video-studio budget reconcile <reservation-id> --usd 0.003 --note "confirmed on provider console" --yes --json
 video-studio budget reconcile <reservation-id> --release --note "confirmed unbilled" --yes --json
+video-studio account spend --json
+video-studio account spend --month 2026-12 --json
 ```
+
+Use `video-studio account spend [--month YYYY-MM] [--json]` (`GET /v1/account/spend`) to inspect unified monthly USD spend across provider reservations, conversational agent LLM calls, and priced Studio usage against the plan's configured spend cap (`VS_SPEND_CAP_<PLAN>_MONTHLY_USD`, `VS_SPEND_CAP_MODE=warn|enforce`), alongside active synchronous CPU subprocess concurrency (`max_concurrent_cpu_ops`). Unconfigured plan caps and studio unit prices return `null` with a `reason`.
 
 See [docs/BUDGET_RECOVERY.md](BUDGET_RECOVERY.md) for the reservation lifecycle, concurrency locking, crash recovery, and what existing components were reused.
 

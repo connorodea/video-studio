@@ -2072,3 +2072,7 @@ class Client:
 
     def billing_plans(self) -> list[dict]:
         return self._check(self._get("/v1/billing/plans"))
+
+    def account_spend(self, *, month: str | None = None) -> dict:
+        params = {"month": month} if month is not None else None
+        return self._check(self._get("/v1/account/spend", params=params))
