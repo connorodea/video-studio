@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **359** `video-studio` commands.
+Auto-generated reference for all **369** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -56,6 +56,7 @@ Global flags work both before and after any subcommand.
 | [`batch`](#batch) | 1 | Render one video per line of a text file, with a live table |
 | [`batches`](#batches) | 1 | Inspect batch campaigns |
 | [`billing`](#billing) | 4 | Subscription status, plans, Stripe checkout and billing portal |
+| [`brand-kits`](#brand-kits) | 10 | Manage tenant brand kits: logo watermarks, caption colors/fonts, and intro/outro clips |
 | [`budget`](#budget) | 4 | Inspect persistent provider budget reservations and reconcile unknown outcomes |
 | [`cancel`](#cancel) | 1 | Cancel a job |
 | [`caption`](#caption) | 1 | Caption your own talking-head video: cuts pauses, zooms, animated captions |
@@ -991,6 +992,173 @@ video-studio billing status --json
 ```
 
 No command-specific arguments.
+
+
+## brand-kits
+
+Manage tenant brand kits: logo watermarks, caption colors/fonts, and intro/outro clips
+
+### `video-studio brand-kits create`
+
+Create a brand kit (and optionally upload logo/font/intro/outro)
+
+```bash
+video-studio brand-kits create my-item --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `name` | `string` | yes | — | — | display name for the brand kit |
+| `--slug` | `string` | no | — | — | optional URL-safe slug |
+| `--default` | `boolean` | no | `false` | — | mark as this tenant's default kit |
+| `--primary-color` | `string` | no | — | — | primary caption text hex color, e.g. #00F5D4 |
+| `--stroke-color` | `string` | no | — | — | caption stroke hex color, e.g. #050816 |
+| `--box-color` | `string` | no | — | — | caption background box hex color (#RRGGBB or #RRGGBBAA) |
+| `--no-box` | `boolean` | no | `false` | — | disable caption background box (sets box_color=null) |
+| `--highlight-color` | `string` | no | — | — | caption highlight hex color, e.g. #FFE14D |
+| `--font-size` | `integer` | no | — | — | caption font size in pixels (16..200) |
+| `--stroke-width` | `integer` | no | — | — | caption stroke width in pixels (0..20) |
+| `--y-ratio` | `number` | no | — | — | vertical caption placement ratio (0.0..1.0) |
+| `--logo` | `string` | no | — | — | optional local PNG/WebP/JPEG logo file to upload |
+| `--logo-position` | `string` | no | `top-right` | `top-left`, `top-right`, `bottom-left`, `bottom-right`, `top-center` | watermark corner/position when --logo is given |
+| `--logo-opacity` | `number` | no | `0.85` | — | watermark opacity (0.05..1.0) |
+| `--logo-scale` | `number` | no | `0.18` | — | watermark width ratio (0.05..0.40) |
+| `--logo-margin` | `integer` | no | `48` | — | watermark margin in pixels (0..240) |
+| `--font` | `string` | no | — | — | optional local .ttf/.otf caption font file to upload |
+| `--intro` | `string` | no | — | — | optional local intro video clip (0.5s..15s) to upload |
+| `--outro` | `string` | no | — | — | optional local outro video clip (0.5s..15s) to upload |
+
+### `video-studio brand-kits default`
+
+Show this tenant's default brand kit
+
+```bash
+video-studio brand-kits default --json
+```
+
+No command-specific arguments.
+
+### `video-studio brand-kits delete`
+
+Delete a brand kit and its stored assets
+
+```bash
+video-studio brand-kits delete <kit-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `kit_id` | `string` | yes | — | — | brand kit UUID |
+| `--yes`, `-y` | `boolean` | no | `false` | — | skip interactive confirmation |
+
+### `video-studio brand-kits list`
+
+List this tenant's brand kits (default first)
+
+```bash
+video-studio brand-kits list --json
+```
+
+No command-specific arguments.
+
+### `video-studio brand-kits set-font`
+
+Upload or replace a brand kit's custom TTF/OTF caption font
+
+```bash
+video-studio brand-kits set-font <kit-id> input.mp4 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `kit_id` | `string` | yes | — | — | brand kit UUID |
+| `file` | `string` | yes | — | — | local .ttf or .otf font file |
+
+### `video-studio brand-kits set-intro`
+
+Upload or replace a brand kit's intro bumper video clip
+
+```bash
+video-studio brand-kits set-intro <kit-id> input.mp4 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `kit_id` | `string` | yes | — | — | brand kit UUID |
+| `file` | `string` | yes | — | — | local MP4/MOV/WebM/MKV intro clip (0.5s..15s) |
+
+### `video-studio brand-kits set-logo`
+
+Upload or replace a brand kit's RGBA logo watermark
+
+```bash
+video-studio brand-kits set-logo <kit-id> input.mp4 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `kit_id` | `string` | yes | — | — | brand kit UUID |
+| `file` | `string` | yes | — | — | local PNG, WebP, or JPEG logo file |
+| `--position` | `string` | no | `top-right` | `top-left`, `top-right`, `bottom-left`, `bottom-right`, `top-center` | watermark position |
+| `--opacity` | `number` | no | `0.85` | — | watermark opacity (0.05..1.0) |
+| `--scale` | `number` | no | `0.18` | — | watermark width ratio (0.05..0.40) |
+| `--margin` | `integer` | no | `48` | — | watermark margin in pixels (0..240) |
+
+### `video-studio brand-kits set-outro`
+
+Upload or replace a brand kit's outro bumper video clip
+
+```bash
+video-studio brand-kits set-outro <kit-id> input.mp4 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `kit_id` | `string` | yes | — | — | brand kit UUID |
+| `file` | `string` | yes | — | — | local MP4/MOV/WebM/MKV outro clip (0.5s..15s) |
+
+### `video-studio brand-kits show`
+
+Show one brand kit by id (or 'default')
+
+```bash
+video-studio brand-kits show <kit-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `kit_id` | `string` | yes | — | — | brand kit UUID, or 'default' |
+
+### `video-studio brand-kits update`
+
+Update brand kit metadata, caption colors, logo placement, or clear assets
+
+```bash
+video-studio brand-kits update <kit-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `kit_id` | `string` | yes | — | — | brand kit UUID |
+| `--name` | `string` | no | — | — | new brand kit name |
+| `--slug` | `string` | no | — | — | new slug |
+| `--default`, `--no-default` | `boolean` | no | — | — | set or unset this kit as the tenant default |
+| `--primary-color` | `string` | no | — | — | primary caption text hex color, e.g. #00F5D4 |
+| `--stroke-color` | `string` | no | — | — | caption stroke hex color, e.g. #050816 |
+| `--box-color` | `string` | no | — | — | caption background box hex color (#RRGGBB or #RRGGBBAA) |
+| `--no-box` | `boolean` | no | `false` | — | disable caption background box (sets box_color=null) |
+| `--highlight-color` | `string` | no | — | — | caption highlight hex color, e.g. #FFE14D |
+| `--font-size` | `integer` | no | — | — | caption font size in pixels (16..200) |
+| `--stroke-width` | `integer` | no | — | — | caption stroke width in pixels (0..20) |
+| `--y-ratio` | `number` | no | — | — | vertical caption placement ratio (0.0..1.0) |
+| `--logo-position` | `string` | no | — | `top-left`, `top-right`, `bottom-left`, `bottom-right`, `top-center` | update stored logo position |
+| `--logo-opacity` | `number` | no | — | — | update stored logo opacity (0.05..1.0) |
+| `--logo-scale` | `number` | no | — | — | update stored logo width ratio (0.05..0.40) |
+| `--logo-margin` | `integer` | no | — | — | update stored logo margin in pixels (0..240) |
+| `--clear-logo` | `boolean` | no | `false` | — | remove stored logo watermark |
+| `--clear-font` | `boolean` | no | `false` | — | remove stored custom font |
+| `--clear-intro` | `boolean` | no | `false` | — | remove stored intro clip |
+| `--clear-outro` | `boolean` | no | `false` | — | remove stored outro clip |
 
 
 ## budget

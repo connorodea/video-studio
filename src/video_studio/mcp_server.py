@@ -2396,6 +2396,131 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
+    # ---------- brand kits (VS-08-007) ----------
+
+    @server.tool()
+    def list_brand_kits() -> list:
+        """List this tenant's active brand kits (default kit first; GET /v1/brand-kits)."""
+        return make_client().brand_kits()
+
+    @server.tool()
+    def get_brand_kit(kit_id: Annotated[str, Field(description="Brand kit UUID.")]) -> dict:
+        """Get one tenant-owned brand kit by UUID (GET /v1/brand-kits/{kit_id})."""
+        return make_client().brand_kit(_validate_uuid(kit_id, "kit_id"))
+
+    @server.tool()
+    def get_default_brand_kit() -> dict:
+        """Get this tenant's default brand kit (GET /v1/brand-kits/default)."""
+        return make_client().default_brand_kit()
+
+    @server.tool()
+    def create_brand_kit(
+        name: Annotated[str, Field(min_length=1, max_length=120, description="Brand kit display name.")],
+        slug: Annotated[str | None, Field(max_length=80, description="Optional URL-safe slug.")] = None,
+        is_default: Annotated[bool, Field(description="Mark as this tenant's default brand kit.")] = False,
+        colors: Annotated[
+            dict | None,
+            Field(
+                description=(
+                    "Optional caption colors/typography object: primary_text_color, stroke_color, box_color, "
+                    "highlight_color, font_size, stroke_width, y_ratio."
+                )
+            ),
+        ] = None,
+    ) -> dict:
+        """Create a tenant brand kit (POST /v1/brand-kits). Upload logo/font/intro/outro with upload_brand_kit_*."""
+        return make_client().create_brand_kit(name, slug=slug, is_default=is_default, colors=colors)
+
+    @server.tool()
+    def update_brand_kit(
+        kit_id: Annotated[str, Field(description="Brand kit UUID.")],
+        name: Annotated[str | None, Field(min_length=1, max_length=120)] = None,
+        slug: Annotated[str | None, Field(max_length=80)] = None,
+        is_default: bool | None = None,
+        colors: dict | None = None,
+        logo_position: Literal["top-left", "top-right", "bottom-left", "bottom-right", "top-center"] | None = None,
+        logo_opacity: Annotated[float | None, Field(ge=0.05, le=1.0)] = None,
+        logo_scale_width_ratio: Annotated[float | None, Field(ge=0.05, le=0.40)] = None,
+        logo_margin_px: Annotated[int | None, Field(ge=0, le=240)] = None,
+        clear_logo: bool = False,
+        clear_font: bool = False,
+        clear_intro: bool = False,
+        clear_outro: bool = False,
+    ) -> dict:
+        """Update brand kit metadata, caption colors, logo placement, or clear stored assets."""
+        return make_client().update_brand_kit(
+            _validate_uuid(kit_id, "kit_id"),
+            name=name,
+            slug=slug,
+            is_default=is_default,
+            colors=colors,
+            logo_position=logo_position,
+            logo_opacity=logo_opacity,
+            logo_scale_width_ratio=logo_scale_width_ratio,
+            logo_margin_px=logo_margin_px,
+            clear_logo=clear_logo,
+            clear_font=clear_font,
+            clear_intro=clear_intro,
+            clear_outro=clear_outro,
+        )
+
+    @server.tool()
+    def delete_brand_kit(kit_id: Annotated[str, Field(description="Brand kit UUID.")]) -> dict:
+        """Soft-delete a tenant-owned brand kit and unlink its stored assets (DELETE /v1/brand-kits/{id})."""
+        return make_client().delete_brand_kit(_validate_uuid(kit_id, "kit_id"))
+
+    @server.tool()
+    def upload_brand_kit_logo(
+        kit_id: Annotated[str, Field(description="Brand kit UUID.")],
+        file_path: Annotated[str, Field(description="Local path to a PNG, WebP, or JPEG logo image.")],
+        position: Literal["top-left", "top-right", "bottom-left", "bottom-right", "top-center"] = "top-right",
+        opacity: Annotated[float, Field(ge=0.05, le=1.0)] = 0.85,
+        scale_width_ratio: Annotated[float, Field(ge=0.05, le=0.40)] = 0.18,
+        margin_px: Annotated[int, Field(ge=0, le=240)] = 48,
+    ) -> dict:
+        """Upload or replace a brand kit's RGBA logo watermark (PUT /v1/brand-kits/{id}/logo)."""
+        return make_client().upload_brand_kit_logo(
+            _validate_uuid(kit_id, "kit_id"),
+            _existing_file(file_path),
+            position=position,
+            opacity=opacity,
+            scale_width_ratio=scale_width_ratio,
+            margin_px=margin_px,
+        )
+
+    @server.tool()
+    def upload_brand_kit_font(
+        kit_id: Annotated[str, Field(description="Brand kit UUID.")],
+        file_path: Annotated[str, Field(description="Local path to a .ttf or .otf caption font file.")],
+    ) -> dict:
+        """Upload or replace a brand kit's custom caption font (PUT /v1/brand-kits/{id}/font)."""
+        return make_client().upload_brand_kit_font(
+            _validate_uuid(kit_id, "kit_id"),
+            _existing_file(file_path),
+        )
+
+    @server.tool()
+    def upload_brand_kit_intro(
+        kit_id: Annotated[str, Field(description="Brand kit UUID.")],
+        file_path: Annotated[str, Field(description="Local path to a 0.5s..15s MP4/MOV/WebM/MKV intro clip.")],
+    ) -> dict:
+        """Upload or replace a brand kit's intro bumper clip (PUT /v1/brand-kits/{id}/intro)."""
+        return make_client().upload_brand_kit_intro(
+            _validate_uuid(kit_id, "kit_id"),
+            _existing_file(file_path),
+        )
+
+    @server.tool()
+    def upload_brand_kit_outro(
+        kit_id: Annotated[str, Field(description="Brand kit UUID.")],
+        file_path: Annotated[str, Field(description="Local path to a 0.5s..15s MP4/MOV/WebM/MKV outro clip.")],
+    ) -> dict:
+        """Upload or replace a brand kit's outro bumper clip (PUT /v1/brand-kits/{id}/outro)."""
+        return make_client().upload_brand_kit_outro(
+            _validate_uuid(kit_id, "kit_id"),
+            _existing_file(file_path),
+        )
+
     return server
 
 

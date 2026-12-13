@@ -989,6 +989,57 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             json={"id": "d1", "name": "prod-s3", "kind": "s3", "config": {"bucket": "b"}, "enabled": True},
         )
 
+    if path == "/v1/brand-kits":
+        bk = {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "name": "Acme Brand",
+            "slug": "acme-brand",
+            "is_default": True,
+            "logo": None,
+            "colors": {
+                "primary_text_color": "#FFFFFF",
+                "stroke_color": "#000000",
+                "box_color": "#000000A0",
+                "highlight_color": "#FFE14D",
+                "font_size": None,
+                "stroke_width": None,
+                "y_ratio": None,
+            },
+            "font": None,
+            "intro_clip": None,
+            "outro_clip": None,
+            "created_at": "2026-12-10T00:00:00Z",
+            "updated_at": "2026-12-10T00:00:00Z",
+        }
+        return httpx.Response(200 if method == "GET" else 201, json=[bk] if method == "GET" else bk)
+    if path.startswith("/v1/brand-kits/"):
+        if method == "DELETE":
+            return httpx.Response(200, json={"deleted": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"})
+        return httpx.Response(
+            200,
+            json={
+                "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "name": "Acme Brand",
+                "slug": "acme-brand",
+                "is_default": True,
+                "logo": None,
+                "colors": {
+                    "primary_text_color": "#FFFFFF",
+                    "stroke_color": "#000000",
+                    "box_color": "#000000A0",
+                    "highlight_color": "#FFE14D",
+                    "font_size": None,
+                    "stroke_width": None,
+                    "y_ratio": None,
+                },
+                "font": None,
+                "intro_clip": None,
+                "outro_clip": None,
+                "created_at": "2026-12-10T00:00:00Z",
+                "updated_at": "2026-12-10T00:00:00Z",
+            },
+        )
+
     # Parameterized render templates
     if path == "/v1/render-templates":
         tpl = {
@@ -1635,6 +1686,35 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("render-templates preview", lambda f: ["render-templates", "preview", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates render", lambda f: ["render-templates", "render", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates batch", lambda f: ["render-templates", "batch", "tpl1", str(f["template_rows"]), "--json"]),
+    # Brand kits (VS-08-007)
+    ("brand-kits list", lambda f: ["brand-kits", "list", "--json"]),
+    ("brand-kits default", lambda f: ["brand-kits", "default", "--json"]),
+    ("brand-kits show", lambda f: ["brand-kits", "show", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--json"]),
+    ("brand-kits create", lambda f: ["brand-kits", "create", "Acme Brand", "--default", "--json"]),
+    (
+        "brand-kits update",
+        lambda f: ["brand-kits", "update", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--name", "Acme v2", "--json"],
+    ),
+    (
+        "brand-kits set-logo",
+        lambda f: ["brand-kits", "set-logo", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", str(f["logo_png"]), "--json"],
+    ),
+    (
+        "brand-kits set-font",
+        lambda f: ["brand-kits", "set-font", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", str(f["ttf"]), "--json"],
+    ),
+    (
+        "brand-kits set-intro",
+        lambda f: ["brand-kits", "set-intro", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", str(f["mp4"]), "--json"],
+    ),
+    (
+        "brand-kits set-outro",
+        lambda f: ["brand-kits", "set-outro", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", str(f["mp4"]), "--json"],
+    ),
+    (
+        "brand-kits delete",
+        lambda f: ["brand-kits", "delete", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--yes", "--json"],
+    ),
 ]
 
 
@@ -1694,6 +1774,8 @@ def sweep_env(monkeypatch, tmp_path):
     render_spec_file.write_text(json.dumps({"schema_version": "1", "tracks": []}), encoding="utf-8")
     template_rows_file = tmp_path / "template-rows.json"
     template_rows_file.write_text(json.dumps([{"title": "Hi"}]), encoding="utf-8")
+    logo_png = tmp_path / "logo.png"
+    logo_png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     return {
@@ -1701,6 +1783,7 @@ def sweep_env(monkeypatch, tmp_path):
         "wav": wav,
         "mp4": mp4,
         "ttf": ttf,
+        "logo_png": logo_png,
         "topics": topics,
         "srt": srt,
         "cred": cred,

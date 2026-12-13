@@ -3178,3 +3178,67 @@ Merge typed `{{merge}}` variables into an owned template and enqueue one determi
 ### `POST /v1/render-templates/{template_id}/batch`
 
 Stamp JSON `rows[]` or `csv` text (1–100 rows) through an owned render template and enqueue one `timeline_render` job per valid row (`202 Accepted`; supports `Idempotency-Key`, `409` on key mismatch, `429` when batch exceeds quota, `404` cross-tenant).
+
+## Brand kits
+
+Tenant-scoped brand kits (`VS-08-007`) store validated RGBA logo watermarks (position, opacity, scale, margin), caption color palettes and typography overrides, custom `.ttf`/`.otf` fonts, and 0.5–15 s intro/outro video bumpers. Pass a kit's `id` as `brand_kit_id` or `brand_kit` (or `"default"` for the tenant's default kit) to `POST /v1/jobs` to apply the logo, colors/font, and intro/outro automatically during rendering. Another tenant's kit id returns `404` on every route.
+
+### `POST /v1/brand-kits`
+
+Create a tenant-scoped brand kit (`name`, optional `slug`, `is_default`, optional `colors`: `primary_text_color`, `stroke_color`, `box_color`, `highlight_color`, `font_size`, `stroke_width`, `y_ratio`). Marking `is_default: true` demotes any previous default kit for this tenant.
+
+Responses: `201` — `BrandKitOut`; `422` — invalid color hex, typography range, or unknown keys.
+
+### `GET /v1/brand-kits`
+
+List this tenant's active brand kits, default kit first.
+
+Responses: `200` — array of `BrandKitOut`.
+
+### `GET /v1/brand-kits/default`
+
+Fetch this tenant's current default brand kit.
+
+Responses: `200` — `BrandKitOut`; `404` — no default brand kit is set for this tenant.
+
+### `GET /v1/brand-kits/{kit_id}`
+
+Fetch one tenant-owned brand kit by UUID.
+
+Responses: `200` — `BrandKitOut`; `404` — unknown, malformed, deleted, or cross-tenant kit id.
+
+### `PATCH /v1/brand-kits/{kit_id}`
+
+Update a brand kit's `name`, `slug`, `is_default`, caption `colors`, stored logo placement (`logo_position`, `logo_opacity`, `logo_scale_width_ratio`, `logo_margin_px`), or remove stored media (`clear_logo`, `clear_font`, `clear_intro`, `clear_outro`).
+
+Responses: `200` — updated `BrandKitOut`; `404` — unknown or cross-tenant kit id; `422` — invalid colors/placement or logo placement update before a logo is uploaded.
+
+### `DELETE /v1/brand-kits/{kit_id}`
+
+Soft-delete a tenant-owned brand kit and unlink its stored media files.
+
+Responses: `200` — `{"deleted": "<kit_id>"}`; `404` — unknown or cross-tenant kit id.
+
+### `PUT /v1/brand-kits/{kit_id}/logo`
+
+Upload or replace a brand kit's RGBA logo watermark (raw PNG, WebP, or JPEG bytes as the request body; up to 25 MiB, <= 4096 px, <= 25 MP). Query parameters: `filename`, `position` (`top-left`, `top-right`, `bottom-left`, `bottom-right`, `top-center`), `opacity` (`0.05..1.0`), `scale_width_ratio` (`0.05..0.40`), `margin_px` (`0..240`).
+
+Responses: `200` — updated `BrandKitOut`; `404` — unknown or cross-tenant kit id; `413` — exceeds 25 MiB; `422` — corrupt/unsupported image or invalid placement.
+
+### `PUT /v1/brand-kits/{kit_id}/font`
+
+Upload or replace a brand kit's custom caption font (raw `.ttf` or `.otf` bytes as the request body; up to 25 MiB, verified in an isolated subprocess). Query parameter: `filename`.
+
+Responses: `200` — updated `BrandKitOut`; `404` — unknown or cross-tenant kit id; `413` — exceeds 25 MiB; `422` — invalid or unsupported font file.
+
+### `PUT /v1/brand-kits/{kit_id}/intro`
+
+Upload or replace a brand kit's intro bumper video clip (raw MP4, MOV, WebM, or MKV bytes as the request body; 0.5–15 s, up to 250 MiB, verified via process-isolated `ffprobe`). Query parameter: `filename`.
+
+Responses: `200` — updated `BrandKitOut`; `404` — unknown or cross-tenant kit id; `413` — exceeds 250 MiB; `422` — unsupported codec/container or out-of-range duration.
+
+### `PUT /v1/brand-kits/{kit_id}/outro`
+
+Upload or replace a brand kit's outro bumper video clip (raw MP4, MOV, WebM, or MKV bytes as the request body; 0.5–15 s, up to 250 MiB, verified via process-isolated `ffprobe`). Query parameter: `filename`.
+
+Responses: `200` — updated `BrandKitOut`; `404` — unknown or cross-tenant kit id; `413` — exceeds 250 MiB; `422` — unsupported codec/container or out-of-range duration.

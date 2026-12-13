@@ -2339,3 +2339,146 @@ class Client:
                 headers=headers,
             )
         )
+
+    # ---------- brand kits (VS-08-007) ----------
+
+    def brand_kits(self) -> list[dict]:
+        """List this tenant's active brand kits, default kit first."""
+        return self._check(self._get("/v1/brand-kits"))
+
+    def brand_kit(self, kit_id: str) -> dict:
+        """Fetch one tenant-owned brand kit by id."""
+        return self._check(self._get(f"/v1/brand-kits/{quote(str(kit_id), safe='')}"))
+
+    def default_brand_kit(self) -> dict:
+        """Fetch this tenant's default brand kit."""
+        return self._check(self._get("/v1/brand-kits/default"))
+
+    def create_brand_kit(
+        self,
+        name: str,
+        *,
+        slug: str | None = None,
+        is_default: bool = False,
+        colors: dict | None = None,
+    ) -> dict:
+        """Create a tenant brand kit."""
+        body: dict = {"name": name, "is_default": is_default}
+        if slug is not None:
+            body["slug"] = slug
+        if colors is not None:
+            body["colors"] = colors
+        return self._check(self.http.post("/v1/brand-kits", json=body))
+
+    def update_brand_kit(
+        self,
+        kit_id: str,
+        *,
+        name: str | None = None,
+        slug: str | None = None,
+        is_default: bool | None = None,
+        colors: dict | None = None,
+        logo_position: str | None = None,
+        logo_opacity: float | None = None,
+        logo_scale_width_ratio: float | None = None,
+        logo_margin_px: int | None = None,
+        clear_logo: bool = False,
+        clear_font: bool = False,
+        clear_intro: bool = False,
+        clear_outro: bool = False,
+    ) -> dict:
+        """Update brand kit metadata, caption colors, logo placement, or clear stored assets."""
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if slug is not None:
+            body["slug"] = slug
+        if is_default is not None:
+            body["is_default"] = is_default
+        if colors is not None:
+            body["colors"] = colors
+        if logo_position is not None:
+            body["logo_position"] = logo_position
+        if logo_opacity is not None:
+            body["logo_opacity"] = logo_opacity
+        if logo_scale_width_ratio is not None:
+            body["logo_scale_width_ratio"] = logo_scale_width_ratio
+        if logo_margin_px is not None:
+            body["logo_margin_px"] = logo_margin_px
+        if clear_logo:
+            body["clear_logo"] = True
+        if clear_font:
+            body["clear_font"] = True
+        if clear_intro:
+            body["clear_intro"] = True
+        if clear_outro:
+            body["clear_outro"] = True
+        return self._check(self.http.patch(f"/v1/brand-kits/{quote(str(kit_id), safe='')}", json=body))
+
+    def delete_brand_kit(self, kit_id: str) -> dict:
+        """Soft-delete a tenant-owned brand kit and unlink its stored media files."""
+        return self._check(self.http.delete(f"/v1/brand-kits/{quote(str(kit_id), safe='')}"))
+
+    def upload_brand_kit_logo(
+        self,
+        kit_id: str,
+        path: Path,
+        *,
+        position: str = "top-right",
+        opacity: float = 0.85,
+        scale_width_ratio: float = 0.18,
+        margin_px: int = 48,
+    ) -> dict:
+        """Upload or replace a brand kit's RGBA logo watermark."""
+        file_path = Path(path)
+        params = {
+            "filename": file_path.name,
+            "position": position,
+            "opacity": opacity,
+            "scale_width_ratio": scale_width_ratio,
+            "margin_px": margin_px,
+        }
+        return self._check(
+            self.http.put(
+                f"/v1/brand-kits/{quote(str(kit_id), safe='')}/logo",
+                params=params,
+                content=file_path.read_bytes(),
+                timeout=120,
+            )
+        )
+
+    def upload_brand_kit_font(self, kit_id: str, path: Path) -> dict:
+        """Upload or replace a brand kit's custom TTF/OTF caption font."""
+        file_path = Path(path)
+        return self._check(
+            self.http.put(
+                f"/v1/brand-kits/{quote(str(kit_id), safe='')}/font",
+                params={"filename": file_path.name},
+                content=file_path.read_bytes(),
+                timeout=120,
+            )
+        )
+
+    def upload_brand_kit_intro(self, kit_id: str, path: Path) -> dict:
+        """Upload or replace a brand kit's intro bumper clip."""
+        file_path = Path(path)
+        return self._check(
+            self.http.put(
+                f"/v1/brand-kits/{quote(str(kit_id), safe='')}/intro",
+                params={"filename": file_path.name},
+                content=file_path.read_bytes(),
+                timeout=600,
+            )
+        )
+
+    def upload_brand_kit_outro(self, kit_id: str, path: Path) -> dict:
+        """Upload or replace a brand kit's outro bumper clip."""
+        file_path = Path(path)
+        return self._check(
+            self.http.put(
+                f"/v1/brand-kits/{quote(str(kit_id), safe='')}/outro",
+                params={"filename": file_path.name},
+                content=file_path.read_bytes(),
+                timeout=600,
+            )
+        )

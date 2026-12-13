@@ -338,10 +338,11 @@ class JobCreate(BaseModel):
     # Make the video for this channel profile (POST /v1/channels): its voice, speed, caption style and template
     # fill in whatever this request leaves out, and the job records the profile version (docs/CHANNELS.md).
     channel_id: uuid.UUID | None = None
-    # Saved settings (POST /v1/presets) that fill whatever this request leaves out; precedence: request, preset,
-    # brand kit, channel. The job copies the values and records which ones it used.
+    # Saved settings (POST /v1/presets) or full tenant brand kits (POST /v1/brand-kits) that fill whatever this
+    # request leaves out; precedence: request, preset, brand kit, channel. The job copies/snapshots which ones it used.
     preset_id: uuid.UUID | None = None
     brand_kit_id: uuid.UUID | None = None
+    brand_kit: uuid.UUID | Literal["default"] | None = None
     # Called once when the job finishes (docs/API.md "Webhooks"); needs POST /v1/webhooks/secret first.
     webhook_url: str | None = Field(default=None, max_length=2048)
     # Opt-in webhook event types for this job ("job.terminal", "job.stage"). None inherits key/tenant config.
@@ -402,12 +403,16 @@ class JobCreate(BaseModel):
             raise ValueError("visuals apply only to a job made from a topic")
         if self.source_upload_id is not None and self.caption_options():
             raise ValueError("caption_style, caption_font and caption_emoji apply to generated videos; use captions")
-        saved = self.channel_id or self.preset_id or self.brand_kit_id
+        saved = self.channel_id or self.preset_id or self.brand_kit_id or self.brand_kit
         if self.caption_emoji is not None and self.caption_style is None and saved is None:
             raise ValueError("caption_emoji needs a caption_style")
+        if self.brand_kit_id is not None and self.brand_kit is not None and self.brand_kit != self.brand_kit_id:
+            raise ValueError("pass either brand_kit_id or brand_kit, not both")
         if self.source_upload_id is not None and self.channel_id is not None:
             raise ValueError("channel_id applies only to a job made from a topic")
-        if self.source_upload_id is not None and (self.preset_id is not None or self.brand_kit_id is not None):
+        if self.source_upload_id is not None and (
+            self.preset_id is not None or self.brand_kit_id is not None or self.brand_kit is not None
+        ):
             raise ValueError("preset_id and brand_kit_id apply only to a job made from a topic")
         if self.voiceover_upload_id is not None:
             if self.source_upload_id is not None:
@@ -695,10 +700,18 @@ def create_job(
                 return _out(existing)
             if existing.channel_profile_id != body.channel_id:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different channel")
-            for field, key in (("preset_id", "preset"), ("brand_kit_id", "brand_kit")):
-                used = ((existing.options or {}).get(key) or {}).get("id")
-                if used != (str(getattr(body, field)) if getattr(body, field) else None):
-                    raise HTTPException(status.HTTP_409_CONFLICT, f"idempotency key reused with a different {key}")
+            used_preset = ((existing.options or {}).get("preset") or {}).get("id")
+            if used_preset != (str(body.preset_id) if body.preset_id else None):
+                raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different preset")
+            existing_bk = (existing.options or {}).get("brand_kit") or {}
+            used_bk = existing_bk.get("id")
+            if body.brand_kit == "default":
+                if existing_bk.get("requested") != "default":
+                    raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different brand_kit")
+            else:
+                wanted_bk = body.brand_kit_id or (body.brand_kit if isinstance(body.brand_kit, uuid.UUID) else None)
+                if used_bk != (str(wanted_bk) if wanted_bk else None) or existing_bk.get("requested") == "default":
+                    raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different brand_kit")
             # Replay the preset/brand-kit defaults from the first request so later edits or deletes never 409/404.
             _fill_preset_defaults(body, (existing.options or {}).get("_preset_defaults") or {})
             if body.channel_id is not None:
@@ -914,22 +927,58 @@ def _fill_preset_defaults(body: JobCreate, defaults_by_kind: dict[str, dict]) ->
         raise _unprocessable("caption_emoji", "caption_emoji needs a caption_style (none set here or on the preset)")
 
 
+def _brand_kit_store_snapshot(kit, *, requested: str | None = None) -> dict:
+    snap: dict = {
+        "id": str(kit.kit_id),
+        "name": kit.name,
+        "slug": kit.slug,
+        "kind": "brand_kit",
+        "source": "brand_kit_store",
+        "has_logo": kit.logo is not None,
+        "has_font": kit.font is not None,
+        "has_intro": kit.intro_clip is not None,
+        "has_outro": kit.outro_clip is not None,
+    }
+    if requested is not None:
+        snap["requested"] = requested
+    return snap
+
+
 def _apply_presets(db: Session, tenant_id: uuid.UUID, body: JobCreate) -> dict:
     """Fill the request's unset options from its preset, then its brand kit, in place; return the {preset, brand_kit}
     snapshots the job stores. A wrong id or the wrong kind of row is 404 (as is another tenant's)."""
+    from video_studio import brand_kit as bk
     from video_studio import presets
 
     snapshots: dict = {}
     defaults_by_kind: dict[str, dict] = {}
-    for field, kind in (("preset_id", "preset"), ("brand_kit_id", "brand_kit")):
-        wanted = getattr(body, field)
-        if wanted is None:
-            continue
-        row = presets.owned(db, tenant_id, wanted, kind)
+    if body.preset_id is not None:
+        row = presets.owned(db, tenant_id, body.preset_id, "preset")
         if row is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"{kind.replace('_', ' ')} not found")
-        defaults_by_kind[kind] = presets.job_defaults(row)
-        snapshots[kind] = presets.snapshot(row)
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "preset not found")
+        defaults_by_kind["preset"] = presets.job_defaults(row)
+        snapshots["preset"] = presets.snapshot(row)
+
+    if body.brand_kit == "default":
+        try:
+            kit = bk.get_default_brand_kit(bk.brand_kit_root(get_settings().data_dir), tenant_id)
+        except bk.BrandKitNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        snapshots["brand_kit"] = _brand_kit_store_snapshot(kit, requested="default")
+    else:
+        wanted_bk = body.brand_kit_id or (body.brand_kit if isinstance(body.brand_kit, uuid.UUID) else None)
+        if wanted_bk is not None:
+            row = presets.owned(db, tenant_id, wanted_bk, "brand_kit")
+            if row is not None:
+                defaults_by_kind["brand_kit"] = presets.job_defaults(row)
+                snapshots["brand_kit"] = presets.snapshot(row)
+            else:
+                try:
+                    kit = bk.get_brand_kit(bk.brand_kit_root(get_settings().data_dir), tenant_id, wanted_bk)
+                except bk.BrandKitNotFoundError as exc:
+                    raise HTTPException(status.HTTP_404_NOT_FOUND, "brand kit not found") from exc
+                snapshots["brand_kit"] = _brand_kit_store_snapshot(kit)
+
     _fill_preset_defaults(body, defaults_by_kind)
     if defaults_by_kind:
         snapshots["_preset_defaults"] = defaults_by_kind
@@ -2703,6 +2752,7 @@ from video_studio.agent_memory_api import router as _agent_memory_router  # noqa
 from video_studio.agent_schedule_api import router as _agent_schedule_router  # noqa: E402
 from video_studio.asset_api import router as _asset_router  # noqa: E402
 from video_studio.auth_api import router as _auth_router  # noqa: E402
+from video_studio.brand_kit_api import router as _brand_kit_router  # noqa: E402
 from video_studio.budget_api import router as _budget_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.catalog_api import router as _catalog_router  # noqa: E402
@@ -2755,6 +2805,7 @@ app.include_router(_caption_router)
 app.include_router(_clips_router)
 app.include_router(_asset_router)
 app.include_router(_auth_router)
+app.include_router(_brand_kit_router)
 app.include_router(_creative_element_router)
 app.include_router(_creative_batch_router)
 app.include_router(_creative_render_router)

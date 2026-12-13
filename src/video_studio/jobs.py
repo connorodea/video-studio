@@ -1133,8 +1133,19 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 if opts.get("script"):
                     providers = _with_custom_script(providers, job.options["script"])
             captions = None if uploaded or studio or dub else _caption_choice(job, settings)
-            if captions is not None and providers is not None and providers.director is not None:
-                # The director renders its own captions; a job that picks its caption look runs the one-shot pipeline.
+            bk_meta = (job.options or {}).get("brand_kit") or {}
+            brand_kit_id = (
+                bk_meta.get("id")
+                if not uploaded and not studio and not dub and bk_meta.get("source") == "brand_kit_store"
+                else None
+            )
+            if (
+                (captions is not None or brand_kit_id is not None)
+                and providers is not None
+                and providers.director is not None
+            ):
+                # The director renders its own captions/timeline; a job that picks its caption look or brand kit runs
+                # the one-shot pipeline so brand logo, colors/font, and intro/outro apply cleanly.
                 from dataclasses import replace
 
                 providers = replace(providers, director=None)
@@ -1181,6 +1192,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     style_bible=active_bible,
                     tenant_id=job.tenant_id,
                     job_id=job.id,
+                    brand_kit_id=brand_kit_id,
                     **({"captions": captions} if captions is not None else {}),
                 )
             if not uploaded and not studio and not dub:

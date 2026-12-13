@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **196 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **206 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -345,6 +345,21 @@ The server registers **196 tools** (expanded from the original 46). Every REST r
 | `GET /v1/glossaries` | `get_glossary` | Covered |
 | `POST /v1/glossaries/terms` | `upsert_glossary_terms` | Covered |
 | `DELETE /v1/glossaries/terms/{src}` | `delete_glossary_term` | Covered |
+
+### Brand Kits (Logo Watermark, Caption Colors/Font, Intro/Outro)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/brand-kits` | `list_brand_kits` | Covered |
+| `GET /v1/brand-kits/default` | `get_default_brand_kit` | Covered |
+| `GET /v1/brand-kits/{kit_id}` | `get_brand_kit` | Covered |
+| `POST /v1/brand-kits` | `create_brand_kit` | Covered |
+| `PATCH /v1/brand-kits/{kit_id}` | `update_brand_kit` | Covered |
+| `DELETE /v1/brand-kits/{kit_id}` | `delete_brand_kit` | Covered |
+| `PUT /v1/brand-kits/{kit_id}/logo` | `upload_brand_kit_logo` | Covered |
+| `PUT /v1/brand-kits/{kit_id}/font` | `upload_brand_kit_font` | Covered |
+| `PUT /v1/brand-kits/{kit_id}/intro` | `upload_brand_kit_intro` | Covered |
+| `PUT /v1/brand-kits/{kit_id}/outro` | `upload_brand_kit_outro` | Covered |
 
 ### Intentionally Excluded Routes
 
