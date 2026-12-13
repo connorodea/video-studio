@@ -275,6 +275,18 @@ INTEGRATION_TOOLS = {
     "list_webhook_subscription_deliveries",
     "test_webhook_subscription",
 }
+INTEL_TOOLS = {
+    "research_trends",
+    "list_trend_reports",
+    "get_trend_report",
+    "delete_trend_report",
+    "discover_outliers",
+    "list_outlier_reports",
+    "get_outlier_report",
+    "delete_outlier_report",
+    "inspect_reference_video",
+    "get_research_quota",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -305,6 +317,7 @@ TOOLS = (
     | MOTION_GRAPHICS_TOOLS
     | GALLERY_TOOLS
     | INTEGRATION_TOOLS
+    | INTEL_TOOLS
 )
 
 

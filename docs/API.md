@@ -4255,3 +4255,78 @@ Responses: `200` — `video/mp4`; `404` — unknown, unrendered, or cross-tenant
 Return the ffprobe, loudness, frame-variance, and first-party asset provenance verification report for an owned rendered remix.
 
 Responses: `200` — verification JSON object; `404` — unknown, unrendered, or cross-tenant remix.
+## Trend and idea research
+
+Official-API trend research, topic suggestions with explicit source attribution, YouTube outlier discovery, and reference video inspection. Uses only the official **YouTube Data API v3** (`search.list`, `videos.list`, `channels.list`, `playlistItems.list`); scraping is never performed. A tenant's sealed YouTube Data API key (`PUT /v1/intel/youtube-key`) takes precedence over the server's `VS_YOUTUBE_DATA_API_KEY` and is not subject to the server key's per-plan daily quota (`VS_YOUTUBE_DAILY_QUOTA_FREE`, `VS_YOUTUBE_DAILY_QUOTA_PRO`, `VS_YOUTUBE_DAILY_QUOTA_BUSINESS`). Saved reports are isolated per tenant and automatically expire after 30 days.
+
+### `POST /v1/intel/trends`
+
+Suggest deduplicated, ranked video topics from official YouTube Data API v3 search and outlier baselines, with explicit source attribution (`source.provider`, `source.license_type`, `source.video_id`, `source.video_url`, `source.channel_title`, `source.views`, `source.outlier_score`, `source.views_per_sub`) on every suggestion.
+
+Request body (`application/json`, required): `queries` (1–5 strings, 1–200 chars each), optional `per_query` (1–50, default `25`), `min_views` (>= 0, default `10000`), `shorts` (`include` | `exclude` | `only`, default `include`), `max_topics` (1–50, default `10`), and `channel_id` (optional tenant-owned channel profile UUID used to filter out that channel's forbidden and recently used topics).
+
+Responses: `201` — `TrendReportOut` (persisted under the tenant's intel directory for 30 days); `401` — unauthorized; `404` — unknown or cross-tenant `channel_id`; `422` — validation error; `429` — daily YouTube quota exceeded (with `Retry-After` when server-key capped); `503` — YouTube Data API key not configured or upstream error.
+
+### `GET /v1/intel/trends`
+
+List this tenant's saved trend research reports (newest first, enforcing 30-day retention).
+
+Responses: `200` — array of `TrendReportSummary`; `401` — unauthorized.
+
+### `GET /v1/intel/trends/{report_id}`
+
+Inspect one saved trend research report owned by the authenticated tenant.
+
+Responses: `200` — `TrendReportOut`; `401` — unauthorized; `404` — unknown, expired, or cross-tenant report.
+
+### `DELETE /v1/intel/trends/{report_id}`
+
+Delete one saved trend research report owned by the authenticated tenant.
+
+Responses: `204` — deleted; `401` — unauthorized; `404` — unknown, expired, or cross-tenant report.
+
+### `POST /v1/intel/outliers`
+
+Discover YouTube videos that outperform their own channel's recent median upload views via official YouTube Data API v3.
+
+Request body (`application/json`, required): `queries` (1–5 strings, 1–200 chars each), optional `per_query` (1–50, default `25`), `min_views` (>= 0, default `100000`), `shorts` (`include` | `exclude` | `only`, default `include`).
+
+Responses: `201` — `OutlierReportOut` (persisted per tenant for 30 days); `401` — unauthorized; `422` — validation error; `429` — daily quota exceeded; `503` — YouTube Data API key not configured or upstream error.
+
+### `GET /v1/intel/outliers`
+
+List this tenant's saved YouTube outlier discovery reports (newest first, enforcing 30-day retention).
+
+Responses: `200` — array of `ReportSummary`; `401` — unauthorized.
+
+### `GET /v1/intel/outliers/{report_id}`
+
+Inspect one saved YouTube outlier report owned by the authenticated tenant.
+
+Responses: `200` — `OutlierReportOut`; `401` — unauthorized; `404` — unknown, expired, or cross-tenant report.
+
+### `DELETE /v1/intel/outliers/{report_id}`
+
+Delete one saved YouTube outlier report owned by the authenticated tenant.
+
+Responses: `204` — deleted; `401` — unauthorized; `404` — unknown, expired, or cross-tenant report.
+
+### `GET /v1/intel/reference`
+
+Inspect one YouTube reference video's metadata, statistics, channel subscribers, and description chapters via official YouTube Data API v3 (`videos.list` + `channels.list`, 2 quota units).
+
+Parameters: query `url` (required) — YouTube `watch`, `youtu.be`, or `/shorts/` URL, or an 11-character video ID.
+
+Responses: `200` — `ReferenceMetadata`; `401` — unauthorized; `404` — video not found or unavailable; `422` — invalid URL or video ID; `429` — daily quota exceeded; `503` — YouTube Data API key not configured or upstream error.
+
+### `GET /v1/intel/quota`
+
+Return the authenticated tenant's daily UTC YouTube Data API quota usage (`utc_day`, `key_source`: `"tenant" | "server" | null`, `units_used`, `units_reserved`, `units_left`, `daily_limit`).
+
+Responses: `200` — `ResearchQuota`; `401` — unauthorized.
+
+### `PUT /v1/intel/youtube-key`
+
+Store a tenant-owned YouTube Data API v3 key (sealed at rest with AES-256-GCM bound to the tenant UUID), or pass `{"api_key": null}` to clear it. The key is never returned or logged.
+
+Responses: `204` — stored or cleared; `401` — unauthorized; `422` — invalid key format; `503` — key could not be sealed.

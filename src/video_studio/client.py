@@ -4194,3 +4194,86 @@ class Client:
     def test_webhook_subscription(self, subscription_id: str) -> dict:
         """Dispatch a signed synthetic test event to one owned REST Hook subscription."""
         return self._check(self.http.post(f"/v1/webhooks/subscriptions/{quote(str(subscription_id), safe='')}/test"))
+
+    # ---------- Trend & idea research / Intel (VS-09-008) ----------
+
+    def intel_trends_create(
+        self,
+        queries: list[str],
+        *,
+        per_query: int = 25,
+        min_views: int = 10_000,
+        shorts: str = "include",
+        max_topics: int = 10,
+        channel_id: str | None = None,
+    ) -> dict:
+        """Run official-source trend and topic research (POST /v1/intel/trends)."""
+        body: dict[str, object] = {
+            "queries": list(queries),
+            "per_query": per_query,
+            "min_views": min_views,
+            "shorts": shorts,
+            "max_topics": max_topics,
+        }
+        if channel_id is not None:
+            body["channel_id"] = str(channel_id)
+        return self._check(self.http.post("/v1/intel/trends", json=body))
+
+    def intel_trends_list(self) -> list[dict]:
+        """List saved trend research reports for this tenant (GET /v1/intel/trends)."""
+        return self._check(self._get("/v1/intel/trends"))
+
+    def intel_trends_get(self, report_id: str) -> dict:
+        """Inspect one saved trend research report (GET /v1/intel/trends/{report_id})."""
+        return self._check(self._get(f"/v1/intel/trends/{quote(str(report_id), safe='')}"))
+
+    def intel_trends_delete(self, report_id: str) -> None:
+        """Delete one saved trend research report (DELETE /v1/intel/trends/{report_id})."""
+        r = self.http.delete(f"/v1/intel/trends/{quote(str(report_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def intel_outliers_create(
+        self,
+        queries: list[str],
+        *,
+        per_query: int = 25,
+        min_views: int = 100_000,
+        shorts: str = "include",
+    ) -> dict:
+        """Discover YouTube outlier videos outperforming their channel median (POST /v1/intel/outliers)."""
+        body: dict[str, object] = {
+            "queries": list(queries),
+            "per_query": per_query,
+            "min_views": min_views,
+            "shorts": shorts,
+        }
+        return self._check(self.http.post("/v1/intel/outliers", json=body))
+
+    def intel_outliers_list(self) -> list[dict]:
+        """List saved YouTube outlier reports for this tenant (GET /v1/intel/outliers)."""
+        return self._check(self._get("/v1/intel/outliers"))
+
+    def intel_outliers_get(self, report_id: str) -> dict:
+        """Inspect one saved YouTube outlier report (GET /v1/intel/outliers/{report_id})."""
+        return self._check(self._get(f"/v1/intel/outliers/{quote(str(report_id), safe='')}"))
+
+    def intel_outliers_delete(self, report_id: str) -> None:
+        """Delete one saved YouTube outlier report (DELETE /v1/intel/outliers/{report_id})."""
+        r = self.http.delete(f"/v1/intel/outliers/{quote(str(report_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def intel_reference(self, url: str) -> dict:
+        """Inspect one YouTube reference video's metadata and parsed chapters (GET /v1/intel/reference)."""
+        return self._check(self._get("/v1/intel/reference", params={"url": url}))
+
+    def intel_quota(self) -> dict:
+        """Return this tenant's daily YouTube Data API quota usage (GET /v1/intel/quota)."""
+        return self._check(self._get("/v1/intel/quota"))
+
+    def intel_youtube_key_set(self, api_key: str | None) -> None:
+        """Store or clear this tenant's sealed YouTube Data API key (PUT /v1/intel/youtube-key)."""
+        r = self.http.put("/v1/intel/youtube-key", json={"api_key": api_key})
+        if r.is_error:
+            self._check(r)

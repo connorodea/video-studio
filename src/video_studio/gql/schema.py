@@ -20,6 +20,7 @@ SLICES = (
     "research",
     "dialogues",
     "motion_graphics",
+    "intel",
 )
 
 
