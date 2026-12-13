@@ -524,7 +524,9 @@ def register(sub: argparse._SubParsersAction) -> None:
     g = subcommands(
         sub,
         "renders",
-        help="Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame",
+        help=(
+            "Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame, benchmark"
+        ),
     )
 
     p = g.add_parser("init", help="Write a valid starter RenderSpec v1 JSON file")

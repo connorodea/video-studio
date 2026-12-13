@@ -122,8 +122,13 @@ def test_renders_benchmark_human_output_renders_table(monkeypatch, capsys):
     assert "2.99x" in text
 
 
-@pytest.mark.parametrize(("status_code", "detail"), [(401, "invalid API key"), (503, "Chromium unavailable")])
-def test_renders_benchmark_http_error_returns_nonzero_and_empty_stdout(monkeypatch, capsys, status_code, detail):
+@pytest.mark.parametrize(
+    ("status_code", "detail", "expected_rc"),
+    [(401, "invalid API key", 3), (503, "Chromium unavailable", 8)],
+)
+def test_renders_benchmark_http_error_returns_nonzero_and_empty_stdout(
+    monkeypatch, capsys, status_code, detail, expected_rc
+):
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(status_code, json={"detail": detail})
 
@@ -133,11 +138,13 @@ def test_renders_benchmark_http_error_returns_nonzero_and_empty_stdout(monkeypat
     finally:
         client.http.close()
 
-    assert rc == 1
+    assert rc == expected_rc
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert f"HTTP {status_code}" in captured.err
-    assert detail in captured.err
+    err = json.loads(captured.err)
+    assert err["status"] == status_code
+    assert err["exitCode"] == expected_rc
+    assert detail in err["message"]
 
 
 def test_renders_benchmark_transport_error_returns_nonzero(monkeypatch, capsys):
@@ -150,10 +157,30 @@ def test_renders_benchmark_transport_error_returns_nonzero(monkeypatch, capsys):
     finally:
         client.http.close()
 
-    assert rc == 1
+    assert rc == 8
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "connection refused" in captured.err
+    err = json.loads(captured.err)
+    assert err["code"] == "network_error"
+    assert "connection refused" in err["message"]
+
+
+def test_renders_benchmark_format_jsonl(monkeypatch, capsys):
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=BENCHMARK_RESPONSE)
+
+    client, _ = _install_mock_client(monkeypatch, handler)
+    try:
+        rc = cli.main(["--format", "jsonl", "renders", "benchmark"])
+    finally:
+        client.http.close()
+
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    lines = captured.out.strip().splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0]) == BENCHMARK_RESPONSE
 
 
 @pytest.mark.parametrize(

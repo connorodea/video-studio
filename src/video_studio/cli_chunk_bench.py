@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import json
 import logging
-import sys
 
 
 def _positive_even(value: str) -> int:
@@ -44,7 +42,7 @@ def _duration(value: str) -> float:
 def _benchmark(args: argparse.Namespace) -> int:
     import httpx
 
-    from video_studio import cli
+    from video_studio import cli, cli_output
     from video_studio.client import ClientError
 
     http_logger = logging.getLogger("httpx")
@@ -61,33 +59,34 @@ def _benchmark(args: argparse.Namespace) -> int:
             verify_hashes=not args.no_verify_hashes,
         )
     except (ClientError, httpx.HTTPError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+        return cli_output.emit_error(exc, args=args)
     finally:
         http_logger.setLevel(previous_level)
 
-    if args.json:
-        print(json.dumps(result, ensure_ascii=False))
-        return 0
+    def _render_human() -> None:
+        from rich.table import Table
 
-    from rich.table import Table
+        console = cli._console()
+        table = Table(title="Parallel Chunk Render Benchmark")
+        table.add_column("Metric", style="bold")
+        table.add_column("Value")
+        table.add_row(
+            "Canvas", f"{result['width']}x{result['height']} @ {result['fps']} fps ({result['frames']} frames)"
+        )
+        table.add_row(
+            "Chunks",
+            f"{result['chunk_count']} x {result['chunk_frames']} frames (concurrency={result['concurrency']})",
+        )
+        table.add_row("Serial (1-chunk)", f"{result['serial_elapsed_s']:.3f}s")
+        table.add_row("Parallel", f"{result['parallel_elapsed_s']:.3f}s (concat {result['concat_elapsed_s']:.3f}s)")
+        table.add_row("Speedup", f"{result['speedup']:.2f}x")
+        table.add_row("Frame count match", str(result["frame_count_match"]))
+        if result.get("frame_hashes_identical") is not None:
+            table.add_row("Frame hashes identical", str(result["frame_hashes_identical"]))
+            table.add_row("Seam hashes identical", str(result["seam_hashes_identical"]))
+        console.print(table)
 
-    console = cli._console()
-    table = Table(title="Parallel Chunk Render Benchmark")
-    table.add_column("Metric", style="bold")
-    table.add_column("Value")
-    table.add_row("Canvas", f"{result['width']}x{result['height']} @ {result['fps']} fps ({result['frames']} frames)")
-    table.add_row(
-        "Chunks", f"{result['chunk_count']} x {result['chunk_frames']} frames (concurrency={result['concurrency']})"
-    )
-    table.add_row("Serial (1-chunk)", f"{result['serial_elapsed_s']:.3f}s")
-    table.add_row("Parallel", f"{result['parallel_elapsed_s']:.3f}s (concat {result['concat_elapsed_s']:.3f}s)")
-    table.add_row("Speedup", f"{result['speedup']:.2f}x")
-    table.add_row("Frame count match", str(result["frame_count_match"]))
-    if result.get("frame_hashes_identical") is not None:
-        table.add_row("Frame hashes identical", str(result["frame_hashes_identical"]))
-        table.add_row("Seam hashes identical", str(result["seam_hashes_identical"]))
-    console.print(table)
+    cli_output.emit(result, render_human=_render_human, args=args, quiet_value=f"{result['speedup']:.2f}x")
     return 0
 
 
@@ -125,6 +124,11 @@ def register(sub: argparse._SubParsersAction) -> None:
         action="store_true",
         help="Skip per-frame MD5 parity verification",
     )
-    bench.add_argument("--json", action="store_true", help="Emit one JSON document on stdout")
+    bench.add_argument(
+        "--json",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Emit one JSON document on stdout",
+    )
     bench.add_argument("--yes", action="store_true", help="Non-interactive confirmation (no-op; never prompts)")
     bench.set_defaults(func=_benchmark)

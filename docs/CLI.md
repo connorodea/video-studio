@@ -1459,7 +1459,8 @@ video-studio renders benchmark --json
 video-studio renders benchmark --width 1080 --height 1920 --fps 30 --duration 10 --chunk-frames 75 --concurrency 4 --json
 ```
 
-- `--json` emits one JSON report on stdout (`serial_elapsed_s`, `parallel_elapsed_s`, `concat_elapsed_s`, `speedup`,
-  `frame_count_match`, `frame_hashes_identical`, `seam_frames`, `seam_hashes_identical`) and writes errors to stderr.
-- Never prompts (`--yes` is accepted as a no-op for non-interactive automation); returns exit code `1` on API or
-  transport errors.
+- `--json` (or `--format json` / `--format jsonl`) emits machine-readable output on stdout (`serial_elapsed_s`,
+  `parallel_elapsed_s`, `concat_elapsed_s`, `speedup`, `frame_count_match`, `frame_hashes_identical`, `seam_frames`,
+  `seam_hashes_identical`) and writes structured errors to stderr.
+- Never prompts (`--yes` is accepted as a no-op for non-interactive automation); returns semantic non-zero exit codes
+  on API or transport errors.
