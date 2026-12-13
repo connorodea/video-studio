@@ -332,6 +332,20 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
         if path.endswith(("/cancel", "/purge", "/edits", "/exports", "/translate")):
             return httpx.Response(200, json=job_obj)
         return httpx.Response(200, json=job_obj)
+    if path == "/v1/exports/capabilities":
+        return httpx.Response(
+            200,
+            json={
+                "plan": "business",
+                "max_export_resolution": "2160p",
+                "allowed_resolutions": ["1080p", "1440p", "2160p"],
+                "allowed_fps": [30, 60],
+                "max_video_seconds": 1800,
+                "max_upload_seconds": 2400,
+                "monthly_render_seconds": 60000,
+                "presets": {},
+            },
+        )
     if path == "/v1/batches":
         return httpx.Response(201, json=batch_obj)
     if path.startswith("/v1/batches/"):
@@ -1218,6 +1232,7 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("batch", lambda f: ["batch", str(f["topics"]), "--no-wait", "--json"]),
     ("clips", lambda f: ["clips", str(f["srt"]), "--json"]),
     ("export", lambda f: ["export", "j1", "--preset", "landscape", "--no-wait", "--json"]),
+    ("exports capabilities", lambda f: ["exports", "capabilities", "--json"]),
     (
         "exports create",
         lambda f: ["exports", "create", "j1", "--preset", "portrait45", "--fps", "60", "--gif", "--no-wait", "--json"],

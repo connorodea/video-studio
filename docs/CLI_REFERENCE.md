@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **396** `video-studio` commands.
+Auto-generated reference for all **397** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -82,7 +82,7 @@ Global flags work both before and after any subcommand.
 | [`estimate`](#estimate) | 1 | Validate a job request and estimate quota, duration and provider cost without creating a job |
 | [`experiment`](#experiment) | 3 | A/B test templates on one topic |
 | [`export`](#export) | 1 | Re-render a finished video as vertical, square or landscape |
-| [`exports`](#exports) | 2 | Export videos (4:5 portrait45, 30/60 fps, GIF, WebVTT, green-screen captions) and fetch export files |
+| [`exports`](#exports) | 3 | Export videos (1080p/1440p/2160p 4K, 4:5 portrait45, 30/60 fps, GIF, WebVTT, green-screen) & limits |
 | [`film`](#film) | 18 | No-voiceover animated films: styles, ideas, plan, approve, render, export |
 | [`fish-agent`](#fish-agent) | 11 | Fish Audio WhatsApp Voice Agent (docs/FISH_WHATSAPP_AGENT.md): setup, status, bind-whatsapp |
 | [`fonts`](#fonts) | 4 | Your caption fonts: list, upload (TTF/OTF), show or delete |
@@ -2397,10 +2397,11 @@ video-studio export <job-id> --preset vertical --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `job_id` | `string` | yes | — | — | — |
-| `--preset` | `string` | yes | — | `vertical`, `portrait45`, `square`, `landscape` | Target preset: vertical, portrait45 (1080x1350), square, or landscape. |
+| `--preset` | `string` | yes | — | `vertical`, `portrait45`, `square`, `landscape` | Target preset: vertical, portrait45 (4:5), square, or landscape. |
 | `--out` | `string` | no | `videos` | — | — |
 | `--open` | `boolean` | no | `false` | — | — |
 | `--wait`, `--no-wait` | `boolean` | no | `true` | — | wait for the export to finish via SSE, falling back to polling (--no-wait returns after queueing) |
+| `--resolution` | `string` | no | `1080p` | `1080p`, `1440p`, `2160p`, `2k`, `4k` | Target resolution tier: 1080p (all plans), 1440p/2k (pro+), or 2160p/4k (business). |
 | `--fps` | `integer` | no | `30` | `30`, `60` | Output frame rate: 30 or 60 (60 fps requires a paid plan). |
 | `--gif` | `boolean` | no | `false` | — | Also generate animated preview.gif downloadable via GET /v1/jobs/{id}/files. |
 | `--gif-width` | `integer` | no | `540` | — | Even pixel width for optional preview.gif. |
@@ -2412,11 +2413,21 @@ video-studio export <job-id> --preset vertical --json
 
 ## exports
 
-Export videos (4:5 portrait45, 30/60 fps, GIF, WebVTT, green-screen captions) and fetch export files
+Export videos (1080p/1440p/2160p 4K, 4:5 portrait45, 30/60 fps, GIF, WebVTT, green-screen) & limits
+
+### `video-studio exports capabilities`
+
+Show this tenant plan's allowed resolutions (1080p/1440p/2160p), fps, presets, and duration caps
+
+```bash
+video-studio exports capabilities --json
+```
+
+No command-specific arguments.
 
 ### `video-studio exports create`
 
-Queue a multi-format export (portrait45, 30/60 fps, optional GIF & green-screen captions)
+Queue a multi-format export (1080p/1440p/2160p, portrait45, 30/60 fps, optional GIF & green-screen)
 
 ```bash
 video-studio exports create <job-id> --json
@@ -2427,6 +2438,7 @@ video-studio exports create <job-id> --json
 | `job_id` | `string` | yes | — | — | Succeeded topic job UUID to export. |
 | `--preset` | `string` | no | `vertical` | `vertical`, `portrait45`, `square`, `landscape` | Target aspect ratio preset: vertical (1080x1920), portrait45 (1080x1350), square (1080x1080), or landscape (1920x1080). |
 | `--fps` | `integer` | no | `30` | `30`, `60` | Output frame rate: 30 or 60 (60 fps requires a paid plan). |
+| `--resolution` | `string` | no | `1080p` | `1080p`, `1440p`, `2160p`, `2k`, `4k` | Target resolution tier: 1080p (all plans), 1440p/2k (pro+), or 2160p/4k (business). |
 | `--gif` | `boolean` | no | `false` | — | Also render animated palette GIF (preview.gif) downloadable via GET /v1/jobs/{id}/files. |
 | `--gif-width` | `integer` | no | `540` | — | Even pixel width for optional preview.gif (64-1920, default: 540). |
 | `--gif-fps` | `integer` | no | `15` | — | Frame rate for optional preview.gif (1-30, default: 15). |
