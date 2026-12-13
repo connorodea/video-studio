@@ -91,6 +91,12 @@ Paid provider calls, conversational agent LLM calls, and priced Studio usage sha
 API: GET /v1/account/spend, GET /v1/budget/summary, GET /v1/budget/reservations, GET /v1/budget/reservations/{{id}}, POST /v1/budget/reservations/{{id}}/reconcile.
 CLI: `video-studio account spend [--month YYYY-MM] --json`, `video-studio budget summary|list|show|reconcile` (every subcommand supports `--json`).
 
+## Illustrated explainer (16:9 long-form)
+
+Plan, validate, character-check, preview, and render 16:9 1920x1080 H.264 hand-drawn illustrated-explainer videos from a chapter outline and measured VS-15-001 reference profile with a locked character sheet, reusable style profile, cue-word anchors, mid-frame contact sheet, per-shot cache/resume, non-destructive voice chapter cards, and `metadata.json` chapters.
+API: GET /v1/illustrated/styles, GET /v1/illustrated/styles/<style_id>, POST /v1/illustrated/plan, POST /v1/illustrated/validate, POST /v1/illustrated/character-check, POST /v1/illustrated/contact-sheet, POST /v1/illustrated/render, GET /v1/illustrated/episodes, GET /v1/illustrated/episodes/<episode_id>.
+CLI: `video-studio illustrated styles|style|plan|validate|character-check|contact-sheet|render|list|show` (all support `--json`). Details: docs/illustrate.md.
+
 ## CLI
 
 Install the `video-studio` CLI and configure it non-interactively with `VS_API_URL` and `VS_API_KEY` (or `video-studio login`), plus `--no-color` / `NO_COLOR=1`.

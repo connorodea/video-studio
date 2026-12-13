@@ -288,3 +288,12 @@ the model to send that caption's present words.
 | `POST /v1/render-templates/{template_id}/preview` | none | Dry-run merge preview and RenderSpec validation is driven via the CLI (`render-templates preview`) and MCP (`preview_render_template`). |
 | `POST /v1/render-templates/{template_id}/render` | none | Stamping one deterministic render from a template is driven via the CLI (`render-templates render`) and MCP (`render_from_template`). |
 | `POST /v1/render-templates/{template_id}/batch` | none | Stamping a JSON/CSV batch of renders from a template is driven via the CLI (`render-templates batch`) and MCP (`batch_render_from_template`). |
+| `GET /v1/illustrated/styles` | none | Illustrated-explainer style profile and shot-vocabulary catalog is driven via the CLI (`illustrated styles`) and HTTP API. |
+| `GET /v1/illustrated/styles/{style_id}` | none | Illustrated-explainer style profile inspection is driven via the CLI (`illustrated style`) and HTTP API. |
+| `POST /v1/illustrated/plan` | none | Reference-profile beat planning for 16:9 illustrated explainers is driven via the CLI (`illustrated plan`) and HTTP API. |
+| `POST /v1/illustrated/validate` | none | Pre-render plan checking (sentence coverage, cue words, shot length bounds, character lock) is driven via the CLI (`illustrated validate`). |
+| `POST /v1/illustrated/character-check` | none | Structural SVG character-sheet lock and calibrated vision check are driven via the CLI (`illustrated character-check`). |
+| `POST /v1/illustrated/contact-sheet` | none | Mid-frame contact sheet preview generation is driven via the CLI (`illustrated contact-sheet`) before full render. |
+| `POST /v1/illustrated/render` | none | Per-shot cached 16:9 illustrated-explainer rendering is driven via the CLI (`illustrated render`) and HTTP API. |
+| `GET /v1/illustrated/episodes` | none | Tenant-scoped illustrated-explainer episode listing is driven via the CLI (`illustrated list`) and HTTP API. |
+| `GET /v1/illustrated/episodes/{episode_id}` | none | Tenant-scoped illustrated-explainer episode inspection is driven via the CLI (`illustrated show`) and HTTP API. |

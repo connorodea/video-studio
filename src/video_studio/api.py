@@ -2732,6 +2732,7 @@ from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.film_api import router as _film_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
+from video_studio.illustrated_api import router as _illustrated_router  # noqa: E402
 from video_studio.ingest_transforms import router as _ingest_transforms_router  # noqa: E402
 from video_studio.job_events import build_router as _build_job_events_router  # noqa: E402
 from video_studio.localize_api import build_router as _localize_router  # noqa: E402
@@ -2784,6 +2785,7 @@ app.include_router(_studio_router)
 app.include_router(_studio_workflow_router)
 app.include_router(_tools_router)
 app.include_router(_model3d_router)
+app.include_router(_illustrated_router)
 app.include_router(_localize_router())
 
 # Native job representations are already used by Studio clients. The compatibility API has its own base.
