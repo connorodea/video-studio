@@ -51,7 +51,7 @@ MAX_STDERR_BYTES = 32 * 1024
 _VENDOR_SCRIPT = re.compile(r'<script src="vendor/([A-Za-z0-9._-]+\.js)"></script>')
 _VENDOR_STYLE = re.compile(r'<link rel="stylesheet" href="vendor/([A-Za-z0-9._-]+\.css)">')
 _VENDOR_FONT_URL = re.compile(r"url\((katex-fonts/[A-Za-z0-9_.-]+\.woff2)\)")
-_INIT_PLACEHOLDERS = re.compile(r"__VS_PARAMS__|__VS_TRANSPARENT__")
+_INIT_PLACEHOLDERS = re.compile(r"__VS_PARAMS__|__VS_TRANSPARENT__|__VS_FPS__")
 _SANDBOX_CSP = (
     '<meta http-equiv="Content-Security-Policy" content="'
     "connect-src 'none'; worker-src 'none'; child-src 'none'; "
@@ -557,6 +557,7 @@ def _init_script(spec: SceneSpec) -> str:
     replacements = {
         "__VS_PARAMS__": json.dumps(spec.params, sort_keys=True).replace("<", "\\u003c"),
         "__VS_TRANSPARENT__": "true" if spec.transparent else "false",
+        "__VS_FPS__": str(spec.fps),
     }
     return _INIT_PLACEHOLDERS.sub(lambda m: replacements[m.group(0)], RUNTIME_JS.read_text(encoding="utf-8"))
 

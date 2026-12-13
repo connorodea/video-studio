@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **335** `video-studio` commands.
+Auto-generated reference for all **336** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -102,7 +102,7 @@ Global flags work both before and after any subcommand.
 | [`recommend`](#recommend) | 1 | Best template for you, from your A/B experiments |
 | [`record`](#record) | 2 | Record yourself with Cap and send the video to FilmFusion |
 | [`render`](#render) | 1 | [server] Run the pipeline locally for one topic, no API |
-| [`renders`](#renders) | 7 | Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame |
+| [`renders`](#renders) | 8 | Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame, benchmark |
 | [`repurpose`](#repurpose) | 1 | Cut the best vertical clips out of a long video (needs the asr extra) |
 | [`research`](#research) | 1 | Research a video topic or medical subject via POST /v1/research |
 | [`revoke-key`](#revoke-key) | 1 | [server] Revoke an API key by id (a leaked or lost key) |
@@ -3789,7 +3789,26 @@ video-studio render "How ocean tides work" --out output --json
 
 ## renders
 
-Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame
+Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame, benchmark
+
+### `video-studio renders benchmark`
+
+Benchmark serial 1-chunk vs parallel N-chunk Chromium graphics rendering via the API
+
+```bash
+video-studio renders benchmark --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--width` | `integer` | no | `1080` | — | Canvas width in pixels (default 1080) |
+| `--height` | `integer` | no | `1920` | — | Canvas height in pixels (default 1920) |
+| `--fps` | `integer` | no | `30` | — | Frames per second (1-60, default 30) |
+| `--duration` | `number` | no | `10.0` | — | Duration in seconds (0-30, default 10.0) |
+| `--chunk-frames` | `integer` | no | `90` | — | Frames per chunk (default 90) |
+| `--concurrency` | `integer` | no | `4` | — | Parallel worker count (1-16, default 4) |
+| `--no-verify-hashes` | `boolean` | no | `false` | — | Skip per-frame MD5 parity verification |
+| `--yes` | `boolean` | no | `false` | — | Non-interactive confirmation (no-op; never prompts) |
 
 ### `video-studio renders create`
 

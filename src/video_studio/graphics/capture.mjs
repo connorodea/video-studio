@@ -257,10 +257,7 @@ try {
   for (let offset = 0; offset < frameCount; offset += 1) {
     const frame = startFrame + offset;
     if (!cfg.still) {
-      await page.evaluate(({ frame: f, fps }) => window.__vsSeekFrame(f, fps), {
-        frame,
-        fps: cfg.fps,
-      });
+      await page.evaluate((t) => window.__vsSeekFrame(t), frame / cfg.fps);
     }
     if (firstPageError !== null) {
       throw new Error(`uncaught page error: ${firstPageError}`);
