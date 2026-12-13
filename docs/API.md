@@ -384,6 +384,10 @@ curl -s -X POST "$BASE/v1/jobs" -H "Authorization: Bearer $KEY" -H "Content-Type
 | `silence_threshold_ms` | integer | `400` | 200–3000: pauses at least this long are cut (120 ms of breathing room stays on each side) |
 | `silence_pace` | string | none | `natural` (pauses ≥ 0.6 s), `fast` (≥ 0.2 s) or `extra_fast` (≥ 0.1 s); overrides `silence_threshold_ms` |
 | `remove_fillers` | boolean | `true` | Cut "um"/"uh"-type fillers and abandoned takes (a phrase restarted within 12 words) |
+| `filler_words` | string[] | `[]` | Extra single-word or multi-word filler phrases to remove alongside language defaults |
+| `replace_default_fillers` | boolean | `false` | When `true`, remove only `filler_words` instead of the built-in per-language filler list |
+| `filler_language` | string or null | null | Language tag (`en`, `es`, `fr`, `de`, `pt`, `it`, `ja`, or BCP-47) for built-in fillers; defaults to detected/requested language |
+| `max_phrase_gap_ms` | integer | `300` | 0–2000: maximum pause in ms between adjacent words in a multi-word filler phrase |
 | `zoom` | boolean | `true` | Alternate framing on every jump cut and punch in on emphasis words (numbers, superlatives, "!") |
 | `hook_title` | boolean | `true` | Show a title card for the first 2 s |
 | `hook_text` | string or null | null | The hook text (≤ 80 chars). Null: the configured script provider writes one from the transcript, else the first sentence |
@@ -400,6 +404,8 @@ download goes on, so the next job uses it.
 The finished video is at most the plan's `max_video_seconds` (free 60 s, pro 180 s, business 600 s), the same cap
 as generated videos: whatever remains after the cuts is trimmed from the end (an edit-list removal with reason
 `length`). The source itself may be longer, up to `max_upload_seconds`, because the cuts usually shorten it.
+
+`timeline.json` records `before_duration_ms`, `after_duration_ms`, `removed_duration_ms`, `cut_list` (EDL segments and removals), and re-timed captions. To inspect indexed source words or delete words into a frame-synced child job, use `GET /v1/transcript-cuts/fillers`, `GET /v1/jobs/{job_id}/transcript`, `POST /v1/jobs/{job_id}/transcript/cuts/preview`, and `POST /v1/jobs/{job_id}/transcript/cuts`.
 
 Responses: `202` — `JobOut` for the queued job; `404` — unknown upload; `409` — upload not `ready`;
 `422` — validation error.
@@ -3472,3 +3478,21 @@ Responses: `200` — JSON object; `404` — unknown or cross-tenant job, or miss
 Download `output.mp4` or `verify.json` from a succeeded tenant-owned `auto_reframe` job.
 
 Responses: `200` — file stream; `404` — unknown/cross-tenant job or disallowed/missing filename; `409` — job has not succeeded.
+
+## Transcript cuts and configurable filler removal
+
+### `GET /v1/transcript-cuts/fillers`
+
+List built-in single-word and multi-word filler lexicons per supported language (`en`, `es`, `fr`, `de`, `pt`, `it`, `ja`). Optional query `language` (ISO/BCP-47 tag, e.g. `es-MX`) filters to one language (`404` if unsupported).
+
+### `GET /v1/jobs/{job_id}/transcript`
+
+Dashboard transcript view for a succeeded uploaded-video or transcript-cut job: returns `job_id`, `source_job_id`, `source_upload_id`, `language`, `before_duration_ms`, `after_duration_ms`, `removed_duration_ms`, `fps`, indexed source `words` (each with `index`, `text`, `start_ms`, `end_ms`, `kept`, `removed_reason`, `speaker`), `output_words`, `turns`, `cut_list`, and `captions`. Returns `404` for unknown or cross-tenant jobs, `409` for unfinished or non-transcript jobs, `410` if files were purged.
+
+### `POST /v1/jobs/{job_id}/transcript/cuts/preview`
+
+Dry-run filler removal, retake removal, silence shortening, and explicit word/span deletion (`deleted_word_indices`, `deleted_time_ranges_ms`, `remove_fillers`, `filler_words`, `replace_default_fillers`, `filler_language`, `remove_retakes`, `remove_silences`, `fps`) against an owned succeeded job's word transcript without creating a job or charging quota. Returns `200` with planned `before_duration_ms`, `after_duration_ms`, `removed_duration_ms`, `max_boundary_drift_ms`, `cut_list`, `kept_words`, and synced `captions`; `404` cross-tenant; `409` unfinished/non-transcript; `422` invalid indices or deleting every word.
+
+### `POST /v1/jobs/{job_id}/transcript/cuts`
+
+Delete transcript words, time spans, per-language fillers, retakes, or silences from a succeeded uploaded-video job and enqueue a frame-synced `transcript_cut` child job (`source_job_id` = parent job ID, `source_upload_id` = parent upload ID). Renders `output.mp4` (`1080x1920`, H.264 + 48 kHz AAC) with captions and audio kept in sync within one frame at every cut, and writes `before_duration_ms`, `after_duration_ms`, `removed_duration_ms`, and `cut_list` into `timeline.json`. Responses: `202 Accepted` (`JobOut`), `404` cross-tenant, `409` unfinished job or missing source upload, `422` invalid indices/ranges or exceeding plan duration cap, `429` over quota/concurrency.

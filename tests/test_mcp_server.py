@@ -169,6 +169,12 @@ MEDIA_LIBRARY_TOOLS = {
 REFRAME_TOOLS = {
     "reframe_status", "create_reframe", "list_reframes", "get_reframe", "get_reframe_verify",
 }  # fmt: skip
+TRANSCRIPT_CUT_TOOLS = {
+    "list_filler_words",
+    "get_job_transcript",
+    "preview_transcript_cuts",
+    "create_transcript_cut_job",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -188,6 +194,7 @@ TOOLS = (
     | AUDIO_POLISH_TOOLS
     | MEDIA_LIBRARY_TOOLS
     | REFRAME_TOOLS
+    | TRANSCRIPT_CUT_TOOLS
 )
 
 

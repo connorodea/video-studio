@@ -77,6 +77,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "subtitles": "EDIT",
     "dub": "EDIT",
     "audio": "EDIT",
+    "transcript-cuts": "EDIT",
     # RENDER
     "jobs": "RENDER",
     "watch": "RENDER",
@@ -201,6 +202,18 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     "sources audio": (
         "video-studio sources audio clip.wav --json                # Upload audio, transcribe, match visuals",
         "video-studio sources audio --upload-id <uuid> --json      # Queue video from ready audio upload",
+    ),
+    "transcript-cuts fillers": (
+        "video-studio transcript-cuts fillers                      # List default fillers for every language",
+        "video-studio transcript-cuts fillers --language es --json # Spanish filler words & phrases as JSON",
+    ),
+    "transcript-cuts show": (
+        "video-studio transcript-cuts show <job-id>                # View indexed words & cut status",
+        "video-studio transcript-cuts show <job-id> --json         # Emit full transcript view as JSON",
+    ),
+    "transcript-cuts apply": (
+        "video-studio transcript-cuts apply <job-id> --delete-words 4-6 --json # Cut words 4..6 into a child job",
+        "video-studio transcript-cuts apply <job-id> --remove-fillers --filler-language es --wait --json",
     ),
 }
 

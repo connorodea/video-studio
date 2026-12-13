@@ -1736,3 +1736,16 @@ video-studio sources audio --upload-id <upload-id> [--language en] [--json]
 - PDF uploads accept `.pdf` files up to 25 MiB and 50 pages (rejecting active content `/JS`/`/JavaScript`/`/Launch`/`/EmbeddedFile`/`/RichMedia` and encrypted PDFs).
 - Articles, PDFs, and social posts are summarized into scenes with matched visuals; audio uploads are transcribed into word-timed captions paired with matched visuals.
 - Every subcommand calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), `--idempotency-key`, and `--dry-run`, never prompts when non-TTY / `--no-input` / `--json`, and exits non-zero on error.
+
+## Transcript cuts & configurable filler removal (`video-studio transcript-cuts`)
+
+Inspect per-language filler lexicons, view a finished uploaded-video job's indexed transcript and cut list, dry-run cuts, and queue frame-synced child jobs with deleted words, fillers, retakes, or silences removed (captions and audio stay in sync within one frame):
+
+```bash
+video-studio transcript-cuts fillers [--language en|es|fr|de|pt|it|ja] [--json]
+video-studio transcript-cuts show <job-id> [--json]
+video-studio transcript-cuts preview <job-id> --delete-words 4-6 [--remove-fillers] [--filler-language es] [--filler-word "o sea"] [--replace-default-fillers] [--remove-retakes] [--remove-silences] [--json]
+video-studio transcript-cuts apply <job-id> --delete-words 4,5,6 [--delete-range 2000:4000] [--remove-fillers] [--filler-word "basically"] [--no-captions] [--style pop] [--fps 30] [--wait] [--yes] [--json]
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with semantic non-zero codes on error.

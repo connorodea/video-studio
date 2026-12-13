@@ -2898,3 +2898,22 @@ class Client:
         if topic is not None:
             body["topic"] = topic
         return self._check(self.http.post("/v1/jobs/estimate", json=body))
+
+    def filler_words(self, *, language: str | None = None) -> dict:
+        """List built-in configurable filler words and phrases per language (GET /v1/transcript-cuts/fillers)."""
+        params = {"language": language} if language else None
+        return self._check(self.http.get("/v1/transcript-cuts/fillers", params=params))
+
+    def job_transcript(self, job_id: str) -> dict:
+        """Fetch the indexed transcript view, cut list, and captions for a finished upload job."""
+        return self._check(self.http.get(f"/v1/jobs/{quote(str(job_id), safe='')}/transcript"))
+
+    def preview_transcript_cuts(self, job_id: str, payload: dict) -> dict:
+        """Dry-run filler/retake/word-deletion cuts on a job transcript without queueing a job."""
+        return self._check(
+            self.http.post(f"/v1/jobs/{quote(str(job_id), safe='')}/transcript/cuts/preview", json=payload)
+        )
+
+    def create_transcript_cut(self, job_id: str, payload: dict) -> dict:
+        """Delete transcript words or fillers/retakes to queue a cut child job (POST /v1/jobs/{id}/transcript/cuts)."""
+        return self._check(self.http.post(f"/v1/jobs/{quote(str(job_id), safe='')}/transcript/cuts", json=payload))

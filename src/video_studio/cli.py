@@ -61,6 +61,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "magic_clips",
     "reframe",
     "sources",
+    "transcript_cuts",
 )
 # fmt: on
 
