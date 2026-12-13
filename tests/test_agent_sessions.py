@@ -332,7 +332,7 @@ def test_a_person_stopping_a_schedule_run_does_not_count_as_a_failure(client, ma
     tenant, h = make_tenant()
     schedule = _create(client, h)
     _make_due(schedule["id"])
-    occurrence_id = _dispatch()[0]
+    [occurrence_id] = _dispatch(schedule["id"])
 
     def stop():
         with session_scope() as db:

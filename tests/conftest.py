@@ -141,6 +141,19 @@ def make_tenant(database):
     return _make
 
 
+@pytest.fixture
+def only_own_webhooks(database):
+    """webhooks.deliver_due sweeps every tenant's due deliveries (terminal and job.stage), and the shard database is
+    shared: close what earlier tests left pending, so a test's exact counts and receiver calls are its own rows only."""
+    from sqlalchemy import update
+
+    from video_studio.db import WebhookDelivery, WebhookEventDelivery, session_scope
+
+    with session_scope() as db:
+        db.execute(update(WebhookDelivery).where(WebhookDelivery.status == "pending").values(status="failed"))
+        db.execute(update(WebhookEventDelivery).where(WebhookEventDelivery.status == "pending").values(status="failed"))
+
+
 @pytest.fixture(autouse=True)
 def _default_settings_per_test(monkeypatch):
     """Every test starts and ends with the default settings. A cached Settings from a test that turned DaVinci
