@@ -856,6 +856,12 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("preview_render_template", {}, "template_id"),
         ("render_from_template", {}, "template_id"),
         ("batch_render_from_template", {"rows": [{"title": "Hi"}]}, "template_id"),
+        # Tenant media library
+        ("get_library_media", {}, "media_id"),
+        ("download_library_media", {"save_to": "out.png"}, "media_id"),
+        ("delete_library_media", {}, "media_id"),
+        ("create_job_with_library_media", {"topic": "Ocean Tides"}, "music_media_id"),
+        ("create_job_with_library_media", {"topic": "Ocean Tides"}, "logo_media_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

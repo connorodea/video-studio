@@ -2396,6 +2396,91 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
+    @server.tool()
+    def list_library_media(
+        category: Literal["image", "clip", "logo", "music"] | None = None,
+        tag: Annotated[str, Field(max_length=64)] | None = None,
+        q: Annotated[str, Field(max_length=200)] | None = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> list[dict]:
+        """List reusable images, clips, RGBA logos, and music in this tenant's media library (GET /v1/media)."""
+        return make_client().media_items(category=category, tag=tag, q=q, limit=limit, offset=offset)
+
+    @server.tool()
+    def upload_library_media(
+        file_path: str,
+        category: Literal["image", "clip", "logo", "music"],
+        rights_attested: bool = True,
+        license_basis: Literal["customer-owned", "cleared-commercial-license", "public-domain"] = "customer-owned",
+        attested_by: Annotated[str, Field(max_length=160)] | None = None,
+        attribution: Annotated[str, Field(max_length=160)] | None = None,
+        tags: list[str] | None = None,
+        filename: Annotated[str, Field(max_length=200)] | None = None,
+    ) -> dict:
+        """Upload an image, clip, logo, or music file to the media library with rights attestation (POST /v1/media)."""
+        src = _existing_file(file_path)
+        return make_client().upload_media_item(
+            src,
+            category=category,
+            rights_attested=rights_attested,
+            license_basis=license_basis,
+            attested_by=attested_by,
+            attribution=attribution,
+            tags=tags,
+            filename=filename,
+        )
+
+    @server.tool()
+    def get_library_media(media_id: str) -> dict:
+        """Inspect one tenant media library asset, including attestation and provenance (GET /v1/media/items/{id})."""
+        return make_client().media_item(_validate_uuid(media_id, "media_id"))
+
+    @server.tool()
+    def download_library_media(media_id: str, save_to: str) -> dict:
+        """Download verified bytes of a tenant media library asset to disk (GET /v1/media/items/{id}/content)."""
+        mid = _validate_uuid(media_id, "media_id")
+        dest = _safe_save_path(save_to)
+        saved = make_client().download_media_item(mid, dest)
+        return {"media_id": mid, "path": str(saved), "size_bytes": saved.stat().st_size}
+
+    @server.tool()
+    def delete_library_media(media_id: str) -> dict:
+        """Delete a tenant media library asset from local cache and object storage (DELETE /v1/media/items/{id})."""
+        return make_client().delete_media_item(_validate_uuid(media_id, "media_id"))
+
+    @server.tool()
+    def create_job_with_library_media(
+        topic: Annotated[str, Field(min_length=3, max_length=500)],
+        template: str = "bold",
+        script: Annotated[str, Field(max_length=5000)] | None = None,
+        scene_media_ids: list[str] | None = None,
+        music_media_id: str | None = None,
+        logo_media_id: str | None = None,
+        logo_corner: Literal["top-left", "top-right", "bottom-left", "bottom-right"] | None = None,
+        music_gain_db: Annotated[float, Field(ge=-48.0, le=0.0)] | None = None,
+        music_duck: bool | None = None,
+        idempotency_key: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[!-~]+$")] | None = None,
+    ) -> dict:
+        """Queue a video job using tenant media library scenes, logo, and/or background music (POST /v1/jobs)."""
+        validated_scenes = (
+            [_validate_uuid(mid, "scene_media_ids") for mid in scene_media_ids] if scene_media_ids else None
+        )
+        validated_music = _validate_uuid(music_media_id, "music_media_id") if music_media_id else None
+        validated_logo = _validate_uuid(logo_media_id, "logo_media_id") if logo_media_id else None
+        return make_client().create_job_with_media(
+            topic,
+            template=template,
+            script=script,
+            scene_media_ids=validated_scenes,
+            music_media_id=validated_music,
+            logo_media_id=validated_logo,
+            logo_corner=logo_corner,
+            music_gain_db=music_gain_db,
+            music_duck=music_duck,
+            idempotency_key=idempotency_key,
+        )
+
     return server
 
 

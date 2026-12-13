@@ -1528,3 +1528,22 @@ video-studio render-templates batch <template_id> rows.json [--format json|csv] 
 - `delete` never prompts when `--yes`, `--json`, or non-TTY stdin is used.
 - `preview` exits `7` when the merged `RenderSpec` fails validation.
 - See [docs/RENDER_TEMPLATES.md](RENDER_TEMPLATES.md) and [docs/RENDER_SPEC.md](RENDER_SPEC.md) for variable types (`string`, `integer`, `number`, `boolean`, `color`, `uuid`), idempotency, and v2 FX fields.
+
+## Tenant media library (`video-studio media`)
+
+Upload and manage reusable tenant images, clips, RGBA logos, and background music tracks over the HTTP API (`/v1/media`), with mandatory rights attestation stored in asset provenance, per-plan quotas, and strict 404 tenant isolation:
+
+```bash
+video-studio media upload hero.png --category image --rights-attested --license-basis customer-owned --attested-by "Jane Doe" --tags "hero,intro" --json
+video-studio media upload logo.png --category logo --rights-attested --license-basis customer-owned --json
+video-studio media upload bed.wav --category music --rights-attested --license-basis cleared-commercial-license --json
+video-studio media list [--category image|clip|logo|music] [--tag TAG] [--q TEXT] [--limit 50] [--offset 0] [--json]
+video-studio media show <media-id> [--json]
+video-studio media download <media-id> -o ./local-copy.png [--json]
+video-studio media render "How ocean tides work" --scene-media <img-id> --scene-media <clip-id> --logo-media <logo-id> --music-media <music-id> [--wait] [--json]
+video-studio media delete <media-id> [--yes] [--json]
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
+- `upload` requires `--rights-attested` and records `license_basis`, `attested_by`, `attested_at`, and optional `attribution` in both the catalog and every `Timeline` asset's `provenance`.
+- `render` queues a job via `POST /v1/jobs` using `scene_media_ids`, `logo_media_id`, and `music_media_id`; cross-tenant IDs return `404` (exit code `4`).

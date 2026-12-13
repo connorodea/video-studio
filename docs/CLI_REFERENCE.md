@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **359** `video-studio` commands.
+Auto-generated reference for all **365** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -91,6 +91,7 @@ Global flags work both before and after any subcommand.
 | [`login`](#login) | 1 | Save API URL and key, or sign in with --email |
 | [`logout`](#logout) | 1 | Log out and remove saved CLI credentials |
 | [`make`](#make) | 1 | Create a video, watch it render, download and preview it |
+| [`media`](#media) | 6 | Reusable tenant media library: images, clips, logos, and music (/v1/media) |
 | [`menu`](#menu) | 1 | Open the interactive full-screen app (the default with no command) |
 | [`model3d`](#model3d) | 3 | 3D modeling with Sculta (eval) and Three.js camera shots (shot) |
 | [`pilot`](#pilot) | 1 | [server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md) |
@@ -3032,6 +3033,109 @@ video-studio make "How ocean tides work" --no-wait --json
 | `--brand-kit-id` | `string` | no | — | — | saved brand kit id from `video-studio presets list --kind brand_kit` |
 | `--webhook-url` | `string` | no | — | — | HTTPS URL to receive a signed POST when the job finishes |
 | `--dry-run` | `boolean` | no | `false` | — | validate and estimate quota, duration and cost via POST /v1/jobs/estimate without creating a job |
+
+
+## media
+
+Reusable tenant media library: images, clips, logos, and music (/v1/media)
+
+### `video-studio media delete`
+
+Delete a media library item and remove its stored object
+
+```bash
+video-studio media delete <media-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `media_id` | `string` | yes | — | — | Media library item UUID |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio media download`
+
+Download the verified original bytes of a media library item
+
+```bash
+video-studio media download <media-id> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `media_id` | `string` | yes | — | — | Media library item UUID |
+| `-o`, `--out` | `string` | yes | — | — | Destination file path |
+
+### `video-studio media list`
+
+List reusable media items in your tenant library
+
+```bash
+video-studio media list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--category` | `string` | no | — | `image`, `clip`, `logo`, `music` | Filter by category |
+| `--tag` | `string` | no | — | — | Filter by tag |
+| `--q` | `string` | no | — | — | Filter by filename substring |
+| `--limit` | `integer` | no | `50` | — | Maximum items to return (1..200) |
+| `--offset` | `integer` | no | `0` | — | Pagination offset |
+
+### `video-studio media render`
+
+Queue a video job referencing tenant media library scene media, logo, and music
+
+```bash
+video-studio media render "How ocean tides work" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `topic` | `string` | yes | — | — | Video topic / title |
+| `--template` | `string` | no | `bold` | — | Template name (default: bold) |
+| `--script` | `string` | no | — | — | Inline script text |
+| `--script-file` | `string` | no | — | — | Path to a UTF-8 script file |
+| `--scene-media` | `string` | no | `[]` | — | Library image/clip/logo UUID for scene visuals (repeatable) |
+| `--music-media` | `string` | no | — | — | Library music UUID for background music bed |
+| `--music-gain-db` | `number` | no | — | — | Music bed gain in dB (-48..0) |
+| `--no-music-duck` | `boolean` | no | `false` | — | Disable sidechain ducking under narration |
+| `--logo-media` | `string` | no | — | — | Library logo/image UUID for corner watermark overlay |
+| `--logo-corner` | `string` | no | `top-right` | `top-left`, `top-right`, `bottom-left`, `bottom-right` | Logo overlay corner |
+| `--idempotency-key` | `string` | no | — | — | Reuse this key to safely retry job creation |
+| `--wait`, `--no-wait` | `boolean` | no | `false` | — | Wait for job completion |
+| `--out` | `string` | no | `videos` | — | Download directory when --wait is set |
+
+### `video-studio media show`
+
+Inspect one media library item, including rights attestation and provenance
+
+```bash
+video-studio media show <media-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `media_id` | `string` | yes | — | — | Media library item UUID |
+
+### `video-studio media upload`
+
+Upload an image, clip, RGBA logo, or music file with rights attestation
+
+```bash
+video-studio media upload input.mp4 --category image --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `file` | `string` | yes | — | — | Path to local image, video clip, logo PNG/WebP, or music file |
+| `--category` | `string` | yes | — | `image`, `clip`, `logo`, `music` | Media category |
+| `--rights-attested` | `boolean` | no | `false` | — | Required: attest that you hold rights to upload and reuse this file |
+| `--license-basis` | `string` | no | `customer-owned` | `customer-owned`, `cleared-commercial-license`, `public-domain` | Rights basis recorded in asset provenance (default: customer-owned) |
+| `--attested-by` | `string` | no | — | — | Human or principal attesting rights (defaults to current API key) |
+| `--attested-at` | `string` | no | — | — | Optional ISO-8601 timezone-aware timestamp (defaults to UTC now) |
+| `--attribution` | `string` | no | — | — | Optional author/credit attribution |
+| `--tags` | `string` | no | — | — | Comma-separated tags for reuse lookup |
+| `--filename` | `string` | no | — | — | Optional display filename override |
 
 
 ## menu

@@ -980,6 +980,14 @@ def _caption_choice(job: Job, settings: Settings):
     return replace(choice, font_id=font_id, font_name=name, font_file=path, font_sha256=sha)
 
 
+def _library_media_options(job: Job) -> dict | None:
+    """Tenant media library options stored on a topic job, or None when none were requested."""
+    opts = job.options or {}
+    keys = ("scene_media_ids", "music_media_id", "music_gain_db", "music_duck", "logo_media_id", "logo_corner")
+    picked = {k: opts[k] for k in keys if k in opts and opts[k] is not None}
+    return picked or None
+
+
 def _record_visuals(summary: dict, job: Job, settings: Settings) -> None:
     """The job's visuals choice (asked for and used) in its result, with a warning when "ai" fell back to stock."""
     from video_studio.pipeline import resolve_visuals
@@ -1133,8 +1141,13 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 if opts.get("script"):
                     providers = _with_custom_script(providers, job.options["script"])
             captions = None if uploaded or studio or dub else _caption_choice(job, settings)
-            if captions is not None and providers is not None and providers.director is not None:
-                # The director renders its own captions; a job that picks its caption look runs the one-shot pipeline.
+            library_media = None if uploaded or studio or dub else _library_media_options(job)
+            if (
+                (captions is not None or library_media is not None)
+                and providers is not None
+                and providers.director is not None
+            ):
+                # Director renders its own captions/visuals; caption look or library media runs one-shot.
                 from dataclasses import replace
 
                 providers = replace(providers, director=None)
@@ -1181,6 +1194,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     style_bible=active_bible,
                     tenant_id=job.tenant_id,
                     job_id=job.id,
+                    library_media=library_media,
                     **({"captions": captions} if captions is not None else {}),
                 )
             if not uploaded and not studio and not dub:

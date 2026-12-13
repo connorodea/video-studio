@@ -297,8 +297,8 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             },
         )
 
-    # Media downloads
-    if path.startswith("/v1/media/"):
+    # Media downloads (signed /v1/media/{token}; tenant library items live under /v1/media/items/)
+    if path.startswith("/v1/media/") and not path.startswith("/v1/media/items/"):
         return httpx.Response(200, content=b"fake-media-bytes", headers={"content-type": "application/octet-stream"})
 
     # Jobs & Batches & Exports & Estimates & Scripts
@@ -1043,6 +1043,64 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             },
         )
 
+    # Tenant media library
+    if path == "/v1/media":
+        media_doc = {
+            "media_id": "m1",
+            "tenant_id": "t1",
+            "category": "image",
+            "filename": "hero.png",
+            "object_key": "tenants/t1/media/m1/source",
+            "content_type": "image/png",
+            "canonical_ext": ".png",
+            "container": "png",
+            "size_bytes": 128,
+            "sha256": "a" * 64,
+            "width": 1080,
+            "height": 1920,
+            "duration_ms": None,
+            "has_alpha": False,
+            "video_codec": None,
+            "audio_codec": None,
+            "sample_rate": None,
+            "channels": None,
+            "tags": ["brand"],
+            "attestation": {
+                "rights_attested": True,
+                "attested_by": "Jane Doe",
+                "attested_at": "2026-12-13T00:00:00+00:00",
+                "license_basis": "customer-owned",
+                "attribution": None,
+            },
+            "provenance": {"source": "tenant-media-library", "upload_id": "m1"},
+            "created_at": "2026-12-13T00:00:00+00:00",
+        }
+        return httpx.Response(200 if method == "GET" else 201, json=[media_doc] if method == "GET" else media_doc)
+    if path.startswith("/v1/media/items/"):
+        if path.endswith("/content"):
+            return httpx.Response(200, content=b"\x89PNG\r\n\x1a\n", headers={"Content-Type": "image/png"})
+        if method == "DELETE":
+            return httpx.Response(200, json={"deleted": True, "media_id": "m1"})
+        return httpx.Response(
+            200,
+            json={
+                "media_id": "m1",
+                "tenant_id": "t1",
+                "category": "image",
+                "filename": "hero.png",
+                "object_key": "tenants/t1/media/m1/source",
+                "content_type": "image/png",
+                "canonical_ext": ".png",
+                "container": "png",
+                "size_bytes": 128,
+                "sha256": "a" * 64,
+                "tags": ["brand"],
+                "attestation": {"rights_attested": True, "license_basis": "customer-owned"},
+                "provenance": {"source": "tenant-media-library", "upload_id": "m1"},
+                "created_at": "2026-12-13T00:00:00+00:00",
+            },
+        )
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -1635,6 +1693,16 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("render-templates preview", lambda f: ["render-templates", "preview", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates render", lambda f: ["render-templates", "render", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates batch", lambda f: ["render-templates", "batch", "tpl1", str(f["template_rows"]), "--json"]),
+    # Tenant media library
+    ("media list", lambda f: ["media", "list", "--json"]),
+    (
+        "media upload",
+        lambda f: ["media", "upload", str(f["mp4"]), "--category", "clip", "--rights-attested", "--json"],
+    ),
+    ("media show", lambda f: ["media", "show", "m1", "--json"]),
+    ("media download", lambda f: ["media", "download", "m1", "-o", str(f["dl"]), "--json"]),
+    ("media delete", lambda f: ["media", "delete", "m1", "--yes", "--json"]),
+    ("media render", lambda f: ["media", "render", "Ocean Tides", "--scene-media", "m1", "--json"]),
 ]
 
 

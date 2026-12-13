@@ -89,6 +89,8 @@ _ENTITLEMENT_EXEMPT_EXACT = frozenset({"/health", "/ready", "/llms.txt", "/metri
 def _entitlement_exempt(path: str) -> bool:
     if path in _ENTITLEMENT_EXEMPT_EXACT:
         return True
+    if path == "/v1/media/items" or path.startswith("/v1/media/items/"):
+        return False
     for prefix in _ENTITLEMENT_EXEMPT_PREFIXES:
         if path == prefix or path.startswith(prefix if prefix.endswith("/") else f"{prefix}/"):
             return True
@@ -346,6 +348,13 @@ class JobCreate(BaseModel):
     webhook_url: str | None = Field(default=None, max_length=2048)
     # Opt-in webhook event types for this job ("job.terminal", "job.stage"). None inherits key/tenant config.
     webhook_events: list[Literal["job.terminal", "job.stage"]] | None = Field(default=None, min_length=1, max_length=2)
+    # Reusable tenant media library assets (POST /v1/media): scene visuals, corner logo watermark, and music bed.
+    scene_media_ids: list[uuid.UUID] | None = Field(default=None, min_length=1, max_length=40)
+    music_media_id: uuid.UUID | None = None
+    logo_media_id: uuid.UUID | None = None
+    logo_corner: Literal["top-left", "top-right", "bottom-left", "bottom-right"] = "top-right"
+    music_gain_db: float | None = Field(default=None, ge=-48.0, le=0.0, allow_inf_nan=False)
+    music_duck: bool | None = None
 
     @field_validator("webhook_url")
     @classmethod
@@ -418,7 +427,30 @@ class JobCreate(BaseModel):
                 raise ValueError("voice and speed do not apply to a job narrated by a voiceover")
         if self.webhook_events is not None and self.webhook_url is None:
             raise ValueError("webhook_events requires webhook_url")
+        has_library_media = bool(self.scene_media_ids or self.music_media_id or self.logo_media_id)
+        if self.source_upload_id is not None and has_library_media:
+            raise ValueError("scene_media_ids, music_media_id and logo_media_id apply only to a job made from a topic")
+        if (self.music_gain_db is not None or self.music_duck is not None) and self.music_media_id is None:
+            raise ValueError("music_gain_db and music_duck require music_media_id")
+        if self.logo_corner != "top-right" and self.logo_media_id is None:
+            raise ValueError("logo_corner requires logo_media_id")
         return self
+
+    def library_media_options(self) -> dict:
+        """The job's stored tenant media library options: only what the caller set."""
+        opts: dict = {}
+        if self.scene_media_ids:
+            opts["scene_media_ids"] = [str(m) for m in self.scene_media_ids]
+        if self.music_media_id is not None:
+            opts["music_media_id"] = str(self.music_media_id)
+            if self.music_gain_db is not None:
+                opts["music_gain_db"] = self.music_gain_db
+            if self.music_duck is not None:
+                opts["music_duck"] = self.music_duck
+        if self.logo_media_id is not None:
+            opts["logo_media_id"] = str(self.logo_media_id)
+            opts["logo_corner"] = self.logo_corner
+        return opts
 
     def look(self):
         from video_studio.templates import Look
@@ -722,6 +754,19 @@ def create_job(
             stored = {k: v for k, v in (existing.options or {}).items() if k.startswith("caption_")}
             if stored != body.caption_options():
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with different caption options")
+            lib_keys = (
+                "scene_media_ids",
+                "music_media_id",
+                "music_gain_db",
+                "music_duck",
+                "logo_media_id",
+                "logo_corner",
+            )
+            stored_lib = {k: (existing.options or {}).get(k) for k in lib_keys if k in (existing.options or {})}
+            if stored_lib != body.library_media_options():
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "idempotency key reused with different media library assets"
+                )
             # "auto" may resolve differently over time, so only an explicit template can conflict.
             if body.template != AUTO_TEMPLATE and existing.template != body.template:
                 raise HTTPException(status.HTTP_409_CONFLICT, "idempotency key reused with a different template")
@@ -763,7 +808,26 @@ def create_job(
             except HTTPException:
                 db.rollback()
                 raise
-        options = {**body.narration_options(), **body.look_options(), **body.caption_options()}
+        if body.scene_media_ids or body.music_media_id or body.logo_media_id:
+            from video_studio.media_library_api import validate_job_library_media
+
+            try:
+                validate_job_library_media(
+                    get_settings(),
+                    tenant_id,
+                    scene_media_ids=body.scene_media_ids,
+                    music_media_id=body.music_media_id,
+                    logo_media_id=body.logo_media_id,
+                )
+            except HTTPException:
+                db.rollback()
+                raise
+        options = {
+            **body.narration_options(),
+            **body.look_options(),
+            **body.caption_options(),
+            **body.library_media_options(),
+        }
         if channel is not None:
             options["channel"] = channel
         options.update(saved_presets)
@@ -866,6 +930,16 @@ def estimate_job(body: JobCreate, tenant_id: TenantId, db: DbSession) -> JobEsti
             from video_studio.caption_api import owned_font
 
             owned_font(db, tenant_id, body.caption_font)
+        if body.scene_media_ids or body.music_media_id or body.logo_media_id:
+            from video_studio.media_library_api import validate_job_library_media
+
+            validate_job_library_media(
+                get_settings(),
+                tenant_id,
+                scene_media_ids=body.scene_media_ids,
+                music_media_id=body.music_media_id,
+                logo_media_id=body.logo_media_id,
+            )
 
     return estimate_job_plan(
         topic=body.topic,
@@ -2735,6 +2809,7 @@ from video_studio.graphql_api import router as _graphql_router  # noqa: E402
 from video_studio.ingest_transforms import router as _ingest_transforms_router  # noqa: E402
 from video_studio.job_events import build_router as _build_job_events_router  # noqa: E402
 from video_studio.localize_api import build_router as _localize_router  # noqa: E402
+from video_studio.media_library_api import router as _media_library_router  # noqa: E402
 from video_studio.model3d_api import router as _model3d_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
@@ -2754,6 +2829,7 @@ app.include_router(_agent_memory_router)
 app.include_router(_caption_router)
 app.include_router(_clips_router)
 app.include_router(_asset_router)
+app.include_router(_media_library_router)
 app.include_router(_auth_router)
 app.include_router(_creative_element_router)
 app.include_router(_creative_batch_router)
