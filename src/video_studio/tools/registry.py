@@ -39,6 +39,10 @@ TOOLS: dict[str, str] = {
     "voice-convert": "video_studio.tools.audio_ai:VoiceConvertTool",
     "sfx-generate": "video_studio.tools.audio_ai:SfxGenerateTool",
     "beat-analyze": "video_studio.tools.beats:BeatAnalyzeTool",
+    "bg-extend": "video_studio.tools.generative:BgExtendTool",
+    "object-remove": "video_studio.tools.generative:ObjectRemoveTool",
+    "object-remove-video": "video_studio.tools.generative:ObjectRemoveVideoTool",
+    "talking-photo": "video_studio.tools.generative:TalkingPhotoTool",
 }
 # fmt: on
 

@@ -92,3 +92,14 @@ Reclassified from a standalone motion engine into a pure audio analysis tool usi
 | Tool | Category | Description |
 |---|---|---|
 | `beat-analyze` | audio | Detect tempo (BPM), beat times, onset strength, structural sections, and frame-aligned beat cut segments using librosa (ISC). |
+
+## Generative Media (`video_studio.tools.generative`)
+
+Commercially licensed hosted models (FLUX.1 [pro] Fill, LaMa Apache-2.0, Wan 2.1 VACE Apache-2.0, Wan 2.2 S2V Apache-2.0, VEED Fabric 1.0) with canonical pricing, persisted spend reservations, request IDs, and settlement reconciliation through `video_studio.providers.budget.CostBudget` (zero duplicate pricing tables). Enforces rights attestations (refusing third-party marks) and subject consent attestations + container AI disclosure metadata. Non-commercial and InsightFace-dependent checkpoints are explicitly refused.
+
+| Tool | Category | Description |
+|---|---|---|
+| `bg-extend` | image | Outpaint an image canvas to a new aspect ratio or size via commercial FLUX.1 [pro] Fill with persisted budget reservation. |
+| `object-remove` | image | Rights-attested image object removal via Apache-2.0 LaMa (local or Replicate) or fal.ai fill; refuses third-party marks. |
+| `object-remove-video` | video | Rights-attested video object removal via Apache-2.0 Wan 2.1 VACE (ProPainter/DiffuEraser refused). |
+| `talking-photo` | video | Consent-attested lip-synced talking portrait (Wan 2.2 S2V Apache-2.0 or VEED Fabric 1.0) with embedded container AI disclosure tags. |
