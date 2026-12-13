@@ -1768,3 +1768,25 @@ video-studio brand-kits delete <kit_id> [--yes] [--json]
 ```
 
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
+
+## Music videos with beat & lyric sync (`video-studio music-videos`)
+
+Create and render beat-synced music videos (`/v1/music-videos`) whose scene cuts land on `librosa` (ISC) detected beats within one frame and whose lyric captions are timed per word by local ASR (`faster-whisper`):
+
+```bash
+video-studio music-videos capabilities --json
+video-studio music-videos list [--limit 50] [--json]
+video-studio music-videos create "Neon Pulse" --audio-media-id <media_id> [--scene-media-id <img1> --scene-media-id <img2>] [--cut-every-n-beats 2] [--fps 30] [--caption-style sweep] [--sync-lyrics] [--json]
+video-studio music-videos create "Licensed Groove" --licensed-track-id <track_id> [--json]
+video-studio music-videos show <music_video_id> [--json]
+video-studio music-videos update <music_video_id> [--cut-every-n-beats 4] [--caption-style pop] [--transition fade] [--json]
+video-studio music-videos analyze <music_video_id> [--cut-every-n-beats 2] [--fps 30] [--json]
+video-studio music-videos sync-lyrics <music_video_id> [--language en] [--json]
+video-studio music-videos beats <music_video_id> [--json]
+video-studio music-videos lyrics <music_video_id> [--export-format json|srt|vtt] [-o lyrics.srt] [--json]
+video-studio music-videos render <music_video_id> [--caption-style sweep] [--resync-lyrics] [--idempotency-key <key>] [--wait] [--download ./out] [--json]
+video-studio music-videos delete <music_video_id> [--yes] [--json]
+```
+
+- Requires rights-attested tenant music (`video-studio media upload song.wav --category music --rights-attested`) or a licensed track from the effects library.
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.

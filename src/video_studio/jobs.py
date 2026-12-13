@@ -1032,6 +1032,91 @@ def _run_transcript_cut_job(job: Job, settings: Settings, directory: Path, on_pr
     return summary
 
 
+def _run_music_video_job(job: Job, settings: Settings, directory: Path, on_progress) -> dict:
+    """Execute a beat-synced, ASR lyric-captioned music video render job (VS-10-010)."""
+    from video_studio import music_video as mv
+    from video_studio.db import CaptionFont as DbCaptionFont
+    from video_studio.db import MusicVideo
+    from video_studio.fonts import font_key, font_path
+    from video_studio.timeline import CaptionFont
+
+    opts = dict(job.options or {})
+    mv_id_raw = opts.get("music_video_id")
+    if not mv_id_raw:
+        raise RenderError("music_video job is missing music_video_id")
+    mv_id = uuid.UUID(str(mv_id_raw))
+
+    with session_scope() as db:
+        row = db.execute(
+            select(MusicVideo).where(MusicVideo.id == mv_id, MusicVideo.tenant_id == job.tenant_id)
+        ).scalar_one_or_none()
+        if row is None:
+            raise RenderError("music video project no longer exists")
+        title = row.title
+        audio_media_id = row.audio_media_id
+        licensed_track_id = row.licensed_track_id
+        stored_analysis = dict(row.beat_analysis or {}) if row.beat_analysis else None
+        stored_lyrics = dict(row.lyrics or {}) if row.lyrics else None
+
+    try:
+        audio = mv.resolve_audio_source(
+            job.tenant_id,
+            settings,
+            audio_media_id=audio_media_id,
+            licensed_track_id=licensed_track_id,
+        )
+    except mv.MusicVideoError as exc:
+        raise RenderError(str(exc)) from exc
+
+    caption_font_obj: CaptionFont | None = None
+    caption_font_file: Path | None = None
+    font_id = opts.get("caption_font")
+    if font_id:
+        with session_scope() as db:
+            font = db.get(DbCaptionFont, uuid.UUID(str(font_id)))
+            if font is not None and font.tenant_id == job.tenant_id:
+                path = font_path(settings.data_dir, job.tenant_id, font.id, font.format)
+                if not path.exists() and settings.storage_backend == "s3":
+                    from video_studio.objectstore import from_settings
+
+                    from_settings(settings).get_file(font_key(job.tenant_id, font.id), path)
+                if path.is_file():
+                    caption_font_file = path
+                    caption_font_obj = CaptionFont(id=str(font.id), name=font.name, path="", sha256=font.sha256)
+
+    try:
+        summary, analysis, beat_cuts, lyric_data = mv.render_music_video(
+            title=title,
+            tenant_id=job.tenant_id,
+            job_dir=directory,
+            settings=settings,
+            audio=audio,
+            options=opts,
+            beat_analysis=stored_analysis,
+            lyrics=stored_lyrics,
+            resync_lyrics=bool(opts.get("resync_lyrics", False)),
+            caption_font=caption_font_obj,
+            caption_font_file=caption_font_file,
+            max_duration_ms=_max_duration_ms(job.tenant_id),
+            on_stage=lambda s: _set(job.id, stage=s),
+            on_progress=on_progress,
+            is_cancelled=lambda: _cancel_requested(job.id),
+        )
+    except mv.MusicVideoError as exc:
+        raise RenderError(str(exc)) from exc
+
+    with session_scope() as db:
+        row = db.execute(
+            select(MusicVideo).where(MusicVideo.id == mv_id, MusicVideo.tenant_id == job.tenant_id)
+        ).scalar_one_or_none()
+        if row is not None:
+            row.beat_analysis = analysis
+            row.beat_cuts = beat_cuts
+            row.lyrics = lyric_data
+            row.updated_at = utcnow()
+    return summary
+
+
 def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dict:
     """Caption an uploaded video. The source is read from local storage, or fetched from S3 when missing."""
     from video_studio.asset_library import library_dir
@@ -1525,18 +1610,34 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
             dub = job.kind == "dub"
             magic_clip = job.kind == MAGIC_CLIP_KIND
             transcript_cut = job.kind == "transcript_cut"
-            uploaded = (not dub) and (not magic_clip) and (not transcript_cut) and job.source_upload_id is not None
-            studio = job.kind not in ("video", "dub", MAGIC_CLIP_KIND, "transcript_cut")
+            music_video = job.kind == "music_video"
+            uploaded = (
+                (not dub)
+                and (not magic_clip)
+                and (not transcript_cut)
+                and (not music_video)
+                and job.source_upload_id is not None
+            )
+            studio = job.kind not in ("video", "dub", MAGIC_CLIP_KIND, "transcript_cut", "music_video")
             sourced = (
                 (not dub)
                 and (not magic_clip)
                 and (not transcript_cut)
+                and (not music_video)
                 and (not studio)
                 and (not uploaded)
                 and bool((job.options or {}).get("source"))
             )
             voiceover = None
-            if not uploaded and not studio and not dub and not magic_clip and not transcript_cut and not sourced:
+            if (
+                not uploaded
+                and not studio
+                and not dub
+                and not magic_clip
+                and not transcript_cut
+                and not music_video
+                and not sourced
+            ):
                 template = get_template(job.template)
                 opts = job.options or {}
                 look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
@@ -1545,12 +1646,12 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     providers = _with_custom_script(providers, job.options["script"])
             captions = (
                 None
-                if uploaded or studio or dub or magic_clip or transcript_cut or sourced
+                if uploaded or studio or dub or magic_clip or transcript_cut or music_video or sourced
                 else _caption_choice(job, settings)
             )
             library_media = (
                 None
-                if uploaded or studio or dub or magic_clip or transcript_cut or sourced
+                if uploaded or studio or dub or magic_clip or transcript_cut or music_video or sourced
                 else _library_media_options(job)
             )
             bk_meta = (job.options or {}).get("brand_kit") or {}
@@ -1561,6 +1662,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 and not dub
                 and not magic_clip
                 and not transcript_cut
+                and not music_video
                 and not sourced
                 and bk_meta.get("source") == "brand_kit_store"
                 else None
@@ -1575,7 +1677,15 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 from dataclasses import replace
 
                 providers = replace(providers, director=None)
-            if not uploaded and not studio and not dub and not magic_clip and not transcript_cut and not sourced:
+            if (
+                not uploaded
+                and not studio
+                and not dub
+                and not magic_clip
+                and not transcript_cut
+                and not music_video
+                and not sourced
+            ):
                 voiceover = _voiceover(job, settings)
             if dub:
                 summary = _run_dub_job(job, settings, directory, on_progress)
@@ -1583,6 +1693,8 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 summary = _run_magic_clip_job(job, settings, directory, on_progress)
             elif transcript_cut:
                 summary = _run_transcript_cut_job(job, settings, directory, on_progress)
+            elif music_video:
+                summary = _run_music_video_job(job, settings, directory, on_progress)
             elif studio:
                 summary = _run_studio_job(job, settings, directory, on_progress)
             elif uploaded:
@@ -1628,7 +1740,15 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     brand_kit_id=brand_kit_id,
                     **({"captions": captions} if captions is not None else {}),
                 )
-            if not uploaded and not studio and not dub and not magic_clip and not transcript_cut and not sourced:
+            if (
+                not uploaded
+                and not studio
+                and not dub
+                and not magic_clip
+                and not transcript_cut
+                and not music_video
+                and not sourced
+            ):
                 _render_optional_exports(job, directory, summary, settings)
                 _record_visuals(summary, job, settings)
             if (job.options or {}).get("caption_language"):

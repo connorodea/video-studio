@@ -1210,6 +1210,121 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
         )
 
     # Audio polish (VS-08-010)
+    if path == "/v1/music-videos/capabilities":
+        return httpx.Response(
+            200,
+            json={
+                "beat_detection": {"engine": "librosa", "license": "ISC", "available": True, "version": "1.0.1"},
+                "lyric_asr": {"engine": "faster-whisper", "available": True, "model": "base"},
+                "audio_sources": ["media_library", "licensed_track"],
+                "licensed_tracks": [],
+                "caption_styles": ["sweep", "pop"],
+                "default_caption_style": "sweep",
+                "transitions": ["none", "fade"],
+                "default_fps": 30,
+            },
+        )
+    if path == "/v1/music-videos" or path.startswith("/v1/music-videos/"):
+        mv_obj = {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "title": "Neon Pulse",
+            "audio_source_kind": "media_library",
+            "audio_media_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "licensed_track_id": None,
+            "audio_provenance": {"source": "tenant-media-library", "license": "customer-owned"},
+            "beat_analysis": {
+                "engine": "librosa",
+                "license": "ISC",
+                "librosa_version": "1.0.1",
+                "duration_s": 4.0,
+                "sample_rate": 22050,
+                "tempo_bpm": 120.0,
+                "beat_count": 4,
+                "beat_times": [0.5, 1.0, 1.5, 2.0],
+                "onset_strength_mean": 0.25,
+                "onset_strength_max": 1.0,
+                "sections": [],
+            },
+            "beat_cuts": [
+                {
+                    "index": 0,
+                    "start_frame": 0,
+                    "end_frame": 15,
+                    "start_ms": 0,
+                    "end_ms": 500,
+                    "duration_ms": 500,
+                    "beat_time_s": None,
+                    "beat_delta_frames": None,
+                    "beat_delta_ms": None,
+                    "scene_media_id": None,
+                    "motion": "zoom_in",
+                    "transition": "none",
+                }
+            ],
+            "alignment": {
+                "fps": 30,
+                "frame_duration_ms": 33.333,
+                "beat_count": 4,
+                "cut_count": 1,
+                "interior_cut_count": 0,
+                "max_error_frames": 0.0,
+                "max_error_ms": 0.0,
+                "within_one_frame": True,
+            },
+            "lyrics": {
+                "synced": True,
+                "timing_source": "asr",
+                "language": "en",
+                "word_count": 2,
+                "cue_count": 1,
+                "words": [
+                    {"text": "Rise", "start_ms": 100, "end_ms": 300},
+                    {"text": "up", "start_ms": 310, "end_ms": 500},
+                ],
+                "cues": [
+                    {
+                        "index": 0,
+                        "text": "Rise up",
+                        "start_ms": 100,
+                        "end_ms": 500,
+                        "duration_ms": 400,
+                        "words": [
+                            {"text": "Rise", "start_ms": 100, "end_ms": 300},
+                            {"text": "up", "start_ms": 310, "end_ms": 500},
+                        ],
+                    }
+                ],
+            },
+            "options": {"fps": 30, "caption_style": "sweep"},
+            "job_id": None,
+            "created_at": "2026-12-13T00:00:00Z",
+            "updated_at": "2026-12-13T00:00:00Z",
+        }
+        if path == "/v1/music-videos":
+            return httpx.Response(200 if method == "GET" else 201, json=[mv_obj] if method == "GET" else mv_obj)
+        if path.endswith("/beats"):
+            return httpx.Response(
+                200,
+                json={
+                    "music_video_id": mv_obj["id"],
+                    "beat_analysis": mv_obj["beat_analysis"],
+                    "beat_cuts": mv_obj["beat_cuts"],
+                    "alignment": mv_obj["alignment"],
+                },
+            )
+        if path.endswith("/lyrics"):
+            fmt = req.url.params.get("format", "json")
+            if fmt == "srt":
+                return httpx.Response(200, text="1\n00:00:00,100 --> 00:00:00,500\nRise up\n")
+            if fmt == "vtt":
+                return httpx.Response(200, text="WEBVTT\n\n00:00:00.100 --> 00:00:00.500\nRise up\n")
+            return httpx.Response(200, json=mv_obj["lyrics"])
+        if path.endswith("/render"):
+            return httpx.Response(202, json=job_obj)
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json=mv_obj)
+
     if path == "/v1/audio-polish/capabilities":
         return httpx.Response(
             200,
@@ -2107,6 +2222,47 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     (
         "brand-kits delete",
         lambda f: ["brand-kits", "delete", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--yes", "--json"],
+    ),
+    # Music videos with beat & lyric sync (VS-10-010)
+    ("music-videos capabilities", lambda f: ["music-videos", "capabilities", "--json"]),
+    ("music-videos list", lambda f: ["music-videos", "list", "--json"]),
+    (
+        "music-videos create",
+        lambda f: [
+            "music-videos",
+            "create",
+            "Neon Pulse",
+            "--audio-media-id",
+            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "--json",
+        ],
+    ),
+    ("music-videos show", lambda f: ["music-videos", "show", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--json"]),
+    (
+        "music-videos update",
+        lambda f: [
+            "music-videos",
+            "update",
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "--cut-every-n-beats",
+            "2",
+            "--json",
+        ],
+    ),
+    ("music-videos analyze", lambda f: ["music-videos", "analyze", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--json"]),
+    (
+        "music-videos sync-lyrics",
+        lambda f: ["music-videos", "sync-lyrics", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--json"],
+    ),
+    ("music-videos beats", lambda f: ["music-videos", "beats", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--json"]),
+    ("music-videos lyrics", lambda f: ["music-videos", "lyrics", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--json"]),
+    (
+        "music-videos render",
+        lambda f: ["music-videos", "render", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--no-wait", "--json"],
+    ),
+    (
+        "music-videos delete",
+        lambda f: ["music-videos", "delete", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--yes", "--json"],
     ),
 ]
 

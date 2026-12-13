@@ -18,6 +18,8 @@ from video_studio import (
     api,
     asset_api,
     channel_api,
+    music_video,
+    music_video_api,
     publication_api,
 )
 from video_studio.db import JobStatus, PublicationState
@@ -25,6 +27,7 @@ from video_studio.gql.agent_runs import AgentConversation, AgentQuery, AgentRun,
 from video_studio.gql.assets import Asset
 from video_studio.gql.channels import Channel, ChannelQuery, Publication
 from video_studio.gql.jobs import Job
+from video_studio.gql.music_videos import MusicVideoProject, MusicVideoQuery
 from video_studio.gql.usage import Account, AgentCosts, AgentNote, UsageQuery
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -362,3 +365,85 @@ def test_account_costs_and_note_ignore_extra_rest_fields(monkeypatch: pytest.Mon
 
     note = AgentNote.of(FutureNoteOut(id=uuid.uuid4(), text="short", source="user", run_id=None, created_at=NOW))
     assert note.text == "short"
+
+
+class FutureMusicVideoOut(music_video_api.MusicVideoOut):
+    future_field: str = "added later"
+
+
+def test_music_video_mapper_accepts_future_rest_fields(monkeypatch):
+    mv_out = FutureMusicVideoOut(
+        id=uuid.uuid4(),
+        title="Beat Synced Song",
+        audio_source_kind="media_library",
+        audio_media_id=uuid.uuid4(),
+        licensed_track_id=None,
+        audio_provenance={"source": "tenant-media-library", "license": "customer-owned"},
+        beat_analysis=music_video.BeatAnalysisOut(
+            engine="librosa",
+            license="ISC",
+            librosa_version="1.0.1",
+            duration_s=4.0,
+            sample_rate=22050,
+            tempo_bpm=120.0,
+            beat_count=4,
+            beat_times=[0.5, 1.0, 1.5, 2.0],
+            onset_strength_mean=0.2,
+            onset_strength_max=1.0,
+            sections=[music_video.BeatSectionOut(index=0, start_s=0.0, end_s=4.0, duration_s=4.0, mean_energy=0.5)],
+        ),
+        beat_cuts=[
+            music_video.BeatCutOut(
+                index=0,
+                start_frame=0,
+                end_frame=15,
+                start_ms=0,
+                end_ms=500,
+                duration_ms=500,
+                beat_time_s=None,
+                beat_delta_frames=None,
+                beat_delta_ms=None,
+                scene_media_id=None,
+                motion="zoom_in",
+                transition="none",
+            )
+        ],
+        alignment=music_video.BeatAlignmentReport(
+            fps=30,
+            frame_duration_ms=33.333,
+            beat_count=4,
+            cut_count=1,
+            interior_cut_count=0,
+            max_error_frames=0.0,
+            max_error_ms=0.0,
+            within_one_frame=True,
+        ),
+        lyrics=music_video.LyricsDataOut(
+            synced=True,
+            timing_source="asr",
+            language="en",
+            word_count=1,
+            cue_count=1,
+            words=[music_video.LyricWordOut(text="Rise", start_ms=100, end_ms=400)],
+            cues=[
+                music_video.LyricCueOut(
+                    index=0,
+                    text="Rise",
+                    start_ms=100,
+                    end_ms=400,
+                    duration_ms=300,
+                    words=[music_video.LyricWordOut(text="Rise", start_ms=100, end_ms=400)],
+                )
+            ],
+        ),
+        options={"fps": 30},
+        job_id=None,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    mapped = MusicVideoProject.of(mv_out)
+    assert mapped.title == "Beat Synced Song"
+    assert mapped.alignment.within_one_frame is True
+    monkeypatch.setattr(music_video_api, "list_music_videos", lambda *_a, **_kw: [mv_out])
+    listed = MusicVideoQuery().music_videos(_info(), limit=10)
+    assert len(listed) == 1 and listed[0].id == mv_out.id

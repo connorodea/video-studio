@@ -3560,3 +3560,73 @@ Responses: `200` — updated `BrandKitOut`; `404` — unknown or cross-tenant ki
 Upload or replace a brand kit's outro bumper video clip (raw MP4, MOV, WebM, or MKV bytes as the request body; 0.5–15 s, up to 250 MiB, verified via process-isolated `ffprobe`). Query parameter: `filename`.
 
 Responses: `200` — updated `BrandKitOut`; `404` — unknown or cross-tenant kit id; `413` — exceeds 250 MiB; `422` — unsupported codec/container or out-of-range duration.
+
+## Music videos with beat and lyric sync
+
+Create and render vertical music videos (`VS-10-010`) where scene cuts land on beats detected by `librosa` (ISC) within one frame and lyric captions are timed per word by local ASR (`faster-whisper`). Only rights-attested tenant media library audio (`POST /v1/media` with `category="music"` and validated `RightsAttestation`) or commercially licensed tracks from the configured effects library are accepted. Another tenant's project, audio item, scene visual, or caption font always returns `404`.
+
+### `GET /v1/music-videos/capabilities`
+
+Report `librosa` (ISC) beat detection availability and version, `faster-whisper` ASR availability, supported caption styles, transitions, canvas defaults, and available licensed effects-library tracks.
+
+Responses: `200` — capability JSON object.
+
+### `POST /v1/music-videos`
+
+Create a beat-synced music video project from exactly one of `audio_media_id` (a tenant-owned rights-attested `music` item from `POST /v1/media`) or `licensed_track_id`. Runs `librosa` (ISC) beat and section detection to build contiguous frame-exact `beat_cuts` (every interior cut within one frame of its detected beat). Optional fields: `scene_media_ids` (tenant `image`/`clip`/`logo` IDs cycled across beat cuts), `fps` (`12..60`, default `30`), `width`/`height` (default `1080x1920`), `cut_every_n_beats` (`1..32`, default `1`), `start_beat` (`0..1000`), `transition` (`none` or xfade name), `caption_style` (default `sweep`), `caption_font`, `caption_emoji`, `visuals`, `lyrics_language`, `max_duration_s`, `sync_lyrics` (boolean; if `true`, runs ASR immediately).
+
+Responses: `201` — `MusicVideoOut`; `404` — unknown or cross-tenant audio, scene media, licensed track, or caption font; `422` — validation or missing rights attestation; `429` — per-tenant limit reached; `503` — `librosa` or ASR unavailable.
+
+### `GET /v1/music-videos`
+
+List this tenant's music video projects, newest first. Query: `limit` (`1..100`, default `50`).
+
+Responses: `200` — array of `MusicVideoOut`.
+
+### `GET /v1/music-videos/{music_video_id}`
+
+Fetch one tenant-owned music video project with its `beat_analysis`, `beat_cuts`, `alignment` report, and `lyrics`.
+
+Responses: `200` — `MusicVideoOut`; `404` — unknown or cross-tenant id.
+
+### `PATCH /v1/music-videos/{music_video_id}`
+
+Update `title`, `scene_media_ids`, `fps`, `width`, `height`, `cut_every_n_beats`, `start_beat`, `transition`, `caption_style`, `caption_font`, `caption_emoji`, `visuals`, `lyrics_language`, or `max_duration_s`. Recomputes frame-exact `beat_cuts`.
+
+Responses: `200` — updated `MusicVideoOut`; `404` — unknown or cross-tenant id; `409` — a render job is currently `queued` or `running`; `422` — empty update or invalid fields.
+
+### `DELETE /v1/music-videos/{music_video_id}`
+
+Delete a tenant-owned music video project. Any previously rendered job remains intact.
+
+Responses: `204`; `404` — unknown or cross-tenant id.
+
+### `POST /v1/music-videos/{music_video_id}/analyze`
+
+Re-run `librosa` (ISC) beat and section analysis on the project's audio source and rebuild frame-exact `beat_cuts`. Optional body overrides: `fps`, `cut_every_n_beats`, `start_beat`, `sr` (`8000..48000`), `hop_length` (`64..4096`).
+
+Responses: `200` — updated `MusicVideoOut`; `404` — unknown or cross-tenant id; `409` — active render job; `503` — `librosa` unavailable.
+
+### `POST /v1/music-videos/{music_video_id}/sync-lyrics`
+
+Run local ASR (`faster-whisper`) on the project's audio source to produce per-word timestamps (`words`) and grouped lyric caption cues (`cues`). Optional body: `{"language": "en"}`.
+
+Responses: `200` — updated `MusicVideoOut`; `404` — unknown or cross-tenant id; `409` — active render job; `503` — ASR unavailable.
+
+### `GET /v1/music-videos/{music_video_id}/beats`
+
+Return the project's `beat_analysis`, frame-exact `beat_cuts`, and `alignment` verification report (`max_error_frames`, `max_error_ms`, `within_one_frame`).
+
+Responses: `200` — `MusicVideoBeatsOut`; `404` — unknown or cross-tenant id.
+
+### `GET /v1/music-videos/{music_video_id}/lyrics`
+
+Return the project's ASR-timed lyrics. Query: `format=json|srt|vtt` (default `json`).
+
+Responses: `200` — JSON `LyricsDataOut`, `application/x-subrip` (`srt`), or `text/vtt` (`vtt`); `404` — unknown or cross-tenant id.
+
+### `POST /v1/music-videos/{music_video_id}/render`
+
+Queue a `kind: "music_video"` render job (`202 JobOut`, supports `Idempotency-Key`, enforces tenant concurrency and monthly render quotas). Optional body overrides: `fps`, `cut_every_n_beats`, `start_beat`, `transition`, `caption_style`, `caption_font`, `caption_emoji`, `resync_lyrics`. The worker renders a canonical 1080x1920 H.264 + AAC MP4 with beat-aligned scene cuts, full song audio, and burned-in ASR-timed lyric captions, plus `beats.json`, `lyrics.json`, `captions.srt`, `captions.vtt`, `timeline.json`, and `verify.json`.
+
+Responses: `202` — `JobOut`; `404` — unknown or cross-tenant resource; `409` — active render job or idempotency conflict; `422` — invalid options; `429` — quota or concurrency limit; `503` — storage or queue unavailable.

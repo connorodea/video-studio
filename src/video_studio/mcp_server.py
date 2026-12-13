@@ -3074,6 +3074,194 @@ def build_server(
             _existing_file(file_path),
         )
 
+    # ---------- Music videos with beat & lyric sync (VS-10-010) ----------
+
+    @server.tool()
+    def music_video_capabilities() -> dict:
+        """Check librosa beat detection, ASR lyric sync, and licensed tracks (GET /v1/music-videos/capabilities)."""
+        return make_client().music_video_capabilities()
+
+    @server.tool()
+    def list_music_videos(
+        limit: Annotated[int, Field(ge=1, le=100, description="Maximum items to return.")] = 50,
+    ) -> list[dict]:
+        """List this tenant's music video projects, newest first (GET /v1/music-videos)."""
+        return make_client().list_music_videos(limit=limit)
+
+    @server.tool()
+    def create_music_video(
+        title: Annotated[str, Field(min_length=2, max_length=500, description="Music video title.")],
+        audio_media_id: Annotated[
+            str | None, Field(description="Rights-attested music item UUID from POST /v1/media.")
+        ] = None,
+        licensed_track_id: Annotated[
+            str | None, Field(description="Licensed track ID from the effects library.")
+        ] = None,
+        scene_media_ids: Annotated[
+            list[str] | None, Field(description="Optional tenant media library image/clip UUIDs.")
+        ] = None,
+        fps: Annotated[int, Field(ge=12, le=60)] = 30,
+        width: Annotated[int, Field(ge=240, le=4096)] = 1080,
+        height: Annotated[int, Field(ge=240, le=4096)] = 1920,
+        cut_every_n_beats: Annotated[int, Field(ge=1, le=32)] = 1,
+        start_beat: Annotated[int, Field(ge=0, le=1000)] = 0,
+        transition: str = "none",
+        caption_style: str = "sweep",
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        visuals: Literal["stock", "ai", "procedural"] = "stock",
+        lyrics_language: str | None = None,
+        max_duration_s: Annotated[float | None, Field(ge=1.0, le=600.0)] = None,
+        sync_lyrics: bool = False,
+    ) -> dict:
+        """Create a beat-synced music video project using librosa beat cuts (POST /v1/music-videos)."""
+        return make_client().create_music_video(
+            title,
+            audio_media_id=_validate_uuid(audio_media_id, "audio_media_id") if audio_media_id else None,
+            licensed_track_id=licensed_track_id,
+            scene_media_ids=[_validate_uuid(x, "scene_media_id") for x in scene_media_ids] if scene_media_ids else None,
+            fps=fps,
+            width=width,
+            height=height,
+            cut_every_n_beats=cut_every_n_beats,
+            start_beat=start_beat,
+            transition=transition,
+            caption_style=caption_style,
+            caption_font=_validate_uuid(caption_font, "caption_font") if caption_font else None,
+            caption_emoji=caption_emoji,
+            visuals=visuals,
+            lyrics_language=lyrics_language,
+            max_duration_s=max_duration_s,
+            sync_lyrics=sync_lyrics,
+        )
+
+    @server.tool()
+    def get_music_video(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+    ) -> dict:
+        """Fetch one music video project with beat analysis, beat cuts, and lyrics (GET /v1/music-videos/{id})."""
+        return make_client().get_music_video(_validate_uuid(music_video_id, "music_video_id"))
+
+    @server.tool()
+    def update_music_video(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+        title: str | None = None,
+        scene_media_ids: list[str] | None = None,
+        fps: Annotated[int | None, Field(ge=12, le=60)] = None,
+        cut_every_n_beats: Annotated[int | None, Field(ge=1, le=32)] = None,
+        start_beat: Annotated[int | None, Field(ge=0, le=1000)] = None,
+        transition: str | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        visuals: Literal["stock", "ai", "procedural"] | None = None,
+        lyrics_language: str | None = None,
+        max_duration_s: Annotated[float | None, Field(ge=1.0, le=600.0)] = None,
+    ) -> dict:
+        """Update music video beat cadence, caption options, or scene visuals (PATCH /v1/music-videos/{id})."""
+        return make_client().update_music_video(
+            _validate_uuid(music_video_id, "music_video_id"),
+            title=title,
+            scene_media_ids=[_validate_uuid(x, "scene_media_id") for x in scene_media_ids]
+            if scene_media_ids is not None
+            else None,
+            fps=fps,
+            cut_every_n_beats=cut_every_n_beats,
+            start_beat=start_beat,
+            transition=transition,
+            caption_style=caption_style,
+            caption_font=_validate_uuid(caption_font, "caption_font") if caption_font else None,
+            caption_emoji=caption_emoji,
+            visuals=visuals,
+            lyrics_language=lyrics_language,
+            max_duration_s=max_duration_s,
+        )
+
+    @server.tool()
+    def delete_music_video(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+    ) -> dict:
+        """Delete a music video project (DELETE /v1/music-videos/{id})."""
+        uid = _validate_uuid(music_video_id, "music_video_id")
+        make_client().delete_music_video(uid)
+        return {"deleted": True, "id": uid}
+
+    @server.tool()
+    def analyze_music_video(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+        fps: Annotated[int | None, Field(ge=12, le=60)] = None,
+        cut_every_n_beats: Annotated[int | None, Field(ge=1, le=32)] = None,
+        start_beat: Annotated[int | None, Field(ge=0, le=1000)] = None,
+        sr: Annotated[int, Field(ge=8000, le=48000)] = 22050,
+        hop_length: Annotated[int, Field(ge=64, le=4096)] = 512,
+    ) -> dict:
+        """Re-run librosa beat detection and rebuild frame-exact beat cuts (POST /v1/music-videos/{id}/analyze)."""
+        return make_client().analyze_music_video(
+            _validate_uuid(music_video_id, "music_video_id"),
+            fps=fps,
+            cut_every_n_beats=cut_every_n_beats,
+            start_beat=start_beat,
+            sr=sr,
+            hop_length=hop_length,
+        )
+
+    @server.tool()
+    def sync_music_video_lyrics(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+        language: str | None = None,
+    ) -> dict:
+        """Run ASR word-level lyric transcription on a music video (POST /v1/music-videos/{id}/sync-lyrics)."""
+        return make_client().sync_music_video_lyrics(
+            _validate_uuid(music_video_id, "music_video_id"),
+            language=language,
+        )
+
+    @server.tool()
+    def get_music_video_beats(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+    ) -> dict:
+        """Fetch librosa beat analysis, beat cuts, and frame-alignment metrics (GET /v1/music-videos/{id}/beats)."""
+        return make_client().music_video_beats(_validate_uuid(music_video_id, "music_video_id"))
+
+    @server.tool()
+    def get_music_video_lyrics(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+        export_format: Literal["json", "srt", "vtt"] = "json",
+    ) -> dict:
+        """Fetch ASR-timed lyric captions as JSON, SRT, or VTT (GET /v1/music-videos/{id}/lyrics)."""
+        uid = _validate_uuid(music_video_id, "music_video_id")
+        res = make_client().music_video_lyrics(uid, export_format=export_format)
+        if isinstance(res, dict):
+            return res
+        return {"music_video_id": uid, "format": export_format, "content": res}
+
+    @server.tool()
+    def render_music_video(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+        fps: Annotated[int | None, Field(ge=12, le=60)] = None,
+        cut_every_n_beats: Annotated[int | None, Field(ge=1, le=32)] = None,
+        start_beat: Annotated[int | None, Field(ge=0, le=1000)] = None,
+        transition: str | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        resync_lyrics: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a beat-synced, ASR-captioned music video render job (POST /v1/music-videos/{id}/render)."""
+        return make_client().render_music_video(
+            _validate_uuid(music_video_id, "music_video_id"),
+            fps=fps,
+            cut_every_n_beats=cut_every_n_beats,
+            start_beat=start_beat,
+            transition=transition,
+            caption_style=caption_style,
+            caption_font=_validate_uuid(caption_font, "caption_font") if caption_font else None,
+            caption_emoji=caption_emoji,
+            resync_lyrics=resync_lyrics,
+            idempotency_key=idempotency_key,
+        )
+
     return server
 
 

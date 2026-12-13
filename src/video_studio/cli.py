@@ -63,6 +63,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "sources",
     "transcript_cuts",
     "brand_kits",
+    "music_videos",
 )
 # fmt: on
 

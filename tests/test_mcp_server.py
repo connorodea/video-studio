@@ -180,6 +180,19 @@ BRAND_KIT_TOOLS = {
     "delete_brand_kit", "upload_brand_kit_logo", "upload_brand_kit_font", "upload_brand_kit_intro",
     "upload_brand_kit_outro",
 }  # fmt: skip
+MUSIC_VIDEO_TOOLS = {
+    "music_video_capabilities",
+    "list_music_videos",
+    "create_music_video",
+    "get_music_video",
+    "update_music_video",
+    "delete_music_video",
+    "analyze_music_video",
+    "sync_music_video_lyrics",
+    "get_music_video_beats",
+    "get_music_video_lyrics",
+    "render_music_video",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -201,6 +214,7 @@ TOOLS = (
     | REFRAME_TOOLS
     | TRANSCRIPT_CUT_TOOLS
     | BRAND_KIT_TOOLS
+    | MUSIC_VIDEO_TOOLS
 )
 
 

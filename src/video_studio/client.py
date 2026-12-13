@@ -3060,3 +3060,172 @@ class Client:
                 timeout=600,
             )
         )
+
+    # ---------- Music videos with beat & lyric sync (VS-10-010) ----------
+
+    def music_video_capabilities(self) -> dict:
+        """Inspect librosa beat detection, ASR lyric sync, and licensed track availability."""
+        return self._check(self._get("/v1/music-videos/capabilities"))
+
+    def list_music_videos(self, *, limit: int = 50) -> list[dict]:
+        """List this tenant's music video projects, newest first (GET /v1/music-videos)."""
+        return self._check(self._get("/v1/music-videos", params={"limit": limit}))
+
+    def create_music_video(
+        self,
+        title: str,
+        *,
+        audio_media_id: str | None = None,
+        licensed_track_id: str | None = None,
+        scene_media_ids: list[str] | None = None,
+        fps: int = 30,
+        width: int = 1080,
+        height: int = 1920,
+        cut_every_n_beats: int = 1,
+        start_beat: int = 0,
+        transition: str = "none",
+        caption_style: str = "sweep",
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        visuals: str = "stock",
+        lyrics_language: str | None = None,
+        max_duration_s: float | None = None,
+        sync_lyrics: bool = False,
+    ) -> dict:
+        """Create a beat-synced music video project (POST /v1/music-videos)."""
+        body: dict[str, object] = {
+            "title": title,
+            "fps": fps,
+            "width": width,
+            "height": height,
+            "cut_every_n_beats": cut_every_n_beats,
+            "start_beat": start_beat,
+            "transition": transition,
+            "caption_style": caption_style,
+            "visuals": visuals,
+            "sync_lyrics": sync_lyrics,
+        }
+        if audio_media_id is not None:
+            body["audio_media_id"] = str(audio_media_id)
+        if licensed_track_id is not None:
+            body["licensed_track_id"] = licensed_track_id
+        if scene_media_ids is not None:
+            body["scene_media_ids"] = [str(x) for x in scene_media_ids]
+        if caption_font is not None:
+            body["caption_font"] = str(caption_font)
+        if caption_emoji is not None:
+            body["caption_emoji"] = caption_emoji
+        if lyrics_language is not None:
+            body["lyrics_language"] = lyrics_language
+        if max_duration_s is not None:
+            body["max_duration_s"] = max_duration_s
+        return self._check(self.http.post("/v1/music-videos", json=body, timeout=180))
+
+    def get_music_video(self, music_video_id: str) -> dict:
+        """Fetch one music video project by UUID (GET /v1/music-videos/{id})."""
+        return self._check(self._get(f"/v1/music-videos/{quote(str(music_video_id), safe='')}"))
+
+    def update_music_video(self, music_video_id: str, **fields: object) -> dict:
+        """Update music video title, beat-cut cadence, caption style, or scene visuals."""
+        body = {k: v for k, v in fields.items() if v is not None}
+        return self._check(self.http.patch(f"/v1/music-videos/{quote(str(music_video_id), safe='')}", json=body))
+
+    def delete_music_video(self, music_video_id: str) -> None:
+        """Delete a music video project (DELETE /v1/music-videos/{id})."""
+        r = self.http.delete(f"/v1/music-videos/{quote(str(music_video_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def analyze_music_video(
+        self,
+        music_video_id: str,
+        *,
+        fps: int | None = None,
+        cut_every_n_beats: int | None = None,
+        start_beat: int | None = None,
+        sr: int = 22050,
+        hop_length: int = 512,
+    ) -> dict:
+        """Re-run librosa beat detection and rebuild frame-aligned cuts (POST /v1/music-videos/{id}/analyze)."""
+        body: dict[str, object] = {"sr": sr, "hop_length": hop_length}
+        if fps is not None:
+            body["fps"] = fps
+        if cut_every_n_beats is not None:
+            body["cut_every_n_beats"] = cut_every_n_beats
+        if start_beat is not None:
+            body["start_beat"] = start_beat
+        return self._check(
+            self.http.post(
+                f"/v1/music-videos/{quote(str(music_video_id), safe='')}/analyze",
+                json=body,
+                timeout=180,
+            )
+        )
+
+    def sync_music_video_lyrics(self, music_video_id: str, *, language: str | None = None) -> dict:
+        """Run ASR word-level lyric transcription on a music video project (POST /v1/music-videos/{id}/sync-lyrics)."""
+        body: dict[str, object] = {}
+        if language is not None:
+            body["language"] = language
+        return self._check(
+            self.http.post(
+                f"/v1/music-videos/{quote(str(music_video_id), safe='')}/sync-lyrics",
+                json=body,
+                timeout=300,
+            )
+        )
+
+    def music_video_beats(self, music_video_id: str) -> dict:
+        """Fetch librosa beat analysis, beat cuts, and frame-alignment report (GET /v1/music-videos/{id}/beats)."""
+        return self._check(self._get(f"/v1/music-videos/{quote(str(music_video_id), safe='')}/beats"))
+
+    def music_video_lyrics(self, music_video_id: str, *, export_format: str = "json") -> dict | str:
+        """Fetch ASR-timed lyrics as JSON, SRT, or VTT (GET /v1/music-videos/{id}/lyrics)."""
+        resp = self._get(
+            f"/v1/music-videos/{quote(str(music_video_id), safe='')}/lyrics",
+            params={"format": export_format},
+        )
+        if resp.is_error:
+            self._check(resp)
+        if export_format == "json":
+            return resp.json()
+        return resp.text
+
+    def render_music_video(
+        self,
+        music_video_id: str,
+        *,
+        fps: int | None = None,
+        cut_every_n_beats: int | None = None,
+        start_beat: int | None = None,
+        transition: str | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        resync_lyrics: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a beat-synced, ASR-captioned music video render job (POST /v1/music-videos/{id}/render)."""
+        body: dict[str, object] = {"resync_lyrics": resync_lyrics}
+        if fps is not None:
+            body["fps"] = fps
+        if cut_every_n_beats is not None:
+            body["cut_every_n_beats"] = cut_every_n_beats
+        if start_beat is not None:
+            body["start_beat"] = start_beat
+        if transition is not None:
+            body["transition"] = transition
+        if caption_style is not None:
+            body["caption_style"] = caption_style
+        if caption_font is not None:
+            body["caption_font"] = str(caption_font)
+        if caption_emoji is not None:
+            body["caption_emoji"] = caption_emoji
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(
+            self.http.post(
+                f"/v1/music-videos/{quote(str(music_video_id), safe='')}/render",
+                json=body,
+                headers=headers,
+            )
+        )
