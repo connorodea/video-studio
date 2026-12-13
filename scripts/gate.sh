@@ -130,10 +130,20 @@ else
 
   # Alembic runs with native .env isolation (VS_ENV_FILE=/dev/null) and scrubbed VS_* keys so a developer's
   # .env (live keys, VS_ENV=production, etc.) can never leak into migration or test runs.
-  mig_db="video_studio_migcheck_$(python3 -c 'import hashlib,os;print(hashlib.sha1(os.getcwd().encode()).hexdigest()[:8])')"
+  # Use psycopg from the synced venv rather than requiring a host `psql` binary on PATH.
+  mig_db="video_studio_migcheck_$(run_python -c 'import hashlib,os;print(hashlib.sha1(os.getcwd().encode()).hexdigest()[:8])')"
+  reset_mig_db() {
+    run_python -c '
+import sys, psycopg
+db, mode = sys.argv[1], sys.argv[2]
+with psycopg.connect("postgresql://video:video@localhost:55432/postgres", autocommit=True) as conn:
+    conn.execute(f"DROP DATABASE IF EXISTS \"{db}\" WITH (FORCE)")
+    if mode == "create":
+        conn.execute(f"CREATE DATABASE \"{db}\"")
+' "$mig_db" "$1"
+  }
   echo "== migrations"
-  PGPASSWORD=video psql -h localhost -p 55432 -U video -d postgres \
-    -qc "DROP DATABASE IF EXISTS \"$mig_db\" WITH (FORCE)" -c "CREATE DATABASE \"$mig_db\""
+  reset_mig_db create
   (
     for v in $(compgen -e VS_ || true); do
       case "$v" in
@@ -146,8 +156,7 @@ else
     run_alembic upgrade head >/dev/null
     run_alembic check
   )
-  PGPASSWORD=video psql -h localhost -p 55432 -U video -d postgres \
-    -qc "DROP DATABASE IF EXISTS \"$mig_db\" WITH (FORCE)" >/dev/null 2>&1 || true
+  reset_mig_db drop >/dev/null 2>&1 || true
 
   shard_args=(--redis-port "$redis_port")
   [[ -n "$shards_arg" ]] && shard_args+=(--shards "$shards_arg")
