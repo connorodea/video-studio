@@ -1,4 +1,4 @@
-"""Intel slice: trend/topic research, YouTube outlier discovery, reference inspection, and quota via REST handlers."""
+"""Intel slice: trend/topic research, YouTube outliers, reference profiles, format profiles, and quota via REST."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 
 import strawberry
 
-from video_studio import intel_api, intel_service
+from video_studio import format_service, intel_api, intel_service, reference_service
 from video_studio.gql.context import ArgumentError, Info, body, from_rest, rest
 
 
@@ -190,6 +190,184 @@ class ResearchQuota:
 
 
 @strawberry.type
+class ShotLengthDistribution:
+    median: float
+    mean: float
+    p10: float
+    p90: float
+    count: int
+
+    @classmethod
+    def of(cls, out: Any) -> ShotLengthDistribution:
+        return from_rest(cls, out)
+
+
+@strawberry.type
+class ReferenceProfileData:
+    duration_s: float
+    width: int
+    height: int
+    fps: float
+    word_count: int | None
+    wpm: float | None
+    chapter_count: int | None
+    chapter_lengths_s: list[float] | None
+    cut_times_s: list[float]
+    cuts_per_min: float
+    shot_lengths: ShotLengthDistribution
+    scene_threshold: float
+    provenance: str | None
+
+    @classmethod
+    def of(cls, out: Any) -> ReferenceProfileData:
+        return from_rest(
+            cls,
+            out,
+            chapter_lengths_s=list(out.chapter_lengths_s) if out.chapter_lengths_s is not None else None,
+            cut_times_s=list(out.cut_times_s),
+            shot_lengths=ShotLengthDistribution.of(out.shot_lengths),
+        )
+
+
+@strawberry.type
+class ReferenceProfile:
+    id: uuid.UUID
+    provenance: str
+    profile: ReferenceProfileData
+
+    @classmethod
+    def of(cls, out: reference_service.ReferenceProfileOut) -> ReferenceProfile:
+        return from_rest(cls, out, profile=ReferenceProfileData.of(out.profile))
+
+
+@strawberry.type
+class ReferenceProfileJob:
+    id: uuid.UUID
+    topic: str
+    kind: str
+    source_upload_id: uuid.UUID | None
+    status: str
+    stage: str | None
+    progress: float
+    error: str | None
+    created_at: datetime
+
+    @classmethod
+    def of(cls, out: Any) -> ReferenceProfileJob:
+        return from_rest(cls, out, status=out.status.value)
+
+
+@strawberry.type
+class ReferenceProfileSummary:
+    id: uuid.UUID
+    created_at: datetime
+    media_ms: int
+    wpm: float | None
+    cuts_per_min: float
+
+    @classmethod
+    def of(cls, out: reference_service.ProfileSummary) -> ReferenceProfileSummary:
+        return from_rest(cls, out)
+
+
+@strawberry.type
+class SectionBeat:
+    beat: str
+    runtime_pct: float
+
+    @classmethod
+    def of(cls, out: Any) -> SectionBeat:
+        return from_rest(cls, out)
+
+
+@strawberry.type
+class VisualRecipe:
+    palette_hexes: list[str]
+    character_description: str | None
+    scene_types: list[str]
+    on_screen_text_density: str | None
+
+    @classmethod
+    def of(cls, out: Any) -> VisualRecipe:
+        return from_rest(
+            cls,
+            out,
+            palette_hexes=list(out.palette_hexes),
+            scene_types=list(out.scene_types),
+        )
+
+
+@strawberry.type
+class FormatProfileData:
+    hook_pattern: str
+    section_beats: list[SectionBeat]
+    retention_devices: list[str]
+    tone_voice_notes: str
+    cta: str | None
+    wpm_target: float | None
+    visual_recipe: VisualRecipe
+
+    @classmethod
+    def of(cls, out: Any) -> FormatProfileData:
+        return from_rest(
+            cls,
+            out,
+            section_beats=[SectionBeat.of(item) for item in out.section_beats],
+            retention_devices=list(out.retention_devices),
+            visual_recipe=VisualRecipe.of(out.visual_recipe),
+        )
+
+
+@strawberry.type
+class FormatProfile:
+    id: uuid.UUID
+    reference_profile_id: uuid.UUID | None
+    created_at: datetime
+    profile: FormatProfileData
+    provenance: str
+
+    @classmethod
+    def of(cls, out: format_service.FormatOut) -> FormatProfile:
+        return from_rest(cls, out, profile=FormatProfileData.of(out.profile))
+
+
+@strawberry.type
+class FormatProfileSummary:
+    id: uuid.UUID
+    reference_profile_id: uuid.UUID | None
+    created_at: datetime
+    hook_pattern: str
+
+    @classmethod
+    def of(cls, out: format_service.FormatSummary) -> FormatProfileSummary:
+        return from_rest(cls, out)
+
+
+@strawberry.type
+class TopicMeasurement:
+    topic: str
+    demand: float
+    slope: float
+    buckets: int
+    granularity: str | None
+    stale: bool
+
+    @classmethod
+    def of(cls, out: intel_service.TopicMeasurement) -> TopicMeasurement:
+        return from_rest(cls, out)
+
+
+@strawberry.type
+class NicheCandidate:
+    topic: str
+    score: float
+
+    @classmethod
+    def of(cls, out: intel_service.NicheCandidate) -> NicheCandidate:
+        return from_rest(cls, out)
+
+
+@strawberry.type
 class IntelQuery:
     @strawberry.field
     def trend_reports(self, info: Info) -> list[TrendReportSummary]:
@@ -220,6 +398,32 @@ class IntelQuery:
     @strawberry.field
     def research_quota(self, info: Info) -> ResearchQuota:
         return ResearchQuota.of(rest(intel_api.get_research_quota, info.context.tenant_id, info.context.db))
+
+    @strawberry.field
+    def reference_profiles(self, info: Info, limit: int = 20) -> list[ReferenceProfileSummary]:
+        if not 1 <= limit <= 50:
+            raise ArgumentError("limit must be between 1 and 50")
+        return [
+            ReferenceProfileSummary.of(item)
+            for item in rest(intel_api.list_reference_profiles, info.context.tenant_id, info.context.db, limit)
+        ]
+
+    @strawberry.field
+    def reference_profile(self, info: Info, id: uuid.UUID) -> ReferenceProfile:
+        return ReferenceProfile.of(rest(intel_api.get_reference_profile, id, info.context.tenant_id, info.context.db))
+
+    @strawberry.field
+    def format_profiles(self, info: Info, limit: int = 20) -> list[FormatProfileSummary]:
+        if not 1 <= limit <= 50:
+            raise ArgumentError("limit must be between 1 and 50")
+        return [
+            FormatProfileSummary.of(item)
+            for item in rest(intel_api.list_format_profiles, info.context.tenant_id, limit)
+        ]
+
+    @strawberry.field
+    def format_profile(self, info: Info, id: uuid.UUID) -> FormatProfile:
+        return FormatProfile.of(rest(intel_api.get_format_profile, id, info.context.tenant_id))
 
 
 @strawberry.type
@@ -273,6 +477,83 @@ class IntelMutation:
     def delete_outlier_report(self, info: Info, id: uuid.UUID) -> bool:
         rest(intel_api.delete_outlier_report, id, info.context.tenant_id)
         return True
+
+    @strawberry.mutation
+    def profile_reference(
+        self,
+        info: Info,
+        upload_id: uuid.UUID | None = None,
+        media_url: str | None = None,
+        transcript: str | None = None,
+        scene_threshold: float | None = None,
+        idempotency_key: str | None = None,
+    ) -> ReferenceProfileJob:
+        req = body(
+            reference_service.ProfileRequest,
+            upload_id=upload_id,
+            media_url=media_url,
+            transcript=transcript,
+            scene_threshold=scene_threshold,
+        )
+        return ReferenceProfileJob.of(
+            rest(intel_api.profile_reference, req, info.context.tenant_id, info.context.db, idempotency_key)
+        )
+
+    @strawberry.mutation
+    def delete_reference_profile(self, info: Info, id: uuid.UUID) -> bool:
+        rest(intel_api.delete_reference_profile, id, info.context.tenant_id, info.context.db)
+        return True
+
+    @strawberry.mutation
+    def analyze_reference_format(
+        self,
+        info: Info,
+        reference_profile_id: uuid.UUID | None = None,
+        transcript: str | None = None,
+        url_or_id: str | None = None,
+    ) -> FormatProfile:
+        req = body(
+            format_service.FormatRequest,
+            reference_profile_id=reference_profile_id,
+            transcript=transcript,
+            url_or_id=url_or_id,
+        )
+        return FormatProfile.of(rest(intel_api.analyze_reference_format, req, info.context.tenant_id, info.context.db))
+
+    @strawberry.mutation
+    def measure_topic_demand(
+        self,
+        info: Info,
+        topics: list[str],
+        geo: str = "",
+        timeframe: str = "today_3m",
+    ) -> list[TopicMeasurement]:
+        req = body(intel_service.TopicDemandRequest, topics=topics, geo=geo, timeframe=timeframe)
+        return [
+            TopicMeasurement.of(item)
+            for item in rest(intel_api.topic_demand, req, info.context.tenant_id, info.context.db)
+        ]
+
+    @strawberry.mutation
+    def research_niche(
+        self,
+        info: Info,
+        niche: str,
+        seeds: list[str] | None = None,
+        forbidden_topics: list[str] | None = None,
+        language: str = "en",
+    ) -> list[NicheCandidate]:
+        req = body(
+            intel_service.NicheRequest,
+            niche=niche,
+            seeds=seeds or [],
+            forbidden_topics=forbidden_topics or [],
+            language=language,
+        )
+        return [
+            NicheCandidate.of(item)
+            for item in rest(intel_api.research_niche, req, info.context.tenant_id, info.context.db)
+        ]
 
 
 QUERY = IntelQuery

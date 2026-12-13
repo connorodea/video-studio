@@ -731,6 +731,10 @@ def render(
     """
     from video_studio import effects as fxmod
 
+    try:
+        tl.require_renderable()
+    except ValueError as exc:
+        raise RenderError(str(exc)) from None
     work_dir.mkdir(parents=True, exist_ok=True)
     if (strict_video_assets or creative_overlay is not None) and tl.effects is not None and tl.effects.beat_sync:
         raise RenderError("beat snapping is not supported for strict footage or creative overlays")

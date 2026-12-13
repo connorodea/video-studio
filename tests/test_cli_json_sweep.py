@@ -2776,6 +2776,100 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             )
         if path == "/v1/intel/youtube-key":
             return httpx.Response(204)
+        profile_out = {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "provenance": "reference-analysis-only",
+            "profile": {
+                "duration_s": 6.0,
+                "width": 160,
+                "height": 90,
+                "fps": 10.0,
+                "word_count": 18,
+                "wpm": 180.0,
+                "chapter_count": 2,
+                "chapter_lengths_s": [3.0, 3.0],
+                "cut_times_s": [2.0, 4.0],
+                "cuts_per_min": 20.0,
+                "shot_lengths": {"median": 2.0, "mean": 2.0, "p10": 2.0, "p90": 2.0, "count": 3},
+                "scene_threshold": 0.3,
+            },
+        }
+        format_out = {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "reference_profile_id": "11111111-1111-4111-8111-111111111111",
+            "created_at": "2026-11-11T00:00:00Z",
+            "provenance": "reference-analysis-only",
+            "profile": {
+                "hook_pattern": "Direct question",
+                "section_beats": [{"beat": "Body", "runtime_pct": 100.0}],
+                "retention_devices": [],
+                "tone_voice_notes": "Calm",
+                "cta": None,
+                "wpm_target": 180.0,
+                "visual_recipe": {
+                    "palette_hexes": [],
+                    "character_description": None,
+                    "scene_types": [],
+                    "on_screen_text_density": None,
+                },
+            },
+        }
+        if path == "/v1/intel/reference-profiles":
+            if method == "POST":
+                return httpx.Response(
+                    202,
+                    json={
+                        "id": "11111111-1111-4111-8111-111111111111",
+                        "status": "queued",
+                        "kind": "reference_profile",
+                    },
+                )
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "11111111-1111-4111-8111-111111111111",
+                        "created_at": "2026-11-11T00:00:00Z",
+                        "media_ms": 6000,
+                        "wpm": 180.0,
+                        "cuts_per_min": 20.0,
+                    }
+                ],
+            )
+        if path.startswith("/v1/intel/reference-profiles/"):
+            return httpx.Response(204) if method == "DELETE" else httpx.Response(200, json=profile_out)
+        if path == "/v1/intel/format-profiles":
+            if method == "POST":
+                return httpx.Response(201, json=format_out)
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "11111111-1111-4111-8111-111111111111",
+                        "reference_profile_id": "11111111-1111-4111-8111-111111111111",
+                        "created_at": "2026-11-11T00:00:00Z",
+                        "hook_pattern": "Direct question",
+                    }
+                ],
+            )
+        if path.startswith("/v1/intel/format-profiles/"):
+            return httpx.Response(200, json=format_out)
+        if path == "/v1/intel/topic-demand":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "topic": "joinery",
+                        "demand": 65.0,
+                        "slope": 0.2,
+                        "buckets": 12,
+                        "granularity": "weekly",
+                        "stale": False,
+                    }
+                ],
+            )
+        if path == "/v1/intel/niche":
+            return httpx.Response(200, json=[{"topic": "hand tool joinery", "score": 80.0}])
 
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
@@ -4081,6 +4175,30 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         "photo-effects delete",
         lambda f: ["photo-effects", "delete", "22222222-2222-4222-8222-222222222222", "--yes", "--json"],
     ),
+    (
+        "intel profile",
+        lambda _f: ["intel", "profile", "https://cdn.example.test/ref.mp4", "--no-wait", "--json"],
+    ),
+    ("intel profiles list", lambda _f: ["intel", "profiles", "list", "--json"]),
+    (
+        "intel profiles show",
+        lambda _f: ["intel", "profiles", "show", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "intel profiles delete",
+        lambda _f: ["intel", "profiles", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    (
+        "intel format-profiles analyze",
+        lambda _f: ["intel", "format-profiles", "analyze", "--transcript", "hello world", "--json"],
+    ),
+    ("intel format-profiles list", lambda _f: ["intel", "format-profiles", "list", "--json"]),
+    (
+        "intel format-profiles show",
+        lambda _f: ["intel", "format-profiles", "show", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    ("intel topic-demand", lambda _f: ["intel", "topic-demand", "joinery", "--json"]),
+    ("intel niche", lambda _f: ["intel", "niche", "woodworking", "--seed", "joinery", "--json"]),
 ]
 
 

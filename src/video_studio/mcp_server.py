@@ -4882,6 +4882,91 @@ def build_server(
         """Read verify.json for a succeeded long-form 16:9 job (GET /v1/longform/jobs/{job_id}/verify)."""
         return make_client().longform_job_verify(_validate_uuid(job_id, "job_id"))
 
+    @server.tool()
+    def profile_reference(
+        upload_id: str | None = None,
+        media_url: Annotated[str | None, Field(min_length=1, max_length=2048)] = None,
+        transcript: Annotated[str | None, Field(min_length=1, max_length=16_000)] = None,
+        chapters: list[dict | float | int] | None = None,
+        scene_threshold: Annotated[float | None, Field(gt=0.0, le=1.0)] = None,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a measured reference-profile job from an upload or URL (POST /v1/intel/reference-profiles)."""
+        uid = _validate_uuid(upload_id, "upload_id") if upload_id is not None else None
+        return make_client().intel_profile_create(
+            upload_id=uid,
+            media_url=media_url,
+            transcript=transcript,
+            chapters=chapters,
+            scene_threshold=scene_threshold,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def list_reference_profiles(limit: Annotated[int, Field(ge=1, le=50)] = 20) -> list[dict]:
+        """List completed measured reference profiles for this tenant (GET /v1/intel/reference-profiles)."""
+        return make_client().intel_profiles_list(limit=limit)
+
+    @server.tool()
+    def get_reference_profile(profile_id: str) -> dict:
+        """Inspect one measured reference profile (GET /v1/intel/reference-profiles/{profile_id})."""
+        return make_client().intel_profile_get(_validate_uuid(profile_id, "profile_id"))
+
+    @server.tool()
+    def delete_reference_profile(profile_id: str) -> dict:
+        """Delete one measured reference profile (DELETE /v1/intel/reference-profiles/{profile_id})."""
+        pid = _validate_uuid(profile_id, "profile_id")
+        make_client().intel_profile_delete(pid)
+        return {"deleted": True, "profile_id": pid}
+
+    @server.tool()
+    def analyze_reference_format(
+        reference_profile_id: str | None = None,
+        transcript: Annotated[str | None, Field(min_length=1, max_length=16_000)] = None,
+        url_or_id: Annotated[str | None, Field(min_length=1, max_length=2048)] = None,
+    ) -> dict:
+        """Extract a reusable FormatProfile from a reference profile or transcript (POST /v1/intel/format-profiles)."""
+        rid = _validate_uuid(reference_profile_id, "reference_profile_id") if reference_profile_id is not None else None
+        return make_client().intel_format_profile_create(
+            reference_profile_id=rid,
+            transcript=transcript,
+            url_or_id=url_or_id,
+        )
+
+    @server.tool()
+    def list_format_profiles(limit: Annotated[int, Field(ge=1, le=50)] = 20) -> list[dict]:
+        """List saved format profiles for this tenant (GET /v1/intel/format-profiles)."""
+        return make_client().intel_format_profiles_list(limit=limit)
+
+    @server.tool()
+    def get_format_profile(profile_id: str) -> dict:
+        """Inspect one saved format profile (GET /v1/intel/format-profiles/{profile_id})."""
+        return make_client().intel_format_profile_get(_validate_uuid(profile_id, "profile_id"))
+
+    @server.tool()
+    def measure_topic_demand(
+        topics: Annotated[list[str], Field(min_length=1, max_length=5)],
+        geo: str = "",
+        timeframe: str = "today_3m",
+    ) -> list[dict]:
+        """Measure search demand and trend slope via the paid intel provider (POST /v1/intel/topic-demand)."""
+        return make_client().intel_topic_demand(topics, geo=geo, timeframe=timeframe)
+
+    @server.tool()
+    def research_niche(
+        niche: Annotated[str, Field(min_length=1, max_length=200)],
+        seeds: list[str] | None = None,
+        forbidden_topics: list[str] | None = None,
+        language: str = "en",
+    ) -> list[dict]:
+        """Expand and rank niche topic candidates via the paid intel provider (POST /v1/intel/niche)."""
+        return make_client().intel_niche_research(
+            niche,
+            seeds=seeds,
+            forbidden_topics=forbidden_topics,
+            language=language,
+        )
+
     return server
 
 

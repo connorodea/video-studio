@@ -505,3 +505,12 @@ the model to send that caption's present words.
 | `GET /v1/photo-effects/{clip_id}` | none | Inspecting one photo-to-effect clip is exposed via the CLI (`photo-effects show`) and MCP (`get_photo_effect`). |
 | `DELETE /v1/photo-effects/{clip_id}` | none | Deleting a photo-to-effect clip is driven via the CLI (`photo-effects delete`) and MCP (`delete_photo_effect`). |
 | `GET /v1/photo-effects/{clip_id}/files/{filename}` | none | Binary MP4/JSON photo-to-effect artifact download stays on the CLI (`photo-effects download`) and HTTP API. |
+| `POST /v1/intel/reference-profiles` | `profile_reference` | |
+| `GET /v1/intel/reference-profiles` | `list_reference_profiles` | |
+| `GET /v1/intel/reference-profiles/{profile_id}` | `get_reference_profile` | |
+| `DELETE /v1/intel/reference-profiles/{profile_id}` | `delete_reference_profile` | |
+| `POST /v1/intel/format-profiles` | `analyze_reference_format` | |
+| `GET /v1/intel/format-profiles` | `list_format_profiles` | |
+| `GET /v1/intel/format-profiles/{profile_id}` | `get_format_profile` | |
+| `POST /v1/intel/topic-demand` | `topic_demand` | |
+| `POST /v1/intel/niche` | `research_niche` | |

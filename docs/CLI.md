@@ -2019,11 +2019,23 @@ video-studio integrations subscriptions test <subscription_id> [--yes] [--json]
 
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
 - `subscriptions create` requires a tenant signing secret (`video-studio webhooks secret create`) and a public HTTPS URL (`422` otherwise); another tenant's subscription ID always returns `404` (exit code `4`).
-## Trend and idea research (`video-studio intel`)
+## Trend, reference profiles, and idea research (`video-studio intel`)
 
-Suggest video topics from official YouTube Data API v3 search with explicit source attribution, discover breakout outlier videos, inspect reference videos, monitor daily YouTube API quota, and configure a tenant-owned sealed YouTube Data API key over the HTTP API (`/v1/intel/*`):
+Measure a reference video's pace, shot-length distribution, WPM, chapters, and geometry into `profile.json`, extract reusable format profiles, suggest video topics from official YouTube Data API v3 search with explicit source attribution, discover breakout outlier videos, inspect reference videos, monitor daily YouTube API quota, and configure a tenant-owned sealed YouTube Data API key over the HTTP API (`/v1/intel/*`):
 
 ```bash
+video-studio intel profile <url|file> [--captions-file captions.vtt] [--chapters-file chapters.json] [--scene-threshold 0.30] [--out profile.json] [--no-wait] --json
+video-studio intel profiles list [--limit 20] --json
+video-studio intel profiles show <profile_id> [--out profile.json] --json
+video-studio intel profiles delete <profile_id> --yes --json
+
+video-studio intel format-profiles analyze (--reference-profile-id <id> | --transcript "..." | --transcript-file transcript.txt) [--url-or-id <yt>] --json
+video-studio intel format-profiles list [--limit 20] --json
+video-studio intel format-profiles show <profile_id> --json
+
+video-studio intel topic-demand "hand tool joinery" "woodworking bench" [--geo US] [--timeframe today_3m] --json
+video-studio intel niche "woodworking" --seed "joinery" --forbid "chainsaw" --json
+
 video-studio intel trends suggest "woodworking tips" "workshop storage" --min-views 10000 --max-topics 10 [--channel-id <uuid>] --json
 video-studio intel trends list --json
 video-studio intel trends show <report_id> --json
@@ -2042,6 +2054,8 @@ video-studio intel youtube-key clear --yes --json
 
 - Every command calls the live HTTP API via `Client` (no local DB shortcuts), supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with semantic non-zero codes on error.
 - Every suggested topic includes explicit `source` attribution (`provider`, `license_type`, `video_id`, `video_url`, `channel_title`, `views`, `outlier_score`, `views_per_sub`).
+- `video-studio intel profile <url|file>` uploads local files via `/v1/uploads` or submits remote URLs to `POST /v1/intel/reference-profiles`, waits for the `reference_profile` job to complete (unless `--no-wait`), fetches the measured profile via `GET /v1/intel/reference-profiles/{id}`, and writes `profile.json` (`--out` changes the path; `--no-write` skips writing).
+- Reference profiles, format profiles, trend reports, and outlier reports are strictly tenant-isolated (another tenant's key receives `404` / exit code `4`).
 - Saved trend and outlier reports are strictly tenant-isolated (another tenant's key receives `404` / exit code `4`) and expire after 30 days per YouTube API Services policy.
 
 ## Free public tools (`video-studio public-tools`)

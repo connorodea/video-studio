@@ -66,6 +66,10 @@ def test_every_slice_is_mounted_on_the_root_types():
         "musicVideos",
         "characters",
         "photoEffects",
+        "referenceProfiles",
+        "referenceProfile",
+        "formatProfiles",
+        "formatProfile",
     } <= queries
     mutations = _root_fields(sdl, "Mutation")
     assert {
@@ -91,6 +95,11 @@ def test_every_slice_is_mounted_on_the_root_types():
         "deleteMusicVideo",
         "deleteCharacter",
         "deletePhotoEffect",
+        "profileReference",
+        "deleteReferenceProfile",
+        "analyzeReferenceFormat",
+        "measureTopicDemand",
+        "researchNiche",
     } <= mutations
 
 

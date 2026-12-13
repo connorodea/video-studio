@@ -3394,8 +3394,12 @@ def purge_job(job_id: uuid.UUID, body: PurgeRequest, tenant_id: TenantId, db: Db
         s = get_settings()
         purge_job_files(s, tenant_id, job_id)
         job.purged_at = utcnow()
+        from video_studio import reference_service
+
         # A verified direct import transfers ownership of the source to its Studio project.
-        if job.source_upload_id is not None and not (job.options or {}).get("_direct_artifact"):
+        if job.kind == reference_service.KIND:
+            reference_service.purge(s, tenant_id, job_id)
+        elif job.source_upload_id is not None and not (job.options or {}).get("_direct_artifact"):
             _purge_source_upload(db, s, tenant_id, job, job.source_upload_id)
         if (voiceover := (job.options or {}).get("voiceover_upload_id")) and job.source_upload_id is None:
             _purge_source_upload(db, s, tenant_id, job, uuid.UUID(voiceover))

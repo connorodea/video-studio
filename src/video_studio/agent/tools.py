@@ -35,6 +35,10 @@ from video_studio import (
     creative_element_api,
     creative_render_api,
     draft_api,
+    format_service,
+    intel_api,
+    intel_service,
+    reference_service,
     studio_api,
     upload_api,
 )
@@ -492,6 +496,14 @@ class CreativeElementRef(_Params):
     revision: creative_element_api.Revision
 
 
+class ProfileRef(_Params):
+    profile_id: uuid.UUID
+
+
+class ListProfiles(_Params):
+    limit: int = Field(default=5, ge=1, le=10)
+
+
 @dataclass(frozen=True)
 class Context:
     tenant_id: uuid.UUID
@@ -499,6 +511,7 @@ class Context:
     tool_use_id: str
     db: Any
     action_id: uuid.UUID | None = None
+    deadline: float | None = None
 
     @property
     def idempotency_key(self) -> str:
@@ -1006,6 +1019,50 @@ def _get_creative_batch(c: Context, p: BatchRef) -> dict:
     return _creative_receipt(creative_batch_api.get_batch(p.batch_id, c.tenant_id, c.db))
 
 
+def _profile_reference(c: Context, p: reference_service.ProfileRequest) -> api.JobOut:
+    return intel_api.profile_reference(p, c.tenant_id, c.db, c.idempotency_key)
+
+
+def _get_reference_profile(c: Context, p: ProfileRef) -> dict:
+    result = intel_api.get_reference_profile(p.profile_id, c.tenant_id, c.db)
+    data = result.profile.to_dict()
+    data["cut_count"] = len(data["cut_times_s"])
+    data["cut_times_s"] = data["cut_times_s"][:16]
+    if data["chapter_lengths_s"] is not None:
+        data["chapter_lengths_s"] = data["chapter_lengths_s"][:12]
+    return {"id": str(result.id), "provenance": result.provenance, "profile": data}
+
+
+def _list_reference_profiles(c: Context, p: ListProfiles) -> list[reference_service.ProfileSummary]:
+    return intel_api.list_reference_profiles(c.tenant_id, c.db, p.limit)
+
+
+def _delete_reference_profile(c: Context, p: ProfileRef) -> dict:
+    intel_api.delete_reference_profile(p.profile_id, c.tenant_id, c.db)
+    return {"deleted": True, "profile_id": str(p.profile_id)}
+
+
+def _analyze_reference_format(c: Context, p: format_service.FormatRequest) -> format_service.FormatOut:
+    with intel_api._research_errors():
+        return format_service.analyze(c.db, get_settings(), c.tenant_id, p, run_id=c.run_id, deadline=c.deadline)
+
+
+def _get_format_profile(c: Context, p: ProfileRef) -> format_service.FormatOut:
+    return intel_api.get_format_profile(p.profile_id, c.tenant_id)
+
+
+def _list_format_profiles(c: Context, p: ListProfiles) -> list[format_service.FormatSummary]:
+    return intel_api.list_format_profiles(c.tenant_id, p.limit)
+
+
+def _topic_demand(c: Context, p: intel_service.TopicDemandRequest) -> list[intel_service.TopicMeasurement]:
+    return intel_api.topic_demand(p, c.tenant_id, c.db)
+
+
+def _research_niche(c: Context, p: intel_service.NicheRequest) -> list[intel_service.NicheCandidate]:
+    return intel_api.research_niche(p, c.tenant_id, c.db)
+
+
 def _cancel_creative_batch(c: Context, p: BatchRef) -> dict:
     return _creative_receipt(creative_batch_api.cancel_batch(p.batch_id, c.tenant_id, c.db))
 
@@ -1018,7 +1075,7 @@ def _get_studio_capabilities(c: Context, _p: Nothing) -> dict:
 class Tool:
     name: str
     description: str
-    params: type[_Params]
+    params: type[BaseModel]
     handler: Callable[[Context, Any], Any]
     paid: bool = False  # starts a video or a paid script call
     needs_grant: bool = False  # destroys, stops or publishes something
@@ -1340,6 +1397,68 @@ _TOOLS = (
         _delete_project,
         needs_grant=True,
     ),
+    Tool(
+        "profile_reference",
+        (
+            "Queue analysis of a reference video from a ready upload or a direct media URL supplied by the user. "
+            "Poll get_job until succeeded, then read get_reference_profile. Analysis only; never rendered."
+        ),
+        reference_service.ProfileRequest,
+        _profile_reference,
+    ),
+    Tool(
+        "get_reference_profile",
+        "Read one completed measured reference profile (duration, WPM, cuts/min, shot lengths, chapters, resolution).",
+        ProfileRef,
+        _get_reference_profile,
+    ),
+    Tool(
+        "list_reference_profiles",
+        "List recent completed measured reference profiles for this account.",
+        ListProfiles,
+        _list_reference_profiles,
+    ),
+    Tool(
+        "delete_reference_profile",
+        "Delete one saved measured reference profile and its analysis evidence.",
+        ProfileRef,
+        _delete_reference_profile,
+        needs_grant=True,
+    ),
+    Tool(
+        "analyze_reference_format",
+        "Extract a reusable FormatProfile (hook, section beats, retention devices, tone, visual recipe) from a "
+        "completed reference profile or pasted transcript.",
+        format_service.FormatRequest,
+        _analyze_reference_format,
+        paid=True,
+    ),
+    Tool(
+        "get_format_profile",
+        "Read one saved reusable FormatProfile by id.",
+        ProfileRef,
+        _get_format_profile,
+    ),
+    Tool(
+        "list_format_profiles",
+        "List recent saved FormatProfiles for this account.",
+        ListProfiles,
+        _list_format_profiles,
+    ),
+    Tool(
+        "topic_demand",
+        "Measure search demand and trend slope for 1-5 candidate topics when the paid intel provider is enabled.",
+        intel_service.TopicDemandRequest,
+        _topic_demand,
+        paid=True,
+    ),
+    Tool(
+        "research_niche",
+        "Expand and rank long-tail topic candidates for a niche when the paid intel provider is enabled.",
+        intel_service.NicheRequest,
+        _research_niche,
+        paid=True,
+    ),
 )
 TOOLS = tuple(sorted(_TOOLS, key=lambda t: t.name))
 _BY_NAME = {t.name: t for t in TOOLS}
@@ -1515,19 +1634,20 @@ def _end_action(action_id: uuid.UUID, outcome: str, status_code: int | None, job
 def _run_tool(
     settings: Settings,
     tool: Tool,
-    params: _Params,
+    params: BaseModel,
     tenant_id: uuid.UUID,
     run_id: uuid.UUID,
     tool_use_id: str,
     project_id: uuid.UUID | None,
     action_id: uuid.UUID,
+    deadline: float | None = None,
 ) -> tuple[str, str, int | None, uuid.UUID | None]:
     """Returns (text for the model, outcome, status code, the job a paid tool started)."""
     try:
         with session_scope() as db:
             if project_id is not None:
                 studio_api.owned_project(db, tenant_id, project_id, lock=True)
-            result = tool.handler(Context(tenant_id, run_id, tool_use_id, db, action_id), params)
+            result = tool.handler(Context(tenant_id, run_id, tool_use_id, db, action_id, deadline), params)
             text = json.dumps({"untrusted_data": _plain(result)}, ensure_ascii=False, default=str)
             job_id = result.id if tool.paid and isinstance(result, api.JobOut) else None
     except ValidationError as exc:
@@ -1568,6 +1688,7 @@ def execute(
     run_id: uuid.UUID,
     tool_use_id: str,
     approved: bool = False,
+    deadline: float | None = None,
 ) -> tuple[str, bool]:
     """Run one tool call. Returns (text for the model, is_error). A failed tool is the model's to explain, so nothing
     a tool does can raise past here. The audit row is committed before the action, so a destructive action is never
@@ -1608,7 +1729,7 @@ def execute(
             )
         action_id = _begin_action(tenant_id, run_id, label, "started", arguments, tool_use_id)
         text, outcome, status_code, job_id = _run_tool(
-            settings, tool, params, tenant_id, run_id, tool_use_id, project_id, action_id
+            settings, tool, params, tenant_id, run_id, tool_use_id, project_id, action_id, deadline
         )
         try:
             _end_action(action_id, outcome, status_code, job_id)

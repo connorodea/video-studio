@@ -164,6 +164,13 @@ If `allow_paid=False`, the credential belongs to a different `tenant_id`, or the
   - Default: `<data_dir>/tenants/<tenant_id>/intel/profiles/profile.json`
   - Named (`profile_id`): `<data_dir>/tenants/<tenant_id>/intel/profiles/<slug>/profile.json`
   - URL staging scratch (cleaned up after extraction): `<data_dir>/tenants/<tenant_id>/intel/scratch/profile_*/`
+- **Template pace targets:** `TemplatePaceTargets` and `derive_template_pace(profile)` / `profile.pace_targets()` compute every template pace target strictly from the measured `ReferenceProfile` with zero pace target constants.
+- **Analysis-only provenance & downloads:** `video_studio.intel.reference_download` (`YtDlpReferenceMediaProvider`, opt-in behind `VS_REFERENCE_DOWNLOADS=true`, strict host allow-list, <=480p, duration/size caps, atomic daily tenant quota, server-wide takedown blocklist, `video_studio.proc.run_bounded` execution, and post-analysis media deletion + 24 h worker sweep) marks derived outputs `reference-analysis-only`, which `Timeline.require_renderable()` and `render.render()` refuse to render.
+- **Surfaces (VS-15-001):**
+  - REST (`src/video_studio/intel_api.py`): `POST/GET /v1/intel/reference-profiles`, `GET/DELETE /v1/intel/reference-profiles/{profile_id}`, `POST/GET /v1/intel/format-profiles`, `GET /v1/intel/format-profiles/{profile_id}`, `POST /v1/intel/topic-demand`, `POST /v1/intel/niche`.
+  - GraphQL (`src/video_studio/gql/intel.py`): `referenceProfiles`, `referenceProfile`, `formatProfiles`, `formatProfile`, `profileReference`, `deleteReferenceProfile`, `analyzeReferenceFormat`, `measureTopicDemand`, `researchNiche`.
+  - CLI (`src/video_studio/cli_intel.py`): `video-studio intel profile <url|file>`, `video-studio intel profiles list|show|delete`, `video-studio intel format-profiles analyze|list|show`, `video-studio intel topic-demand`, `video-studio intel niche`.
+  - MCP (`src/video_studio/mcp_server.py`) & Agent tools (`src/video_studio/agent/tools.py`): `profile_reference`, `list_reference_profiles`, `get_reference_profile`, `delete_reference_profile`, `analyze_reference_format`, `list_format_profiles`, `get_format_profile`, `measure_topic_demand` / `topic_demand`, `research_niche`.
 
 ---
 

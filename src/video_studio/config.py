@@ -107,6 +107,13 @@ class Settings(BaseSettings):
     youtube_daily_quota_free: int = Field(default=300, ge=0)
     youtube_daily_quota_pro: int = Field(default=3000, ge=0)
     youtube_daily_quota_business: int = Field(default=8000, ge=0)
+    reference_downloads: bool = False
+    reference_max_seconds: int = Field(default=3600, ge=1)
+    reference_daily_downloads: int = Field(default=20, ge=0)
+    reference_max_bytes: int = Field(default=250 * 1024 * 1024, ge=1)
+    intel_provider: Literal["off", "http"] = "off"
+    intel_api_base_url: str = ""
+    intel_api_key: str = Field(default="", repr=False)
     openrouter_image_model: str = "black-forest-labs/flux-3-image-klein"
     openrouter_image_max_usd_per_job: float = Field(default=0.10, ge=0, le=100)
     openrouter_image_max_usd_per_image: float = Field(default=0.009, gt=0, le=1)
