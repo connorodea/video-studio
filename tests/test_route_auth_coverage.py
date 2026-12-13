@@ -85,7 +85,7 @@ ROUTE_AUTH_ALLOWLIST: dict[tuple[str, str], AllowlistEntry] = {
     ),
     ("POST", "/v1/auth/login"): AllowlistEntry(
         mechanism="public_auth",
-        rationale="Email+password authentication; IP+email rate-limited with constant-time dummy password verification.",
+        rationale="Email+password login; IP+email rate-limited with constant-time dummy password check.",
     ),
     ("POST", "/v1/auth/logout"): AllowlistEntry(
         mechanism="public_auth",
@@ -93,7 +93,7 @@ ROUTE_AUTH_ALLOWLIST: dict[tuple[str, str], AllowlistEntry] = {
     ),
     ("POST", "/v1/auth/password-reset/request"): AllowlistEntry(
         mechanism="public_auth",
-        rationale="Self-serve password reset email request; IP+email rate-limited with anti-enumeration generic response.",
+        rationale="Self-serve password reset request; IP+email rate-limited with anti-enumeration response.",
     ),
     ("GET", "/openapi.json"): AllowlistEntry(
         mechanism="public_probe",
