@@ -81,6 +81,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "longform",
     "avatars",
     "voice_studio",
+    "self_avatars",
 )
 # fmt: on
 

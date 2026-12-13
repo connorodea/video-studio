@@ -372,6 +372,20 @@ VOICE_STUDIO_TOOLS = {
     "get_voice_change",
     "delete_voice_change",
 }
+SELF_AVATAR_TOOLS = {
+    "get_self_avatar_consent_template",
+    "create_self_avatar",
+    "list_self_avatars",
+    "get_self_avatar",
+    "update_self_avatar",
+    "delete_self_avatar",
+    "get_self_avatar_consent",
+    "render_self_avatar",
+    "list_self_avatar_renders",
+    "get_self_avatar_render",
+    "get_self_avatar_render_provenance",
+    "delete_self_avatar_render",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -410,6 +424,7 @@ TOOLS = (
     | LONGFORM_TOOLS
     | AVATAR_TOOLS
     | VOICE_STUDIO_TOOLS
+    | SELF_AVATAR_TOOLS
 )
 
 

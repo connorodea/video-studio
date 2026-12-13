@@ -26,6 +26,7 @@ SLICES = (
     "longform",
     "avatars",
     "voice_cloning",
+    "self_avatars",
 )
 
 

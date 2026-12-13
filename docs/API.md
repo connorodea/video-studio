@@ -4994,3 +4994,90 @@ Responses: `200` — `audio/wav` or `video/mp4`; `404` — missing or another te
 Delete a tenant-private voice-changer conversion run and scrub its stored output artifact from disk.
 
 Responses: `204` — deleted; `404` — missing or another tenant's run.
+## Custom avatar of yourself (VS-10-005)
+
+Enroll a tenant-private AI avatar of the account holder strictly from **both** the account holder's own recorded video (probed with `ffprobe` for valid video + audio streams) **and** a separate recorded consent statement (probed with `ffprobe` + `volumedetect` for audible speech, bound to a timezone-aware `SelfAvatarConsentAttestation` with `account_holder_confirmed: true`). Public figures, third-party likenesses, and non-commercial lip-sync models (`wav2lip`, `sadtalker`, `roop`, etc.) are rejected server-side with `422`. Custom/cloned `voicebox:` voices reuse the VS-10-011 `voicebox` + `voice_consent_attestation` rules. Every rendered MP4 embeds AI-generated disclosure metadata in MP4 container tags, burns a visible AI disclosure watermark and captions onto every frame, writes `provenance.json` + `metadata.json` + `captions.srt` + `preview.png`, and can be permanently deleted on request along with all source and consent recordings. Another tenant's key receives `404` for every resource.
+
+### `GET /v1/self-avatars/consent-template`
+
+Return the canonical first-person consent statement template, recording duration/volume requirements, supported commercial lip-sync providers, prohibited non-commercial providers, and VS-10-011 Voicebox consent rules.
+
+Responses: `200` — `SelfAvatarConsentTemplateOut`; `401` — unauthorized.
+
+### `POST /v1/self-avatars`
+
+Enroll a custom avatar of the account holder from a recorded video (`source_video_upload_id` or `source_video_base64`) and a separate audible recorded consent statement (`consent_recording_upload_id` or `consent_recording_base64`), plus `consent_attestation` (`account_holder_name`, `account_holder_confirmed: true`, first-person `spoken_statement`, timezone-aware `recorded_at`, `rights_confirmation`, `consent_method`).
+
+Responses: `201` — `SelfAvatarOut`; `401` — unauthorized; `404` — unknown or cross-tenant upload; `409` — upload not ready; `422` — missing/silent/invalid recording, missing consent, non-self/public-figure likeness, or invalid voice/Voicebox consent.
+
+### `GET /v1/self-avatars`
+
+List this tenant's custom self-avatars, newest first. Query: `limit` (1–100, default 50).
+
+Responses: `200` — array of `SelfAvatarOut`; `401` — unauthorized.
+
+### `GET /v1/self-avatars/{avatar_id}`
+
+Inspect one custom self-avatar owned by the authenticated tenant.
+
+Responses: `200` — `SelfAvatarOut`; `401` — unauthorized; `404` — unknown or another tenant's self-avatar.
+
+### `PATCH /v1/self-avatars/{avatar_id}`
+
+Update mutable defaults (`name`, `description`, `default_voice`, `voice_consent_attestation`, `style_preset`, `watermark_text`) on an owned self-avatar. Anti-impersonation, AI disclosure watermark token, and VS-10-011 Voicebox consent rules still apply.
+
+Responses: `200` — `SelfAvatarOut`; `401` — unauthorized; `404` — unknown or cross-tenant; `422` — validation error.
+
+### `DELETE /v1/self-avatars/{avatar_id}`
+
+Deletion on request: permanently delete the self-avatar record, all associated render records, and every stored file on disk (source video, consent recording, extracted portrait, and all rendered MP4/artifact directories).
+
+Responses: `200` — `SelfAvatarDeletionReceiptOut` (`deleted`, `avatar_id`, `deleted_at`, `renders_removed`, `files_removed`, `source_video_purged`, `consent_recording_purged`); `401` — unauthorized; `404` — unknown or cross-tenant.
+
+### `GET /v1/self-avatars/{avatar_id}/consent`
+
+Inspect the recorded consent attestation, consent recording SHA-256 digest, duration, measured audio volume, and source video SHA-256 for an owned self-avatar.
+
+Responses: `200` — `SelfAvatarConsentOut`; `401` — unauthorized; `404` — unknown or cross-tenant.
+
+### `GET /v1/self-avatars/{avatar_id}/media/{kind}`
+
+Download stored source media for an owned self-avatar. `kind` must be `portrait.png`, `source_video`, or `consent_recording`.
+
+Responses: `200` — binary file stream; `401` — unauthorized; `404` — unknown or cross-tenant; `422` — invalid `kind`.
+
+### `POST /v1/self-avatars/{avatar_id}/renders`
+
+Render a talking-head video MP4 (`1080x1920` 30 fps H.264 + AAC by default) from the enrolled self-avatar using a commercially licensed lip-sync provider (`native_self_lipsync`, Apache-2.0). Embeds AI-generated disclosure metadata in MP4 container tags, burns captions and a visible AI disclosure watermark pill, and writes `preview.png`, `metadata.json`, `provenance.json`, and `captions.srt`.
+
+Responses: `201` — `SelfAvatarRenderOut`; `401` — unauthorized; `404` — unknown or cross-tenant avatar; `422` — non-commercial provider, missing Voicebox consent, impersonation content, or validation error.
+
+### `GET /v1/self-avatars/{avatar_id}/renders`
+
+List renders produced by an owned self-avatar, newest first. Query: `limit` (1–100, default 50).
+
+Responses: `200` — array of `SelfAvatarRenderOut`; `401` — unauthorized; `404` — unknown or cross-tenant avatar.
+
+### `GET /v1/self-avatars/{avatar_id}/renders/{render_id}`
+
+Inspect one render produced by an owned self-avatar.
+
+Responses: `200` — `SelfAvatarRenderOut`; `401` — unauthorized; `404` — unknown or cross-tenant.
+
+### `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/provenance`
+
+Inspect the AI-generated disclosure, consent linkage (`consent_recording_sha256`, `source_video_sha256`), commercial model license, and SHA-256 output provenance manifest for one render.
+
+Responses: `200` — `SelfAvatarProvenanceOut`; `401` — unauthorized; `404` — unknown or cross-tenant.
+
+### `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/artifacts/{filename}`
+
+Download a render artifact (`output.mp4`, `preview.png`, `metadata.json`, `provenance.json`, or `captions.srt`) for an owned render.
+
+Responses: `200` — file download; `401` — unauthorized; `404` — unknown or cross-tenant; `422` — invalid `filename`.
+
+### `DELETE /v1/self-avatars/{avatar_id}/renders/{render_id}`
+
+Permanently delete one self-avatar render record and its artifact directory on disk.
+
+Responses: `200` — `SelfAvatarRenderDeletionReceiptOut`; `401` — unauthorized; `404` — unknown or cross-tenant.

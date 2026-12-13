@@ -69,6 +69,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "public-tools": "CREATE",
     "music-videos": "CREATE",
     "avatars": "CREATE",
+    "self-avatars": "CREATE",
     # EDIT
     "caption": "EDIT",
     "broll": "EDIT",
@@ -296,6 +297,19 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     "sources verify-claims": ("video-studio sources verify-claims --claims-file claims.json --strict --json",),
     "sources check-originality": (
         'video-studio sources check-originality --title "Ocean currents" --script-file s.txt --channel <id> --json',
+    ),
+    "self-avatars create": (
+        'video-studio self-avatars create --name "My Studio Self" --account-holder "Alex Rivera" '
+        "--video me.mp4 --consent-recording consent.wav --confirm-self "
+        '--spoken-statement "I, Alex Rivera, consent to creating an AI avatar of myself from my own recording." '
+        '--rights-confirmation "I own this video recording and my likeness." --json',
+    ),
+    "self-avatars render": (
+        'video-studio self-avatars render <avatar-id> --title "Weekly Update" '
+        '--script "Welcome back to our weekly engineering recap." -o update.mp4 --yes --json',
+    ),
+    "self-avatars delete": (
+        "video-studio self-avatars delete <avatar-id> --yes --json  # Purge avatar, recordings, and all renders",
     ),
 }
 

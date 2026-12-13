@@ -2244,3 +2244,30 @@ video-studio voice-studio change-delete <run-id> --yes [--json]
 - **Self-only cloning & anti-impersonation**: cloning requires `--account-holder`, a server-issued consent phrase (`consent-phrase`), a separate audible consent recording upload, and a matching transcript. Public-figure impersonation is refused across all commands.
 - **Tenant privacy & deletion**: cloned and designed voices (`custom:<uuid>`) appear in `GET /v1/voices`, work directly in `video-studio make --voice custom:<uuid>`, return `404` (exit code `4`) to other tenants, and are permanently scrubbed on `delete`.
 - **Watermarking & provenance**: every preview, synthesized clip, voice-changer output, and rendered MP4 carries embedded container AI-disclosure metadata, watermark `vs-audio-wm-v1`, and canonical provenance JSON.
+## Custom avatar of yourself (`video-studio self-avatars`)
+
+Enroll a tenant-private AI avatar of the account holder strictly from their own recorded video plus a separate audible recorded consent statement, render 9:16 H.264+AAC talking-head MP4s with mandatory AI disclosure watermarks and provenance, and permanently delete all recordings and renders on request over `/v1/self-avatars`:
+
+```bash
+video-studio self-avatars consent-template --json
+video-studio self-avatars create --name "My Studio Self" --account-holder "Alex Rivera" \
+  --video me.mp4 --consent-recording consent.wav --confirm-self \
+  --spoken-statement "I, Alex Rivera, consent to creating an AI avatar of myself from my own recording." \
+  --rights-confirmation "I own this video recording and my likeness." --json
+video-studio self-avatars list [--limit 50] --json
+video-studio self-avatars show <avatar_id> --json
+video-studio self-avatars update <avatar_id> [--name NAME] [--voice af_bella] [--style studio_clean] [--watermark "AI-GENERATED SELF-AVATAR"] --json
+video-studio self-avatars consent <avatar_id> --json
+video-studio self-avatars media <avatar_id> <portrait.png|source_video|consent_recording> -o out.png --yes --json
+video-studio self-avatars render <avatar_id> --title "Weekly Recap" --script "Welcome back..." [-o out.mp4] --yes --json
+video-studio self-avatars renders <avatar_id> [--limit 50] --json
+video-studio self-avatars render-show <avatar_id> <render_id> --json
+video-studio self-avatars provenance <avatar_id> <render_id> --json
+video-studio self-avatars download <avatar_id> <render_id> <output.mp4|preview.png|metadata.json|provenance.json|captions.srt> -o out.mp4 --yes --json
+video-studio self-avatars render-delete <avatar_id> <render_id> --yes --json
+video-studio self-avatars delete <avatar_id> --yes --json
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error (`4` for `404`, `7` for `422`, `3` for `401`).
+- Self-only consent enforcement: `create` requires both a recorded video (video+audio) and a distinct audible consent recording plus `--confirm-self` and a first-person `--spoken-statement`; public figures, third parties, and non-commercial lip-sync models (`wav2lip`, `sadtalker`, `roop`) are rejected with HTTP `422`. Custom `voicebox:` voices reuse the VS-10-011 `--voice-consent` attestation check.
+- `delete` permanently removes the avatar record, all render records, source video, consent recording, portrait, and rendered MP4s on disk and returns a JSON deletion receipt. Another tenant's ID always returns `404` (exit code `4`).

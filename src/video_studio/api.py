@@ -3590,6 +3590,7 @@ from video_studio.render_template_api import router as _render_template_router  
 from video_studio.research_api import router as _research_router  # noqa: E402
 from video_studio.scene_editor_api import router as _scene_editor_router  # noqa: E402
 from video_studio.scorecard_api import router as _scorecard_router  # noqa: E402
+from video_studio.self_avatars_api import router as _self_avatars_router  # noqa: E402
 from video_studio.serve_api import router as _serve_router  # noqa: E402
 from video_studio.social_api import router as _social_router  # noqa: E402
 from video_studio.spend_api import router as _spend_router  # noqa: E402
@@ -3668,6 +3669,7 @@ app.include_router(_gallery_router)
 app.include_router(_intel_router)
 app.include_router(_public_tools_router())
 app.include_router(_longform_router)
+app.include_router(_self_avatars_router)
 
 # Native job representations are already used by Studio clients. The compatibility API has its own base.
 app.add_exception_handler(DescriptHTTPError, descript_http_error)
