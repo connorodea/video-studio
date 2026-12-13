@@ -252,6 +252,18 @@ MOTION_GRAPHICS_TOOLS = {
     "preview_motion_graphics_scene",
     "render_motion_graphics_scene",
 }
+GALLERY_TOOLS = {
+    "list_gallery_samples",
+    "get_gallery_sample",
+    "prefill_gallery_sample",
+    "create_gallery_remix",
+    "list_gallery_remixes",
+    "get_gallery_remix",
+    "update_gallery_remix",
+    "delete_gallery_remix",
+    "render_gallery_remix",
+    "get_gallery_remix_verify",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -280,6 +292,7 @@ TOOLS = (
     | RESEARCH_SOURCE_TOOLS
     | DIALOGUE_TOOLS
     | MOTION_GRAPHICS_TOOLS
+    | GALLERY_TOOLS
 )
 
 

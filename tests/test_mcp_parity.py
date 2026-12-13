@@ -926,6 +926,15 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("fetch_research_sources", {"url": "https://reuters.com/article"}, "channel_id"),
         ("list_research_sources", {}, "channel_id"),
         ("check_research_originality", {"title": "Fresh", "script_body": "Original script."}, "channel_id"),
+        # Example gallery and remixable sample projects
+        ("get_gallery_sample", {}, "sample_id"),
+        ("prefill_gallery_sample", {}, "sample_id"),
+        ("create_gallery_remix", {}, "sample_id"),
+        ("get_gallery_remix", {}, "remix_id"),
+        ("update_gallery_remix", {"title": "Updated"}, "remix_id"),
+        ("delete_gallery_remix", {}, "remix_id"),
+        ("render_gallery_remix", {}, "remix_id"),
+        ("get_gallery_remix_verify", {}, "remix_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

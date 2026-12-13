@@ -3986,3 +3986,148 @@ class Client:
                 for chunk in resp.iter_bytes():
                     handle.write(chunk)
         return dest
+
+    # ---------- Example gallery & remixable sample projects (VS-09-006) ----------
+
+    def gallery_samples(self, *, category: str | None = None, template_id: str | None = None) -> list[dict]:
+        """List curated first-party gallery samples with provenance (GET /v1/gallery/samples)."""
+        params: dict[str, str] = {}
+        if category is not None:
+            params["category"] = category
+        if template_id is not None:
+            params["template_id"] = template_id
+        return self._check(self._get("/v1/gallery/samples", params=params or None))
+
+    def gallery_sample(self, sample_id: str) -> dict:
+        """Inspect one curated first-party gallery sample (GET /v1/gallery/samples/{sample_id})."""
+        return self._check(self._get(f"/v1/gallery/samples/{quote(str(sample_id), safe='')}"))
+
+    def download_gallery_poster(self, sample_id: str, dest: Path) -> Path:
+        """Download deterministic 540x960 poster PNG for a gallery sample (GET /v1/gallery/samples/{id}/poster.png)."""
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with self.http.stream(
+            "GET", f"/v1/gallery/samples/{quote(str(sample_id), safe='')}/poster.png", timeout=120
+        ) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            with target.open("wb") as fh:
+                for chunk in r.iter_bytes():
+                    fh.write(chunk)
+        return target
+
+    def download_gallery_sample_video(self, sample_id: str, dest: Path) -> Path:
+        """Download verified 1080x1920 sample MP4 (GET /v1/gallery/samples/{sample_id}/video)."""
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with self.http.stream("GET", f"/v1/gallery/samples/{quote(str(sample_id), safe='')}/video", timeout=300) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            with target.open("wb") as fh:
+                for chunk in r.iter_bytes():
+                    fh.write(chunk)
+        return target
+
+    def gallery_prefill(
+        self,
+        sample_id: str,
+        *,
+        topic: str | None = None,
+        template: str | None = None,
+        voice: str | None = None,
+    ) -> dict:
+        """Build a 'Use this' prefill payload from a gallery sample (POST /v1/gallery/samples/{id}/prefill)."""
+        body: dict[str, object] = {}
+        if topic is not None:
+            body["topic"] = topic
+        if template is not None:
+            body["template"] = template
+        if voice is not None:
+            body["voice"] = voice
+        return self._check(self.http.post(f"/v1/gallery/samples/{quote(str(sample_id), safe='')}/prefill", json=body))
+
+    def create_gallery_remix(
+        self,
+        sample_id: str,
+        *,
+        title: str | None = None,
+        topic: str | None = None,
+        template: str | None = None,
+        voice: str | None = None,
+        script: str | None = None,
+    ) -> dict:
+        """Create a tenant-isolated remix draft from a gallery sample (POST /v1/gallery/remixes)."""
+        body: dict[str, object] = {"sample_id": sample_id}
+        if title is not None:
+            body["title"] = title
+        if topic is not None:
+            body["topic"] = topic
+        if template is not None:
+            body["template"] = template
+        if voice is not None:
+            body["voice"] = voice
+        if script is not None:
+            body["script"] = script
+        return self._check(self.http.post("/v1/gallery/remixes", json=body))
+
+    def gallery_remixes(self) -> list[dict]:
+        """List remix drafts owned by the authenticated tenant (GET /v1/gallery/remixes)."""
+        return self._check(self._get("/v1/gallery/remixes"))
+
+    def gallery_remix(self, remix_id: str) -> dict:
+        """Inspect one owned remix draft (GET /v1/gallery/remixes/{remix_id})."""
+        return self._check(self._get(f"/v1/gallery/remixes/{quote(str(remix_id), safe='')}"))
+
+    def update_gallery_remix(
+        self,
+        remix_id: str,
+        *,
+        title: str | None = None,
+        topic: str | None = None,
+        template: str | None = None,
+        voice: str | None = None,
+        script: str | None = None,
+        scenes: list[dict] | None = None,
+    ) -> dict:
+        """Update an owned remix draft (PATCH /v1/gallery/remixes/{remix_id})."""
+        body: dict[str, object] = {}
+        if title is not None:
+            body["title"] = title
+        if topic is not None:
+            body["topic"] = topic
+        if template is not None:
+            body["template"] = template
+        if voice is not None:
+            body["voice"] = voice
+        if script is not None:
+            body["script"] = script
+        if scenes is not None:
+            body["scenes"] = scenes
+        return self._check(self.http.patch(f"/v1/gallery/remixes/{quote(str(remix_id), safe='')}", json=body))
+
+    def delete_gallery_remix(self, remix_id: str) -> dict:
+        """Delete an owned remix draft (DELETE /v1/gallery/remixes/{remix_id})."""
+        return self._check(self.http.delete(f"/v1/gallery/remixes/{quote(str(remix_id), safe='')}"))
+
+    def render_gallery_remix(self, remix_id: str) -> dict:
+        """Render an owned remix draft to a verified 1080x1920 MP4 (POST /v1/gallery/remixes/{id}/render)."""
+        return self._check(self.http.post(f"/v1/gallery/remixes/{quote(str(remix_id), safe='')}/render", timeout=300))
+
+    def download_gallery_remix_video(self, remix_id: str, dest: Path) -> Path:
+        """Download rendered MP4 for an owned remix draft (GET /v1/gallery/remixes/{remix_id}/video)."""
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with self.http.stream("GET", f"/v1/gallery/remixes/{quote(str(remix_id), safe='')}/video", timeout=300) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            with target.open("wb") as fh:
+                for chunk in r.iter_bytes():
+                    fh.write(chunk)
+        return target
+
+    def gallery_remix_verify(self, remix_id: str) -> dict:
+        """Fetch verification & provenance report for an owned rendered remix (GET /v1/gallery/remixes/{id}/verify)."""
+        return self._check(self._get(f"/v1/gallery/remixes/{quote(str(remix_id), safe='')}/verify"))

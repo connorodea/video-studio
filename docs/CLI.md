@@ -1956,3 +1956,26 @@ video-studio motion-graphics download <scene_id> <output.mp4|preview.png> -o <pa
 
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with non-zero codes on error (`validate` exits `7` when invalid).
 - Rendered MP4s default to `1080x1920` 30 fps H.264 `yuv420p` + synthesized AAC stereo audio verified by `ffprobe`, with strict `404` tenant isolation across every scene and artifact route.
+## Example gallery & remixes (`video-studio gallery`)
+
+Browse Video Studio-owned curated sample showcase projects (every asset carries verified first-party provenance), build `'Use this'` prefill payloads (`topic`, `template`, `voice`, `script`), download deterministic `540x960` posters or verified `1080x1920` sample MP4s, and manage tenant-isolated remix projects over `/v1/gallery`:
+
+```bash
+video-studio gallery list [--category stem_explainer] [--template cinematic] [--json]
+video-studio gallery show <sample_id> [--json]
+video-studio gallery poster <sample_id> -o poster.png [--json]
+video-studio gallery video <sample_id> -o sample.mp4 [--json]
+video-studio gallery use <sample_id> [--topic "..."] [--template minimal] [--voice af_sky] [--save-remix] [--title "..."] [--json]
+video-studio gallery remix list [--json]
+video-studio gallery remix create <sample_id> [--title "..."] [--topic "..."] [--template minimal] [--voice af_sky] [--json]
+video-studio gallery remix show <remix_id> [--json]
+video-studio gallery remix update <remix_id> [--title "..."] [--topic "..."] [--template minimal] [--voice af_sky] [--script "..."] [--json]
+video-studio gallery remix render <remix_id> [-o remix.mp4] [--json]
+video-studio gallery remix download <remix_id> -o remix.mp4 [--json]
+video-studio gallery remix verify <remix_id> [--json]
+video-studio gallery remix delete <remix_id> [--yes] [--json]
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one valid JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error (`4` for `404`, `7` for `422`, `3` for `401`).
+- Tenant isolation: another tenant's remix ID returns HTTP `404` (exit code `4`) across every `gallery remix` command.
+- MCP tools: `list_gallery_samples`, `get_gallery_sample`, `prefill_gallery_sample`, `create_gallery_remix`, `list_gallery_remixes`, `get_gallery_remix`, `update_gallery_remix`, `delete_gallery_remix`, `render_gallery_remix`, `get_gallery_remix_verify`.

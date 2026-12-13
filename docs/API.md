@@ -4127,3 +4127,84 @@ Responses: `200` — `MotionRenderOut` (includes `receipt` and `ffprobe` telemet
 Download a rendered artifact (`output.mp4` or `preview.png`) for a tenant-owned motion-graphics scene.
 
 Responses: `200` — binary file; `404` — unknown filename, not yet rendered, unknown scene, or cross-tenant scene.
+## Example gallery and remixable sample projects (VS-09-006)
+
+First-party curated Video Studio sample showcase projects with mandatory verified provenance (`procedural`, `tts`, `video-studio-gallery`), deterministic `540x960` poster cards, `'Use this'` prefill payloads (`topic`, `template`, `voice`, `script`, `scenes`), and strictly `404`-isolated tenant remix workspaces with verified `1080x1920@30fps` H.264+AAC MP4 rendering. CLI: `video-studio gallery`.
+
+### `GET /v1/gallery/samples`
+
+List curated first-party Video Studio gallery samples with mandatory provenance, poster/video URLs, and prefill links. Optional query parameters: `category`, `template_id`.
+
+Responses: `200` — array of `GallerySampleOut`; `401` — unauthorized.
+
+### `GET /v1/gallery/samples/{sample_id}`
+
+Inspect one curated first-party gallery sample, including its ordered scenes, formatted script, caption style, and provenance.
+
+Responses: `200` — `GallerySampleDetailOut`; `404` — unknown sample ID.
+
+### `GET /v1/gallery/samples/{sample_id}/poster.png`
+
+Return the deterministic `540x960` PNG poster card for a curated gallery sample.
+
+Responses: `200` — `image/png`; `404` — unknown sample ID.
+
+### `GET /v1/gallery/samples/{sample_id}/video`
+
+Stream the verified `1080x1920@30fps` H.264+AAC first-party sample showcase MP4 (materialized and verified on first request).
+
+Responses: `200` — `video/mp4`; `404` — unknown sample ID.
+
+### `POST /v1/gallery/samples/{sample_id}/prefill`
+
+Build a ready-to-submit `'Use this'` prefill payload (`topic`, `template`, `voice`, `script`, `scenes`, `caption_style`, `duration_target_s`, `provenance_summary`) from a curated sample, with optional validated `topic`, `template`, and `voice` overrides. Rejects unknown templates/voices and prohibited third-party URLs (`docs/MEDIA_RIGHTS.md`).
+
+Responses: `200` — `GalleryPrefillOut`; `404` — unknown sample ID; `422` — validation or media-rights error.
+
+### `POST /v1/gallery/remixes`
+
+Create a tenant-isolated remix draft prefilled from a curated gallery sample (`sample_id` plus optional `title`, `topic`, `template`, `voice`, `script`).
+
+Responses: `201` — `GalleryRemixOut`; `404` — unknown sample ID; `422` — validation or media-rights error.
+
+### `GET /v1/gallery/remixes`
+
+List remix drafts owned by the authenticated tenant, newest first.
+
+Responses: `200` — array of `GalleryRemixOut`.
+
+### `GET /v1/gallery/remixes/{remix_id}`
+
+Inspect one owned remix draft. Unknown, traversal, or cross-tenant IDs always return `404`.
+
+Responses: `200` — `GalleryRemixOut`; `404` — unknown or cross-tenant remix.
+
+### `PATCH /v1/gallery/remixes/{remix_id}`
+
+Update an owned remix draft's `title`, `topic`, `template`, `voice`, `script`, or `scenes`.
+
+Responses: `200` — `GalleryRemixOut`; `404` — unknown or cross-tenant remix; `422` — validation or media-rights error.
+
+### `DELETE /v1/gallery/remixes/{remix_id}`
+
+Delete an owned remix draft and remove its rendered local artifacts.
+
+Responses: `200` — `{"remix_id": "...", "deleted": true}`; `404` — unknown or cross-tenant remix.
+
+### `POST /v1/gallery/remixes/{remix_id}/render`
+
+Render an owned remix draft into a verified `1080x1920@30fps` H.264+AAC MP4 with burned-in captions, audible narration, and verified first-party asset provenance.
+
+Responses: `200` — updated `GalleryRemixOut` with `status: "rendered"` and `verification`; `404` — unknown or cross-tenant remix; `422` — validation or verification error.
+
+### `GET /v1/gallery/remixes/{remix_id}/video`
+
+Stream the rendered MP4 for an owned remix draft.
+
+Responses: `200` — `video/mp4`; `404` — unknown, unrendered, or cross-tenant remix.
+
+### `GET /v1/gallery/remixes/{remix_id}/verify`
+
+Return the ffprobe, loudness, frame-variance, and first-party asset provenance verification report for an owned rendered remix.
+
+Responses: `200` — verification JSON object; `404` — unknown, unrendered, or cross-tenant remix.

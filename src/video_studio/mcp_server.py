@@ -3995,6 +3995,99 @@ def build_server(
             audio_cue=audio_cue,
         )
 
+    # ---------- Example gallery & remixable sample projects (VS-09-006) ----------
+
+    @server.tool()
+    def list_gallery_samples(
+        category: str | None = None,
+        template_id: str | None = None,
+    ) -> list[dict]:
+        """List curated first-party Video Studio gallery samples with provenance (GET /v1/gallery/samples)."""
+        return make_client().gallery_samples(category=category, template_id=template_id)
+
+    @server.tool()
+    def get_gallery_sample(sample_id: str) -> dict:
+        """Inspect one curated first-party gallery sample with scenes, script, and provenance."""
+        return make_client().gallery_sample(_validate_slug_id(sample_id, "sample_id"))
+
+    @server.tool()
+    def prefill_gallery_sample(
+        sample_id: str,
+        topic: Annotated[str, Field(min_length=3, max_length=240)] | None = None,
+        template: str | None = None,
+        voice: str | None = None,
+    ) -> dict:
+        """Build a 'Use this' prefill payload (topic, template, voice, script, scenes, provenance) from a sample."""
+        return make_client().gallery_prefill(
+            _validate_slug_id(sample_id, "sample_id"),
+            topic=topic,
+            template=template,
+            voice=voice,
+        )
+
+    @server.tool()
+    def create_gallery_remix(
+        sample_id: str,
+        title: Annotated[str, Field(min_length=1, max_length=140)] | None = None,
+        topic: Annotated[str, Field(min_length=3, max_length=240)] | None = None,
+        template: str | None = None,
+        voice: str | None = None,
+        script: Annotated[str, Field(min_length=1, max_length=10000)] | None = None,
+    ) -> dict:
+        """Create a tenant-isolated remix draft prefilled from a gallery sample (POST /v1/gallery/remixes)."""
+        return make_client().create_gallery_remix(
+            _validate_slug_id(sample_id, "sample_id"),
+            title=title,
+            topic=topic,
+            template=template,
+            voice=voice,
+            script=script,
+        )
+
+    @server.tool()
+    def list_gallery_remixes() -> list[dict]:
+        """List remix drafts owned by the authenticated tenant (GET /v1/gallery/remixes)."""
+        return make_client().gallery_remixes()
+
+    @server.tool()
+    def get_gallery_remix(remix_id: str) -> dict:
+        """Inspect one owned remix draft; another tenant's remix returns 404 (GET /v1/gallery/remixes/{id})."""
+        return make_client().gallery_remix(_validate_identifier(remix_id, "remix_id"))
+
+    @server.tool()
+    def update_gallery_remix(
+        remix_id: str,
+        title: Annotated[str, Field(min_length=1, max_length=140)] | None = None,
+        topic: Annotated[str, Field(min_length=3, max_length=240)] | None = None,
+        template: str | None = None,
+        voice: str | None = None,
+        script: Annotated[str, Field(min_length=1, max_length=10000)] | None = None,
+    ) -> dict:
+        """Update an owned remix draft (PATCH /v1/gallery/remixes/{id})."""
+        return make_client().update_gallery_remix(
+            _validate_identifier(remix_id, "remix_id"),
+            title=title,
+            topic=topic,
+            template=template,
+            voice=voice,
+            script=script,
+        )
+
+    @server.tool()
+    def delete_gallery_remix(remix_id: str) -> dict:
+        """Delete an owned remix draft and its artifacts (DELETE /v1/gallery/remixes/{id})."""
+        return make_client().delete_gallery_remix(_validate_identifier(remix_id, "remix_id"))
+
+    @server.tool()
+    def render_gallery_remix(remix_id: str) -> dict:
+        """Render an owned remix draft to a verified 1080x1920 H.264+AAC MP4 (POST /v1/gallery/remixes/{id}/render)."""
+        return make_client().render_gallery_remix(_validate_identifier(remix_id, "remix_id"))
+
+    @server.tool()
+    def get_gallery_remix_verify(remix_id: str) -> dict:
+        """Return verification & provenance report for an owned rendered remix (GET /v1/gallery/remixes/{id}/verify)."""
+        return make_client().gallery_remix_verify(_validate_identifier(remix_id, "remix_id"))
+
     return server
 
 

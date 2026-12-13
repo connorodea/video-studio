@@ -235,6 +235,7 @@ uv run video-studio post-analytics stats --json           # post analytics sync 
 uv run video-studio scorecard show <job_id> --json        # quality scorecard & publish gate: show | run | verdict
 uv run video-studio sources list --json                   # approved web/feed research sources, claim verification & originality checks: fetch | list | show | delete | verify-claims | check-originality
 uv run video-studio illustrated styles --json             # 16:9 illustrated explainers: styles | style | plan | validate | character-check | contact-sheet | render | list | show
+uv run video-studio gallery list --json                   # first-party example gallery & tenant remixes: list | show | poster | video | use | remix
 uv run video-studio style-bible list                      # versioned style bibles: create | list | show | edit | use | delete
 uv run video-studio film styles                           # no-voiceover animated films: styles | style-test | ideas | plan | approve | render | export (docs/FILM_WORKFLOW.md)
 uv run video-studio translate languages                   # 26-language caption translation and glossaries: languages | job | glossary
