@@ -339,3 +339,21 @@ the model to send that caption's present words.
 | `PUT /v1/brand-kits/{kit_id}/font` | none | Uploading a binary `.ttf`/`.otf` font file for a brand kit stays on the CLI (`brand-kits set-font`) and MCP (`upload_brand_kit_font`). |
 | `PUT /v1/brand-kits/{kit_id}/intro` | none | Uploading a binary intro bumper video clip for a brand kit stays on the CLI (`brand-kits set-intro`) and MCP (`upload_brand_kit_intro`). |
 | `PUT /v1/brand-kits/{kit_id}/outro` | none | Uploading a binary outro bumper video clip for a brand kit stays on the CLI (`brand-kits set-outro`) and MCP (`upload_brand_kit_outro`). |
+| `POST /v1/jobs/{job_id}/preset` | none | Saving a finished job's creative settings as a reusable preset is driven via the CLI (`presets save-from-job`) and MCP (`save_preset_from_job`). |
+| `GET /v1/templates/{template_id}` | none | Inspecting a built-in or tenant custom template is exposed via the CLI (`custom-templates show`) and MCP (`get_template`). |
+| `POST /v1/templates` | none | Creating a tenant-owned custom video template is driven via the CLI (`custom-templates create`) and MCP (`create_custom_template`). |
+| `PATCH /v1/templates/{template_id}` | none | Updating a tenant-owned custom video template is driven via the CLI (`custom-templates update`) and MCP (`update_custom_template`). |
+| `DELETE /v1/templates/{template_id}` | none | Deleting a tenant-owned custom video template is driven via the CLI (`custom-templates delete`) and MCP (`delete_custom_template`). |
+| `GET /v1/templates/{template_id}/preview.png` | none | Binary PNG template preview download stays on the CLI (`custom-templates preview`) and MCP (`download_template_preview`). |
+| `GET /v1/visual-styles` | none | Listing built-in and tenant custom visual styles and quality tiers is exposed via the CLI (`visual-styles list`/`tiers`) and MCP (`list_visual_styles`). |
+| `GET /v1/visual-styles/{style_id}` | none | Inspecting one built-in or tenant custom visual style is exposed via the CLI (`visual-styles show`) and MCP (`get_visual_style`). |
+| `POST /v1/visual-styles` | none | Creating a tenant custom visual style preset is driven via the CLI (`visual-styles create`) and MCP (`create_visual_style`). |
+| `PATCH /v1/visual-styles/{style_id}` | none | Updating a tenant custom visual style preset is driven via the CLI (`visual-styles update`) and MCP (`update_visual_style`). |
+| `DELETE /v1/visual-styles/{style_id}` | none | Deleting a tenant custom visual style preset is driven via the CLI (`visual-styles delete`) and MCP (`delete_visual_style`). |
+| `GET /v1/broll/layouts` | none | Listing supported auto B-roll layouts and aliases is exposed via the CLI (`broll layouts`) and MCP (`list_broll_layouts`). |
+| `POST /v1/broll/plan` | none | Dry-run planning of automatic B-roll cutaways is driven via the CLI (`broll plan`) and MCP (`plan_broll_inserts`). |
+| `POST /v1/broll/jobs` | none | Queuing an asynchronous multi-layout B-roll compositor job is driven via the CLI (`broll compose`) and MCP (`create_broll_job`). |
+| `GET /v1/broll/jobs/{job_id}/manifest` | none | Reading the B-roll manifest and timeline provenance for a finished job is exposed via the CLI (`broll manifest`) and MCP (`get_broll_manifest`). |
+| `GET /v1/jobs/{job_id}/scenes` | none | Listing a finished job's scenes, timings, and assets is exposed via the CLI (`scene-editor list`) and MCP (`list_job_scenes`). |
+| `POST /v1/jobs/{job_id}/scenes` | none | Reordering, replacing, or regenerating scenes into a new child job is driven via the CLI (`scene-editor edit`) and MCP (`edit_job_scenes`). |
+| `GET /v1/jobs/{job_id}/versions` | none | Inspecting a job's scene-edit version lineage is exposed via the CLI (`scene-editor versions`) and MCP (`list_job_versions`). |

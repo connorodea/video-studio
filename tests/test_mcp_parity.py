@@ -903,6 +903,15 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("upload_brand_kit_font", {"file_path": str(tmp_path / "font.ttf")}, "kit_id"),
         ("upload_brand_kit_intro", {"file_path": str(tmp_path / "intro.mp4")}, "kit_id"),
         ("upload_brand_kit_outro", {"file_path": str(tmp_path / "outro.mp4")}, "kit_id"),
+        # Saved presets & preset-backed batches (VS-08-008)
+        ("save_preset_from_job", {"name": "My Style"}, "job_id"),
+        ("create_batch", {"name": "Batch", "topics": ["Why tides rise"]}, "preset_id"),
+        ("create_batch", {"name": "Batch", "topics": ["Why tides rise"]}, "brand_kit_id"),
+        ("create_batch", {"name": "Batch", "topics": ["Why tides rise"]}, "caption_font"),
+        # Auto B-roll compositor (VS-08-003)
+        ("plan_broll_inserts", {}, "upload_id"),
+        ("create_broll_job", {}, "upload_id"),
+        ("get_broll_manifest", {}, "job_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.
