@@ -579,7 +579,7 @@
       "points": 3,
       "linear_id": "",
       "todoist_id": "6hv3vfG7f5MvMwmC",
-      "evidence": "tests/test_billing.py, tests/test_billing_api.py Stays In Progress 2026-10-31: checkout, portal and webhooks merged (#37, 77413c8), test mode only; live billing is held for Connor.",
+      "evidence": "tests/test_billing.py, tests/test_billing_api.py, tests/test_billing_polar.py. Owner ruling 2026-12-13: primary merchant-of-record checkout and webhooks now target Polar (polar.sh) via VS_PAYMENTS_PROVIDER=polar (sandbox default); Stripe remains supported under VS_PAYMENTS_PROVIDER=stripe. Live production billing remains held for owner setup (docs/BILLING.md).",
       "acceptance": [
         "Working implementation or documented decision",
         "Automated positive/negative tests",
@@ -1716,7 +1716,7 @@
     {
       "id": "VS-10-002",
       "phase": "P9",
-      "title": "Pricing and billing v2: annual prices, top-up packs, live mode",
+      "title": "Pricing and billing v2 (Polar): annual prices, top-up packs, live mode",
       "status": "Backlog",
       "priority": "P1",
       "owner": "",
@@ -1726,9 +1726,9 @@
       "todoist_id": "6hqcWmJ6rJ3hPjxj",
       "evidence": "",
       "acceptance": [
-        "Stripe annual prices and one-time top-up packs under new lookup keys; webhook handles both",
-        "Tested in Stripe test mode end to end with scripts/stripe_setup.sh guards",
-        "Tenant isolation: another tenant's key gets 404 for every new resource",
+        "Polar annual products and one-time top-up products mapped via VS_POLAR_PRODUCT_IDS; Polar webhook handles both",
+        "Tested in Polar sandbox mode end to end with live cached Product API pricing (never hard-coded)",
+        "Tenant isolation: another tenant key/session gets 404 for every new resource",
         "Unit + integration tests, positive and negative"
       ],
       "effort": "S",
@@ -1738,7 +1738,7 @@
       ],
       "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route (the route-docs test enforces it)",
       "needs_decision": true,
-      "decision_question": "Approve the pricing in docs/competitive/POSITIONING.md (Free / Creator $15 / Pro $29 / Business $99 hosted, annual -20%, top-up packs, $299/yr self-hosted commercial license) and say when Stripe goes live."
+      "decision_question": "Approve final Polar live product pricing and say when POLAR_ENV=production goes live (2026-12-13 ruling: Polar replaces Stripe as merchant of record)."
     },
     {
       "id": "VS-10-003",
@@ -3225,6 +3225,68 @@
         "Tenant isolation: another tenant's key gets 404 for every new resource; unit and integration tests, positive and negative"
       ],
       "notes": "Implements spec section 6 (cost per completed video and per usable minute, revenue when authenticated analytics exist). Blocks the P1 feedback-loop slice in docs/agent/AIVIDIO_NATIVE_PRODUCTION_PROMPT.md section 7. Live metrics stay behind VS-12-007 authorization."
+    },
+    {
+      "id": "VS-05-006",
+      "phase": "P4",
+      "title": "Polar merchant-of-record payments abstraction, Standard Webhooks, and live cached pricing",
+      "status": "In Review",
+      "priority": "P1",
+      "owner": "",
+      "dependencies": [
+        "VS-05-002"
+      ],
+      "points": 3,
+      "linear_id": "",
+      "todoist_id": "",
+      "evidence": "src/video_studio/billing.py, src/video_studio/api.py, migrations/versions/polar_funnel_01.py, tests/test_billing_polar.py, docs/BILLING.md",
+      "acceptance": [
+        "Payments provider abstraction selects Polar (default) or Stripe via VS_PAYMENTS_PROVIDER=polar|stripe",
+        "Polar REST client defaults to sandbox-api.polar.sh (POLAR_ENV=sandbox) and caches live display prices from Polar Product API",
+        "POST /v1/billing/polar/webhook verifies Standard Webhooks HMAC-SHA256 (401 on bad sig), deduplicates atomically in billing_webhook_events, handles order.paid / subscription.* / refund, returns 404 on cross-tenant mismatch",
+        "Single Alembic head (polar_funnel_01) with alembic check clean and upgrade/downgrade tests"
+      ]
+    },
+    {
+      "id": "VS-05-007",
+      "phase": "P4",
+      "title": "Passwordless post-payment access: /welcome checkout exchange and magic sign-in links",
+      "status": "In Review",
+      "priority": "P1",
+      "owner": "",
+      "dependencies": [
+        "VS-05-006"
+      ],
+      "points": 2,
+      "linear_id": "",
+      "todoist_id": "",
+      "evidence": "src/video_studio/auth.py, src/video_studio/auth_api.py, tests/test_billing_polar.py, web/app/auth/magic/page.tsx",
+      "acceptance": [
+        "POST /v1/auth/welcome/exchange server-verifies Polar checkout_id, provisions tenant/plan, issues vs_session cookie for instant access, and queues a single-use magic sign-in link via Resend",
+        "POST /v1/auth/magic-link/request (anti-enumeration 202) and POST /v1/auth/magic-link/verify (single-use atomic consume) let returning buyers sign in without passwords",
+        "Cross-tenant checkout_id exchange returns 404; passwordless accounts cannot authenticate via password"
+      ]
+    },
+    {
+      "id": "VS-10-013",
+      "phase": "P9",
+      "title": "Rebuild AIVIDIO dark conversion funnel (/pricing) and 3-step guided /welcome first run",
+      "status": "In Review",
+      "priority": "P1",
+      "owner": "",
+      "dependencies": [
+        "VS-05-006",
+        "VS-05-007"
+      ],
+      "points": 3,
+      "linear_id": "",
+      "todoist_id": "",
+      "evidence": "web/app/pricing/page.tsx, web/app/pricing/PricingClient.tsx, web/app/welcome/WelcomeClient.tsx, docs/screenshots/funnel/",
+      "acceptance": [
+        "Dark, product-first AIVIDIO landing/pricing page with live Polar price on ONE primary CTA, capability chips, problem/old-ways/AIVIDIO contrast, 3-step how-it-works, X-so-Y feature blocks, testimonials, and repeated CTA redirecting straight to Polar checkout with no pre-checkout account form",
+        "/welcome exchanges checkout_id for instant access and runs a guided 3-step first video flow (describe -> pick style -> render -> share/download) using draft-safe stock/procedural defaults",
+        "Mobile-first, dark theme tokens, keyboard accessible, zero password inputs in the funnel, verified with npm run build, npm run lint, web tests, and screenshots under docs/screenshots/funnel/"
+      ]
     }
   ],
   "integration": {
