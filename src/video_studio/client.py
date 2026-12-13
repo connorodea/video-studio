@@ -3060,3 +3060,146 @@ class Client:
                 timeout=600,
             )
         )
+
+    # ---------- AI music generation (/v1/music/*, VS-10-007) ----------
+
+    def music_models(self) -> dict:
+        """List verified commercial-use AI music models, license terms, and tenant quota status."""
+        return self._check(self.http.get("/v1/music/models"))
+
+    def estimate_music(
+        self,
+        prompt: str,
+        *,
+        model_id: str = "procedural-music-v1",
+        duration_s: int = 15,
+        mood: str = "upbeat",
+        genre: str = "electronic",
+        bpm: int | None = None,
+        instrumental: bool = True,
+    ) -> dict:
+        """Dry-run validation and cost/quota estimate for AI music generation."""
+        body: dict = {
+            "prompt": prompt,
+            "model_id": model_id,
+            "duration_s": duration_s,
+            "mood": mood,
+            "genre": genre,
+            "instrumental": instrumental,
+        }
+        if bpm is not None:
+            body["bpm"] = bpm
+        return self._check(self.http.post("/v1/music/estimate", json=body))
+
+    def generate_music_track(
+        self,
+        prompt: str,
+        *,
+        title: str | None = None,
+        model_id: str = "procedural-music-v1",
+        duration_s: int = 15,
+        mood: str = "upbeat",
+        genre: str = "electronic",
+        bpm: int | None = None,
+        seed: int | None = None,
+        instrumental: bool = True,
+        approve_paid: bool = False,
+        save_to_library: bool = True,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Generate a commercial-licensed original instrumental AI music track."""
+        body: dict = {
+            "prompt": prompt,
+            "model_id": model_id,
+            "duration_s": duration_s,
+            "mood": mood,
+            "genre": genre,
+            "instrumental": instrumental,
+            "approve_paid": approve_paid,
+            "save_to_library": save_to_library,
+        }
+        if title is not None:
+            body["title"] = title
+        if bpm is not None:
+            body["bpm"] = bpm
+        if seed is not None:
+            body["seed"] = seed
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/music/tracks", json=body, headers=headers, timeout=300))
+
+    def music_tracks(
+        self,
+        *,
+        model_id: str | None = None,
+        mood: str | None = None,
+        genre: str | None = None,
+        q: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict]:
+        """List generated AI music tracks belonging to the authenticated tenant."""
+        params: dict = {"limit": limit, "offset": offset}
+        if model_id is not None:
+            params["model_id"] = model_id
+        if mood is not None:
+            params["mood"] = mood
+        if genre is not None:
+            params["genre"] = genre
+        if q is not None:
+            params["q"] = q
+        return self._check(self.http.get("/v1/music/tracks", params=params))
+
+    def music_track(self, track_id: str) -> dict:
+        """Inspect one owned AI music track (metadata, commercial license, provenance)."""
+        return self._check(self.http.get(f"/v1/music/tracks/{quote(str(track_id), safe='')}"))
+
+    def download_music_track(self, track_id: str, dest: Path) -> Path:
+        """Download the verified WAV audio bytes for an owned AI music track to `dest`."""
+        dest_path = Path(dest)
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.http.stream("GET", f"/v1/music/tracks/{quote(str(track_id), safe='')}/audio", timeout=120) as resp:
+            if resp.status_code >= 400:
+                resp.read()
+                self._check(resp)
+            with dest_path.open("wb") as fh:
+                for chunk in resp.iter_bytes():
+                    fh.write(chunk)
+        return dest_path
+
+    def save_music_track_to_library(self, track_id: str) -> dict:
+        """Register an owned AI music track in the Tenant Media Library for job reuse."""
+        return self._check(self.http.post(f"/v1/music/tracks/{quote(str(track_id), safe='')}/save-to-library"))
+
+    def render_music_track(
+        self,
+        track_id: str,
+        topic: str,
+        *,
+        template: str | None = None,
+        script: str | None = None,
+        voice: str | None = None,
+        visuals: str | None = None,
+        music_gain_db: float | None = -18.0,
+        music_duck: bool = True,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a 9:16 video render job using this AI music track as its ducked background bed."""
+        body: dict = {"topic": topic, "music_duck": music_duck}
+        if template is not None:
+            body["template"] = template
+        if script is not None:
+            body["script"] = script
+        if voice is not None:
+            body["voice"] = voice
+        if visuals is not None:
+            body["visuals"] = visuals
+        if music_gain_db is not None:
+            body["music_gain_db"] = music_gain_db
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(
+            self.http.post(f"/v1/music/tracks/{quote(str(track_id), safe='')}/render", json=body, headers=headers)
+        )
+
+    def delete_music_track(self, track_id: str) -> dict:
+        """Delete an owned AI music track and its stored audio bytes."""
+        return self._check(self.http.delete(f"/v1/music/tracks/{quote(str(track_id), safe='')}"))

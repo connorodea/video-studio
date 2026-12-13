@@ -209,6 +209,106 @@ type Job {
   purgedAt: DateTime
 }
 
+type MusicDeleteResult {
+  deleted: Boolean!
+  trackId: String!
+}
+
+type MusicEstimate {
+  modelId: String!
+  provider: String!
+  upstreamModel: String!
+  commercialUsePermitted: Boolean!
+  licenseId: String!
+  licenseSummary: String!
+  licenseDoc: String!
+  prompt: String!
+  mood: String!
+  genre: String!
+  bpm: Int!
+  durationS: Int!
+  instrumental: Boolean!
+  paid: Boolean!
+  requiresApproval: Boolean!
+  configured: Boolean!
+  configReason: String
+  unitPriceUsd: Float
+  estimatedUsd: Float
+  priceReason: String
+  maxUsdPerTrack: Float!
+  plan: String!
+  monthlyTracksUsed: Int!
+  monthlyTracksLimit: Int!
+  remainingTracks: Int!
+}
+
+type MusicModel {
+  id: String!
+  name: String!
+  provider: String!
+  upstreamModel: String!
+  commercialUsePermitted: Boolean!
+  licenseId: String!
+  licenseSummary: String!
+  licenseDoc: String!
+  paid: Boolean!
+  unit: String!
+  unitPriceUsd: Float
+  priceEnvVar: String
+  priceReason: String
+  configured: Boolean!
+  configReason: String
+  minDurationS: Int!
+  maxDurationS: Int!
+  instrumentalOnly: Boolean!
+  supportsSeed: Boolean!
+  supportsBpm: Boolean!
+  description: String!
+}
+
+type MusicModelsCatalog {
+  models: [MusicModel!]!
+  blockedNonCommercialModels: [String!]!
+  licenseDoc: String!
+  copyrightPolicy: String!
+  plan: String!
+  maxDurationS: Int!
+  monthlyTracksUsed: Int!
+  monthlyTracksLimit: Int!
+  remainingTracks: Int!
+}
+
+type MusicTrack {
+  id: String!
+  tenantId: String!
+  title: String!
+  prompt: String!
+  modelId: String!
+  provider: String!
+  upstreamModel: String!
+  mood: String!
+  genre: String!
+  bpm: Int!
+  seed: Int!
+  instrumental: Boolean!
+  durationMs: Int!
+  sampleRate: Int!
+  channels: Int!
+  audioCodec: String!
+  contentType: String!
+  sizeBytes: Int!
+  sha256: String!
+  objectKey: String!
+  commercialUsePermitted: Boolean!
+  licenseId: String!
+  licenseSummary: String!
+  provenance: JSON!
+  costUsd: Float!
+  reservationId: String
+  mediaId: String
+  createdAt: String!
+}
+
 type Mutation {
   cancelJob(id: UUID!): Job!
   createAgentConversation(title: String = null): AgentConversation!
@@ -224,6 +324,15 @@ type Mutation {
   schedulePublication(id: UUID!, publishAt: DateTime): Publication!
   addAgentNote(text: String!): AgentNote!
   deleteAgentNote(id: UUID!): AgentNote!
+
+  """Dry-run estimate for an AI music generation request."""
+  estimateMusic(prompt: String!, modelId: String! = "procedural-music-v1", durationS: Int! = 15, mood: String! = "upbeat", genre: String! = "electronic", bpm: Int = null, instrumental: Boolean! = true): MusicEstimate!
+
+  """Generate a commercial-licensed original instrumental AI music track."""
+  generateMusicTrack(prompt: String!, title: String = null, modelId: String! = "procedural-music-v1", durationS: Int! = 15, mood: String! = "upbeat", genre: String! = "electronic", bpm: Int = null, seed: Int = null, instrumental: Boolean! = true, approvePaid: Boolean! = false, saveToLibrary: Boolean! = true, idempotencyKey: String = null): MusicTrack!
+
+  """Delete an owned AI music track and its stored bytes."""
+  deleteMusicTrack(trackId: UUID!): MusicDeleteResult!
 }
 
 type ProviderCosts {
@@ -280,6 +389,15 @@ type Query {
   account: Account!
   agentCosts(month: String = null): AgentCosts!
   agentNotes: [AgentNote!]!
+
+  """List verified commercial-use AI music models and tenant quota state."""
+  musicModels: MusicModelsCatalog!
+
+  """List generated AI music tracks for the authenticated tenant."""
+  musicTracks(modelId: String = null, mood: String = null, genre: String = null, q: String = null, limit: Int! = 50, offset: Int! = 0): [MusicTrack!]!
+
+  """Inspect one owned AI music track (404 for another tenant's track)."""
+  musicTrack(trackId: UUID!): MusicTrack!
 }
 
 scalar UUID

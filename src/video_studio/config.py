@@ -263,6 +263,16 @@ class Settings(BaseSettings):
     fal_video_model: str = "fal-ai/ltx-video"
     fal_video_scenes: int = Field(default=1, ge=0, le=20)
     fal_max_usd_per_job: float = Field(default=0.25, gt=0, le=10)
+    # AI music generation (VS-10-007): commercial-use models only (docs/licenses/AI_MUSIC_MODELS.md).
+    # Unit prices are operator-configured (never hard-coded); unset reports null + reason and blocks paid calls.
+    elevenlabs_api_key: str = Field(default="", repr=False)
+    music_max_usd_per_track: float = Field(default=0.50, ge=0, le=50)
+    music_fal_usd_per_second: float | None = Field(default=None, ge=0, le=5)
+    music_replicate_usd_per_second: float | None = Field(default=None, ge=0, le=5)
+    music_elevenlabs_usd_per_second: float | None = Field(default=None, ge=0, le=5)
+    music_tracks_free_monthly: int = Field(default=10, ge=0)
+    music_tracks_pro_monthly: int = Field(default=200, ge=0)
+    music_tracks_business_monthly: int = Field(default=2000, ge=0)
 
     # Sentry error tracking; off unless a DSN is set. See video_studio.telemetry for what is scrubbed.
     sentry_dsn: str = Field(default="", repr=False)

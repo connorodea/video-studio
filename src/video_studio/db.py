@@ -1357,6 +1357,46 @@ class RenderTemplateBatch(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class MusicTrack(Base):
+    """Tenant-scoped commercial-licensed AI music track (VS-10-007)."""
+
+    __tablename__ = "music_tracks"
+    __table_args__ = (
+        Index("ix_music_tracks_tenant_created", "tenant_id", "created_at"),
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_music_tracks_tenant_idem"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(String(200))
+    prompt: Mapped[str] = mapped_column(Text)
+    model_id: Mapped[str] = mapped_column(String(120))
+    provider: Mapped[str] = mapped_column(String(32))
+    upstream_model: Mapped[str] = mapped_column(String(200))
+    mood: Mapped[str] = mapped_column(String(32), default="upbeat", server_default="upbeat")
+    genre: Mapped[str] = mapped_column(String(32), default="electronic", server_default="electronic")
+    bpm: Mapped[int] = mapped_column(Integer)
+    seed: Mapped[int] = mapped_column(BigInteger)
+    instrumental: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    duration_ms: Mapped[int] = mapped_column(Integer)
+    sample_rate: Mapped[int] = mapped_column(Integer)
+    channels: Mapped[int] = mapped_column(Integer)
+    audio_codec: Mapped[str] = mapped_column(String(32))
+    content_type: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    sha256: Mapped[str] = mapped_column(String(64))
+    object_key: Mapped[str] = mapped_column(String(512))
+    commercial_use_permitted: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    license_id: Mapped[str] = mapped_column(String(120))
+    license_summary: Mapped[str] = mapped_column(Text)
+    provenance: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    reservation_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    media_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    request_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

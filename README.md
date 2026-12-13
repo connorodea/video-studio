@@ -232,6 +232,7 @@ uv run video-studio translate languages                   # 26-language caption 
 uv run video-studio subtitles validate <id>               # Netflix-style subtitle QA: validate | export | optimize
 uv run video-studio dub languages                         # multi-language video dubbing: languages | create | status
 uv run video-studio audio capabilities --json             # audio polish: capabilities | measure | normalize | denoise | waveform | verify | download
+uv run video-studio music models --json                   # commercial-licensed AI music generation: models | estimate | generate | list | show | download | save-to-library | render | delete
 uv run video-studio model3d status                        # 3D modeling: status | eval | shot (Sculta + Three.js camera shots, see docs/3D.md)
 uv run video-studio demo                                  # end-to-end product check, PASS/FAIL table
 uv run video-studio render "Why sleep matters" --out var/demo   # one job locally, no API (needs ffmpeg, espeak-ng)

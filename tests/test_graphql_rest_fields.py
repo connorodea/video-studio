@@ -18,6 +18,7 @@ from video_studio import (
     api,
     asset_api,
     channel_api,
+    music_api,
     publication_api,
 )
 from video_studio.db import JobStatus, PublicationState
@@ -25,6 +26,7 @@ from video_studio.gql.agent_runs import AgentConversation, AgentQuery, AgentRun,
 from video_studio.gql.assets import Asset
 from video_studio.gql.channels import Channel, ChannelQuery, Publication
 from video_studio.gql.jobs import Job
+from video_studio.gql.music import MusicDeleteResult, MusicEstimate, MusicModel, MusicModelsCatalog, MusicTrack
 from video_studio.gql.usage import Account, AgentCosts, AgentNote, UsageQuery
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -362,3 +364,126 @@ def test_account_costs_and_note_ignore_extra_rest_fields(monkeypatch: pytest.Mon
 
     note = AgentNote.of(FutureNoteOut(id=uuid.uuid4(), text="short", source="user", run_id=None, created_at=NOW))
     assert note.text == "short"
+
+
+class FutureMusicModelOut(music_api.MusicModelOut):
+    future_field: str = "added later"
+
+
+class FutureMusicModelsResponseOut(music_api.MusicModelsResponseOut):
+    future_field: str = "added later"
+
+
+class FutureMusicEstimateOut(music_api.MusicEstimateOut):
+    future_field: str = "added later"
+
+
+class FutureMusicTrackOut(music_api.MusicTrackOut):
+    future_field: str = "added later"
+
+
+class FutureMusicDeleteOut(music_api.MusicDeleteOut):
+    future_field: str = "added later"
+
+
+def test_music_graphql_types_ignore_unknown_rest_fields():
+    model_out = FutureMusicModelOut(
+        id="procedural-music-v1",
+        name="Procedural Synth v1",
+        provider="procedural",
+        upstream_model="video-studio/procedural-music-v1",
+        commercial_use_permitted=True,
+        license_id="video-studio-original-commercial-royalty-free",
+        license_summary="Original commercial synth",
+        license_doc="docs/licenses/AI_MUSIC_MODELS.md",
+        paid=False,
+        unit="free",
+        unit_price_usd=0.0,
+        price_env_var=None,
+        price_reason=None,
+        configured=True,
+        config_reason=None,
+        min_duration_s=5,
+        max_duration_s=300,
+        instrumental_only=True,
+        supports_seed=True,
+        supports_bpm=True,
+        description="Deterministic synth",
+    )
+    assert MusicModel.of(model_out).commercial_use_permitted is True
+
+    catalog_out = FutureMusicModelsResponseOut(
+        models=[model_out],
+        blocked_non_commercial_models=["facebook/musicgen"],
+        license_doc="docs/licenses/AI_MUSIC_MODELS.md",
+        copyright_policy="original-only-no-copyrighted-lyrics",
+        plan="free",
+        max_duration_s=30,
+        monthly_tracks_used=0,
+        monthly_tracks_limit=10,
+        remaining_tracks=10,
+    )
+    assert MusicModelsCatalog.of(catalog_out).models[0].id == "procedural-music-v1"
+
+    est_out = FutureMusicEstimateOut(
+        model_id="procedural-music-v1",
+        provider="procedural",
+        upstream_model="video-studio/procedural-music-v1",
+        commercial_use_permitted=True,
+        license_id="video-studio-original-commercial-royalty-free",
+        license_summary="Original commercial synth",
+        license_doc="docs/licenses/AI_MUSIC_MODELS.md",
+        prompt="uplifting beat",
+        mood="upbeat",
+        genre="electronic",
+        bpm=122,
+        duration_s=15,
+        instrumental=True,
+        paid=False,
+        requires_approval=False,
+        configured=True,
+        config_reason=None,
+        unit_price_usd=0.0,
+        estimated_usd=0.0,
+        price_reason=None,
+        max_usd_per_track=0.5,
+        plan="free",
+        monthly_tracks_used=0,
+        monthly_tracks_limit=10,
+        remaining_tracks=10,
+    )
+    assert MusicEstimate.of(est_out).estimated_usd == 0.0
+
+    tid = str(uuid.uuid4())
+    track_out = FutureMusicTrackOut(
+        id=tid,
+        tenant_id=str(uuid.uuid4()),
+        title="Pulse",
+        prompt="uplifting beat",
+        model_id="procedural-music-v1",
+        provider="procedural",
+        upstream_model="video-studio/procedural-music-v1",
+        mood="upbeat",
+        genre="electronic",
+        bpm=122,
+        seed=42,
+        instrumental=True,
+        duration_ms=15000,
+        sample_rate=44100,
+        channels=2,
+        audio_codec="pcm_s16le",
+        content_type="audio/wav",
+        size_bytes=2646044,
+        sha256="a" * 64,
+        object_key=f"tenants/t/music/{tid}/track.wav",
+        commercial_use_permitted=True,
+        license_id="video-studio-original-commercial-royalty-free",
+        license_summary="Original commercial synth",
+        provenance={"commercial_use_permitted": True},
+        cost_usd=0.0,
+        reservation_id=None,
+        media_id=None,
+        created_at=NOW.isoformat(),
+    )
+    assert MusicTrack.of(track_out).id == tid
+    assert MusicDeleteResult.of(FutureMusicDeleteOut(deleted=True, track_id=tid)).deleted is True

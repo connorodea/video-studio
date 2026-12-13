@@ -1850,14 +1850,14 @@
       "id": "VS-10-007",
       "phase": "P9",
       "title": "AI music generation",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P3",
-      "owner": "",
+      "owner": "p3-vs-10-007",
       "dependencies": [],
       "points": 8,
       "linear_id": "",
       "todoist_id": "6hqcWpCh4c7FjqRj",
-      "evidence": "",
+      "evidence": "Implemented commercial-licensed AI music generation engine, model registry, non-commercial model blocklist (rejecting Meta MusicGen CC-BY-NC-4.0 and unknown/restricted models with 422), original instrumental-only copyright guard, deterministic polyphonic stereo WAV synthesizer (procedural-music-v1), and paid commercial hosted API clients (fal.ai Stable Audio 2.5 & ElevenLabs Music, Replicate Stable Audio 2.5, ElevenLabs Music v1) routed through providers/budget.py (agent_ledger) and spend.py caps with operator-configured per-second pricing (src/video_studio/music_gen.py, docs/licenses/AI_MUSIC_MODELS.md, docs/P0_LICENSE_AUDIT.md). Added DB table music_tracks + single-head Alembic migration migrations/versions/ai_music_01.py (alembic check clean), 9 tenant-isolated REST routes under /v1/music/* (src/video_studio/music_api.py, strict 404 cross-tenant isolation), GraphQL slice (src/video_studio/gql/music.py + docs/graphql/schema.graphql), Client methods (src/video_studio/client.py), CLI group `video-studio music` (models, estimate, generate, list, show, download, save-to-library, render, delete in src/video_studio/cli_music.py with Whop-style help and --json), and 9 MCP tools (src/video_studio/mcp_server.py, docs/MCP.md updated to 251 tools). Verified by tests/test_music_gen.py, tests/test_cli_music.py, tests/test_cli*.py, tests/test_mcp_server.py, tests/test_migration_heads.py, tests/test_security.py, tests/test_docs.py, tests/test_env_example.py, tests/test_route_auth_coverage.py, tests/test_graphql_schema.py, and tests/test_graphql_rest_fields.py. Real playable MP4 rendered end-to-end through POST /v1/music/tracks + POST /v1/music/tracks/{id}/render + jobs.execute() + GET /v1/jobs/{id}/files (/Volumes/GDriveODEA/lanes/video-studio-cli-loop-24h/p3-vs-10-007/evidence/output.mp4, 1,213,605 bytes): ffprobe verified 1080x1920 H.264 (yuv420p) + stereo AAC 48kHz (audible mean_volume -17.8 dB, max -1.2 dB), 9000 ms duration within 10 ms of timeline.json (8990 ms), sampled midpoint frame visually verified with bold captions over procedural visuals (std=32.08), and timeline.json carries cleared-commercial-license provenance (procedural-music-v1 / video-studio-original-commercial-royalty-free, duck=true, gain_db=-16.0).",
       "acceptance": [
         "Generated tracks come from a model or API whose license permits commercial use of output",
         "Tenant isolation: another tenant's key gets 404 for every new resource",
@@ -1868,7 +1868,7 @@
         "F-81"
       ],
       "evidence_required": "Real playable MP4 rendered through the API on a local stack, attached to the PR: ffprobe shows the expected resolution (1080x1920 unless stated), H.264 + AAC with an audible audio stream, duration within 150 ms of the timeline; sampled frames show the captions/visuals the task changes; scripts/gate.sh green on the PR head",
-      "needs_decision": true,
+      "needs_decision": false,
       "decision_question": "Open music models (e.g. MusicGen weights) are non-commercial: use a paid API for AI music, or rely on the licensed FilmFusion library only?"
     },
     {

@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **242 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **251 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -410,6 +410,20 @@ The server registers **242 tools** (expanded from the original 46). Every REST r
 | `PUT /v1/brand-kits/{kit_id}/font` | `upload_brand_kit_font` | Covered |
 | `PUT /v1/brand-kits/{kit_id}/intro` | `upload_brand_kit_intro` | Covered |
 | `PUT /v1/brand-kits/{kit_id}/outro` | `upload_brand_kit_outro` | Covered |
+
+### AI Music Generation (Commercial-Licensed)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/music/models` | `list_music_models` | Covered |
+| `POST /v1/music/estimate` | `estimate_music` | Covered |
+| `POST /v1/music/tracks` | `generate_music_track` | Covered |
+| `GET /v1/music/tracks` | `list_music_tracks` | Covered |
+| `GET /v1/music/tracks/{track_id}` | `get_music_track` | Covered |
+| `GET /v1/music/tracks/{track_id}/audio` | `download_music_track` | Covered |
+| `POST /v1/music/tracks/{track_id}/save-to-library` | `save_music_track_to_library` | Covered |
+| `POST /v1/music/tracks/{track_id}/render` | `render_video_with_music_track` | Covered |
+| `DELETE /v1/music/tracks/{track_id}` | `delete_music_track` | Covered |
 
 ### Intentionally Excluded Routes
 

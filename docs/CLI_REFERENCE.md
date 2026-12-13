@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **423** `video-studio` commands.
+Auto-generated reference for all **432** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -99,6 +99,7 @@ Global flags work both before and after any subcommand.
 | [`media`](#media) | 6 | Reusable tenant media library: images, clips, logos, and music (/v1/media) |
 | [`menu`](#menu) | 1 | Open the interactive full-screen app (the default with no command) |
 | [`model3d`](#model3d) | 3 | 3D modeling with Sculta (eval) and Three.js camera shots (shot) |
+| [`music`](#music) | 9 | Commercial-licensed AI music generation (/v1/music/*) |
 | [`pilot`](#pilot) | 1 | [server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md) |
 | [`pilot-register`](#pilot-register) | 1 | [server] Register a verified pilot package as a job and a publication awaiting review |
 | [`presets`](#presets) | 5 | Saved presets and brand kits: list, create, show, update, delete |
@@ -3767,6 +3768,151 @@ video-studio model3d status --json
 ```
 
 No command-specific arguments.
+
+
+## music
+
+Commercial-licensed AI music generation (/v1/music/*)
+
+### `video-studio music delete`
+
+Delete an owned AI music track and its stored bytes
+
+```bash
+video-studio music delete <track-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `track_id` | `string` | yes | — | — | Music track UUID |
+| `-y`, `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio music download`
+
+Download the verified WAV audio of an owned AI music track
+
+```bash
+video-studio music download <track-id> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `track_id` | `string` | yes | — | — | Music track UUID |
+| `-o`, `--out` | `string` | yes | — | — | Local WAV file destination |
+
+### `video-studio music estimate`
+
+Validate prompt/model license and estimate cost and quota usage
+
+```bash
+video-studio music estimate "Remove filler words" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `prompt` | `string` | yes | — | — | Original instrumental music description (no copyrighted lyrics/covers) |
+| `--model` | `string` | no | `procedural-music-v1` | — | Commercial model ID (see `music models`) |
+| `--duration-s` | `integer` | no | `15` | — | Track duration in seconds (default: 15) |
+| `--mood` | `string` | no | `upbeat` | `upbeat`, `calm`, `cinematic`, `energetic`, `dark`, `ambient`, `corporate`, `lofi` | Musical mood (default: upbeat) |
+| `--genre` | `string` | no | `electronic` | `electronic`, `ambient`, `cinematic`, `lofi`, `acoustic`, `pop`, `synthwave`, `corporate` | Musical genre (default: electronic) |
+| `--bpm` | `integer` | no | — | — | Optional tempo in BPM (60..200) |
+
+### `video-studio music generate`
+
+Generate a commercial-licensed original instrumental AI music track
+
+```bash
+video-studio music generate "Remove filler words" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `prompt` | `string` | yes | — | — | Original instrumental music description |
+| `--title` | `string` | no | — | — | Optional display title for the track |
+| `--model` | `string` | no | `procedural-music-v1` | — | Commercial model ID (default: procedural-music-v1) |
+| `--duration-s` | `integer` | no | `15` | — | Track duration in seconds (default: 15) |
+| `--mood` | `string` | no | `upbeat` | `upbeat`, `calm`, `cinematic`, `energetic`, `dark`, `ambient`, `corporate`, `lofi` | Musical mood |
+| `--genre` | `string` | no | `electronic` | `electronic`, `ambient`, `cinematic`, `lofi`, `acoustic`, `pop`, `synthwave`, `corporate` | Musical genre |
+| `--bpm` | `integer` | no | — | — | Optional tempo in BPM (60..200) |
+| `--seed` | `integer` | no | — | — | Optional deterministic seed (0..2147483647) |
+| `--approve-paid` | `boolean` | no | `false` | — | Explicitly approve spending from your tenant budget for paid hosted commercial models |
+| `--no-save-to-library` | `boolean` | no | `false` | — | Do not automatically register the generated track in the Tenant Media Library |
+| `--idempotency-key` | `string` | no | — | — | Optional Idempotency-Key for safe retries |
+| `-o`, `--out` | `string` | no | — | — | Optional local WAV destination path to download immediately |
+
+### `video-studio music list`
+
+List generated AI music tracks owned by your tenant
+
+```bash
+video-studio music list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--model` | `string` | no | — | — | Filter by commercial model ID |
+| `--mood` | `string` | no | — | `upbeat`, `calm`, `cinematic`, `energetic`, `dark`, `ambient`, `corporate`, `lofi` | Filter by mood |
+| `--genre` | `string` | no | — | `electronic`, `ambient`, `cinematic`, `lofi`, `acoustic`, `pop`, `synthwave`, `corporate` | Filter by genre |
+| `--q` | `string` | no | — | — | Filter by title or prompt substring |
+| `--limit` | `integer` | no | `50` | — | Maximum tracks to return (1..200) |
+| `--offset` | `integer` | no | `0` | — | Pagination offset |
+
+### `video-studio music models`
+
+List verified commercial-use AI music models, licenses, and tenant quotas
+
+```bash
+video-studio music models --json
+```
+
+No command-specific arguments.
+
+### `video-studio music render`
+
+Queue a 9:16 video render job using an AI music track as its background bed
+
+```bash
+video-studio music render <track-id> "How ocean tides work" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `track_id` | `string` | yes | — | — | Music track UUID |
+| `topic` | `string` | yes | — | — | Video topic |
+| `--template` | `string` | no | — | — | Video template ID |
+| `--script` | `string` | no | — | — | Optional script text |
+| `--script-file` | `string` | no | — | — | Read script text from a local file |
+| `--voice` | `string` | no | — | — | Optional narration voice ID |
+| `--visuals` | `string` | no | — | — | Optional visuals backend |
+| `--music-gain-db` | `number` | no | `-18.0` | — | Music bed gain in dB (-48..0, default: -18) |
+| `--no-music-duck` | `boolean` | no | `false` | — | Disable narration ducking on the music bed |
+| `--idempotency-key` | `string` | no | — | — | Optional Idempotency-Key for safe retries |
+| `--wait` | `boolean` | no | `false` | — | Wait for render completion and download output files |
+| `-o`, `--out` | `string` | no | `.` | — | Output directory when --wait is used (default: .) |
+
+### `video-studio music save-to-library`
+
+Register an owned AI music track in the Tenant Media Library
+
+```bash
+video-studio music save-to-library <track-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `track_id` | `string` | yes | — | — | Music track UUID |
+
+### `video-studio music show`
+
+Inspect metadata, commercial license, and provenance of one track
+
+```bash
+video-studio music show <track-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `track_id` | `string` | yes | — | — | Music track UUID |
 
 
 ## pilot
