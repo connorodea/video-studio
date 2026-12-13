@@ -2980,3 +2980,43 @@ Body (`application/json`): `{"actual_usd": 0.05, "note": "..."}` to settle at th
 
 Responses: `200` — updated `BudgetReservationOut`; `404` — unknown or another tenant's reservation; `409` — already
 settled/released or call may still be running; `422` — invalid body.
+
+## Self-serve authentication and billing
+
+Self-serve signup, email verification, password login/reset, and subscription plan/status endpoints (see [BILLING.md](BILLING.md)).
+
+### `POST /v1/auth/signup`
+
+Create a self-serve user and `pending_payment` workspace without disclosing whether the email already exists (`202 Accepted`). Rate-limited by client IP and email hash.
+
+### `POST /v1/auth/verify-email`
+
+Consume a single-use email verification token atomically (`{"token": "..."}`) and mark the user's email address verified.
+
+### `POST /v1/auth/login`
+
+Authenticate with email and password (`{"email": "...", "password": "...", "mint_api_key": true|false}`), set an `HttpOnly` session cookie, and optionally mint a tenant API key.
+
+### `POST /v1/auth/logout`
+
+Revoke the current browser session (enforcing CSRF checks when a session cookie is present) and clear the session cookie.
+
+### `POST /v1/auth/password-reset/request`
+
+Issue a single-use password reset token and deliver a reset link in the background without revealing whether an account exists.
+
+### `POST /v1/auth/password-reset/confirm`
+
+Consume a single-use password reset token (`{"token": "...", "new_password": "..."}`), update the password hash, and revoke all existing user sessions.
+
+### `GET /v1/auth/me`
+
+Return the currently authenticated workspace, user profile, plan, and `billing_status` (exempt from `402` payment gating).
+
+### `GET /v1/billing/plans`
+
+Return the public catalog of subscription plans, limits, and configured Stripe lookup keys (no authentication required).
+
+### `GET /v1/billing/status`
+
+Return the authenticated workspace's plan, `billing_status`, active entitlement flag, and pricing URL (exempt from `402` payment gating).

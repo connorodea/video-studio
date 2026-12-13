@@ -10,11 +10,12 @@ from video_studio.client import Client, ClientConfig, ClientError
 
 
 def _mock_client(monkeypatch, handler):
-    def _build(cfg: ClientConfig, http=None):
+    def _build(cfg: ClientConfig, http=None, **kwargs):
         headers = {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else {}
         return Client(
             cfg,
             http=httpx.Client(base_url=cfg.url, headers=headers, transport=httpx.MockTransport(handler)),
+            **kwargs,
         )
 
     monkeypatch.setattr("video_studio.client.Client", _build)
