@@ -17,7 +17,7 @@ from video_studio.pipeline import Cancelled, Providers, run_pipeline
 from video_studio.providers.base import ProviderError
 from video_studio.render import RenderError
 from video_studio.storage import DOWNLOADABLE, available_downloads, job_dir
-from video_studio.usage import CREATIVE_RENDER_KIND
+from video_studio.usage import CREATIVE_RENDER_KIND, TIMELINE_RENDER_KIND
 
 log = logging.getLogger(__name__)
 
@@ -850,7 +850,7 @@ def _run_scoped_studio_job(job: Job, settings: Settings, final_attempt: bool) ->
         if active.attempts != job.attempts or active.status != JobStatus.RUNNING:
             return active.status
         if active.cancel_requested and (
-            job.kind == CREATIVE_RENDER_KIND
+            job.kind in (CREATIVE_RENDER_KIND, TIMELINE_RENDER_KIND)
             or (job.kind == "studio_render" and (job.options or {}).get("named_composition_id"))
         ):
             status, error = JobStatus.CANCELLED, None
@@ -1036,7 +1036,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
 
     reserved_import = job.kind == "studio_import" and (job.options or {}).get(RESERVATION)
     named_render = job.kind == "studio_render" and (job.options or {}).get("named_composition_id")
-    if job.kind in {"studio_agent_edit", CREATIVE_RENDER_KIND} or reserved_import or named_render:
+    if job.kind in {"studio_agent_edit", CREATIVE_RENDER_KIND, TIMELINE_RENDER_KIND} or reserved_import or named_render:
         with _Heartbeat(job.id, job.attempts):
             return _run_scoped_studio_job(job, settings, final_attempt)
     if job.kind == "studio_drive_import":

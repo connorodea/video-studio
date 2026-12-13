@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **316** `video-studio` commands.
+Auto-generated reference for all **323** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -99,6 +99,7 @@ Global flags work both before and after any subcommand.
 | [`recommend`](#recommend) | 1 | Best template for you, from your A/B experiments |
 | [`record`](#record) | 2 | Record yourself with Cap and send the video to FilmFusion |
 | [`render`](#render) | 1 | [server] Run the pipeline locally for one topic, no API |
+| [`renders`](#renders) | 7 | Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame |
 | [`repurpose`](#repurpose) | 1 | Cut the best vertical clips out of a long video (needs the asr extra) |
 | [`research`](#research) | 1 | Research a video topic or medical subject via POST /v1/research |
 | [`revoke-key`](#revoke-key) | 1 | [server] Revoke an API key by id (a leaked or lost key) |
@@ -3618,6 +3619,109 @@ video-studio render "How ocean tides work" --out output --json
 | `--caption-emoji`, `--no-caption-emoji` | `boolean` | no | — | — | icons above key words (default: the style's own setting) |
 | `--caption-font-file` | `string` | no | — | — | TTF/OTF font for the captions (you must hold a license for it) |
 | `--visuals` | `string` | no | — | `ai`, `stock` | ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`) |
+
+
+## renders
+
+Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame
+
+### `video-studio renders create`
+
+Validate and enqueue a deterministic declarative render job
+
+```bash
+video-studio renders create <spec> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `spec` | `string` | yes | — | — | path to RenderSpec JSON file (or '-' for stdin) |
+| `--idempotency-key` | `string` | no | — | — | idempotency key for safe retries (1-128 ASCII chars) |
+| `--wait` | `boolean` | no | `false` | — | poll until the render reaches a terminal state |
+| `--timeout` | `number` | no | `600.0` | — | wait timeout in seconds (default: 600) |
+| `--download` | `path` | no | — | — | wait if needed and save the rendered video to PATH (file or directory) |
+
+### `video-studio renders estimate`
+
+Estimate duration, quota impact, and provider cost for a RenderSpec
+
+```bash
+video-studio renders estimate <spec> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `spec` | `string` | yes | — | — | path to RenderSpec JSON file (or '-' for stdin) |
+
+### `video-studio renders frame`
+
+Fetch a single-frame PNG preview at timestamp --t SECONDS
+
+```bash
+video-studio renders frame <render-id> --output <output> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `render_id` | `string` | yes | — | — | render job UUID |
+| `--t` | `number` | no | `0.0` | — | timestamp in seconds (default: 0.0) |
+| `-o`, `--output` | `path` | yes | — | — | destination PNG file path |
+
+### `video-studio renders init`
+
+Write a valid starter RenderSpec v1 JSON file
+
+```bash
+video-studio renders init --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--preset` | `string` | no | `vertical` | `vertical`, `landscape`, `square` | canvas preset: vertical (1080x1920), landscape (1920x1080), or square (1080x1080) |
+| `-o`, `--output` | `path` | no | — | — | destination JSON file (omit to print to stdout) |
+| `--name` | `string` | no | — | — | optional render title recorded in the starter spec |
+| `--duration-ms` | `integer` | no | `3000` | — | starter render duration in ms (default: 3000) |
+| `--force` | `boolean` | no | `false` | — | overwrite an existing output file |
+| `--yes` | `boolean` | no | `false` | — | non-interactive alias for --force when overwriting |
+
+### `video-studio renders schema`
+
+Fetch the published RenderSpec v1 JSON Schema from the API
+
+```bash
+video-studio renders schema --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `-o`, `--output` | `path` | no | — | — | save schema JSON to this file instead of stdout |
+
+### `video-studio renders show`
+
+Show status, metadata, and signed download links for a render job
+
+```bash
+video-studio renders show <render-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `render_id` | `string` | yes | — | — | render job UUID |
+| `--wait` | `boolean` | no | `false` | — | wait until the render finishes before printing |
+| `--timeout` | `number` | no | `600.0` | — | wait timeout in seconds (default: 600) |
+| `--download` | `path` | no | — | — | download the finished video to PATH |
+
+### `video-studio renders validate`
+
+Validate a RenderSpec JSON file via the API (prints JSON-pointer errors, exits 7 if invalid)
+
+```bash
+video-studio renders validate <spec> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `spec` | `string` | yes | — | — | path to RenderSpec JSON file (or '-' for stdin) |
 
 
 ## repurpose

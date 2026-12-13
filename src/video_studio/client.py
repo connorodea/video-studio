@@ -1920,3 +1920,53 @@ class Client:
         self.timeout = self._explicit_timeout
         if hasattr(self.http, "timeout"):
             self.http.timeout = httpx.Timeout(self.timeout)
+
+    # ---------- declarative timeline renders (/v1/renders) ----------
+
+    def render_spec_schema(self) -> dict:
+        """Fetch the published JSON Schema for declarative render spec v1."""
+        return self._check(self._get("/v1/schemas/render-spec/1"))
+
+    def validate_render(self, spec: dict) -> dict:
+        """Validate a declarative render spec; returns all errors with RFC 6901 JSON pointers."""
+        return self._check(self.http.post("/v1/renders/validate", json=spec))
+
+    def estimate_render(self, spec: dict) -> dict:
+        """Estimate duration, quota impact, and provider cost for a declarative render spec."""
+        return self._check(self.http.post("/v1/renders/estimate", json=spec))
+
+    def submit_render(self, spec: dict, *, idempotency_key: str | None = None) -> dict:
+        """Validate and enqueue a declarative render job (returns 202 job receipt)."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        return self._check(self.http.post("/v1/renders", json=spec, headers=headers))
+
+    def render_job(self, render_id: str, *, wait_s: int | None = None) -> dict:
+        """Fetch status, metadata, and signed download URLs for a declarative render job."""
+        params = {"wait_s": wait_s} if wait_s is not None else None
+        timeout = max(30, wait_s + 15) if wait_s else 30
+        return self._check(self._get(f"/v1/renders/{quote(str(render_id), safe='')}", params=params, timeout=timeout))
+
+    def render_frame(self, render_id: str, t: float = 0.0, dest: Path | None = None) -> bytes | Path:
+        """Fetch a single-frame preview PNG at timestamp `t` (seconds); writes to `dest` when given."""
+        r = self._get(
+            f"/v1/renders/{quote(str(render_id), safe='')}/frame",
+            params={"t": t},
+            timeout=60,
+        )
+        if r.is_error:
+            self._check(r)
+        if dest is not None:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(r.content)
+            return dest
+        return r.content
+
+    def wait_for_render(self, render_id: str, timeout_s: float = 600.0) -> dict:
+        """Hold on GET /v1/renders/{id}?wait_s=... until terminal or `timeout_s` passes."""
+        deadline = time.monotonic() + timeout_s
+        while True:
+            left = deadline - time.monotonic()
+            wait_s = min(25, max(1, int(left + 0.999))) if left > 0 else 0
+            job = self.render_job(render_id, wait_s=wait_s)
+            if job["status"] in ("succeeded", "failed", "cancelled") or left <= 0:
+                return job

@@ -112,6 +112,7 @@ LOCALIZE_AND_DUB_TOOLS = {
     "export_subtitles", "optimize_subtitles", "get_glossary", "upsert_glossary_terms",
     "delete_glossary_term",
 }  # fmt: skip
+RENDER_SPEC_TOOLS = {"validate_render_spec", "estimate_render_spec", "create_render"}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -123,6 +124,7 @@ TOOLS = (
     | MEDIA_TOOLS
     | MODEL3D_TOOLS
     | LOCALIZE_AND_DUB_TOOLS
+    | RENDER_SPEC_TOOLS
 )
 
 

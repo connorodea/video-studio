@@ -79,6 +79,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "purge": "RENDER",
     "batches": "RENDER",
     "render": "RENDER",
+    "renders": "RENDER",
     "dlq": "RENDER",
     # STUDIO
     "studio": "STUDIO",

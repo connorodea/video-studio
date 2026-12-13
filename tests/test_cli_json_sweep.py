@@ -768,6 +768,32 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
     if path.endswith("/dub"):
         return httpx.Response(202, json=job_obj)
 
+    # Declarative timeline renders
+    if path == "/v1/schemas/render-spec/1":
+        return httpx.Response(200, json={"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object"})
+    if path == "/v1/renders/validate":
+        return httpx.Response(200, json={"valid": True, "schema_version": "1", "errors": [], "warnings": []})
+    if path == "/v1/renders/estimate":
+        return httpx.Response(
+            200,
+            json={
+                "duration_ms": 3000,
+                "frame_count": 90,
+                "quota": {"fits": True, "remaining_seconds": 600},
+                "provider_cost_usd": 0.0,
+            },
+        )
+    if path == "/v1/renders":
+        return httpx.Response(202, json={**job_obj, "id": "r1", "status": "queued"})
+    if path.startswith("/v1/renders/") and path.endswith("/frame"):
+        return httpx.Response(
+            200,
+            content=b"\x89PNG\r\n\x1a\n",
+            headers={"content-type": "image/png", "x-frame-timestamp": "0.0"},
+        )
+    if path.startswith("/v1/renders/"):
+        return httpx.Response(200, json={**job_obj, "id": "r1", "status": "succeeded", "files": {}})
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -1242,6 +1268,14 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("dub languages", lambda f: ["dub", "languages", "--json"]),
     ("dub create", lambda f: ["dub", "create", "j1", "--lang", "es", "--json"]),
     ("dub status", lambda f: ["dub", "status", "j1", "--json"]),
+    # Declarative timeline renders
+    ("renders init", lambda f: ["renders", "init", "--preset", "vertical", "--json"]),
+    ("renders schema", lambda f: ["renders", "schema", "--json"]),
+    ("renders validate", lambda f: ["renders", "validate", str(f["render_spec"]), "--json"]),
+    ("renders estimate", lambda f: ["renders", "estimate", str(f["render_spec"]), "--json"]),
+    ("renders create", lambda f: ["renders", "create", str(f["render_spec"]), "--json"]),
+    ("renders show", lambda f: ["renders", "show", "r1", "--json"]),
+    ("renders frame", lambda f: ["renders", "frame", "r1", "-o", str(f["frame_png"]), "--json"]),
 ]
 
 
@@ -1297,6 +1331,8 @@ def sweep_env(monkeypatch, tmp_path):
     glb_file.write_bytes(b"glTF\x02\x00\x00\x00" + b"\x00" * 24)
     glossary_file = tmp_path / "glossary.json"
     glossary_file.write_text(json.dumps([{"src": "K8s", "tgt": "K8s"}]), encoding="utf-8")
+    render_spec_file = tmp_path / "render-spec.json"
+    render_spec_file.write_text(json.dumps({"schema_version": "1", "tracks": []}), encoding="utf-8")
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     return {
@@ -1312,6 +1348,8 @@ def sweep_env(monkeypatch, tmp_path):
         "glb": glb_file,
         "shot_mp4": tmp_path / "shot.mp4",
         "glossary": glossary_file,
+        "render_spec": render_spec_file,
+        "frame_png": tmp_path / "frame.png",
         "out": out_dir,
         "preview": tmp_path / "preview.png",
         "dl": tmp_path / "downloaded.bin",
