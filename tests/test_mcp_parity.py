@@ -875,6 +875,11 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("audio_polish_waveform", {}, "upload_id"),
         ("audio_polish_waveform", {"upload_id": valid_uuid}, "background_upload_id"),
         ("audio_polish_verify", {}, "job_id"),
+        # Auto-reframe (VS-07-004)
+        ("create_reframe", {}, "source_upload_id"),
+        ("create_reframe", {}, "source_job_id"),
+        ("get_reframe", {}, "job_id"),
+        ("get_reframe_verify", {}, "job_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

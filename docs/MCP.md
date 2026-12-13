@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **222 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **227 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -375,6 +375,16 @@ The server registers **222 tools** (expanded from the original 46). Every REST r
 | `GET /v1/media/items/{media_id}/content` | `download_library_media` | Covered |
 | `DELETE /v1/media/items/{media_id}` | `delete_library_media` | Covered |
 | `POST /v1/jobs` (library media refs) | `create_job_with_library_media` | Covered |
+
+### Auto-Reframe (Face Tracking)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/reframe/status` | `reframe_status` | Covered |
+| `POST /v1/reframe` | `create_reframe` | Covered |
+| `GET /v1/reframe` | `list_reframes` | Covered |
+| `GET /v1/reframe/{job_id}` | `get_reframe` | Covered |
+| `GET /v1/reframe/{job_id}/verify` | `get_reframe_verify` | Covered |
 
 ### Intentionally Excluded Routes
 

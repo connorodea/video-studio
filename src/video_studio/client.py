@@ -2764,3 +2764,83 @@ class Client:
     def get_magic_clips_batch(self, batch_id: str) -> dict:
         """Fetch one Magic Clips batch and its child jobs sorted by score descending (GET /v1/clips/{batch_id})."""
         return self._check(self.http.get(f"/v1/clips/{quote(str(batch_id), safe='')}"))
+
+    # ---------- Auto-reframe (VS-07-004) ----------
+
+    def reframe_status(self) -> dict:
+        """Check availability of MediaPipe, the built-in speaker detector, and FFmpeg (GET /v1/reframe/status)."""
+        return self._check(self.http.get("/v1/reframe/status"))
+
+    def create_reframe(
+        self,
+        *,
+        source_upload_id: str | None = None,
+        source_job_id: str | None = None,
+        detector: str = "auto",
+        output_width: int = 1080,
+        output_height: int = 1920,
+        fps: int = 30,
+        sample_fps: float = 12.0,
+        min_face_ratio: float | None = None,
+        min_hold_s: float | None = None,
+        max_pan_px_per_sec: float | None = None,
+        deadband_px: float | None = None,
+        smoothing_alpha: float | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue an asynchronous face-tracking 9:16 auto-reframe job (POST /v1/reframe)."""
+        body: dict = {
+            "detector": detector,
+            "output_width": output_width,
+            "output_height": output_height,
+            "fps": fps,
+            "sample_fps": sample_fps,
+        }
+        if source_upload_id is not None:
+            body["source_upload_id"] = str(source_upload_id)
+        if source_job_id is not None:
+            body["source_job_id"] = str(source_job_id)
+        if min_face_ratio is not None:
+            body["min_face_ratio"] = min_face_ratio
+        if min_hold_s is not None:
+            body["min_hold_s"] = min_hold_s
+        if max_pan_px_per_sec is not None:
+            body["max_pan_px_per_sec"] = max_pan_px_per_sec
+        if deadband_px is not None:
+            body["deadband_px"] = deadband_px
+        if smoothing_alpha is not None:
+            body["smoothing_alpha"] = smoothing_alpha
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/reframe", json=body, headers=headers))
+
+    def list_reframes(self, *, limit: int = 20, before: str | None = None) -> list[dict]:
+        """List this tenant's auto-reframe jobs, newest first (GET /v1/reframe)."""
+        params: dict[str, object] = {"limit": limit}
+        if before is not None:
+            params["before"] = before
+        return self._check(self.http.get("/v1/reframe", params=params))
+
+    def get_reframe(self, job_id: str, *, wait_s: int | None = None) -> dict:
+        """Fetch one auto-reframe job, telemetry, verify.json, and signed download links (GET /v1/reframe/{id})."""
+        params: dict[str, object] = {}
+        if wait_s is not None:
+            params["wait_s"] = wait_s
+        return self._check(self.http.get(f"/v1/reframe/{quote(str(job_id), safe='')}", params=params or None))
+
+    def get_reframe_verify(self, job_id: str) -> dict:
+        """Fetch the recorded verify.json telemetry for a succeeded auto-reframe job (GET /v1/reframe/{id}/verify)."""
+        return self._check(self.http.get(f"/v1/reframe/{quote(str(job_id), safe='')}/verify"))
+
+    def download_reframe_file(self, job_id: str, filename: str, dest: Path) -> Path:
+        """Download output.mp4 or verify.json from a succeeded auto-reframe job (GET /v1/reframe/{id}/files/{name})."""
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        path = f"/v1/reframe/{quote(str(job_id), safe='')}/files/{quote(str(filename), safe='')}"
+        with self.http.stream("GET", path) as resp:
+            if resp.is_error:
+                resp.read()
+                self._check(resp)
+            with target.open("wb") as fh:
+                for chunk in resp.iter_bytes():
+                    fh.write(chunk)
+        return target

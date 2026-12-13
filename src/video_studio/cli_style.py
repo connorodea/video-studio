@@ -69,6 +69,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "scenes": "EDIT",
     "export": "EDIT",
     "exports": "EDIT",
+    "reframe": "EDIT",
     "record": "EDIT",
     "tools": "EDIT",
     "translate": "EDIT",

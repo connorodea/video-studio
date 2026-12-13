@@ -2899,6 +2899,7 @@ from video_studio.media_library_api import router as _media_library_router  # no
 from video_studio.model3d_api import router as _model3d_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
+from video_studio.reframe_api import router as _reframe_router  # noqa: E402
 from video_studio.render_spec_api import router as _render_spec_router  # noqa: E402
 from video_studio.render_template_api import router as _render_template_router  # noqa: E402
 from video_studio.scorecard_api import router as _scorecard_router  # noqa: E402
@@ -2949,6 +2950,7 @@ app.include_router(_fish_agent_router)
 app.include_router(_studio_router)
 app.include_router(_studio_workflow_router)
 app.include_router(_tools_router)
+app.include_router(_reframe_router)
 app.include_router(_model3d_router)
 app.include_router(_illustrated_router)
 app.include_router(_localize_router())

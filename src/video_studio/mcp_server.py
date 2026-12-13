@@ -2738,6 +2738,59 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
+    # ---------- Auto-reframe (VS-07-004) ----------
+
+    @server.tool()
+    def reframe_status() -> dict:
+        """Check availability of MediaPipe, the built-in speaker detector, and FFmpeg (GET /v1/reframe/status)."""
+        return make_client().reframe_status()
+
+    @server.tool()
+    def create_reframe(
+        source_upload_id: str | None = None,
+        source_job_id: str | None = None,
+        detector: Literal["auto", "mediapipe", "builtin"] = "auto",
+        output_width: Annotated[int, Field(ge=360, le=2160)] = 1080,
+        output_height: Annotated[int, Field(ge=640, le=3840)] = 1920,
+        fps: Annotated[int, Field(ge=15, le=60)] = 30,
+        sample_fps: Annotated[float, Field(ge=1.0, le=30.0)] = 12.0,
+        idempotency_key: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[!-~]+$")] | None = None,
+    ) -> dict:
+        """Queue a face-tracking 9:16 auto-reframe job for a landscape upload or job output (POST /v1/reframe)."""
+        uid = _validate_uuid(source_upload_id, "source_upload_id") if source_upload_id is not None else None
+        jid = _validate_uuid(source_job_id, "source_job_id") if source_job_id is not None else None
+        return make_client().create_reframe(
+            source_upload_id=uid,
+            source_job_id=jid,
+            detector=detector,
+            output_width=output_width,
+            output_height=output_height,
+            fps=fps,
+            sample_fps=sample_fps,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def list_reframes(
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
+        before: str | None = None,
+    ) -> list[dict]:
+        """List this tenant's face-tracking auto-reframe jobs, newest first (GET /v1/reframe)."""
+        return make_client().list_reframes(limit=limit, before=before)
+
+    @server.tool()
+    def get_reframe(
+        job_id: str,
+        wait_s: Annotated[int, Field(ge=0, le=30)] | None = None,
+    ) -> dict:
+        """Inspect one auto-reframe job with telemetry, verify.json, and download links (GET /v1/reframe/{id})."""
+        return make_client().get_reframe(_validate_uuid(job_id, "job_id"), wait_s=wait_s)
+
+    @server.tool()
+    def get_reframe_verify(job_id: str) -> dict:
+        """Fetch verify.json telemetry for a succeeded auto-reframe job (GET /v1/reframe/{id}/verify)."""
+        return make_client().get_reframe_verify(_validate_uuid(job_id, "job_id"))
+
     return server
 
 

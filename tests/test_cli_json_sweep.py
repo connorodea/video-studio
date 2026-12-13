@@ -1247,6 +1247,40 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             },
         )
 
+    # Auto-reframe (VS-07-004)
+    if path == "/v1/reframe/status":
+        return httpx.Response(
+            200,
+            json={
+                "available": True,
+                "ffmpeg": True,
+                "ffprobe": True,
+                "default_detector": "builtin_skin_speaker",
+                "default_output_resolution": [1080, 1920],
+                "default_fps": 30,
+                "detectors": {
+                    "mediapipe": {"available": False, "license": "Apache-2.0", "detail": "not installed"},
+                    "builtin": {"available": True, "license": "internal", "detail": "built-in"},
+                },
+            },
+        )
+    if path == "/v1/reframe":
+        return httpx.Response(202 if method == "POST" else 200, json=job_obj if method == "POST" else [job_obj])
+    if path.startswith("/v1/reframe/"):
+        if path.endswith("/verify"):
+            return httpx.Response(200, json={"reframe": {"mode": "face_tracked", "fallback_center_crop": False}})
+        if "/files/" in path:
+            return httpx.Response(200, content=b"reframed-mp4-bytes")
+        return httpx.Response(
+            200,
+            json={
+                **job_obj,
+                "reframe": {"mode": "face_tracked", "fallback_center_crop": False},
+                "verify": {"reframe": {"mode": "face_tracked", "fallback_center_crop": False}},
+                "files": {"output.mp4": "http://test/v1/media/tok"},
+            },
+        )
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -1938,6 +1972,16 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ),
     ("magic-clips list", lambda f: ["magic-clips", "list", "--json"]),
     ("magic-clips show", lambda f: ["magic-clips", "show", "22222222-2222-4222-8222-222222222222", "--json"]),
+    # Auto-reframe (VS-07-004)
+    ("reframe status", lambda f: ["reframe", "status", "--json"]),
+    ("reframe create", lambda f: ["reframe", "create", "--upload-id", "u1", "--json"]),
+    ("reframe list", lambda f: ["reframe", "list", "--json"]),
+    ("reframe show", lambda f: ["reframe", "show", "j1", "--json"]),
+    ("reframe verify", lambda f: ["reframe", "verify", "j1", "--json"]),
+    (
+        "reframe download",
+        lambda f: ["reframe", "download", "j1", "-o", str(f["tmp"] / "rf.mp4"), "--yes", "--json"],
+    ),
 ]
 
 
