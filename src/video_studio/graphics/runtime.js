@@ -411,9 +411,9 @@
     };
   }
 
-  // Called by capture.mjs once per integer frame with (frame, fps), or legacy (tSeconds).
+  // Called by capture.mjs once per frame with tSeconds = frame / fps, or explicitly with (frame, fps).
   window.__vsCurrentFrame = 0;
-  window.__vsFps = 30;
+  window.__vsFps = __VS_FPS__;
   window.__vsSeekFrame = async (frameOrSeconds, fps) => {
     let frame = null;
     let tSeconds;
@@ -424,6 +424,18 @@
       window.__vsCurrentFrame = frame;
       window.__vsFps = fps;
       seed = _frameSeed(frame);
+    } else if (typeof window.__vsFps === "number" && Number.isFinite(window.__vsFps) && window.__vsFps > 0) {
+      const candidate = Math.round(frameOrSeconds * window.__vsFps);
+      if (Math.abs(candidate / window.__vsFps - frameOrSeconds) <= 1e-9) {
+        frame = candidate;
+        virtualMs = (frame * 1000) / window.__vsFps;
+        tSeconds = frame / window.__vsFps;
+        window.__vsCurrentFrame = frame;
+        seed = _frameSeed(frame);
+      } else {
+        tSeconds = frameOrSeconds;
+        virtualMs = tSeconds * 1000;
+      }
     } else {
       tSeconds = frameOrSeconds;
       virtualMs = tSeconds * 1000;

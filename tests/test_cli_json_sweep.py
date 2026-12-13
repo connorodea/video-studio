@@ -609,6 +609,28 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
 
     # Creative remote
     if path.startswith("/v1/creative/"):
+        if path == "/v1/creative/renders/benchmark":
+            return httpx.Response(
+                200,
+                json={
+                    "width": 1080,
+                    "height": 1920,
+                    "fps": 30,
+                    "frames": 300,
+                    "duration_s": 10.0,
+                    "chunk_frames": 90,
+                    "chunk_count": 4,
+                    "concurrency": 4,
+                    "serial_elapsed_s": 4.0,
+                    "parallel_elapsed_s": 1.5,
+                    "concat_elapsed_s": 0.02,
+                    "speedup": 2.667,
+                    "frame_count_match": True,
+                    "frame_hashes_identical": True,
+                    "seam_frames": [90, 180, 270],
+                    "seam_hashes_identical": True,
+                },
+            )
         if path == "/v1/creative/elements":
             return httpx.Response(200, json={"items": [], "total": 0})
         if path == "/v1/creative/batches":
