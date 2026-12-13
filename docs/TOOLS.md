@@ -34,3 +34,16 @@ All tools below run locally on CPU using `video_studio.render._ffmpeg`, `video_s
 | `video-diff` | video | Measures per-frame SSIM and PSNR between two videos, writes a JSON quality report, and optionally renders an amplified difference heatmap MP4. |
 
 > **Note on GIF, green-screen, and safe-zone tools:** Palette GIF export, green-screen caption export, and 9:16 platform safe-zone checks are owned by the dedicated VS-08-009 (`export_formats`) and VS-09-005 (`public_tools`) tracks rather than duplicated in `video_basic.py`.
+
+## Image Tools (`video_studio.tools.image_basic`)
+
+Pure-CPU Pillow/NumPy image utilities (no GPU or paid external APIs):
+
+| Tool | Category | Description |
+|---|---|---|
+| `social-resize` | image | Resize an image to Instagram, TikTok, YouTube, X, LinkedIn, or Pinterest presets (or custom dimensions) using `fit`, `fill`, or saliency `smart-crop`. |
+| `checkerboard` | image | Generate a checkerboard pattern image with configurable canvas dimensions, square pitch, and two alternating colors including alpha transparency. |
+| `color-extract` | image | Extract a deterministic k-means dominant color palette with hex/RGB/percentages plus a labeled palette swatch PNG. |
+| `coordinate-find` | image | Locate pixel and normalized percent coordinates (with bounding boxes and match scores) of a target RGB color or template patch inside an image. |
+| `speech-bubble` | image | Draw a speech or thought bubble with an angled tail and auto-wrapped text on an input image or transparent canvas. |
+| `image-board` | image | Compose multiple input images into a grid moodboard with configurable columns, tile dimensions, gutters, padding, rounded corners, optional header title, and per-tile captions. |

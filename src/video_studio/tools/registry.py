@@ -16,6 +16,12 @@ TOOLS: dict[str, str] = {
     "audio-separate": "video_studio.tools.video_basic:AudioSeparateTool",
     "color-correct": "video_studio.tools.video_basic:ColorCorrectTool",
     "video-diff": "video_studio.tools.video_basic:VideoDiffTool",
+    "social-resize": "video_studio.tools.image_basic:SocialResizeTool",
+    "checkerboard": "video_studio.tools.image_basic:CheckerboardTool",
+    "color-extract": "video_studio.tools.image_basic:ColorExtractTool",
+    "coordinate-find": "video_studio.tools.image_basic:CoordinateFindTool",
+    "speech-bubble": "video_studio.tools.image_basic:SpeechBubbleTool",
+    "image-board": "video_studio.tools.image_basic:ImageBoardTool",
 }
 # fmt: on
 
