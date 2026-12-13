@@ -114,6 +114,8 @@ def test_deploy_monitoring_uptime_and_scripts_target_studio_aividio() -> None:
     wrangler = (ROOT / "deploy" / "uptime-worker" / "wrangler.toml").read_text()
     assert 'TARGET_URL = "https://studio.aividio.com/ready"' in wrangler
     assert "studio@aividio.com" in wrangler
+    assert "studio@aividio.com" in (ROOT / ".env.example").read_text()
+    assert "studio@aividio.com" in (ROOT / ".env.production.example").read_text()
 
 
 def test_operator_docs_have_no_stale_legacy_host_or_contact_emails() -> None:
@@ -124,28 +126,56 @@ def test_operator_docs_have_no_stale_legacy_host_or_contact_emails() -> None:
     assert "https://studio.aividio.com" in (ROOT / "docs" / "CLI.md").read_text()
 
 
-def test_domain_cutover_runbook_covers_dns_tls_server_and_dry_run() -> None:
-    doc = (ROOT / "docs" / "DOMAIN_CUTOVER.md").read_text()
+def test_domain_cutover_runbooks_are_cleanly_split_into_preflight_and_live() -> None:
+    index_doc = (ROOT / "docs" / "DOMAIN_CUTOVER.md").read_text()
+    assert "DOMAIN_CUTOVER_PREFLIGHT.md" in index_doc
+    assert "DOMAIN_CUTOVER_LIVE.md" in index_doc
+    assert "systemctl reload nginx" not in index_doc
+
+    preflight_doc = (ROOT / "docs" / "DOMAIN_CUTOVER_PREFLIGHT.md").read_text()
+    for required in (
+        "100% READ-ONLY",
+        "scripts/domain_cutover_preflight.sh",
+        "--check-host",
+        "vs-security.conf",
+        "promtool",
+        "wrangler deploy --dry-run",
+        "certbot certonly --staging --dry-run",
+        "studio@aividio.com",
+    ):
+        assert required in preflight_doc, f"docs/DOMAIN_CUTOVER_PREFLIGHT.md missing {required!r}"
+    for forbidden in (
+        "[WRITE",
+        "systemctl reload nginx",
+        "docker compose -f compose.prod.yaml up -d",
+    ):
+        assert forbidden not in preflight_doc, f"docs/DOMAIN_CUTOVER_PREFLIGHT.md must not contain {forbidden!r}"
+
+    live_doc = (ROOT / "docs" / "DOMAIN_CUTOVER_LIVE.md").read_text()
     for required in (
         "studio.aividio.com",
         "studio.medicalrxlab.com",
         "aividio.com",
         "301",
-        "certbot",
-        "DRY-RUN",
+        "443",
+        "certbot --nginx",
         "nginx -t",
-        "Rollback",
+        "VS_RESEND_API_KEY",
+        "VS_AUTH_EMAIL_FROM",
+        "VS_ALERT_EMAIL_FROM",
+        "DNS Rollback",
+        "Nginx Rollback",
+        "TLS / Certbot Rollback",
     ):
-        assert required in doc, f"docs/DOMAIN_CUTOVER.md missing {required!r}"
+        assert required in live_doc, f"docs/DOMAIN_CUTOVER_LIVE.md missing {required!r}"
 
 
-def test_domain_cutover_runbook_gates_every_live_write_step() -> None:
-    doc = (ROOT / "docs" / "DOMAIN_CUTOVER.md").read_text()
-    assert "DRY-RUN by default" in doc
+def test_domain_cutover_live_runbook_gates_every_live_write_step() -> None:
+    doc = (ROOT / "docs" / "DOMAIN_CUTOVER_LIVE.md").read_text()
     assert doc.count("[WRITE — owner approval required]") >= 12
     write_verb = re.compile(
         r"^\s*\d+\. (\*\*)?(Add|Create|Install|Update|Copy|Deploy|Issue|Delete|Remove|Reissue|Recreate|Re-run|"
-        r"Re-render|Stage|Snapshot|Once residual|Rollback|Run .*rollback)"
+        r"Re-render|Stage|Snapshot|Ensure|Restore|Run|Once residual|Rollback|If the Cloudflare)"
     )
     for line in doc.splitlines():
         if write_verb.match(line):

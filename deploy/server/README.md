@@ -5,7 +5,7 @@
 | Host | `ssh HetznerVS` (alias `HetznerFF`), 167.233.172.188 |
 | Plan | Hetzner CAX21 (4 ARM vCPU, 8 GB, 80 GB), nbg1, HetznerLR hcloud account |
 | URL | https://studio.aividio.com (Cloudflare DNS, not proxied; legacy https://studio.medicalrxlab.com 301-redirects here) |
-| Apex domain (optional web/marketing) | https://aividio.com, www.aividio.com. See `docs/DOMAIN_CUTOVER.md` for DNS, TLS, and dry-run cutover steps. |
+| Apex domain (optional web/marketing) | https://aividio.com, www.aividio.com. See `docs/DOMAIN_CUTOVER_PREFLIGHT.md` (read-only) and `docs/DOMAIN_CUTOVER_LIVE.md` (owner-gated) for DNS, TLS, and cutover steps. |
 | App dir | `/opt/video-studio`: `compose.prod.yaml`, `vs-deploy.sh`, `.env` (mode 600), `CURRENT_TAG` |
 
 ## How updates reach the server
@@ -28,9 +28,11 @@ keeps the newer schema, so every migration must stay backward compatible with th
    login off.
 3. `/opt/video-studio/.env` from `.env.example` plus `POSTGRES_PASSWORD`, `VS_PUBLIC_BASE_URL`; never in git.
 4. `deploy/server/nginx-video-studio.conf` → `/etc/nginx/sites-available/video-studio` (`__DOMAIN__` set to
-   `studio.aividio.com`, with the legacy `studio.medicalrxlab.com` 301 redirect block intact), then
-   `certbot --nginx -d studio.aividio.com -d studio.medicalrxlab.com`. Add `-d aividio.com -d www.aividio.com`
-   if the apex/www hosts are served from this box (see `docs/DOMAIN_CUTOVER.md`).
+   `studio.aividio.com`, with the legacy `studio.medicalrxlab.com` 301 redirect block intact and
+   `/etc/nginx/snippets/vs-security.conf` installed from `deploy/server/nginx/vs-security.conf`), then
+   `certbot --nginx --cert-name studio.aividio.com -d studio.aividio.com -d studio.medicalrxlab.com`. Add
+   `-d aividio.com -d www.aividio.com` if the apex/www hosts are served from this box (see
+   `docs/DOMAIN_CUTOVER_PREFLIGHT.md` and `docs/DOMAIN_CUTOVER_LIVE.md`, and run `scripts/domain_cutover_preflight.sh`).
 
 ## Operations
 
