@@ -3009,14 +3009,19 @@
       "id": "VS-15-006",
       "title": "Numeric verifier: independently recompute every number shown in a math-explainer",
       "phase": "P12",
-      "status": "Backlog",
+      "status": "In Review",
       "dependencies": [
         "VS-15-005"
       ],
       "todoist_id": "",
       "linear_id": "",
       "needs_decision": false,
-      "evidence": [],
+      "evidence": [
+        "src/video_studio/graphics/math_verify.py: second implementation (complex-exponential kinematics, finite-difference Jacobian, own anchor/easing code; does not import math_model); verify_values recomputes display, readouts, frames, plot, typesets and checks tolerances implied by displayed precision",
+        "src/video_studio/graphics/math_explainer.py: compile_math_explainer verifies the written values.json before returning a SceneSpec (build-time rejection); authored text digit guard re-run inside the verifier so scenes built past pydantic validation are rejected too",
+        "tests/test_graphics_math_verify.py: 18 passed (independence check, model agreement, tampered display/frames/plot/readout/latex/t_ms/extra key/file on disk, mistyped literal bypassing validation, build-time rejection via tampered build, storage tolerance); tests/test_graphics_math_explainer.py: 21 passed + 1 skipped (Chromium render needs web/node_modules)",
+        "docs/MATH_EXPLAINER.md: Numeric verifier section"
+      ],
       "acceptance": [
         "A second implementation (separate code path, not the renderer's) recomputes every displayed value from the scene parameters; any mismatch beyond the tolerance implied by the displayed precision fails the job and names the scene and value",
         "Structural enforcement: a render path that displays a number absent from values.json is rejected at build time of the scene, not caught after the fact",
