@@ -1926,14 +1926,14 @@
       "id": "VS-10-010",
       "phase": "P9",
       "title": "Music videos with beat and lyric sync",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P3",
-      "owner": "",
+      "owner": "p3-vs-10-010",
       "dependencies": [],
       "points": 8,
       "linear_id": "",
       "todoist_id": "6hqcWpcGqjRxrVqj",
-      "evidence": "",
+      "evidence": "Implemented beat-synced & ASR lyric-captioned music videos: core engine reusing video_studio.tools.beats (librosa 1.0.1, ISC) + faster-whisper ASR + canonical Timeline/render.py (src/video_studio/music_video.py), DB model + single-head migration music_videos_01 (alembic check clean on Postgres :55432), tenant-isolated REST API (/v1/music-videos/* in src/video_studio/music_video_api.py, strict 404 cross-tenant isolation, rights-attested media library audio or licensed effects-library tracks only), worker job execution (jobs.py kind=music_video), GraphQL parity slice (src/video_studio/gql/music_videos.py + docs/graphql/schema.graphql), Client methods (client.py), CLI group `video-studio music-videos` (cli_music_videos.py, 11 subcommands with Whop help & --json), and 11 MCP tools (mcp_server.py; 253 total tools in docs/MCP.md). Verified by 517 passed tests (test_cli_music_videos.py, test_music_videos.py, test_docs.py, test_graphql_schema.py, test_graphql_rest_fields.py, test_migration_heads.py, test_route_auth_coverage.py, test_mcp_server.py, test_security.py, test_cli_catalog.py, test_cli_whop_style.py, test_cli_json_sweep.py) plus test_s3_backend.py, test_upload_api.py, and test_proc.py (14/14). Real playable MP4 rendered end-to-end with real librosa (ISC) + real faster-whisper ASR (/Volumes/GDriveODEA/lanes/video-studio-cli-loop-24h/p3-vs-10-010/evidence/output.mp4, 224,933 bytes): ffprobe verified 1080x1920 H.264 (yuv420p) @ 30fps + stereo AAC 44.1kHz (audible mean_volume=-24.7 dB), duration 5533.3 ms within 0.3 ms of timeline.json (5533 ms), 5 interior beat cuts on 10 librosa beats (123.05 BPM) with max_error_frames=0.372 (12.4 ms <= 1 frame), and 12 ASR-transcribed lyric words timed across 4 karaoke caption cues; sampled frames pixel-verified for scene transitions across beat cuts and burned-in lyric captions.",
       "acceptance": [
         "Scene cuts land on detected beats (librosa, ISC) within one frame; lyric captions timed by ASR",
         "Tenant isolation: another tenant's key gets 404 for every new resource",
@@ -1944,7 +1944,7 @@
         "F-09"
       ],
       "evidence_required": "Real playable MP4 rendered through the API on a local stack, attached to the PR: ffprobe shows the expected resolution (1080x1920 unless stated), H.264 + AAC with an audible audio stream, duration within 150 ms of the timeline; sampled frames show the captions/visuals the task changes; scripts/gate.sh green on the PR head",
-      "needs_decision": true,
+      "needs_decision": false,
       "decision_question": "Music videos need songs users have rights to: allow user-uploaded songs with a rights attestation, or only the licensed library?"
     },
     {

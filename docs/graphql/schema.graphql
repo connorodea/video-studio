@@ -164,6 +164,54 @@ type AuthSession {
   current: Boolean!
 }
 
+type BeatAlignment {
+  fps: Int!
+  frameDurationMs: Float!
+  beatCount: Int!
+  cutCount: Int!
+  interiorCutCount: Int!
+  maxErrorFrames: Float!
+  maxErrorMs: Float!
+  withinOneFrame: Boolean!
+}
+
+type BeatAnalysis {
+  engine: String!
+  license: String!
+  librosaVersion: String
+  durationS: Float!
+  sampleRate: Int!
+  tempoBpm: Float!
+  beatCount: Int!
+  beatTimes: [Float!]!
+  onsetStrengthMean: Float!
+  onsetStrengthMax: Float!
+  sections: [BeatSection!]!
+}
+
+type BeatCut {
+  index: Int!
+  startFrame: Int!
+  endFrame: Int!
+  startMs: Int!
+  endMs: Int!
+  durationMs: Int!
+  beatTimeS: Float
+  beatDeltaFrames: Float
+  beatDeltaMs: Float
+  sceneMediaId: String
+  motion: String!
+  transition: String!
+}
+
+type BeatSection {
+  index: Int!
+  startS: Float!
+  endS: Float!
+  durationS: Float!
+  meanEnergy: Float!
+}
+
 type BrollInsertRecord {
   index: Int!
   startMs: Int!
@@ -403,6 +451,31 @@ type JobVersions {
   versions: [JobVersion!]!
 }
 
+type LyricCue {
+  index: Int!
+  text: String!
+  startMs: Int!
+  endMs: Int!
+  durationMs: Int!
+  words: [LyricWord!]!
+}
+
+type LyricWord {
+  text: String!
+  startMs: Int!
+  endMs: Int!
+}
+
+type LyricsData {
+  synced: Boolean!
+  timingSource: String!
+  language: String
+  wordCount: Int!
+  cueCount: Int!
+  words: [LyricWord!]!
+  cues: [LyricCue!]!
+}
+
 type MotionGraphicsScene {
   id: UUID!
   name: String!
@@ -424,6 +497,23 @@ type MotionGraphicsTemplate {
   chromiumAvailable: Boolean!
   license: String!
   example: JSON!
+}
+
+type MusicVideoProject {
+  id: UUID!
+  title: String!
+  audioSourceKind: String!
+  audioMediaId: UUID
+  licensedTrackId: String
+  audioProvenance: JSON!
+  beatAnalysis: BeatAnalysis!
+  beatCuts: [BeatCut!]!
+  alignment: BeatAlignment!
+  lyrics: LyricsData!
+  options: JSON!
+  jobId: UUID
+  createdAt: DateTime!
+  updatedAt: DateTime!
 }
 
 type Mutation {
@@ -465,6 +555,7 @@ type Mutation {
   deleteTrendReport(id: UUID!): Boolean!
   discoverOutliers(queries: [String!]!, perQuery: Int! = 25, minViews: Int! = 100000, shorts: String! = "include"): OutlierReport!
   deleteOutlierReport(id: UUID!): Boolean!
+  deleteMusicVideo(id: UUID!): Boolean!
 }
 
 type OidcConfig {
@@ -723,6 +814,8 @@ type Query {
   outlierReport(id: UUID!): OutlierReport!
   referenceVideo(url: String!): ReferenceMetadata!
   researchQuota: ResearchQuota!
+  musicVideo(id: UUID!): MusicVideoProject!
+  musicVideos(limit: Int! = 50): [MusicVideoProject!]!
 }
 
 type ReferenceMetadata {

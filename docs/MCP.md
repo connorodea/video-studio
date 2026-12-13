@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **347 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **358 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -564,6 +564,22 @@ The server registers **347 tools** (expanded from the original 46). Every REST r
 | `GET /v1/public-tools/artifacts` | `list_public_tool_artifacts` | Covered |
 | `GET /v1/public-tools/artifacts/{artifact_id}` | `get_public_tool_artifact` | Covered |
 | `DELETE /v1/public-tools/artifacts/{artifact_id}` | `delete_public_tool_artifact` | Covered |
+
+### Music Videos (Beat & Lyric Sync)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/music-videos/capabilities` | `music_video_capabilities` | Covered |
+| `GET /v1/music-videos` | `list_music_videos` | Covered |
+| `POST /v1/music-videos` | `create_music_video` | Covered |
+| `GET /v1/music-videos/{music_video_id}` | `get_music_video` | Covered |
+| `PATCH /v1/music-videos/{music_video_id}` | `update_music_video` | Covered |
+| `DELETE /v1/music-videos/{music_video_id}` | `delete_music_video` | Covered |
+| `POST /v1/music-videos/{music_video_id}/analyze` | `analyze_music_video` | Covered |
+| `POST /v1/music-videos/{music_video_id}/sync-lyrics` | `sync_music_video_lyrics` | Covered |
+| `GET /v1/music-videos/{music_video_id}/beats` | `get_music_video_beats` | Covered |
+| `GET /v1/music-videos/{music_video_id}/lyrics` | `get_music_video_lyrics` | Covered |
+| `POST /v1/music-videos/{music_video_id}/render` | `render_music_video` | Covered |
 
 ### Intentionally Excluded Routes
 

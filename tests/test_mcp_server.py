@@ -298,6 +298,19 @@ PUBLIC_TOOLS = {
     "get_public_tool_artifact",
     "delete_public_tool_artifact",
 }
+MUSIC_VIDEO_TOOLS = {
+    "music_video_capabilities",
+    "list_music_videos",
+    "create_music_video",
+    "get_music_video",
+    "update_music_video",
+    "delete_music_video",
+    "analyze_music_video",
+    "sync_music_video_lyrics",
+    "get_music_video_beats",
+    "get_music_video_lyrics",
+    "render_music_video",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -330,6 +343,7 @@ TOOLS = (
     | INTEGRATION_TOOLS
     | INTEL_TOOLS
     | PUBLIC_TOOLS
+    | MUSIC_VIDEO_TOOLS
 )
 
 

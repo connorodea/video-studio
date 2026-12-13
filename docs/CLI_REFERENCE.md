@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **552** `video-studio` commands.
+Auto-generated reference for all **563** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -107,6 +107,7 @@ Global flags work both before and after any subcommand.
 | [`menu`](#menu) | 1 | Open the interactive full-screen app (the default with no command) |
 | [`model3d`](#model3d) | 3 | 3D modeling with Sculta (eval) and Three.js camera shots (shot) |
 | [`motion-graphics`](#motion-graphics) | 11 | Create, preview, and render animated text & diagram motion-graphics scenes |
+| [`music-videos`](#music-videos) | 11 | Music videos with librosa beat-synced cuts and ASR-timed lyric captions |
 | [`pilot`](#pilot) | 1 | [server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md) |
 | [`pilot-register`](#pilot-register) | 1 | [server] Register a verified pilot package as a job and a publication awaiting review |
 | [`post-analytics`](#post-analytics) | 6 | Pull YouTube, TikTok, and Instagram post metrics into A/B experiments and stats |
@@ -4866,6 +4867,190 @@ video-studio motion-graphics validate <spec> --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `spec` | `string` | yes | — | — | Path to spec JSON file, inline JSON object, or '-' for stdin |
+
+
+## music-videos
+
+Music videos with librosa beat-synced cuts and ASR-timed lyric captions
+
+### `video-studio music-videos analyze`
+
+Re-run librosa beat detection and rebuild frame-aligned cuts
+
+```bash
+video-studio music-videos analyze <id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `id` | `string` | yes | — | — | Music video UUID |
+| `--fps` | `integer` | no | — | — | Override frame rate |
+| `--cut-every-n-beats` | `integer` | no | — | — | Override cut cadence |
+| `--start-beat` | `integer` | no | — | — | Override start beat |
+| `--sr` | `integer` | no | `22050` | — | Analysis sample rate in Hz (default 22050) |
+| `--hop-length` | `integer` | no | `512` | — | STFT hop length in samples (default 512) |
+
+### `video-studio music-videos beats`
+
+Show detected beats, frame-exact cuts, and alignment metrics
+
+```bash
+video-studio music-videos beats <id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `id` | `string` | yes | — | — | Music video UUID |
+
+### `video-studio music-videos capabilities`
+
+Check librosa beat detection, ASR lyric sync, and licensed track availability
+
+```bash
+video-studio music-videos capabilities --json
+```
+
+No command-specific arguments.
+
+### `video-studio music-videos create`
+
+Create a beat-synced music video project from rights-attested or licensed audio
+
+```bash
+video-studio music-videos create <title> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `title` | `string` | yes | — | — | Project title (2-500 characters) |
+| `--audio-media-id` | `string` | no | — | — | Rights-attested music item UUID from `video-studio media` |
+| `--licensed-track-id` | `string` | no | — | — | Licensed track ID from `music-videos capabilities` |
+| `--scene-media-id` | `string` | no | — | — | Tenant media library image/clip UUID to cycle across beat cuts (repeatable) |
+| `--fps` | `integer` | no | `30` | — | Output frame rate (12-60, default 30) |
+| `--width` | `integer` | no | `1080` | — | Canvas width (default 1080) |
+| `--height` | `integer` | no | `1920` | — | Canvas height (default 1920) |
+| `--cut-every-n-beats` | `integer` | no | `1` | — | Place a scene cut every N detected beats (1-32) |
+| `--start-beat` | `integer` | no | `0` | — | Zero-based index of the first beat to cut on |
+| `--transition` | `string` | no | `none` | — | Scene cut transition ('none' or xfade name, default 'none') |
+| `--caption-style` | `string` | no | `sweep` | — | Lyric caption style (default 'sweep') |
+| `--caption-font` | `string` | no | — | — | Uploaded caption font UUID |
+| `--caption-emoji`, `--no-caption-emoji` | `boolean` | no | — | — | Enable/disable caption emoji |
+| `--visuals` | `string` | no | `stock` | `stock`, `ai`, `procedural` | Fallback visuals mode |
+| `--lyrics-language` | `string` | no | — | — | ISO language code for ASR lyrics (auto-detect if omitted) |
+| `--max-duration-s` | `number` | no | — | — | Optional maximum duration in seconds (1-600) |
+| `--sync-lyrics` | `boolean` | no | `false` | — | Run ASR lyric transcription immediately on creation |
+
+### `video-studio music-videos delete`
+
+Delete a music video project
+
+```bash
+video-studio music-videos delete <id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `id` | `string` | yes | — | — | Music video UUID |
+| `-y`, `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio music-videos list`
+
+List your music video projects
+
+```bash
+video-studio music-videos list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `50` | — | Maximum items to return (1-100, default 50) |
+
+### `video-studio music-videos lyrics`
+
+Inspect or export ASR-timed lyric captions (json, srt, or vtt)
+
+```bash
+video-studio music-videos lyrics <id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `id` | `string` | yes | — | — | Music video UUID |
+| `--export-format` | `string` | no | `json` | `json`, `srt`, `vtt` | Lyrics output format (default json) |
+| `-o`, `--out` | `string` | no | — | — | Write exported lyrics to this file |
+
+### `video-studio music-videos render`
+
+Queue a beat-synced, ASR-captioned music video render job
+
+```bash
+video-studio music-videos render <id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `id` | `string` | yes | — | — | Music video UUID |
+| `--fps` | `integer` | no | — | — | Override output frame rate |
+| `--cut-every-n-beats` | `integer` | no | — | — | Override cut cadence |
+| `--start-beat` | `integer` | no | — | — | Override start beat |
+| `--transition` | `string` | no | — | — | Override cut transition |
+| `--caption-style` | `string` | no | — | — | Override lyric caption style |
+| `--caption-font` | `string` | no | — | — | Override caption font UUID |
+| `--caption-emoji`, `--no-caption-emoji` | `boolean` | no | — | — | Caption emoji toggle |
+| `--resync-lyrics` | `boolean` | no | `false` | — | Force fresh ASR transcription during render |
+| `--wait`, `--no-wait` | `boolean` | no | `false` | — | Wait for render job to finish |
+| `--download` | `string` | no | — | — | Directory to download rendered files into (requires --wait) |
+
+### `video-studio music-videos show`
+
+Show one music video project
+
+```bash
+video-studio music-videos show <id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `id` | `string` | yes | — | — | Music video UUID |
+
+### `video-studio music-videos sync-lyrics`
+
+Transcribe song audio with ASR for word-timed lyric captions
+
+```bash
+video-studio music-videos sync-lyrics <id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `id` | `string` | yes | — | — | Music video UUID |
+| `--language` | `string` | no | — | — | Optional ISO language hint |
+
+### `video-studio music-videos update`
+
+Update music video beat cadence, visuals, or caption options
+
+```bash
+video-studio music-videos update <id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `id` | `string` | yes | — | — | Music video UUID |
+| `--title` | `string` | no | — | — | New project title |
+| `--scene-media-id` | `string` | no | — | — | Replace scene media UUIDs (repeatable) |
+| `--fps` | `integer` | no | — | — | Output frame rate (12-60) |
+| `--width` | `integer` | no | — | — | Canvas width |
+| `--height` | `integer` | no | — | — | Canvas height |
+| `--cut-every-n-beats` | `integer` | no | — | — | Cut every N detected beats (1-32) |
+| `--start-beat` | `integer` | no | — | — | First beat index |
+| `--transition` | `string` | no | — | — | Transition name ('none' or xfade) |
+| `--caption-style` | `string` | no | — | — | Lyric caption style |
+| `--caption-font` | `string` | no | — | — | Caption font UUID |
+| `--caption-emoji`, `--no-caption-emoji` | `boolean` | no | — | — | Caption emoji toggle |
+| `--visuals` | `string` | no | — | `stock`, `ai`, `procedural` | Fallback visuals mode |
+| `--lyrics-language` | `string` | no | — | — | ASR language code |
+| `--max-duration-s` | `number` | no | — | — | Max duration in seconds |
 
 
 ## pilot

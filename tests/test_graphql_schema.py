@@ -34,6 +34,7 @@ def test_every_slice_is_mounted_on_the_root_types():
         "dialogues",
         "motion_graphics",
         "intel",
+        "music_videos",
     )
     sdl = str(build_schema())
     queries = _root_fields(sdl, "Query")
@@ -60,6 +61,8 @@ def test_every_slice_is_mounted_on_the_root_types():
         "outlierReport",
         "referenceVideo",
         "researchQuota",
+        "musicVideo",
+        "musicVideos",
     } <= queries
     mutations = _root_fields(sdl, "Mutation")
     assert {
@@ -82,6 +85,7 @@ def test_every_slice_is_mounted_on_the_root_types():
         "deleteTrendReport",
         "discoverOutliers",
         "deleteOutlierReport",
+        "deleteMusicVideo",
     } <= mutations
 
 
