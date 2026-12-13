@@ -952,6 +952,11 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("delete_motion_graphics_scene", {}, "scene_id"),
         ("preview_motion_graphics_scene", {}, "scene_id"),
         ("render_motion_graphics_scene", {}, "scene_id"),
+        # Owner-attested YouTube & social link imports (VS-09-007)
+        ("get_link_import", {}, "import_id"),
+        ("get_link_import_provenance", {}, "import_id"),
+        ("caption_link_import", {}, "import_id"),
+        ("delete_link_import", {}, "import_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

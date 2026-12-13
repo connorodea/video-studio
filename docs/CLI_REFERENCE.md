@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **542** `video-studio` commands.
+Auto-generated reference for all **550** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -99,6 +99,7 @@ Global flags work both before and after any subcommand.
 | [`intel`](#intel) | 12 | Trend and idea research from official APIs: trends, outliers, reference, quota, youtube-key |
 | [`jobs`](#jobs) | 6 | List recent jobs, edit/translate captions, or stream live events (`jobs events ID`) |
 | [`keys`](#keys) | 4 | List, create, revoke or rotate this tenant's API keys |
+| [`link-imports`](#link-imports) | 8 | Owner-attested YouTube & social video link imports with stored provenance |
 | [`login`](#login) | 1 | Save API URL and key, or sign in with --email |
 | [`logout`](#logout) | 1 | Log out and remove saved CLI credentials |
 | [`magic-clips`](#magic-clips) | 3 | Turn an uploaded long video into scored vertical captioned Shorts (POST/GET /v1/clips) |
@@ -4405,6 +4406,129 @@ video-studio keys rotate --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `--yes` | `boolean` | no | `false` | — | do not ask |
+
+
+## link-imports
+
+Owner-attested YouTube & social video link imports with stored provenance
+
+### `video-studio link-imports caption`
+
+Queue a 9:16 captioned render job from a succeeded link import
+
+```bash
+video-studio link-imports caption <import-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `IMPORT_ID` | `string` | yes | — | — | Link import UUID |
+| `--style` | `string` | no | — | — | Caption style preset (e.g. pop, classic, bold) |
+| `--aspect` | `string` | no | — | `9:16`, `4:5`, `1:1`, `16:9`, `original` | Output aspect ratio (default: 9:16) |
+| `--hook-text` | `string` | no | — | — | Optional opening hook title |
+| `--language` | `string` | no | — | — | Optional ISO 639-1 language code |
+| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header for safe retries |
+| `--wait` | `boolean` | no | `false` | — | Wait for the caption render job to finish |
+| `--wait-timeout` | `integer` | no | `600` | — | Wait timeout in seconds (default: 600) |
+| `--download` | `string` | no | — | — | Download finished artifacts into DIR after --wait |
+
+### `video-studio link-imports create`
+
+Queue a rights-attested video link import (POST /v1/link-imports)
+
+```bash
+video-studio link-imports create https://example.com/media.mp4 --rights-statement <rights-statement> --attested-by <attested-by> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `URL` | `string` | yes | — | — | Public HTTPS YouTube, social, or direct media URL |
+| `--rights-attested` | `boolean` | no | `false` | — | Explicitly confirm you own or hold rights to import and process this video (required) |
+| `--rights-statement` | `string` | yes | — | — | Explicit rights attestation statement stored as provenance (10-1000 chars) |
+| `--attested-by` | `string` | yes | — | — | Name, email, or handle of the person making the attestation |
+| `--license-basis` | `string` | no | `owner` | `owner`, `authorized-license`, `public-domain`, `creative-commons` | Rights basis recorded in provenance (default: owner) |
+| `--attested-at` | `string` | no | — | — | Optional timezone-aware ISO-8601 attestation timestamp |
+| `--attribution` | `string` | no | — | — | Optional creator/owner attribution recorded in provenance |
+| `--filename` | `string` | no | — | — | Optional filename hint (with extension for direct links) |
+| `--create-project` | `boolean` | no | `false` | — | Also create a Studio project when import succeeds |
+| `--name` | `string` | no | — | — | Optional Studio project name (when --create-project is set) |
+| `--folder` | `string` | no | `/` | — | Studio project folder (default: /) |
+| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header for safe retries |
+| `--wait` | `boolean` | no | `false` | — | Wait for the import job to finish |
+| `--wait-timeout` | `integer` | no | `300` | — | Wait timeout in seconds (default: 300) |
+
+### `video-studio link-imports delete`
+
+Delete one tenant-owned link import (DELETE /v1/link-imports/{id})
+
+```bash
+video-studio link-imports delete <import-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `IMPORT_ID` | `string` | yes | — | — | Link import UUID |
+| `--yes` | `boolean` | no | `false` | — | Skip interactive confirmation |
+
+### `video-studio link-imports inspect`
+
+Validate a link against SSRF, HTTPS, and platform policy without downloading
+
+```bash
+video-studio link-imports inspect https://example.com/media.mp4 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `URL` | `string` | yes | — | — | Public HTTPS YouTube, social, or direct media URL |
+
+### `video-studio link-imports list`
+
+List this tenant's link imports (GET /v1/link-imports)
+
+```bash
+video-studio link-imports list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--status` | `string` | no | — | `queued`, `running`, `succeeded`, `failed`, `cancelled` | Filter by import status |
+| `--platform` | `string` | no | — | `youtube`, `tiktok`, `instagram`, `x`, `vimeo`, `linkedin`, `reddit`, `twitch`, `facebook`, `direct` | Filter by platform |
+| `--limit` | `integer` | no | `50` | — | Maximum records to return (1-100, default: 50) |
+
+### `video-studio link-imports platforms`
+
+List supported platforms, rights policy, and tenant plan limits
+
+```bash
+video-studio link-imports platforms --json
+```
+
+No command-specific arguments.
+
+### `video-studio link-imports provenance`
+
+Inspect stored rights attestation and provenance for a link import
+
+```bash
+video-studio link-imports provenance <import-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `IMPORT_ID` | `string` | yes | — | — | Link import UUID |
+
+### `video-studio link-imports show`
+
+Inspect one tenant-owned link import (GET /v1/link-imports/{id})
+
+```bash
+video-studio link-imports show <import-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `IMPORT_ID` | `string` | yes | — | — | Link import UUID |
 
 
 ## login

@@ -4172,6 +4172,108 @@ def build_server(
         """Inspect this tenant's daily YouTube Data API quota usage and key source (GET /v1/intel/quota)."""
         return make_client().intel_quota()
 
+    # ---------- owner-attested YouTube & social link imports (VS-09-007) ----------
+
+    @server.tool()
+    def list_link_import_platforms() -> dict:
+        """List supported YouTube/social link-import platforms, rights policy, and tenant plan limits."""
+        return make_client().link_import_platforms()
+
+    @server.tool()
+    def inspect_link_import(url: Annotated[str, Field(min_length=1, max_length=2048)]) -> dict:
+        """Validate a video link against HTTPS, SSRF public-IP, and platform rules without downloading."""
+        return make_client().link_import_inspect(url)
+
+    @server.tool()
+    def create_link_import(
+        url: Annotated[str, Field(min_length=1, max_length=2048)],
+        rights_attested: bool,
+        rights_statement: Annotated[str, Field(min_length=10, max_length=1000)],
+        attested_by: Annotated[str, Field(min_length=1, max_length=160)],
+        license_basis: Literal["owner", "authorized-license", "public-domain", "creative-commons"] = "owner",
+        attested_at: str | None = None,
+        attribution: str | None = None,
+        filename: str | None = None,
+        create_project: bool = False,
+        name: str | None = None,
+        folder: str = "/",
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a rights-attested YouTube or social video link import (POST /v1/link-imports)."""
+        return make_client().link_import_create(
+            url,
+            rights_attested=rights_attested,
+            rights_statement=rights_statement,
+            attested_by=attested_by,
+            license_basis=license_basis,
+            attested_at=attested_at,
+            attribution=attribution,
+            filename=filename,
+            create_project=create_project,
+            name=name,
+            folder=folder,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def list_link_imports(
+        status: Literal["queued", "running", "succeeded", "failed", "cancelled"] | None = None,
+        platform: Literal[
+            "youtube",
+            "tiktok",
+            "instagram",
+            "x",
+            "vimeo",
+            "linkedin",
+            "reddit",
+            "twitch",
+            "facebook",
+            "direct",
+        ]
+        | None = None,
+        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+    ) -> list[dict]:
+        """List this tenant's link imports, newest first (GET /v1/link-imports)."""
+        return make_client().link_imports(status=status, platform=platform, limit=limit)
+
+    @server.tool()
+    def get_link_import(import_id: str) -> dict:
+        """Inspect one tenant-owned link import (GET /v1/link-imports/{id})."""
+        return make_client().link_import(_validate_uuid(import_id, "import_id"))
+
+    @server.tool()
+    def get_link_import_provenance(import_id: str) -> dict:
+        """Inspect stored rights attestation statement and canonical provenance for a link import."""
+        return make_client().link_import_provenance(_validate_uuid(import_id, "import_id"))
+
+    @server.tool()
+    def caption_link_import(
+        import_id: str,
+        style: str | None = None,
+        aspect: Literal["9:16", "4:5", "1:1", "16:9", "original"] | None = None,
+        hook_text: str | None = None,
+        language: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a 9:16 captioned render job from a succeeded link import, propagating its provenance."""
+        captions = {
+            k: v
+            for k, v in {"style": style, "aspect": aspect, "hook_text": hook_text, "language": language}.items()
+            if v is not None
+        }
+        return make_client().link_import_caption(
+            _validate_uuid(import_id, "import_id"),
+            captions=captions or None,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def delete_link_import(import_id: str) -> dict:
+        """Soft-delete one tenant-owned link import (DELETE /v1/link-imports/{id})."""
+        iid = _validate_uuid(import_id, "import_id")
+        make_client().link_import_delete(iid)
+        return {"deleted": True, "import_id": iid}
+
     return server
 
 

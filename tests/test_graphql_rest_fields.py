@@ -22,6 +22,8 @@ from video_studio import (
     channel_api,
     intel_api,
     intel_service,
+    link_import,
+    link_import_api,
     motion_graphics_api,
     publication_api,
     research_api,
@@ -32,6 +34,12 @@ from video_studio.gql.assets import Asset, BrollLayout, BrollManifest
 from video_studio.gql.channels import Channel, ChannelQuery, Publication
 from video_studio.gql.intel import OutlierReport, ReferenceMetadata, ResearchQuota, TrendReport
 from video_studio.gql.jobs import Job
+from video_studio.gql.link_imports import (
+    LinkImportInspectResult,
+    LinkImportPlatforms,
+    LinkImportProvenance,
+    LinkImportRecord,
+)
 from video_studio.gql.motion_graphics import MotionGraphicsScene, MotionGraphicsTemplate
 from video_studio.gql.research import ClaimAudit, OriginalityReport, ResearchSource, ResearchSourceDetail
 from video_studio.gql.usage import (
@@ -837,3 +845,77 @@ def test_intel_graphql_types_ignore_extra_rest_fields():
         )
     )
     assert quota.units_left == 290
+
+
+def test_link_import_graphql_mappers_tolerate_future_rest_fields():
+    class FutureLimitsOut(link_import_api.LinkImportLimitsOut):
+        future_field: str = "added later"
+
+    class FuturePlatformsOut(link_import_api.LinkImportPlatformsOut):
+        future_field: str = "added later"
+
+    class FutureInspectOut(link_import_api.LinkImportInspectOut):
+        future_field: str = "added later"
+
+    class FutureLinkImportOut(link_import_api.LinkImportOut):
+        future_field: str = "added later"
+
+    class FutureProvenanceOut(link_import_api.LinkImportProvenanceOut):
+        future_field: str = "added later"
+
+    limits = FutureLimitsOut(plan="pro", max_video_bytes=1024, max_video_seconds=600)
+    platforms = LinkImportPlatforms.of(
+        FuturePlatformsOut(
+            platforms=list(link_import.PLATFORM_SPECS),
+            license_bases=list(link_import.LICENSE_BASES),
+            limits=limits,
+        )
+    )
+    assert platforms.limits.plan == "pro"
+    assert platforms.rights_attestation_required is True
+
+    inspected = LinkImportInspectResult.of(
+        FutureInspectOut(
+            url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            platform="youtube",
+            downloader="yt-dlp",
+            external_video_id="dQw4w9WgXcQ",
+            limits=limits,
+        )
+    )
+    assert inspected.platform == "youtube"
+
+    iid = uuid.uuid4()
+    rec = LinkImportRecord.of(
+        FutureLinkImportOut(
+            id=iid,
+            platform="youtube",
+            source_url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            downloader="yt-dlp",
+            rights_attested=True,
+            rights_statement="I own the copyright to this video and authorize import.",
+            license_basis="owner",
+            attested_by="creator@example.com",
+            attested_at=NOW,
+            provenance={"source": "link_import:youtube"},
+            status="succeeded",
+            created_at=NOW,
+        )
+    )
+    assert rec.id == iid and rec.rights_attested is True
+
+    prov = LinkImportProvenance.of(
+        FutureProvenanceOut(
+            link_import_id=iid,
+            platform="youtube",
+            source_url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            downloader="yt-dlp",
+            rights_attested=True,
+            rights_statement="I own the copyright to this video and authorize import.",
+            license_basis="owner",
+            attested_by="creator@example.com",
+            attested_at=NOW,
+            provenance={"source": "link_import:youtube"},
+        )
+    )
+    assert prov.link_import_id == iid and prov.drm_checked is True

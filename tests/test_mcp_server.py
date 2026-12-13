@@ -287,6 +287,16 @@ INTEL_TOOLS = {
     "inspect_reference_video",
     "get_research_quota",
 }
+LINK_IMPORT_TOOLS = {
+    "list_link_import_platforms",
+    "inspect_link_import",
+    "create_link_import",
+    "list_link_imports",
+    "get_link_import",
+    "get_link_import_provenance",
+    "caption_link_import",
+    "delete_link_import",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -318,6 +328,7 @@ TOOLS = (
     | GALLERY_TOOLS
     | INTEGRATION_TOOLS
     | INTEL_TOOLS
+    | LINK_IMPORT_TOOLS
 )
 
 

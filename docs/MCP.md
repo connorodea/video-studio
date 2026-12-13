@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **338 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **346 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -550,6 +550,19 @@ The server registers **338 tools** (expanded from the original 46). Every REST r
 | `DELETE /v1/intel/outliers/{report_id}` | `delete_outlier_report` | Covered |
 | `GET /v1/intel/reference` | `inspect_reference_video` | Covered |
 | `GET /v1/intel/quota` | `get_research_quota` | Covered |
+
+### Owner-Attested YouTube & Social Link Imports
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/link-imports/platforms` | `list_link_import_platforms` | Covered |
+| `POST /v1/link-imports/inspect` | `inspect_link_import` | Covered |
+| `POST /v1/link-imports` | `create_link_import` | Covered |
+| `GET /v1/link-imports` | `list_link_imports` | Covered |
+| `GET /v1/link-imports/{import_id}` | `get_link_import` | Covered |
+| `GET /v1/link-imports/{import_id}/provenance` | `get_link_import_provenance` | Covered |
+| `POST /v1/link-imports/{import_id}/caption` | `caption_link_import` | Covered |
+| `DELETE /v1/link-imports/{import_id}` | `delete_link_import` | Covered |
 
 ### Intentionally Excluded Routes
 

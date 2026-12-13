@@ -1603,6 +1603,57 @@ class ResearchSource(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class LinkImport(Base):
+    """Owner-attested YouTube or social video link import with stored provenance (VS-09-007)."""
+
+    __tablename__ = "link_imports"
+    __table_args__ = (
+        CheckConstraint("rights_attested = true", name="rights_attested_true"),
+        CheckConstraint(
+            "license_basis IN ('owner', 'authorized-license', 'public-domain', 'creative-commons')",
+            name="valid_license_basis",
+        ),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')",
+            name="valid_status",
+        ),
+        Index("ix_link_imports_tenant_created", "tenant_id", "created_at"),
+        Index("ix_link_imports_tenant_upload", "tenant_id", "upload_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
+    upload_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("uploads.id", ondelete="SET NULL"), index=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("studio_projects.id", ondelete="SET NULL"), index=True
+    )
+    platform: Mapped[str] = mapped_column(String(32))
+    source_url: Mapped[str] = mapped_column(Text)
+    external_video_id: Mapped[str | None] = mapped_column(String(128))
+    source_title: Mapped[str | None] = mapped_column(String(300))
+    source_author: Mapped[str | None] = mapped_column(String(200))
+    filename: Mapped[str | None] = mapped_column(String(200))
+    downloader: Mapped[str] = mapped_column(String(32), default="http", server_default="http")
+    rights_attested: Mapped[bool] = mapped_column(Boolean)
+    rights_statement: Mapped[str] = mapped_column(Text)
+    license_basis: Mapped[str] = mapped_column(String(32), default="owner", server_default="owner")
+    attested_by: Mapped[str] = mapped_column(String(160))
+    attested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attribution: Mapped[str | None] = mapped_column(String(200))
+    provenance: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=dict)
+    status: Mapped[str] = mapped_column(String(16), default="queued", server_default="queued", index=True)
+    error: Mapped[str | None] = mapped_column(Text)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

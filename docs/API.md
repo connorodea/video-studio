@@ -4330,3 +4330,63 @@ Responses: `200` — `ResearchQuota`; `401` — unauthorized.
 Store a tenant-owned YouTube Data API v3 key (sealed at rest with AES-256-GCM bound to the tenant UUID), or pass `{"api_key": null}` to clear it. The key is never returned or logged.
 
 Responses: `204` — stored or cleared; `401` — unauthorized; `422` — invalid key format; `503` — key could not be sealed.
+
+## Owner-attested YouTube and social link imports (VS-09-007)
+
+Import video from a YouTube, TikTok, Instagram, X, Vimeo, LinkedIn, Reddit, Twitch, Facebook, or direct HTTPS media link **only** for content the tenant states they own or hold rights to import and process. Every import enforces server-side rights attestation (`rights_attested: true`, `rights_statement` 10–1000 chars, `attested_by`, `license_basis`), an HTTPS public-IP SSRF guard (`netguard.public_addresses`), dynamic per-plan size and duration limits, and a strict no-DRM circumvention rule. The attestation statement is persisted in PostgreSQL (`link_imports`), returned via `/provenance`, written to `provenance.json`, and propagated into `timeline.json` when the imported video is captioned. Another tenant's key always receives `404`.
+
+### `GET /v1/link-imports/platforms`
+
+List supported platforms, URL hosts, downloader modes (`yt-dlp` for owner-attested social platforms, pinned-IP `http` for direct HTTPS media links), policy flags (`rights_attestation_required: true`, `drm_circumvention_allowed: false`, `ssrf_guard_enabled: true`), and the authenticated tenant's dynamic plan limits (`max_video_bytes`, `max_video_seconds`).
+
+Responses: `200` — `LinkImportPlatformsOut`; `401` — unauthorized.
+
+### `POST /v1/link-imports/inspect`
+
+Validate a link against HTTPS, SSRF public-IP DNS resolution, and single-video platform rules without downloading media.
+
+Request body (`application/json`, required): `url` (public HTTPS URL, max 2048 chars).
+
+Responses: `200` — `LinkImportInspectOut`; `401` — unauthorized; `422` — invalid URL, plain HTTP, embedded credentials, playlist URL, or private/loopback/link-local SSRF address.
+
+### `POST /v1/link-imports`
+
+Queue a rights-attested video link import job (`kind: "link_import"`). Supports `Idempotency-Key` (replaying with a different request returns `409`).
+
+Request body (`application/json`, required): `url` (public HTTPS URL), `rights_attested` (must be explicitly `true`), `rights_statement` (10–1000 chars stating ownership or rights, stored as immutable provenance), `attested_by` (non-empty string, max 160 chars), optional `license_basis` (`owner` | `authorized-license` | `public-domain` | `creative-commons`, default `owner`), optional timezone-aware `attested_at`, `attribution`, `filename`, `create_project` (boolean), `name`, and `folder`.
+
+Responses: `202` — `LinkImportOut`; `401` — unauthorized; `409` — idempotency conflict; `422` — missing/false rights attestation, invalid statement, SSRF violation, or bad URL; `429` — quota or concurrency limit reached.
+
+### `GET /v1/link-imports`
+
+List this tenant's link imports, newest first.
+
+Parameters: optional query `status` (`queued` | `running` | `succeeded` | `failed` | `cancelled`), `platform`, `limit` (1–100, default `50`).
+
+Responses: `200` — array of `LinkImportOut`; `401` — unauthorized; `422` — invalid filter.
+
+### `GET /v1/link-imports/{import_id}`
+
+Inspect one tenant-owned link import, including its status, `job_id`, `upload_id`, `project_id`, verified media metadata, and stored provenance.
+
+Responses: `200` — `LinkImportOut`; `401` — unauthorized; `404` — unknown, deleted, or cross-tenant import.
+
+### `GET /v1/link-imports/{import_id}/provenance`
+
+Inspect the recorded rights attestation statement (`rights_attested`, `rights_statement`, `license_basis`, `attested_by`, `attested_at`, `attribution`), DRM check status (`drm_checked`), source URL/platform, and verified SHA-256 digest.
+
+Responses: `200` — `LinkImportProvenanceOut`; `401` — unauthorized; `404` — unknown, deleted, or cross-tenant import.
+
+### `POST /v1/link-imports/{import_id}/caption`
+
+Queue a 9:16 captioned render job (`POST /v1/jobs` with `source_upload_id`) from a succeeded link import. The render pipeline embeds the link import's recorded rights attestation statement in `timeline.json` and writes `provenance.json` alongside `output.mp4`. Supports `Idempotency-Key`.
+
+Request body (`application/json`, optional fields): `captions` (`CaptionOptions`), `webhook_url`, `webhook_events`.
+
+Responses: `202` — `JobOut`; `401` — unauthorized; `404` — unknown, deleted, or cross-tenant import; `409` — link import has not succeeded yet or idempotency conflict; `422` — invalid caption options; `429` — quota or concurrency limit reached.
+
+### `DELETE /v1/link-imports/{import_id}`
+
+Soft-delete a tenant-owned link import once it is no longer queued or running.
+
+Responses: `204` — deleted; `401` — unauthorized; `404` — unknown, deleted, or cross-tenant import; `409` — link import is still queued or running.

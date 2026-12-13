@@ -403,6 +403,104 @@ type JobVersions {
   versions: [JobVersion!]!
 }
 
+type LinkImportCaptionJob {
+  id: UUID!
+  topic: String!
+  template: String!
+  status: String!
+  progress: Float!
+  sourceUploadId: UUID
+  createdAt: DateTime!
+}
+
+type LinkImportInspectResult {
+  url: String!
+  platform: String!
+  downloader: String!
+  externalVideoId: String
+  ssrfChecked: Boolean!
+  rightsAttestationRequired: Boolean!
+  drmCircumventionAllowed: Boolean!
+  limits: LinkImportLimits!
+}
+
+type LinkImportLimits {
+  plan: String!
+  maxVideoBytes: Int!
+  maxVideoSeconds: Int!
+}
+
+type LinkImportPlatform {
+  id: String!
+  label: String!
+  hosts: [String!]!
+  downloader: String!
+  requiresRightsAttestation: Boolean!
+  drmCircumventionAllowed: Boolean!
+  notes: String!
+}
+
+type LinkImportPlatforms {
+  platforms: [LinkImportPlatform!]!
+  licenseBases: [String!]!
+  rightsAttestationRequired: Boolean!
+  drmCircumventionAllowed: Boolean!
+  ssrfGuardEnabled: Boolean!
+  limits: LinkImportLimits!
+}
+
+type LinkImportProvenance {
+  linkImportId: UUID!
+  uploadId: UUID
+  platform: String!
+  sourceUrl: String!
+  externalVideoId: String
+  sourceTitle: String
+  sourceAuthor: String
+  downloader: String!
+  drmChecked: Boolean!
+  rightsAttested: Boolean!
+  rightsStatement: String!
+  licenseBasis: String!
+  attestedBy: String!
+  attestedAt: DateTime!
+  attribution: String
+  sha256: String
+  sizeBytes: Int
+  durationMs: Int
+  provenance: JSON!
+}
+
+type LinkImportRecord {
+  id: UUID!
+  jobId: UUID
+  uploadId: UUID
+  projectId: UUID
+  platform: String!
+  sourceUrl: String!
+  externalVideoId: String
+  sourceTitle: String
+  sourceAuthor: String
+  filename: String
+  downloader: String!
+  rightsAttested: Boolean!
+  rightsStatement: String!
+  licenseBasis: String!
+  attestedBy: String!
+  attestedAt: DateTime!
+  attribution: String
+  provenance: JSON!
+  status: String!
+  error: String
+  sizeBytes: Int
+  durationMs: Int
+  width: Int
+  height: Int
+  sha256: String
+  createdAt: DateTime!
+  completedAt: DateTime
+}
+
 type MotionGraphicsScene {
   id: UUID!
   name: String!
@@ -465,6 +563,10 @@ type Mutation {
   deleteTrendReport(id: UUID!): Boolean!
   discoverOutliers(queries: [String!]!, perQuery: Int! = 25, minViews: Int! = 100000, shorts: String! = "include"): OutlierReport!
   deleteOutlierReport(id: UUID!): Boolean!
+  inspectLinkImport(url: String!): LinkImportInspectResult!
+  createLinkImport(url: String!, rightsAttested: Boolean!, rightsStatement: String!, attestedBy: String!, licenseBasis: String! = "owner", attestedAt: DateTime = null, attribution: String = null, filename: String = null, createProject: Boolean! = false, name: String = null, folder: String! = "/", idempotencyKey: String = null): LinkImportRecord!
+  captionLinkImport(id: UUID!, style: String = null, aspect: String = null, idempotencyKey: String = null): LinkImportCaptionJob!
+  deleteLinkImport(id: UUID!): Boolean!
 }
 
 type OidcConfig {
@@ -723,6 +825,10 @@ type Query {
   outlierReport(id: UUID!): OutlierReport!
   referenceVideo(url: String!): ReferenceMetadata!
   researchQuota: ResearchQuota!
+  linkImportPlatforms: LinkImportPlatforms!
+  linkImports(status: String = null, platform: String = null, limit: Int! = 50): [LinkImportRecord!]!
+  linkImport(id: UUID!): LinkImportRecord!
+  linkImportProvenance(id: UUID!): LinkImportProvenance!
 }
 
 type ReferenceMetadata {
