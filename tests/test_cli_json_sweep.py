@@ -1827,6 +1827,70 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
                 "sources_checked_count": 0,
             },
         )
+    # Repeatable Playwright demo capture (VS-12-006)
+    if path == "/v1/demo-captures/fixture":
+        return httpx.Response(
+            200,
+            json={
+                "seed": 42,
+                "workspace_name": "Northstar Studio",
+                "operator_email": "demo@synthetic.invalid",
+                "projects": [],
+                "ui_elements": [],
+            },
+        )
+    if path == "/v1/demo-captures/script":
+        return httpx.Response(200, json={"script": "// demo.mjs\n", "script_sha256": "a" * 64})
+    if path == "/v1/demo-captures/plan-crop":
+        return httpx.Response(
+            200,
+            json={
+                "all_controls_in_frame": True,
+                "crop_windows": [
+                    {"crop_x": 0, "crop_y": 0, "scaled_w": 1080, "scaled_h": 1920, "control_in_frame_ratio": 1.0}
+                ],
+            },
+        )
+    if path == "/v1/demo-captures/runs" and method == "POST":
+        return httpx.Response(
+            200,
+            json={"run_id": "demo_run_1", "status": "succeeded", "seed": 42, "title": "Sweep Demo", "artifacts": []},
+        )
+    if path == "/v1/demo-captures/runs" and method == "GET":
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "run_id": "demo_run_1",
+                    "status": "succeeded",
+                    "seed": 42,
+                    "title": "Sweep Demo",
+                    "has_vertical_mp4": True,
+                    "has_landscape_mp4": True,
+                }
+            ],
+        )
+    if path == "/v1/demo-captures/runs/demo_run_1":
+        return httpx.Response(
+            200,
+            json={
+                "run_id": "demo_run_1",
+                "status": "succeeded",
+                "seed": 42,
+                "title": "Sweep Demo",
+                "artifacts": ["demo_vertical_1080x1920.mp4"],
+            },
+        )
+    if path == "/v1/demo-captures/runs/demo_run_1/timeline":
+        return httpx.Response(
+            200, json={"width": 1080, "height": 1920, "fps": 30, "duration_ms": 4000, "assets": [], "items": []}
+        )
+    if path == "/v1/demo-captures/runs/demo_run_1/verify":
+        return httpx.Response(
+            200, json={"ok": True, "run_id": "demo_run_1", "vertical": {"width": 1080, "height": 1920}}
+        )
+    if path.startswith("/v1/demo-captures/runs/demo_run_1/artifacts/"):
+        return httpx.Response(200, content=b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 16)
 
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
@@ -2728,6 +2792,28 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         "sources check-originality",
         lambda f: ["sources", "check-originality", "--title", "Fresh", "--script", "Original text.", "--json"],
     ),
+    # Repeatable Playwright demo capture (VS-12-006)
+    ("demo-capture fixture", lambda f: ["demo-capture", "fixture", "--seed", "42", "--json"]),
+    ("demo-capture script", lambda f: ["demo-capture", "script", "--seed", "42", "--json"]),
+    ("demo-capture plan-crop", lambda f: ["demo-capture", "plan-crop", "--boxes-file", str(f["demo_boxes"]), "--json"]),
+    ("demo-capture run", lambda f: ["demo-capture", "run", "--seed", "42", "--json"]),
+    ("demo-capture list", lambda f: ["demo-capture", "list", "--json"]),
+    ("demo-capture show", lambda f: ["demo-capture", "show", "demo_run_1", "--json"]),
+    ("demo-capture timeline", lambda f: ["demo-capture", "timeline", "demo_run_1", "--json"]),
+    ("demo-capture verify", lambda f: ["demo-capture", "verify", "demo_run_1", "--json"]),
+    (
+        "demo-capture download",
+        lambda f: [
+            "demo-capture",
+            "download",
+            "demo_run_1",
+            "demo_vertical_1080x1920.mp4",
+            "-o",
+            str(f["dl"]),
+            "--yes",
+            "--json",
+        ],
+    ),
 ]
 
 
@@ -2792,6 +2878,8 @@ def sweep_env(monkeypatch, tmp_path):
     template_rows_file.write_text(json.dumps([{"title": "Hi"}]), encoding="utf-8")
     logo_png = tmp_path / "logo.png"
     logo_png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+    demo_boxes = tmp_path / "demo-boxes.json"
+    demo_boxes.write_text(json.dumps([{"x": 100, "y": 100, "width": 200, "height": 48}]), encoding="utf-8")
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     return {
@@ -2815,6 +2903,7 @@ def sweep_env(monkeypatch, tmp_path):
         "preview": tmp_path / "preview.png",
         "dl": tmp_path / "downloaded.bin",
         "token": token,
+        "demo_boxes": demo_boxes,
     }
 
 

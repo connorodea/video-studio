@@ -1,5 +1,6 @@
 """`video-studio sources`: multimodal source-to-video (`url|pdf|social|audio`, VS-08-011)
-and approved research sources, claim verification, & originality (`fetch|list|show|delete|verify-claims|check-originality`, VS-12-005).
+and approved research sources, claim verification, & originality (`fetch|list|show|delete|
+verify-claims|check-originality`, VS-12-005).
 
 Every subcommand calls the real HTTP API via `Client`, supports `--json` (one JSON document on stdout,
 nothing else), never prompts in non-TTY / `--yes` / `--no-input` / `--json` modes, and exits non-zero on error.

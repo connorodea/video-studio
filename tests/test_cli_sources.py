@@ -359,9 +359,9 @@ def _install_http_client(monkeypatch, handler):
         transport=httpx.MockTransport(_dispatch),
     )
     client = Client(ClientConfig("http://testserver", "vs_test"), http=http)
-    console = Console(width=140, color_system=None, force_terminal=False)
+    rich_console = Console(width=140, color_system=None, force_terminal=False)
     monkeypatch.setattr(cli, "_client", lambda: client)
-    monkeypatch.setattr(cli, "_console", lambda: console)
+    monkeypatch.setattr(cli, "_console", lambda: rich_console)
     return seen
 
 
