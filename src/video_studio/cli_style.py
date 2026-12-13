@@ -66,6 +66,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "clip-suggest": "EDIT",
     "scenes": "EDIT",
     "export": "EDIT",
+    "exports": "EDIT",
     "record": "EDIT",
     "tools": "EDIT",
     "translate": "EDIT",

@@ -18,7 +18,7 @@ Every response includes an `X-Request-ID` header (send 8-64 ASCII letters, digit
 
 1. POST /v1/jobs with {{"topic": "How tides work"}}. Optional: template, voice, speed, visuals, script, transition, effects, webhook_url, webhook_events. The answer is 202 with the job `id`. Send an Idempotency-Key header to retry safely.
 2. Wait: stream live SSE progress from GET /v1/jobs/{{id}}/events (supports Last-Event-ID resume, 15 s heartbeats, closes on terminal state) or `video-studio jobs events <id> [--json] [--from-event-id ID]` (exits 0 succeeded, 1 failed, 10 cancelled), pass webhook_url, or poll GET /v1/jobs/{{id}} (`?wait_s=25` long-polls up to 25 s) until status is succeeded, failed or cancelled. A render takes minutes, so poll no faster than every 10 s without wait_s. `video-studio make --wait` and `video-studio export --wait` prefer SSE and fall back to polling.
-3. GET /v1/jobs/{{id}}/files returns download links for the video and its captions.
+3. GET /v1/jobs/{{id}}/files returns download links for the video, captions (`captions.srt`, `captions.vtt`), and optional export deliverables (`preview.gif`, `captions_greenscreen.mp4`). POST /v1/jobs/{{id}}/exports accepts `vertical`/`portrait`, `portrait45` (1080x1350), `square`, `landscape`, `fps` 30 or 60 (60 fps requires a paid plan), `include_gif`, and `include_greenscreen_captions`.
 4. Dead-letter queue: jobs quarantined after repeated worker crashes appear in GET /v1/jobs/dead-letter (and GET /v1/jobs/dead-letter/{{id}}) and can be replayed with POST /v1/jobs/{{id}}/requeue or `video-studio dlq list|show|requeue <id> [--json] [--yes]`.
 
 Options: GET /v1/templates, GET /v1/voices, GET /v1/visuals, GET /v1/transitions, GET /v1/caption-styles.
@@ -95,7 +95,7 @@ CLI: `video-studio account spend [--month YYYY-MM] --json`, `video-studio budget
 
 Install the `video-studio` CLI and configure it non-interactively with `VS_API_URL` and `VS_API_KEY` (or `video-studio login`), plus `--no-color` / `NO_COLOR=1`.
 Pass `--yes` to skip confirmation prompts on destructive or state-changing commands (`purge`, `keys revoke`, `keys rotate`, `assets delete`, `drafts delete`, `uploads delete`, `channels credential remove`, `webhooks rotate`, `publications approve`), and `--json` for raw JSON output where supported (`jobs events`, `account`, `assets list`, `clips`, `webhooks status`, `production costs`, `creative compositions/still/render`, `renders`).
-Core commands: `video-studio make "<topic>"`, `video-studio watch <id>`, `video-studio jobs events <id>`, `video-studio show <id>`, `video-studio jobs`, `video-studio batch <file>`, `video-studio export <id> --preset vertical|square|landscape`, `video-studio ask "<text>"`, `video-studio renders init|schema|validate|estimate|create|show|frame`, and `video-studio creative ...`. See docs/CLI.md.
+Core commands: `video-studio make "<topic>"`, `video-studio watch <id>`, `video-studio jobs events <id>`, `video-studio show <id>`, `video-studio jobs`, `video-studio batch <file>`, `video-studio export <id> --preset vertical|portrait45|square|landscape [--fps 30|60] [--gif] [--greenscreen-captions]`, `video-studio exports create|files`, `video-studio ask "<text>"`, `video-studio renders init|schema|validate|estimate|create|show|frame`, and `video-studio creative ...`. See docs/CLI.md.
 
 ## MCP
 

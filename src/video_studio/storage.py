@@ -20,8 +20,11 @@ DOWNLOADABLE = {
     "output.png": "image/png",
     "output.jpg": "image/jpeg",
     "captions.srt": "application/x-subrip",
-    # Written by uploaded-video jobs: WebVTT cues, and the words with a speaker number plus speaker turns.
+    # Written by uploaded-video and rendered jobs: WebVTT cues, and the words with a speaker number plus speaker turns.
     "captions.vtt": "text/vtt; charset=utf-8",
+    # Optional multi-format export deliverables (VS-08-009): animated GIF preview and chroma green-screen captions MP4.
+    "preview.gif": "image/gif",
+    "captions_greenscreen.mp4": "video/mp4",
     # Written by translated/dubbed jobs: ASS subtitles, validation report, glossary, dub track, and dub report.
     "captions.ass": "text/plain; charset=utf-8",
     "subtitle_report.json": "application/json",

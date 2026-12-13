@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **359** `video-studio` commands.
+Auto-generated reference for all **361** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -81,6 +81,7 @@ Global flags work both before and after any subcommand.
 | [`estimate`](#estimate) | 1 | Validate a job request and estimate quota, duration and provider cost without creating a job |
 | [`experiment`](#experiment) | 3 | A/B test templates on one topic |
 | [`export`](#export) | 1 | Re-render a finished video as vertical, square or landscape |
+| [`exports`](#exports) | 2 | Export videos (4:5 portrait45, 30/60 fps, GIF, WebVTT, green-screen captions) and fetch export files |
 | [`film`](#film) | 18 | No-voiceover animated films: styles, ideas, plan, approve, render, export |
 | [`fish-agent`](#fish-agent) | 11 | Fish Audio WhatsApp Voice Agent (docs/FISH_WHATSAPP_AGENT.md): setup, status, bind-whatsapp |
 | [`fonts`](#fonts) | 4 | Your caption fonts: list, upload (TTF/OTF), show or delete |
@@ -2251,10 +2252,59 @@ video-studio export <job-id> --preset vertical --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `job_id` | `string` | yes | — | — | — |
-| `--preset` | `string` | yes | — | `vertical`, `square`, `landscape` | — |
+| `--preset` | `string` | yes | — | `vertical`, `portrait45`, `square`, `landscape` | Target preset: vertical, portrait45 (1080x1350), square, or landscape. |
 | `--out` | `string` | no | `videos` | — | — |
 | `--open` | `boolean` | no | `false` | — | — |
 | `--wait`, `--no-wait` | `boolean` | no | `true` | — | wait for the export to finish via SSE, falling back to polling (--no-wait returns after queueing) |
+| `--fps` | `integer` | no | `30` | `30`, `60` | Output frame rate: 30 or 60 (60 fps requires a paid plan). |
+| `--gif` | `boolean` | no | `false` | — | Also generate animated preview.gif downloadable via GET /v1/jobs/{id}/files. |
+| `--gif-width` | `integer` | no | `540` | — | Even pixel width for optional preview.gif. |
+| `--gif-fps` | `integer` | no | `15` | — | Frame rate for optional preview.gif (1-30). |
+| `--gif-max-duration-ms` | `integer` | no | `15000` | — | Maximum GIF duration in milliseconds (1-60000). |
+| `--greenscreen-captions` | `boolean` | no | `false` | — | Also render caption-only chroma-key MP4 (captions_greenscreen.mp4). |
+| `--chroma-hex` | `string` | no | `#00FF00` | — | Chroma background hex color for green-screen captions (default: #00FF00). |
+
+
+## exports
+
+Export videos (4:5 portrait45, 30/60 fps, GIF, WebVTT, green-screen captions) and fetch export files
+
+### `video-studio exports create`
+
+Queue a multi-format export (portrait45, 30/60 fps, optional GIF & green-screen captions)
+
+```bash
+video-studio exports create <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | Succeeded topic job UUID to export. |
+| `--preset` | `string` | no | `vertical` | `vertical`, `portrait45`, `square`, `landscape` | Target aspect ratio preset: vertical (1080x1920), portrait45 (1080x1350), square (1080x1080), or landscape (1920x1080). |
+| `--fps` | `integer` | no | `30` | `30`, `60` | Output frame rate: 30 or 60 (60 fps requires a paid plan). |
+| `--gif` | `boolean` | no | `false` | — | Also render animated palette GIF (preview.gif) downloadable via GET /v1/jobs/{id}/files. |
+| `--gif-width` | `integer` | no | `540` | — | Even pixel width for optional preview.gif (64-1920, default: 540). |
+| `--gif-fps` | `integer` | no | `15` | — | Frame rate for optional preview.gif (1-30, default: 15). |
+| `--gif-max-duration-ms` | `integer` | no | `15000` | — | Maximum GIF duration in milliseconds (1-60000, default: 15000). |
+| `--greenscreen-captions` | `boolean` | no | `false` | — | Also render caption-only chroma-key MP4 (captions_greenscreen.mp4) for NLE keying. |
+| `--chroma-hex` | `string` | no | `#00FF00` | — | Solid hex background color for green-screen captions (default: #00FF00). |
+| `--out` | `string` | no | `videos` | — | Output directory for downloaded files when waiting. |
+| `--open` | `boolean` | no | `false` | — | Open downloaded video when finished (human mode). |
+| `--wait`, `--no-wait` | `boolean` | no | `true` | — | Wait for the export to finish via SSE, falling back to polling (--no-wait returns after queueing). |
+
+### `video-studio exports files`
+
+List or download signed export files (output.mp4, captions.vtt, preview.gif, captions_greenscreen.mp4)
+
+```bash
+video-studio exports files <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | Succeeded job UUID. |
+| `--name` | `string` | no | — | — | Filter to specific artifact filename(s) (repeatable, e.g. --name captions.vtt --name preview.gif). |
+| `--download` | `string` | no | — | — | Download matching export artifacts into DIR. |
 
 
 ## film

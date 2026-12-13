@@ -1528,3 +1528,17 @@ video-studio render-templates batch <template_id> rows.json [--format json|csv] 
 - `delete` never prompts when `--yes`, `--json`, or non-TTY stdin is used.
 - `preview` exits `7` when the merged `RenderSpec` fails validation.
 - See [docs/RENDER_TEMPLATES.md](RENDER_TEMPLATES.md) and [docs/RENDER_SPEC.md](RENDER_SPEC.md) for variable types (`string`, `integer`, `number`, `boolean`, `color`, `uuid`), idempotency, and v2 FX fields.
+
+## Multi-format exports (`video-studio exports` & `video-studio export`)
+
+Re-render a succeeded job at another aspect ratio (`vertical` 1080×1920, `portrait45` 1080×1350, `square` 1080×1080, `landscape` 1920×1080) and frame rate (`30` or paid-plan `60` fps), with optional animated palette GIF (`preview.gif`) and chroma-key green-screen caption-only MP4 (`captions_greenscreen.mp4`), and inspect or download signed export artifacts (`output.mp4`, `captions.srt`, `captions.vtt`, `preview.gif`, `captions_greenscreen.mp4`) over the HTTP API:
+
+```bash
+video-studio exports create <job_id> --preset portrait45 --fps 60 --gif --greenscreen-captions [--chroma-hex '#00FF00'] [--gif-width 540] [--gif-fps 15] [--gif-max-duration-ms 15000] [--no-wait] [--out videos] [--json]
+video-studio exports files <job_id> [--name captions.vtt --name preview.gif] [--download ./out] [--json]
+video-studio export <job_id> --preset portrait45 --fps 60 --gif --greenscreen-captions [--no-wait] [--json]
+```
+
+- `60` fps exports require a paid plan (`pro` or `business`); `free` plan tenants receive HTTP `403` (exit code `3`).
+- Another tenant's job ID always returns HTTP `404` (exit code `4`) across both `exports create` and `exports files`.
+- Every `exports` command calls the live HTTP API via `Client`, supports `--json` (single JSON document on stdout, structured error JSON on stderr), never prompts non-interactively, and returns semantic non-zero exit codes on error.

@@ -1170,6 +1170,13 @@ def run_pipeline(
     cues = [Cue(c.text, c.start_ms, c.duration_ms) for c in tl.captions()]
     cues += [Cue(c.srt_text(), c.start_ms, c.duration_ms) for c in tl.cards() if c.role == "sources"]
     srt.write_text(to_srt(cues))
+    from video_studio.export_formats import write_captions_vtt
+
+    vtt_items = [
+        *tl.captions(),
+        *(Cue(c.srt_text(), c.start_ms, c.duration_ms) for c in tl.cards() if c.role == "sources"),
+    ]
+    write_captions_vtt(vtt_items, job_dir / "captions.vtt")
     from video_studio.finisher import finish_master
 
     finish = finish_master(settings, out, tl.duration_ms)
