@@ -254,7 +254,7 @@ class OpenRouterChat:
                 int(usage.get("completion_tokens") or 0),
                 float(usage["cost"]),
                 round(time.monotonic() - t0, 2),
-                str(req_id) if req_id else None,
+                provider_request_id=str(req_id) if req_id else None,
             )
             ledger.settle(
                 res,
