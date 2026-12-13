@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **242 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **256 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -410,6 +410,25 @@ The server registers **242 tools** (expanded from the original 46). Every REST r
 | `PUT /v1/brand-kits/{kit_id}/font` | `upload_brand_kit_font` | Covered |
 | `PUT /v1/brand-kits/{kit_id}/intro` | `upload_brand_kit_intro` | Covered |
 | `PUT /v1/brand-kits/{kit_id}/outro` | `upload_brand_kit_outro` | Covered |
+
+### Consistent Characters & Photo-to-Effect Clips
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/characters/rigs` | `list_character_rigs` | Covered |
+| `GET /v1/characters` | `list_characters` | Covered |
+| `GET /v1/characters/{character_id}` | `get_character` | Covered |
+| `POST /v1/characters` | `create_character` | Covered |
+| `PATCH /v1/characters/{character_id}` | `update_character` | Covered |
+| `DELETE /v1/characters/{character_id}` | `delete_character` | Covered |
+| `PUT /v1/characters/{character_id}/references` | `upload_character_reference` | Covered |
+| `POST /v1/characters/{character_id}/train` | `train_character` | Covered |
+| `POST /v1/jobs` (`character_id`) | `create_character_job` | Covered |
+| `GET /v1/photo-effects/presets` | `list_photo_effect_presets` | Covered |
+| `POST /v1/photo-effects` / `POST /v1/photo-effects/upload` | `create_photo_effect` | Covered |
+| `GET /v1/photo-effects` | `list_photo_effects` | Covered |
+| `GET /v1/photo-effects/{clip_id}` | `get_photo_effect` | Covered |
+| `DELETE /v1/photo-effects/{clip_id}` | `delete_photo_effect` | Covered |
 
 ### Intentionally Excluded Routes
 

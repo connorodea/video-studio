@@ -3074,6 +3074,197 @@ def build_server(
             _existing_file(file_path),
         )
 
+    # ---------- consistent characters & photo-to-effect clips (VS-10-008) ----------
+
+    @server.tool()
+    def list_character_rigs() -> list:
+        """List shipped commercial-safe VS-14 SVG character rigs (GET /v1/characters/rigs)."""
+        return make_client().character_rigs()
+
+    @server.tool()
+    def list_characters() -> list:
+        """List this tenant's consistent characters (GET /v1/characters)."""
+        return make_client().characters()
+
+    @server.tool()
+    def get_character(character_id: Annotated[str, Field(description="Character UUID.")]) -> dict:
+        """Inspect one tenant-owned consistent character (GET /v1/characters/{id})."""
+        return make_client().character(_validate_uuid(character_id, "character_id"))
+
+    @server.tool()
+    def create_character(
+        name: Annotated[str, Field(description="Display name for the character (1..120 chars).")],
+        kind: Annotated[Literal["rig", "doodle", "photo_reference"], Field(description="Character kind.")] = "rig",
+        slug: Annotated[str | None, Field(description="Optional URL-safe slug.")] = None,
+        description: Annotated[str | None, Field(description="Character description.")] = None,
+        appearance_notes: Annotated[str | None, Field(description="Appearance / wardrobe notes.")] = None,
+        rig_id: Annotated[str | None, Field(description="Built-in rig id (bobbin, stilt, tuff) or 'custom'.")] = None,
+        default_voice: Annotated[str | None, Field(description="Default TTS voice id.")] = None,
+        depicts_real_person: Annotated[
+            bool | None, Field(description="Whether the character depicts a real person (requires consent).")
+        ] = None,
+        consent_attestation: Annotated[
+            dict | None, Field(description="Consent attestation {who, when, scope, confirmed: true}.")
+        ] = None,
+        rights_basis: Annotated[
+            Literal["original", "customer-owned", "cleared-commercial-license", "public-domain"] | None,
+            Field(description="Commercial rights basis."),
+        ] = None,
+    ) -> dict:
+        """Create a tenant-owned consistent character (POST /v1/characters)."""
+        return make_client().create_character(
+            name,
+            kind=kind,
+            slug=slug,
+            description=description,
+            appearance_notes=appearance_notes,
+            rig_id=rig_id,
+            default_voice=default_voice,
+            depicts_real_person=depicts_real_person,
+            consent_attestation=consent_attestation,
+            rights_basis=rights_basis,
+        )
+
+    @server.tool()
+    def update_character(
+        character_id: Annotated[str, Field(description="Character UUID.")],
+        name: Annotated[str | None, Field(description="New display name.")] = None,
+        description: Annotated[str | None, Field(description="Updated description.")] = None,
+        appearance_notes: Annotated[str | None, Field(description="Updated appearance notes.")] = None,
+        default_voice: Annotated[str | None, Field(description="Updated default TTS voice.")] = None,
+        consent_attestation: Annotated[
+            dict | None, Field(description="Updated consent attestation {who, when, scope, confirmed: true}.")
+        ] = None,
+    ) -> dict:
+        """Update metadata or consent attestation on a tenant-owned character (PATCH /v1/characters/{id})."""
+        return make_client().update_character(
+            _validate_uuid(character_id, "character_id"),
+            name=name,
+            description=description,
+            appearance_notes=appearance_notes,
+            default_voice=default_voice,
+            consent_attestation=consent_attestation,
+        )
+
+    @server.tool()
+    def delete_character(character_id: Annotated[str, Field(description="Character UUID.")]) -> dict:
+        """Soft-delete a tenant-owned character and unlink its files (DELETE /v1/characters/{id})."""
+        return make_client().delete_character(_validate_uuid(character_id, "character_id"))
+
+    @server.tool()
+    def upload_character_reference(
+        character_id: Annotated[str, Field(description="Character UUID.")],
+        file_path: Annotated[str, Field(description="Local path to a PNG/JPEG/WebP reference photo.")],
+        label: Annotated[str | None, Field(description="Optional label (e.g. front, profile).")] = None,
+    ) -> dict:
+        """Upload a verified PNG/JPEG/WebP reference photo for a character (PUT /v1/characters/{id}/references)."""
+        return make_client().upload_character_reference(
+            _validate_uuid(character_id, "character_id"),
+            _existing_file(file_path),
+            label=label,
+        )
+
+    @server.tool()
+    def train_character(
+        character_id: Annotated[str, Field(description="Character UUID.")],
+        force: Annotated[bool, Field(description="Re-compile even if already trained with unchanged inputs.")] = False,
+    ) -> dict:
+        """Train/compile a character once into an immutable reusable identity pack (POST /v1/characters/{id}/train)."""
+        return make_client().train_character(_validate_uuid(character_id, "character_id"), force=force)
+
+    @server.tool()
+    def create_character_job(
+        character_id: Annotated[str, Field(description="Trained character UUID.")],
+        topic: Annotated[str, Field(description="Video topic.")],
+        template: Annotated[str, Field(description="Video template name.")] = "bold",
+        script: Annotated[str | None, Field(description="Optional custom script.")] = None,
+        voice: Annotated[str | None, Field(description="Optional TTS voice override.")] = None,
+        speed: Annotated[float | None, Field(description="Optional narration speed.")] = None,
+        idempotency_key: Annotated[str | None, Field(description="Optional Idempotency-Key header.")] = None,
+    ) -> dict:
+        """Queue a video job reusing a trained consistent character (POST /v1/jobs with character_id)."""
+        return make_client().create_character_job(
+            _validate_uuid(character_id, "character_id"),
+            topic,
+            template=template,
+            script=script,
+            voice=voice,
+            speed=speed,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def list_photo_effect_presets() -> list:
+        """List supported photo-to-effect presets and canonical motions (GET /v1/photo-effects/presets)."""
+        return make_client().photo_effect_presets()
+
+    @server.tool()
+    def create_photo_effect(
+        file_path: Annotated[str | None, Field(description="Local path to a PNG/JPEG/WebP image to animate.")] = None,
+        character_id: Annotated[str | None, Field(description="Trained character UUID to animate.")] = None,
+        source_media_id: Annotated[str | None, Field(description="Tenant media library image UUID.")] = None,
+        effect: Annotated[
+            str, Field(description="Effect preset id from list_photo_effect_presets.")
+        ] = "ken_burns_zoom_in",
+        duration_s: Annotated[float, Field(description="Clip duration in seconds (2..15).")] = 4.0,
+        aspect: Annotated[
+            Literal["vertical", "portrait45", "square", "landscape"], Field(description="Output aspect ratio.")
+        ] = "vertical",
+        fps: Annotated[int, Field(description="Output framerate (24 or 30).")] = 30,
+        caption_text: Annotated[str | None, Field(description="Optional burned-in caption text.")] = None,
+        depicts_real_person: Annotated[
+            bool | None, Field(description="Whether photo depicts a real person (requires consent).")
+        ] = None,
+        consent_attestation: Annotated[
+            dict | None, Field(description="Consent attestation {who, when, scope, confirmed: true}.")
+        ] = None,
+        rights_basis: Annotated[
+            Literal["original", "customer-owned", "cleared-commercial-license", "public-domain"] | None,
+            Field(description="Commercial rights basis."),
+        ] = None,
+    ) -> dict:
+        """Render a photo-to-effect MP4 clip from one image, media item, or trained character."""
+        c = make_client()
+        if file_path is not None:
+            return c.upload_photo_effect(
+                _existing_file(file_path),
+                effect=effect,
+                duration_s=duration_s,
+                aspect=aspect,
+                fps=fps,
+                caption_text=caption_text,
+                depicts_real_person=True if depicts_real_person is None else depicts_real_person,
+                consent_attestation=consent_attestation,
+                rights_basis=rights_basis or "customer-owned",
+            )
+        return c.create_photo_effect(
+            character_id=_validate_uuid(character_id, "character_id") if character_id else None,
+            source_media_id=_validate_uuid(source_media_id, "source_media_id") if source_media_id else None,
+            effect=effect,
+            duration_s=duration_s,
+            aspect=aspect,
+            fps=fps,
+            caption_text=caption_text,
+            depicts_real_person=depicts_real_person,
+            consent_attestation=consent_attestation,
+            rights_basis=rights_basis,
+        )
+
+    @server.tool()
+    def list_photo_effects() -> list:
+        """List this tenant's rendered photo-to-effect clips (GET /v1/photo-effects)."""
+        return make_client().photo_effects()
+
+    @server.tool()
+    def get_photo_effect(clip_id: Annotated[str, Field(description="Photo-effect clip UUID.")]) -> dict:
+        """Inspect one tenant-owned photo-to-effect clip and its verification metadata (GET /v1/photo-effects/{id})."""
+        return make_client().photo_effect(_validate_uuid(clip_id, "clip_id"))
+
+    @server.tool()
+    def delete_photo_effect(clip_id: Annotated[str, Field(description="Photo-effect clip UUID.")]) -> dict:
+        """Soft-delete a tenant-owned photo-to-effect clip (DELETE /v1/photo-effects/{id})."""
+        return make_client().delete_photo_effect(_validate_uuid(clip_id, "clip_id"))
+
     return server
 
 

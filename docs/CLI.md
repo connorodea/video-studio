@@ -1768,3 +1768,38 @@ video-studio brand-kits delete <kit_id> [--yes] [--json]
 ```
 
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
+
+## Consistent characters (`video-studio characters`)
+
+Create, train once, inspect, and reuse tenant-owned consistent characters across video jobs (`/v1/characters`, backed by VS-14 SVG rigs + pose sheets, VS-15 doodle character-lock sheets, and consented photo reference packs):
+
+```bash
+video-studio characters rigs [--json]
+video-studio characters list [--json]
+video-studio characters show <character_id> [--json]
+video-studio characters create "Captain Bobbin" --kind rig --rig-id bobbin [--appearance-notes "..."] [--default-voice VOICE] [--train] [--json]
+video-studio characters create "Jane Presenter" --kind photo_reference --real-person --consent-who "Jane" --consent-when 2026-12-13T10:00:00Z --consent-scope "Brand videos" --reference front.png [--train] [--json]
+video-studio characters update <character_id> [--name NAME] [--description TEXT] [--appearance-notes TEXT] [--default-voice VOICE] [--json]
+video-studio characters add-reference <character_id> photo.png [--label front] [--json]
+video-studio characters set-rig <character_id> --svg character.svg --manifest rig.json [--json]
+video-studio characters train <character_id> [--force] [--json]
+video-studio characters pose-sheet <character_id> -o pose_sheet.png [--json]
+video-studio characters render-job <character_id> "How clouds form" [--template bold] [--script TEXT] [--voice VOICE] [--idempotency-key KEY] [--json]
+video-studio characters delete <character_id> [--yes] [--json]
+```
+
+## Photo-to-effect clips (`video-studio photo-effects`)
+
+Render verified 1080x1920 (or 4:5, 1:1, 16:9) H.264 + AAC playable MP4 clips from one still photo, media library image, or trained character using the canonical motion renderer (`/v1/photo-effects`):
+
+```bash
+video-studio photo-effects presets [--json]
+video-studio photo-effects create --image portrait.png --effect parallax_drift --duration 4.0 --aspect vertical --caption "Launch Day" --real-person --consent-who "Jane" --consent-when 2026-12-13T10:00:00Z --consent-scope "Promo clip" [--download out.mp4] [--json]
+video-studio photo-effects create --character-id <character_id> --effect noir_push --duration 3.0 [--download out.mp4] [--json]
+video-studio photo-effects list [--json]
+video-studio photo-effects show <clip_id> [--json]
+video-studio photo-effects download <clip_id> [--file output.mp4|verify.json] -o out.mp4 [--json]
+video-studio photo-effects delete <clip_id> [--yes] [--json]
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.

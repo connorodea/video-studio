@@ -180,6 +180,12 @@ BRAND_KIT_TOOLS = {
     "delete_brand_kit", "upload_brand_kit_logo", "upload_brand_kit_font", "upload_brand_kit_intro",
     "upload_brand_kit_outro",
 }  # fmt: skip
+CHARACTER_TOOLS = {
+    "list_character_rigs", "list_characters", "get_character", "create_character", "update_character",
+    "delete_character", "upload_character_reference", "train_character", "create_character_job",
+    "list_photo_effect_presets", "create_photo_effect", "list_photo_effects", "get_photo_effect",
+    "delete_photo_effect",
+}  # fmt: skip
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -201,6 +207,7 @@ TOOLS = (
     | REFRAME_TOOLS
     | TRANSCRIPT_CUT_TOOLS
     | BRAND_KIT_TOOLS
+    | CHARACTER_TOOLS
 )
 
 
@@ -757,3 +764,58 @@ def test_brand_kit_mcp_crud_uploads_and_tenant_isolation(isolated_client, make_t
 
     deleted = _json(_call(owner, "delete_brand_kit", kit_id=kit_id))
     assert deleted == {"deleted": kit_id}
+
+
+@pytest.mark.db
+def test_characters_and_photo_effects_mcp_end_to_end_and_isolation(isolated_client, make_tenant, monkeypatch, tmp_path):
+    from tests.test_characters import VALID_CONSENT, _make_sample_png
+
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    _, owner_h = make_tenant("mcp-char-owner")
+    _, other_h = make_tenant("mcp-char-other")
+    owner = _server(isolated_client, owner_h)
+    other = _server(isolated_client, other_h)
+
+    rigs = _call(owner, "list_character_rigs")
+    assert not rigs.isError and len(rigs.content) >= 3
+
+    created = _json(
+        _call(
+            owner,
+            "create_character",
+            name="MCP Hero",
+            kind="photo_reference",
+            consent_attestation=VALID_CONSENT,
+        )
+    )
+    cid = created["id"]
+    ref_path = tmp_path / "hero.png"
+    ref_path.write_bytes(_make_sample_png())
+    with_ref = _json(
+        _call(owner, "upload_character_reference", character_id=cid, file_path=str(ref_path), label="front")
+    )
+    assert with_ref["reference_count"] == 1
+
+    trained = _json(_call(owner, "train_character", character_id=cid))
+    assert trained["retrained"] is True and trained["character"]["training_status"] == "ready"
+    assert _json(_call(owner, "get_character", character_id=cid))["id"] == cid
+
+    job = _json(_call(owner, "create_character_job", character_id=cid, topic="MCP consistent character test"))
+    assert job["options"]["character"]["id"] == cid
+
+    presets = _call(owner, "list_photo_effect_presets")
+    assert not presets.isError and len(presets.content) >= 5
+
+    clip = _json(_call(owner, "create_photo_effect", character_id=cid, effect="cinematic_push", duration_s=2.5))
+    clip_id = clip["id"]
+    assert clip["width"] == 1080 and clip["height"] == 1920
+    assert _json(_call(owner, "get_photo_effect", clip_id=clip_id))["id"] == clip_id
+
+    # Cross-tenant isolation -> 404
+    assert _call(other, "get_character", character_id=cid).isError
+    assert _call(other, "get_photo_effect", clip_id=clip_id).isError
+    assert _call(other, "delete_character", character_id=cid).isError
+    assert _call(other, "delete_photo_effect", clip_id=clip_id).isError
+
+    assert _json(_call(owner, "delete_photo_effect", clip_id=clip_id))["deleted"] is True
+    assert _json(_call(owner, "delete_character", character_id=cid))["deleted"] is True

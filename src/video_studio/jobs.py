@@ -1565,8 +1565,26 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 and bk_meta.get("source") == "brand_kit_store"
                 else None
             )
+            char_meta = (job.options or {}).get("character") or {}
+            character_id = (
+                char_meta.get("id")
+                if not uploaded
+                and not studio
+                and not dub
+                and not magic_clip
+                and not transcript_cut
+                and not sourced
+                and char_meta.get("id")
+                else None
+            )
+            character_identity_hash = char_meta.get("identity_hash") if character_id is not None else None
             if (
-                (captions is not None or library_media is not None or brand_kit_id is not None)
+                (
+                    captions is not None
+                    or library_media is not None
+                    or brand_kit_id is not None
+                    or character_id is not None
+                )
                 and providers is not None
                 and providers.director is not None
             ):
@@ -1626,6 +1644,8 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     job_id=job.id,
                     library_media=library_media,
                     brand_kit_id=brand_kit_id,
+                    character_id=character_id,
+                    character_identity_hash=character_identity_hash,
                     **({"captions": captions} if captions is not None else {}),
                 )
             if not uploaded and not studio and not dub and not magic_clip and not transcript_cut and not sourced:
