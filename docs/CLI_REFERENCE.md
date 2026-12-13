@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **488** `video-studio` commands.
+Auto-generated reference for all **503** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -145,6 +145,7 @@ Global flags work both before and after any subcommand.
 | [`version`](#version) | 1 | Show CLI version (use --json for machine output) |
 | [`visual-styles`](#visual-styles) | 7 | Per-job visual style presets and fal.ai model quality tiers: list, tiers, show, create, update, delete |
 | [`visuals`](#visuals) | 1 | Show the visuals choices (ai \| stock), the default and what each costs |
+| [`voice-studio`](#voice-studio) | 15 | Tenant-private voice cloning (self-only with consent), voice design, and voice changer |
 | [`voicebox`](#voicebox) | 4 | Bring-your-own Voicebox server: show, set, delete, test |
 | [`voices`](#voices) | 1 | List narration voices, or save (and play) a voice's preview |
 | [`watch`](#watch) | 1 | Live progress for a job |
@@ -7815,6 +7816,231 @@ video-studio visuals --json
 ```
 
 No command-specific arguments.
+
+
+## voice-studio
+
+Tenant-private voice cloning (self-only with consent), voice design, and voice changer
+
+### `video-studio voice-studio change`
+
+Convert voice on an uploaded audio or video (requires consent)
+
+```bash
+video-studio voice-studio change --source-upload-id <source-upload-id> --target-voice <target-voice> --speaker-name <speaker-name> --rights-holder <rights-holder> --statement <statement> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--source-upload-id` | `string` | yes | — | — | Ready audio or video upload UUID |
+| `--target-voice` | `string` | yes | — | — | Target voice ID (custom:<uuid>, voicebox:<id>, or Kokoro) |
+| `--speaker-name` | `string` | yes | — | — | Consenting source speaker name |
+| `--rights-holder` | `string` | yes | — | — | Rights holder granting consent |
+| `--statement` | `string` | yes | — | — | Explicit consent attestation statement (>=10 chars) |
+| `--model` | `string` | no | — | — | Commercial-licensed voice changer model ID (default: openvoice-v2) |
+| `--pitch-shift` | `number` | no | — | — | Optional pitch shift override (-6.0 to 6.0 semitones) |
+
+### `video-studio voice-studio change-delete`
+
+Delete a voice-changer run and scrub its output file
+
+```bash
+video-studio voice-studio change-delete <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `run_id` | `string` | yes | — | — | Voice change run UUID |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio voice-studio change-download`
+
+Download a voice-changer converted audio or video output
+
+```bash
+video-studio voice-studio change-download <run-id> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `run_id` | `string` | yes | — | — | Voice change run UUID |
+| `-o`, `--out` | `string` | yes | — | — | Destination file path |
+
+### `video-studio voice-studio change-show`
+
+Inspect one voice-changer conversion run
+
+```bash
+video-studio voice-studio change-show <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `run_id` | `string` | yes | — | — | Voice change run UUID |
+
+### `video-studio voice-studio changes`
+
+List this tenant's voice-changer runs
+
+```bash
+video-studio voice-studio changes --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `50` | — | Maximum runs to return (1-200) |
+
+### `video-studio voice-studio clone`
+
+Clone the account holder's voice with a recorded consent phrase
+
+```bash
+video-studio voice-studio clone my-item --sample-upload-id <sample-upload-id> --consent-upload-id <consent-upload-id> --consent-phrase-id <consent-phrase-id> --speaker-name <speaker-name> --rights-holder <rights-holder> --recorded-transcript <recorded-transcript> --statement <statement> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `name` | `string` | yes | — | — | Display name for the cloned voice |
+| `--sample-upload-id` | `string` | yes | — | — | Ready audio upload UUID of your voice sample |
+| `--consent-upload-id` | `string` | yes | — | — | Ready audio upload UUID of your spoken consent phrase |
+| `--consent-phrase-id` | `string` | yes | — | — | Phrase ID from `voice-studio consent-phrase` |
+| `--speaker-name` | `string` | yes | — | — | Account holder's full name |
+| `--rights-holder` | `string` | yes | — | — | Rights holder name (the account holder) |
+| `--recorded-transcript` | `string` | yes | — | — | Spoken consent phrase recorded in the consent audio |
+| `--statement` | `string` | yes | — | — | Explicit consent attestation statement (>=10 chars) |
+| `--account-holder` | `boolean` | no | `false` | — | Confirm this voice belongs exclusively to the account holder (required) |
+| `--model` | `string` | no | — | — | Commercial-licensed cloning model ID (default: openvoice-v2) |
+| `--language` | `string` | no | `en-us` | — | Language code (default: en-us) |
+| `--description` | `string` | no | `` | — | Optional notes for this voice |
+| `--voicebox-profile-id` | `string` | no | — | — | Optional profile ID on the tenant's connected Voicebox server |
+
+### `video-studio voice-studio consent-phrase`
+
+Fetch the required account-holder consent phrase to record
+
+```bash
+video-studio voice-studio consent-phrase --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--speaker-name` | `string` | no | — | — | Account holder's name to include in the consent phrase |
+
+### `video-studio voice-studio delete`
+
+Permanently delete a tenant-private custom voice and scrub its files
+
+```bash
+video-studio voice-studio delete <voice-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `voice_id` | `string` | yes | — | — | Custom voice UUID or custom:<uuid> |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio voice-studio design`
+
+Design a reusable commercial synthetic voice from a text description
+
+```bash
+video-studio voice-studio design my-item --description <description> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `name` | `string` | yes | — | — | Display name for the designed voice |
+| `--description` | `string` | yes | — | — | Vocal traits description (pitch, warmth, accent, pace) |
+| `--model` | `string` | no | — | — | Commercial-licensed voice design model ID (default: kokoro-design) |
+| `--language` | `string` | no | — | — | Language code override (e.g. en-us, en-gb) |
+| `--gender` | `string` | no | — | `female`, `male`, `neutral` | Voice gender trait |
+| `--age-group` | `string` | no | — | `young_adult`, `adult`, `middle_aged`, `mature` | Voice age group trait |
+| `--accent` | `string` | no | — | — | Accent trait (e.g. american, british) |
+| `--tone` | `string` | no | — | `warm`, `bright`, `calm`, `energetic`, `authoritative`, `conversational`, `dramatic` | Voice tone preset |
+| `--pitch` | `number` | no | — | — | Pitch shift in semitones (-6.0 to 6.0) |
+| `--pace` | `number` | no | — | — | Speech pace multiplier (0.7 to 1.3) |
+| `--warmth` | `number` | no | — | — | Acoustic warmth (0.0 to 1.0) |
+
+### `video-studio voice-studio list`
+
+List this tenant's private cloned and designed voices
+
+```bash
+video-studio voice-studio list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--kind` | `string` | no | — | `cloned`, `designed` | Filter by cloned or designed voices |
+
+### `video-studio voice-studio models`
+
+List commercial-licensed voice models and blocked non-commercial policy
+
+```bash
+video-studio voice-studio models --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--capability` | `string` | no | — | `clone`, `design`, `change` | Filter models by capability |
+
+### `video-studio voice-studio preview`
+
+Download a custom voice's watermarked WAV preview
+
+```bash
+video-studio voice-studio preview <voice-id> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `voice_id` | `string` | yes | — | — | Custom voice UUID or custom:<uuid> |
+| `-o`, `--out` | `string` | yes | — | — | Output WAV file path |
+
+### `video-studio voice-studio show`
+
+Inspect one tenant-private custom voice
+
+```bash
+video-studio voice-studio show <voice-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `voice_id` | `string` | yes | — | — | Custom voice UUID or custom:<uuid> |
+
+### `video-studio voice-studio synthesize`
+
+Synthesize speech with a tenant-private custom voice
+
+```bash
+video-studio voice-studio synthesize <voice-id> --text "Hello world" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `voice_id` | `string` | yes | — | — | Custom voice UUID or custom:<uuid> |
+| `--text` | `string` | yes | — | — | Text to narrate (1-2000 chars) |
+| `--speed` | `number` | no | — | — | Speed multiplier (0.7 to 1.3) |
+| `-o`, `--out` | `string` | no | — | — | Optional path to save decoded WAV output |
+
+### `video-studio voice-studio update`
+
+Update a tenant-private custom voice's metadata or acoustic parameters
+
+```bash
+video-studio voice-studio update <voice-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `voice_id` | `string` | yes | — | — | Custom voice UUID or custom:<uuid> |
+| `--name` | `string` | no | — | — | New display name |
+| `--description` | `string` | no | — | — | New description |
+| `--pitch` | `number` | no | — | — | Pitch shift in semitones (-6.0 to 6.0) |
+| `--pace` | `number` | no | — | — | Speech pace multiplier (0.7 to 1.3) |
+| `--warmth` | `number` | no | — | — | Acoustic warmth (0.0 to 1.0) |
 
 
 ## voicebox

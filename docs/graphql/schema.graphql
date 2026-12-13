@@ -252,6 +252,33 @@ type ClaudeCosts {
   cacheReadTokens: Int!
 }
 
+type CustomVoice {
+  id: UUID!
+  voiceId: String!
+  kind: String!
+  name: String!
+  description: String!
+  language: String!
+  modelId: String!
+  modelLicense: String!
+  commercialUsePermitted: Boolean!
+  tenantPrivate: Boolean!
+  voiceboxProfileId: String
+  sampleUploadId: UUID
+  sampleSha256: String
+  sampleDurationMs: Int
+  consentRecordingUploadId: UUID
+  consentPhraseId: String
+  consentAttestation: JSON
+  consentAttestationSha256: String
+  designSpec: JSON
+  watermarkId: String!
+  previewUrl: String!
+  provenance: JSON!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
 """Date (isoformat)"""
 scalar Date
 
@@ -376,6 +403,13 @@ type Mutation {
   deleteResearchSource(sourceRef: String!): Boolean!
   verifyResearchClaims(claims: JSON!, sourceIds: [String!], sources: JSON, strict: Boolean! = false): ClaimAudit!
   checkResearchOriginality(title: String!, scriptBody: String!, hook: String! = "", claims: [String!], channelId: UUID, history: JSON, sourceIds: [String!], sources: JSON, thresholds: JSON, strict: Boolean! = false): OriginalityReport!
+  cloneVoice(name: String!, sampleUploadId: UUID!, consentAttestation: JSON!, description: String! = "", language: String! = "en-us", modelId: String, voiceboxProfileId: String): CustomVoice!
+  designVoice(name: String!, description: String!, language: String, modelId: String, gender: String, ageGroup: String, accent: String, tone: String, pitchSemitones: Float, pace: Float, warmth: Float): CustomVoice!
+  updateCustomVoice(voiceId: String!, name: String, description: String, pitchSemitones: Float, pace: Float, warmth: Float): CustomVoice!
+  deleteCustomVoice(voiceId: String!): Boolean!
+  synthesizeCustomVoice(voiceId: String!, text: String!, speed: Float): VoiceSynthesizeResult!
+  changeVoice(sourceUploadId: UUID!, targetVoiceId: String!, consentAttestation: JSON!, modelId: String, pitchShiftSemitones: Float): VoiceChangeRun!
+  deleteVoiceChangeRun(runId: UUID!): Boolean!
 }
 
 type OidcConfig {
@@ -586,6 +620,12 @@ type Query {
   teamOidcConfig: OidcConfig!
   researchSources(channelId: UUID = null, kind: String = null, limit: Int! = 50, offset: Int! = 0): [ResearchSource!]!
   researchSource(sourceRef: String!): ResearchSourceDetail!
+  voiceStudioModels(capability: String = null): VoiceModelsCatalog!
+  voiceConsentPhrase(speakerName: String = null): VoiceConsentPhrase!
+  customVoices(kind: String = null): [CustomVoice!]!
+  customVoice(voiceId: String!): CustomVoice!
+  voiceChangeRuns(limit: Int! = 50): [VoiceChangeRun!]!
+  voiceChangeRun(runId: UUID!): VoiceChangeRun!
 }
 
 type RejectedClaim {
@@ -690,4 +730,59 @@ type VisualStylesCatalog {
   falMaxUsdPerJob: Float!
   styles: [VisualStylePreset!]!
   tiers: [QualityTier!]!
+}
+
+type VoiceChangeRun {
+  id: UUID!
+  sourceUploadId: UUID!
+  targetVoiceId: String!
+  modelId: String!
+  modelLicense: String!
+  sourceKind: String!
+  outputFormat: String!
+  outputSha256: String!
+  durationMs: Int!
+  watermarkId: String!
+  outputUrl: String!
+  consentAttestation: JSON!
+  provenance: JSON!
+  createdAt: DateTime!
+}
+
+type VoiceConsentPhrase {
+  phraseId: String!
+  phraseText: String!
+  speakerName: String
+  policy: String!
+  minRecordingMs: Int!
+  maxRecordingMs: Int!
+}
+
+type VoiceModel {
+  id: String!
+  name: String!
+  capabilities: [String!]!
+  license: String!
+  commercialUse: Boolean!
+  upstream: String!
+  provider: String!
+  notes: String!
+}
+
+type VoiceModelsCatalog {
+  models: [VoiceModel!]!
+  blockedNonCommercialModels: JSON!
+}
+
+type VoiceSynthesizeResult {
+  voiceId: String!
+  durationMs: Int!
+  sizeBytes: Int!
+  sha256: String!
+  watermarkId: String!
+  modelId: String!
+  modelLicense: String!
+  aiGenerated: Boolean!
+  provenance: JSON!
+  audioBase64: String!
 }

@@ -843,6 +843,28 @@ def render(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_out = out_path.with_suffix(".partial.mp4")
     det_final = [*_BITEXACT_AV, "-x264-params", _X264_DETERMINISTIC] if deterministic else []
+    ai_meta: list[str] = []
+    movflags = "+faststart"
+    for asset in tl.assets:
+        prov = asset.provenance
+        if prov.ai_generated is True:
+            movflags = "+faststart+use_metadata_tags"
+            ai_meta.extend(["-metadata", "ai_generated=true"])
+            if prov.voice:
+                ai_meta.extend(["-metadata", f"ai_voice_id={prov.voice}"])
+            if prov.model_id:
+                ai_meta.extend(["-metadata", f"ai_model={prov.model_id}"])
+            if prov.license:
+                ai_meta.extend(["-metadata", f"ai_license={prov.license}"])
+            if prov.watermark_id:
+                ai_meta.extend(["-metadata", f"ai_watermark_id={prov.watermark_id}"])
+                ai_meta.extend(
+                    [
+                        "-metadata",
+                        f"comment=AI-generated synthetic voice (watermark={prov.watermark_id}, license={prov.license})",
+                    ]
+                )
+            break
     _run_with_progress(
         [
             _ffmpeg(),
@@ -875,7 +897,8 @@ def render(
             "-t",
             f"{total_s:.3f}",
             "-movflags",
-            "+faststart",
+            movflags,
+            *ai_meta,
             str(tmp_out),
         ],
         timeout_s,

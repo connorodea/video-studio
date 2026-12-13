@@ -350,11 +350,19 @@ def rotate_key(tenant_id: TenantId, key_id: uuid.UUID, request: Request, db: DbS
 # Resolved at creation time to the tenant's recommended template (GET /v1/recommendations).
 AUTO_TEMPLATE = "auto"
 
-# A voice id from GET /v1/voices: a Kokoro voice ("bf_emma") or a profile on the tenant's own Voicebox
-# ("voicebox:<profile id>"). Whether it exists is checked per request (see _check_voice).
+# A voice id from GET /v1/voices: a Kokoro voice ("bf_emma"), a profile on the tenant's own Voicebox
+# ("voicebox:<profile id>"), or a tenant-private cloned/designed voice ("custom:<uuid>").
+# Whether it exists is checked per request (see _check_voice).
 VoiceId = Annotated[
     str | None,
-    Field(min_length=4, max_length=80, pattern=r"^([a-z][fm]_[a-z0-9]+|voicebox:[A-Za-z0-9][A-Za-z0-9_-]{0,63})$"),
+    Field(
+        min_length=4,
+        max_length=80,
+        pattern=(
+            r"^([a-z][fm]_[a-z0-9]+|voicebox:[A-Za-z0-9][A-Za-z0-9_-]{0,63}"
+            r"|custom:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+        ),
+    ),
 ]
 # Kokoro speed: 1.0 is the voice's natural pace. None keeps the template's pace.
 Speed = Annotated[float | None, Field(ge=0.7, le=1.3, allow_inf_nan=False)]
@@ -1637,10 +1645,15 @@ def _voice_problem(problem: str, voice: str | None) -> HTTPException:
 
 
 def _check_voice(db: Session, tenant_id: uuid.UUID, voice: str | None) -> None:
-    from video_studio import voicebox
+    from video_studio import voice_cloning, voicebox
     from video_studio.providers.base import ProviderError
     from video_studio.voices import check_choice
 
+    if voice is not None and voice.startswith(voice_cloning.CUSTOM_PREFIX):
+        uid = voice_cloning.custom_voice_uuid(voice)
+        if uid is None or voice_cloning.get_owned_voice(db, tenant_id, uid) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "custom voice not found")
+        return
     try:
         if voice is not None and voice.startswith(voicebox.PREFIX):
             problem = voicebox.check_choice(get_settings(), db, tenant_id, voice)
@@ -1655,9 +1668,9 @@ def _check_voice(db: Session, tenant_id: uuid.UUID, voice: str | None) -> None:
 @app.get("/v1/voices")
 def list_voices(tenant_id: TenantId, db: DbSession) -> JSONResponse:
     """Kokoro voices installed on this server (empty when it narrates with espeak), then the profiles on the
-    tenant's own Voicebox when one is connected. A Voicebox that cannot be listed is reported in X-Voicebox-Error;
-    the Kokoro voices are still returned."""
-    from video_studio import voicebox
+    tenant's own Voicebox when one is connected, plus this tenant's private custom cloned/designed voices. A Voicebox
+    that cannot be listed is reported in X-Voicebox-Error; the Kokoro and custom voices are still returned."""
+    from video_studio import voice_cloning, voicebox
     from video_studio.providers.base import ProviderError
     from video_studio.voices import installed
 
@@ -1674,6 +1687,7 @@ def list_voices(tenant_id: TenantId, db: DbSession) -> JSONResponse:
         except ProviderError as exc:
             log.info("voicebox profiles unavailable: %s", exc)
             headers["X-Voicebox-Error"] = str(exc)[:300].encode("ascii", "replace").decode()
+    out += [voice_cloning.voice_entry(v) for v in voice_cloning.list_tenant_voices(db, tenant_id)]
     return JSONResponse(out, headers=headers)
 
 
@@ -1682,12 +1696,25 @@ def voice_preview(
     voice_id: Annotated[str, PathParam(max_length=80)], tenant_id: TenantId, db: DbSession
 ) -> FileResponse:
     """A short WAV of the voice reading a sample line. Rendered once per voice, then served from the cache
-    (Voicebox previews are cached per tenant)."""
-    from video_studio import voicebox
+    (Voicebox and custom voice previews are cached per tenant)."""
+    from video_studio import voice_cloning, voicebox
     from video_studio.providers.base import ProviderError
     from video_studio.voices import find, preview
 
     settings = get_settings()
+    if voice_id.startswith(voice_cloning.CUSTOM_PREFIX):
+        uid = voice_cloning.custom_voice_uuid(voice_id)
+        row = voice_cloning.get_owned_voice(db, tenant_id, uid) if uid is not None else None
+        if row is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "voice not found")
+        try:
+            path = voice_cloning.ensure_voice_preview(settings, row, db=db)
+        except ProviderError as exc:
+            log.warning("custom voice preview %s failed: %s", voice_id, exc)
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "voice preview could not be rendered") from exc
+        return FileResponse(
+            path, media_type="audio/wav", filename=f"{row.id}.wav", headers={"Cache-Control": "private, max-age=3600"}
+        )
     if voice_id.startswith(voicebox.PREFIX):
         pid = voicebox.profile_id_of(voice_id)
         conn = voicebox.get_connection(db, tenant_id)
@@ -3422,6 +3449,7 @@ from video_studio.tools_api import router as _tools_router  # noqa: E402
 from video_studio.transcript_cuts_api import build_router as _transcript_cuts_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
 from video_studio.visual_styles_api import router as _visual_styles_router  # noqa: E402
+from video_studio.voice_cloning_api import router as _voice_cloning_router  # noqa: E402
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402
 
 app.include_router(_upload_router)
@@ -3449,6 +3477,7 @@ app.include_router(_channel_router)
 app.include_router(_commissioning_router)
 app.include_router(_preset_router)
 app.include_router(_visual_styles_router)
+app.include_router(_voice_cloning_router)
 app.include_router(_publication_router)
 app.include_router(_research_router)
 app.include_router(_scorecard_router)

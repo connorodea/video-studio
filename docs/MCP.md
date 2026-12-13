@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **291 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **304 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -478,6 +478,24 @@ The server registers **291 tools** (expanded from the original 46). Every REST r
 | `DELETE /v1/research/sources/{source_ref}` | `delete_research_source` | Covered |
 | `POST /v1/research/claims/verify` | `verify_research_claims` | Covered |
 | `POST /v1/research/originality/check` | `check_research_originality` | Covered |
+
+### Voice Studio (Voice Cloning, Voice Design & Voice Changer)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/voice-studio/models` | `list_voice_studio_models` | Covered |
+| `GET /v1/voice-studio/consent-phrase` | `get_voice_consent_phrase` | Covered |
+| `GET /v1/voice-studio/voices` | `list_custom_voices` | Covered |
+| `GET /v1/voice-studio/voices/{voice_id}` | `get_custom_voice` | Covered |
+| `POST /v1/voice-studio/voices/clone` | `clone_voice` | Covered |
+| `POST /v1/voice-studio/voices/design` | `design_voice` | Covered |
+| `PATCH /v1/voice-studio/voices/{voice_id}` | `update_custom_voice` | Covered |
+| `DELETE /v1/voice-studio/voices/{voice_id}` | `delete_custom_voice` | Covered |
+| `POST /v1/voice-studio/voices/{voice_id}/synthesize` | `synthesize_custom_voice` | Covered |
+| `POST /v1/voice-studio/change` | `change_voice` | Covered |
+| `GET /v1/voice-studio/changes` | `list_voice_changes` | Covered |
+| `GET /v1/voice-studio/changes/{run_id}` | `get_voice_change` | Covered |
+| `DELETE /v1/voice-studio/changes/{run_id}` | `delete_voice_change` | Covered |
 
 ### Intentionally Excluded Routes
 

@@ -4006,3 +4006,93 @@ Responses: `200` — `ClaimAuditOut`; `422` — validation error or unsupported 
 Check a candidate script's title, opening hook, script body, and factual claims for repetition against a tenant-owned channel's job history (`channel_id`), optional inline `history`, and verbatim source-copy containment against tenant-owned `source_ids` and/or inline `sources`. When `strict: true`, rejects repetitive or copied scripts with HTTP `422`.
 
 Responses: `200` — `OriginalityCheckOut`; `404` — unknown or cross-tenant `channel_id` or `source_id`; `422` — validation error or originality failure under `strict: true`.
+
+### `GET /v1/voice-studio/models`
+
+List commercial-licensed voice cloning, voice design, and voice changer models (`openvoice-v2`, `voicebox-clone`, `qwen3-tts-clone`, `chatterbox-tts`, `kokoro-design`, `qwen3-tts-design`, `voicebox-design`) alongside the explicitly blocked non-commercial model policy (`xtts-v2`, `fish-speech-cc-by-nc`, etc.). Optional query filter: `capability=clone|design|change`.
+
+Responses: `200` — `VoiceModelsCatalogOut`.
+
+### `GET /v1/voice-studio/consent-phrase`
+
+Generate a deterministic, tenant-bound account-holder consent phrase (`phrase_id`, `phrase_text`, `policy`, duration bounds) for the caller to record and upload before cloning their own voice. Optional query param: `speaker_name` (screened against public-figure impersonation).
+
+Responses: `200` — `ConsentPhraseOut`; `422` — public-figure impersonation rejected.
+
+### `GET /v1/voice-studio/voices`
+
+List this tenant's private cloned and designed custom voices (`custom:<uuid>`). Optional query filter: `kind=cloned|designed`. Tenant-private: never returns another tenant's voices.
+
+Responses: `200` — `list[CustomVoiceOut]`.
+
+### `POST /v1/voice-studio/voices/clone`
+
+Clone the account holder's own voice using a commercial-licensed model. Enforces server-side: `consent_attestation.is_account_holder: true`, `consent_attestation.attested: true`, valid tenant-bound `consent_phrase_id`, a separate ready audio `consent_recording_upload_id` verified for audible non-silent speech, a matching `recorded_transcript`, a ready audio `sample_upload_id`, commercial-only `model_id`, and no impersonation of public figures. Generates a watermarked WAV preview and canonical `provenance.json` + `consent_attestation.json`.
+
+Responses: `201` — `CustomVoiceOut`; `404` — unknown or cross-tenant upload; `409` — upload not ready; `422` — consent, license, impersonation, or audio validation error; `429` — custom voice limit reached.
+
+### `POST /v1/voice-studio/voices/design`
+
+Design a reusable tenant-private synthetic voice from a text `description` (and optional acoustic overrides: `gender`, `age_group`, `accent`, `tone`, `pitch_semitones`, `pace`, `warmth`, `language`) using a commercial-licensed voice design model (`kokoro-design`, `qwen3-tts-design`, `voicebox-design`). Rejects public-figure impersonation prompts. Produces a watermarked WAV preview and canonical `provenance.json`.
+
+Responses: `201` — `CustomVoiceOut`; `422` — license, impersonation, or validation error; `429` — custom voice limit reached.
+
+### `GET /v1/voice-studio/voices/{voice_id}`
+
+Inspect one tenant-private custom voice (accepts bare UUID or `custom:<uuid>`), including commercial license, watermark ID, consent attestation summary, and provenance.
+
+Responses: `200` — `CustomVoiceOut`; `404` — missing or another tenant's voice.
+
+### `PATCH /v1/voice-studio/voices/{voice_id}`
+
+Update a tenant-private custom voice's `name`, `description`, or acoustic parameters (`pitch_semitones`, `pace`, `warmth`). Re-screens text against public-figure impersonation and refreshes the cached preview when acoustic traits change.
+
+Responses: `200` — `CustomVoiceOut`; `404` — missing or another tenant's voice; `422` — impersonation or validation error.
+
+### `DELETE /v1/voice-studio/voices/{voice_id}`
+
+Permanently delete a tenant-private custom voice from the database and scrub all on-disk files (preview, provenance, consent record).
+
+Responses: `204` — deleted; `404` — missing or another tenant's voice.
+
+### `GET /v1/voice-studio/voices/{voice_id}/preview`
+
+Download the watermarked, AI-disclosure-tagged WAV preview for one tenant-private custom voice.
+
+Responses: `200` — `audio/wav`; `404` — missing or another tenant's voice.
+
+### `POST /v1/voice-studio/voices/{voice_id}/synthesize`
+
+Synthesize speech with a tenant-private cloned or designed voice (`text`, optional `speed` 0.7–1.3), returning base64 WAV audio, SHA-256, duration, watermark ID, commercial license, and full provenance.
+
+Responses: `200` — `VoiceSynthesizeOut`; `404` — missing or another tenant's voice; `422` — invalid input.
+
+### `POST /v1/voice-studio/change`
+
+Voice changer on an uploaded audio or video file (`source_upload_id`, `target_voice_id`, mandatory `consent_attestation`, optional `model_id` and `pitch_shift_semitones`). Converts audio uploads into watermarked WAV and video uploads into H.264/AAC MP4 with converted speech and embedded container AI disclosure metadata.
+
+Responses: `201` — `VoiceChangeRunOut`; `404` — unknown or cross-tenant `source_upload_id` or `custom:<uuid>` target voice; `409` — upload not ready; `422` — missing/unattested consent, non-commercial model, or impersonation.
+
+### `GET /v1/voice-studio/changes`
+
+List this tenant's voice-changer conversion runs (`limit` 1–200, default 50).
+
+Responses: `200` — `list[VoiceChangeRunOut]`.
+
+### `GET /v1/voice-studio/changes/{run_id}`
+
+Inspect one tenant-private voice-changer conversion run, including output hash, watermark ID, consent attestation, and provenance.
+
+Responses: `200` — `VoiceChangeRunOut`; `404` — missing or another tenant's run.
+
+### `GET /v1/voice-studio/changes/{run_id}/output`
+
+Download the watermarked converted WAV audio or MP4 video produced by a voice-changer run.
+
+Responses: `200` — `audio/wav` or `video/mp4`; `404` — missing or another tenant's run.
+
+### `DELETE /v1/voice-studio/changes/{run_id}`
+
+Delete a tenant-private voice-changer conversion run and scrub its stored output artifact from disk.
+
+Responses: `204` — deleted; `404` — missing or another tenant's run.

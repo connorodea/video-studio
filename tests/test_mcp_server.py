@@ -230,6 +230,21 @@ RESEARCH_SOURCE_TOOLS = {
     "verify_research_claims",
     "check_research_originality",
 }
+VOICE_STUDIO_TOOLS = {
+    "list_voice_studio_models",
+    "get_voice_consent_phrase",
+    "list_custom_voices",
+    "get_custom_voice",
+    "clone_voice",
+    "design_voice",
+    "update_custom_voice",
+    "delete_custom_voice",
+    "synthesize_custom_voice",
+    "change_voice",
+    "list_voice_changes",
+    "get_voice_change",
+    "delete_voice_change",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -256,6 +271,7 @@ TOOLS = (
     | POST_ANALYTICS_TOOLS
     | DEMO_CAPTURE_TOOLS
     | RESEARCH_SOURCE_TOOLS
+    | VOICE_STUDIO_TOOLS
 )
 
 
@@ -982,3 +998,73 @@ def test_research_source_mcp_tools_delegate_to_client():
         _json(_call(server, "check_research_originality", title="Fresh", script_body="Unique text."))["passed"] is True
     )
     assert _json(_call(server, "delete_research_source", source_ref="s1"))["deleted"] is True
+
+
+def test_voice_studio_mcp_tools_delegate_to_client():
+    vid = "11111111-1111-4111-8111-111111111111"
+    uid = "22222222-2222-4222-8222-222222222222"
+    cid = "33333333-3333-4333-8333-333333333333"
+    rid = "44444444-4444-4444-8444-444444444444"
+    api = mock.Mock()
+    api.voice_studio_models.return_value = {"models": [{"id": "openvoice-v2", "license": "MIT"}]}
+    api.voice_consent_phrase.return_value = {
+        "phrase_id": "vc-consent-0123456789abcdef",
+        "phrase_text": "I authorize...",
+    }
+    api.list_custom_voices.return_value = [{"id": vid, "voice_id": f"custom:{vid}", "kind": "designed"}]
+    api.get_custom_voice.return_value = {"id": vid, "voice_id": f"custom:{vid}", "kind": "designed"}
+    api.clone_voice.return_value = {"id": vid, "voice_id": f"custom:{vid}", "kind": "cloned"}
+    api.design_voice.return_value = {"id": vid, "voice_id": f"custom:{vid}", "kind": "designed"}
+    api.update_custom_voice.return_value = {"id": vid, "name": "Renamed"}
+    api.delete_custom_voice.return_value = {"deleted": True, "voice_id": vid}
+    api.synthesize_custom_voice.return_value = {"voice_id": f"custom:{vid}", "duration_ms": 1200}
+    api.change_voice.return_value = {"id": rid, "output_format": "wav"}
+    api.list_voice_changes.return_value = [{"id": rid}]
+    api.get_voice_change.return_value = {"id": rid, "output_format": "wav"}
+    api.delete_voice_change.return_value = {"deleted": True, "run_id": rid}
+    server = build_server(lambda: api)
+
+    assert _json(_call(server, "list_voice_studio_models"))["models"][0]["id"] == "openvoice-v2"
+    assert _json(_call(server, "get_voice_consent_phrase", speaker_name="Alex"))["phrase_id"].startswith("vc-consent-")
+    assert _call(server, "list_custom_voices").isError is False
+    api.list_custom_voices.assert_called_once_with(kind=None)
+    assert _json(_call(server, "get_custom_voice", voice_id=vid))["id"] == vid
+    assert (
+        _json(
+            _call(
+                server,
+                "clone_voice",
+                name="My Voice",
+                sample_upload_id=uid,
+                consent_attestation={"attested": True, "is_account_holder": True, "consent_recording_upload_id": cid},
+            )
+        )["kind"]
+        == "cloned"
+    )
+    assert (
+        _json(_call(server, "design_voice", name="Warm", description="Warm calm narrator voice"))["kind"] == "designed"
+    )
+    assert _json(_call(server, "update_custom_voice", voice_id=vid, name="Renamed"))["name"] == "Renamed"
+    assert _json(_call(server, "synthesize_custom_voice", voice_id=vid, text="Hello world"))["duration_ms"] == 1200
+    assert (
+        _json(
+            _call(
+                server,
+                "change_voice",
+                source_upload_id=uid,
+                target_voice_id=f"custom:{vid}",
+                consent_attestation={
+                    "attested": True,
+                    "speaker_name": "Alex",
+                    "rights_holder": "Alex",
+                    "statement": "I consent to convert.",
+                },
+            )
+        )["id"]
+        == rid
+    )
+    assert _call(server, "list_voice_changes").isError is False
+    api.list_voice_changes.assert_called_once_with(limit=50)
+    assert _json(_call(server, "get_voice_change", run_id=rid))["id"] == rid
+    assert _json(_call(server, "delete_voice_change", run_id=rid))["deleted"] is True
+    assert _json(_call(server, "delete_custom_voice", voice_id=vid))["deleted"] is True

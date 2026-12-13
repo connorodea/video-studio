@@ -35,6 +35,11 @@ class Provenance(BaseModel):
     # Per-job visual style preset and fal.ai quality tier provenance (VS-08-012).
     visual_style: str | None = None
     quality_tier: str | None = None
+    # Voice cloning / design provenance & watermarking (VS-10-006).
+    ai_generated: bool | None = None
+    watermark_id: str | None = None
+    consent_attestation_sha256: str | None = None
+    model_id: str | None = None
 
 
 class Asset(BaseModel):

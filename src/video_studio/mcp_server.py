@@ -3768,6 +3768,184 @@ def build_server(
             strict=strict,
         )
 
+    # --- Voice Studio: cloning, design, and voice changer (VS-10-006) ---
+
+    @server.tool()
+    def list_voice_studio_models(
+        capability: Annotated[str | None, Field(description="Optional filter: clone | design | change.")] = None,
+    ) -> dict:
+        """List commercial-licensed voice cloning, design, and changer models (GET /v1/voice-studio/models)."""
+        return make_client().voice_studio_models(capability=capability)
+
+    @server.tool()
+    def get_voice_consent_phrase(
+        speaker_name: Annotated[
+            str | None, Field(description="Optional account holder name for the consent phrase.")
+        ] = None,
+    ) -> dict:
+        """Fetch the required account-holder consent phrase challenge (GET /v1/voice-studio/consent-phrase)."""
+        return make_client().voice_consent_phrase(speaker_name=speaker_name)
+
+    @server.tool()
+    def list_custom_voices(
+        kind: Annotated[str | None, Field(description="Optional filter: cloned | designed.")] = None,
+    ) -> list[dict]:
+        """List this tenant's private cloned and designed voices (GET /v1/voice-studio/voices)."""
+        return make_client().list_custom_voices(kind=kind)
+
+    @server.tool()
+    def get_custom_voice(
+        voice_id: Annotated[str, Field(description="Custom voice UUID or custom:<uuid>.")],
+    ) -> dict:
+        """Inspect one tenant-private custom voice (GET /v1/voice-studio/voices/{voice_id})."""
+        return make_client().get_custom_voice(voice_id)
+
+    @server.tool()
+    def clone_voice(
+        name: Annotated[str, Field(description="Display name for the cloned voice.")],
+        sample_upload_id: Annotated[
+            str, Field(description="Ready audio upload UUID of the account holder's voice sample.")
+        ],
+        consent_attestation: Annotated[
+            dict,
+            Field(
+                description="Account-holder consent attestation object: attested, is_account_holder, speaker_name, "
+                "rights_holder, statement, consent_phrase_id, consent_recording_upload_id, recorded_transcript."
+            ),
+        ],
+        description: Annotated[str, Field(description="Optional notes for this voice.")] = "",
+        language: Annotated[str, Field(description="Language code (default en-us).")] = "en-us",
+        model_id: Annotated[
+            str | None, Field(description="Commercial cloning model ID (default openvoice-v2).")
+        ] = None,
+        voicebox_profile_id: Annotated[str | None, Field(description="Optional Voicebox profile ID.")] = None,
+    ) -> dict:
+        """Clone the account holder's voice with a recorded consent phrase (POST /v1/voice-studio/voices/clone)."""
+        return make_client().clone_voice(
+            name=name,
+            sample_upload_id=_validate_uuid(sample_upload_id, "sample_upload_id"),
+            consent_attestation=consent_attestation,
+            description=description,
+            language=language,
+            model_id=model_id,
+            voicebox_profile_id=voicebox_profile_id,
+        )
+
+    @server.tool()
+    def design_voice(
+        name: Annotated[str, Field(description="Display name for the designed voice.")],
+        description: Annotated[str, Field(description="Text description of vocal traits (>=10 chars).")],
+        language: Annotated[str | None, Field(description="Optional language code override.")] = None,
+        model_id: Annotated[
+            str | None, Field(description="Commercial design model ID (default kokoro-design).")
+        ] = None,
+        gender: Annotated[str | None, Field(description="Optional gender trait: female | male | neutral.")] = None,
+        age_group: Annotated[
+            str | None, Field(description="Optional age group: young_adult | adult | middle_aged | mature.")
+        ] = None,
+        accent: Annotated[str | None, Field(description="Optional accent trait.")] = None,
+        tone: Annotated[str | None, Field(description="Optional tone trait.")] = None,
+        pitch_semitones: Annotated[float | None, Field(description="Pitch shift (-6.0..6.0 semitones).")] = None,
+        pace: Annotated[float | None, Field(description="Pace multiplier (0.7..1.3).")] = None,
+        warmth: Annotated[float | None, Field(description="Warmth (0.0..1.0).")] = None,
+    ) -> dict:
+        """Design a commercial synthetic voice from a text description (POST /v1/voice-studio/voices/design)."""
+        return make_client().design_voice(
+            name=name,
+            description=description,
+            language=language,
+            model_id=model_id,
+            gender=gender,
+            age_group=age_group,
+            accent=accent,
+            tone=tone,
+            pitch_semitones=pitch_semitones,
+            pace=pace,
+            warmth=warmth,
+        )
+
+    @server.tool()
+    def update_custom_voice(
+        voice_id: Annotated[str, Field(description="Custom voice UUID or custom:<uuid>.")],
+        name: Annotated[str | None, Field(description="Optional new name.")] = None,
+        description: Annotated[str | None, Field(description="Optional new description.")] = None,
+        pitch_semitones: Annotated[float | None, Field(description="Optional pitch shift (-6.0..6.0).")] = None,
+        pace: Annotated[float | None, Field(description="Optional pace (0.7..1.3).")] = None,
+        warmth: Annotated[float | None, Field(description="Optional warmth (0.0..1.0).")] = None,
+    ) -> dict:
+        """Update a tenant-private custom voice (PATCH /v1/voice-studio/voices/{voice_id})."""
+        return make_client().update_custom_voice(
+            voice_id,
+            name=name,
+            description=description,
+            pitch_semitones=pitch_semitones,
+            pace=pace,
+            warmth=warmth,
+        )
+
+    @server.tool()
+    def delete_custom_voice(
+        voice_id: Annotated[str, Field(description="Custom voice UUID or custom:<uuid> to permanently delete.")],
+    ) -> dict:
+        """Delete a tenant-private custom voice and scrub its files (DELETE /v1/voice-studio/voices/{voice_id})."""
+        return make_client().delete_custom_voice(voice_id)
+
+    @server.tool()
+    def synthesize_custom_voice(
+        voice_id: Annotated[str, Field(description="Custom voice UUID or custom:<uuid>.")],
+        text: Annotated[str, Field(description="Text to synthesize (1-2000 chars).")],
+        speed: Annotated[float | None, Field(description="Optional speed multiplier (0.7..1.3).")] = None,
+    ) -> dict:
+        """Synthesize watermarked speech with a custom voice (POST /v1/voice-studio/voices/{voice_id}/synthesize)."""
+        return make_client().synthesize_custom_voice(voice_id, text=text, speed=speed)
+
+    @server.tool()
+    def change_voice(
+        source_upload_id: Annotated[str, Field(description="Ready audio or video upload UUID.")],
+        target_voice_id: Annotated[
+            str, Field(description="Target voice ID (custom:<uuid>, voicebox:<id>, or Kokoro).")
+        ],
+        consent_attestation: Annotated[
+            dict,
+            Field(description="Mandatory consent attestation: attested=true, speaker_name, rights_holder, statement."),
+        ],
+        model_id: Annotated[
+            str | None, Field(description="Commercial voice-changer model ID (default openvoice-v2).")
+        ] = None,
+        pitch_shift_semitones: Annotated[
+            float | None, Field(description="Optional pitch shift override (-6.0..6.0).")
+        ] = None,
+    ) -> dict:
+        """Convert the voice track of an uploaded audio/video file (POST /v1/voice-studio/change)."""
+        return make_client().change_voice(
+            source_upload_id=_validate_uuid(source_upload_id, "source_upload_id"),
+            target_voice_id=target_voice_id,
+            consent_attestation=consent_attestation,
+            model_id=model_id,
+            pitch_shift_semitones=pitch_shift_semitones,
+        )
+
+    @server.tool()
+    def list_voice_changes(
+        limit: Annotated[int, Field(description="Maximum runs to return (1-200).")] = 50,
+    ) -> list[dict]:
+        """List this tenant's voice-changer conversion runs (GET /v1/voice-studio/changes)."""
+        return make_client().list_voice_changes(limit=limit)
+
+    @server.tool()
+    def get_voice_change(
+        run_id: Annotated[str, Field(description="Voice change run UUID.")],
+    ) -> dict:
+        """Inspect one voice-changer conversion run (GET /v1/voice-studio/changes/{run_id})."""
+        return make_client().get_voice_change(_validate_uuid(run_id, "run_id"))
+
+    @server.tool()
+    def delete_voice_change(
+        run_id: Annotated[str, Field(description="Voice change run UUID to delete.")],
+    ) -> dict:
+        """Delete a voice-changer conversion run and its output file (DELETE /v1/voice-studio/changes/{run_id})."""
+        return make_client().delete_voice_change(_validate_uuid(run_id, "run_id"))
+
     return server
 
 

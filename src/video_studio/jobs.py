@@ -1376,7 +1376,8 @@ def _job_providers(
     *,
     job_id: uuid.UUID | None = None,
 ) -> Providers:
-    """Providers for a topic job. A Voicebox voice narrates with the tenant's own server, never another voice."""
+    """Providers for a topic job. A Voicebox or tenant custom voice narrates with that exact voice."""
+    from video_studio import voice_cloning
     from video_studio.pipeline import build_providers
     from video_studio.visual_styles import resolve_visual_style_from_options
     from video_studio.voicebox import PREFIX, tts_for_job
@@ -1384,7 +1385,9 @@ def _job_providers(
     voice, speed, visuals = opts.get("voice"), opts.get("speed"), opts.get("visuals")
     visual_style = resolve_visual_style_from_options(opts)
     quality_tier = opts.get("quality_tier")
-    if not (isinstance(voice, str) and voice.startswith(PREFIX)):
+    is_voicebox = isinstance(voice, str) and voice.startswith(PREFIX)
+    is_custom = isinstance(voice, str) and voice.startswith(voice_cloning.CUSTOM_PREFIX)
+    if not (is_voicebox or is_custom):
         return build_providers(
             settings,
             template,
@@ -1398,7 +1401,10 @@ def _job_providers(
         )
     from dataclasses import replace
 
-    tts = tts_for_job(settings, tenant_id, voice, speed)
+    if is_custom:
+        tts = voice_cloning.tts_for_job(settings, tenant_id, voice, speed)
+    else:
+        tts = tts_for_job(settings, tenant_id, voice, speed)
     providers = build_providers(
         settings,
         template,

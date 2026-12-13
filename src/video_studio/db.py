@@ -1557,6 +1557,64 @@ class ResearchSource(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class CustomVoice(Base):
+    """A tenant-private cloned or designed voice (VS-10-006).
+
+    Cloned voices require a recorded account-holder consent attestation and a commercial-license model.
+    Designed voices are synthetic voices generated from a text description under a commercial license.
+    Deleted voices are removed from both the DB and disk storage.
+    """
+
+    __tablename__ = "custom_voices"
+    __table_args__ = (Index("ix_custom_voices_tenant_created", "tenant_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # "cloned" | "designed"
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    language: Mapped[str] = mapped_column(String(16), default="en-us", server_default="en-us")
+    model_id: Mapped[str] = mapped_column(String(64))
+    model_license: Mapped[str] = mapped_column(String(64))
+    commercial_use_permitted: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    voicebox_profile_id: Mapped[str | None] = mapped_column(String(64))
+    sample_upload_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
+    sample_sha256: Mapped[str | None] = mapped_column(String(64))
+    sample_duration_ms: Mapped[int | None] = mapped_column(Integer)
+    consent_recording_upload_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
+    consent_recording_sha256: Mapped[str | None] = mapped_column(String(64))
+    consent_phrase_id: Mapped[str | None] = mapped_column(String(64))
+    consent_attestation: Mapped[dict | None] = mapped_column(JSON)
+    consent_attestation_sha256: Mapped[str | None] = mapped_column(String(64))
+    design_spec: Mapped[dict | None] = mapped_column(JSON)
+    watermark_id: Mapped[str] = mapped_column(String(64))
+    preview_object_key: Mapped[str | None] = mapped_column(String(512))
+    provenance: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class VoiceChangeRun(Base):
+    """A tenant-private voice changer conversion run on an uploaded audio or video file (VS-10-006 / F-47)."""
+
+    __tablename__ = "voice_change_runs"
+    __table_args__ = (Index("ix_voice_change_runs_tenant_created", "tenant_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    source_upload_id: Mapped[uuid.UUID] = mapped_column()
+    target_voice_id: Mapped[str] = mapped_column(String(80))
+    model_id: Mapped[str] = mapped_column(String(64))
+    model_license: Mapped[str] = mapped_column(String(64))
+    source_kind: Mapped[str] = mapped_column(String(16))  # "audio" | "video"
+    output_format: Mapped[str] = mapped_column(String(16))  # "wav" | "mp4"
+    output_object_key: Mapped[str] = mapped_column(String(512))
+    output_sha256: Mapped[str] = mapped_column(String(64))
+    duration_ms: Mapped[int] = mapped_column(Integer)
+    watermark_id: Mapped[str] = mapped_column(String(64))
+    consent_attestation: Mapped[dict] = mapped_column(JSON)
+    provenance: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

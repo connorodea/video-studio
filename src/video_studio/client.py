@@ -3760,3 +3760,188 @@ class Client:
         if thresholds:
             body["thresholds"] = dict(thresholds)
         return self._check(self.http.post("/v1/research/originality/check", json=body))
+
+    # --- Voice Studio: cloning, design, and voice changer (VS-10-006) ---
+
+    def voice_studio_models(self, *, capability: str | None = None) -> dict:
+        """List commercial-licensed voice models via GET /v1/voice-studio/models."""
+        params: dict[str, object] = {}
+        if capability:
+            params["capability"] = capability
+        return self._check(self.http.get("/v1/voice-studio/models", params=params or None))
+
+    def voice_consent_phrase(self, *, speaker_name: str | None = None) -> dict:
+        """Fetch the account-holder consent phrase challenge via GET /v1/voice-studio/consent-phrase."""
+        params: dict[str, object] = {}
+        if speaker_name:
+            params["speaker_name"] = speaker_name
+        return self._check(self.http.get("/v1/voice-studio/consent-phrase", params=params or None))
+
+    def list_custom_voices(self, *, kind: str | None = None) -> list[dict]:
+        """List this tenant's private custom voices via GET /v1/voice-studio/voices."""
+        params: dict[str, object] = {}
+        if kind:
+            params["kind"] = kind
+        return self._check(self.http.get("/v1/voice-studio/voices", params=params or None))
+
+    def get_custom_voice(self, voice_id: str) -> dict:
+        """Inspect one tenant-private custom voice via GET /v1/voice-studio/voices/{voice_id}."""
+        return self._check(self.http.get(f"/v1/voice-studio/voices/{quote(str(voice_id), safe='')}"))
+
+    def clone_voice(
+        self,
+        *,
+        name: str,
+        sample_upload_id: str,
+        consent_attestation: dict,
+        description: str = "",
+        language: str = "en-us",
+        model_id: str | None = None,
+        voicebox_profile_id: str | None = None,
+    ) -> dict:
+        """Clone the account holder's voice with a recorded consent phrase via POST /v1/voice-studio/voices/clone."""
+        body: dict[str, object] = {
+            "name": name,
+            "sample_upload_id": str(sample_upload_id),
+            "consent_attestation": dict(consent_attestation),
+            "description": description,
+            "language": language,
+        }
+        if model_id is not None:
+            body["model_id"] = model_id
+        if voicebox_profile_id is not None:
+            body["voicebox_profile_id"] = voicebox_profile_id
+        return self._check(self.http.post("/v1/voice-studio/voices/clone", json=body))
+
+    def design_voice(
+        self,
+        *,
+        name: str,
+        description: str,
+        language: str | None = None,
+        model_id: str | None = None,
+        gender: str | None = None,
+        age_group: str | None = None,
+        accent: str | None = None,
+        tone: str | None = None,
+        pitch_semitones: float | None = None,
+        pace: float | None = None,
+        warmth: float | None = None,
+    ) -> dict:
+        """Design a reusable commercial synthetic voice via POST /v1/voice-studio/voices/design."""
+        body: dict[str, object] = {"name": name, "description": description}
+        for key, val in (
+            ("language", language),
+            ("model_id", model_id),
+            ("gender", gender),
+            ("age_group", age_group),
+            ("accent", accent),
+            ("tone", tone),
+            ("pitch_semitones", pitch_semitones),
+            ("pace", pace),
+            ("warmth", warmth),
+        ):
+            if val is not None:
+                body[key] = val
+        return self._check(self.http.post("/v1/voice-studio/voices/design", json=body))
+
+    def update_custom_voice(
+        self,
+        voice_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        pitch_semitones: float | None = None,
+        pace: float | None = None,
+        warmth: float | None = None,
+    ) -> dict:
+        """Update a tenant-private custom voice via PATCH /v1/voice-studio/voices/{voice_id}."""
+        body: dict[str, object] = {}
+        for key, val in (
+            ("name", name),
+            ("description", description),
+            ("pitch_semitones", pitch_semitones),
+            ("pace", pace),
+            ("warmth", warmth),
+        ):
+            if val is not None:
+                body[key] = val
+        return self._check(self.http.patch(f"/v1/voice-studio/voices/{quote(str(voice_id), safe='')}", json=body))
+
+    def delete_custom_voice(self, voice_id: str) -> dict:
+        """Permanently delete a tenant-private custom voice via DELETE /v1/voice-studio/voices/{voice_id}."""
+        r = self.http.delete(f"/v1/voice-studio/voices/{quote(str(voice_id), safe='')}")
+        if r.status_code == 204:
+            return {"deleted": True, "voice_id": str(voice_id)}
+        return self._check(r)
+
+    def download_custom_voice_preview(self, voice_id: str, dest: Path) -> Path:
+        """Download a tenant-private custom voice's watermarked WAV preview."""
+        r = self.http.get(f"/v1/voice-studio/voices/{quote(str(voice_id), safe='')}/preview")
+        if r.status_code >= 400:
+            self._check(r)
+        out = Path(dest)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(r.content)
+        return out
+
+    def synthesize_custom_voice(
+        self,
+        voice_id: str,
+        *,
+        text: str,
+        speed: float | None = None,
+    ) -> dict:
+        """Synthesize speech with a custom voice via POST /v1/voice-studio/voices/{voice_id}/synthesize."""
+        body: dict[str, object] = {"text": text}
+        if speed is not None:
+            body["speed"] = speed
+        return self._check(
+            self.http.post(f"/v1/voice-studio/voices/{quote(str(voice_id), safe='')}/synthesize", json=body)
+        )
+
+    def change_voice(
+        self,
+        *,
+        source_upload_id: str,
+        target_voice_id: str,
+        consent_attestation: dict,
+        model_id: str | None = None,
+        pitch_shift_semitones: float | None = None,
+    ) -> dict:
+        """Convert the voice on an uploaded audio/video file via POST /v1/voice-studio/change."""
+        body: dict[str, object] = {
+            "source_upload_id": str(source_upload_id),
+            "target_voice_id": target_voice_id,
+            "consent_attestation": dict(consent_attestation),
+        }
+        if model_id is not None:
+            body["model_id"] = model_id
+        if pitch_shift_semitones is not None:
+            body["pitch_shift_semitones"] = pitch_shift_semitones
+        return self._check(self.http.post("/v1/voice-studio/change", json=body))
+
+    def list_voice_changes(self, *, limit: int = 50) -> list[dict]:
+        """List this tenant's voice-changer conversion runs via GET /v1/voice-studio/changes."""
+        return self._check(self.http.get("/v1/voice-studio/changes", params={"limit": limit}))
+
+    def get_voice_change(self, run_id: str) -> dict:
+        """Inspect one voice-changer conversion run via GET /v1/voice-studio/changes/{run_id}."""
+        return self._check(self.http.get(f"/v1/voice-studio/changes/{quote(str(run_id), safe='')}"))
+
+    def download_voice_change_output(self, run_id: str, dest: Path) -> Path:
+        """Download a voice-changer output artifact via GET /v1/voice-studio/changes/{run_id}/output."""
+        r = self.http.get(f"/v1/voice-studio/changes/{quote(str(run_id), safe='')}/output")
+        if r.status_code >= 400:
+            self._check(r)
+        out = Path(dest)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(r.content)
+        return out
+
+    def delete_voice_change(self, run_id: str) -> dict:
+        """Delete a voice-changer conversion run via DELETE /v1/voice-studio/changes/{run_id}."""
+        r = self.http.delete(f"/v1/voice-studio/changes/{quote(str(run_id), safe='')}")
+        if r.status_code == 204:
+            return {"deleted": True, "run_id": str(run_id)}
+        return self._check(r)
