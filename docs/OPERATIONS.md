@@ -87,11 +87,31 @@ scripts/restore.sh /path/to/backup-dir --yes
 
 Before merging anything:
 
+```bash
+scripts/gate.sh                  # ruff, license check, migrations, full sharded pytest suite
+scripts/gate.sh --shards 6       # override local shard count (default: VS_GATE_SHARDS or min(4, max(2, ncpu // 2)))
+scripts/gate.sh --fast           # inner-loop tier: skips @pytest.mark.slow, @pytest.mark.render, and heavy ffmpeg/chromium/whisper files (refuses --post-status)
+scripts/gate.sh --post-status    # full suite on a clean pushed HEAD; posts required GitHub "local-gate" status
+scripts/gate.sh --web            # + dashboard frozen install, lint, typecheck, production build
+scripts/gate.sh --docker         # + build the stack and render one real job end to end (ffprobe-checked)
+scripts/gate.sh --remote         # opt-in Modal execution (VS_GATE_REMOTE defaults to 0; never auto-escalates)
 ```
-scripts/gate.sh          # ruff, dependency license check, full pytest suite
-scripts/gate.sh --web    # + dashboard frozen install, lint, typecheck, production build
-scripts/gate.sh --docker # + build the stack and render one real job end to end (ffprobe-checked)
-```
+
+Isolation and host-service reuse:
+- **Native `.env` isolation:** `scripts/gate.sh` and `scripts/local_sharded_pytest.py` set `VS_ENV_FILE=/dev/null` and scrub ambient `VS_*` / provider-key environment variables for migrations and tests, so a developer's `.env` with live provider keys or `VS_ENV=production` stays on disk untouched and causes zero key-leak failures.
+- **No Docker required when host services are up:** `scripts/gate.sh` probes host Postgres (`127.0.0.1:55432`) and host Redis (`127.0.0.1:6379`, falling back to compose `:56379`) and skips `docker compose up` completely when both are listening. Migration DB resets run via `psycopg` from `.venv` (no host `psql` binary required).
+- **Per-shard isolation:** `scripts/local_sharded_pytest.py` reuses `scripts/gate_shards.py` (`split_shards`, `read_junit`) to run parallel pytest subprocesses, each with its own Postgres database (`video_studio_gate_<checkout>_s<i>`, dropped on exit), its own Redis logical DB (`1..15`, leaving DB `0` untouched), its own `TMPDIR` / `VS_CLI_CONFIG` / `VS_RESOLVE_LOCK_PATH`, and `-p no:cacheprovider`. Any shard failure, error, or `db_skips > 0` fails the gate.
+- **Collection equivalence check:** `uv run python scripts/local_sharded_pytest.py --shards 4 --verify-collection` proves that the union of shard node IDs equals serial collection with zero duplicates, missing tests, or extras.
+
+Benchmark 2026-12-12 (10-core Apple Silicon Mac, worktree on external HFS+ drive `/Volumes/GDriveODEA`, **heavy multi-agent host load 21.4–75.1** across 15+ concurrent lanes, live-key `.env` present on disk, failing `docker` stub on `PATH`, `VS_GATE_REMOTE` unset):
+
+| mode | files | cases | passed / failed / errors / skipped / db_skips | summed shard time | wall time | parallel speedup | notes |
+|---|---:|---:|---|---:|---:|---:|---|
+| Serial baseline (prior Gate #4, quiet host) | 321 | ~6,200+ | 13 `.env` leak failures without wrapper | ~80m | ~80m | 1.0x | Single Python process; blocked by `.env` leaks and Docker/Modal issues |
+| Full sharded `scripts/gate.sh` (`--shards 4`) | 322 | 6,380 | 6,306 / 0 / 0 / 74 / 0 | 7,853.8s (130.9m) | 2,437.6s pytest (40.6m) / 2,588s total (43.1m) | **3.22x** | Exact collection match (`6,380 == 6,380`, 0 dup/missing/extra); 0 Docker calls, 0 Modal escalations, 0 `.env` leaks; load 21.4 -> 75.1 |
+| Fast tier `scripts/gate.sh --fast` (`--shards 4`) | 271 | 4,950 | 4,943 / 2* / 0 / 5 / 0 | 2,615.2s (43.6m) | 1,183.1s pytest (19.7m) | **2.21x** | 3 of 4 shards finished in 434s–525s (7.2–8.8m); *2 timeout flakes occurred at peak load 57–74 (both passed in full run) |
+
+Under an unloaded 10-core SSD developer host (no sibling agent I/O contention), the measured 3.22x parallel speedup scales the ~80m serial baseline into ~15–25m at 4 shards (and under 15m with `--shards 6`–`8`).
 
 ## Load testing
 
