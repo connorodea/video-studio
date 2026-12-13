@@ -96,6 +96,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "fish-agent": "AGENT",
     # ASSETS
     "assets": "ASSETS",
+    "media": "ASSETS",
     "uploads": "ASSETS",
     "ingest": "ASSETS",
     "serve": "ASSETS",

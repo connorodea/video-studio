@@ -318,6 +318,12 @@ Request body (`application/json`, required) — `JobCreate`:
 | `preset_id` | string (uuid) | no | A preset `id` from `POST /v1/presets` (`kind` `preset`; another tenant's or a brand kit's is `404`); not with `source_upload_id` (`422`). Its saved `template`, `voice`, `speed`, `visuals`, `transition`, `effects`, `caption_style`, `caption_font` and `caption_emoji` fill in whatever this request leaves out. The job copies the values and records `options.preset` = `{id, name, kind}`; later edits or deletion do not change it. An `Idempotency-Key` replay with a different `preset_id` is `409`. See [Presets and brand kits](#presets-and-brand-kits) |
 | `brand_kit_id` | string (uuid) | no | A brand kit `id` (`kind` `brand_kit`). Fills `caption_style`, `caption_font` and `caption_emoji` after the preset and before the channel; recorded as `options.brand_kit`. Same rules as `preset_id` |
 | `visuals` | string | no | `"ai"` (paid AI images, plus an AI clip for the first scenes) or `"stock"` (free Pexels/Pixabay footage, else procedural; **no paid media call is made**). Default: `"ai"` on a server whose `VS_MEDIA_PROVIDER` is `replicate` or `fal`, else `"stock"` (see `GET /v1/visuals`). Any other value is `422`; not with `source_upload_id` (`422`). `"ai"` on a server without a Replicate or fal key falls back to stock and the job's `result.warnings` says so. With the director pipeline, `"stock"` gives it no image generators. Echoed in `JobOut.options.visuals` |
+| `scene_media_ids` | string[] (uuid) | no | 1–40 tenant media library item IDs (`image`, `clip`, or `logo` from `POST /v1/media`) used in order as scene visuals; their rights attestation is written into each scene asset's timeline `provenance`. Unknown or another tenant's ID is `404`; a `music` item is `422`; not with `source_upload_id` (`422`) |
+| `music_media_id` | string (uuid) | no | A tenant media library `music` item ID from `POST /v1/media` used as the background music bed (sidechain-ducked under narration by default, with rights attestation in `provenance`). Unknown or another tenant's ID is `404`; non-`music` category is `422`; not with `source_upload_id` (`422`) |
+| `music_gain_db` | number | no | `-48`–`0` dB background music level override (default `-18.0`); requires `music_media_id` (`422` without) |
+| `music_duck` | boolean | no | Sidechain-duck the library music bed under narration (default `true`); requires `music_media_id` (`422` without) |
+| `logo_media_id` | string (uuid) | no | A tenant media library `logo` or `image` item ID from `POST /v1/media` composited as a corner RGBA watermark overlay. Unknown or another tenant's ID is `404`; non-`logo`/`image` category is `422`; not with `source_upload_id` (`422`) |
+| `logo_corner` | string | no | Watermark corner: `top-left`, `top-right` (default), `bottom-left`, or `bottom-right`; non-default values require `logo_media_id` (`422` without) |
 
 Caption options are echoed in `JobOut.options` (`caption_style`, `caption_font`, `caption_emoji`) and recorded in
 the job's `timeline.json` (`caption_preset`, and `caption_font` with the font copied into the job directory, so a
@@ -2388,6 +2394,61 @@ and `reason` says why), `low` (total weight <= 1), `medium` (<= 2.5) or `high`. 
 `pooled_view_rate`.
 
 Parameters: query `half_life_days` (number, > 0, <= 365, default 30).
+
+### `POST /v1/media`
+
+Upload a reusable image (`PNG`, `JPEG`, `WebP`), video clip (`MP4`, `MOV`, `WebM`, `MKV`), RGBA logo (`PNG`, `WebP`), or background music track (`WAV`, `MP3`, `M4A`, `FLAC`) to the authenticated tenant's media library. Files are validated by magic bytes plus Pillow (<= 4096 px, <= 25 MP) or isolated `ffprobe`, stored under the strict UUID-only tenant object key `tenants/<tenant_id>/media/<media_id>/source` (synced to configured S3-compatible object storage), and gated by per-plan file-size (`413`), duration (`422`), item-count (`429`), and total tenant library storage (`429`) limits.
+
+Parameters: `Authorization` header; `multipart/form-data` fields:
+- `file` (file, required): media bytes
+- `category` (string, required): `image`, `clip`, `logo`, or `music`
+- `rights_attested` (boolean, required): must be `true` (`422` otherwise)
+- `license_basis` (string, optional, default `"customer-owned"`): `customer-owned`, `cleared-commercial-license`, or `public-domain`
+- `attested_by` (string, optional): principal attesting rights (defaults to the authenticated API key or user; empty string is `422`)
+- `attested_at` (string, optional): ISO-8601 timezone-aware timestamp (defaults to UTC now; naive timestamp is `422`)
+- `attribution` (string, optional): author/credit string stored in provenance
+- `tags` (string, optional): comma-separated tags for reuse lookup
+- `filename` (string, optional): display filename override
+
+Responses: `201` — `MediaItemOut` (includes `media_id`, `object_key`, `sha256`, media dimensions/duration/codecs, `attestation`, and canonical `provenance`); `413` — exceeds plan file-size limit; `422` — missing/invalid rights attestation or invalid media; `429` — exceeds plan item-count or total storage quota.
+
+```bash
+curl -s -X POST "$BASE/v1/media" -H "Authorization: Bearer $KEY" \
+  -F file=@brand-logo.png -F category=logo -F rights_attested=true \
+  -F license_basis=customer-owned -F attested_by="Jane Doe" -F tags="brand,watermark"
+```
+
+### `GET /v1/media`
+
+List ready items in the authenticated tenant's media library, newest first.
+
+Parameters: `Authorization` header; optional query `category` (`image`, `clip`, `logo`, `music`), `tag`, `q` (filename substring), `limit` (1–200, default 50), `offset` (>= 0, default 0).
+
+Responses: `200` — array of `MediaItemOut`.
+
+### `GET /v1/media/items/{media_id}`
+
+Inspect one owned media library asset, including its `object_key`, `sha256`, `attestation`, and `provenance`.
+
+Parameters: `Authorization` header; path `media_id` (uuid).
+
+Responses: `200` — `MediaItemOut`; `404` — unknown, deleted, or another tenant's asset.
+
+### `GET /v1/media/items/{media_id}/content`
+
+Download the verified original bytes of an owned media library asset (checking stored SHA-256 and recovering from object storage on cold local cache).
+
+Parameters: `Authorization` header; path `media_id` (uuid).
+
+Responses: `200` — media bytes with verified `Content-Type`; `404` — unknown, deleted, tampered, or another tenant's asset.
+
+### `DELETE /v1/media/items/{media_id}`
+
+Soft-delete an owned media library asset, unlink its local cached file, and purge its `tenants/<tenant_id>/media/<media_id>/` prefix from object storage.
+
+Parameters: `Authorization` header; path `media_id` (uuid).
+
+Responses: `200` — `{"deleted": true, "media_id": "<uuid>"}`; `404` — unknown, already deleted, or another tenant's asset.
 
 ### `GET /v1/media/{token}`
 

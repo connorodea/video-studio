@@ -2562,3 +2562,118 @@ class Client:
                     handle.write(chunk)
             part.replace(dest_path)
         return dest_path
+
+    # ---------- tenant media library (/v1/media) ----------
+
+    def media_items(
+        self,
+        *,
+        category: str | None = None,
+        tag: str | None = None,
+        q: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict]:
+        """List ready assets in the authenticated tenant's media library (GET /v1/media)."""
+        params: dict[str, object] = {"limit": limit, "offset": offset}
+        if category is not None:
+            params["category"] = category
+        if tag is not None:
+            params["tag"] = tag
+        if q is not None:
+            params["q"] = q
+        return self._check(self._get("/v1/media", params=params))
+
+    def upload_media_item(
+        self,
+        path: Path,
+        *,
+        category: str,
+        rights_attested: bool = True,
+        license_basis: str = "customer-owned",
+        attested_by: str | None = None,
+        attested_at: str | None = None,
+        attribution: str | None = None,
+        tags: list[str] | str | None = None,
+        filename: str | None = None,
+    ) -> dict:
+        """Upload a reusable image, clip, RGBA logo, or music file via POST /v1/media."""
+        src = Path(path)
+        data: dict[str, str] = {
+            "category": category,
+            "rights_attested": "true" if rights_attested else "false",
+            "license_basis": license_basis,
+        }
+        if attested_by is not None:
+            data["attested_by"] = attested_by
+        if attested_at is not None:
+            data["attested_at"] = attested_at
+        if attribution is not None:
+            data["attribution"] = attribution
+        if tags is not None:
+            data["tags"] = ",".join(tags) if isinstance(tags, list) else str(tags)
+        if filename is not None:
+            data["filename"] = filename
+        with src.open("rb") as fh:
+            return self._check(
+                self.http.post(
+                    "/v1/media",
+                    data=data,
+                    files={"file": (filename or src.name, fh, "application/octet-stream")},
+                    timeout=300,
+                )
+            )
+
+    def media_item(self, media_id: str) -> dict:
+        """Inspect one tenant media library asset (GET /v1/media/items/{media_id})."""
+        return self._check(self._get(f"/v1/media/items/{quote(str(media_id), safe='')}"))
+
+    def download_media_item(self, media_id: str, dest: Path) -> Path:
+        """Download verified bytes of a tenant media library asset (GET /v1/media/items/{media_id}/content)."""
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with self.http.stream("GET", f"/v1/media/items/{quote(str(media_id), safe='')}/content", timeout=300) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            with target.open("wb") as fh:
+                for chunk in r.iter_bytes():
+                    fh.write(chunk)
+        return target
+
+    def delete_media_item(self, media_id: str) -> dict:
+        """Delete a tenant media library asset (DELETE /v1/media/items/{media_id})."""
+        return self._check(self.http.delete(f"/v1/media/items/{quote(str(media_id), safe='')}"))
+
+    def create_job_with_media(
+        self,
+        topic: str,
+        *,
+        template: str = "bold",
+        script: str | None = None,
+        scene_media_ids: list[str] | None = None,
+        music_media_id: str | None = None,
+        logo_media_id: str | None = None,
+        logo_corner: str | None = None,
+        music_gain_db: float | None = None,
+        music_duck: bool | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a video job referencing tenant media library scene assets, RGBA logo, and/or music bed."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        body: dict[str, object] = {"topic": topic, "template": template}
+        if script is not None:
+            body["script"] = script
+        if scene_media_ids:
+            body["scene_media_ids"] = list(scene_media_ids)
+        if music_media_id is not None:
+            body["music_media_id"] = music_media_id
+        if logo_media_id is not None:
+            body["logo_media_id"] = logo_media_id
+        if logo_corner is not None:
+            body["logo_corner"] = logo_corner
+        if music_gain_db is not None:
+            body["music_gain_db"] = music_gain_db
+        if music_duck is not None:
+            body["music_duck"] = music_duck
+        return self._check(self.http.post("/v1/jobs", json=body, headers=headers))
