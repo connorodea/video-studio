@@ -116,6 +116,15 @@ SOFTWARE.
 - Vendored at `src/video_studio/graphics/vendor/three.min.js` with its licence in `vendor/three.LICENSE`. Inlined into
   the `three_title` scene template by `video_studio.graphics.render`. Licence checked before vendoring (MIT).
 
+## KaTeX (vendored, graphics renderer)
+
+- Source: https://github.com/KaTeX/KaTeX release v0.16.22 (npm `katex@0.16.22`), MIT License. Copyright (c) 2013-2020
+  Khan Academy and other contributors.
+- Vendored at `src/video_studio/graphics/vendor/katex.min.js`, `katex.min.css` (woff2 sources only) and
+  `vendor/katex-fonts/*.woff2`, with its licence in `vendor/katex.LICENSE`. Inlined into the `math_explainer` scene
+  template by `video_studio.graphics.render`; fonts are embedded as data URIs. See `docs/P0_LICENSE_AUDIT.md` for the
+  open font-terms item.
+
 ## Playwright & Chromium Headless Shell (subprocess driver, no code included)
 
 - Source: https://github.com/microsoft/playwright at `@playwright/test@1.64.1`, Apache License 2.0, Copyright Microsoft

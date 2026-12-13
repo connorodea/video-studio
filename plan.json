@@ -2971,14 +2971,19 @@
       "id": "VS-15-005",
       "title": "math-explainer template: continuous programmatic math visualization (computed values, typeset math)",
       "phase": "P12",
-      "status": "Backlog",
+      "status": "In Review",
       "dependencies": [
         "VS-15-001"
       ],
       "todoist_id": "",
       "linear_id": "",
       "needs_decision": false,
-      "evidence": [],
+      "evidence": [
+        "tests/test_graphics_math_explainer.py: 22 passed (model numerics, JS twin parity, digit/literal/unknown-key rejection, values.json-only binding, anchor ordering, 6 s 1920x1080 Chromium render verified with ffprobe: h264 yuv420p 1920x1080 30/1 180 frames 6.000 s)",
+        "src/video_studio/graphics/math_model.py, math_model.mjs, math_explainer.py, templates/math_explainer.html",
+        "KaTeX 0.16.22 (MIT) vendored; docs/P0_LICENSE_AUDIT.md and THIRD_PARTY_NOTICES.md entries; font terms open for Counsel",
+        "docs/MATH_EXPLAINER.md"
+      ],
       "acceptance": [
         "Template reproduces the format of https://www.youtube.com/watch?v=Y9DYzx8fCwU on the existing headless renderer (src/video_studio/graphics): black canvas, fixed topic header, semantic colour per variable, typeset matrices and equations that fill in as narration reaches them, live readouts, computed plots",
         "Math typesetting via a vendored renderer (KaTeX) with a license-audit entry in docs/P0_LICENSE_AUDIT.md",
