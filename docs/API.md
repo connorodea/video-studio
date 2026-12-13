@@ -1895,12 +1895,20 @@ Jobs made from it keep the values they copied. Responses: `200` the deleted `Pre
 `scorecard.json` for each finished job (`video_studio/scorecard.py`, `video_studio/scorecard_api.py`). CLI:
 `video-studio scorecard`. Tenant-scoped: another tenant's job is `404`.
 
-- `GET /v1/jobs/{job_id}/scorecard`: the saved scorecard with `publish_gate` (`open`, `reason`). `404` until one is made.
-- `POST /v1/jobs/{job_id}/scorecard` body `{"reference_profile_id": "bold"}` (optional, default the job's template):
-  measures the succeeded job's `output.mp4` against that tenant's reference profile and saves it. `409` for a job that
-  has not succeeded or whose file is gone. Returns the scorecard.
-- `POST /v1/jobs/{job_id}/scorecard/verdict` body `{"verdict": "accepted" | "rejected" | "pending", "note": "..."}`:
-  a person's verdict on the current scorecard. `rejected` closes the publish gate. `409` with no scorecard.
+### `GET /v1/jobs/{job_id}/scorecard`
+
+Returns the saved scorecard with `publish_gate` (`open`, `reason`). `404` until one is made.
+
+### `POST /v1/jobs/{job_id}/scorecard`
+
+Body: `{"reference_profile_id": "bold"}` (optional, default the job's template). Measures the succeeded job's
+`output.mp4` against that tenant's reference profile and saves it. `409` for a job that has not succeeded or whose
+file is gone. Returns the scorecard.
+
+### `POST /v1/jobs/{job_id}/scorecard/verdict`
+
+Body: `{"verdict": "accepted" | "rejected" | "pending", "note": "..."}`. Records a person's verdict on the current
+scorecard. `rejected` closes the publish gate. `409` with no scorecard.
 
 A scorecard has `status` (`pass` or `needs_review`), `output_sha256`, `reference`, `bar` (the derived pace band and
 the director thresholds), `measured`, `pacing` (each check with `measured`, `band`, `reference` and `passed`; `passed`
@@ -2413,18 +2421,31 @@ The same endpoint for read-only queries passed as `?query=...` (charged to the `
 bucket). Mutations are refused over GET. Needs the `Authorization` header.
 
 
-### Social platforms (TikTok, Instagram Reels)
+## Social platforms (TikTok, Instagram Reels)
 
 Each channel can hold one TikTok account and one Instagram account (VS-07-010). Posts to them use the same records,
 review, dedupe and worker as YouTube; `platform` on the record says where it goes. Official APIs only: TikTok Content
 Posting API and Instagram Graph API (Reels). No browser automation. See [docs/PUBLICATIONS.md](PUBLICATIONS.md#social-platforms-tiktok-instagram-reels).
 
-| Method | Path | Notes |
-|---|---|---|
-| `GET` | `/v1/channels/{profile_id}/platforms` | The channel's connected accounts. Never returns a token. |
-| `GET` | `/v1/channels/{profile_id}/platforms/{platform}` | One account; `404` if not connected. |
-| `PUT` | `/v1/channels/{profile_id}/platforms/{platform}` | Body `{"account_name": str, "account_id"?: str, "access_token": str}`. Connects or replaces. `account_name` is the public handle (TikTok `@name`, 2–24 letters, digits, `.` or `_`; Instagram username). `account_id` is required for Instagram (the numeric business account id) and refused for TikTok. The token is sealed with the tenant's key; a refusal never echoes it. `422` for a bad handle, id or token. |
-| `DELETE` | `/v1/channels/{profile_id}/platforms/{platform}` | Disconnects. Approved posts then fail at upload (`last_error_kind: destination_changed`) until you reconnect. |
+### `GET /v1/channels/{profile_id}/platforms`
+
+List the channel's connected social platform accounts. Never returns a token.
+
+### `GET /v1/channels/{profile_id}/platforms/{platform}`
+
+Inspect one connected social platform account (`tiktok` or `instagram`); `404` if not connected or cross-tenant.
+
+### `PUT /v1/channels/{profile_id}/platforms/{platform}`
+
+Body: `{"account_name": str, "account_id"?: str, "access_token": str}`. Connects or replaces the channel's social
+platform account. `account_name` is the public handle (TikTok `@name`, 2–24 letters, digits, `.` or `_`; Instagram
+username). `account_id` is required for Instagram (the numeric business account id) and refused for TikTok. The token
+is sealed with the tenant's key; a refusal never echoes it. `422` for a bad handle, id or token.
+
+### `DELETE /v1/channels/{profile_id}/platforms/{platform}`
+
+Disconnects the channel's social platform account. Approved posts then fail at upload (`last_error_kind: destination_changed`)
+until you reconnect.
 
 `platform` is `tiktok` or `instagram` on these routes; anything else is `422`. Another tenant's channel is `404` on
 every route, and no route here returns a token.
@@ -3219,3 +3240,43 @@ Merge typed `{{merge}}` variables into an owned template and enqueue one determi
 ### `POST /v1/render-templates/{template_id}/batch`
 
 Stamp JSON `rows[]` or `csv` text (1–100 rows) through an owned render template and enqueue one `timeline_render` job per valid row (`202 Accepted`; supports `Idempotency-Key`, `409` on key mismatch, `429` when batch exceeds quota, `404` cross-tenant).
+
+## Illustrated explainer (VS-15-002)
+
+Tenant-scoped 16:9 (1920x1080) hand-drawn illustrated-explainer planning, validation, character consistency check, contact-sheet preview, and per-shot cached rendering. CLI: `video-studio illustrated`. See [docs/illustrate.md](illustrate.md).
+
+### `GET /v1/illustrated/styles`
+
+List available illustrated-explainer style profiles, shot kinds, and camera moves.
+
+### `GET /v1/illustrated/styles/{style_id}`
+
+Inspect one built-in illustrated-explainer style profile (`404` if unknown).
+
+### `POST /v1/illustrated/plan`
+
+Plan 16:9 illustrated-explainer beats from episode chapters and a VS-15-001 `ReferenceProfile`.
+
+### `POST /v1/illustrated/validate`
+
+Validate an illustrated-explainer plan against sentence coverage, cue words, shot length bounds, and character lock.
+
+### `POST /v1/illustrated/character-check`
+
+Run structural SVG character-sheet lock and calibrated cross-beat vision consistency checks.
+
+### `POST /v1/illustrated/contact-sheet`
+
+Render a labeled mid-frame contact sheet preview before committing to a full render.
+
+### `POST /v1/illustrated/render`
+
+Render an illustrated-explainer episode with per-shot immutable caching, vision QA, and ffprobe verification (supports `Idempotency-Key`).
+
+### `GET /v1/illustrated/episodes`
+
+List this tenant's rendered illustrated-explainer episodes.
+
+### `GET /v1/illustrated/episodes/{episode_id}`
+
+Fetch one tenant-owned illustrated-explainer episode (`404` for unknown or cross-tenant IDs).

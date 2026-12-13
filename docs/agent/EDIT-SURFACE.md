@@ -297,3 +297,10 @@ the model to send that caption's present words.
 | `POST /v1/illustrated/render` | none | Per-shot cached 16:9 illustrated-explainer rendering is driven via the CLI (`illustrated render`) and HTTP API. |
 | `GET /v1/illustrated/episodes` | none | Tenant-scoped illustrated-explainer episode listing is driven via the CLI (`illustrated list`) and HTTP API. |
 | `GET /v1/illustrated/episodes/{episode_id}` | none | Tenant-scoped illustrated-explainer episode inspection is driven via the CLI (`illustrated show`) and HTTP API. |
+| `GET /v1/jobs/{job_id}/scorecard` | none | Reading a finished job's quality scorecard and publish-gate status is driven via the CLI (`scorecard show`) and MCP (`get_scorecard`). |
+| `POST /v1/jobs/{job_id}/scorecard` | none | Computing a finished job's quality scorecard against its reference profile is driven via the CLI (`scorecard run`) and MCP (`run_scorecard`). |
+| `POST /v1/jobs/{job_id}/scorecard/verdict` | none | Recording a human acceptance/rejection verdict on a quality scorecard is driven via the CLI (`scorecard verdict`) and MCP (`set_scorecard_verdict`). |
+| `GET /v1/channels/{profile_id}/platforms` | none | Listing connected social accounts for a channel is exposed via the CLI (`social accounts list`) and MCP (`list_social_accounts`). |
+| `GET /v1/channels/{profile_id}/platforms/{platform}` | none | Inspecting a channel's connected social account is exposed via the CLI (`social accounts list`) and HTTP API. |
+| `PUT /v1/channels/{profile_id}/platforms/{platform}` | none | Connecting a TikTok or Instagram Reels platform token holds credentials and stays on the CLI (`social accounts connect`) and HTTP API. |
+| `DELETE /v1/channels/{profile_id}/platforms/{platform}` | none | Disconnecting a channel's social platform account stays on the CLI (`social accounts disconnect`) and HTTP API. |

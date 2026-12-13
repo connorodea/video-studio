@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **359** `video-studio` commands.
+Auto-generated reference for all **381** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -85,6 +85,7 @@ Global flags work both before and after any subcommand.
 | [`fish-agent`](#fish-agent) | 11 | Fish Audio WhatsApp Voice Agent (docs/FISH_WHATSAPP_AGENT.md): setup, status, bind-whatsapp |
 | [`fonts`](#fonts) | 4 | Your caption fonts: list, upload (TTF/OTF), show or delete |
 | [`graphql`](#graphql) | 1 | Run a GraphQL query or mutation via POST /v1/graphql |
+| [`illustrated`](#illustrated) | 9 | 16:9 illustrated-explainer template: plan, validate, check, render |
 | [`ingest`](#ingest) | 1 | Ingest media transforms: transcode uploads or HTTPS sources into CFR proxies, WAV audio, and sprites |
 | [`jobs`](#jobs) | 6 | List recent jobs, edit/translate captions, or stream live events (`jobs events ID`) |
 | [`keys`](#keys) | 4 | List, create, revoke or rotate this tenant's API keys |
@@ -110,11 +111,13 @@ Global flags work both before and after any subcommand.
 | [`research`](#research) | 1 | Research a video topic or medical subject via POST /v1/research |
 | [`revoke-key`](#revoke-key) | 1 | [server] Revoke an API key by id (a leaked or lost key) |
 | [`scenes`](#scenes) | 1 | List the scenes (shots) of a video file |
+| [`scorecard`](#scorecard) | 3 | Quality scorecard and publish gate for a finished job: show, run, verdict |
 | [`scout`](#scout) | 1 | Rank faceless-channel niche ideas for a topic, each with its evidence |
 | [`scripts`](#scripts) | 1 | Generate or normalize narration scripts via POST /v1/scripts |
 | [`serve`](#serve) | 4 | Durable Serve asset registry: list, show, inspect render assets, and delete hosted assets |
 | [`show`](#show) | 1 | Download and preview a finished job |
 | [`signup`](#signup) | 1 | Create an account and get the payment URL |
+| [`social`](#social) | 10 | TikTok and Instagram Reels: accounts per channel, posts, approval, schedule |
 | [`stats`](#stats) | 1 | Usage analytics for your account |
 | [`studio`](#studio) | 46 | Studio editing API: projects, media, transcripts, word edits, renders, clips, cleanup, workflow |
 | [`style-bible`](#style-bible) | 6 | Per-tenant versioned style bibles (create, list, show, edit, use) |
@@ -2777,6 +2780,143 @@ video-studio graphql --json
 | `--operation-name` | `string` | no | — | — | GraphQL operationName |
 
 
+## illustrated
+
+16:9 illustrated-explainer template: plan, validate, check, render
+
+### `video-studio illustrated character-check`
+
+Run structural SVG lock and calibrated cross-beat vision check
+
+```bash
+video-studio illustrated character-check <plan> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `plan` | `string` | yes | — | — | plan JSON file (or '-') |
+| `--fragments` | `string` | no | — | — | optional JSON map of scene_id -> SVG fragment |
+| `--threshold` | `number` | no | — | — | explicit similarity threshold (0..1) |
+| `--provider` | `string` | no | `procedural` | `procedural`, `doodle` | — |
+
+### `video-studio illustrated contact-sheet`
+
+Render a labeled mid-frame contact sheet preview before full render
+
+```bash
+video-studio illustrated contact-sheet <plan> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `plan` | `string` | yes | — | — | plan JSON file (or '-') |
+| `--episode-id` | `string` | no | — | — | explicit episode id |
+| `--provider` | `string` | no | `procedural` | `procedural`, `doodle` | — |
+| `--columns` | `integer` | no | `4` | — | grid columns (1-8) |
+| `-o`, `--out` | `string` | no | — | — | save contact sheet PNG to this local path |
+| `-y`, `--yes` | `boolean` | no | `false` | — | overwrite existing output without prompting |
+
+### `video-studio illustrated list`
+
+List this tenant's illustrated-explainer episodes
+
+```bash
+video-studio illustrated list --json
+```
+
+No command-specific arguments.
+
+### `video-studio illustrated plan`
+
+Plan 16:9 beats from chapters and a VS-15-001 reference profile
+
+```bash
+video-studio illustrated plan <input> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `input` | `string` | yes | — | — | JSON file (or '-') with title, chapters, and reference_profile |
+| `--profile` | `string` | no | — | — | optional reference profile JSON file overriding reference_profile |
+| `--style` | `string` | no | — | — | style profile id (default: editorial-ink) |
+| `--mode` | `string` | no | — | `overlay`, `shift` | chapter card timing mode (overlay or shift) |
+| `--fps` | `integer` | no | — | — | override output frames per second |
+| `--episode-id` | `string` | no | — | — | explicit episode id for tenant storage |
+| `-o`, `--out` | `string` | no | — | — | optional path to save the returned plan JSON |
+| `-y`, `--yes` | `boolean` | no | `false` | — | overwrite existing output without prompting |
+
+### `video-studio illustrated render`
+
+Render a 16:9 illustrated-explainer MP4 with per-shot caching and ffprobe QA
+
+```bash
+video-studio illustrated render <plan> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `plan` | `string` | yes | — | — | plan JSON file (or '-') |
+| `--episode-id` | `string` | no | — | — | reuse an episode id to resume from cached shots |
+| `--narration` | `string` | no | — | — | path to an immutable narration WAV file |
+| `--words` | `string` | no | — | — | optional measured word timestamps JSON list |
+| `--provider` | `string` | no | `procedural` | `procedural`, `doodle` | — |
+| `--threshold` | `number` | no | — | — | explicit character consistency threshold (0..1) |
+| `--concurrency` | `integer` | no | `4` | — | parallel shot workers (1-8) |
+| `--skip-contact-sheet` | `boolean` | no | `false` | — | skip generating contact_sheet.png |
+| `--idempotency-key` | `string` | no | — | — | optional Idempotency-Key header |
+| `-y`, `--yes` | `boolean` | no | `false` | — | run non-interactively without prompting |
+
+### `video-studio illustrated show`
+
+Show one illustrated-explainer episode
+
+```bash
+video-studio illustrated show <episode-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `episode_id` | `string` | yes | — | — | episode id |
+
+### `video-studio illustrated style`
+
+Show one built-in style profile
+
+```bash
+video-studio illustrated style <style-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `style_id` | `string` | yes | — | — | style profile id (e.g. editorial-ink) |
+
+### `video-studio illustrated styles`
+
+List built-in style profiles, shot vocabulary, and camera moves
+
+```bash
+video-studio illustrated styles --json
+```
+
+No command-specific arguments.
+
+### `video-studio illustrated validate`
+
+Validate sentence coverage, cue words, shot bounds, and character lock
+
+```bash
+video-studio illustrated validate <plan> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `plan` | `string` | yes | — | — | plan JSON file (or '-') |
+| `--profile` | `string` | no | — | — | optional reference profile JSON file |
+| `--words` | `string` | no | — | — | optional measured word timestamps JSON list |
+| `--max-shot-s` | `number` | no | — | — | override max shot duration warning threshold (seconds) |
+| `--min-shot-s` | `number` | no | — | — | override min shot duration warning threshold (seconds) |
+
+
 ## ingest
 
 Ingest media transforms: transcode uploads or HTTPS sources into CFR proxies, WAV audio, and sprites
@@ -4303,6 +4443,52 @@ video-studio scenes talking-head.mp4 --json
 | `video` | `string` | yes | — | — | — |
 
 
+## scorecard
+
+Quality scorecard and publish gate for a finished job: show, run, verdict
+
+### `video-studio scorecard run`
+
+Score a finished job against its template's reference profile
+
+```bash
+video-studio scorecard run <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | finished job UUID |
+| `--reference` | `string` | no | — | — | reference profile id to score against (default: the job's template) |
+| `--strict` | `boolean` | no | `false` | — | exit 1 when the video is needs_review |
+
+### `video-studio scorecard show`
+
+Show a job's saved scorecard and whether publishing is open
+
+```bash
+video-studio scorecard show <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | finished job UUID |
+
+### `video-studio scorecard verdict`
+
+Record a human verdict on the scorecard (reject closes the publish gate)
+
+```bash
+video-studio scorecard verdict <job-id> accept --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | finished job UUID |
+| `verdict` | `string` | yes | — | `accept`, `pending`, `reject` | accept, reject or pending |
+| `--note` | `string` | no | `` | — | reason kept with the verdict (up to 500 characters) |
+| `--yes` | `boolean` | no | `false` | — | skip interactive confirmation |
+
+
 ## scout
 
 Rank faceless-channel niche ideas for a topic, each with its evidence
@@ -4437,6 +4623,153 @@ video-studio signup --json
 | `--password-stdin` | `boolean` | no | `false` | — | Read password from stdin |
 | `--name` | `string` | no | — | — | Workspace display name |
 | `--yes` | `boolean` | no | `false` | — | Non-interactive mode; never prompt |
+
+
+## social
+
+TikTok and Instagram Reels: accounts per channel, posts, approval, schedule
+
+### `video-studio social accounts connect`
+
+Connect or replace a channel's TikTok or Instagram account
+
+```bash
+video-studio social accounts connect --channel <channel> --platform tiktok --name my-item --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--channel` | `string` | yes | — | — | the channel profile id |
+| `--platform` | `string` | yes | — | `tiktok`, `instagram` | — |
+| `--name` | `string` | yes | — | — | the public handle, e.g. the TikTok @name or Instagram username |
+| `--account-id` | `string` | no | — | — | Instagram only: the numeric business account id |
+| `--token-file` | `string` | no | — | — | a file holding only the access token (chmod 600) |
+| `--token-stdin` | `boolean` | no | `false` | — | read the access token from stdin |
+
+### `video-studio social accounts disconnect`
+
+Remove a channel's social account
+
+```bash
+video-studio social accounts disconnect --channel <channel> --platform tiktok --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--channel` | `string` | yes | — | — | the channel profile id |
+| `--platform` | `string` | yes | — | `tiktok`, `instagram` | — |
+| `--yes` | `boolean` | no | `false` | — | do not ask to confirm |
+
+### `video-studio social accounts list`
+
+The social accounts connected to a channel (no tokens are shown)
+
+```bash
+video-studio social accounts list --channel <channel> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--channel` | `string` | yes | — | — | the channel profile id |
+
+### `video-studio social post approve`
+
+Approve the post's exact video and metadata version (needs --yes)
+
+```bash
+video-studio social post approve <post-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `post_id` | `string` | yes | — | — | — |
+| `--yes` | `boolean` | no | `false` | — | confirm the approval |
+
+### `video-studio social post cancel`
+
+Cancel a post before it is sent
+
+```bash
+video-studio social post cancel <post-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `post_id` | `string` | yes | — | — | — |
+| `--yes` | `boolean` | no | `false` | — | do not ask to confirm |
+
+### `video-studio social post create`
+
+Draft a post from a succeeded job's video (docs/PUBLICATIONS.md)
+
+```bash
+video-studio social post create <job-id> --platform youtube --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | a succeeded job whose files are still kept |
+| `--platform` | `string` | yes | — | `youtube`, `tiktok`, `instagram` | — |
+| `--channel` | `string` | no | — | — | channel profile id (default: the job's channel) |
+| `--privacy` | `string` | no | `private` | `private`, `public`, `unlisted` | TikTok: private or public; Instagram: public |
+| `--title` | `string` | no | — | — | — |
+| `--description` | `string` | no | — | — | — |
+| `--tags` | `string` | no | — | — | comma-separated |
+| `--publish-at` | `string` | no | — | — | send at this time, e.g. 2026-11-02T09:00:00-07:00 |
+| `--next-slot` | `boolean` | no | `false` | — | the channel's next cadence slot |
+
+### `video-studio social post list`
+
+Posts, optionally for one channel, platform or state
+
+```bash
+video-studio social post list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--channel` | `string` | no | — | — | — |
+| `--platform` | `string` | no | — | `youtube`, `tiktok`, `instagram` | — |
+| `--state` | `string` | no | — | — | — |
+| `--limit` | `integer` | no | `100` | — | 1-500 |
+
+### `video-studio social post schedule`
+
+Set or clear when the queue sends a post (a change drops the approval)
+
+```bash
+video-studio social post schedule <post-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `post_id` | `string` | yes | — | — | — |
+| `--at` | `string` | no | — | — | send at this time, e.g. 2026-11-02T09:00:00-07:00 |
+| `--clear` | `boolean` | no | `false` | — | remove the schedule |
+
+### `video-studio social post show`
+
+One post's full record, including its post URL once published
+
+```bash
+video-studio social post show <post-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `post_id` | `string` | yes | — | — | — |
+
+### `video-studio social post submit`
+
+Send a draft post for review
+
+```bash
+video-studio social post submit <post-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `post_id` | `string` | yes | — | — | — |
 
 
 ## stats
