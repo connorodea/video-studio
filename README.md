@@ -194,6 +194,7 @@ uv run video-studio commands --json                       # machine-readable cat
 uv run video-studio drafts create "How tides work"        # script drafts: create | list | show | edit | render | delete
 uv run video-studio jobs                                  # recent jobs (also: jobs list | edit | translate; batches show)
 uv run video-studio dlq list                              # dead-letter quarantined jobs: list | show | requeue
+uv run video-studio exports create <id> --preset portrait45 --fps 60 --gif --greenscreen-captions --json  # multi-format exports: create | files (4:5, 30/60 fps, VTT, GIF, green-screen)
 uv run video-studio commissioning list                   # video concepts to review and approve (Spectanda)
 uv run video-studio styles                                # video types and AI models; styles show | make-like
 uv run video-studio watch <id> | show <id> | cancel <id>

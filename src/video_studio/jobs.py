@@ -1010,6 +1010,97 @@ def _record_visuals(summary: dict, job: Job, settings: Settings) -> None:
         log.warning("job %s: %s", job.id, choice.warning)
 
 
+def _render_optional_exports(job: Job, directory: Path, summary: dict, settings: Settings) -> None:
+    """Produce optional GIF preview and/or green-screen captions MP4 when requested on an export job."""
+    import json
+
+    opts = job.options or {}
+    want_gif = bool(opts.get("include_gif"))
+    want_gs = bool(opts.get("include_greenscreen_captions"))
+    if not want_gif and not want_gs:
+        return
+
+    from video_studio.db import Tenant
+    from video_studio.export_formats import (
+        ExportFormatError,
+        ExportOptions,
+        ExportPlanRestrictionError,
+        render_gif_export,
+        render_greenscreen_captions_mp4,
+    )
+    from video_studio.timeline import Timeline
+    from video_studio.usage import plan_for
+
+    with session_scope() as db:
+        tenant = db.get(Tenant, job.tenant_id)
+        plan = plan_for(tenant)
+
+    exports_meta: dict[str, dict] = {}
+    try:
+        if want_gif:
+            rep = render_gif_export(
+                directory / "output.mp4",
+                directory / "preview.gif",
+                width=int(opts.get("gif_width", 540)),
+                fps=int(opts.get("gif_fps", 15)),
+                max_duration_ms=int(opts.get("gif_max_duration_ms", 15_000)),
+                timeout_s=min(settings.render_timeout_s, 180),
+            )
+            exports_meta["preview.gif"] = {
+                "width": rep.width,
+                "height": rep.height,
+                "video_codec": rep.video_codec,
+                "r_frame_rate": rep.r_frame_rate,
+                "nb_frames": rep.nb_frames,
+                "duration_ms": rep.duration_ms,
+                "size_bytes": rep.size_bytes,
+            }
+        if want_gs:
+            tl = Timeline.model_validate_json((directory / "timeline.json").read_text())
+            audio_path: Path | None = None
+            if tl.audio():
+                cand = directory / tl.asset(tl.audio()[0].asset_id).path
+                if cand.is_file():
+                    audio_path = cand
+            export_opts = ExportOptions(
+                preset=opts.get("export_preset", "vertical"),
+                fps=int(opts.get("export_fps", tl.fps)),
+                include_gif=want_gif,
+                include_greenscreen_captions=True,
+                chroma_hex=str(opts.get("chroma_hex", "#00FF00")),
+                gif_width=int(opts.get("gif_width", 540)),
+                gif_fps=int(opts.get("gif_fps", 15)),
+                gif_max_duration_ms=int(opts.get("gif_max_duration_ms", 15_000)),
+            )
+            rep = render_greenscreen_captions_mp4(
+                tl.captions(),
+                directory / "captions_greenscreen.mp4",
+                duration_ms=tl.duration_ms,
+                options=export_opts,
+                plan=plan,
+                audio_path=audio_path,
+                timeout_s=min(settings.render_timeout_s, 240),
+            )
+            exports_meta["captions_greenscreen.mp4"] = {
+                "width": rep.width,
+                "height": rep.height,
+                "video_codec": rep.video_codec,
+                "audio_codec": rep.audio_codec,
+                "r_frame_rate": rep.r_frame_rate,
+                "nb_frames": rep.nb_frames,
+                "duration_ms": rep.duration_ms,
+                "size_bytes": rep.size_bytes,
+                "chroma_hex": export_opts.chroma_hex,
+            }
+    except (ExportFormatError, ExportPlanRestrictionError, ValueError) as exc:
+        raise RenderError(str(exc)) from exc
+
+    summary["exports"] = exports_meta
+    verify_path = directory / "verify.json"
+    if verify_path.exists():
+        verify_path.write_text(json.dumps(summary, indent=2, default=str))
+
+
 def execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None, final_attempt: bool) -> JobStatus:
     """Keep logging and telemetry context bound by one job from leaking into its caller or the next job."""
     from video_studio.telemetry import job_isolation_scope
@@ -1209,6 +1300,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     **({"captions": captions} if captions is not None else {}),
                 )
             if not uploaded and not studio and not dub:
+                _render_optional_exports(job, directory, summary, settings)
                 _record_visuals(summary, job, settings)
             if (job.options or {}).get("caption_language"):
                 summary["caption_language"] = job.options["caption_language"]

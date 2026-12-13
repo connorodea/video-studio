@@ -2276,22 +2276,29 @@ curl -s -X POST "$BASE/v1/jobs/$JOB_ID/translations" \
 
 ### `POST /v1/jobs/{job_id}/exports`
 
-Re-render a **succeeded** job at another aspect ratio as a new child job. The script, visuals and narration are
-reused; visuals are re-cropped and captions keep their style.
+Re-render a **succeeded** job at another aspect ratio and/or frame rate as a new child job, with optional animated GIF preview and chroma-key green-screen captions-only MP4. The script, visuals and narration are reused; visuals are re-cropped and captions keep their style.
 
 Request body:
 
 | field | type | notes |
 |---|---|---|
-| `preset` | string | `vertical` (1080×1920), `square` (1080×1080) or `landscape` (1920×1080) |
+| `preset` | string | `vertical` / `portrait` (1080×1920), `portrait45` (1080×1350, 4:5), `square` (1080×1080) or `landscape` (1920×1080); default `vertical` |
+| `fps` | integer | `30` (default) or `60` (`60` fps requires a paid plan — `pro` or `business`; `free` plan receives `403 Forbidden`) |
+| `include_gif` | boolean | Optional (default `false`): also render an animated Lanczos palette GIF (`preview.gif`) |
+| `gif_width` | integer | Even pixel width for `preview.gif` (`64`–`1920`, default `540`) |
+| `gif_fps` | integer | Frame rate for `preview.gif` (`1`–`30`, default `15`) |
+| `gif_max_duration_ms` | integer | Maximum GIF duration in ms (`1`–`60000`, default `15000`) |
+| `include_greenscreen_captions` | boolean | Optional (default `false`): also render a caption-only chroma-key MP4 (`captions_greenscreen.mp4`) |
+| `chroma_hex` | string | Solid `#RRGGBB` chroma background color for `captions_greenscreen.mp4` (default `#00FF00`) |
 
-Responses: `202` with the child `JobOut` (`source_job_id` = the parent), `404` (not your job), `409` (parent not
-succeeded), `422` (unknown preset), `429` (concurrency limit, quota or rate limit — see
+Responses: `202` with the child `JobOut` (`source_job_id` = the parent), `403` (60 fps requested on `free` plan), `404` (not your job), `409` (parent not
+succeeded), `422` (unknown preset or invalid option), `429` (concurrency limit, quota or rate limit — see
 [Concurrency limit](#concurrency-limit)).
 
 ```bash
 curl -X POST localhost:8080/v1/jobs/$JOB_ID/exports -H "Authorization: Bearer $KEY" \
-     -H 'Content-Type: application/json' -d '{"preset":"square"}'
+     -H 'Content-Type: application/json' \
+     -d '{"preset":"portrait45","fps":60,"include_gif":true,"include_greenscreen_captions":true}'
 ```
 
 ### `POST /v1/jobs/{job_id}/purge`
@@ -2316,7 +2323,9 @@ Responses: `200` — `DownloadLinks`; `422` — validation error.
 | `expires_in` | integer | Seconds the signed links remain valid |
 | `files` | object | Maps a file name to its signed `GET /v1/media/{token}` URL |
 
-Every job has `output.mp4`, `captions.srt` and `timeline.json`. Medical/peptide videos made with the research
+Every job has `output.mp4`, `captions.srt`, `captions.vtt` (WebVTT) and `timeline.json`. Export jobs with
+`include_gif: true` also include `preview.gif` (`image/gif`), and export jobs with `include_greenscreen_captions: true`
+also include `captions_greenscreen.mp4` (`video/mp4`, chroma-key caption-only render). Medical/peptide videos made with the research
 guardrails (docs/research/README.md) also have `research.json` (the fact sheet: claims, sources, evidence levels,
 FDA status), `verification.json` (the verifier report per sentence, and token usage and cost per step) and
 `description.txt` (title, disclaimer, regulatory status and every source with its URL, for a post description).

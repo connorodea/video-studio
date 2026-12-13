@@ -425,12 +425,69 @@ def build_server(
     def export_job(
         job_id: Annotated[str, Field(description="Succeeded topic job UUID.")],
         preset: Annotated[
-            Literal["vertical", "square", "landscape"],
-            Field(description="Target aspect ratio preset: 'vertical', 'square', or 'landscape'."),
-        ],
+            Literal["vertical", "portrait", "portrait45", "square", "landscape"],
+            Field(
+                description=(
+                    "Target aspect ratio preset: 'vertical'/'portrait' (9:16), "
+                    "'portrait45' (4:5, 1080x1350), 'square' (1:1), or 'landscape' (16:9)."
+                )
+            ),
+        ] = "vertical",
+        fps: Annotated[
+            Literal[30, 60],
+            Field(description="Output frame rate: 30 or 60 (60 fps requires a paid plan)."),
+        ] = 30,
+        include_gif: Annotated[
+            bool,
+            Field(description="Also export an animated Lanczos palette GIF (preview.gif) downloadable via job_files."),
+        ] = False,
+        include_greenscreen_captions: Annotated[
+            bool,
+            Field(description=("Also export a caption-only chroma-key MP4 (captions_greenscreen.mp4) via job_files.")),
+        ] = False,
+        chroma_hex: Annotated[
+            str,
+            Field(
+                pattern=r"^#[0-9A-Fa-f]{6}$",
+                description="Hex background color for green-screen captions (default #00FF00).",
+            ),
+        ] = "#00FF00",
+        gif_width: Annotated[
+            int,
+            Field(ge=64, le=1920, description="Even pixel width for optional preview.gif (default 540)."),
+        ] = 540,
+        gif_fps: Annotated[
+            int,
+            Field(ge=1, le=30, description="Frame rate for optional preview.gif (default 15)."),
+        ] = 15,
+        gif_max_duration_ms: Annotated[
+            int,
+            Field(gt=0, le=60_000, description="Maximum GIF duration in milliseconds (default 15000)."),
+        ] = 15_000,
     ) -> dict:
-        """Re-render a finished video job at another aspect ratio ('vertical', 'square', or 'landscape')."""
-        return make_client().export(_validate_uuid(job_id, "job_id"), preset)
+        """Re-render a finished job at another aspect ratio/fps, with optional GIF and green-screen captions."""
+        jid = _validate_uuid(job_id, "job_id")
+        if (
+            fps == 30
+            and not include_gif
+            and not include_greenscreen_captions
+            and chroma_hex == "#00FF00"
+            and gif_width == 540
+            and gif_fps == 15
+            and gif_max_duration_ms == 15_000
+        ):
+            return make_client().export(jid, preset)
+        return make_client().export_video(
+            jid,
+            preset,
+            fps=fps,
+            include_gif=include_gif,
+            include_greenscreen_captions=include_greenscreen_captions,
+            chroma_hex=chroma_hex,
+            gif_width=gif_width,
+            gif_fps=gif_fps,
+            gif_max_duration_ms=gif_max_duration_ms,
+        )
 
     @server.tool()
     def create_batch(

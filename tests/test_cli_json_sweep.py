@@ -1218,6 +1218,11 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("batch", lambda f: ["batch", str(f["topics"]), "--no-wait", "--json"]),
     ("clips", lambda f: ["clips", str(f["srt"]), "--json"]),
     ("export", lambda f: ["export", "j1", "--preset", "landscape", "--no-wait", "--json"]),
+    (
+        "exports create",
+        lambda f: ["exports", "create", "j1", "--preset", "portrait45", "--fps", "60", "--gif", "--no-wait", "--json"],
+    ),
+    ("exports files", lambda f: ["exports", "files", "j1", "--json"]),
     ("experiment create", lambda f: ["experiment", "create", "Tides", "--templates", "bold,minimal", "--json"]),
     (
         "experiment record",

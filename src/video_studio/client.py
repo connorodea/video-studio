@@ -2677,3 +2677,39 @@ class Client:
         if music_duck is not None:
             body["music_duck"] = music_duck
         return self._check(self.http.post("/v1/jobs", json=body, headers=headers))
+
+    # ---------- Multi-format exports (VS-08-009) ----------
+
+    def export_video(
+        self,
+        job_id: str,
+        preset: str = "vertical",
+        *,
+        fps: int = 30,
+        include_gif: bool = False,
+        include_greenscreen_captions: bool = False,
+        chroma_hex: str = "#00FF00",
+        gif_width: int = 540,
+        gif_fps: int = 15,
+        gif_max_duration_ms: int = 15_000,
+    ) -> dict:
+        """Queue a multi-format export of a succeeded job (preset, 30/60 fps, optional GIF & green-screen captions)."""
+        body: dict[str, object] = {
+            "preset": preset,
+            "fps": fps,
+            "include_gif": include_gif,
+            "include_greenscreen_captions": include_greenscreen_captions,
+        }
+        if include_greenscreen_captions or chroma_hex != "#00FF00":
+            body["chroma_hex"] = chroma_hex
+        if include_gif or gif_width != 540:
+            body["gif_width"] = gif_width
+        if include_gif or gif_fps != 15:
+            body["gif_fps"] = gif_fps
+        if include_gif or gif_max_duration_ms != 15_000:
+            body["gif_max_duration_ms"] = gif_max_duration_ms
+        return self._check(self.http.post(f"/v1/jobs/{quote(str(job_id), safe='')}/exports", json=body))
+
+    def export_files(self, job_id: str) -> dict:
+        """Return signed download URLs and TTL for a succeeded job (including captions.vtt, GIF, green-screen)."""
+        return self._check(self._get(f"/v1/jobs/{quote(str(job_id), safe='')}/files"))

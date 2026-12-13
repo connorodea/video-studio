@@ -2060,11 +2060,24 @@ def translate_job(job_id: uuid.UUID, body: TranslationCreate, tenant_id: TenantI
     )
 
 
-EXPORT_PRESETS = {"vertical": (1080, 1920), "square": (1080, 1080), "landscape": (1920, 1080)}
+EXPORT_PRESETS = {
+    "vertical": (1080, 1920),
+    "portrait": (1080, 1920),
+    "portrait45": (1080, 1350),
+    "square": (1080, 1080),
+    "landscape": (1920, 1080),
+}
 
 
 class ExportRequest(BaseModel):
-    preset: str
+    preset: str = "vertical"
+    fps: int = 30
+    include_gif: bool = False
+    include_greenscreen_captions: bool = False
+    chroma_hex: str = Field(default="#00FF00", pattern=r"^#[0-9A-Fa-f]{6}$")
+    gif_width: int = Field(default=540, ge=64, le=1920)
+    gif_fps: int = Field(default=15, ge=1, le=30)
+    gif_max_duration_ms: int = Field(default=15_000, gt=0, le=60_000)
 
     @field_validator("preset")
     @classmethod
@@ -2073,15 +2086,86 @@ class ExportRequest(BaseModel):
             raise ValueError(f"unknown preset; choose one of {', '.join(EXPORT_PRESETS)}")
         return v
 
+    @field_validator("fps", mode="before")
+    @classmethod
+    def _valid_fps(cls, v: object) -> int:
+        if type(v) is not int or v not in (30, 60):
+            raise ValueError("fps must be 30 or 60")
+        return v
+
+    @field_validator("gif_width", mode="before")
+    @classmethod
+    def _valid_gif_width(cls, v: object) -> int:
+        if type(v) is not int or not (64 <= v <= 1920) or v % 2 != 0:
+            raise ValueError("gif_width must be an even integer within [64, 1920]")
+        return v
+
+    @field_validator("gif_fps", mode="before")
+    @classmethod
+    def _valid_gif_fps(cls, v: object) -> int:
+        if type(v) is not int or not (1 <= v <= 30):
+            raise ValueError("gif_fps must be an integer within [1, 30]")
+        return v
+
+    @field_validator("gif_max_duration_ms", mode="before")
+    @classmethod
+    def _valid_gif_max_duration(cls, v: object) -> int:
+        if type(v) is not int or not (1 <= v <= 60_000):
+            raise ValueError("gif_max_duration_ms must be an integer within [1, 60000]")
+        return v
+
 
 @app.post("/v1/jobs/{job_id}/exports", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
 def export_job(job_id: uuid.UUID, body: ExportRequest, tenant_id: TenantId, db: DbSession) -> JobOut:
-    """Re-render a finished job at another aspect ratio. Visuals are re-cropped; captions keep their style."""
+    """Re-render a finished job at another aspect ratio and/or fps, with optional GIF and green-screen captions."""
+    from video_studio.export_formats import ExportOptions, ExportPlanRestrictionError, validate_export_for_plan
+    from video_studio.usage import plan_for
+
     _require_storage()
     parent, tl = _finished_timeline(db, tenant_id, job_id)
-    width, height = EXPORT_PRESETS[body.preset]
-    exported = tl.model_copy(update={"width": width, "height": height})
-    return _derive_job(db, tenant_id, parent, exported, "job.exported", preset=body.preset)
+    tenant = db.get(Tenant, tenant_id)
+    plan = plan_for(tenant)
+    try:
+        export_opts = ExportOptions(
+            preset=body.preset,  # type: ignore[arg-type]
+            fps=body.fps,  # type: ignore[arg-type]
+            include_gif=body.include_gif,
+            include_greenscreen_captions=body.include_greenscreen_captions,
+            chroma_hex=body.chroma_hex,
+            gif_width=body.gif_width,
+            gif_fps=body.gif_fps,
+            gif_max_duration_ms=body.gif_max_duration_ms,
+        )
+        width, height = validate_export_for_plan(export_opts, plan)
+    except ExportPlanRestrictionError as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    exported = tl.model_copy(update={"width": width, "height": height, "fps": body.fps})
+    job_options: dict[str, object] = {
+        "export_preset": body.preset,
+        "export_fps": body.fps,
+    }
+    if body.include_gif:
+        job_options["include_gif"] = True
+        job_options["gif_width"] = body.gif_width
+        job_options["gif_fps"] = body.gif_fps
+        job_options["gif_max_duration_ms"] = body.gif_max_duration_ms
+    if body.include_greenscreen_captions:
+        job_options["include_greenscreen_captions"] = True
+        job_options["chroma_hex"] = body.chroma_hex
+    return _derive_job(
+        db,
+        tenant_id,
+        parent,
+        exported,
+        "job.exported",
+        options=job_options,
+        preset=body.preset,
+        fps=body.fps,
+        include_gif=body.include_gif,
+        include_greenscreen_captions=body.include_greenscreen_captions,
+    )
 
 
 class CheckoutRequest(BaseModel):
