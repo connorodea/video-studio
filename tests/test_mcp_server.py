@@ -99,6 +99,7 @@ CHANNEL_AND_PUB_TOOLS = {
     "list_publications", "get_publication", "create_publication", "update_publication", "publication_action",
     "list_commissions", "get_commission",
 }  # fmt: skip
+SCORECARD_TOOLS = {"get_scorecard", "run_scorecard", "set_scorecard_verdict"}
 FILM_TOOLS = {
     "list_style_bibles", "get_style_bible", "create_style_bible", "edit_style_bible", "use_style_bible",
     "list_film_styles", "run_film_style_test", "generate_film_ideas", "plan_film", "get_film", "approve_film",
@@ -120,6 +121,7 @@ TOOLS = (
     | CREATIVE_TOOLS
     | AGENT_TOOLS
     | CHANNEL_AND_PUB_TOOLS
+    | SCORECARD_TOOLS
     | FILM_TOOLS
     | MEDIA_TOOLS
     | MODEL3D_TOOLS

@@ -1689,6 +1689,34 @@ def build_server(
         )
 
     @server.tool()
+    def get_scorecard(job_id: Annotated[str, Field(description="Finished job UUID.")]) -> dict:
+        """Read a job's quality scorecard: pacing, rubric, claims, checks, defects and whether publishing is open."""
+        return make_client().scorecard(_validate_uuid(job_id, "job_id"))
+
+    @server.tool()
+    def run_scorecard(
+        job_id: Annotated[str, Field(description="Succeeded job UUID.")],
+        reference_profile_id: Annotated[
+            str | None,
+            Field(min_length=1, max_length=64, description="Reference profile id; defaults to the job's template."),
+        ] = None,
+    ) -> dict:
+        """Score a finished video against its reference profile and save scorecard.json. Failing is needs_review."""
+        return make_client().run_scorecard(_validate_uuid(job_id, "job_id"), reference_profile_id)
+
+    @server.tool()
+    def set_scorecard_verdict(
+        job_id: Annotated[str, Field(description="Finished job UUID with a scorecard.")],
+        verdict: Annotated[
+            Literal["accepted", "rejected", "pending"],
+            Field(description="A reviewer's verdict; rejected closes the publish gate."),
+        ],
+        note: Annotated[str, Field(max_length=500, description="Reason kept with the verdict.")] = "",
+    ) -> dict:
+        """Record a human verdict on a job's scorecard. Publication still needs its own approval."""
+        return make_client().scorecard_verdict(_validate_uuid(job_id, "job_id"), verdict, note)
+
+    @server.tool()
     def list_commissions(
         run_id: Annotated[str | None, Field(description="Optional commissioning run UUID filter.")] = None,
         status: Annotated[str | None, Field(description="Optional commission status filter.")] = None,

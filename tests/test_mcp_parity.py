@@ -823,6 +823,9 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("update_publication", {"title": "New"}, "pub_id"),
         ("publication_action", {"action": "submit"}, "pub_id"),
         ("publication_action", {"pub_id": valid_uuid}, "action"),
+        ("get_scorecard", {}, "job_id"),
+        ("run_scorecard", {}, "job_id"),
+        ("set_scorecard_verdict", {"verdict": "accepted"}, "job_id"),
         ("get_commission", {}, "commission_id"),
         # Single-purpose media tools
         ("tools_run", {"inputs": {"video": valid_uuid}}, "name"),

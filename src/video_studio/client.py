@@ -2378,3 +2378,16 @@ class Client:
     def illustrated_episode(self, episode_id: str) -> dict:
         """Fetch one tenant-owned illustrated-explainer episode."""
         return self._check(self._get(f"/v1/illustrated/episodes/{quote(episode_id, safe='')}"))
+
+    # ---------- quality scorecard (VS-15-007) ----------
+
+    def scorecard(self, job_id: str) -> dict:
+        return self._check(self._get(f"/v1/jobs/{quote(str(job_id), safe='')}/scorecard"))
+
+    def run_scorecard(self, job_id: str, reference_profile_id: str | None = None) -> dict:
+        body = {"reference_profile_id": reference_profile_id} if reference_profile_id else {}
+        return self._check(self.http.post(f"/v1/jobs/{quote(str(job_id), safe='')}/scorecard", json=body, timeout=600))
+
+    def scorecard_verdict(self, job_id: str, verdict: str, note: str = "") -> dict:
+        body = {"verdict": verdict, "note": note}
+        return self._check(self.http.post(f"/v1/jobs/{quote(str(job_id), safe='')}/scorecard/verdict", json=body))

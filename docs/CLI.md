@@ -1553,3 +1553,35 @@ video-studio illustrated show ep_01 --json
 - Offline `procedural` illustration mode is the default; paid image providers stay opt-in.
 - Per-shot immutable caching lets you edit one beat and re-render only that shot by reusing `--episode-id`.
 - See [docs/illustrate.md](illustrate.md) for the full template contract, shot vocabulary, cue words, and chapter card modes.
+
+## Quality scorecard and publish gate (`scorecard`)
+
+Every finished video is scored against its template's reference profile (VS-15-001, `intel/profile.py`) and the
+director's own gates. The scorecard is saved as `scorecard.json` in the job folder and says whether the video is
+`pass` or `needs_review`. A video that is `needs_review` cannot be published.
+
+```bash
+video-studio scorecard show <job_id> [--json]                       # saved scorecard and whether publishing is open
+video-studio scorecard run <job_id> [--reference PROFILE_ID] [--strict] [--json]
+video-studio scorecard verdict <job_id> accept|reject|pending [--note TEXT] [--yes] [--json]
+```
+
+- `run` measures the file again: pace (median shot length, cuts per minute, words per minute, chapters, resolution)
+  against the reference, the script rubric, claim check and final QA the director recorded for the job, the numeric
+  checks (duration, shape, audio, captions) and the technical checks (loudness, black and frozen picture, audio/video
+  span). `--reference` defaults to the job's template. `--strict` exits `1` when the video is `needs_review`, for
+  pipelines that must stop on a failing video.
+- The bar is derived, not typed. Pace bands come from the reference: the median shot length must fall within its
+  p10 to p90 shot lengths (widened by one reference frame); cuts per minute and words per minute must fall within two
+  standard errors of the reference's own counts. Rubric, claim and final QA thresholds are the ones the director's gates
+  used for that job. No reference profile means no bar, so the video is `needs_review`.
+- A rubric or claim step the judge did not run (degraded, or claims skipped) is not a pass.
+- `verdict reject` closes the publish gate for that video even when it passes; `accept` records that a person read the
+  report. Publication still needs its own approval: `video-studio publications approve`.
+- Publication approval and the upload worker both check the scorecard of the exact file (sha256). A new render, a
+  re-score of a different file, or a rejected verdict makes approval refused (409) and sends an upload back to review.
+- `show` and `run` print `publish_gate` (`open` and the `reason` when closed). Every subcommand talks to the HTTP
+  API (`GET|POST /v1/jobs/{job_id}/scorecard`, `POST /v1/jobs/{job_id}/scorecard/verdict`) with your tenant key; another
+  tenant's job is `404`.
+- `--json` emits one JSON document on stdout. `verdict` never prompts when `--yes`, `--json` or a non-TTY stdin is used.
+- MCP: `get_scorecard`, `run_scorecard`, `set_scorecard_verdict`.
