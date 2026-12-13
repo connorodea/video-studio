@@ -1917,3 +1917,32 @@ video-studio sources check-originality --title "Ocean currents" --hook "Deep cur
 
 - Every command calls the real HTTP API via `Client`, supports `--json` (single JSON document on stdout, structured error JSON on stderr), never prompts when `--yes` / `--no-input` / non-TTY is active, and returns semantic non-zero exit codes on error or `--strict` failure.
 - Tenant isolation is enforced on every call: another tenant's `channel_id` or `source_id` returns HTTP `404` (exit code `4`).
+
+## Talking AI avatar presenters (`video-studio avatars`)
+
+Create and render talking AI avatar presenter scenes with commercially licensed stock avatars or consented tenant-private custom avatars, audio-driven lip-sync, mandatory AI-generated disclosure metadata + visual watermark, anti-impersonation enforcement, and strict 404 cross-tenant isolation over `/v1/avatars/*`:
+
+```bash
+video-studio avatars stock --json
+video-studio avatars stock-show aria-studio --json
+video-studio avatars providers --json
+video-studio avatars provider-set musetalk_http --base-url https://lipsync.example.com --api-key "$KEY" --approve-live --cost-per-minute 0.15 --json
+video-studio avatars provider-delete musetalk_http --yes --json
+video-studio avatars custom-create --name "Alex Presenter" --image portrait.png --license-attestation "Owned studio portrait for commercial use" --subject-name "Alex Rivera" --attested-by "Alex Rivera" --attested-at 2026-12-13T12:00:00Z --consent-scope "Recorded consent for commercial talking avatar videos" --json
+video-studio avatars custom-list --json
+video-studio avatars custom-show <avatar_id> --json
+video-studio avatars custom-delete <avatar_id> --yes --json
+video-studio avatars create --avatar aria-studio --title "Q4 Update" --script "Welcome to our Q4 product update." --provider native_lipsync --json
+video-studio avatars list --json
+video-studio avatars show <scene_id> --json
+video-studio avatars update <scene_id> --title "Q4 Product Launch" --json
+video-studio avatars render <scene_id> --json
+video-studio avatars disclosure <scene_id> --json
+video-studio avatars download <scene_id> --file output.mp4 -o avatar.mp4 --json
+video-studio avatars delete <scene_id> --yes --json
+```
+
+- Every command calls the real HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / non-TTY is active, and exits non-zero on error.
+- Commercial-license models only (`native_lipsync` Apache-2.0, `musetalk_http` MIT, `heygen_api` Commercial API); non-commercial models (`wav2lip`, `sadtalker`) are rejected.
+- Custom avatars require recorded consent attestation; `voicebox:` profiles require `--voice-consent` (reusing VS-10-011 rules); public-figure impersonation is prohibited.
+- MCP tools: `list_stock_avatars`, `get_stock_avatar`, `list_avatar_providers`, `create_custom_avatar`, `list_custom_avatars`, `get_custom_avatar`, `delete_custom_avatar`, `create_avatar_scene`, `list_avatar_scenes`, `get_avatar_scene`, `update_avatar_scene`, `delete_avatar_scene`, `render_avatar_scene`, `get_avatar_scene_disclosure`.

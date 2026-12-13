@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **488** `video-studio` commands.
+Auto-generated reference for all **505** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -54,6 +54,7 @@ Global flags work both before and after any subcommand.
 | [`assets`](#assets) | 3 | The B-roll clip library that videos match against the narration |
 | [`audio`](#audio) | 7 | Audio polish: -14 LUFS loudness normalization, process-isolated denoise, and waveform overlay |
 | [`auth`](#auth) | 4 | Account authentication helpers (me, verify-email, password reset) |
+| [`avatars`](#avatars) | 17 | Talking AI avatar presenters: stock, providers, custom, scenes, render, disclosure, download |
 | [`batch`](#batch) | 1 | Render one video per line of a text file, with a live table |
 | [`batches`](#batches) | 1 | Inspect batch campaigns |
 | [`billing`](#billing) | 4 | Subscription status, plans, Stripe checkout and billing portal |
@@ -1054,6 +1055,260 @@ video-studio auth verify-email --token <token> --json
 |---|---|---|---|---|---|
 | `--token` | `string` | yes | — | — | Email verification token |
 | `--url` | `string` | no | — | — | API base URL |
+
+
+## avatars
+
+Talking AI avatar presenters: stock, providers, custom, scenes, render, disclosure, download
+
+### `video-studio avatars create`
+
+Create a talking AI avatar presenter scene
+
+```bash
+video-studio avatars create --avatar <avatar> --title <title> --script <script> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--avatar` | `string` | yes | — | — | Stock avatar slug (e.g. aria-studio) or custom avatar UUID |
+| `--title` | `string` | yes | — | — | Scene title |
+| `--script` | `string` | yes | — | — | Spoken presenter script |
+| `--voice` | `string` | no | — | — | Kokoro voice id or consented voicebox:<profile_id> |
+| `--voice-consent` | `string` | no | — | — | Recorded voice consent attestation (required for voicebox: voices) |
+| `--speed` | `number` | no | `1.0` | — | Speaking speed multiplier (0.7-1.3) |
+| `--provider` | `string` | no | `native_lipsync` | — | Commercial lip-sync provider id |
+| `--width` | `integer` | no | `1080` | — | Output video width in pixels (default: 1080) |
+| `--height` | `integer` | no | `1920` | — | Output video height in pixels (default: 1920) |
+| `--fps` | `integer` | no | `30` | — | Frames per second (15-60, default: 30) |
+| `--background` | `string` | no | `#111827` | — | Studio background hex color (#RRGGBB) |
+| `--caption-style` | `string` | no | `clean` | — | Caption style id |
+| `--watermark` | `string` | no | `AI-GENERATED PRESENTER` | — | Mandatory AI-disclosure watermark text |
+
+### `video-studio avatars custom-create`
+
+Register a tenant-private custom avatar (requires recorded consent)
+
+```bash
+video-studio avatars custom-create --name my-item --image <image> --license-attestation <license-attestation> --subject-name <subject-name> --attested-by <attested-by> --attested-at <attested-at> --consent-scope <consent-scope> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--name` | `string` | yes | — | — | Display name for the custom avatar |
+| `--image` | `string` | yes | — | — | Local portrait image file path (PNG/JPEG/WebP) |
+| `--license-attestation` | `string` | yes | — | — | Commercial license / ownership attestation |
+| `--subject-name` | `string` | yes | — | — | Name of the person depicted in the portrait |
+| `--attested-by` | `string` | yes | — | — | Person recording the consent attestation |
+| `--attested-at` | `string` | yes | — | — | Timezone-aware ISO-8601 consent timestamp (e.g. 2026-12-13T12:00:00Z) |
+| `--consent-scope` | `string` | yes | — | — | Written scope of permitted AI avatar use (>= 10 chars) |
+| `--confirm-consent` | `boolean` | no | `true` | — | Confirm recorded consent from the person depicted |
+| `--description` | `string` | no | `` | — | Optional avatar description |
+| `--voice` | `string` | no | — | — | Default Kokoro or voicebox:<profile_id> voice |
+| `--voice-consent` | `string` | no | — | — | Voice owner consent attestation (required for voicebox: profiles) |
+| `--style-preset` | `string` | no | `studio_neutral` | — | Studio framing style preset |
+
+### `video-studio avatars custom-delete`
+
+Delete one tenant-private custom avatar
+
+```bash
+video-studio avatars custom-delete <avatar-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | Custom avatar UUID |
+| `-y`, `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio avatars custom-list`
+
+List this tenant's custom consented avatars
+
+```bash
+video-studio avatars custom-list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `50` | — | Maximum avatars to return (1-100) |
+
+### `video-studio avatars custom-show`
+
+Show one tenant-private custom avatar
+
+```bash
+video-studio avatars custom-show <avatar-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | Custom avatar UUID |
+
+### `video-studio avatars delete`
+
+Delete a talking avatar scene and its artifacts
+
+```bash
+video-studio avatars delete <scene-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `scene_id` | `string` | yes | — | — | Avatar scene UUID |
+| `-y`, `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio avatars disclosure`
+
+Inspect AI-generated disclosure and provenance metadata for an avatar scene
+
+```bash
+video-studio avatars disclosure <scene-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `scene_id` | `string` | yes | — | — | Avatar scene UUID |
+
+### `video-studio avatars download`
+
+Download a rendered avatar scene artifact
+
+```bash
+video-studio avatars download <scene-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `scene_id` | `string` | yes | — | — | Avatar scene UUID |
+| `--file` | `string` | no | `output.mp4` | `output.mp4`, `preview.png`, `metadata.json`, `provenance.json`, `captions.srt` | Artifact filename to download |
+| `-o`, `--out` | `string` | no | — | — | Destination path (default: ./<file>) |
+
+### `video-studio avatars list`
+
+List this tenant's talking avatar scenes
+
+```bash
+video-studio avatars list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--avatar` | `string` | no | — | — | Filter by avatar id |
+| `--status` | `string` | no | — | — | Filter by status (draft, queued, rendered, failed) |
+| `--limit` | `integer` | no | `50` | — | Maximum scenes to return (1-100) |
+
+### `video-studio avatars provider-delete`
+
+Disconnect an external lip-sync provider
+
+```bash
+video-studio avatars provider-delete musetalk_http --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `provider` | `string` | yes | — | `musetalk_http`, `heygen_api` | External commercial lip-sync provider id |
+| `-y`, `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio avatars provider-set`
+
+Configure tenant credentials and approval for an external lip-sync provider
+
+```bash
+video-studio avatars provider-set musetalk_http --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `provider` | `string` | yes | — | `musetalk_http`, `heygen_api` | External commercial lip-sync provider id |
+| `--base-url` | `string` | no | — | — | HTTPS endpoint URL (required for musetalk_http) |
+| `--clear-api-key` | `boolean` | no | `false` | — | Remove stored API key |
+| `--approve-live` | `boolean` | no | `false` | — | Explicitly approve live calls for this provider |
+| `--cost-per-minute` | `number` | no | — | — | Optional tenant rate in USD per minute for cost estimates |
+
+### `video-studio avatars providers`
+
+List commercial lip-sync providers and tenant connection status
+
+```bash
+video-studio avatars providers --json
+```
+
+No command-specific arguments.
+
+### `video-studio avatars render`
+
+Render a talking avatar scene to a verified MP4 with AI-generated disclosure
+
+```bash
+video-studio avatars render <scene-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `scene_id` | `string` | yes | — | — | Avatar scene UUID |
+| `--approve-external` | `boolean` | no | `false` | — | Explicitly approve calling a configured external commercial lip-sync provider |
+| `--async-job` | `boolean` | no | `false` | — | Queue render as a background job instead of running inline |
+
+### `video-studio avatars show`
+
+Show one talking avatar scene
+
+```bash
+video-studio avatars show <scene-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `scene_id` | `string` | yes | — | — | Avatar scene UUID |
+
+### `video-studio avatars stock`
+
+List commercially licensed stock talking avatars
+
+```bash
+video-studio avatars stock --json
+```
+
+No command-specific arguments.
+
+### `video-studio avatars stock-show`
+
+Show details for one stock talking avatar
+
+```bash
+video-studio avatars stock-show <avatar-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | Stock avatar slug (e.g. aria-studio) |
+
+### `video-studio avatars update`
+
+Update a talking avatar scene
+
+```bash
+video-studio avatars update <scene-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `scene_id` | `string` | yes | — | — | Avatar scene UUID |
+| `--avatar` | `string` | no | — | — | New stock avatar slug or custom avatar UUID |
+| `--title` | `string` | no | — | — | New scene title |
+| `--script` | `string` | no | — | — | New spoken presenter script |
+| `--voice` | `string` | no | — | — | New voice id |
+| `--voice-consent` | `string` | no | — | — | Voice consent attestation |
+| `--speed` | `number` | no | — | — | Speaking speed multiplier (0.7-1.3) |
+| `--provider` | `string` | no | — | — | Commercial lip-sync provider id |
+| `--width` | `integer` | no | — | — | Output video width |
+| `--height` | `integer` | no | — | — | Output video height |
+| `--fps` | `integer` | no | — | — | Frames per second |
+| `--background` | `string` | no | — | — | Studio background hex color |
+| `--caption-style` | `string` | no | — | — | Caption style id |
+| `--watermark` | `string` | no | — | — | AI-disclosure watermark text |
 
 
 ## batch

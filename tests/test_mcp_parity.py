@@ -926,6 +926,15 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("fetch_research_sources", {"url": "https://reuters.com/article"}, "channel_id"),
         ("list_research_sources", {}, "channel_id"),
         ("check_research_originality", {"title": "Fresh", "script_body": "Original script."}, "channel_id"),
+        # Talking AI avatar presenters (VS-10-004)
+        ("get_stock_avatar", {}, "avatar_id"),
+        ("get_custom_avatar", {}, "avatar_id"),
+        ("delete_custom_avatar", {}, "avatar_id"),
+        ("get_avatar_scene", {}, "scene_id"),
+        ("update_avatar_scene", {"title": "Updated"}, "scene_id"),
+        ("delete_avatar_scene", {}, "scene_id"),
+        ("render_avatar_scene", {}, "scene_id"),
+        ("get_avatar_scene_disclosure", {}, "scene_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

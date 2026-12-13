@@ -1557,6 +1557,85 @@ class ResearchSource(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class CustomAvatar(Base):
+    """Tenant-private custom talking avatar presenter with recorded consent attestation (VS-10-004)."""
+
+    __tablename__ = "custom_avatars"
+    __table_args__ = (Index("ix_custom_avatars_tenant_created", "tenant_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    image_path: Mapped[str] = mapped_column(String(500))
+    image_sha256: Mapped[str] = mapped_column(String(64))
+    license_attestation: Mapped[str] = mapped_column(String(500))
+    consent_attestation: Mapped[dict] = mapped_column(JSON)
+    voice_id: Mapped[str | None] = mapped_column(String(80))
+    voice_consent_attestation: Mapped[str | None] = mapped_column(String(500))
+    style_preset: Mapped[str] = mapped_column(String(32), default="studio_neutral", server_default="studio_neutral")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AvatarScene(Base):
+    """Talking AI avatar presenter scene rendered by a commercial-licensed lip-sync provider (VS-10-004)."""
+
+    __tablename__ = "avatar_scenes"
+    __table_args__ = (Index("ix_avatar_scenes_tenant_created", "tenant_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    avatar_id: Mapped[str] = mapped_column(String(80))
+    avatar_kind: Mapped[str] = mapped_column(String(16), default="stock", server_default="stock")
+    scene_type: Mapped[str] = mapped_column(String(16), default="avatar", server_default="avatar")
+    title: Mapped[str] = mapped_column(String(200))
+    script: Mapped[str] = mapped_column(Text)
+    voice: Mapped[str] = mapped_column(String(80), default="af_bella", server_default="af_bella")
+    voice_consent_attestation: Mapped[str | None] = mapped_column(String(500))
+    speed: Mapped[float] = mapped_column(Float, default=1.0, server_default="1.0")
+    lipsync_provider: Mapped[str] = mapped_column(String(32), default="native_lipsync", server_default="native_lipsync")
+    lipsync_license: Mapped[str] = mapped_column(String(120), default="Apache-2.0", server_default="Apache-2.0")
+    width: Mapped[int] = mapped_column(Integer, default=1080, server_default="1080")
+    height: Mapped[int] = mapped_column(Integer, default=1920, server_default="1920")
+    fps: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    background_color: Mapped[str] = mapped_column(String(16), default="#111827", server_default="#111827")
+    caption_style: Mapped[str] = mapped_column(String(32), default="clean", server_default="clean")
+    watermark_text: Mapped[str] = mapped_column(
+        String(80), default="AI-GENERATED PRESENTER", server_default="AI-GENERATED PRESENTER"
+    )
+    status: Mapped[str] = mapped_column(String(24), default="draft", server_default="draft")
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="SET NULL", name="fk_avatar_scenes_job_id")
+    )
+    output_path: Mapped[str | None] = mapped_column(String(500))
+    output_sha256: Mapped[str | None] = mapped_column(String(64))
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    disclosure: Mapped[dict] = mapped_column(JSON, default=dict)
+    provenance: Mapped[dict] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AvatarProviderConnection(Base):
+    """Tenant-supplied credentials and approval for a commercial external lip-sync provider (VS-10-004)."""
+
+    __tablename__ = "avatar_provider_connections"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "provider", name="uq_avatar_provider_conn_tenant_provider"),
+        Index("ix_avatar_provider_conn_tenant", "tenant_id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    provider: Mapped[str] = mapped_column(String(32))
+    base_url: Mapped[str] = mapped_column(String(500))
+    api_key_sealed: Mapped[str | None] = mapped_column(Text)
+    license_name: Mapped[str] = mapped_column(String(120))
+    approved_for_live_calls: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    cost_per_minute_usd: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

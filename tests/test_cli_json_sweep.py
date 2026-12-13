@@ -1892,6 +1892,138 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
     if path.startswith("/v1/demo-captures/runs/demo_run_1/artifacts/"):
         return httpx.Response(200, content=b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 16)
 
+    # Talking AI avatar presenters (VS-10-004)
+    if path == "/v1/avatars/stock":
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": "aria-studio",
+                    "kind": "stock",
+                    "name": "Aria",
+                    "role": "Tech & Product Presenter",
+                    "default_voice": "af_bella",
+                    "license": "Apache-2.0",
+                    "commercial_output_allowed": True,
+                }
+            ],
+        )
+    if path.startswith("/v1/avatars/stock/"):
+        return httpx.Response(
+            200,
+            json={
+                "id": "aria-studio",
+                "kind": "stock",
+                "name": "Aria",
+                "role": "Tech & Product Presenter",
+                "default_voice": "af_bella",
+                "license": "Apache-2.0",
+                "commercial_output_allowed": True,
+            },
+        )
+    if path == "/v1/avatars/providers":
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": "native_lipsync",
+                    "license": "Apache-2.0",
+                    "commercial_output_allowed": True,
+                    "configured": True,
+                    "approved_for_live_calls": True,
+                }
+            ],
+        )
+    if path.startswith("/v1/avatars/providers/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={
+                "id": "musetalk_http",
+                "license": "MIT",
+                "commercial_output_allowed": True,
+                "configured": True,
+                "approved_for_live_calls": True,
+            },
+        )
+    if path == "/v1/avatars/custom":
+        if method == "POST":
+            return httpx.Response(
+                201,
+                json={"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "name": "Alex", "style_preset": "studio_neutral"},
+            )
+        return httpx.Response(
+            200,
+            json=[{"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "name": "Alex", "style_preset": "studio_neutral"}],
+        )
+    if path.startswith("/v1/avatars/custom/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "name": "Alex", "style_preset": "studio_neutral"},
+        )
+    if path == "/v1/avatars/scenes":
+        if method == "POST":
+            return httpx.Response(
+                201,
+                json={
+                    "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                    "avatar_id": "aria-studio",
+                    "title": "Launch",
+                    "lipsync_provider": "native_lipsync",
+                    "status": "draft",
+                },
+            )
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                    "avatar_id": "aria-studio",
+                    "title": "Launch",
+                    "lipsync_provider": "native_lipsync",
+                    "status": "draft",
+                }
+            ],
+        )
+    if path.endswith("/disclosure") and path.startswith("/v1/avatars/scenes/"):
+        return httpx.Response(
+            200,
+            json={
+                "scene_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                "ai_generated": True,
+                "disclosure": {"ai_generated": True},
+                "provenance": {"provenance_sha256": "a" * 64},
+            },
+        )
+    if path.endswith("/render") and path.startswith("/v1/avatars/scenes/"):
+        return httpx.Response(
+            200,
+            json={
+                "scene": {"id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "status": "rendered"},
+                "job_id": None,
+                "probe": {"width": 1080, "height": 1920},
+                "artifacts": ["output.mp4"],
+            },
+        )
+    if "/artifacts/" in path and path.startswith("/v1/avatars/scenes/"):
+        return httpx.Response(200, content=b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 16)
+    if path.startswith("/v1/avatars/scenes/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={
+                "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                "avatar_id": "aria-studio",
+                "title": "Launch",
+                "lipsync_provider": "native_lipsync",
+                "status": "draft",
+            },
+        )
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -2811,6 +2943,90 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
             "-o",
             str(f["dl"]),
             "--yes",
+            "--json",
+        ],
+    ),
+    # Talking AI avatar presenters (VS-10-004)
+    ("avatars stock", lambda _f: ["avatars", "stock", "--json"]),
+    ("avatars stock-show", lambda _f: ["avatars", "stock-show", "aria-studio", "--json"]),
+    ("avatars providers", lambda _f: ["avatars", "providers", "--json"]),
+    (
+        "avatars provider-set",
+        lambda _f: [
+            "avatars",
+            "provider-set",
+            "musetalk_http",
+            "--base-url",
+            "https://lipsync.example.com",
+            "--approve-live",
+            "--json",
+        ],
+    ),
+    ("avatars provider-delete", lambda _f: ["avatars", "provider-delete", "musetalk_http", "--yes", "--json"]),
+    (
+        "avatars custom-create",
+        lambda f: [
+            "avatars",
+            "custom-create",
+            "--name",
+            "Alex",
+            "--image",
+            str(f["logo_png"]),
+            "--license-attestation",
+            "Owned commercial portrait",
+            "--subject-name",
+            "Alex Rivera",
+            "--attested-by",
+            "Alex Rivera",
+            "--attested-at",
+            "2026-12-13T12:00:00Z",
+            "--consent-scope",
+            "Recorded consent for commercial AI avatar videos",
+            "--json",
+        ],
+    ),
+    ("avatars custom-list", lambda _f: ["avatars", "custom-list", "--json"]),
+    ("avatars custom-show", lambda _f: ["avatars", "custom-show", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--json"]),
+    (
+        "avatars custom-delete",
+        lambda _f: ["avatars", "custom-delete", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--yes", "--json"],
+    ),
+    (
+        "avatars create",
+        lambda _f: [
+            "avatars",
+            "create",
+            "--avatar",
+            "aria-studio",
+            "--title",
+            "Launch",
+            "--script",
+            "Welcome to our launch briefing.",
+            "--json",
+        ],
+    ),
+    ("avatars list", lambda _f: ["avatars", "list", "--json"]),
+    ("avatars show", lambda _f: ["avatars", "show", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "--json"]),
+    (
+        "avatars update",
+        lambda _f: ["avatars", "update", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "--title", "Updated", "--json"],
+    ),
+    (
+        "avatars delete",
+        lambda _f: ["avatars", "delete", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "--yes", "--json"],
+    ),
+    ("avatars render", lambda _f: ["avatars", "render", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "--json"]),
+    ("avatars disclosure", lambda _f: ["avatars", "disclosure", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "--json"]),
+    (
+        "avatars download",
+        lambda f: [
+            "avatars",
+            "download",
+            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "--file",
+            "output.mp4",
+            "-o",
+            str(f["dl"]),
             "--json",
         ],
     ),

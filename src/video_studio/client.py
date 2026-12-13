@@ -3760,3 +3760,188 @@ class Client:
         if thresholds:
             body["thresholds"] = dict(thresholds)
         return self._check(self.http.post("/v1/research/originality/check", json=body))
+
+    # ---------- Talking AI avatar presenters (VS-10-004) ----------
+
+    def list_stock_avatars(self) -> list[dict]:
+        """List first-party commercially licensed stock avatars via GET /v1/avatars/stock."""
+        return self._check(self._get("/v1/avatars/stock"))
+
+    def get_stock_avatar(self, avatar_id: str) -> dict:
+        """Fetch one stock avatar via GET /v1/avatars/stock/{avatar_id}."""
+        return self._check(self._get(f"/v1/avatars/stock/{quote(str(avatar_id), safe='')}"))
+
+    def list_avatar_providers(self) -> list[dict]:
+        """List supported commercial lip-sync providers via GET /v1/avatars/providers."""
+        return self._check(self._get("/v1/avatars/providers"))
+
+    def configure_avatar_provider(
+        self,
+        provider: str,
+        *,
+        base_url: str | None = None,
+        api_key: str | None = None,
+        clear_api_key: bool = False,
+        approved_for_live_calls: bool = False,
+        cost_per_minute_usd: float | None = None,
+    ) -> dict:
+        """Save tenant credentials and live-call approval for an external lip-sync provider."""
+        body: dict[str, object] = {
+            "clear_api_key": clear_api_key,
+            "approved_for_live_calls": approved_for_live_calls,
+        }
+        if base_url is not None:
+            body["base_url"] = base_url
+        if api_key is not None:
+            body["api_key"] = api_key
+        if cost_per_minute_usd is not None:
+            body["cost_per_minute_usd"] = cost_per_minute_usd
+        return self._check(self.http.put(f"/v1/avatars/providers/{quote(str(provider), safe='')}", json=body))
+
+    def delete_avatar_provider(self, provider: str) -> dict:
+        """Disconnect an external lip-sync provider via DELETE /v1/avatars/providers/{provider}."""
+        r = self.http.delete(f"/v1/avatars/providers/{quote(str(provider), safe='')}")
+        if r.status_code == 204:
+            return {"deleted": True, "provider": str(provider)}
+        return self._check(r)
+
+    def create_custom_avatar(
+        self,
+        *,
+        name: str,
+        image_base64: str,
+        license_attestation: str,
+        consent_attestation: dict,
+        description: str = "",
+        voice_id: str | None = None,
+        voice_consent_attestation: str | None = None,
+        style_preset: str = "studio_neutral",
+    ) -> dict:
+        """Register a tenant-private custom avatar via POST /v1/avatars/custom."""
+        body: dict[str, object] = {
+            "name": name,
+            "description": description,
+            "image_base64": image_base64,
+            "license_attestation": license_attestation,
+            "consent_attestation": dict(consent_attestation),
+            "style_preset": style_preset,
+        }
+        if voice_id is not None:
+            body["voice_id"] = voice_id
+        if voice_consent_attestation is not None:
+            body["voice_consent_attestation"] = voice_consent_attestation
+        return self._check(self.http.post("/v1/avatars/custom", json=body))
+
+    def list_custom_avatars(self, *, limit: int = 50) -> list[dict]:
+        """List this tenant's custom avatars via GET /v1/avatars/custom."""
+        return self._check(self._get("/v1/avatars/custom", params={"limit": limit}))
+
+    def get_custom_avatar(self, avatar_id: str) -> dict:
+        """Fetch one custom avatar via GET /v1/avatars/custom/{avatar_id}."""
+        return self._check(self._get(f"/v1/avatars/custom/{quote(str(avatar_id), safe='')}"))
+
+    def delete_custom_avatar(self, avatar_id: str) -> dict:
+        """Delete one custom avatar via DELETE /v1/avatars/custom/{avatar_id}."""
+        r = self.http.delete(f"/v1/avatars/custom/{quote(str(avatar_id), safe='')}")
+        if r.status_code == 204:
+            return {"deleted": True, "avatar_id": str(avatar_id)}
+        return self._check(r)
+
+    def create_avatar_scene(
+        self,
+        *,
+        avatar_id: str,
+        title: str,
+        script: str,
+        voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        speed: float = 1.0,
+        lipsync_provider: str = "native_lipsync",
+        width: int = 1080,
+        height: int = 1920,
+        fps: int = 30,
+        background_color: str = "#111827",
+        caption_style: str = "clean",
+        watermark_text: str = "AI-GENERATED PRESENTER",
+    ) -> dict:
+        """Create a talking AI avatar presenter scene via POST /v1/avatars/scenes."""
+        body: dict[str, object] = {
+            "avatar_id": avatar_id,
+            "title": title,
+            "script": script,
+            "speed": speed,
+            "lipsync_provider": lipsync_provider,
+            "width": width,
+            "height": height,
+            "fps": fps,
+            "background_color": background_color,
+            "caption_style": caption_style,
+            "watermark_text": watermark_text,
+        }
+        if voice is not None:
+            body["voice"] = voice
+        if voice_consent_attestation is not None:
+            body["voice_consent_attestation"] = voice_consent_attestation
+        return self._check(self.http.post("/v1/avatars/scenes", json=body))
+
+    def list_avatar_scenes(
+        self,
+        *,
+        avatar_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[dict]:
+        """List this tenant's avatar scenes via GET /v1/avatars/scenes."""
+        params: dict[str, object] = {"limit": limit}
+        if avatar_id is not None:
+            params["avatar_id"] = avatar_id
+        if status is not None:
+            params["status"] = status
+        return self._check(self._get("/v1/avatars/scenes", params=params))
+
+    def get_avatar_scene(self, scene_id: str) -> dict:
+        """Fetch one avatar scene via GET /v1/avatars/scenes/{scene_id}."""
+        return self._check(self._get(f"/v1/avatars/scenes/{quote(str(scene_id), safe='')}"))
+
+    def update_avatar_scene(self, scene_id: str, **changes: object) -> dict:
+        """Update an avatar scene via PATCH /v1/avatars/scenes/{scene_id}."""
+        body = {k: v for k, v in changes.items() if v is not None}
+        return self._check(self.http.patch(f"/v1/avatars/scenes/{quote(str(scene_id), safe='')}", json=body))
+
+    def delete_avatar_scene(self, scene_id: str) -> dict:
+        """Delete an avatar scene via DELETE /v1/avatars/scenes/{scene_id}."""
+        r = self.http.delete(f"/v1/avatars/scenes/{quote(str(scene_id), safe='')}")
+        if r.status_code == 204:
+            return {"deleted": True, "scene_id": str(scene_id)}
+        return self._check(r)
+
+    def render_avatar_scene(
+        self,
+        scene_id: str,
+        *,
+        approve_external_provider: bool = False,
+        async_job: bool = False,
+    ) -> dict:
+        """Render an avatar scene via POST /v1/avatars/scenes/{scene_id}/render."""
+        body = {
+            "approve_external_provider": approve_external_provider,
+            "async_job": async_job,
+        }
+        return self._check(self.http.post(f"/v1/avatars/scenes/{quote(str(scene_id), safe='')}/render", json=body))
+
+    def get_avatar_scene_disclosure(self, scene_id: str) -> dict:
+        """Inspect AI-generated disclosure & provenance metadata via GET /v1/avatars/scenes/{scene_id}/disclosure."""
+        return self._check(self._get(f"/v1/avatars/scenes/{quote(str(scene_id), safe='')}/disclosure"))
+
+    def download_avatar_scene_artifact(self, scene_id: str, filename: str, dest: Path) -> Path:
+        """Download a rendered avatar artifact via GET /v1/avatars/scenes/{scene_id}/artifacts/{filename}."""
+        path = f"/v1/avatars/scenes/{quote(str(scene_id), safe='')}/artifacts/{quote(str(filename), safe='')}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with self.http.stream("GET", path) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            with dest.open("wb") as fh:
+                for chunk in r.iter_bytes():
+                    fh.write(chunk)
+        return dest

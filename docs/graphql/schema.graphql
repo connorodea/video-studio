@@ -162,6 +162,66 @@ type AuthSession {
   current: Boolean!
 }
 
+type AvatarDisclosure {
+  sceneId: UUID!
+  aiGenerated: Boolean!
+  disclosure: JSON!
+  provenance: JSON!
+}
+
+type AvatarProviderInfo {
+  id: String!
+  name: String!
+  license: String!
+  commercialOutputAllowed: Boolean!
+  requiresExternalCredentials: Boolean!
+  requiresExplicitApproval: Boolean!
+  description: String!
+  defaultBaseUrl: String
+  configured: Boolean!
+  approvedForLiveCalls: Boolean!
+  costPerMinuteUsd: Float
+}
+
+type AvatarRenderResult {
+  scene: AvatarSceneItem!
+  jobId: UUID
+  probe: JSON
+  artifacts: [String!]!
+}
+
+type AvatarSceneItem {
+  id: UUID!
+  avatarId: String!
+  avatarKind: String!
+  sceneType: String!
+  title: String!
+  script: String!
+  voice: String!
+  voiceConsentRecorded: Boolean!
+  speed: Float!
+  lipsyncProvider: String!
+  lipsyncLicense: String!
+  commercialOutputAllowed: Boolean!
+  width: Int!
+  height: Int!
+  fps: Int!
+  backgroundColor: String!
+  captionStyle: String!
+  watermarkText: String!
+  status: String!
+  jobId: UUID
+  outputSha256: String
+  durationMs: Int
+  disclosure: JSON!
+  provenance: JSON!
+  estimate: JSON!
+  artifacts: [String!]!
+  error: String
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
 type BrollInsertRecord {
   index: Int!
   startMs: Int!
@@ -250,6 +310,21 @@ type ClaudeCosts {
   outputTokens: Int!
   cacheWriteTokens: Int!
   cacheReadTokens: Int!
+}
+
+type CustomAvatarItem {
+  id: UUID!
+  kind: String!
+  name: String!
+  description: String!
+  imageSha256: String!
+  licenseAttestation: String!
+  consentAttestation: JSON!
+  voiceId: String
+  voiceConsentRecorded: Boolean!
+  stylePreset: String!
+  createdAt: DateTime!
+  updatedAt: DateTime!
 }
 
 """Date (isoformat)"""
@@ -376,6 +451,12 @@ type Mutation {
   deleteResearchSource(sourceRef: String!): Boolean!
   verifyResearchClaims(claims: JSON!, sourceIds: [String!], sources: JSON, strict: Boolean! = false): ClaimAudit!
   checkResearchOriginality(title: String!, scriptBody: String!, hook: String! = "", claims: [String!], channelId: UUID, history: JSON, sourceIds: [String!], sources: JSON, thresholds: JSON, strict: Boolean! = false): OriginalityReport!
+  createCustomAvatar(name: String!, imageBase64: String!, licenseAttestation: String!, consentAttestation: JSON!, description: String! = "", voiceId: String = null, voiceConsentAttestation: String = null, stylePreset: String! = "studio_neutral"): CustomAvatarItem!
+  deleteCustomAvatar(id: UUID!): Boolean!
+  createAvatarScene(avatarId: String!, title: String!, script: String!, voice: String = null, voiceConsentAttestation: String = null, speed: Float! = 1, lipsyncProvider: String! = "native_lipsync", width: Int! = 1080, height: Int! = 1920, fps: Int! = 30, backgroundColor: String! = "#111827", captionStyle: String! = "clean", watermarkText: String! = "AI-GENERATED PRESENTER"): AvatarSceneItem!
+  updateAvatarScene(id: UUID!, avatarId: String, title: String, script: String, voice: String, voiceConsentAttestation: String, speed: Float, lipsyncProvider: String, width: Int, height: Int, fps: Int, backgroundColor: String, captionStyle: String, watermarkText: String): AvatarSceneItem!
+  deleteAvatarScene(id: UUID!): Boolean!
+  renderAvatarScene(id: UUID!, approveExternalProvider: Boolean! = false, asyncJob: Boolean! = false): AvatarRenderResult!
 }
 
 type OidcConfig {
@@ -586,6 +667,14 @@ type Query {
   teamOidcConfig: OidcConfig!
   researchSources(channelId: UUID = null, kind: String = null, limit: Int! = 50, offset: Int! = 0): [ResearchSource!]!
   researchSource(sourceRef: String!): ResearchSourceDetail!
+  stockAvatars: [StockAvatar!]!
+  stockAvatar(avatarId: String!): StockAvatar!
+  avatarProviders: [AvatarProviderInfo!]!
+  customAvatars(limit: Int! = 50): [CustomAvatarItem!]!
+  customAvatar(id: UUID!): CustomAvatarItem!
+  avatarScenes(avatarId: String = null, status: String = null, limit: Int! = 50): [AvatarSceneItem!]!
+  avatarScene(id: UUID!): AvatarSceneItem!
+  avatarSceneDisclosure(id: UUID!): AvatarDisclosure!
 }
 
 type RejectedClaim {
@@ -630,6 +719,22 @@ input SceneEditOpInput {
   uploadId: String = null
   prompt: String = null
   motion: String = null
+}
+
+type StockAvatar {
+  id: String!
+  kind: String!
+  name: String!
+  role: String!
+  description: String!
+  defaultVoice: String!
+  gender: String!
+  stylePreset: String!
+  license: String!
+  commercialOutputAllowed: Boolean!
+  isRealPerson: Boolean!
+  requiresConsent: Boolean!
+  palette: JSON!
 }
 
 type TeamInvite {

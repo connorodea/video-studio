@@ -602,3 +602,115 @@ def test_research_graphql_types_ignore_extra_rest_fields():
         sources_checked_count=1,
     )
     assert OriginalityReport.of(orig_out).passed is True
+
+
+def test_avatar_gql_types_ignore_future_rest_fields():
+    from video_studio import avatars_api
+    from video_studio.gql.avatars import (
+        AvatarDisclosure,
+        AvatarProviderInfo,
+        AvatarRenderResult,
+        AvatarSceneItem,
+        CustomAvatarItem,
+        StockAvatar,
+    )
+
+    class FutureStockOut(avatars_api.StockAvatarOut):
+        future_field: str = "x"
+
+    class FutureProviderOut(avatars_api.AvatarProviderOut):
+        future_field: str = "x"
+
+    class FutureCustomOut(avatars_api.CustomAvatarOut):
+        future_field: str = "x"
+
+    class FutureSceneOut(avatars_api.AvatarSceneOut):
+        future_field: str = "x"
+
+    class FutureDisclosureOut(avatars_api.AvatarDisclosureOut):
+        future_field: str = "x"
+
+    class FutureRenderOut(avatars_api.AvatarRenderOut):
+        future_field: str = "x"
+
+    stock = FutureStockOut(
+        id="aria-studio",
+        name="Aria",
+        role="Presenter",
+        description="Studio presenter",
+        default_voice="af_bella",
+        gender="female",
+        style_preset="studio_slate",
+        license="Apache-2.0",
+        commercial_output_allowed=True,
+        is_real_person=False,
+        requires_consent=False,
+        palette={"accent": "#38BDF8"},
+    )
+    assert StockAvatar.of(stock).id == "aria-studio"
+
+    prov = FutureProviderOut(
+        id="native_lipsync",
+        name="Native",
+        license="Apache-2.0",
+        commercial_output_allowed=True,
+        requires_external_credentials=False,
+        requires_explicit_approval=False,
+        description="Local",
+        configured=True,
+        approved_for_live_calls=True,
+    )
+    assert AvatarProviderInfo.of(prov).id == "native_lipsync"
+
+    custom = FutureCustomOut(
+        id=uuid.uuid4(),
+        name="Alex",
+        description="Host",
+        image_sha256="a" * 64,
+        license_attestation="Owned commercial portrait",
+        consent_attestation={"confirmed": True},
+        voice_id="af_bella",
+        voice_consent_recorded=False,
+        style_preset="studio_neutral",
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    assert CustomAvatarItem.of(custom).name == "Alex"
+
+    scene = FutureSceneOut(
+        id=uuid.uuid4(),
+        avatar_id="aria-studio",
+        avatar_kind="stock",
+        title="Launch",
+        script="Hello world from our AI presenter.",
+        voice="af_bella",
+        voice_consent_recorded=False,
+        speed=1.0,
+        lipsync_provider="native_lipsync",
+        lipsync_license="Apache-2.0",
+        width=1080,
+        height=1920,
+        fps=30,
+        background_color="#111827",
+        caption_style="clean",
+        watermark_text="AI-GENERATED PRESENTER",
+        status="rendered",
+        disclosure={"ai_generated": True},
+        provenance={"provenance_sha256": "b" * 64},
+        estimate={"cost_usd": 0.0},
+        artifacts=["output.mp4"],
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    assert AvatarSceneItem.of(scene).avatar_id == "aria-studio"
+
+    disc = FutureDisclosureOut(
+        scene_id=scene.id,
+        ai_generated=True,
+        disclosure={"ai_generated": True},
+        provenance={"provenance_sha256": "b" * 64},
+    )
+    assert AvatarDisclosure.of(disc).ai_generated is True
+
+    ren = FutureRenderOut(scene=scene, job_id=None, probe={"width": 1080}, artifacts=["output.mp4"])
+    assert AvatarRenderResult.of(ren).scene.id == scene.id

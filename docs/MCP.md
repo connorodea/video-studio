@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **291 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **305 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -478,6 +478,25 @@ The server registers **291 tools** (expanded from the original 46). Every REST r
 | `DELETE /v1/research/sources/{source_ref}` | `delete_research_source` | Covered |
 | `POST /v1/research/claims/verify` | `verify_research_claims` | Covered |
 | `POST /v1/research/originality/check` | `check_research_originality` | Covered |
+
+### Talking AI Avatar Presenters
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/avatars/stock` | `list_stock_avatars` | Covered |
+| `GET /v1/avatars/stock/{avatar_id}` | `get_stock_avatar` | Covered |
+| `GET /v1/avatars/providers` | `list_avatar_providers` | Covered |
+| `POST /v1/avatars/custom` | `create_custom_avatar` | Covered |
+| `GET /v1/avatars/custom` | `list_custom_avatars` | Covered |
+| `GET /v1/avatars/custom/{avatar_id}` | `get_custom_avatar` | Covered |
+| `DELETE /v1/avatars/custom/{avatar_id}` | `delete_custom_avatar` | Covered |
+| `POST /v1/avatars/scenes` | `create_avatar_scene` | Covered |
+| `GET /v1/avatars/scenes` | `list_avatar_scenes` | Covered |
+| `GET /v1/avatars/scenes/{scene_id}` | `get_avatar_scene` | Covered |
+| `PATCH /v1/avatars/scenes/{scene_id}` | `update_avatar_scene` | Covered |
+| `DELETE /v1/avatars/scenes/{scene_id}` | `delete_avatar_scene` | Covered |
+| `POST /v1/avatars/scenes/{scene_id}/render` | `render_avatar_scene` | Covered |
+| `GET /v1/avatars/scenes/{scene_id}/disclosure` | `get_avatar_scene_disclosure` | Covered |
 
 ### Intentionally Excluded Routes
 

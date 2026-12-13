@@ -230,6 +230,22 @@ RESEARCH_SOURCE_TOOLS = {
     "verify_research_claims",
     "check_research_originality",
 }
+AVATAR_TOOLS = {
+    "list_stock_avatars",
+    "get_stock_avatar",
+    "list_avatar_providers",
+    "create_custom_avatar",
+    "list_custom_avatars",
+    "get_custom_avatar",
+    "delete_custom_avatar",
+    "create_avatar_scene",
+    "list_avatar_scenes",
+    "get_avatar_scene",
+    "update_avatar_scene",
+    "delete_avatar_scene",
+    "render_avatar_scene",
+    "get_avatar_scene_disclosure",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -256,6 +272,7 @@ TOOLS = (
     | POST_ANALYTICS_TOOLS
     | DEMO_CAPTURE_TOOLS
     | RESEARCH_SOURCE_TOOLS
+    | AVATAR_TOOLS
 )
 
 

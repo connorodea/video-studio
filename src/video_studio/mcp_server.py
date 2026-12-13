@@ -3768,6 +3768,166 @@ def build_server(
             strict=strict,
         )
 
+    # ---------- Talking AI avatar presenters (VS-10-004) ----------
+
+    @server.tool()
+    def list_stock_avatars() -> list[dict]:
+        """List commercially licensed stock talking avatars (GET /v1/avatars/stock)."""
+        return make_client().list_stock_avatars()
+
+    @server.tool()
+    def get_stock_avatar(avatar_id: str) -> dict:
+        """Fetch one stock talking avatar (GET /v1/avatars/stock/{avatar_id})."""
+        return make_client().get_stock_avatar(_validate_slug_id(avatar_id, "avatar_id"))
+
+    @server.tool()
+    def list_avatar_providers() -> list[dict]:
+        """List commercial lip-sync providers and tenant connection status (GET /v1/avatars/providers)."""
+        return make_client().list_avatar_providers()
+
+    @server.tool()
+    def create_custom_avatar(
+        name: Annotated[str, Field(min_length=1, max_length=120)],
+        image_base64: Annotated[str, Field(min_length=16, max_length=15_000_000)],
+        license_attestation: Annotated[str, Field(min_length=10, max_length=500)],
+        consent_attestation: dict,
+        description: Annotated[str, Field(max_length=500)] = "",
+        voice_id: str | None = None,
+        voice_consent_attestation: str | None = None,
+        style_preset: str = "studio_neutral",
+    ) -> dict:
+        """Register a tenant-private custom avatar with recorded consent attestation (POST /v1/avatars/custom)."""
+        return make_client().create_custom_avatar(
+            name=name,
+            image_base64=image_base64,
+            license_attestation=license_attestation,
+            consent_attestation=consent_attestation,
+            description=description,
+            voice_id=voice_id,
+            voice_consent_attestation=voice_consent_attestation,
+            style_preset=style_preset,
+        )
+
+    @server.tool()
+    def list_custom_avatars(limit: Annotated[int, Field(ge=1, le=100)] = 50) -> list[dict]:
+        """List this tenant's custom consented avatars (GET /v1/avatars/custom)."""
+        return make_client().list_custom_avatars(limit=limit)
+
+    @server.tool()
+    def get_custom_avatar(avatar_id: str) -> dict:
+        """Fetch one custom avatar (GET /v1/avatars/custom/{avatar_id})."""
+        return make_client().get_custom_avatar(_validate_uuid(avatar_id, "avatar_id"))
+
+    @server.tool()
+    def delete_custom_avatar(avatar_id: str) -> dict:
+        """Delete one custom avatar (DELETE /v1/avatars/custom/{avatar_id})."""
+        return make_client().delete_custom_avatar(_validate_uuid(avatar_id, "avatar_id"))
+
+    @server.tool()
+    def create_avatar_scene(
+        avatar_id: Annotated[str, Field(min_length=1, max_length=80)],
+        title: Annotated[str, Field(min_length=1, max_length=200)],
+        script: Annotated[str, Field(min_length=3, max_length=4000)],
+        voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        speed: Annotated[float, Field(ge=0.7, le=1.3)] = 1.0,
+        lipsync_provider: str = "native_lipsync",
+        width: Annotated[int, Field(ge=240, le=2160)] = 1080,
+        height: Annotated[int, Field(ge=240, le=3840)] = 1920,
+        fps: Annotated[int, Field(ge=15, le=60)] = 30,
+        background_color: str = "#111827",
+        caption_style: str = "clean",
+        watermark_text: str = "AI-GENERATED PRESENTER",
+    ) -> dict:
+        """Create a talking AI avatar presenter scene (POST /v1/avatars/scenes)."""
+        return make_client().create_avatar_scene(
+            avatar_id=avatar_id,
+            title=title,
+            script=script,
+            voice=voice,
+            voice_consent_attestation=voice_consent_attestation,
+            speed=speed,
+            lipsync_provider=lipsync_provider,
+            width=width,
+            height=height,
+            fps=fps,
+            background_color=background_color,
+            caption_style=caption_style,
+            watermark_text=watermark_text,
+        )
+
+    @server.tool()
+    def list_avatar_scenes(
+        avatar_id: str | None = None,
+        status: str | None = None,
+        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+    ) -> list[dict]:
+        """List this tenant's talking avatar scenes (GET /v1/avatars/scenes)."""
+        return make_client().list_avatar_scenes(avatar_id=avatar_id, status=status, limit=limit)
+
+    @server.tool()
+    def get_avatar_scene(scene_id: str) -> dict:
+        """Fetch one talking avatar scene (GET /v1/avatars/scenes/{scene_id})."""
+        return make_client().get_avatar_scene(_validate_uuid(scene_id, "scene_id"))
+
+    @server.tool()
+    def update_avatar_scene(
+        scene_id: str,
+        avatar_id: str | None = None,
+        title: str | None = None,
+        script: str | None = None,
+        voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        speed: float | None = None,
+        lipsync_provider: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        fps: int | None = None,
+        background_color: str | None = None,
+        caption_style: str | None = None,
+        watermark_text: str | None = None,
+    ) -> dict:
+        """Update a talking avatar scene (PATCH /v1/avatars/scenes/{scene_id})."""
+        return make_client().update_avatar_scene(
+            _validate_uuid(scene_id, "scene_id"),
+            avatar_id=avatar_id,
+            title=title,
+            script=script,
+            voice=voice,
+            voice_consent_attestation=voice_consent_attestation,
+            speed=speed,
+            lipsync_provider=lipsync_provider,
+            width=width,
+            height=height,
+            fps=fps,
+            background_color=background_color,
+            caption_style=caption_style,
+            watermark_text=watermark_text,
+        )
+
+    @server.tool()
+    def delete_avatar_scene(scene_id: str) -> dict:
+        """Delete a talking avatar scene (DELETE /v1/avatars/scenes/{scene_id})."""
+        return make_client().delete_avatar_scene(_validate_uuid(scene_id, "scene_id"))
+
+    @server.tool()
+    def render_avatar_scene(
+        scene_id: str,
+        approve_external_provider: bool = False,
+        async_job: bool = False,
+    ) -> dict:
+        """Render an avatar scene to MP4 with AI-generated disclosure (POST /v1/avatars/scenes/{scene_id}/render)."""
+        return make_client().render_avatar_scene(
+            _validate_uuid(scene_id, "scene_id"),
+            approve_external_provider=approve_external_provider,
+            async_job=async_job,
+        )
+
+    @server.tool()
+    def get_avatar_scene_disclosure(scene_id: str) -> dict:
+        """Inspect AI-generated disclosure & provenance metadata (GET /v1/avatars/scenes/{scene_id}/disclosure)."""
+        return make_client().get_avatar_scene_disclosure(_validate_uuid(scene_id, "scene_id"))
+
     return server
 
 
