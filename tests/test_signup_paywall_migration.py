@@ -15,7 +15,10 @@ def test_alembic_has_single_head_at_signup_paywall_01():
     cfg = Config(str(root / "alembic.ini"))
     cfg.set_main_option("script_location", str(root / "migrations"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["signup_paywall_01"]
+    heads = script.get_heads()
+    assert len(heads) == 1, f"expected single Alembic head, got {heads}"
+    ancestors = {r.revision for r in script.walk_revisions(base="base", head=heads[0])}
+    assert "signup_paywall_01" in ancestors
     rev = script.get_revision("signup_paywall_01")
     assert rev is not None and rev.down_revision == "studio_named_compositions_01"
 

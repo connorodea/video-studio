@@ -245,3 +245,22 @@ the model to send that caption's present words.
 | `GET /v1/jobs/{job_id}/subtitles` | none | Job subtitle export is exposed via the CLI and MCP (`export_subtitles`). |
 | `POST /v1/jobs/{job_id}/subtitles/optimize` | none | Job subtitle optimization is exposed via the CLI and MCP (`optimize_subtitles`). |
 | `POST /v1/jobs/{job_id}/dub` | none | Video dubbing (and speaker voice-match consent attestation) is invoked via the CLI and MCP (`dub_job`). |
+| `GET /v1/schemas/render-spec/1` | none | Published JSON Schema for declarative render specs is fetched via the CLI (`renders schema`) and HTTP API. |
+| `POST /v1/renders/validate` | none | Declarative render-spec validation is exposed via the CLI (`renders validate`) and MCP (`validate_render_spec`). |
+| `POST /v1/renders/estimate` | none | Declarative render-spec quota/cost estimation is exposed via the CLI (`renders estimate`) and MCP (`estimate_render_spec`). |
+| `POST /v1/renders` | none | Declarative timeline rendering is invoked via the CLI (`renders create`) and MCP (`create_render`). |
+| `GET /v1/renders/{render_id}` | none | Render job status and signed download URLs are read via the CLI (`renders show`) and HTTP API. |
+| `GET /v1/renders/{render_id}/frame` | none | Binary single-frame PNG preview is fetched via the CLI (`renders frame`) and HTTP API for inspection. |
+| `GET /v1/budget/summary` | none | Provider budget reservation summary is an operator/CLI surface (`budget summary`), outside the chat edit tools. |
+| `GET /v1/budget/reservations` | none | Listing persistent provider budget reservations is an operator/CLI surface (`budget list`). |
+| `GET /v1/budget/reservations/{reservation_id}` | none | Inspecting a single provider budget reservation is an operator/CLI surface (`budget show`). |
+| `POST /v1/budget/reservations/{reservation_id}/reconcile` | none | Reconciling uncertain provider spend requires explicit operator confirmation via the CLI (`budget reconcile`) or HTTP API. |
+| `POST /v1/auth/signup` | none | Account creation is a self-serve human/CLI bootstrap action (`signup`), never called by an in-session chat agent. |
+| `POST /v1/auth/verify-email` | none | Email verification consumes an out-of-band token delivered to the account owner (`auth verify-email`). |
+| `POST /v1/auth/login` | none | Credential login and session/key issuance belong to the account owner (`login --email`), not the chat agent. |
+| `POST /v1/auth/logout` | none | Session revocation belongs to the account owner (`logout`), not the chat agent. |
+| `POST /v1/auth/password-reset/request` | none | Password reset requests belong to the account owner (`auth reset-request`), not the chat agent. |
+| `POST /v1/auth/password-reset/confirm` | none | Password reset confirmation consumes a private out-of-band token (`auth reset-confirm`), not the chat agent. |
+| `GET /v1/auth/me` | none | Account/session identity inspection is an auth/CLI surface (`auth me`), outside the chat edit tools. |
+| `GET /v1/billing/plans` | none | Public subscription plan catalog is a billing/CLI surface (`billing plans`), outside the chat edit tools. |
+| `GET /v1/billing/status` | none | Subscription entitlement status is a billing/CLI surface (`billing status`), outside the chat edit tools. |

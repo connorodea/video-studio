@@ -30,7 +30,7 @@ class Usage:
     completion_tokens: int
     cost_usd: float
     seconds: float
-    provider_request_id: str | None = None
+    provider_request_id: str | None = field(default=None, kw_only=True)
 
 
 @dataclass
