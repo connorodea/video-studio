@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **335** `video-studio` commands.
+Auto-generated reference for all **336** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -85,7 +85,7 @@ Global flags work both before and after any subcommand.
 | [`fish-agent`](#fish-agent) | 11 | Fish Audio WhatsApp Voice Agent (docs/FISH_WHATSAPP_AGENT.md): setup, status, bind-whatsapp |
 | [`fonts`](#fonts) | 4 | Your caption fonts: list, upload (TTF/OTF), show or delete |
 | [`graphql`](#graphql) | 1 | Run a GraphQL query or mutation via POST /v1/graphql |
-| [`jobs`](#jobs) | 5 | List recent jobs, edit/translate captions, or stream live events (`jobs events ID`) |
+| [`jobs`](#jobs) | 6 | List recent jobs, show one job, edit/translate captions, or stream live events (`jobs events ID`) |
 | [`keys`](#keys) | 4 | List, create, revoke or rotate this tenant's API keys |
 | [`login`](#login) | 1 | Save API URL and key, or sign in with --email |
 | [`logout`](#logout) | 1 | Log out and remove saved CLI credentials |
@@ -3095,6 +3095,20 @@ video-studio jobs list --limit 10 --json
 |---|---|---|---|---|---|
 | `--limit` | `integer` | no | `20` | — | — |
 | `--before` | `string` | no | — | — | ISO 8601 timestamp cursor |
+
+### `video-studio jobs show`
+
+Show one job's status and metadata (optionally download files)
+
+```bash
+video-studio jobs show <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | — |
+| `--download` | `boolean` | no | `false` | — | download finished job files into --out |
+| `--out` | `string` | no | `videos` | — | destination directory with --download |
 
 ### `video-studio jobs translate`
 

@@ -1075,12 +1075,13 @@ video-studio scripts create "How tides work" [--json]
 video-studio scripts create "How tides work" --script-file script.txt [--json]
 ```
 
-### Job edits and translations (`jobs edit`, `jobs translate`, `jobs list`)
+### Job inspection, edits, and translations (`jobs list`, `jobs show`, `jobs edit`, `jobs translate`)
 
-Re-render a finished job with edited captions (`POST /v1/jobs/{id}/edits`) or translated captions (`POST /v1/jobs/{id}/translations`):
+Inspect a job (`GET /v1/jobs/{id}`), or re-render a finished job with edited captions (`POST /v1/jobs/{id}/edits`) or translated captions (`POST /v1/jobs/{id}/translations`):
 
 ```bash
 video-studio jobs list --limit 20 [--before ISO] [--json]
+video-studio jobs show <job_id> [--download] [--out videos] [--json]
 video-studio jobs edit <job_id> --caption "0=New opening line" --caption "2=Fixed typo" [--watch] [--json]
 video-studio jobs edit <job_id> --edits-file edits.json [--json]
 video-studio jobs translate <job_id> --language es [--captions-file es.txt] [--hook "Mira esto"] [--watch] [--json]
@@ -1144,7 +1145,7 @@ video-studio make "How tides work" --preset-id <id> --brand-kit-id <id> --webhoo
 | `POST /v1/jobs` | `video-studio make` (`--preset-id`, `--brand-kit-id`, `--webhook-url`, `--dry-run`, `--json`), `video-studio caption` |
 | `POST /v1/jobs/estimate` | `video-studio estimate [--json]`, `video-studio make --dry-run [--json]` |
 | `GET /v1/jobs` | `video-studio jobs`, `video-studio jobs list [--json]` |
-| `GET /v1/jobs/{job_id}` | `video-studio watch`, `video-studio show` |
+| `GET /v1/jobs/{job_id}` | `video-studio jobs show <job_id> [--download] [--json]`, `video-studio watch`, `video-studio show` |
 | `POST /v1/jobs/{job_id}/cancel` | `video-studio cancel` |
 | `POST /v1/jobs/{job_id}/purge` | `video-studio purge` |
 | `GET /v1/jobs/{job_id}/files` | `video-studio show`, `video-studio watch --download` |
