@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **359** `video-studio` commands.
+Auto-generated reference for all **363** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -122,6 +122,7 @@ Global flags work both before and after any subcommand.
 | [`subtitles`](#subtitles) | 3 | Validate, optimize, and export subtitles (SRT/VTT/ASS) |
 | [`templates`](#templates) | 1 | List video templates |
 | [`tools`](#tools) | 3 | Single-purpose media tools: list, show, run |
+| [`transcript-cuts`](#transcript-cuts) | 4 | Remove filler words/retakes or delete transcript words to cut uploaded videos |
 | [`transitions`](#transitions) | 1 | List scene transitions for `make --transition` |
 | [`translate`](#translate) | 6 | Translate captions and manage terminology glossaries |
 | [`uploads`](#uploads) | 5 | Your uploaded source and voiceover files: list, show, add, put or delete |
@@ -5440,6 +5441,88 @@ video-studio tools show my-item --json
 |---|---|---|---|---|---|
 | `name` | `string` | yes | — | — | tool name (e.g. video-trim) |
 | `--local` | `boolean` | no | `false` | — | inspect local in-process tool registry (no API) |
+
+
+## transcript-cuts
+
+Remove filler words/retakes or delete transcript words to cut uploaded videos
+
+### `video-studio transcript-cuts apply`
+
+Delete transcript words or fillers to queue a frame-synced cut child job
+
+```bash
+video-studio transcript-cuts apply <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | finished upload or transcript-cut job UUID |
+| `--delete-words` | `string` | no | — | — | 0-based word indices or ranges to delete (e.g. 3,4,5 or 3-5; repeatable) |
+| `--delete-range` | `string` | no | — | — | explicit source millisecond range to cut (e.g. 2000:4000; repeatable) |
+| `--remove-fillers` | `boolean` | no | `false` | — | remove filler words/phrases for the language |
+| `--filler-word` | `string` | no | — | — | extra filler word or multi-word phrase to remove (repeatable; implies --remove-fillers) |
+| `--replace-default-fillers` | `boolean` | no | `false` | — | remove only --filler-word entries instead of built-in defaults |
+| `--filler-language` | `string` | no | — | — | language tag for built-in filler list (e.g. en, es, fr, de, pt, it, ja) |
+| `--max-phrase-gap-ms` | `integer` | no | — | — | max inter-word gap in ms for filler phrases |
+| `--remove-retakes` | `boolean` | no | `false` | — | remove abandoned repeated takes |
+| `--remove-silences` | `boolean` | no | `false` | — | shorten long silences between words |
+| `--min-silence-ms` | `integer` | no | — | — | minimum pause length in ms to shorten |
+| `--keep-pad-ms` | `integer` | no | — | — | breathing room in ms kept on each side of a cut |
+| `--fps` | `integer` | no | — | `24`, `25`, `30`, `50`, `60` | output frame rate |
+| `--no-captions` | `boolean` | no | `false` | — | do not burn captions into the rendered cut MP4 |
+| `--style` | `string` | no | — | — | caption style id from `video-studio caption-styles` |
+| `--wait` | `boolean` | no | `false` | — | wait for the cut child job to finish |
+| `--wait-timeout` | `number` | no | `600.0` | — | seconds to wait when --wait is set |
+| `--yes`, `-y` | `boolean` | no | `false` | — | non-interactive confirmation flag |
+
+### `video-studio transcript-cuts fillers`
+
+List built-in per-language filler words and multi-word phrases
+
+```bash
+video-studio transcript-cuts fillers --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--language` | `string` | no | — | — | filter to one language code (e.g. en, es, fr, de, pt, it, ja) |
+
+### `video-studio transcript-cuts preview`
+
+Dry-run filler/retake/word-deletion cuts without queueing a render
+
+```bash
+video-studio transcript-cuts preview <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | finished upload or transcript-cut job UUID |
+| `--delete-words` | `string` | no | — | — | 0-based word indices or ranges to delete (e.g. 3,4,5 or 3-5; repeatable) |
+| `--delete-range` | `string` | no | — | — | explicit source millisecond range to cut (e.g. 2000:4000; repeatable) |
+| `--remove-fillers` | `boolean` | no | `false` | — | remove filler words/phrases for the language |
+| `--filler-word` | `string` | no | — | — | extra filler word or multi-word phrase to remove (repeatable; implies --remove-fillers) |
+| `--replace-default-fillers` | `boolean` | no | `false` | — | remove only --filler-word entries instead of built-in defaults |
+| `--filler-language` | `string` | no | — | — | language tag for built-in filler list (e.g. en, es, fr, de, pt, it, ja) |
+| `--max-phrase-gap-ms` | `integer` | no | — | — | max inter-word gap in ms for filler phrases |
+| `--remove-retakes` | `boolean` | no | `false` | — | remove abandoned repeated takes |
+| `--remove-silences` | `boolean` | no | `false` | — | shorten long silences between words |
+| `--min-silence-ms` | `integer` | no | — | — | minimum pause length in ms to shorten |
+| `--keep-pad-ms` | `integer` | no | — | — | breathing room in ms kept on each side of a cut |
+| `--fps` | `integer` | no | — | `24`, `25`, `30`, `50`, `60` | output frame rate |
+
+### `video-studio transcript-cuts show`
+
+Show a job's indexed transcript words, cut status, and durations
+
+```bash
+video-studio transcript-cuts show <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | finished upload or transcript-cut job UUID |
 
 
 ## transitions

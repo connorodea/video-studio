@@ -209,6 +209,7 @@ uv run video-studio ingest transform --upload-id <id> --cfr-proxy --json  # inge
 uv run video-studio serve list --json                         # durable Serve asset registry: list | show | render | delete
 uv run video-studio destinations list --json                  # tenant delivery destinations: list | create | show | update | delete | deliveries | delivery | retry
 uv run video-studio render-templates list --json                # parameterized {{merge}} templates: list | create | show | update | delete | preview | render | batch
+uv run video-studio transcript-cuts fillers --json              # per-language filler removal & word-deletion video cuts: fillers | show | preview | apply
 uv run video-studio production plan --help                  # five local agents plan a video sequence
 uv run video-studio budget summary --json                   # provider budget reservations, caps, and reconciliation
 uv run video-studio anim brief --job-dir DIR --topic "How a toilet flushes"   # cartoon plan stages: brief | research | cast | script | shotplan

@@ -122,6 +122,12 @@ INGEST_SERVE_DESTINATION_TOOLS = {
     "delete_serve_asset", "create_destination", "list_destinations", "get_destination", "delete_destination",
     "list_destination_deliveries", "retry_destination_delivery",
 }  # fmt: skip
+TRANSCRIPT_CUT_TOOLS = {
+    "list_filler_words",
+    "get_job_transcript",
+    "preview_transcript_cuts",
+    "create_transcript_cut_job",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -136,6 +142,7 @@ TOOLS = (
     | RENDER_SPEC_TOOLS
     | RENDER_TEMPLATE_TOOLS
     | INGEST_SERVE_DESTINATION_TOOLS
+    | TRANSCRIPT_CUT_TOOLS
 )
 
 

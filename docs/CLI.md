@@ -1528,3 +1528,16 @@ video-studio render-templates batch <template_id> rows.json [--format json|csv] 
 - `delete` never prompts when `--yes`, `--json`, or non-TTY stdin is used.
 - `preview` exits `7` when the merged `RenderSpec` fails validation.
 - See [docs/RENDER_TEMPLATES.md](RENDER_TEMPLATES.md) and [docs/RENDER_SPEC.md](RENDER_SPEC.md) for variable types (`string`, `integer`, `number`, `boolean`, `color`, `uuid`), idempotency, and v2 FX fields.
+
+## Transcript cuts & configurable filler removal (`video-studio transcript-cuts`)
+
+Inspect per-language filler lexicons, view a finished uploaded-video job's indexed transcript and cut list, dry-run cuts, and queue frame-synced child jobs with deleted words, fillers, retakes, or silences removed (captions and audio stay in sync within one frame):
+
+```bash
+video-studio transcript-cuts fillers [--language en|es|fr|de|pt|it|ja] [--json]
+video-studio transcript-cuts show <job-id> [--json]
+video-studio transcript-cuts preview <job-id> --delete-words 4-6 [--remove-fillers] [--filler-language es] [--filler-word "o sea"] [--replace-default-fillers] [--remove-retakes] [--remove-silences] [--json]
+video-studio transcript-cuts apply <job-id> --delete-words 4,5,6 [--delete-range 2000:4000] [--remove-fillers] [--filler-word "basically"] [--no-captions] [--style pop] [--fps 30] [--wait] [--yes] [--json]
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with semantic non-zero codes on error.

@@ -2396,6 +2396,95 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
+    # ---------- transcript cuts & configurable per-language filler removal (VS-08-001, VS-08-002) ----------
+
+    @server.tool()
+    def list_filler_words(
+        language: Annotated[str, Field(min_length=2, max_length=24)] | None = None,
+    ) -> dict:
+        """List built-in per-language single-word and multi-word filler lexicons (GET /v1/transcript-cuts/fillers)."""
+        return make_client().filler_words(language=language)
+
+    @server.tool()
+    def get_job_transcript(job_id: str) -> dict:
+        """Fetch a finished upload job's indexed source words, cut status, before/after durations, EDL, and captions."""
+        return make_client().job_transcript(_validate_uuid(job_id, "job_id"))
+
+    @server.tool()
+    def preview_transcript_cuts(
+        job_id: str,
+        deleted_word_indices: list[int] | None = None,
+        deleted_time_ranges_ms: list[list[int]] | None = None,
+        remove_fillers: bool = False,
+        filler_words: list[str] | None = None,
+        replace_default_fillers: bool = False,
+        filler_language: str | None = None,
+        max_phrase_gap_ms: int = 300,
+        remove_retakes: bool = False,
+        remove_silences: bool = False,
+        min_silence_ms: int = 400,
+        keep_pad_ms: int = 80,
+        fps: int | None = None,
+    ) -> dict:
+        """Dry-run filler/retake/word-deletion cuts on a job transcript without queueing a job or charging quota."""
+        body: dict = {
+            "deleted_word_indices": deleted_word_indices or [],
+            "deleted_time_ranges_ms": deleted_time_ranges_ms or [],
+            "remove_fillers": remove_fillers,
+            "filler_words": filler_words or [],
+            "replace_default_fillers": replace_default_fillers,
+            "max_phrase_gap_ms": max_phrase_gap_ms,
+            "remove_retakes": remove_retakes,
+            "remove_silences": remove_silences,
+            "min_silence_ms": min_silence_ms,
+            "keep_pad_ms": keep_pad_ms,
+        }
+        if filler_language is not None:
+            body["filler_language"] = filler_language
+        if fps is not None:
+            body["fps"] = fps
+        return make_client().preview_transcript_cuts(_validate_uuid(job_id, "job_id"), body)
+
+    @server.tool()
+    def create_transcript_cut_job(
+        job_id: str,
+        deleted_word_indices: list[int] | None = None,
+        deleted_time_ranges_ms: list[list[int]] | None = None,
+        remove_fillers: bool = False,
+        filler_words: list[str] | None = None,
+        replace_default_fillers: bool = False,
+        filler_language: str | None = None,
+        max_phrase_gap_ms: int = 300,
+        remove_retakes: bool = False,
+        remove_silences: bool = False,
+        min_silence_ms: int = 400,
+        keep_pad_ms: int = 80,
+        burn_captions: bool = True,
+        style: str | None = None,
+        fps: int | None = None,
+    ) -> dict:
+        """Delete transcript words or fillers/retakes and queue a frame-synced cut child job."""
+        body: dict = {
+            "deleted_word_indices": deleted_word_indices or [],
+            "deleted_time_ranges_ms": deleted_time_ranges_ms or [],
+            "remove_fillers": remove_fillers,
+            "filler_words": filler_words or [],
+            "replace_default_fillers": replace_default_fillers,
+            "max_phrase_gap_ms": max_phrase_gap_ms,
+            "remove_retakes": remove_retakes,
+            "remove_silences": remove_silences,
+            "min_silence_ms": min_silence_ms,
+            "keep_pad_ms": keep_pad_ms,
+            "burn_captions": burn_captions,
+        }
+        if filler_language is not None:
+            body["filler_language"] = filler_language
+        if style is not None:
+            body["style"] = style
+        if fps is not None:
+            body["fps"] = fps
+        return make_client().create_transcript_cut(_validate_uuid(job_id, "job_id"), body)
+
     return server
 
 

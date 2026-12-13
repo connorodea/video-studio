@@ -1043,6 +1043,42 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             },
         )
 
+    # Transcript cuts & configurable per-language fillers (VS-08-001, VS-08-002)
+    if path == "/v1/transcript-cuts/fillers":
+        return httpx.Response(
+            200,
+            json={"languages": ["en", "es"], "fillers": {"en": {"words": ["um"], "phrases": ["you know"]}}},
+        )
+    if path.startswith("/v1/jobs/") and path.endswith("/transcript"):
+        return httpx.Response(
+            200,
+            json={
+                "job_id": job_obj["id"],
+                "language": "en",
+                "before_duration_ms": 6000,
+                "after_duration_ms": 4000,
+                "removed_duration_ms": 2000,
+                "words": [{"index": 0, "text": "hello", "start_ms": 100, "end_ms": 500, "kept": True}],
+            },
+        )
+    if path.startswith("/v1/jobs/") and path.endswith("/transcript/cuts/preview"):
+        return httpx.Response(
+            200,
+            json={
+                "job_id": job_obj["id"],
+                "language": "en",
+                "before_duration_ms": 6000,
+                "after_duration_ms": 4000,
+                "removed_duration_ms": 2000,
+                "max_boundary_drift_ms": 0.0,
+                "cut_list": {"segments": [], "removals": []},
+                "kept_words": [],
+                "captions": [],
+            },
+        )
+    if path.startswith("/v1/jobs/") and path.endswith("/transcript/cuts"):
+        return httpx.Response(202, json={**job_obj, "kind": "transcript_cut", "source_job_id": job_obj["id"]})
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -1635,6 +1671,11 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("render-templates preview", lambda f: ["render-templates", "preview", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates render", lambda f: ["render-templates", "render", "tpl1", "--var", "title=Hi", "--json"]),
     ("render-templates batch", lambda f: ["render-templates", "batch", "tpl1", str(f["template_rows"]), "--json"]),
+    # Transcript cuts & filler removal (VS-08-001, VS-08-002)
+    ("transcript-cuts fillers", lambda f: ["transcript-cuts", "fillers", "--json"]),
+    ("transcript-cuts show", lambda f: ["transcript-cuts", "show", "j1", "--json"]),
+    ("transcript-cuts preview", lambda f: ["transcript-cuts", "preview", "j1", "--delete-words", "1,2", "--json"]),
+    ("transcript-cuts apply", lambda f: ["transcript-cuts", "apply", "j1", "--delete-words", "1,2", "--yes", "--json"]),
 ]
 
 

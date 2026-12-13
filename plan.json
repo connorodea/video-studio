@@ -1089,7 +1089,7 @@
       "id": "VS-08-001",
       "phase": "P7",
       "title": "Filler-word and bad-take removal for uploaded videos",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P2",
       "owner": "",
       "dependencies": [
@@ -1098,7 +1098,7 @@
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWffWMP7fMHRj",
-      "evidence": "",
+      "evidence": "2026-12-13 branch feat/p2-vs-08-001-002 (ported PR #249 feat/transcript-filler-and-word-cuts, replaced preexec_fn with video_studio.proc.run_bounded): per-language configurable filler lexicons (en, es, fr, de, pt, it, ja + custom extra_fillers + replace_default_fillers + multi-word phrases) wired into CaptionOptions/caption_pipeline.py, transcript_cuts.py, transcript_cuts_api.py (GET /v1/transcript-cuts/fillers), CLI (`video-studio transcript-cuts fillers|show|preview|apply --json`), Client, and MCP (list_filler_words). Timeline stores before_duration_ms, after_duration_ms, removed_duration_ms, and cut_list in timeline.json with synced captions. Real 1080x1920 H.264+AAC MP4 rendered end-to-end through POST /v1/uploads -> POST /v1/jobs + worker execute() with Spanish + custom fillers + bad takes removed; ffprobe verified duration within 150ms of timeline and cross-tenant 404 isolation.",
       "acceptance": [
         "Removes filler words from word-level ASR timings with a configurable list per language",
         "Before/after durations and cut list stored in timeline.json; captions stay in sync",
@@ -1116,7 +1116,7 @@
       "id": "VS-08-002",
       "phase": "P7",
       "title": "Text-based editing: delete transcript words to cut the video",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P2",
       "owner": "",
       "dependencies": [
@@ -1126,7 +1126,7 @@
       "points": 8,
       "linear_id": "",
       "todoist_id": "6hqcWfj6QmWCqJ8C",
-      "evidence": "",
+      "evidence": "2026-12-13 branch feat/p2-vs-08-001-002 (supersedes PR #249): dashboard transcript view GET /v1/jobs/{job_id}/transcript, dry-run POST /v1/jobs/{job_id}/transcript/cuts/preview, and word-deletion cut endpoint POST /v1/jobs/{job_id}/transcript/cuts producing a child Job (kind='transcript_cut', source_job_id=parent.id) executed via video_studio.jobs._run_transcript_cut_job + transcript_cuts.render_transcript_cut_video (using proc.run_bounded). CLI (`video-studio transcript-cuts show|preview|apply --json`), Client, and MCP (`get_job_transcript`, `preview_transcript_cuts`, `create_transcript_cut_job`, 200 total tools). Real 6s->4s 1080x1920@30fps H.264+AAC MP4 rendered through API+worker: ffprobe verified 1080x1920, 48kHz AAC, AV drift <=34ms (1 frame), visual frame Navy->Emerald cut at t=2.0s with burned white captions, Goertzel 1200Hz deleted tone <2% and 660Hz onset within <=34ms of 2000ms, cross-tenant 404 on every resource.",
       "acceptance": [
         "Dashboard transcript view; deleting words produces a child job with those spans cut",
         "Captions and audio stay in sync within one frame at every cut",

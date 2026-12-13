@@ -741,6 +741,188 @@ def _run_dub_job(job: Job, settings: Settings, directory: Path, on_progress) -> 
     return result.to_summary()
 
 
+def _run_transcript_cut_job(job: Job, settings: Settings, directory: Path, on_progress) -> dict:
+    """Render a frame-synced cut child job from an uploaded video's transcript (VS-08-001, VS-08-002)."""
+    import json
+    from dataclasses import asdict
+
+    from video_studio import caption_styles as cs
+    from video_studio.captions import Cue, to_srt, to_vtt
+    from video_studio.db import Upload, UploadStatus
+    from video_studio.edit_ops import Word
+    from video_studio.ingest import source_path
+    from video_studio.pipeline import _sha256
+    from video_studio.render import verify_output
+    from video_studio.transcript import build_transcript
+    from video_studio.transcript_cuts import (
+        FillerConfig,
+        TranscriptCutError,
+        TranscriptCutRequest,
+        build_cut_timeline_model,
+        plan_transcript_cuts,
+        render_transcript_cut_video,
+    )
+
+    if job.source_upload_id is None:
+        raise RenderError("transcript cut job is missing source_upload_id")
+    with session_scope() as db:
+        upload = db.get(Upload, job.source_upload_id)
+        if upload is None or upload.tenant_id != job.tenant_id or upload.status != UploadStatus.READY:
+            raise RenderError("the uploaded video is no longer available")
+        source_sha = upload.sha256 or ""
+    source = source_path(settings.data_dir, job.tenant_id, job.source_upload_id)
+    if not source.exists() and settings.storage_backend == "s3":
+        from video_studio.objectstore import from_settings, upload_key
+
+        from_settings(settings).get_file(upload_key(job.tenant_id, job.source_upload_id), source)
+    if not source.exists():
+        raise RenderError("the uploaded video file is missing")
+
+    req_path = directory / "cut_request.json"
+    if req_path.is_file():
+        req_raw = json.loads(req_path.read_text(encoding="utf-8"))
+    else:
+        req_raw = dict((job.options or {}).get("transcript_cut") or {})
+    if not req_raw:
+        raise RenderError("transcript cut request metadata is missing")
+
+    words_path = directory / "words.json"
+    media_path = directory / "media.json"
+    if not words_path.is_file() or not media_path.is_file():
+        raise RenderError("source transcript artifacts are missing for this cut job")
+
+    raw_words = json.loads(words_path.read_text(encoding="utf-8"))
+    words = [Word(str(w["text"]), int(w["start_ms"]), int(w["end_ms"])) for w in raw_words.get("words", [])]
+    language = str(req_raw.get("language") or raw_words.get("language") or "en")
+    media = json.loads(media_path.read_text(encoding="utf-8"))
+    source_duration_ms = int(media["duration_ms"])
+    silences_path = directory / "silences.json"
+    silences = (
+        [(int(a), int(b)) for a, b in json.loads(silences_path.read_text(encoding="utf-8"))]
+        if silences_path.is_file()
+        else []
+    )
+
+    _set(job.id, stage="cut")
+    on_progress(0.15, "cut: planning frame-synced transcript cuts")
+    filler_cfg = FillerConfig(
+        language=str(req_raw.get("filler_language") or language),
+        extra_fillers=tuple(req_raw.get("filler_words") or ()),
+        replace_defaults=bool(req_raw.get("replace_default_fillers", False)),
+        max_phrase_gap_ms=int(req_raw.get("max_phrase_gap_ms", 300)),
+    )
+    fps = int(req_raw.get("fps") or 30)
+    cut_req = TranscriptCutRequest(
+        language=language,
+        remove_fillers=bool(req_raw.get("remove_fillers", False)),
+        filler_config=filler_cfg,
+        remove_retakes=bool(req_raw.get("remove_retakes", False)),
+        remove_silences=bool(req_raw.get("remove_silences", False)),
+        min_silence_ms=int(req_raw.get("min_silence_ms", 400)),
+        keep_pad_ms=int(req_raw.get("keep_pad_ms", 80)),
+        deleted_word_indices=tuple(int(i) for i in (req_raw.get("deleted_word_indices") or ())),
+        deleted_time_ranges_ms=tuple((int(a), int(b)) for a, b in (req_raw.get("deleted_time_ranges_ms") or ())),
+        fps=fps,
+        max_caption_words=int(req_raw.get("max_caption_words", 5)),
+        max_caption_gap_ms=int(req_raw.get("max_caption_gap_ms", 450)),
+    )
+    try:
+        plan = plan_transcript_cuts(words, source_duration_ms, silences=silences, request=cut_req)
+    except ValueError as exc:
+        raise RenderError(f"invalid transcript cut plan: {exc}") from exc
+
+    (directory / "edl.json").write_text(json.dumps(plan.edl.to_json(), indent=2, sort_keys=True), encoding="utf-8")
+
+    _set(job.id, stage="render")
+    on_progress(0.45, "render: cutting video and audio at frame boundaries")
+    style_id = req_raw.get("style")
+    cap_style = cs.get_style(style_id).caption_style if style_id and style_id in cs.STYLES else None
+    out = directory / "output.mp4"
+    try:
+        report = render_transcript_cut_video(
+            source,
+            out,
+            plan,
+            burn_captions=bool(req_raw.get("burn_captions", True)),
+            caption_style=cap_style,
+            width=1080,
+            height=1920,
+            fps=plan.fps,
+            timeout_s=settings.render_timeout_s,
+        )
+    except TranscriptCutError as exc:
+        raise RenderError(str(exc)) from exc
+
+    on_progress(0.85, "render: writing timeline and synced captions")
+    tl = build_cut_timeline_model(
+        plan,
+        source_asset_path="output.mp4",
+        source_sha256=source_sha or _sha256(source),
+        width=report.width,
+        height=report.height,
+        fps=report.fps,
+        caption_style=cap_style,
+    )
+    (directory / "timeline.json").write_text(json.dumps(tl.model_dump(mode="json"), indent=2, sort_keys=True))
+
+    cues = [Cue(c.text, c.start_ms, c.duration_ms) for c in plan.captions]
+    (directory / "captions.srt").write_text(to_srt(cues), encoding="utf-8")
+    (directory / "captions.vtt").write_text(to_vtt(cues), encoding="utf-8")
+    (directory / "captions.json").write_text(
+        json.dumps(
+            {
+                "style": style_id or job.template,
+                "hook": None,
+                "hook_template": None,
+                "pages": [
+                    {
+                        "words": [
+                            {"text": w.text, "start_ms": w.start_ms, "end_ms": w.end_ms} for w in (c.words or [])
+                        ],
+                        "start_ms": c.start_ms,
+                        "end_ms": c.start_ms + c.duration_ms,
+                    }
+                    for c in plan.captions
+                ],
+                "zooms": [],
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    (directory / "transcript.json").write_text(
+        json.dumps(build_transcript(language, list(plan.kept_words_output)), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+
+    summary = verify_output(out, tl)
+    summary.update(
+        {
+            "sha256": _sha256(out),
+            "kind": "transcript_cut",
+            "source_job_id": str(job.source_job_id) if job.source_job_id else None,
+            "language": language,
+            "captions": len(plan.captions),
+            "words": len(plan.kept_words_output),
+            "source_duration_ms": report.before_duration_ms,
+            "before_duration_ms": report.before_duration_ms,
+            "after_duration_ms": report.after_duration_ms,
+            "removed_ms": plan.removed_duration_ms,
+            "removed_duration_ms": plan.removed_duration_ms,
+            "av_sync_drift_ms": report.av_sync_drift_ms,
+            "max_boundary_drift_ms": plan.max_boundary_drift_ms,
+            "cuts": max(0, report.segments_kept - 1),
+            "segments_kept": report.segments_kept,
+            "removals_count": report.removals_count,
+            "kept_words": [asdict(w) for w in plan.kept_words_output],
+        }
+    )
+    (directory / "verify.json").write_text(json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8")
+    on_progress(1.0, "verified")
+    return summary
+
+
 def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dict:
     """Caption an uploaded video. The source is read from local storage, or fetched from S3 when missing."""
     from video_studio.asset_library import library_dir
@@ -1122,26 +1304,29 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
         with _Heartbeat(job_id):
             directory = job_dir(settings.data_dir, job.tenant_id, job.id)
             dub = job.kind == "dub"
-            uploaded = (not dub) and job.source_upload_id is not None
-            studio = job.kind not in ("video", "dub")
+            transcript_cut = job.kind == "transcript_cut"
+            uploaded = (not dub) and (not transcript_cut) and job.source_upload_id is not None
+            studio = job.kind not in ("video", "dub", "transcript_cut")
             voiceover = None
-            if not uploaded and not studio and not dub:
+            if not uploaded and not studio and not dub and not transcript_cut:
                 template = get_template(job.template)
                 opts = job.options or {}
                 look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
                 providers = providers or _job_providers(settings, template, job.tenant_id, opts, job_id=job.id)
                 if opts.get("script"):
                     providers = _with_custom_script(providers, job.options["script"])
-            captions = None if uploaded or studio or dub else _caption_choice(job, settings)
+            captions = None if uploaded or studio or dub or transcript_cut else _caption_choice(job, settings)
             if captions is not None and providers is not None and providers.director is not None:
                 # The director renders its own captions; a job that picks its caption look runs the one-shot pipeline.
                 from dataclasses import replace
 
                 providers = replace(providers, director=None)
-            if not uploaded and not studio and not dub:
+            if not uploaded and not studio and not dub and not transcript_cut:
                 voiceover = _voiceover(job, settings)
             if dub:
                 summary = _run_dub_job(job, settings, directory, on_progress)
+            elif transcript_cut:
+                summary = _run_transcript_cut_job(job, settings, directory, on_progress)
             elif studio:
                 summary = _run_studio_job(job, settings, directory, on_progress)
             elif uploaded:
@@ -1183,7 +1368,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     job_id=job.id,
                     **({"captions": captions} if captions is not None else {}),
                 )
-            if not uploaded and not studio and not dub:
+            if not uploaded and not studio and not dub and not transcript_cut:
                 _record_visuals(summary, job, settings)
             if (job.options or {}).get("caption_language"):
                 summary["caption_language"] = job.options["caption_language"]

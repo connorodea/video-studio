@@ -2746,6 +2746,7 @@ from video_studio.studio.drive_put import router as _drive_put_router  # noqa: E
 from video_studio.studio_api import router as _studio_router  # noqa: E402
 from video_studio.studio_workflow_api import router as _studio_workflow_router  # noqa: E402
 from video_studio.tools_api import router as _tools_router  # noqa: E402
+from video_studio.transcript_cuts_api import build_router as _transcript_cuts_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402
 
@@ -2785,6 +2786,7 @@ app.include_router(_studio_workflow_router)
 app.include_router(_tools_router)
 app.include_router(_model3d_router)
 app.include_router(_localize_router())
+app.include_router(_transcript_cuts_router())
 
 # Native job representations are already used by Studio clients. The compatibility API has its own base.
 app.add_exception_handler(DescriptHTTPError, descript_http_error)
