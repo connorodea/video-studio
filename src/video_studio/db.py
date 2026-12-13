@@ -81,6 +81,7 @@ class Tenant(Base):
     # only if created later (or in the same second once the tenant is already on `free`).
     stripe_subscription_created: Mapped[int | None] = mapped_column(BigInteger)
     plan_event_created: Mapped[int | None] = mapped_column(BigInteger)
+    youtube_data_api_key_sealed: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

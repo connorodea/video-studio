@@ -875,6 +875,12 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("audio_polish_waveform", {}, "upload_id"),
         ("audio_polish_waveform", {"upload_id": valid_uuid}, "background_upload_id"),
         ("audio_polish_verify", {}, "job_id"),
+        # Trend & idea research (Intel)
+        ("research_trends", {"queries": ["workshop"]}, "channel_id"),
+        ("get_trend_report", {}, "report_id"),
+        ("delete_trend_report", {}, "report_id"),
+        ("get_outlier_report", {}, "report_id"),
+        ("delete_outlier_report", {}, "report_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

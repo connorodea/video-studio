@@ -162,6 +162,18 @@ MEDIA_LIBRARY_TOOLS = {
     "delete_library_media",
     "create_job_with_library_media",
 }
+INTEL_TOOLS = {
+    "research_trends",
+    "list_trend_reports",
+    "get_trend_report",
+    "delete_trend_report",
+    "discover_outliers",
+    "list_outlier_reports",
+    "get_outlier_report",
+    "delete_outlier_report",
+    "inspect_reference_video",
+    "get_research_quota",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -180,6 +192,7 @@ TOOLS = (
     | SOCIAL_TOOLS
     | AUDIO_POLISH_TOOLS
     | MEDIA_LIBRARY_TOOLS
+    | INTEL_TOOLS
 )
 
 

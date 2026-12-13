@@ -1687,3 +1687,28 @@ video-studio export <job_id> --preset portrait45 --fps 60 --gif --greenscreen-ca
 - `60` fps exports require a paid plan (`pro` or `business`); `free` plan tenants receive HTTP `403` (exit code `3`).
 - Another tenant's job ID always returns HTTP `404` (exit code `4`) across both `exports create` and `exports files`.
 - Every `exports` command calls the live HTTP API via `Client`, supports `--json` (single JSON document on stdout, structured error JSON on stderr), never prompts non-interactively, and returns semantic non-zero exit codes on error.
+
+## Trend and idea research (`video-studio intel`)
+
+Suggest video topics from official YouTube Data API v3 search with explicit source attribution, discover breakout outlier videos, inspect reference videos, monitor daily YouTube API quota, and configure a tenant-owned sealed YouTube Data API key over the HTTP API (`/v1/intel/*`):
+
+```bash
+video-studio intel trends suggest "woodworking tips" "workshop storage" --min-views 10000 --max-topics 10 [--channel-id <uuid>] --json
+video-studio intel trends list --json
+video-studio intel trends show <report_id> --json
+video-studio intel trends delete <report_id> --yes --json
+
+video-studio intel outliers discover "woodworking tips" --per-query 25 --min-views 100000 --shorts include --json
+video-studio intel outliers list --json
+video-studio intel outliers show <report_id> --json
+video-studio intel outliers delete <report_id> --yes --json
+
+video-studio intel reference "https://www.youtube.com/watch?v=dQw4w9WgXcQ" --json
+video-studio intel quota --json
+video-studio intel youtube-key set --key-file ./yt.key --json
+video-studio intel youtube-key clear --yes --json
+```
+
+- Every command calls the live HTTP API via `Client` (no local DB shortcuts), supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with semantic non-zero codes on error.
+- Every suggested topic includes explicit `source` attribution (`provider`, `license_type`, `video_id`, `video_url`, `channel_title`, `views`, `outlier_score`, `views_per_sub`).
+- Saved trend and outlier reports are strictly tenant-isolated (another tenant's key receives `404` / exit code `4`) and expire after 30 days per YouTube API Services policy.

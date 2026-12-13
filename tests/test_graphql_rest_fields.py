@@ -18,12 +18,15 @@ from video_studio import (
     api,
     asset_api,
     channel_api,
+    intel_api,
+    intel_service,
     publication_api,
 )
 from video_studio.db import JobStatus, PublicationState
 from video_studio.gql.agent_runs import AgentConversation, AgentQuery, AgentRun, AgentTurn
 from video_studio.gql.assets import Asset
 from video_studio.gql.channels import Channel, ChannelQuery, Publication
+from video_studio.gql.intel import OutlierReport, ReferenceMetadata, ResearchQuota, TrendReport
 from video_studio.gql.jobs import Job
 from video_studio.gql.usage import Account, AgentCosts, AgentNote, UsageQuery
 
@@ -362,3 +365,118 @@ def test_account_costs_and_note_ignore_extra_rest_fields(monkeypatch: pytest.Mon
 
     note = AgentNote.of(FutureNoteOut(id=uuid.uuid4(), text="short", source="user", run_id=None, created_at=NOW))
     assert note.text == "short"
+
+
+def test_intel_graphql_types_ignore_extra_rest_fields():
+    from datetime import date
+
+    from video_studio.intel.outliers import OutlierCandidate
+    from video_studio.intel.trends import TopicSource, TopicSuggestion
+
+    class FutureTrendReportOut(intel_api.TrendReportOut):
+        future_field: str = "added later"
+
+    class FutureOutlierReportOut(intel_api.OutlierReportOut):
+        future_field: str = "added later"
+
+    class FutureReferenceMetadata(intel_service.ReferenceMetadata):
+        future_field: str = "added later"
+
+    class FutureResearchQuota(intel_service.ResearchQuota):
+        future_field: str = "added later"
+
+    suggestion = TopicSuggestion(
+        topic="Workshop storage",
+        angle="Short-form breakout (5.0x channel median views)",
+        score=100.0,
+        source=TopicSource(
+            provider="youtube_data_api_v3",
+            license_type="official_api",
+            query="workshop",
+            video_id="sample-0000",
+            video_url="https://www.youtube.com/watch?v=sample-0000",
+            title="Workshop storage",
+            channel_id="ch-1",
+            channel_title="Workshop Channel",
+            published_at="2026-01-01T00:00:00Z",
+            views=250_000,
+            duration_s=90.0,
+            is_short=True,
+            outlier_score=5.0,
+            views_per_sub=2.0,
+        ),
+    )
+    trend = TrendReport.of(
+        FutureTrendReportOut(
+            id=uuid.uuid4(),
+            created_at=NOW,
+            generated_at=NOW.isoformat(),
+            source_provider="youtube_data_api_v3",
+            source_license="official_api",
+            queries=("workshop",),
+            channel_id=None,
+            suggestions=(suggestion,),
+            quota_units_used=104,
+        )
+    )
+    assert trend.source_provider == "youtube_data_api_v3" and trend.suggestions[0].source.video_id == "sample-0000"
+
+    cand = OutlierCandidate(
+        video_id="sample-0000",
+        title="Workshop storage",
+        channel_id="ch-1",
+        channel_title="Workshop Channel",
+        views=250_000,
+        duration_s=90.0,
+        published_at="2026-01-01T00:00:00Z",
+        query="workshop",
+        is_short=True,
+        channel_subscribers=100,
+        channel_median_views=500.0,
+        outlier_score=500.0,
+        views_per_sub=2500.0,
+    )
+    outlier = OutlierReport.of(
+        FutureOutlierReportOut(
+            id=uuid.uuid4(),
+            created_at=NOW,
+            generated_at=NOW.isoformat(),
+            queries=("workshop",),
+            candidates=(cand,),
+            quota_units_used=104,
+        )
+    )
+    assert outlier.candidates[0].video_id == "sample-0000"
+
+    ref = ReferenceMetadata.of(
+        FutureReferenceMetadata(
+            video_id="sample-0000",
+            title="Workshop storage",
+            channel_id="ch-1",
+            channel_title="Workshop Channel",
+            duration_s=780.0,
+            views=250_000,
+            likes=400,
+            comments=12,
+            published_at="2026-01-01T00:00:00Z",
+            tags=["workshop"],
+            category_id="26",
+            chapters=[intel_service.Chapter(start_s=0, title="Intro")],
+            channel_subscribers=123,
+            channel_video_count=9,
+            quota_units_used=2,
+        )
+    )
+    assert ref.chapters[0].title == "Intro"
+
+    quota = ResearchQuota.of(
+        FutureResearchQuota(
+            utc_day=date(2026, 6, 1),
+            key_source="server",
+            units_used=10,
+            units_reserved=0,
+            units_left=290,
+            daily_limit=300,
+        )
+    )
+    assert quota.units_left == 290

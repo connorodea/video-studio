@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **396** `video-studio` commands.
+Auto-generated reference for all **408** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -89,6 +89,7 @@ Global flags work both before and after any subcommand.
 | [`graphql`](#graphql) | 1 | Run a GraphQL query or mutation via POST /v1/graphql |
 | [`illustrated`](#illustrated) | 9 | 16:9 illustrated-explainer template: plan, validate, check, render |
 | [`ingest`](#ingest) | 1 | Ingest media transforms: transcode uploads or HTTPS sources into CFR proxies, WAV audio, and sprites |
+| [`intel`](#intel) | 12 | Trend and idea research from official APIs: trends, outliers, reference, quota, youtube-key |
 | [`jobs`](#jobs) | 6 | List recent jobs, edit/translate captions, or stream live events (`jobs events ID`) |
 | [`keys`](#keys) | 4 | List, create, revoke or rotate this tenant's API keys |
 | [`login`](#login) | 1 | Save API URL and key, or sign in with --email |
@@ -3144,6 +3145,161 @@ video-studio ingest transform --json
 | `--tile-width` | `integer` | no | `320` | — | tile width in pixels for --contact-sheet (default: 320) |
 | `--image-format` | `string` | no | `jpg` | `jpg`, `png` | image format for thumbnail/contact-sheet |
 | `--retention-ttl-s` | `integer` | no | — | — | retention TTL in seconds for produced Serve assets |
+
+
+## intel
+
+Trend and idea research from official APIs: trends, outliers, reference, quota, youtube-key
+
+### `video-studio intel outliers delete`
+
+Delete one saved outlier report (DELETE /v1/intel/outliers/{id})
+
+```bash
+video-studio intel outliers delete <report-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `REPORT_ID` | `string` | yes | — | — | outlier report UUID |
+| `--yes` | `boolean` | no | `false` | — | skip interactive confirmation |
+
+### `video-studio intel outliers discover`
+
+Run YouTube outlier discovery (POST /v1/intel/outliers)
+
+```bash
+video-studio intel outliers discover interview --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `QUERY` | `string` | yes | — | — | 1-5 search queries |
+| `--per-query` | `integer` | no | `25` | — | results per query (1-50, default 25) |
+| `--min-views` | `integer` | no | `100000` | — | minimum view count filter (default 100000) |
+| `--shorts` | `string` | no | `include` | `include`, `exclude`, `only` | Shorts filter (include\|exclude\|only) |
+
+### `video-studio intel outliers list`
+
+List saved outlier reports (GET /v1/intel/outliers)
+
+```bash
+video-studio intel outliers list --json
+```
+
+No command-specific arguments.
+
+### `video-studio intel outliers show`
+
+Inspect one saved outlier report (GET /v1/intel/outliers/{id})
+
+```bash
+video-studio intel outliers show <report-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `REPORT_ID` | `string` | yes | — | — | outlier report UUID |
+
+### `video-studio intel quota`
+
+Show this tenant's daily YouTube Data API quota usage
+
+```bash
+video-studio intel quota --json
+```
+
+No command-specific arguments.
+
+### `video-studio intel reference`
+
+Inspect one YouTube reference video's metadata and chapters
+
+```bash
+video-studio intel reference <url-or-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `URL_OR_ID` | `string` | yes | — | — | YouTube watch/youtu.be/Shorts URL or 11-character video ID |
+
+### `video-studio intel trends delete`
+
+Delete one saved trend research report (DELETE /v1/intel/trends/{id})
+
+```bash
+video-studio intel trends delete <report-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `REPORT_ID` | `string` | yes | — | — | trend report UUID |
+| `--yes` | `boolean` | no | `false` | — | skip interactive confirmation |
+
+### `video-studio intel trends list`
+
+List saved trend research reports (GET /v1/intel/trends)
+
+```bash
+video-studio intel trends list --json
+```
+
+No command-specific arguments.
+
+### `video-studio intel trends show`
+
+Inspect one saved trend research report (GET /v1/intel/trends/{id})
+
+```bash
+video-studio intel trends show <report-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `REPORT_ID` | `string` | yes | — | — | trend report UUID |
+
+### `video-studio intel trends suggest`
+
+Run official-source topic and trend research (POST /v1/intel/trends)
+
+```bash
+video-studio intel trends suggest interview --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `QUERY` | `string` | yes | — | — | 1-5 search queries |
+| `--per-query` | `integer` | no | `25` | — | results per query (1-50, default 25) |
+| `--min-views` | `integer` | no | `10000` | — | minimum view count filter (default 10000) |
+| `--shorts` | `string` | no | `include` | `include`, `exclude`, `only` | Shorts filter (include\|exclude\|only) |
+| `--max-topics` | `integer` | no | `10` | — | maximum topic suggestions returned (1-50, default 10) |
+| `--channel-id` | `string` | no | — | — | optional tenant channel profile UUID for forbidden/used topic filtering |
+
+### `video-studio intel youtube-key clear`
+
+Clear the stored tenant YouTube Data API key
+
+```bash
+video-studio intel youtube-key clear --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--yes` | `boolean` | no | `false` | — | skip interactive confirmation |
+
+### `video-studio intel youtube-key set`
+
+Store a tenant-owned YouTube Data API key (sealed at rest)
+
+```bash
+video-studio intel youtube-key set --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--key-file` | `string` | no | — | — | read the API key from a file |
+| `--key-stdin` | `boolean` | no | `false` | — | read the API key from stdin |
+| `--from-env` | `boolean` | no | `false` | — | read the API key from VS_YOUTUBE_DATA_API_KEY |
 
 
 ## jobs

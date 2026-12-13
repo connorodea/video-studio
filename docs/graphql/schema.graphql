@@ -224,6 +224,43 @@ type Mutation {
   schedulePublication(id: UUID!, publishAt: DateTime): Publication!
   addAgentNote(text: String!): AgentNote!
   deleteAgentNote(id: UUID!): AgentNote!
+  researchTrends(queries: [String!]!, perQuery: Int! = 25, minViews: Int! = 10000, shorts: String! = "include", maxTopics: Int! = 10, channelId: UUID = null): TrendReport!
+  deleteTrendReport(id: UUID!): Boolean!
+  discoverOutliers(queries: [String!]!, perQuery: Int! = 25, minViews: Int! = 100000, shorts: String! = "include"): OutlierReport!
+  deleteOutlierReport(id: UUID!): Boolean!
+}
+
+type OutlierCandidate {
+  videoId: String!
+  title: String!
+  channelId: String!
+  channelTitle: String!
+  views: Int!
+  durationS: Float!
+  publishedAt: String!
+  query: String!
+  isShort: Boolean!
+  channelSubscribers: Int
+  channelMedianViews: Float
+  outlierScore: Float
+  viewsPerSub: Float
+}
+
+type OutlierReport {
+  id: UUID!
+  createdAt: DateTime!
+  generatedAt: String!
+  queries: [String!]!
+  candidates: [OutlierCandidate!]!
+  quotaUnitsUsed: Int!
+}
+
+type OutlierReportSummary {
+  id: UUID!
+  createdAt: DateTime!
+  queries: [String!]!
+  candidateCount: Int!
+  quotaUnitsUsed: Int!
 }
 
 type ProviderCosts {
@@ -280,6 +317,91 @@ type Query {
   account: Account!
   agentCosts(month: String = null): AgentCosts!
   agentNotes: [AgentNote!]!
+  trendReports: [TrendReportSummary!]!
+  trendReport(id: UUID!): TrendReport!
+  outlierReports: [OutlierReportSummary!]!
+  outlierReport(id: UUID!): OutlierReport!
+  referenceVideo(url: String!): ReferenceMetadata!
+  researchQuota: ResearchQuota!
+}
+
+type ReferenceMetadata {
+  videoId: String!
+  title: String!
+  channelId: String!
+  channelTitle: String!
+  durationS: Float!
+  views: Int
+  likes: Int
+  comments: Int
+  publishedAt: String!
+  tags: [String!]!
+  categoryId: String
+  chapters: [VideoChapter!]!
+  channelSubscribers: Int
+  channelVideoCount: Int
+  quotaUnitsUsed: Int!
+}
+
+type ResearchQuota {
+  utcDay: Date!
+  keySource: String
+  unitsUsed: Int!
+  unitsReserved: Int!
+  unitsLeft: Int
+  dailyLimit: Int
+}
+
+type TopicSource {
+  provider: String!
+  licenseType: String!
+  query: String!
+  videoId: String!
+  videoUrl: String!
+  title: String!
+  channelId: String!
+  channelTitle: String!
+  publishedAt: String!
+  views: Int!
+  durationS: Float!
+  isShort: Boolean!
+  outlierScore: Float
+  viewsPerSub: Float
+}
+
+type TopicSuggestion {
+  topic: String!
+  angle: String!
+  score: Float!
+  source: TopicSource!
+}
+
+type TrendReport {
+  id: UUID!
+  createdAt: DateTime!
+  generatedAt: String!
+  sourceProvider: String!
+  sourceLicense: String!
+  queries: [String!]!
+  channelId: UUID
+  suggestions: [TopicSuggestion!]!
+  quotaUnitsUsed: Int!
+}
+
+type TrendReportSummary {
+  id: UUID!
+  createdAt: DateTime!
+  sourceProvider: String!
+  sourceLicense: String!
+  queries: [String!]!
+  channelId: UUID
+  suggestionCount: Int!
+  quotaUnitsUsed: Int!
 }
 
 scalar UUID
+
+type VideoChapter {
+  startS: Int!
+  title: String!
+}

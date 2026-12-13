@@ -22,12 +22,36 @@ def _root_fields(sdl: str, type_name: str) -> set[str]:
 
 
 def test_every_slice_is_mounted_on_the_root_types():
-    assert SLICES == ("jobs", "agent_runs", "assets", "channels", "usage")
+    assert SLICES == ("jobs", "agent_runs", "assets", "channels", "usage", "intel")
     sdl = str(build_schema())
     queries = _root_fields(sdl, "Query")
-    assert {"job", "jobs", "agentStatus", "assets", "channels", "account", "agentCosts"} <= queries
+    assert {
+        "job",
+        "jobs",
+        "agentStatus",
+        "assets",
+        "channels",
+        "account",
+        "agentCosts",
+        "trendReports",
+        "trendReport",
+        "outlierReports",
+        "outlierReport",
+        "referenceVideo",
+        "researchQuota",
+    } <= queries
     mutations = _root_fields(sdl, "Mutation")
-    assert {"cancelJob", "createAgentConversation", "deleteAsset", "createChannel", "addAgentNote"} <= mutations
+    assert {
+        "cancelJob",
+        "createAgentConversation",
+        "deleteAsset",
+        "createChannel",
+        "addAgentNote",
+        "researchTrends",
+        "deleteTrendReport",
+        "discoverOutliers",
+        "deleteOutlierReport",
+    } <= mutations
 
 
 def test_exporter_writes_the_checked_in_file(tmp_path):

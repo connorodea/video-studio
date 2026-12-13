@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **219 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **229 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -373,10 +373,26 @@ The server registers **219 tools** (expanded from the original 46). Every REST r
 | `DELETE /v1/media/items/{media_id}` | `delete_library_media` | Covered |
 | `POST /v1/jobs` (library media refs) | `create_job_with_library_media` | Covered |
 
+### Trend & Idea Research (Intel)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `POST /v1/intel/trends` | `research_trends` | Covered |
+| `GET /v1/intel/trends` | `list_trend_reports` | Covered |
+| `GET /v1/intel/trends/{report_id}` | `get_trend_report` | Covered |
+| `DELETE /v1/intel/trends/{report_id}` | `delete_trend_report` | Covered |
+| `POST /v1/intel/outliers` | `discover_outliers` | Covered |
+| `GET /v1/intel/outliers` | `list_outlier_reports` | Covered |
+| `GET /v1/intel/outliers/{report_id}` | `get_outlier_report` | Covered |
+| `DELETE /v1/intel/outliers/{report_id}` | `delete_outlier_report` | Covered |
+| `GET /v1/intel/reference` | `inspect_reference_video` | Covered |
+| `GET /v1/intel/quota` | `get_research_quota` | Covered |
+
 ### Intentionally Excluded Routes
 
 | Route family | Reason excluded from MCP |
 |---|---|
+| `PUT /v1/intel/youtube-key` | Storing or clearing a tenant YouTube Data API key is credential management: use `video-studio intel youtube-key set --key-file` so API keys never pass through an LLM context or argv. |
 | `PUT/DELETE /v1/channels/{id}/platforms/{platform}` | Connecting a TikTok or Instagram token is credential management: use `video-studio social accounts connect --token-file` (the token never goes through an agent or argv). |
 | `POST/GET /v1/keys*`, `POST /v1/webhooks/secret`, `PUT/DELETE /v1/channels/{id}/credential`, `GET/PUT/DELETE/POST /v1/integrations/voicebox*` | Credential, secret, and OAuth token management stays on the CLI (`video-studio keys`, `video-studio webhooks`, `video-studio youtube login`) and dashboard so agents cannot mint, rotate, or exfiltrate secrets. |
 | `POST /v1/billing/checkout`, `POST /v1/billing/portal`, `POST /v1/billing/webhook` | Human subscription checkout and Stripe inbound webhook surface. |

@@ -2688,6 +2688,87 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
+    # ---------- Trend & idea research / Intel (VS-09-008) ----------
+
+    @server.tool()
+    def research_trends(
+        queries: Annotated[list[str], Field(min_length=1, max_length=5)],
+        per_query: Annotated[int, Field(ge=1, le=50)] = 25,
+        min_views: Annotated[int, Field(ge=0)] = 10_000,
+        shorts: Literal["include", "exclude", "only"] = "include",
+        max_topics: Annotated[int, Field(ge=1, le=50)] = 10,
+        channel_id: str | None = None,
+    ) -> dict:
+        """Suggest topics from official YouTube Data API v3 search with source attribution (POST /v1/intel/trends)."""
+        cid = _validate_uuid(channel_id, "channel_id") if channel_id is not None else None
+        return make_client().intel_trends_create(
+            queries,
+            per_query=per_query,
+            min_views=min_views,
+            shorts=shorts,
+            max_topics=max_topics,
+            channel_id=cid,
+        )
+
+    @server.tool()
+    def list_trend_reports() -> list[dict]:
+        """List saved trend and topic suggestion reports for this tenant (GET /v1/intel/trends)."""
+        return make_client().intel_trends_list()
+
+    @server.tool()
+    def get_trend_report(report_id: str) -> dict:
+        """Inspect one saved trend report with source-attributed topic suggestions (GET /v1/intel/trends/{id})."""
+        return make_client().intel_trends_get(_validate_uuid(report_id, "report_id"))
+
+    @server.tool()
+    def delete_trend_report(report_id: str) -> dict:
+        """Delete one saved trend research report (DELETE /v1/intel/trends/{id})."""
+        rid = _validate_uuid(report_id, "report_id")
+        make_client().intel_trends_delete(rid)
+        return {"deleted": True, "report_id": rid}
+
+    @server.tool()
+    def discover_outliers(
+        queries: Annotated[list[str], Field(min_length=1, max_length=5)],
+        per_query: Annotated[int, Field(ge=1, le=50)] = 25,
+        min_views: Annotated[int, Field(ge=0)] = 100_000,
+        shorts: Literal["include", "exclude", "only"] = "include",
+    ) -> dict:
+        """Discover YouTube videos outperforming channel median via YouTube Data API v3 (POST /v1/intel/outliers)."""
+        return make_client().intel_outliers_create(
+            queries,
+            per_query=per_query,
+            min_views=min_views,
+            shorts=shorts,
+        )
+
+    @server.tool()
+    def list_outlier_reports() -> list[dict]:
+        """List saved YouTube outlier discovery reports for this tenant (GET /v1/intel/outliers)."""
+        return make_client().intel_outliers_list()
+
+    @server.tool()
+    def get_outlier_report(report_id: str) -> dict:
+        """Inspect one saved YouTube outlier discovery report (GET /v1/intel/outliers/{id})."""
+        return make_client().intel_outliers_get(_validate_uuid(report_id, "report_id"))
+
+    @server.tool()
+    def delete_outlier_report(report_id: str) -> dict:
+        """Delete one saved YouTube outlier discovery report (DELETE /v1/intel/outliers/{id})."""
+        rid = _validate_uuid(report_id, "report_id")
+        make_client().intel_outliers_delete(rid)
+        return {"deleted": True, "report_id": rid}
+
+    @server.tool()
+    def inspect_reference_video(url: Annotated[str, Field(min_length=1, max_length=2048)]) -> dict:
+        """Inspect a YouTube reference video's metadata, stats, and parsed chapters (GET /v1/intel/reference)."""
+        return make_client().intel_reference(url)
+
+    @server.tool()
+    def get_research_quota() -> dict:
+        """Inspect this tenant's daily YouTube Data API quota usage and key source (GET /v1/intel/quota)."""
+        return make_client().intel_quota()
+
     return server
 
 

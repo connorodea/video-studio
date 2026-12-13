@@ -103,6 +103,10 @@ class Settings(BaseSettings):
     assets_per_tenant: int = Field(default=200, ge=1, le=5000)
 
     openrouter_api_key: str = Field(default="", repr=False)
+    youtube_data_api_key: str = Field(default="", repr=False)
+    youtube_daily_quota_free: int = Field(default=300, ge=0)
+    youtube_daily_quota_pro: int = Field(default=3000, ge=0)
+    youtube_daily_quota_business: int = Field(default=8000, ge=0)
     openrouter_image_model: str = "black-forest-labs/flux-3-image-klein"
     openrouter_image_max_usd_per_job: float = Field(default=0.10, ge=0, le=100)
     openrouter_image_max_usd_per_image: float = Field(default=0.009, gt=0, le=1)
