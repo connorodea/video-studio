@@ -1065,6 +1065,7 @@ def _render_optional_exports(job: Job, directory: Path, summary: dict, settings:
             export_opts = ExportOptions(
                 preset=opts.get("export_preset", "vertical"),
                 fps=int(opts.get("export_fps", tl.fps)),
+                resolution=opts.get("export_resolution", "1080p"),
                 include_gif=want_gif,
                 include_greenscreen_captions=True,
                 chroma_hex=str(opts.get("chroma_hex", "#00FF00")),
@@ -1072,6 +1073,7 @@ def _render_optional_exports(job: Job, directory: Path, summary: dict, settings:
                 gif_fps=int(opts.get("gif_fps", 15)),
                 gif_max_duration_ms=int(opts.get("gif_max_duration_ms", 15_000)),
             )
+            gs_timeout = min(settings.render_timeout_s, 600 if export_opts.resolution != "1080p" else 240)
             rep = render_greenscreen_captions_mp4(
                 tl.captions(),
                 directory / "captions_greenscreen.mp4",
@@ -1079,7 +1081,7 @@ def _render_optional_exports(job: Job, directory: Path, summary: dict, settings:
                 options=export_opts,
                 plan=plan,
                 audio_path=audio_path,
-                timeout_s=min(settings.render_timeout_s, 240),
+                timeout_s=gs_timeout,
             )
             exports_meta["captions_greenscreen.mp4"] = {
                 "width": rep.width,

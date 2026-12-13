@@ -422,6 +422,11 @@ def build_server(
         return make_client().translate_job(_validate_uuid(job_id, "job_id"), language, captions=captions, hook=hook)
 
     @server.tool()
+    def get_export_capabilities() -> dict:
+        """Return this tenant's plan-scoped export resolutions (1080p/1440p/2160p), fps, presets, and duration caps."""
+        return make_client().export_capabilities()
+
+    @server.tool()
     def export_job(
         job_id: Annotated[str, Field(description="Succeeded topic job UUID.")],
         preset: Annotated[
@@ -429,7 +434,7 @@ def build_server(
             Field(
                 description=(
                     "Target aspect ratio preset: 'vertical'/'portrait' (9:16), "
-                    "'portrait45' (4:5, 1080x1350), 'square' (1:1), or 'landscape' (16:9)."
+                    "'portrait45' (4:5), 'square' (1:1), or 'landscape' (16:9)."
                 )
             ),
         ] = "vertical",
@@ -437,6 +442,14 @@ def build_server(
             Literal[30, 60],
             Field(description="Output frame rate: 30 or 60 (60 fps requires a paid plan)."),
         ] = 30,
+        resolution: Annotated[
+            Literal["1080p", "1440p", "2160p", "2k", "4k"],
+            Field(
+                description=(
+                    "Target resolution tier: '1080p' (all plans), '1440p'/'2k' (pro+), or '2160p'/'4k' (business)."
+                )
+            ),
+        ] = "1080p",
         include_gif: Annotated[
             bool,
             Field(description="Also export an animated Lanczos palette GIF (preview.gif) downloadable via job_files."),
@@ -465,10 +478,11 @@ def build_server(
             Field(gt=0, le=60_000, description="Maximum GIF duration in milliseconds (default 15000)."),
         ] = 15_000,
     ) -> dict:
-        """Re-render a finished job at another aspect ratio/fps, with optional GIF and green-screen captions."""
+        """Re-render a finished job at another aspect ratio, resolution (1080p/1440p/2160p), and/or fps."""
         jid = _validate_uuid(job_id, "job_id")
         if (
             fps == 30
+            and resolution == "1080p"
             and not include_gif
             and not include_greenscreen_captions
             and chroma_hex == "#00FF00"
@@ -481,6 +495,7 @@ def build_server(
             jid,
             preset,
             fps=fps,
+            resolution=resolution,
             include_gif=include_gif,
             include_greenscreen_captions=include_greenscreen_captions,
             chroma_hex=chroma_hex,

@@ -1221,7 +1221,7 @@ def analytics(tenant_id: TenantId, db: DbSession, days: Annotated[int, Query(ge=
 @app.get("/v1/account")
 def account(tenant_id: TenantId, db: DbSession) -> dict:
     """The caller's tenant, plan limits and usage in the current billing period."""
-    from video_studio.quotas import next_period_start
+    from video_studio.quotas import allowed_resolutions_for_plan, next_period_start
     from video_studio.usage import current_usage, plan_for
 
     tenant = db.get(Tenant, tenant_id)
@@ -1239,6 +1239,8 @@ def account(tenant_id: TenantId, db: DbSession) -> dict:
             "max_upload_bytes": plan.max_upload_bytes,
             "max_upload_seconds": plan.max_upload_seconds,
             "max_upload_storage_bytes": plan.max_upload_storage_bytes,
+            "max_export_resolution": plan.max_export_resolution,
+            "allowed_export_resolutions": list(allowed_resolutions_for_plan(plan)),
         },
         "usage": {
             "period_start": usage.period_start.isoformat(),
@@ -2072,6 +2074,7 @@ EXPORT_PRESETS = {
 class ExportRequest(BaseModel):
     preset: str = "vertical"
     fps: int = 30
+    resolution: str = "1080p"
     include_gif: bool = False
     include_greenscreen_captions: bool = False
     chroma_hex: str = Field(default="#00FF00", pattern=r"^#[0-9A-Fa-f]{6}$")
@@ -2092,6 +2095,15 @@ class ExportRequest(BaseModel):
         if type(v) is not int or v not in (30, 60):
             raise ValueError("fps must be 30 or 60")
         return v
+
+    @field_validator("resolution", mode="before")
+    @classmethod
+    def _valid_resolution(cls, v: object) -> str:
+        from video_studio.quotas import normalize_resolution
+
+        if not isinstance(v, str):
+            raise ValueError("resolution must be one of 1080p, 1440p (2k), 2160p (4k)")
+        return normalize_resolution(v)
 
     @field_validator("gif_width", mode="before")
     @classmethod
@@ -2115,9 +2127,20 @@ class ExportRequest(BaseModel):
         return v
 
 
+@app.get("/v1/exports/capabilities")
+def export_capabilities(tenant_id: TenantId, db: DbSession) -> dict:
+    """Return this tenant's plan-scoped export resolutions (1080p/1440p/2160p), fps, presets, and duration caps."""
+    from video_studio.export_formats import export_capabilities_for_plan
+    from video_studio.usage import plan_for
+
+    tenant = db.get(Tenant, tenant_id)
+    plan = plan_for(tenant)
+    return export_capabilities_for_plan(plan)
+
+
 @app.post("/v1/jobs/{job_id}/exports", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
 def export_job(job_id: uuid.UUID, body: ExportRequest, tenant_id: TenantId, db: DbSession) -> JobOut:
-    """Re-render a finished job at another aspect ratio and/or fps, with optional GIF and green-screen captions."""
+    """Re-render a finished job at another aspect ratio, resolution (1080p/1440p/2160p), and/or fps."""
     from video_studio.export_formats import ExportOptions, ExportPlanRestrictionError, validate_export_for_plan
     from video_studio.usage import plan_for
 
@@ -2129,6 +2152,7 @@ def export_job(job_id: uuid.UUID, body: ExportRequest, tenant_id: TenantId, db: 
         export_opts = ExportOptions(
             preset=body.preset,  # type: ignore[arg-type]
             fps=body.fps,  # type: ignore[arg-type]
+            resolution=body.resolution,  # type: ignore[arg-type]
             include_gif=body.include_gif,
             include_greenscreen_captions=body.include_greenscreen_captions,
             chroma_hex=body.chroma_hex,
@@ -2145,6 +2169,7 @@ def export_job(job_id: uuid.UUID, body: ExportRequest, tenant_id: TenantId, db: 
     job_options: dict[str, object] = {
         "export_preset": body.preset,
         "export_fps": body.fps,
+        "export_resolution": export_opts.resolution,
     }
     if body.include_gif:
         job_options["include_gif"] = True
@@ -2163,6 +2188,7 @@ def export_job(job_id: uuid.UUID, body: ExportRequest, tenant_id: TenantId, db: 
         options=job_options,
         preset=body.preset,
         fps=body.fps,
+        resolution=export_opts.resolution,
         include_gif=body.include_gif,
         include_greenscreen_captions=body.include_greenscreen_captions,
     )
@@ -2220,7 +2246,7 @@ def billing_plans() -> list[dict]:
 @app.get("/v1/billing/status")
 def billing_status(tenant_id: TenantId, db: DbSession) -> dict:
     """Caller's billing status, plan, limits and usage (always accessible while authenticated, even when unpaid)."""
-    from video_studio.quotas import next_period_start
+    from video_studio.quotas import allowed_resolutions_for_plan, next_period_start
     from video_studio.usage import current_usage, plan_for
 
     tenant = db.get(Tenant, tenant_id)
@@ -2242,6 +2268,8 @@ def billing_status(tenant_id: TenantId, db: DbSession) -> dict:
             "max_upload_bytes": plan.max_upload_bytes,
             "max_upload_seconds": plan.max_upload_seconds,
             "max_upload_storage_bytes": plan.max_upload_storage_bytes,
+            "max_export_resolution": plan.max_export_resolution,
+            "allowed_export_resolutions": list(allowed_resolutions_for_plan(plan)),
         },
         "usage": {
             "period_start": usage.period_start.isoformat(),
