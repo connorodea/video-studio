@@ -196,13 +196,13 @@ SOFTWARE.
   - `src/video_studio/dubbing.py` (from `core/_8_1_audio_task.py`, `core/_8_2_dub_chunks.py`, `core/_9_refer_audio.py`, `core/_10_gen_audio.py`, `core/_11_merge_audio.py`, `core/_12_dub_to_vid.py`)
 - Each adapted file names its upstream source files in its module header. Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0); distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
 
-## Noto Sans CJK, Noto Sans Arabic, and Noto Sans Hebrew (bundled caption fonts)
+## Noto Sans CJK, Noto Sans Arabic, and Noto Sans Hebrew (caption fonts)
 
 - Sources:
-  - Noto Sans CJK SC Bold (`src/video_studio/assets/fonts/NotoSansCJKsc-Bold.otf`): https://github.com/notofonts/noto-cjk, Copyright 2014-2023 Adobe / Google LLC. License: [SIL Open Font License 1.1](src/video_studio/assets/fonts/OFL-NotoSansCJK.txt).
-  - Noto Sans Arabic Medium (`src/video_studio/assets/fonts/NotoSansArabic-Medium.ttf`): derived from https://github.com/google/fonts (`ofl/notosansarabic`, via VideoLingo static instance), Copyright Google LLC. License: [SIL Open Font License 1.1](src/video_studio/assets/fonts/OFL-NotoSansArabic.txt).
-  - Noto Sans Hebrew Medium (`src/video_studio/assets/fonts/NotoSansHebrew-Medium.ttf`): derived from https://github.com/google/fonts (`ofl/notosanshebrew`, via VideoLingo static instance), Copyright Google LLC. License: [SIL Open Font License 1.1](src/video_studio/assets/fonts/OFL-NotoSansHebrew.txt).
-- Use: bundled caption fonts enabling CJK (Chinese, Japanese, Korean) and RTL (Arabic, Persian, Urdu, Hebrew) caption rendering with zero runtime CDN requests.
+  - Noto Sans CJK SC Bold (`NotoSansCJKsc-Bold.otf`, installed out of git via `scripts/fetch_fonts.py` from `src/video_studio/assets/fonts/manifest.json`): https://github.com/notofonts/noto-cjk tag `Sans2.004` (commit `523d033d6cb47f4a80c58a35753646f5c3608a78`), SHA-256 `b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a`, Copyright 2014-2023 Adobe / Google LLC. License: [SIL Open Font License 1.1](src/video_studio/assets/fonts/OFL-NotoSansCJK.txt).
+  - Noto Sans Arabic Medium (`src/video_studio/assets/fonts/NotoSansArabic-Medium.ttf`, bundled): derived from https://github.com/google/fonts (`ofl/notosansarabic`, via VideoLingo static instance), Copyright Google LLC. License: [SIL Open Font License 1.1](src/video_studio/assets/fonts/OFL-NotoSansArabic.txt).
+  - Noto Sans Hebrew Medium (`src/video_studio/assets/fonts/NotoSansHebrew-Medium.ttf`, bundled): derived from https://github.com/google/fonts (`ofl/notosanshebrew`, via VideoLingo static instance), Copyright Google LLC. License: [SIL Open Font License 1.1](src/video_studio/assets/fonts/OFL-NotoSansHebrew.txt).
+- Use: caption fonts enabling CJK (Chinese, Japanese, Korean) and RTL (Arabic, Persian, Urdu, Hebrew) caption rendering with zero runtime CDN requests (Noto Sans CJK SC Bold is fetched and SHA-256-verified only at Docker build or dev-setup time).
 
 ### Replicate API recovery contract (2026-12-12)
 
