@@ -1,4 +1,5 @@
 import ipaddress
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -22,9 +23,20 @@ LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 MIN_SIGNING_SECRET_LENGTH = 32
 
 
+def _env_file_disabled(value: str) -> bool:
+    """True when VS_ENV_FILE disables loading .env (blank, /dev/null, none, off, false)."""
+    return value.strip().lower() in ("", "/dev/null", "none", "off", "false")
+
+
 class Settings(BaseSettings):
     # hide_input_in_errors: a refused VS_DATABASE_URL holds a password, and startup errors go to the logs.
     model_config = SettingsConfigDict(env_prefix="VS_", env_file=".env", extra="ignore", hide_input_in_errors=True)
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        if "_env_file" not in kwargs and "VS_ENV_FILE" in os.environ:
+            raw = os.environ["VS_ENV_FILE"]
+            kwargs["_env_file"] = None if _env_file_disabled(raw) else raw
+        super().__init__(*args, **kwargs)
 
     # The deployment mode. Production refuses to start with unsafe settings (production_problems, UPS-694). The alias
     # keeps the env name VS_ENV: a prefixed field would read VS_VS_ENV.
