@@ -56,6 +56,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "illustrated": "CREATE",
     "chart": "CREATE",
     "research": "CREATE",
+    "sources": "CREATE",
     "scout": "CREATE",
     "commissioning": "CREATE",
     "production": "CREATE",
@@ -268,6 +269,14 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     "demo-capture run": (
         "video-studio demo-capture run --seed 42 --json            # Run synthetic demo capture and print summary",
         "video-studio demo-capture run --seed 42 -o demo.mp4 --yes # Run capture and download 1080x1920 MP4",
+    ),
+    "sources fetch": (
+        "video-studio sources fetch https://reuters.com/article --allow-domain reuters.com --json",
+        "video-studio sources fetch https://feeds.example.com/rss.xml --kind feed --channel <channel-id> --json",
+    ),
+    "sources verify-claims": ("video-studio sources verify-claims --claims-file claims.json --strict --json",),
+    "sources check-originality": (
+        'video-studio sources check-originality --title "Ocean currents" --script-file s.txt --channel <id> --json',
     ),
 }
 

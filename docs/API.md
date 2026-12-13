@@ -3968,3 +3968,41 @@ Responses: `200` — verification report JSON; `401` — unauthorized; `404` —
 Download a verified artifact (`demo_vertical_1080x1920.mp4`, `demo_landscape_1920x1080.mp4`, `timeline.json`, `captions.srt`, `capture_runner.mjs`, `verify.json`, `diagnostic_frame.png`, `failure_report.json`) from an owned demo capture run. Rejects traversal and symlinks with `404`.
 
 Responses: `200` — artifact bytes; `401` — unauthorized; `404` — unknown artifact, traversal/symlink, or cross-tenant `run_id`.
+
+## General research sources & originality
+
+### `POST /v1/research/sources/fetch`
+
+Fetch an approved public HTTPS web page (`kind: "web_page"`) or RSS/Atom feed (`kind: "feed"`) with SSRF validation (blocking loopback, RFC1918, cloud metadata/link-local, CGNAT, non-global IPs, and unapproved domains), per-hop manual redirect validation (`max_redirects`), streaming size cap (`max_bytes`), bounded `timeout_s`, and XML `<!DOCTYPE`/`<!ENTITY` rejection. Approved domains come from `allowed_domains` and/or a tenant-owned `channel_id`'s `config.research_sources`. Persists canonical SHA-256 checksums and UTC `fetched_at` timestamps scoped to the caller's tenant.
+
+Responses: `201` — `ResearchFetchOut`; `404` — unknown or cross-tenant `channel_id`; `422` — SSRF/domain/size/redirect/XML violation or missing allowlist; `502`/`504` — upstream fetch error or timeout.
+
+### `GET /v1/research/sources`
+
+List stored research sources belonging to the authenticated tenant (optional `channel_id`, `kind`, `limit`, `offset` filters).
+
+Responses: `200` — `list[ResearchSourceOut]`; `404` — unknown or cross-tenant `channel_id`.
+
+### `GET /v1/research/sources/{source_ref}`
+
+Retrieve one stored research source by UUID or tenant-scoped `source_id`, including cleaned `body`, `content_sha256`, and `fetched_at`.
+
+Responses: `200` — `ResearchSourceDetailOut`; `404` — missing or cross-tenant source.
+
+### `DELETE /v1/research/sources/{source_ref}`
+
+Delete a stored research source owned by the authenticated tenant.
+
+Responses: `204` — deleted; `404` — missing or cross-tenant source.
+
+### `POST /v1/research/claims/verify`
+
+Deterministically verify claim-to-source links against stored tenant sources (and/or inline `sources`), requiring exact verbatim whitespace-normalized excerpts, matching SHA-256 checksums, and retrieval timestamps. Returns verified links and rejected/unsupported claims; when `strict: true`, rejects requests with any unsupported claim using HTTP `422`.
+
+Responses: `200` — `ClaimAuditOut`; `422` — validation error or unsupported claims under `strict: true`.
+
+### `POST /v1/research/originality/check`
+
+Check a candidate script's title, opening hook, script body, and factual claims for repetition against a tenant-owned channel's job history (`channel_id`), optional inline `history`, and verbatim source-copy containment against tenant-owned `source_ids` and/or inline `sources`. When `strict: true`, rejects repetitive or copied scripts with HTTP `422`.
+
+Responses: `200` — `OriginalityCheckOut`; `404` — unknown or cross-tenant `channel_id` or `source_id`; `422` — validation error or originality failure under `strict: true`.

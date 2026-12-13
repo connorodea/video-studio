@@ -222,6 +222,14 @@ DEMO_CAPTURE_TOOLS = {
     "get_demo_capture_timeline",
     "get_demo_capture_verify",
 }
+RESEARCH_SOURCE_TOOLS = {
+    "fetch_research_sources",
+    "list_research_sources",
+    "get_research_source",
+    "delete_research_source",
+    "verify_research_claims",
+    "check_research_originality",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -247,6 +255,7 @@ TOOLS = (
     | TEAM_TOOLS
     | POST_ANALYTICS_TOOLS
     | DEMO_CAPTURE_TOOLS
+    | RESEARCH_SOURCE_TOOLS
 )
 
 
@@ -940,3 +949,36 @@ def test_demo_capture_mcp_tools_delegate_and_validate_run_id():
 
     bad = _call(server, "get_demo_capture_run", run_id="../escape")
     assert bad.isError
+
+
+def test_research_source_mcp_tools_delegate_to_client():
+    api = mock.Mock()
+    api.fetch_research_sources.return_value = {"kind": "web_page", "count": 1, "sources": [{"source_id": "s1"}]}
+    api.list_research_sources.return_value = [{"source_id": "s1"}]
+    api.get_research_source.return_value = {"source_id": "s1", "body": "Fact body"}
+    api.delete_research_source.return_value = {"deleted": True, "source_ref": "s1"}
+    api.verify_research_claims.return_value = {"passed": True, "verified_count": 1, "rejected_count": 0}
+    api.check_research_originality.return_value = {"passed": True, "reasons": []}
+    server = build_server(lambda: api)
+
+    fetched = _json(
+        _call(
+            server,
+            "fetch_research_sources",
+            url="https://reuters.com/news/1",
+            allowed_domains=["reuters.com"],
+        )
+    )
+    assert fetched["count"] == 1
+    assert _call(server, "list_research_sources").isError is False
+    assert _json(_call(server, "get_research_source", source_ref="s1"))["source_id"] == "s1"
+    assert (
+        _json(_call(server, "verify_research_claims", claims=[{"claim_text": "c", "source_id": "s1", "excerpt": "e"}]))[
+            "passed"
+        ]
+        is True
+    )
+    assert (
+        _json(_call(server, "check_research_originality", title="Fresh", script_body="Unique text."))["passed"] is True
+    )
+    assert _json(_call(server, "delete_research_source", source_ref="s1"))["deleted"] is True
