@@ -60,6 +60,10 @@ def test_every_slice_is_mounted_on_the_root_types():
         "outlierReport",
         "referenceVideo",
         "researchQuota",
+        "referenceProfiles",
+        "referenceProfile",
+        "formatProfiles",
+        "formatProfile",
     } <= queries
     mutations = _root_fields(sdl, "Mutation")
     assert {
@@ -82,6 +86,11 @@ def test_every_slice_is_mounted_on_the_root_types():
         "deleteTrendReport",
         "discoverOutliers",
         "deleteOutlierReport",
+        "profileReference",
+        "deleteReferenceProfile",
+        "analyzeReferenceFormat",
+        "measureTopicDemand",
+        "researchNiche",
     } <= mutations
 
 

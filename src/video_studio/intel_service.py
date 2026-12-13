@@ -22,12 +22,14 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 import httpx
+from fastapi import HTTPException
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from video_studio.config import Settings
 from video_studio.db import ChannelProfile, ChannelProfileVersion, Tenant, utcnow
+from video_studio.intel import niche_research, topic_demand
 from video_studio.intel.niche_research import blocked_topics, load_used_topics
 from video_studio.intel.outliers import (
     OutlierReport,
@@ -41,7 +43,7 @@ from video_studio.intel.outliers import (
     parse_iso_duration,
     save_outlier_report,
 )
-from video_studio.intel.providers import open_tenant_api_key, seal_tenant_api_key, tenant_intel_dir
+from video_studio.intel.providers import HttpIntelProvider, open_tenant_api_key, seal_tenant_api_key, tenant_intel_dir
 from video_studio.intel.trends import (
     SourceLicense,
     SourceProvider,
@@ -51,6 +53,7 @@ from video_studio.intel.trends import (
     save_trend_report,
     suggest_topics_from_outliers,
 )
+from video_studio.llm_budget import spend_llm_call
 from video_studio.providers.base import ProviderError
 from video_studio.usage import plan_for
 
@@ -58,6 +61,7 @@ _REPORT_TTL = timedelta(days=30)
 _BASELINE_VIDEOS = 30
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _CHAPTER = re.compile(r"(?:(\d{1,3}):)?(\d{1,3}):([0-5]\d)\s+(?:[-–—]\s+)?(.+)", re.ASCII)
+_paid_transport: httpx.BaseTransport | None = None
 
 
 class ResearchError(RuntimeError):
@@ -99,6 +103,39 @@ class TrendRequest(BaseModel):
     shorts: ShortsFilter = "include"
     max_topics: int = Field(default=10, ge=1, le=50)
     channel_id: UUID | None = None
+
+
+class TopicDemandRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    topics: list[SearchQuery] = Field(min_length=1, max_length=5)
+    geo: str = Field(default=topic_demand.DEFAULT_GEO, pattern=r"^(?:[A-Z]{2}|)$")
+    timeframe: str = Field(default=topic_demand.DEFAULT_TIMEFRAME, pattern=r"^[a-z0-9_]{1,32}$")
+
+
+class NicheRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    niche: SearchQuery
+    seeds: list[SearchQuery] = Field(default_factory=list, max_length=4)
+    forbidden_topics: list[SearchQuery] = Field(default_factory=list, max_length=10)
+    language: str = Field(default="en", pattern=r"^[a-z]{2}(?:-[A-Z]{2})?$")
+
+
+class TopicMeasurement(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    topic: str
+    demand: float
+    slope: float
+    buckets: int
+    granularity: str | None
+    stale: bool
+
+
+class NicheCandidate(BaseModel):
+    topic: str
+    score: float
 
 
 class ReportSummary(BaseModel):
@@ -553,3 +590,73 @@ def inspect_reference_video(db: Session, settings: Settings, tenant_id: UUID, ur
         )
     except (AttributeError, KeyError, TypeError, ValueError):
         raise ResearchUnavailable("YouTube Data API returned invalid video metadata") from None
+
+
+@contextmanager
+def _paid_provider(db: Session, settings: Settings, tenant_id: UUID, calls: int) -> Iterator[HttpIntelProvider]:
+    try:
+        url = urlsplit(settings.intel_api_base_url.strip())
+    except ValueError:
+        raise ResearchUnavailable("Paid intel is not available on this server") from None
+    if (
+        settings.intel_provider != "http"
+        or not settings.intel_api_key.strip()
+        or url.scheme != "https"
+        or not url.hostname
+        or url.username is not None
+        or url.query
+        or url.fragment
+    ):
+        raise ResearchUnavailable("Paid intel is not available on this server")
+    try:
+        sealed = seal_tenant_api_key(tenant_id, settings.intel_api_key, settings=settings)
+        spend_llm_call(db, tenant_id, "intel", count=calls, settings=settings)
+        with httpx.Client(trust_env=False, transport=_paid_transport) as client:
+            yield HttpIntelProvider(
+                tenant_id=tenant_id,
+                allow_paid=True,
+                paid_suggest=True,
+                sealed_api_key=sealed,
+                api_base_url=settings.intel_api_base_url,
+                settings=settings,
+                client=client,
+                timeout_s=10.0,
+            )
+    except HTTPException as exc:
+        if exc.status_code != 429:
+            raise
+        raise ResearchUnavailable(
+            "Paid intel is not available on this server for this account's remaining budget"
+        ) from None
+    except (ProviderError, ArithmeticError, ValueError):
+        raise ResearchUnavailable("The paid intel provider could not complete this request") from None
+
+
+def _redact_intel_text(settings: Settings, text: str) -> str:
+    return text.replace(settings.intel_api_key.strip(), "[redacted]")[:200]
+
+
+def measure_topic_demand(
+    db: Session, settings: Settings, tenant_id: UUID, request: TopicDemandRequest
+) -> list[TopicMeasurement]:
+    topics = list(dict.fromkeys(request.topics))
+    with _paid_provider(db, settings, tenant_id, len(topics)) as provider:
+        measurements, _ = topic_demand.measure_topics(
+            topics, provider=provider, geo=request.geo, timeframe=request.timeframe
+        )
+        result = []
+        for topic, measured in measurements.items():
+            interval = measured["granularity"]
+            measured["granularity"] = _redact_intel_text(settings, interval) if isinstance(interval, str) else None
+            result.append(TopicMeasurement(topic=_redact_intel_text(settings, topic), **measured))
+        return result
+
+
+def research_niche(db: Session, settings: Settings, tenant_id: UUID, request: NicheRequest) -> list[NicheCandidate]:
+    channel = {
+        "channel": {"niche": request.niche},
+        "content": {"topic_themes": request.seeds, "forbidden_topics": request.forbidden_topics},
+    }
+    with _paid_provider(db, settings, tenant_id, len(set([request.niche, *request.seeds]))) as provider:
+        ranked = niche_research.research_niche(channel, provider=provider, lang=request.language)
+        return [NicheCandidate(topic=_redact_intel_text(settings, topic), score=score) for topic, score in ranked[:10]]

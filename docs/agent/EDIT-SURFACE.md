@@ -452,3 +452,12 @@ the model to send that caption's present words.
 | `GET /v1/intel/reference` | none | Inspecting a YouTube reference video's metadata and chapters is exposed via the CLI (`intel reference`) and MCP (`inspect_reference_video`). |
 | `GET /v1/intel/quota` | none | Reading daily YouTube Data API quota usage and key source is exposed via the CLI (`intel quota`) and MCP (`get_research_quota`). |
 | `PUT /v1/intel/youtube-key` | none | Storing or clearing a sealed tenant YouTube Data API key is credential management kept on the CLI (`intel youtube-key set` and `intel youtube-key clear`) and dashboard. |
+| `POST /v1/intel/reference-profiles` | `profile_reference` | |
+| `GET /v1/intel/reference-profiles` | `list_reference_profiles` | |
+| `GET /v1/intel/reference-profiles/{profile_id}` | `get_reference_profile` | |
+| `DELETE /v1/intel/reference-profiles/{profile_id}` | `delete_reference_profile` | |
+| `POST /v1/intel/format-profiles` | `analyze_reference_format` | |
+| `GET /v1/intel/format-profiles` | `list_format_profiles` | |
+| `GET /v1/intel/format-profiles/{profile_id}` | `get_format_profile` | |
+| `POST /v1/intel/topic-demand` | `topic_demand` | |
+| `POST /v1/intel/niche` | `research_niche` | |

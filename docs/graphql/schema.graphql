@@ -334,6 +334,31 @@ type ExportCapabilities {
   presets: JSON!
 }
 
+type FormatProfile {
+  id: UUID!
+  referenceProfileId: UUID
+  createdAt: DateTime!
+  profile: FormatProfileData!
+  provenance: String!
+}
+
+type FormatProfileData {
+  hookPattern: String!
+  sectionBeats: [SectionBeat!]!
+  retentionDevices: [String!]!
+  toneVoiceNotes: String!
+  cta: String
+  wpmTarget: Float
+  visualRecipe: VisualRecipe!
+}
+
+type FormatProfileSummary {
+  id: UUID!
+  referenceProfileId: UUID
+  createdAt: DateTime!
+  hookPattern: String!
+}
+
 """
 The `JSON` scalar type represents JSON values as specified by [ECMA-404](https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf).
 """
@@ -465,6 +490,16 @@ type Mutation {
   deleteTrendReport(id: UUID!): Boolean!
   discoverOutliers(queries: [String!]!, perQuery: Int! = 25, minViews: Int! = 100000, shorts: String! = "include"): OutlierReport!
   deleteOutlierReport(id: UUID!): Boolean!
+  profileReference(uploadId: UUID = null, mediaUrl: String = null, transcript: String = null, sceneThreshold: Float = null, idempotencyKey: String = null): ReferenceProfileJob!
+  deleteReferenceProfile(id: UUID!): Boolean!
+  analyzeReferenceFormat(referenceProfileId: UUID = null, transcript: String = null, urlOrId: String = null): FormatProfile!
+  measureTopicDemand(topics: [String!]!, geo: String! = "", timeframe: String! = "today_3m"): [TopicMeasurement!]!
+  researchNiche(niche: String!, seeds: [String!] = null, forbiddenTopics: [String!] = null, language: String! = "en"): [NicheCandidate!]!
+}
+
+type NicheCandidate {
+  topic: String!
+  score: Float!
 }
 
 type OidcConfig {
@@ -723,6 +758,10 @@ type Query {
   outlierReport(id: UUID!): OutlierReport!
   referenceVideo(url: String!): ReferenceMetadata!
   researchQuota: ResearchQuota!
+  referenceProfiles(limit: Int! = 20): [ReferenceProfileSummary!]!
+  referenceProfile(id: UUID!): ReferenceProfile!
+  formatProfiles(limit: Int! = 20): [FormatProfileSummary!]!
+  formatProfile(id: UUID!): FormatProfile!
 }
 
 type ReferenceMetadata {
@@ -741,6 +780,48 @@ type ReferenceMetadata {
   channelSubscribers: Int
   channelVideoCount: Int
   quotaUnitsUsed: Int!
+}
+
+type ReferenceProfile {
+  id: UUID!
+  provenance: String!
+  profile: ReferenceProfileData!
+}
+
+type ReferenceProfileData {
+  durationS: Float!
+  width: Int!
+  height: Int!
+  fps: Float!
+  wordCount: Int
+  wpm: Float
+  chapterCount: Int
+  chapterLengthsS: [Float!]
+  cutTimesS: [Float!]!
+  cutsPerMin: Float!
+  shotLengths: ShotLengthDistribution!
+  sceneThreshold: Float!
+  provenance: String
+}
+
+type ReferenceProfileJob {
+  id: UUID!
+  topic: String!
+  kind: String!
+  sourceUploadId: UUID
+  status: String!
+  stage: String
+  progress: Float!
+  error: String
+  createdAt: DateTime!
+}
+
+type ReferenceProfileSummary {
+  id: UUID!
+  createdAt: DateTime!
+  mediaMs: Int!
+  wpm: Float
+  cutsPerMin: Float!
 }
 
 type RejectedClaim {
@@ -796,6 +877,19 @@ input SceneEditOpInput {
   motion: String = null
 }
 
+type SectionBeat {
+  beat: String!
+  runtimePct: Float!
+}
+
+type ShotLengthDistribution {
+  median: Float!
+  mean: Float!
+  p10: Float!
+  p90: Float!
+  count: Int!
+}
+
 type TeamInvite {
   id: UUID!
   tenantId: UUID!
@@ -832,6 +926,15 @@ type TeamWorkspace {
   oidcConfigured: Boolean!
   oidcEnabled: Boolean!
   oidcSlug: String
+}
+
+type TopicMeasurement {
+  topic: String!
+  demand: Float!
+  slope: Float!
+  buckets: Int!
+  granularity: String
+  stale: Boolean!
 }
 
 type TopicSource {
@@ -886,6 +989,13 @@ scalar UUID
 type VideoChapter {
   startS: Int!
   title: String!
+}
+
+type VisualRecipe {
+  paletteHexes: [String!]!
+  characterDescription: String
+  sceneTypes: [String!]!
+  onScreenTextDensity: String
 }
 
 type VisualStylePreset {

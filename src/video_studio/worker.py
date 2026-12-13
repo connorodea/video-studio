@@ -121,6 +121,12 @@ def periodic_pass() -> None:
     except Exception:
         log.warning("upload expiry pass failed", exc_info=True)
     try:
+        from video_studio import reference_service
+
+        reference_service.sweep(get_settings())
+    except Exception:
+        log.warning("reference media expiry pass failed", exc_info=True)
+    try:
         from video_studio.studio.agent_job import recover_deliveries
 
         recover_deliveries(get_settings())

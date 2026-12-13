@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal, get_args
 from pydantic import BaseModel, Field, model_validator
 
 TIMELINE_VERSION = "1"
+REFERENCE_ANALYSIS_ONLY = "reference-analysis-only"
 VERTICAL_CANVAS = (1080, 1920)
 CanvasDimension = Annotated[int, Field(ge=240, le=4096, multiple_of=2)]
 Canvas = tuple[CanvasDimension, CanvasDimension]
@@ -35,6 +36,10 @@ class Provenance(BaseModel):
     # Per-job visual style preset and fal.ai quality tier provenance (VS-08-012).
     visual_style: str | None = None
     quality_tier: str | None = None
+
+    def require_renderable(self) -> None:
+        if REFERENCE_ANALYSIS_ONLY in (self.source, self.license):
+            raise ValueError("reference-analysis-only assets cannot be rendered")
 
 
 class Asset(BaseModel):
@@ -291,6 +296,7 @@ class Timeline(BaseModel):
 
     @model_validator(mode="after")
     def _check_refs(self) -> "Timeline":
+        self.require_renderable()
         ids = {a.id for a in self.assets}
         if len(ids) != len(self.assets):
             raise ValueError("duplicate asset id")
@@ -308,6 +314,11 @@ class Timeline(BaseModel):
         if self.width % 2 or self.height % 2:
             raise ValueError("width and height must be even for yuv420p")
         return self
+
+    def require_renderable(self) -> None:
+        assets = self.assets if self.effects is None else [*self.assets, *self.effects.assets]
+        for asset in assets:
+            asset.provenance.require_renderable()
 
     def visuals(self) -> list[VisualClip]:
         return sorted((i for i in self.items if i.type == "visual"), key=lambda i: i.start_ms)

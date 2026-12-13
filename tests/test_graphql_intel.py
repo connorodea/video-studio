@@ -9,9 +9,11 @@ from sqlalchemy.orm import Session
 
 from tests._youtube_research import VIDEO_ID, YOUTUBE_KEY
 from tests._youtube_research import install_youtube as install_youtube
+from video_studio import format_service, reference_service
 from video_studio.api import app
 from video_studio.config import get_settings
-from video_studio.db import ApiKey, Base, ChannelProfile, Tenant, create_tenant, get_session
+from video_studio.db import ApiKey, Base, ChannelProfile, Job, JobStatus, Tenant, create_tenant, get_session, utcnow
+from video_studio.intel.profile import assemble_profile, save_profile
 
 
 @pytest.fixture
@@ -20,7 +22,9 @@ def gql_api(tmp_path, monkeypatch):
     monkeypatch.setenv("VS_DATA_DIR", str(tmp_path / "data"))
     get_settings.cache_clear()
     engine = create_engine(f"sqlite:///{tmp_path / 'gql_intel.sqlite'}")
-    Base.metadata.create_all(engine, tables=[Tenant.__table__, ApiKey.__table__, ChannelProfile.__table__])
+    Base.metadata.create_all(
+        engine, tables=[Tenant.__table__, ApiKey.__table__, ChannelProfile.__table__, Job.__table__]
+    )
 
     def request_db():
         with Session(engine) as db:
@@ -35,7 +39,7 @@ def gql_api(tmp_path, monkeypatch):
 
     monkeypatch.setitem(app.dependency_overrides, get_session, request_db)
     with TestClient(app) as client:
-        yield client, tenant
+        yield client, tenant, engine
     engine.dispose()
 
 
@@ -46,7 +50,7 @@ def _gql(client: TestClient, headers: dict[str, str], query: str, variables: dic
 
 
 def test_graphql_trends_outliers_reference_quota_and_tenant_isolation(gql_api, install_youtube):
-    client, tenant = gql_api
+    client, tenant, _ = gql_api
     _, owner = tenant()
     _, other = tenant()
     install_youtube()
@@ -134,3 +138,83 @@ def test_graphql_trends_outliers_reference_quota_and_tenant_isolation(gql_api, i
     assert _gql(client, owner, "mutation ($id: UUID!) { deleteOutlierReport(id: $id) }", {"id": oid})["data"] == {
         "deleteOutlierReport": True
     }
+
+
+def test_graphql_reference_profiles_and_tenant_isolation(gql_api):
+    client, tenant, engine = gql_api
+    owner_id, owner = tenant()
+    _, other = tenant()
+
+    prof = assemble_profile(
+        duration_s=57.5,
+        width=1920,
+        height=1080,
+        fps=30.0,
+        cut_times_s=[3.1, 6.2],
+        captions_text=" ".join(["word"] * 178),
+        chapters=[0.0, 28.75],
+    )
+    with Session(engine) as db:
+        job = Job(
+            tenant_id=owner_id,
+            kind=reference_service.KIND,
+            topic="Reference video",
+            status=JobStatus.SUCCEEDED,
+            result={"media_ms": 57500, "wpm": prof.wpm, "cuts_per_min": prof.cuts_per_min},
+            finished_at=utcnow(),
+        )
+        db.add(job)
+        db.commit()
+        pid = str(job.id)
+    save_profile(get_settings().data_dir, owner_id, prof, profile_id=pid)
+
+    listed = _gql(client, owner, "query { referenceProfiles { id mediaMs cutsPerMin wpm } formatProfiles { id } }")
+    assert "errors" not in listed, listed
+    assert [r["id"] for r in listed["data"]["referenceProfiles"]] == [pid]
+    assert listed["data"]["formatProfiles"] == []
+
+    fetched = _gql(
+        client,
+        owner,
+        """
+        query ($id: UUID!) {
+          referenceProfile(id: $id) {
+            id
+            provenance
+            profile {
+              durationS
+              cutsPerMin
+              wpm
+              chapterCount
+              shotLengths { median p10 p90 count }
+            }
+          }
+        }
+        """,
+        {"id": pid},
+    )
+    assert "errors" not in fetched, fetched
+    rp = fetched["data"]["referenceProfile"]
+    assert rp["id"] == pid and rp["profile"]["chapterCount"] == 2
+
+    # Tenant isolation: other tenant gets NOT_FOUND (404) and empty list.
+    cross = _gql(client, other, "query ($id: UUID!) { referenceProfile(id: $id) { id } }", {"id": pid})
+    assert cross["errors"][0]["extensions"]["status"] == 404
+    assert _gql(client, other, "query { referenceProfiles { id } }")["data"]["referenceProfiles"] == []
+
+    # Delete reference profile.
+    deleted = _gql(client, owner, "mutation ($id: UUID!) { deleteReferenceProfile(id: $id) }", {"id": pid})
+    assert deleted["data"]["deleteReferenceProfile"] is True
+    assert (
+        _gql(client, owner, "query ($id: UUID!) { referenceProfile(id: $id) { id } }", {"id": pid})["errors"][0][
+            "extensions"
+        ]["status"]
+        == 404
+    )
+
+    # Paid topic-demand and niche return 503 when off.
+    off_demand = _gql(client, owner, 'mutation { measureTopicDemand(topics: ["joinery"]) { topic demand } }')
+    assert off_demand["errors"][0]["extensions"]["status"] == 503
+    off_niche = _gql(client, owner, 'mutation { researchNiche(niche: "woodworking") { topic score } }')
+    assert off_niche["errors"][0]["extensions"]["status"] == 503
+    assert format_service.FormatOut is not None

@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **338 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **347 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -550,6 +550,15 @@ The server registers **338 tools** (expanded from the original 46). Every REST r
 | `DELETE /v1/intel/outliers/{report_id}` | `delete_outlier_report` | Covered |
 | `GET /v1/intel/reference` | `inspect_reference_video` | Covered |
 | `GET /v1/intel/quota` | `get_research_quota` | Covered |
+| `POST /v1/intel/reference-profiles` | `profile_reference` | Covered |
+| `GET /v1/intel/reference-profiles` | `list_reference_profiles` | Covered |
+| `GET /v1/intel/reference-profiles/{profile_id}` | `get_reference_profile` | Covered |
+| `DELETE /v1/intel/reference-profiles/{profile_id}` | `delete_reference_profile` | Covered |
+| `POST /v1/intel/format-profiles` | `analyze_reference_format` | Covered |
+| `GET /v1/intel/format-profiles` | `list_format_profiles` | Covered |
+| `GET /v1/intel/format-profiles/{profile_id}` | `get_format_profile` | Covered |
+| `POST /v1/intel/topic-demand` | `measure_topic_demand` | Covered |
+| `POST /v1/intel/niche` | `research_niche` | Covered |
 
 ### Intentionally Excluded Routes
 

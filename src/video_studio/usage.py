@@ -110,7 +110,7 @@ def current_usage(
     )
 
 
-def admit(db: Session, tenant_id: uuid.UUID, now: datetime, *, requested_ms: int = 0) -> Decision:
+def admit(db: Session, tenant_id: uuid.UUID, now: datetime, *, requested_ms: int = 0, renders: bool = True) -> Decision:
     """Lock the tenant row so concurrent requests are admitted one at a time, then decide."""
     tenant = lock_tenant(db, tenant_id)
     return check_admission(
@@ -119,6 +119,7 @@ def admit(db: Session, tenant_id: uuid.UUID, now: datetime, *, requested_ms: int
         now,
         anchor_day=tenant.created_at.day,
         requested_ms=requested_ms,
+        renders=renders,
     )
 
 

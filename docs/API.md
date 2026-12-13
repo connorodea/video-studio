@@ -4330,3 +4330,69 @@ Responses: `200` — `ResearchQuota`; `401` — unauthorized.
 Store a tenant-owned YouTube Data API v3 key (sealed at rest with AES-256-GCM bound to the tenant UUID), or pass `{"api_key": null}` to clear it. The key is never returned or logged.
 
 Responses: `204` — stored or cleared; `401` — unauthorized; `422` — invalid key format; `503` — key could not be sealed.
+
+### `POST /v1/intel/reference-profiles`
+
+Queue a tenant-scoped `reference_profile` job that measures a reference video's duration, resolution, fps, hard cuts per minute, shot-length distribution (`median`, `mean`, `p10`, `p90`), spoken word count / WPM, and chapters directly via `ffprobe` and `ffmpeg` scene detection. Analysis-only (`provenance: "reference-analysis-only"`); reference media can never be rendered into an output video.
+
+Request body (`application/json`, required): exactly one of `upload_id` (ready video upload UUID owned by this tenant) or `media_url` (public direct HTTP(S) media URL, or an allow-listed platform URL when `VS_REFERENCE_DOWNLOADS=true`), plus optional `transcript`, `chapters`, and `scene_threshold` (`(0, 1]`, default `0.30`). Supports `Idempotency-Key`.
+
+Responses: `202` — `JobOut`; `401` — unauthorized; `404` — upload not found or cross-tenant; `409` — upload not ready, audio-only upload, or idempotency key conflict; `422` — invalid input or disabled/disallowed platform URL; `429` — concurrency limit reached; `503` — server signing secret or storage unavailable.
+
+### `GET /v1/intel/reference-profiles`
+
+List completed measured reference profiles owned by the authenticated tenant (newest first).
+
+Parameters: query `limit` (`1..50`, default `20`).
+
+Responses: `200` — array of `ProfileSummary`; `401` — unauthorized.
+
+### `GET /v1/intel/reference-profiles/{profile_id}`
+
+Inspect one completed measured reference profile (`id`, `provenance`, `profile`) owned by the authenticated tenant.
+
+Responses: `200` — `ReferenceProfileOut`; `401` — unauthorized; `404` — unknown, deleted, or cross-tenant profile; `503` — profile storage unavailable.
+
+### `DELETE /v1/intel/reference-profiles/{profile_id}`
+
+Delete one saved measured reference profile and purge its private analysis files (`profile.json`, `format.json`, sampled frames, and evidence) for the authenticated tenant.
+
+Responses: `204` — deleted; `401` — unauthorized; `404` — unknown, already deleted, or cross-tenant profile.
+
+### `POST /v1/intel/format-profiles`
+
+Extract a reusable, schema-validated `FormatProfile` (hook pattern, section beats with runtime shares, retention devices, tone/voice notes, CTA, WPM target, visual recipe) from a completed reference profile or pasted transcript via one budget-reserved model call.
+
+Request body (`application/json`, required): `reference_profile_id` and/or `transcript`, plus optional `url_or_id` for YouTube chapter metadata.
+
+Responses: `201` — `FormatOut`; `401` — unauthorized; `404` — reference profile not found or cross-tenant; `409` — analysis already running for this reference; `422` — missing transcript or prompt too long; `429` — budget or rate limit exceeded; `503` — agent model unavailable.
+
+### `GET /v1/intel/format-profiles`
+
+List saved format profiles owned by the authenticated tenant (newest first).
+
+Parameters: query `limit` (`1..50`, default `20`).
+
+Responses: `200` — array of `FormatSummary`; `401` — unauthorized.
+
+### `GET /v1/intel/format-profiles/{profile_id}`
+
+Inspect one saved format profile owned by the authenticated tenant.
+
+Responses: `200` — `FormatOut`; `401` — unauthorized; `404` — unknown or cross-tenant format profile.
+
+### `POST /v1/intel/topic-demand`
+
+Measure search demand and trend slope for 1–5 topics via the opt-in paid intel provider (`VS_INTEL_PROVIDER=http`). Calls are metered through the tenant's monthly LLM/intel call budget.
+
+Request body (`application/json`, required): `topics` (1–5 strings), optional `geo` (`""` or 2-letter uppercase country code), `timeframe` (default `today_3m`).
+
+Responses: `200` — array of `TopicMeasurement`; `401` — unauthorized; `422` — validation error; `503` — paid intel provider off, budget exhausted, or upstream unavailable.
+
+### `POST /v1/intel/niche`
+
+Expand and rank long-tail topic candidates for a niche via the opt-in paid intel provider (`VS_INTEL_PROVIDER=http`). Calls are metered through the tenant's monthly LLM/intel call budget.
+
+Request body (`application/json`, required): `niche`, optional `seeds` (up to 4), `forbidden_topics` (up to 10), `language` (default `en`).
+
+Responses: `200` — array of `NicheCandidate`; `401` — unauthorized; `422` — validation error; `503` — paid intel provider off, budget exhausted, or upstream unavailable.

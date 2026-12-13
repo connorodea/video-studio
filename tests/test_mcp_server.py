@@ -286,6 +286,15 @@ INTEL_TOOLS = {
     "delete_outlier_report",
     "inspect_reference_video",
     "get_research_quota",
+    "profile_reference",
+    "list_reference_profiles",
+    "get_reference_profile",
+    "delete_reference_profile",
+    "analyze_reference_format",
+    "list_format_profiles",
+    "get_format_profile",
+    "measure_topic_demand",
+    "research_niche",
 }
 TOOLS = (
     VIDEO_TOOLS

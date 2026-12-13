@@ -2876,14 +2876,17 @@
       "id": "VS-15-001",
       "title": "Reference profile: derive a template's pace, structure and style profile from any reference video",
       "phase": "P12",
-      "status": "Backlog",
+      "status": "In Review",
       "dependencies": [
         "VS-09-011"
       ],
       "todoist_id": "",
       "linear_id": "",
       "needs_decision": false,
-      "evidence": [],
+      "evidence": [
+        "2026-12-13 feat/p1-vs-15-001: Ported PR #335 reference profiling, opt-in analysis-only downloads (video_studio.proc.run_bounded, zero preexec_fn), FormatProfile extraction, paid topic-demand/niche endpoints, and reference-analysis-only Timeline/render provenance guards onto origin/main 381c4c7. Added TemplatePaceTargets / derive_template_pace with zero hardcoded pace constants (AST-verified), REST (/v1/intel/reference-profiles, /v1/intel/format-profiles, /v1/intel/topic-demand, /v1/intel/niche), GraphQL parity (docs/graphql/schema.graphql), 9 MCP tools (347 total in docs/MCP.md & tests/test_mcp_server.py), 9 agent tools (docs/agent/EDIT-SURFACE.md), Client methods, and CLI commands (`video-studio intel profile <url|file>`, `profiles list|show|delete`, `format-profiles analyze|list|show`, `topic-demand`, `niche`).",
+        "2026-12-13 verification: ruff format --check & ruff check clean (988 files); alembic upgrade head & alembic check clean (single head); real-media FFmpeg/ffprobe tests for 1ps0SOVIX5M (14.6 cuts/min, 3.1s median shot, 186 wpm, 14 chapters) & Y9DYzx8fCwU (0 hard cuts, 8 chapters) plus embedded MP4 chapters, HTTP 429 retryable ProviderError, and tenant 404 isolation passed in tests/intel/test_profile.py, tests/intel/test_reference_download.py, and tests/test_api_intel_profiles.py; CLI suite (test_cli_intel, test_cli_json_sweep, test_cli_whop_style, test_cli_groups) 560 passed; GraphQL/MCP-intel/docs/env/migrations/api-intel 56 passed + 19 GraphQL schema/parity passed; test_security 9 passed; test_agent_surface contracts 9 passed."
+      ],
       "acceptance": [
         "video-studio intel profile <url|file> writes profile.json: duration, words and words-per-minute, chapter count and lengths, hard cuts per minute and shot-length distribution (median, p10, p90), resolution and fps, all MEASURED from the reference (ffprobe, scene detection, captions), never typed",
         "The profile is the only source of a template's pace targets: no pace constant exists in template code",

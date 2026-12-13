@@ -20,17 +20,30 @@ from video_studio import (
     automation_api,
     broll_api,
     channel_api,
+    format_service,
     intel_api,
     intel_service,
     motion_graphics_api,
     publication_api,
+    reference_service,
     research_api,
 )
 from video_studio.db import JobStatus, PublicationState
 from video_studio.gql.agent_runs import AgentConversation, AgentQuery, AgentRun, AgentTurn
 from video_studio.gql.assets import Asset, BrollLayout, BrollManifest
 from video_studio.gql.channels import Channel, ChannelQuery, Publication
-from video_studio.gql.intel import OutlierReport, ReferenceMetadata, ResearchQuota, TrendReport
+from video_studio.gql.intel import (
+    FormatProfile,
+    FormatProfileSummary,
+    NicheCandidate,
+    OutlierReport,
+    ReferenceMetadata,
+    ReferenceProfile,
+    ReferenceProfileSummary,
+    ResearchQuota,
+    TopicMeasurement,
+    TrendReport,
+)
 from video_studio.gql.jobs import Job
 from video_studio.gql.motion_graphics import MotionGraphicsScene, MotionGraphicsTemplate
 from video_studio.gql.research import ClaimAudit, OriginalityReport, ResearchSource, ResearchSourceDetail
@@ -837,3 +850,82 @@ def test_intel_graphql_types_ignore_extra_rest_fields():
         )
     )
     assert quota.units_left == 290
+
+    from video_studio.intel.format_profile import FormatProfile as FormatProfileDataModel
+    from video_studio.intel.format_profile import SectionBeat, VisualRecipe
+    from video_studio.intel.profile import assemble_profile
+
+    class FutureReferenceProfileOut(reference_service.ReferenceProfileOut):
+        future_field: str = "added later"
+
+    class FutureProfileSummary(reference_service.ProfileSummary):
+        future_field: str = "added later"
+
+    class FutureFormatOut(format_service.FormatOut):
+        future_field: str = "added later"
+
+    class FutureFormatSummary(format_service.FormatSummary):
+        future_field: str = "added later"
+
+    class FutureTopicMeasurement(intel_service.TopicMeasurement):
+        future_field: str = "added later"
+
+    class FutureNicheCandidate(intel_service.NicheCandidate):
+        future_field: str = "added later"
+
+    measured = assemble_profile(
+        duration_s=10.0,
+        width=1920,
+        height=1080,
+        fps=30.0,
+        cut_times_s=[3.0, 6.0],
+        captions_text="one two three four five six",
+        chapters=[0.0, 5.0],
+        provenance="reference-analysis-only",
+    )
+    rp = ReferenceProfile.of(
+        FutureReferenceProfileOut(id=uuid.uuid4(), provenance="reference-analysis-only", profile=measured)
+    )
+    assert rp.profile.shot_lengths.count == 3 and rp.profile.chapter_count == 2
+    rps = ReferenceProfileSummary.of(
+        FutureProfileSummary(id=uuid.uuid4(), created_at=NOW, media_ms=10000, wpm=36.0, cuts_per_min=12.0)
+    )
+    assert rps.media_ms == 10000
+
+    fmt = FormatProfile.of(
+        FutureFormatOut(
+            id=uuid.uuid4(),
+            reference_profile_id=None,
+            created_at=NOW,
+            profile=FormatProfileDataModel(
+                hook_pattern="Question hook",
+                section_beats=(SectionBeat(beat="Body", runtime_pct=100.0),),
+                retention_devices=("Loop",),
+                tone_voice_notes="Calm",
+                cta=None,
+                wpm_target=180.0,
+                visual_recipe=VisualRecipe(
+                    palette_hexes=("#FFFFFF",),
+                    character_description=None,
+                    scene_types=("diagram",),
+                    on_screen_text_density="low",
+                ),
+            ),
+        )
+    )
+    assert fmt.profile.hook_pattern == "Question hook"
+    assert (
+        FormatProfileSummary.of(
+            FutureFormatSummary(id=uuid.uuid4(), reference_profile_id=None, created_at=NOW, hook_pattern="Hook")
+        ).hook_pattern
+        == "Hook"
+    )
+    assert (
+        TopicMeasurement.of(
+            FutureTopicMeasurement(
+                topic="joinery", demand=70.0, slope=0.3, buckets=12, granularity="weekly", stale=False
+            )
+        ).topic
+        == "joinery"
+    )
+    assert NicheCandidate.of(FutureNicheCandidate(topic="hand tool joinery", score=85.0)).score == 85.0

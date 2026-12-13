@@ -1220,6 +1220,45 @@ def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dic
     )
 
 
+def _run_reference_job(job: Job, settings: Settings, on_progress) -> JobStatus:
+    from video_studio import reference_service
+
+    def checkpoint() -> None:
+        with session_scope() as db:
+            state = db.execute(
+                select(Job.status, Job.attempts, Job.cancel_requested).where(Job.id == job.id)
+            ).one_or_none()
+        if state != (JobStatus.RUNNING, job.attempts, False):
+            raise Cancelled("reference profiling")
+
+    def stage(name: str, fraction: float) -> None:
+        checkpoint()
+        _set(job.id, stage=name)
+        on_progress(fraction, name)
+
+    try:
+        measured, evidence = reference_service.measure_job(job, settings, stage, checkpoint)
+    except Cancelled:
+        measured, evidence = None, None
+
+    # A cancellation or newer attempt can win before the row lock. The worker holding it is the only publisher.
+    with session_scope() as db:
+        row = db.scalar(select(Job).where(Job.id == job.id).with_for_update())
+        if row is None:
+            return JobStatus.CANCELLED
+        if row.status != JobStatus.RUNNING or row.attempts != job.attempts:
+            return row.status
+        if row.cancel_requested or measured is None:
+            row.status = JobStatus.CANCELLED
+        else:
+            row.result = reference_service.persist(job, settings, measured, evidence)
+            row.status = JobStatus.SUCCEEDED
+            row.stage, row.progress, row.detail = None, 1.0, "done"
+        row.options = {"_request_fingerprint": (job.options or {}).get("_request_fingerprint")}
+        row.finished_at = utcnow()
+        return row.status
+
+
 def _run_studio_job(job: Job, settings: Settings, directory, on_progress, *, attempt_fenced: bool = False) -> dict:
     """A job of the agent video-editing API (video_studio.studio.jobs): transcribe, render, clips and so on."""
     from video_studio.studio.jobs import Context, run
@@ -1736,6 +1775,10 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
 
     try:
         with _Heartbeat(job_id):
+            from video_studio import reference_service
+
+            if job.kind == reference_service.KIND:
+                return _run_reference_job(job, settings, on_progress)
             directory = job_dir(settings.data_dir, job.tenant_id, job.id)
             dub = job.kind == "dub"
             magic_clip = job.kind == MAGIC_CLIP_KIND

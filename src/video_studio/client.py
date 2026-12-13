@@ -4277,3 +4277,95 @@ class Client:
         r = self.http.put("/v1/intel/youtube-key", json={"api_key": api_key})
         if r.is_error:
             self._check(r)
+
+    def intel_profile_create(
+        self,
+        *,
+        upload_id: str | None = None,
+        media_url: str | None = None,
+        transcript: str | None = None,
+        chapters: list | None = None,
+        scene_threshold: float | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a measured reference-profile job (POST /v1/intel/reference-profiles)."""
+        body: dict[str, object] = {}
+        if upload_id is not None:
+            body["upload_id"] = upload_id
+        if media_url is not None:
+            body["media_url"] = media_url
+        if transcript is not None:
+            body["transcript"] = transcript
+        if chapters is not None:
+            body["chapters"] = chapters
+        if scene_threshold is not None:
+            body["scene_threshold"] = scene_threshold
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/intel/reference-profiles", json=body, headers=headers))
+
+    def intel_profiles_list(self, limit: int = 20) -> list[dict]:
+        """List completed measured reference profiles for this tenant (GET /v1/intel/reference-profiles)."""
+        return self._check(self._get("/v1/intel/reference-profiles", params={"limit": limit}))
+
+    def intel_profile_get(self, profile_id: str) -> dict:
+        """Inspect one measured reference profile (GET /v1/intel/reference-profiles/{profile_id})."""
+        return self._check(self._get(f"/v1/intel/reference-profiles/{quote(str(profile_id), safe='')}"))
+
+    def intel_profile_delete(self, profile_id: str) -> None:
+        """Delete one measured reference profile (DELETE /v1/intel/reference-profiles/{profile_id})."""
+        r = self.http.delete(f"/v1/intel/reference-profiles/{quote(str(profile_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def intel_format_profile_create(
+        self,
+        *,
+        reference_profile_id: str | None = None,
+        transcript: str | None = None,
+        url_or_id: str | None = None,
+    ) -> dict:
+        """Extract a reusable FormatProfile (POST /v1/intel/format-profiles)."""
+        body: dict[str, object] = {}
+        if reference_profile_id is not None:
+            body["reference_profile_id"] = reference_profile_id
+        if transcript is not None:
+            body["transcript"] = transcript
+        if url_or_id is not None:
+            body["url_or_id"] = url_or_id
+        return self._check(self.http.post("/v1/intel/format-profiles", json=body, timeout=120))
+
+    def intel_format_profiles_list(self, limit: int = 20) -> list[dict]:
+        """List saved format profiles for this tenant (GET /v1/intel/format-profiles)."""
+        return self._check(self._get("/v1/intel/format-profiles", params={"limit": limit}))
+
+    def intel_format_profile_get(self, profile_id: str) -> dict:
+        """Inspect one saved format profile (GET /v1/intel/format-profiles/{profile_id})."""
+        return self._check(self._get(f"/v1/intel/format-profiles/{quote(str(profile_id), safe='')}"))
+
+    def intel_topic_demand(
+        self,
+        topics: list[str] | tuple[str, ...],
+        *,
+        geo: str = "",
+        timeframe: str = "today_3m",
+    ) -> list[dict]:
+        """Measure search demand and trend slope via paid intel provider (POST /v1/intel/topic-demand)."""
+        body: dict[str, object] = {"topics": list(topics), "geo": geo, "timeframe": timeframe}
+        return self._check(self.http.post("/v1/intel/topic-demand", json=body))
+
+    def intel_niche_research(
+        self,
+        niche: str,
+        *,
+        seeds: list[str] | tuple[str, ...] | None = None,
+        forbidden_topics: list[str] | tuple[str, ...] | None = None,
+        language: str = "en",
+    ) -> list[dict]:
+        """Expand and rank niche topic candidates via paid intel provider (POST /v1/intel/niche)."""
+        body: dict[str, object] = {
+            "niche": niche,
+            "seeds": list(seeds or ()),
+            "forbidden_topics": list(forbidden_topics or ()),
+            "language": language,
+        }
+        return self._check(self.http.post("/v1/intel/niche", json=body))
