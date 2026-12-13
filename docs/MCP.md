@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **219 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **225 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -372,6 +372,17 @@ The server registers **219 tools** (expanded from the original 46). Every REST r
 | `GET /v1/media/items/{media_id}/content` | `download_library_media` | Covered |
 | `DELETE /v1/media/items/{media_id}` | `delete_library_media` | Covered |
 | `POST /v1/jobs` (library media refs) | `create_job_with_library_media` | Covered |
+
+### General Research Sources & Originality
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `POST /v1/research/sources/fetch` | `fetch_research_sources` | Covered |
+| `GET /v1/research/sources` | `list_research_sources` | Covered |
+| `GET /v1/research/sources/{source_ref}` | `get_research_source` | Covered |
+| `DELETE /v1/research/sources/{source_ref}` | `delete_research_source` | Covered |
+| `POST /v1/research/claims/verify` | `verify_research_claims` | Covered |
+| `POST /v1/research/originality/check` | `check_research_originality` | Covered |
 
 ### Intentionally Excluded Routes
 

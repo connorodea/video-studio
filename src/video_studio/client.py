@@ -2713,3 +2713,117 @@ class Client:
     def export_files(self, job_id: str) -> dict:
         """Return signed download URLs and TTL for a succeeded job (including captions.vtt, GIF, green-screen)."""
         return self._check(self._get(f"/v1/jobs/{quote(str(job_id), safe='')}/files"))
+
+    # ---------- General research sources & originality checks (VS-12-005) ----------
+
+    def fetch_research_sources(
+        self,
+        url: str,
+        *,
+        kind: str = "web_page",
+        allowed_domains: list[str] | None = None,
+        channel_id: str | None = None,
+        source_id: str | None = None,
+        max_bytes: int | None = None,
+        max_redirects: int | None = None,
+        timeout_s: float | None = None,
+        max_entries: int | None = None,
+    ) -> dict:
+        """Fetch an approved web page or RSS/Atom feed via POST /v1/research/sources/fetch."""
+        body: dict[str, object] = {"url": url, "kind": kind}
+        if allowed_domains:
+            body["allowed_domains"] = list(allowed_domains)
+        if channel_id is not None:
+            body["channel_id"] = str(channel_id)
+        if source_id is not None:
+            body["source_id"] = source_id
+        if max_bytes is not None:
+            body["max_bytes"] = max_bytes
+        if max_redirects is not None:
+            body["max_redirects"] = max_redirects
+        if timeout_s is not None:
+            body["timeout_s"] = timeout_s
+        if max_entries is not None:
+            body["max_entries"] = max_entries
+        return self._check(self.http.post("/v1/research/sources/fetch", json=body))
+
+    def list_research_sources(
+        self,
+        *,
+        channel_id: str | None = None,
+        kind: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict]:
+        """List stored tenant research sources via GET /v1/research/sources."""
+        params: dict[str, object] = {"limit": limit, "offset": offset}
+        if channel_id is not None:
+            params["channel_id"] = str(channel_id)
+        if kind is not None:
+            params["kind"] = kind
+        return self._check(self._get("/v1/research/sources", params=params))
+
+    def get_research_source(self, source_ref: str) -> dict:
+        """Fetch one stored tenant research source (including body) via GET /v1/research/sources/{ref}."""
+        return self._check(self._get(f"/v1/research/sources/{quote(str(source_ref), safe='')}"))
+
+    def delete_research_source(self, source_ref: str) -> dict:
+        """Delete a stored tenant research source via DELETE /v1/research/sources/{ref}."""
+        r = self.http.delete(f"/v1/research/sources/{quote(str(source_ref), safe='')}")
+        if r.status_code == 204:
+            return {"deleted": True, "source_ref": str(source_ref)}
+        return self._check(r)
+
+    def verify_research_claims(
+        self,
+        claims: list[dict],
+        *,
+        source_ids: list[str] | None = None,
+        sources: list[dict] | None = None,
+        strict: bool = False,
+    ) -> dict:
+        """Verify claim-to-source links (excerpts, checksums, retrieval time) via POST /v1/research/claims/verify."""
+        body: dict[str, object] = {"claims": list(claims), "strict": strict}
+        if source_ids:
+            body["source_ids"] = list(source_ids)
+        if sources:
+            body["sources"] = list(sources)
+        return self._check(self.http.post("/v1/research/claims/verify", json=body))
+
+    def check_research_originality(
+        self,
+        *,
+        title: str,
+        script_body: str,
+        hook: str = "",
+        claims: list[str] | None = None,
+        channel_id: str | None = None,
+        history_limit: int | None = None,
+        history: list[dict] | None = None,
+        source_ids: list[str] | None = None,
+        sources: list[dict] | None = None,
+        thresholds: dict | None = None,
+        strict: bool = False,
+    ) -> dict:
+        """Check script originality vs channel history and source documents via POST /v1/research/originality/check."""
+        body: dict[str, object] = {
+            "title": title,
+            "hook": hook,
+            "script_body": script_body,
+            "strict": strict,
+        }
+        if claims:
+            body["claims"] = list(claims)
+        if channel_id is not None:
+            body["channel_id"] = str(channel_id)
+        if history_limit is not None:
+            body["history_limit"] = history_limit
+        if history:
+            body["history"] = list(history)
+        if source_ids:
+            body["source_ids"] = list(source_ids)
+        if sources:
+            body["sources"] = list(sources)
+        if thresholds:
+            body["thresholds"] = dict(thresholds)
+        return self._check(self.http.post("/v1/research/originality/check", json=body))

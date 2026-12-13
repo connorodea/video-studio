@@ -56,6 +56,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "illustrated": "CREATE",
     "chart": "CREATE",
     "research": "CREATE",
+    "sources": "CREATE",
     "scout": "CREATE",
     "commissioning": "CREATE",
     "production": "CREATE",
@@ -182,6 +183,14 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     "keys revoke": (
         "video-studio keys revoke <key-id>                         # Confirm interactively and revoke",
         "video-studio keys revoke <key-id> --yes --json            # Revoke without prompting",
+    ),
+    "sources fetch": (
+        "video-studio sources fetch https://reuters.com/article --allow-domain reuters.com --json",
+        "video-studio sources fetch https://feeds.example.com/rss.xml --kind feed --channel <channel-id> --json",
+    ),
+    "sources verify-claims": ("video-studio sources verify-claims --claims-file claims.json --strict --json",),
+    "sources check-originality": (
+        'video-studio sources check-originality --title "Ocean currents" --script-file s.txt --channel <id> --json',
     ),
 }
 

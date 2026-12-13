@@ -1183,6 +1183,65 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             },
         )
 
+    # General research sources & originality (VS-12-005)
+    research_src = {
+        "id": "11111111-2222-4333-8444-555555555555",
+        "source_id": "web:sweep-1",
+        "channel_profile_id": None,
+        "kind": "web_page",
+        "url": "https://reuters.com/article",
+        "title": "Sweep Article",
+        "content_sha256": "a" * 64,
+        "fetched_at": "2026-12-13T00:00:00Z",
+        "published_at": None,
+        "body_length": 20,
+        "created_at": "2026-12-13T00:00:00Z",
+    }
+    if path == "/v1/research/sources/fetch":
+        return httpx.Response(201, json={"kind": "web_page", "count": 1, "sources": [research_src]})
+    if path == "/v1/research/sources":
+        return httpx.Response(200, json=[research_src])
+    if path.startswith("/v1/research/sources/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json={**research_src, "body": "Sweep article body."})
+    if path == "/v1/research/claims/verify":
+        return httpx.Response(
+            200,
+            json={
+                "passed": True,
+                "verified_count": 1,
+                "rejected_count": 0,
+                "verified_links": [
+                    {
+                        "claim_text": "Fact",
+                        "source_id": "web:sweep-1",
+                        "url": "https://reuters.com/article",
+                        "excerpt": "Sweep article body.",
+                        "content_sha256": "a" * 64,
+                        "retrieved_at": "2026-12-13T00:00:00Z",
+                    }
+                ],
+                "rejected_claims": [],
+            },
+        )
+    if path == "/v1/research/originality/check":
+        return httpx.Response(
+            200,
+            json={
+                "passed": True,
+                "max_script_similarity": 0.0,
+                "max_title_similarity": 0.0,
+                "max_hook_similarity": 0.0,
+                "max_source_containment": 0.0,
+                "overlapping_claims": [],
+                "matched_video_ids": [],
+                "reasons": [],
+                "history_checked_count": 0,
+                "sources_checked_count": 0,
+            },
+        )
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -1860,6 +1919,27 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("media download", lambda f: ["media", "download", "m1", "-o", str(f["dl"]), "--json"]),
     ("media delete", lambda f: ["media", "delete", "m1", "--yes", "--json"]),
     ("media render", lambda f: ["media", "render", "Ocean Tides", "--scene-media", "m1", "--json"]),
+    (
+        "sources fetch",
+        lambda f: ["sources", "fetch", "https://reuters.com/article", "--allow-domain", "reuters.com", "--json"],
+    ),
+    ("sources list", lambda f: ["sources", "list", "--json"]),
+    ("sources show", lambda f: ["sources", "show", "web:sweep-1", "--json"]),
+    ("sources delete", lambda f: ["sources", "delete", "web:sweep-1", "--yes", "--json"]),
+    (
+        "sources verify-claims",
+        lambda f: [
+            "sources",
+            "verify-claims",
+            "--claims-json",
+            '[{"claim_text":"Fact","source_id":"web:sweep-1","excerpt":"Sweep article body."}]',
+            "--json",
+        ],
+    ),
+    (
+        "sources check-originality",
+        lambda f: ["sources", "check-originality", "--title", "Fresh", "--script", "Original text.", "--json"],
+    ),
 ]
 
 

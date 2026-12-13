@@ -2509,7 +2509,7 @@
       "id": "VS-12-005",
       "phase": "P10",
       "title": "General research sources and originality checks",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P2",
       "owner": "",
       "dependencies": [
@@ -2521,7 +2521,7 @@
       "todoist_id": "6hrjpMVwhwq7pgCC",
       "needs_decision": false,
       "feature_map": [],
-      "evidence": "",
+      "evidence": "Branch feat/p2-vs-12-005 (supersedes open PR #245): ported ApprovedWebPageAdapter/ApprovedFeedAdapter (SSRF, size, redirect, timeout, XML DOCTYPE/ENTITY guards), verify_claim_links (excerpts, SHA-256 checksums, retrieval time, strict rejection), and check_originality (title/hook/shingle/claim overlap vs channel history + source containment) in src/video_studio/research/general.py and originality.py; added ResearchSource table + Alembic migration research_sources_01 (single head; alembic upgrade/check/downgrade/upgrade/check clean against Postgres :55432); tenant-isolated REST API (/v1/research/sources/fetch, /v1/research/sources, /v1/research/sources/{ref}, /v1/research/claims/verify, /v1/research/originality/check), GraphQL parity (src/video_studio/gql/research.py + docs/graphql/schema.graphql), Client methods, Whop-style CLI (`video-studio sources fetch|list|show|delete|verify-claims|check-originality --json`), 6 MCP tools (225 total in docs/MCP.md + tests/test_mcp_server.py), docs/API.md, docs/CLI.md, docs/CLI_REFERENCE.md, llms.py. Verified (VS_ENV_FILE=/dev/null VS_GATE_REMOTE=0): ruff check + format clean (932 files); pytest 533 passed, 0 failed across test_research_general_and_originality.py, test_research_api.py, test_cli_sources.py, test_mcp_server.py, test_migration_heads.py, test_security.py, test_route_auth_coverage.py, test_docs.py, test_graphql_schema.py, test_graphql_rest_fields.py, test_cli_whop_style.py, test_cli_catalog.py, test_cli_json_sweep.py.",
       "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
       "acceptance": [
         "Approved URL/feed source interface with SSRF, size, redirect and timeout limits",

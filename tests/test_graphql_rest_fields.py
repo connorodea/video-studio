@@ -19,12 +19,14 @@ from video_studio import (
     asset_api,
     channel_api,
     publication_api,
+    research_api,
 )
 from video_studio.db import JobStatus, PublicationState
 from video_studio.gql.agent_runs import AgentConversation, AgentQuery, AgentRun, AgentTurn
 from video_studio.gql.assets import Asset
 from video_studio.gql.channels import Channel, ChannelQuery, Publication
 from video_studio.gql.jobs import Job
+from video_studio.gql.research import ClaimAudit, OriginalityReport, ResearchSource, ResearchSourceDetail
 from video_studio.gql.usage import Account, AgentCosts, AgentNote, UsageQuery
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -362,3 +364,67 @@ def test_account_costs_and_note_ignore_extra_rest_fields(monkeypatch: pytest.Mon
 
     note = AgentNote.of(FutureNoteOut(id=uuid.uuid4(), text="short", source="user", run_id=None, created_at=NOW))
     assert note.text == "short"
+
+
+def test_research_graphql_types_ignore_extra_rest_fields():
+    class FutureSourceOut(research_api.ResearchSourceOut):
+        future_field: str = "x"
+
+    class FutureSourceDetailOut(research_api.ResearchSourceDetailOut):
+        future_field: str = "x"
+
+    class FutureClaimAuditOut(research_api.ClaimAuditOut):
+        future_field: str = "x"
+
+    class FutureOriginalityOut(research_api.OriginalityCheckOut):
+        future_field: str = "x"
+
+    src_out = FutureSourceOut(
+        id=uuid.uuid4(),
+        source_id="web:1",
+        channel_profile_id=None,
+        kind="web_page",
+        url="https://example.com/a",
+        title="A",
+        content_sha256="a" * 64,
+        fetched_at=NOW,
+        published_at=None,
+        body_length=4,
+        created_at=NOW,
+    )
+    assert ResearchSource.of(src_out).source_id == "web:1"
+
+    detail_out = FutureSourceDetailOut(**src_out.model_dump(), body="body")
+    assert ResearchSourceDetail.of(detail_out).body == "body"
+
+    audit_out = FutureClaimAuditOut(
+        passed=True,
+        verified_count=1,
+        rejected_count=0,
+        verified_links=[
+            research_api.ClaimSourceLinkOut(
+                claim_text="c",
+                source_id="web:1",
+                url="https://example.com/a",
+                excerpt="body",
+                content_sha256="a" * 64,
+                retrieved_at="2026-01-01T00:00:00Z",
+            )
+        ],
+        rejected_claims=[],
+    )
+    assert ClaimAudit.of(audit_out).verified_links[0].source_id == "web:1"
+
+    orig_out = FutureOriginalityOut(
+        passed=True,
+        max_script_similarity=0.1,
+        max_title_similarity=0.1,
+        max_hook_similarity=0.1,
+        max_source_containment=0.1,
+        overlapping_claims=[],
+        matched_video_ids=[],
+        reasons=[],
+        history_checked_count=1,
+        sources_checked_count=1,
+    )
+    assert OriginalityReport.of(orig_out).passed is True

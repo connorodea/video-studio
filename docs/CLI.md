@@ -1687,3 +1687,19 @@ video-studio export <job_id> --preset portrait45 --fps 60 --gif --greenscreen-ca
 - `60` fps exports require a paid plan (`pro` or `business`); `free` plan tenants receive HTTP `403` (exit code `3`).
 - Another tenant's job ID always returns HTTP `404` (exit code `4`) across both `exports create` and `exports files`.
 - Every `exports` command calls the live HTTP API via `Client`, supports `--json` (single JSON document on stdout, structured error JSON on stderr), never prompts non-interactively, and returns semantic non-zero exit codes on error.
+
+## General research sources & originality (`video-studio sources`)
+
+Fetch approved public HTTPS web pages and RSS/Atom feeds with SSRF, size, redirect, and timeout limits, verify claim-to-source links (verbatim excerpts, SHA-256 checksums, retrieval timestamps), and run channel-history repetition and source-copy originality checks over the HTTP API (`/v1/research/sources*`, `/v1/research/claims/verify`, `/v1/research/originality/check`):
+
+```bash
+video-studio sources fetch https://reuters.com/article --allow-domain reuters.com [--channel <channel-id>] [--kind web_page|feed] [--max-bytes 2000000] [--max-redirects 3] [--timeout-s 15] --json
+video-studio sources list [--channel <channel-id>] [--kind web_page|feed_entry] [--limit 50] --json
+video-studio sources show <source-id> --json
+video-studio sources delete <source-id> --yes --json
+video-studio sources verify-claims --claims-file claims.json [--source-id <id>] [--strict] --json
+video-studio sources check-originality --title "Ocean currents" --hook "Deep currents move heat." --script-file script.txt [--channel <channel-id>] [--source-id <id>] [--strict] --json
+```
+
+- Every command calls the real HTTP API via `Client`, supports `--json` (single JSON document on stdout, structured error JSON on stderr), never prompts when `--yes` / `--no-input` / non-TTY is active, and returns semantic non-zero exit codes on error or `--strict` failure.
+- Tenant isolation is enforced on every call: another tenant's `channel_id` or `source_id` returns HTTP `404` (exit code `4`).

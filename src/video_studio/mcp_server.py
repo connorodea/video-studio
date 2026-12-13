@@ -2688,6 +2688,109 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
+    # ---------- General research sources & originality checks (VS-12-005) ----------
+
+    @server.tool()
+    def fetch_research_sources(
+        url: Annotated[str, Field(min_length=8, max_length=2048)],
+        kind: Literal["web_page", "feed"] = "web_page",
+        allowed_domains: list[str] | None = None,
+        channel_id: str | None = None,
+        source_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None,
+        max_bytes: Annotated[int, Field(ge=1024, le=10_000_000)] | None = None,
+        max_redirects: Annotated[int, Field(ge=0, le=5)] | None = None,
+        timeout_s: Annotated[float, Field(gt=0.0, le=60.0)] | None = None,
+        max_entries: Annotated[int, Field(ge=1, le=100)] | None = None,
+    ) -> dict:
+        """Fetch an approved web page or RSS/Atom feed with SSRF/limit guards (POST /v1/research/sources/fetch)."""
+        validated_channel = _validate_uuid(channel_id, "channel_id") if channel_id else None
+        return make_client().fetch_research_sources(
+            url,
+            kind=kind,
+            allowed_domains=allowed_domains,
+            channel_id=validated_channel,
+            source_id=source_id,
+            max_bytes=max_bytes,
+            max_redirects=max_redirects,
+            timeout_s=timeout_s,
+            max_entries=max_entries,
+        )
+
+    @server.tool()
+    def list_research_sources(
+        channel_id: str | None = None,
+        kind: Literal["web_page", "feed_entry"] | None = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> list[dict]:
+        """List stored tenant research sources (GET /v1/research/sources)."""
+        validated_channel = _validate_uuid(channel_id, "channel_id") if channel_id else None
+        return make_client().list_research_sources(
+            channel_id=validated_channel,
+            kind=kind,
+            limit=limit,
+            offset=offset,
+        )
+
+    @server.tool()
+    def get_research_source(
+        source_ref: Annotated[str, Field(min_length=1, max_length=128)],
+    ) -> dict:
+        """Show one stored research source with body, checksum, and retrieval time (GET /v1/research/sources/{ref})."""
+        return make_client().get_research_source(source_ref)
+
+    @server.tool()
+    def delete_research_source(
+        source_ref: Annotated[str, Field(min_length=1, max_length=128)],
+    ) -> dict:
+        """Delete a stored research source (DELETE /v1/research/sources/{ref})."""
+        return make_client().delete_research_source(source_ref)
+
+    @server.tool()
+    def verify_research_claims(
+        claims: list[dict],
+        source_ids: list[str] | None = None,
+        sources: list[dict] | None = None,
+        strict: bool = False,
+    ) -> dict:
+        """Verify claim-to-source links with excerpts, checksums, and fetched time (POST /v1/research/claims/verify)."""
+        return make_client().verify_research_claims(
+            claims,
+            source_ids=source_ids,
+            sources=sources,
+            strict=strict,
+        )
+
+    @server.tool()
+    def check_research_originality(
+        title: Annotated[str, Field(min_length=1, max_length=500)],
+        script_body: Annotated[str, Field(min_length=1, max_length=50_000)],
+        hook: Annotated[str, Field(max_length=1000)] = "",
+        claims: list[str] | None = None,
+        channel_id: str | None = None,
+        history_limit: Annotated[int, Field(ge=1, le=500)] | None = None,
+        history: list[dict] | None = None,
+        source_ids: list[str] | None = None,
+        sources: list[dict] | None = None,
+        thresholds: dict | None = None,
+        strict: bool = False,
+    ) -> dict:
+        """Check script originality vs channel history and source bodies (POST /v1/research/originality/check)."""
+        validated_channel = _validate_uuid(channel_id, "channel_id") if channel_id else None
+        return make_client().check_research_originality(
+            title=title,
+            script_body=script_body,
+            hook=hook,
+            claims=claims,
+            channel_id=validated_channel,
+            history_limit=history_limit,
+            history=history,
+            source_ids=source_ids,
+            sources=sources,
+            thresholds=thresholds,
+            strict=strict,
+        )
+
     return server
 
 

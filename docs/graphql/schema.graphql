@@ -163,6 +163,23 @@ type ChannelVersion {
   createdAt: DateTime!
 }
 
+type ClaimAudit {
+  passed: Boolean!
+  verifiedCount: Int!
+  rejectedCount: Int!
+  verifiedLinks: [ClaimSourceLink!]!
+  rejectedClaims: [RejectedClaim!]!
+}
+
+type ClaimSourceLink {
+  claimText: String!
+  sourceId: String!
+  url: String!
+  excerpt: String!
+  contentSha256: String!
+  retrievedAt: String!
+}
+
 type ClaudeCosts {
   reconciledUsd: Float!
   estimatedUsd: Float!
@@ -224,6 +241,22 @@ type Mutation {
   schedulePublication(id: UUID!, publishAt: DateTime): Publication!
   addAgentNote(text: String!): AgentNote!
   deleteAgentNote(id: UUID!): AgentNote!
+  deleteResearchSource(sourceRef: String!): Boolean!
+  verifyResearchClaims(claims: JSON!, sourceIds: [String!], sources: JSON, strict: Boolean! = false): ClaimAudit!
+  checkResearchOriginality(title: String!, scriptBody: String!, hook: String! = "", claims: [String!], channelId: UUID, history: JSON, sourceIds: [String!], sources: JSON, thresholds: JSON, strict: Boolean! = false): OriginalityReport!
+}
+
+type OriginalityReport {
+  passed: Boolean!
+  maxScriptSimilarity: Float!
+  maxTitleSimilarity: Float!
+  maxHookSimilarity: Float!
+  maxSourceContainment: Float!
+  overlappingClaims: [String!]!
+  matchedVideoIds: [String!]!
+  reasons: [String!]!
+  historyCheckedCount: Int!
+  sourcesCheckedCount: Int!
 }
 
 type ProviderCosts {
@@ -280,6 +313,43 @@ type Query {
   account: Account!
   agentCosts(month: String = null): AgentCosts!
   agentNotes: [AgentNote!]!
+  researchSources(channelId: UUID = null, kind: String = null, limit: Int! = 50, offset: Int! = 0): [ResearchSource!]!
+  researchSource(sourceRef: String!): ResearchSourceDetail!
+}
+
+type RejectedClaim {
+  claimText: String!
+  sourceId: String!
+  reason: String!
+}
+
+type ResearchSource {
+  id: UUID!
+  sourceId: String!
+  channelProfileId: UUID
+  kind: String!
+  url: String!
+  title: String!
+  contentSha256: String!
+  fetchedAt: DateTime!
+  publishedAt: String
+  bodyLength: Int!
+  createdAt: DateTime!
+}
+
+type ResearchSourceDetail {
+  id: UUID!
+  sourceId: String!
+  channelProfileId: UUID
+  kind: String!
+  url: String!
+  title: String!
+  body: String!
+  contentSha256: String!
+  fetchedAt: DateTime!
+  publishedAt: String
+  bodyLength: Int!
+  createdAt: DateTime!
 }
 
 scalar UUID

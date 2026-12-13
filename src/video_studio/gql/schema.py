@@ -9,7 +9,7 @@ from strawberry.tools import merge_types
 
 from video_studio.gql.context import ArgumentError
 
-SLICES = ("jobs", "agent_runs", "assets", "channels", "usage")
+SLICES = ("jobs", "agent_runs", "assets", "channels", "usage", "research")
 
 
 def _modules():

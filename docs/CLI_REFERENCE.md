@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **396** `video-studio` commands.
+Auto-generated reference for all **402** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -121,6 +121,7 @@ Global flags work both before and after any subcommand.
 | [`show`](#show) | 1 | Download and preview a finished job |
 | [`signup`](#signup) | 1 | Create an account and get the payment URL |
 | [`social`](#social) | 10 | TikTok and Instagram Reels: accounts per channel, posts, approval, schedule |
+| [`sources`](#sources) | 6 | Approved research sources, claim-to-source verification, and originality checks |
 | [`stats`](#stats) | 1 | Usage analytics for your account |
 | [`studio`](#studio) | 46 | Studio editing API: projects, media, transcripts, word edits, renders, clips, cleanup, workflow |
 | [`style-bible`](#style-bible) | 6 | Per-tenant versioned style bibles (create, list, show, edit, use) |
@@ -5065,6 +5066,114 @@ video-studio social post submit <post-id> --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `post_id` | `string` | yes | — | — | — |
+
+
+## sources
+
+Approved research sources, claim-to-source verification, and originality checks
+
+### `video-studio sources check-originality`
+
+Check a candidate script for channel history repetition and source copying
+
+```bash
+video-studio sources check-originality --title <title> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--title` | `string` | yes | — | — | Candidate video title |
+| `--hook` | `string` | no | `` | — | Candidate opening hook |
+| `--script` | `string` | no | — | — | Inline candidate script body text |
+| `--script-file` | `string` | no | — | — | Path to candidate script text file |
+| `--claim` | `string` | no | `[]` | — | Factual claim in candidate script (repeatable) |
+| `--channel` | `string` | no | — | — | Channel profile UUID to compare against channel job history |
+| `--history-limit` | `integer` | no | — | — | Max historical channel jobs to inspect (1..500) |
+| `--history-file` | `string` | no | — | — | Optional JSON array of ChannelHistoryEntry objects |
+| `--source-id` | `string` | no | `[]` | — | Stored source_id for verbatim copy guard |
+| `--sources-file` | `string` | no | — | — | Optional JSON array of inline source documents |
+| `--max-script-similarity` | `number` | no | — | — | Ceiling for script shingle similarity (0..1) |
+| `--max-title-similarity` | `number` | no | — | — | Ceiling for title similarity (0..1) |
+| `--max-hook-similarity` | `number` | no | — | — | Ceiling for hook similarity (0..1) |
+| `--max-claim-overlap` | `number` | no | — | — | Ceiling for claim overlap ratio (0..1) |
+| `--max-source-containment` | `number` | no | — | — | Ceiling for verbatim source containment (0..1) |
+| `--strict` | `boolean` | no | `false` | — | Reject with HTTP 422 / exit 7 if repetition is detected |
+
+### `video-studio sources delete`
+
+Delete a stored research source
+
+```bash
+video-studio sources delete <source-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `SOURCE_ID` | `string` | yes | — | — | Stored source UUID or source_id |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio sources fetch`
+
+Fetch an approved web page or RSS/Atom feed with SSRF/size/redirect/timeout limits
+
+```bash
+video-studio sources fetch https://example.com/media.mp4 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `url` | `string` | yes | — | — | Public HTTPS URL of the web page or RSS/Atom feed |
+| `--kind` | `string` | no | `web_page` | `web_page`, `feed` | Source type (default: web_page) |
+| `--allow-domain` | `string` | no | `[]` | — | Approved domain or parent domain (repeatable; may also be inherited from --channel) |
+| `--channel` | `string` | no | — | — | Channel profile UUID to inherit research_sources allowlist |
+| `--source-id` | `string` | no | — | — | Custom source_id for a single web_page fetch |
+| `--max-bytes` | `integer` | no | — | — | Maximum response size in bytes (1024..10000000) |
+| `--max-redirects` | `integer` | no | — | — | Maximum redirect hops (0..5) |
+| `--timeout-s` | `number` | no | — | — | Per-request timeout in seconds (0..60) |
+| `--max-entries` | `integer` | no | — | — | Maximum feed entries to import (1..100) |
+
+### `video-studio sources list`
+
+List stored tenant research sources
+
+```bash
+video-studio sources list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--channel` | `string` | no | — | — | Filter by channel profile UUID |
+| `--kind` | `string` | no | — | `web_page`, `feed_entry` | Filter by source kind |
+| `--limit` | `integer` | no | `50` | — | Maximum sources to return (1..200) |
+| `--offset` | `integer` | no | `0` | — | Pagination offset |
+
+### `video-studio sources show`
+
+Show a stored research source with checksum, retrieval time, and body
+
+```bash
+video-studio sources show <source-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `SOURCE_ID` | `string` | yes | — | — | Stored source UUID or source_id |
+
+### `video-studio sources verify-claims`
+
+Verify claim-to-source links with excerpts, checksums, and retrieval time
+
+```bash
+video-studio sources verify-claims --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--claims-file` | `string` | no | — | — | Path to JSON array of claim inputs (or - for stdin) |
+| `--claims-json` | `string` | no | — | — | Inline JSON array of claim inputs |
+| `--source-id` | `string` | no | `[]` | — | Stored source_id to verify against |
+| `--sources-file` | `string` | no | — | — | Optional JSON array of inline source documents |
+| `--strict` | `boolean` | no | `false` | — | Reject with HTTP 422 / exit 7 if any claim is unsupported |
 
 
 ## stats
