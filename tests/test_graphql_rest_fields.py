@@ -17,12 +17,13 @@ from video_studio import (
     agent_schedule_api,
     api,
     asset_api,
+    broll_api,
     channel_api,
     publication_api,
 )
 from video_studio.db import JobStatus, PublicationState
 from video_studio.gql.agent_runs import AgentConversation, AgentQuery, AgentRun, AgentTurn
-from video_studio.gql.assets import Asset
+from video_studio.gql.assets import Asset, BrollLayout, BrollManifest
 from video_studio.gql.channels import Channel, ChannelQuery, Publication
 from video_studio.gql.jobs import Job
 from video_studio.gql.usage import Account, AgentCosts, AgentNote, UsageQuery
@@ -77,6 +78,22 @@ class FutureScheduleOut(agent_schedule_api.ScheduleOut):
 
 
 class FutureAssetOut(asset_api.AssetOut):
+    future_field: str = "added later"
+
+
+class FutureBrollLayoutOut(broll_api.BrollLayoutOut):
+    future_field: str = "added later"
+
+
+class FutureBrollProvenanceOut(broll_api.BrollProvenanceOut):
+    future_field: str = "added later"
+
+
+class FutureBrollInsertRecordOut(broll_api.BrollInsertRecordOut):
+    future_field: str = "added later"
+
+
+class FutureBrollManifestOut(broll_api.BrollManifestOut):
     future_field: str = "added later"
 
 
@@ -250,6 +267,39 @@ def test_agent_queries_ignore_extra_rest_fields(monkeypatch: pytest.MonkeyPatch)
 def test_asset_channel_version_and_publication_ignore_extra_rest_fields(monkeypatch: pytest.MonkeyPatch):
     asset = Asset.of(FutureAssetOut(name="clip.mp4", size_bytes=10, tags=["sea"], license="CC0", author="Ana"))
     assert asset.name == "clip.mp4"
+
+    broll_layout = BrollLayout.of(
+        FutureBrollLayoutOut(id="split-50", aliases=["split_50_50"], description="50/50 split")
+    )
+    assert broll_layout.id == "split-50" and broll_layout.aliases == ["split_50_50"]
+
+    broll_manifest = BrollManifest.of(
+        FutureBrollManifestOut(
+            job_id=uuid.uuid4(),
+            source_upload_id=uuid.uuid4(),
+            frequency=60,
+            duration_ms=9000,
+            insert_count=1,
+            inserts=[
+                FutureBrollInsertRecordOut(
+                    index=0,
+                    start_ms=1500,
+                    end_ms=3500,
+                    duration_ms=2000,
+                    query="ocean",
+                    layout="split-50",
+                    requested_layout="split_50_50",
+                    source_mode="auto",
+                    asset_id="broll_00",
+                    path="assets/broll_00.mp4",
+                    container="mov",
+                    sha256="a" * 64,
+                    provenance=FutureBrollProvenanceOut(source="tenant-library", license="CC0", author="Ana"),
+                )
+            ],
+        )
+    )
+    assert broll_manifest.insert_count == 1 and broll_manifest.inserts[0].provenance.source == "tenant-library"
 
     ch_out = FutureChannelOut(
         id=uuid.uuid4(),
