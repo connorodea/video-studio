@@ -107,6 +107,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     # PUBLISH
     "publish": "PUBLISH",
     "publications": "PUBLISH",
+    "social": "PUBLISH",
     "channels": "PUBLISH",
     "youtube": "PUBLISH",
     "experiment": "PUBLISH",
