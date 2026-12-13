@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from video_studio.asset_library import VIDEO_SUFFIXES, library_dir
 from video_studio.caption_styles import STYLES as CAPTION_STYLE_IDS
 from video_studio.config import Settings, get_settings
-from video_studio.db import Tenant, Upload, UploadStatus, utcnow
+from video_studio.db import Tenant, TenantDestination, Upload, UploadStatus, utcnow
 from video_studio.graphics.creative_spec import (
     MAX_LAYERS,
     Color,
@@ -73,6 +73,27 @@ class ProviderRef(_StrictModel):
     prompt: str | None = Field(default=None, min_length=1, max_length=1000)
 
 
+class DestinationRef(_StrictModel):
+    """Reference to a tenant-owned delivery destination configured via POST /v1/destinations."""
+
+    destination_id: uuid.UUID = Field(description="Tenant destination UUID")
+    path: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=512,
+        description="Optional destination object key / relative path override",
+    )
+    metadata: dict[str, str] = Field(default_factory=dict, description="Optional string metadata tags")
+
+    @model_validator(mode="after")
+    def _validate_path(self) -> DestinationRef:
+        if self.path is not None:
+            parts = [seg for seg in self.path.strip().lstrip("/").split("/") if seg]
+            if not parts or any(seg in (".", "..") for seg in parts) or "\x00" in self.path:
+                raise ValueError("destination path must not contain traversal segments or null bytes")
+        return self
+
+
 class OutputSpec(_StrictModel):
     """Canvas, frame rate, container format and audio output settings."""
 
@@ -83,6 +104,11 @@ class OutputSpec(_StrictModel):
     background: Color = Field(default="#000000", description="Canvas background hex color (#RRGGBB or #RRGGBBAA)")
     audio_sample_rate: Literal[44100, 48000] = Field(default=44100, description="Output audio sample rate in Hz")
     audio_channels: Literal[1, 2] = Field(default=2, description="Output audio channel count")
+    destinations: list[DestinationRef] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Optional tenant-owned external delivery destinations to push the finished render to",
+    )
 
 
 class _ClipTiming(_StrictModel):
@@ -790,6 +816,35 @@ def _validate_tenant_resources(
                         pointer=ptr + "/asset_name",
                         code="asset_not_found",
                         message=f"tenant asset {name!r} not found",
+                    )
+                )
+
+    if spec.output.destinations:
+        wanted_dests = {ref.destination_id for ref in spec.output.destinations}
+        dest_rows = db.scalars(
+            select(TenantDestination).where(
+                TenantDestination.id.in_(wanted_dests),
+                TenantDestination.tenant_id == tenant_id,
+                TenantDestination.deleted_at.is_(None),
+            )
+        ).all()
+        dest_by_id = {row.id: row for row in dest_rows}
+        for di, ref in enumerate(spec.output.destinations):
+            row = dest_by_id.get(ref.destination_id)
+            if row is None:
+                issues.append(
+                    ValidationIssue(
+                        pointer=json_pointer("output", "destinations", di, "destination_id"),
+                        code="destination_not_found",
+                        message="destination not found",
+                    )
+                )
+            elif not row.enabled:
+                issues.append(
+                    ValidationIssue(
+                        pointer=json_pointer("output", "destinations", di, "destination_id"),
+                        code="destination_disabled",
+                        message="destination is disabled",
                     )
                 )
 

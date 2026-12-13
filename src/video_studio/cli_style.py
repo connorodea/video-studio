@@ -93,6 +93,8 @@ COMMAND_SECTIONS: dict[str, str] = {
     # ASSETS
     "assets": "ASSETS",
     "uploads": "ASSETS",
+    "ingest": "ASSETS",
+    "serve": "ASSETS",
     "templates": "ASSETS",
     "transitions": "ASSETS",
     "voices": "ASSETS",
@@ -107,6 +109,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     # PUBLISH
     "publish": "PUBLISH",
     "publications": "PUBLISH",
+    "destinations": "PUBLISH",
     "channels": "PUBLISH",
     "youtube": "PUBLISH",
     "experiment": "PUBLISH",

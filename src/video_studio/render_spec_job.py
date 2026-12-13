@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import os
 import shutil
 import stat
@@ -17,7 +18,7 @@ import tempfile
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from PIL import Image
 from sqlalchemy import select
@@ -70,6 +71,8 @@ from video_studio.usage import RESERVED_RENDER_MS, TIMELINE_RENDER_KIND
 
 if TYPE_CHECKING:
     from video_studio.studio.jobs import Context
+
+log = logging.getLogger(__name__)
 
 OUTPUT_FILES = {"mp4": "output.mp4", "mov": "output.mov", "webm": "output.webm"}
 
@@ -1177,6 +1180,55 @@ def run(ctx: Context) -> dict:
             output.replace(destination)
             if timeline_src.is_file():
                 timeline_src.replace(dest_dir / "timeline.json")
+            serve_asset_id: uuid.UUID | None = None
+            try:
+                from video_studio.serve_api import register_serve_asset
+
+                serve_row = register_serve_asset(
+                    db,
+                    ctx.settings,
+                    tenant_id=job.tenant_id,
+                    source_path=destination,
+                    filename=file_name,
+                    kind="render",
+                    job_id=job.id,
+                )
+                serve_asset_id = serve_row.id
+                result["serve_asset_id"] = str(serve_row.id)
+            except Exception:
+                log.warning("render %s: failed to register durable serve asset", job.id, exc_info=True)
+
+            if spec.output.destinations:
+                from video_studio.db import DestinationDelivery
+                from video_studio.destinations import execute_delivery
+
+                delivery_summaries: list[dict[str, Any]] = []
+                for ref in spec.output.destinations:
+                    d_row = DestinationDelivery(
+                        tenant_id=job.tenant_id,
+                        destination_id=ref.destination_id,
+                        job_id=job.id,
+                        serve_asset_id=serve_asset_id,
+                        source_file=file_name,
+                        remote_key=ref.path,
+                        status="pending",
+                    )
+                    db.add(d_row)
+                    db.flush()
+                    execute_delivery(db, ctx.settings, d_row, destination, explicit_path=ref.path)
+                    delivery_summaries.append(
+                        {
+                            "delivery_id": str(d_row.id),
+                            "destination_id": str(d_row.destination_id),
+                            "status": d_row.status,
+                            "attempts": d_row.attempts,
+                            "remote_key": d_row.remote_key,
+                            "remote_url": d_row.remote_url,
+                            "last_error": d_row.last_error,
+                        }
+                    )
+                result["destinations"] = delivery_summaries
+
             meter.record(db, job.tenant_id, charges, job.id, None)
             job.status, job.result, job.finished_at = JobStatus.SUCCEEDED, result, utcnow()
             job.progress, job.stage, job.detail, job.error = 1.0, None, "done", None

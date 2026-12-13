@@ -2072,3 +2072,138 @@ class Client:
 
     def billing_plans(self) -> list[dict]:
         return self._check(self._get("/v1/billing/plans"))
+
+    # ---------- ingest transforms, durable serve registry, and tenant destinations ----------
+
+    def ingest_transform(
+        self,
+        *,
+        transforms: list[dict],
+        upload_id: str | None = None,
+        url: str | None = None,
+        filename: str | None = None,
+        retention_ttl_s: int | None = None,
+    ) -> dict:
+        """Transcode uploaded or public-HTTPS media into durable Serve renditions (POST /v1/ingest/transforms)."""
+        body: dict[str, object] = {"transforms": transforms}
+        if upload_id is not None:
+            body["upload_id"] = upload_id
+        if url is not None:
+            body["url"] = url
+        if filename is not None:
+            body["filename"] = filename
+        if retention_ttl_s is not None:
+            body["retention_ttl_s"] = retention_ttl_s
+        return self._check(self.http.post("/v1/ingest/transforms", json=body, timeout=180))
+
+    def serve_assets(
+        self,
+        *,
+        kind: str | None = None,
+        job_id: str | None = None,
+        include_expired: bool = False,
+        limit: int = 50,
+    ) -> list[dict]:
+        """List durable Serve assets belonging to this tenant (GET /v1/serve/assets)."""
+        params: dict[str, object] = {"limit": limit}
+        if kind is not None:
+            params["kind"] = kind
+        if job_id is not None:
+            params["job_id"] = job_id
+        if include_expired:
+            params["include_expired"] = "true"
+        return self._check(self._get("/v1/serve/assets", params=params))
+
+    def serve_asset(self, asset_id: str) -> dict:
+        """Inspect one durable Serve asset owned by this tenant (GET /v1/serve/assets/{id})."""
+        return self._check(self._get(f"/v1/serve/assets/{quote(str(asset_id), safe='')}"))
+
+    def delete_serve_asset(self, asset_id: str) -> None:
+        """Delete one durable Serve asset owned by this tenant (DELETE /v1/serve/assets/{id})."""
+        r = self.http.delete(f"/v1/serve/assets/{quote(str(asset_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def serve_render(self, render_id: str) -> dict:
+        """Inspect durable Serve assets and delivery receipts for a render job (GET /v1/serve/renders/{id})."""
+        return self._check(self._get(f"/v1/serve/renders/{quote(str(render_id), safe='')}"))
+
+    def destinations(self, *, kind: str | None = None, limit: int = 50) -> list[dict]:
+        """List this tenant's configured delivery destinations (GET /v1/destinations)."""
+        params: dict[str, object] = {"limit": limit}
+        if kind is not None:
+            params["kind"] = kind
+        return self._check(self._get("/v1/destinations", params=params))
+
+    def create_destination(
+        self,
+        name: str,
+        kind: str,
+        *,
+        config: dict | None = None,
+        credentials: dict | None = None,
+        enabled: bool = True,
+    ) -> dict:
+        """Create an encrypted tenant delivery destination (POST /v1/destinations)."""
+        body: dict[str, object] = {
+            "name": name,
+            "kind": kind,
+            "config": config or {},
+            "credentials": credentials or {},
+            "enabled": enabled,
+        }
+        return self._check(self.http.post("/v1/destinations", json=body))
+
+    def destination(self, destination_id: str) -> dict:
+        """Show one tenant delivery destination (GET /v1/destinations/{id})."""
+        return self._check(self._get(f"/v1/destinations/{quote(str(destination_id), safe='')}"))
+
+    def update_destination(
+        self,
+        destination_id: str,
+        *,
+        name: str | None = None,
+        config: dict | None = None,
+        credentials: dict | None = None,
+        enabled: bool | None = None,
+    ) -> dict:
+        """Update a tenant delivery destination (PATCH /v1/destinations/{id})."""
+        body: dict[str, object] = {}
+        if name is not None:
+            body["name"] = name
+        if config is not None:
+            body["config"] = config
+        if credentials is not None:
+            body["credentials"] = credentials
+        if enabled is not None:
+            body["enabled"] = enabled
+        return self._check(self.http.patch(f"/v1/destinations/{quote(str(destination_id), safe='')}", json=body))
+
+    def delete_destination(self, destination_id: str) -> None:
+        """Delete a tenant delivery destination (DELETE /v1/destinations/{id})."""
+        r = self.http.delete(f"/v1/destinations/{quote(str(destination_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def destination_deliveries(
+        self,
+        destination_id: str,
+        *,
+        job_id: str | None = None,
+        limit: int = 50,
+    ) -> list[dict]:
+        """List delivery receipts for one tenant destination (GET /v1/destinations/{id}/deliveries)."""
+        params: dict[str, object] = {"limit": limit}
+        if job_id is not None:
+            params["job_id"] = job_id
+        return self._check(
+            self._get(f"/v1/destinations/{quote(str(destination_id), safe='')}/deliveries", params=params)
+        )
+
+    def destination_delivery(self, delivery_id: str) -> dict:
+        """Inspect one destination delivery receipt (GET /v1/destinations/deliveries/{id})."""
+        return self._check(self._get(f"/v1/destinations/deliveries/{quote(str(delivery_id), safe='')}"))
+
+    def retry_destination_delivery(self, delivery_id: str) -> dict:
+        """Trigger an immediate retry for a destination delivery (POST /v1/destinations/deliveries/{id}/retry)."""
+        return self._check(self.http.post(f"/v1/destinations/deliveries/{quote(str(delivery_id), safe='')}/retry"))

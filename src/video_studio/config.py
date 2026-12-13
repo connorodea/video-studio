@@ -63,6 +63,8 @@ class Settings(BaseSettings):
 
     signing_secret: str = Field(default="", repr=False)
     signed_url_ttl_s: int = 900
+    cdn_base_url: str = ""
+    serve_default_retention_ttl_s: int | None = Field(default=None, ge=60, le=365 * 86400)
 
     script_provider: Literal["deterministic", "openrouter", "openai_compatible"] = "deterministic"
     # replicate and fal both mean "AI visuals": Replicate first when its token is set, then fal when its key is set,

@@ -124,6 +124,15 @@ def periodic_pass() -> None:
     except Exception:
         log.warning("editing job recovery failed", exc_info=True)
     try:
+        from video_studio.serve_api import expire_serve_assets
+
+        with session_scope() as db:
+            expired_assets = expire_serve_assets(db, get_settings())
+        if expired_assets:
+            log.info("deleted %d expired serve asset(s)", expired_assets)
+    except Exception:
+        log.warning("serve asset expiry pass failed", exc_info=True)
+    try:
         publication_pass()
     except Exception:
         log.warning("publication pass failed", exc_info=True)
@@ -164,10 +173,16 @@ def _start_reaper(**_kwargs) -> None:
 @worker_ready.connect
 def _start_webhooks(**_kwargs) -> None:
     """Send due job webhooks every 10 s on their own thread, so a slow receiver never delays the reaper."""
+    from video_studio.destinations import deliver_due_destinations
     from video_studio.webhooks import deliver_due
 
+    def _tick() -> None:
+        s = get_settings()
+        deliver_due(s)
+        deliver_due_destinations(s)
+
     def loop() -> None:
-        supervise("webhook", lambda: deliver_due(get_settings()), 10)
+        supervise("webhook", _tick, 10)
 
     threading.Thread(target=loop, name="webhook-delivery", daemon=True).start()
 

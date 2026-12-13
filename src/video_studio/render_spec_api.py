@@ -250,9 +250,9 @@ async def create_render(
 
     if spec is None or not validation.valid:
         codes = {issue.code for issue in validation.errors}
-        # Tenant-isolation rule: missing or cross-tenant uploads/assets answer 404 when structure is valid.
-        if spec is not None and codes <= {"upload_not_found", "asset_not_found"}:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "referenced upload or asset not found")
+        # Tenant-isolation rule: missing or cross-tenant uploads/assets/destinations answer 404 when structure is valid.
+        if spec is not None and codes <= {"upload_not_found", "asset_not_found", "destination_not_found"}:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "referenced upload, asset, or destination not found")
         if spec is not None and codes <= {"digest_mismatch"}:
             raise HTTPException(status.HTTP_409_CONFLICT, "referenced upload digest mismatch")
         raise HTTPException(

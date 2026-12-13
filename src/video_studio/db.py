@@ -1208,6 +1208,94 @@ class Film(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ServeAsset(Base):
+    """Durable hosted asset registered for a render output or ingest transform rendition."""
+
+    __tablename__ = "serve_assets"
+    __table_args__ = (
+        Index("ix_serve_assets_tenant_created", "tenant_id", "created_at"),
+        Index("ix_serve_assets_tenant_job", "tenant_id", "job_id"),
+        Index("ix_serve_assets_expires_at", "expires_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="SET NULL", name="fk_serve_assets_job_id")
+    )
+    upload_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("uploads.id", ondelete="SET NULL", name="fk_serve_assets_upload_id")
+    )
+    kind: Mapped[str] = mapped_column(String(32))  # render, cfr_proxy, audio, thumbnail, contact_sheet, artifact
+    filename: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(100))
+    storage_backend: Mapped[str] = mapped_column(String(16), default="local", server_default="local")
+    storage_key: Mapped[str] = mapped_column(String(1024))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    sha256: Mapped[str] = mapped_column(String(64))
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    fps: Mapped[float | None] = mapped_column(Float)
+    video_codec: Mapped[str | None] = mapped_column(String(32))
+    audio_codec: Mapped[str | None] = mapped_column(String(32))
+    cdn_url: Mapped[str | None] = mapped_column(String(2048))
+    retention_ttl_s: Mapped[int | None] = mapped_column(Integer)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TenantDestination(Base):
+    """Tenant-owned external delivery destination with credentials sealed by tenant_secrets."""
+
+    __tablename__ = "tenant_destinations"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_tenant_destinations_tenant_name"),
+        Index("ix_tenant_destinations_tenant_created", "tenant_id", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(24))  # s3, r2, gcs, azure_blob, mux, vimeo, http_push
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    credentials_sealed: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DestinationDelivery(Base):
+    """Durable, retryable delivery receipt for pushing a finished render to a tenant destination."""
+
+    __tablename__ = "destination_deliveries"
+    __table_args__ = (
+        Index("ix_destination_deliveries_due", "status", "next_attempt_at"),
+        Index("ix_destination_deliveries_tenant_job", "tenant_id", "job_id"),
+        Index("ix_destination_deliveries_dest_created", "destination_id", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    destination_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenant_destinations.id", ondelete="CASCADE"))
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
+    serve_asset_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("serve_assets.id", ondelete="SET NULL", name="fk_destination_deliveries_serve_asset_id")
+    )
+    source_file: Mapped[str] = mapped_column(String(200))
+    remote_key: Mapped[str | None] = mapped_column(String(1024))
+    remote_url: Mapped[str | None] = mapped_column(String(2048))
+    status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_status_code: Mapped[int | None] = mapped_column(Integer)
+    last_error: Mapped[str | None] = mapped_column(String(300))
+    receipt: Mapped[dict | None] = mapped_column(JSON)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

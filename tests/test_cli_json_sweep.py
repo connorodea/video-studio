@@ -856,6 +856,60 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
     if path == "/v1/billing/status":
         return httpx.Response(200, json={"tenant_id": "t1", "plan": "pro", "status": "active", "active": True})
 
+    # Ingest transforms, Serve assets, and tenant destinations
+    if path == "/v1/ingest/transforms":
+        return httpx.Response(
+            201,
+            json={
+                "source": {"upload_id": "u1", "filename": "clip.mp4", "size_bytes": 1000},
+                "assets": [{"id": "sa1", "kind": "cfr_proxy", "filename": "clip_proxy.mp4", "size_bytes": 500}],
+            },
+        )
+    if path == "/v1/serve/assets":
+        return httpx.Response(
+            200,
+            json=[{"id": "sa1", "kind": "render", "filename": "output.mp4", "size_bytes": 1000}],
+        )
+    if path.startswith("/v1/serve/assets/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={"id": "sa1", "kind": "render", "filename": "output.mp4", "size_bytes": 1000},
+        )
+    if path.startswith("/v1/serve/renders/"):
+        return httpx.Response(
+            200,
+            json={"render_id": "r1", "job_status": "succeeded", "assets": [], "deliveries": []},
+        )
+    if path == "/v1/destinations":
+        if method == "POST":
+            return httpx.Response(
+                201,
+                json={"id": "d1", "name": "prod-s3", "kind": "s3", "config": {"bucket": "b"}, "enabled": True},
+            )
+        return httpx.Response(
+            200,
+            json=[{"id": "d1", "name": "prod-s3", "kind": "s3", "config": {"bucket": "b"}, "enabled": True}],
+        )
+    if path.startswith("/v1/destinations/deliveries/"):
+        return httpx.Response(
+            200,
+            json={"id": "dl1", "destination_id": "d1", "job_id": "j1", "status": "delivered", "attempts": 1},
+        )
+    if path.startswith("/v1/destinations/") and path.endswith("/deliveries"):
+        return httpx.Response(
+            200,
+            json=[{"id": "dl1", "destination_id": "d1", "job_id": "j1", "status": "delivered", "attempts": 1}],
+        )
+    if path.startswith("/v1/destinations/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={"id": "d1", "name": "prod-s3", "kind": "s3", "config": {"bucket": "b"}, "enabled": True},
+        )
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -1380,6 +1434,34 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ),
     ("billing status", lambda f: ["billing", "status", "--json"]),
     ("billing plans", lambda f: ["billing", "plans", "--json"]),
+    # Ingest transforms, Serve asset registry, and tenant destinations
+    ("ingest transform", lambda f: ["ingest", "transform", "--upload-id", "u1", "--cfr-proxy", "--json"]),
+    ("serve list", lambda f: ["serve", "list", "--json"]),
+    ("serve show", lambda f: ["serve", "show", "sa1", "--json"]),
+    ("serve render", lambda f: ["serve", "render", "r1", "--json"]),
+    ("serve delete", lambda f: ["serve", "delete", "sa1", "--yes", "--json"]),
+    ("destinations list", lambda f: ["destinations", "list", "--json"]),
+    (
+        "destinations create",
+        lambda f: [
+            "destinations",
+            "create",
+            "prod-s3",
+            "--kind",
+            "s3",
+            "--bucket",
+            "b",
+            "--credentials",
+            '{"access_key_id":"a","secret_access_key":"b"}',
+            "--json",
+        ],
+    ),
+    ("destinations show", lambda f: ["destinations", "show", "d1", "--json"]),
+    ("destinations update", lambda f: ["destinations", "update", "d1", "--no-enabled", "--json"]),
+    ("destinations delete", lambda f: ["destinations", "delete", "d1", "--yes", "--json"]),
+    ("destinations deliveries", lambda f: ["destinations", "deliveries", "d1", "--json"]),
+    ("destinations delivery", lambda f: ["destinations", "delivery", "dl1", "--json"]),
+    ("destinations retry", lambda f: ["destinations", "retry", "dl1", "--json"]),
 ]
 
 
