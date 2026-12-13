@@ -697,11 +697,17 @@ def test_mp4_loudnorm_and_video_background_waveform_render(tmp_path: Path) -> No
     assert rep_unnorm.loudness is not None
     assert rep_unnorm.loudness.passed is False
 
-    # Normalize the MP4 audio stream directly (-c:v copy -c:a aac) into a new MP4.
+    # Normalize the MP4 audio stream directly (-c:v copy -c:a aac) into a new MP4 and preserve container duration.
+    before_probe = ap._probe_json(unnorm_mp4)
+    before_video = next(s for s in before_probe["streams"] if s["codec_type"] == "video")
     norm_mp4 = tmp_path / "norm_direct.mp4"
     mp4_res = ap.normalize_loudness(unnorm_mp4, norm_mp4)
     assert mp4_res.passed is True
     assert -15.0 <= mp4_res.after.input_i <= -13.0
+    after_probe = ap._probe_json(norm_mp4)
+    after_video = next(s for s in after_probe["streams"] if s["codec_type"] == "video")
+    assert int(after_video["nb_frames"]) == int(before_video["nb_frames"])
+    assert abs(float(after_probe["format"]["duration"]) - float(before_video["duration"])) < 0.02
 
     # Render waveform overlay composited on top of the MP4 video background.
     over_video_mp4 = tmp_path / "over_video.mp4"

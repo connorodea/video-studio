@@ -435,6 +435,29 @@ def _audio_output_args(dst_path: Path, sample_rate: int) -> list[str]:
     raise AudioPolishError(f"unsupported audio polish output format: {dst_path.suffix}")
 
 
+def _video_stream_duration_s_from_probe(probe_data: dict[str, Any]) -> float | None:
+    """Return the first video stream's duration in seconds from an ffprobe dict, if positive and finite."""
+    for stream in probe_data.get("streams") or ():
+        if stream.get("codec_type") != "video":
+            continue
+        try:
+            dur = float(stream.get("duration"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(dur) and dur > 0:
+            return dur
+    return None
+
+
+def _video_stream_duration_s(src_path: Path, *, timeout_s: int) -> float | None:
+    """Return the first video stream's duration in seconds when `src_path` has a video track."""
+    try:
+        probe_data = _probe_json(src_path, timeout_s=min(timeout_s, 60))
+    except AudioPolishError:
+        return None
+    return _video_stream_duration_s_from_probe(probe_data)
+
+
 def _encode_with_af(
     src_path: Path,
     out_path: Path,
@@ -442,8 +465,19 @@ def _encode_with_af(
     af: str,
     sample_rate: int,
     timeout_s: int,
+    max_audio_duration_s: float | None = None,
 ) -> None:
     encode_args = _audio_output_args(out_path, sample_rate)
+    effective_af = af
+    if out_path.suffix.lower() in (".mp4", ".mov"):
+        clamp_s = (
+            max_audio_duration_s
+            if max_audio_duration_s is not None
+            else _video_stream_duration_s(src_path, timeout_s=timeout_s)
+        )
+        if clamp_s is not None and math.isfinite(clamp_s) and clamp_s > 0:
+            # Prevent loudnorm resampling/lookahead and AAC padding from stretching audio past the copied video track.
+            effective_af = f"{af},atrim=0:{clamp_s:.6f}"
     _run_media_cmd(
         [
             _binary("ffmpeg"),
@@ -456,7 +490,7 @@ def _encode_with_af(
             str(src_path),
             *_FFMPEG_THREADS,
             "-af",
-            af,
+            effective_af,
             *encode_args,
             str(out_path),
         ],
@@ -478,6 +512,8 @@ def _remux_processed_audio(
         probe_data = _probe_json(src_path, timeout_s=min(timeout_s, 60))
         has_video = any(s.get("codec_type") == "video" for s in probe_data.get("streams") or ())
         if has_video:
+            video_dur = _video_stream_duration_s_from_probe(probe_data)
+            af_args = ["-af", f"atrim=0:{video_dur:.6f}"] if video_dur is not None else []
             _run_media_cmd(
                 [
                     _binary("ffmpeg"),
@@ -497,6 +533,7 @@ def _remux_processed_audio(
                     "-map",
                     "1:a:0",
                     *_FFMPEG_THREADS,
+                    *af_args,
                     "-c:v",
                     "copy",
                     "-c:a",
@@ -534,6 +571,9 @@ def normalize_loudness(
     checked_src = _require_input_file(src_path)
     dst = Path(dst_path)
     _audio_output_args(dst, sample_rate)
+    video_dur = (
+        _video_stream_duration_s(checked_src, timeout_s=timeout_s) if dst.suffix.lower() in (".mp4", ".mov") else None
+    )
 
     before = measure_loudness(
         checked_src,
@@ -544,7 +584,14 @@ def normalize_loudness(
     )
     if before.is_silent:
         with _atomic_sibling_path(dst) as tmp_out:
-            _encode_with_af(checked_src, tmp_out, af="anull", sample_rate=sample_rate, timeout_s=timeout_s)
+            _encode_with_af(
+                checked_src,
+                tmp_out,
+                af="anull",
+                sample_rate=sample_rate,
+                timeout_s=timeout_s,
+                max_audio_duration_s=video_dur,
+            )
         after_silent = measure_loudness(
             dst,
             target_i=target_i,
@@ -567,7 +614,14 @@ def normalize_loudness(
         f":offset={before.target_offset:.4f}:linear=true"
     )
     with _atomic_sibling_path(dst) as tmp_out:
-        _encode_with_af(checked_src, tmp_out, af=af_linear, sample_rate=sample_rate, timeout_s=timeout_s)
+        _encode_with_af(
+            checked_src,
+            tmp_out,
+            af=af_linear,
+            sample_rate=sample_rate,
+            timeout_s=timeout_s,
+            max_audio_duration_s=video_dur,
+        )
         after = measure_loudness(
             tmp_out,
             target_i=target_i,
@@ -577,7 +631,14 @@ def normalize_loudness(
         )
         if not after.is_silent and not after.within_tolerance(target_i, tolerance_lu):
             af_dynamic = f"loudnorm=I={target_i:.2f}:TP={target_tp:.2f}:LRA={target_lra:.2f}:linear=false"
-            _encode_with_af(checked_src, tmp_out, af=af_dynamic, sample_rate=sample_rate, timeout_s=timeout_s)
+            _encode_with_af(
+                checked_src,
+                tmp_out,
+                af=af_dynamic,
+                sample_rate=sample_rate,
+                timeout_s=timeout_s,
+                max_audio_duration_s=video_dur,
+            )
             after = measure_loudness(
                 tmp_out,
                 target_i=target_i,
@@ -590,7 +651,14 @@ def normalize_loudness(
             tp_linear = min(0.99, 10.0 ** (target_tp / 20.0))
             with _atomic_sibling_path(tmp_out) as trimmed_tmp:
                 af_trim = f"volume={delta_db:.4f}dB,alimiter=limit={tp_linear:.6f}:level=disabled"
-                _encode_with_af(tmp_out, trimmed_tmp, af=af_trim, sample_rate=sample_rate, timeout_s=timeout_s)
+                _encode_with_af(
+                    tmp_out,
+                    trimmed_tmp,
+                    af=af_trim,
+                    sample_rate=sample_rate,
+                    timeout_s=timeout_s,
+                    max_audio_duration_s=video_dur,
+                )
             after = measure_loudness(
                 tmp_out,
                 target_i=target_i,
