@@ -2713,3 +2713,38 @@ class Client:
     def export_files(self, job_id: str) -> dict:
         """Return signed download URLs and TTL for a succeeded job (including captions.vtt, GIF, green-screen)."""
         return self._check(self._get(f"/v1/jobs/{quote(str(job_id), safe='')}/files"))
+
+    # ---------- Post analytics sync & experiment metrics (VS-09-002) ----------
+
+    def post_analytics(self, *, days: int = 30, platform: str | None = None) -> dict:
+        """Per-post views, watch time, engagement, and honest CTR across YouTube, TikTok, and Instagram."""
+        params: dict[str, object] = {"days": days}
+        if platform is not None:
+            params["platform"] = platform
+        return self._check(self._get("/v1/analytics/posts", params=params))
+
+    def post_analytics_item(self, publication_id: str, *, days: int = 30) -> dict:
+        """Aggregated and daily metrics for one published post owned by this tenant."""
+        return self._check(
+            self._get(f"/v1/analytics/posts/{quote(str(publication_id), safe='')}", params={"days": days})
+        )
+
+    def sync_post_analytics(self, body: dict) -> dict:
+        """Pull daily metrics from YouTube/TikTok/Instagram for this tenant's published posts."""
+        return self._check(self.http.post("/v1/analytics/posts/sync", json=body))
+
+    def experiment_publications(self, experiment_id: str) -> dict:
+        """List published posts linked to an experiment's variants with their synced metrics."""
+        return self._check(self._get(f"/v1/experiments/{quote(str(experiment_id), safe='')}/publications"))
+
+    def bind_experiment_publication(self, experiment_id: str, body: dict) -> dict:
+        """Bind a tenant publication to one variant of an A/B experiment."""
+        return self._check(
+            self.http.post(f"/v1/experiments/{quote(str(experiment_id), safe='')}/publications", json=body)
+        )
+
+    def sync_experiment_analytics(self, experiment_id: str, body: dict) -> dict:
+        """Pull platform analytics for an experiment's published variants into A/B observations."""
+        return self._check(
+            self.http.post(f"/v1/experiments/{quote(str(experiment_id), safe='')}/sync-analytics", json=body)
+        )

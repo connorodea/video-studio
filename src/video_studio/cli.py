@@ -58,6 +58,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "audio",
     "media",
     "exports",
+    "post_analytics",
 )
 # fmt: on
 
@@ -1568,6 +1569,24 @@ def _stats(args: argparse.Namespace) -> int:
         for name, v in sorted(s["by_template"].items()):
             by.add_row(name, str(v["jobs"]), str(v["succeeded"]), f"{v['rendered_seconds']:.0f}")
         console.print(by)
+        posts = s.get("posts") or []
+        if posts:
+            pt = Table(title="Published posts")
+            for col in ("publication", "platform", "views", "watch s", "likes", "engagement", "ctr"):
+                pt.add_column(col)
+            for p in posts:
+                eng = "n/a" if p.get("engagement_rate") is None else f"{p['engagement_rate']:.1%}"
+                ctr = "n/a" if p.get("ctr") is None else f"{p['ctr']:.1%}"
+                pt.add_row(
+                    str(p["publication_id"]),
+                    str(p["platform"]),
+                    str(p.get("views", 0)),
+                    f"{float(p.get('watch_seconds', 0.0)):.1f}",
+                    str(p.get("likes", 0)),
+                    eng,
+                    ctr,
+                )
+            console.print(pt)
 
     cli_output.emit(s, _render_human, args=args)
     return 0

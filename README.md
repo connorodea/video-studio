@@ -219,6 +219,7 @@ uv run video-studio webhooks secret show                  # webhook signing secr
 uv run video-studio channels list                         # channel profiles: list | show | create | edit | version | credential
 uv run video-studio publications list                     # YouTube publications: list | show | create | edit | submit | approve | cancel
 uv run video-studio social accounts list --channel <id>   # TikTok & Instagram Reels publishing: accounts | post (docs/PUBLICATIONS.md)
+uv run video-studio post-analytics stats --json           # post analytics sync (YouTube/TikTok/Instagram) into experiments & stats: stats | show | sync | bind | list-experiment | sync-experiment
 uv run video-studio scorecard show <job_id> --json        # quality scorecard & publish gate: show | run | verdict
 uv run video-studio illustrated styles --json             # 16:9 illustrated explainers: styles | style | plan | validate | character-check | contact-sheet | render | list | show
 uv run video-studio style-bible list                      # versioned style bibles: create | list | show | edit | use | delete

@@ -1687,3 +1687,23 @@ video-studio export <job_id> --preset portrait45 --fps 60 --gif --greenscreen-ca
 - `60` fps exports require a paid plan (`pro` or `business`); `free` plan tenants receive HTTP `403` (exit code `3`).
 - Another tenant's job ID always returns HTTP `404` (exit code `4`) across both `exports create` and `exports files`.
 - Every `exports` command calls the live HTTP API via `Client`, supports `--json` (single JSON document on stdout, structured error JSON on stderr), never prompts non-interactively, and returns semantic non-zero exit codes on error.
+
+## Post analytics (`video-studio post-analytics`)
+
+Pull published post metrics from YouTube Analytics API v2, TikTok, and Instagram into A/B experiments and per-post stats over the HTTP API (`/v1/analytics/posts*`, `/v1/experiments/{id}/publications`, `/v1/experiments/{id}/sync-analytics`):
+
+```bash
+video-studio post-analytics stats [--days 30] [--platform youtube|tiktok|instagram] [--json]
+video-studio post-analytics show <publication_id> [--days 30] [--json]
+video-studio post-analytics sync --dry-run [--days 30] [--platform youtube] [--json]
+video-studio post-analytics sync --yes [--start-date 2026-12-01 --end-date 2026-12-13] [--publication-id <pub_id>] [--fail-fast] [--json]
+video-studio post-analytics bind <experiment_id> --publication <pub_id> --variant A [--json]
+video-studio post-analytics list-experiment <experiment_id> [--json]
+video-studio post-analytics sync-experiment <experiment_id> --dry-run [--json]
+video-studio post-analytics sync-experiment <experiment_id> --yes [--days 30] [--platform youtube] [--fail-fast] [--json]
+```
+
+- Live pulls (`sync`, `sync-experiment`) require explicit `--yes` to authorize external platform API calls (or `--dry-run` to preview eligible publications without network requests). Missing both exits with code `2` without prompting.
+- Synced metrics update daily snapshots idempotently (`source="auto_sync"`) while leaving manual observations (`video-studio experiment record`) untouched.
+- Honest CTR: `ctr` is computed strictly from real impression-backed platform rows and is `null` (`n/a`) whenever a platform omits impressions.
+- Another tenant's experiment or publication ID always returns HTTP `404` (exit code `4`).

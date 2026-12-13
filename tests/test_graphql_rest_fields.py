@@ -25,7 +25,17 @@ from video_studio.gql.agent_runs import AgentConversation, AgentQuery, AgentRun,
 from video_studio.gql.assets import Asset
 from video_studio.gql.channels import Channel, ChannelQuery, Publication
 from video_studio.gql.jobs import Job
-from video_studio.gql.usage import Account, AgentCosts, AgentNote, UsageQuery
+from video_studio.gql.usage import (
+    Account,
+    AgentCosts,
+    AgentNote,
+    ExperimentPublicationBinding,
+    ExperimentPublications,
+    PostAnalyticsSummary,
+    PostAnalyticsSyncResult,
+    PublicationAnalyticsDetail,
+    UsageQuery,
+)
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -362,3 +372,117 @@ def test_account_costs_and_note_ignore_extra_rest_fields(monkeypatch: pytest.Mon
 
     note = AgentNote.of(FutureNoteOut(id=uuid.uuid4(), text="short", source="user", run_id=None, created_at=NOW))
     assert note.text == "short"
+
+
+def test_post_analytics_graphql_types_ignore_extra_rest_fields():
+    totals = {
+        "views": 250,
+        "watch_seconds": 1200.0,
+        "avg_watch_s": 4.8,
+        "likes": 25,
+        "comments": 4,
+        "shares": 2,
+        "impressions": 1000,
+        "ctr": 0.25,
+        "engagement_rate": 0.124,
+        "future_metric": 999,
+    }
+    post = {
+        "publication_id": str(uuid.uuid4()),
+        "platform": "youtube",
+        "external_post_id": "yt_123",
+        "post_url": None,
+        "job_id": str(uuid.uuid4()),
+        "experiment_id": str(uuid.uuid4()),
+        "variant_key": "A",
+        "title": "Hook A",
+        "state": "published",
+        "last_synced_at": NOW.isoformat(),
+        "last_sync_error": None,
+        **totals,
+    }
+    summary = PostAnalyticsSummary.of(
+        {
+            "window_days": 30,
+            "platform": "youtube",
+            "posts": [post],
+            "totals": totals,
+            "by_platform": {"youtube": totals},
+            "daily": [],
+            "future_summary": True,
+        }
+    )
+    assert summary.totals.views == 250 and summary.posts[0].ctr == 0.25
+
+    detail = PublicationAnalyticsDetail.of(
+        {
+            "window_days": 30,
+            "publication_id": post["publication_id"],
+            "platform": "youtube",
+            "external_post_id": "yt_123",
+            "post_url": None,
+            "job_id": post["job_id"],
+            "experiment_id": post["experiment_id"],
+            "variant_key": "A",
+            "title": "Hook A",
+            "state": "published",
+            "last_synced_at": NOW.isoformat(),
+            "last_sync_error": None,
+            "totals": totals,
+            "daily": [],
+            "future_detail": "ok",
+        }
+    )
+    assert detail.totals.impressions == 1000
+
+    exp_pubs = ExperimentPublications.of(
+        {"experiment_id": post["experiment_id"], "publications": [post], "synced_post_totals": totals, "extra": 1}
+    )
+    assert len(exp_pubs.publications) == 1
+
+    binding = ExperimentPublicationBinding.of(
+        {
+            "publication_id": post["publication_id"],
+            "experiment_id": post["experiment_id"],
+            "variant_key": "A",
+            "platform": "youtube",
+            "external_post_id": "yt_123",
+            "post_url": None,
+            "job_id": post["job_id"],
+            "title": "Hook A",
+            "state": "published",
+            "last_synced_at": None,
+            "last_sync_error": None,
+            "extra_bind": True,
+        }
+    )
+    assert binding.variant_key == "A"
+
+    sync_res = PostAnalyticsSyncResult.of(
+        {
+            "dry_run": False,
+            "start_date": "2026-12-01",
+            "end_date": "2026-12-13",
+            "targeted_count": 1,
+            "synced_count": 1,
+            "failed_count": 0,
+            "experiment_id": post["experiment_id"],
+            "targets": [],
+            "outcomes": [
+                {
+                    "publication_id": post["publication_id"],
+                    "platform": "youtube",
+                    "external_post_id": "yt_123",
+                    "experiment_id": post["experiment_id"],
+                    "variant_key": "A",
+                    "ok": True,
+                    "synced_days": 2,
+                    "error": None,
+                    "future_outcome": "x",
+                }
+            ],
+            "experiment": {"id": post["experiment_id"]},
+            "extra_top": 42,
+        }
+    )
+    assert sync_res.synced_count == 1 and sync_res.outcomes[0].synced_days == 2

@@ -367,8 +367,127 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
         return httpx.Response(201, json={"secret": "whsec_new", "created_at": "2026-12-10T00:00:00Z"})
 
     # Experiments, Analytics, Recommendation, Templates, Transitions, Voices, Caption Styles, Visuals
+    if path.startswith("/v1/experiments/") and path.endswith("/publications"):
+        if method == "POST":
+            return httpx.Response(
+                201,
+                json={
+                    "publication_id": "33333333-3333-4333-8333-333333333333",
+                    "experiment_id": "44444444-4444-4444-8444-444444444444",
+                    "variant_key": "A",
+                    "platform": "youtube",
+                    "external_post_id": "yt_abc123",
+                    "post_url": None,
+                    "job_id": job_obj["id"],
+                    "title": "Tides A",
+                    "state": "published",
+                    "last_synced_at": None,
+                    "last_sync_error": None,
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "experiment_id": "44444444-4444-4444-8444-444444444444",
+                "publications": [],
+                "synced_post_totals": {
+                    "views": 0,
+                    "watch_seconds": 0.0,
+                    "avg_watch_s": None,
+                    "likes": 0,
+                    "comments": 0,
+                    "shares": 0,
+                    "impressions": None,
+                    "ctr": None,
+                    "engagement_rate": None,
+                    "by_variant": {},
+                },
+            },
+        )
+    if path.startswith("/v1/experiments/") and path.endswith("/sync-analytics"):
+        return httpx.Response(
+            200,
+            json={
+                "experiment_id": "44444444-4444-4444-8444-444444444444",
+                "dry_run": True,
+                "start_date": "2026-11-13",
+                "end_date": "2026-12-13",
+                "targeted_count": 0,
+                "synced_count": 0,
+                "failed_count": 0,
+                "targets": [],
+                "outcomes": [],
+                "experiment": exp_obj,
+            },
+        )
     if path == "/v1/experiments" or path.startswith("/v1/experiments/"):
         return httpx.Response(200, json=exp_obj)
+    if path == "/v1/analytics/posts/sync":
+        return httpx.Response(
+            200,
+            json={
+                "dry_run": True,
+                "start_date": "2026-11-13",
+                "end_date": "2026-12-13",
+                "targeted_count": 0,
+                "synced_count": 0,
+                "failed_count": 0,
+                "targets": [],
+                "outcomes": [],
+            },
+        )
+    if path.startswith("/v1/analytics/posts/"):
+        return httpx.Response(
+            200,
+            json={
+                "window_days": 30,
+                "publication_id": "33333333-3333-4333-8333-333333333333",
+                "platform": "youtube",
+                "external_post_id": "yt_abc123",
+                "post_url": None,
+                "job_id": job_obj["id"],
+                "experiment_id": None,
+                "variant_key": None,
+                "title": "Tides A",
+                "state": "published",
+                "last_synced_at": None,
+                "last_sync_error": None,
+                "totals": {
+                    "views": 100,
+                    "watch_seconds": 450.0,
+                    "avg_watch_s": 4.5,
+                    "likes": 10,
+                    "comments": 2,
+                    "shares": 1,
+                    "impressions": 500,
+                    "ctr": 0.2,
+                    "engagement_rate": 0.13,
+                },
+                "daily": [],
+            },
+        )
+    if path == "/v1/analytics/posts":
+        return httpx.Response(
+            200,
+            json={
+                "window_days": 30,
+                "platform": None,
+                "posts": [],
+                "totals": {
+                    "views": 0,
+                    "watch_seconds": 0.0,
+                    "avg_watch_s": None,
+                    "likes": 0,
+                    "comments": 0,
+                    "shares": 0,
+                    "impressions": None,
+                    "ctr": None,
+                    "engagement_rate": None,
+                },
+                "by_platform": {},
+                "daily": [],
+            },
+        )
     if path == "/v1/analytics":
         return httpx.Response(
             200,
@@ -1301,6 +1420,33 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     (
         "social post schedule",
         lambda f: ["social", "post", "schedule", "p1", "--at", "2026-11-02T09:00:00-07:00", "--json"],
+    ),
+    ("post-analytics stats", lambda f: ["post-analytics", "stats", "--days", "14", "--json"]),
+    (
+        "post-analytics show",
+        lambda f: ["post-analytics", "show", "33333333-3333-4333-8333-333333333333", "--json"],
+    ),
+    ("post-analytics sync", lambda f: ["post-analytics", "sync", "--dry-run", "--json"]),
+    (
+        "post-analytics bind",
+        lambda f: [
+            "post-analytics",
+            "bind",
+            "44444444-4444-4444-8444-444444444444",
+            "--publication",
+            "33333333-3333-4333-8333-333333333333",
+            "--variant",
+            "A",
+            "--json",
+        ],
+    ),
+    (
+        "post-analytics list-experiment",
+        lambda f: ["post-analytics", "list-experiment", "44444444-4444-4444-8444-444444444444", "--json"],
+    ),
+    (
+        "post-analytics sync-experiment",
+        lambda f: ["post-analytics", "sync-experiment", "44444444-4444-4444-8444-444444444444", "--dry-run", "--json"],
     ),
     ("watch", lambda f: ["watch", "j1", "--json"]),
     ("show", lambda f: ["show", "j1", "--out", str(f["out"]), "--json"]),

@@ -185,6 +185,26 @@ scalar Date
 """Date with time (isoformat)"""
 scalar DateTime
 
+type ExperimentPublicationBinding {
+  publicationId: String!
+  experimentId: String!
+  variantKey: String!
+  platform: String!
+  externalPostId: String
+  postUrl: String
+  jobId: String
+  title: String!
+  state: String!
+  lastSyncedAt: String
+  lastSyncError: String
+}
+
+type ExperimentPublications {
+  experimentId: String!
+  publications: [PostAnalyticsItem!]!
+  syncedPostTotals: JSON!
+}
+
 """
 The `JSON` scalar type represents JSON values as specified by [ECMA-404](https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf).
 """
@@ -224,6 +244,77 @@ type Mutation {
   schedulePublication(id: UUID!, publishAt: DateTime): Publication!
   addAgentNote(text: String!): AgentNote!
   deleteAgentNote(id: UUID!): AgentNote!
+  bindExperimentPublication(experimentId: UUID!, publicationId: UUID!, variant: String!): ExperimentPublicationBinding!
+  syncPostAnalytics(days: Int! = 30, startDate: Date = null, endDate: Date = null, platform: String = null, publicationId: UUID = null, approveLivePull: Boolean! = false, dryRun: Boolean! = false, partialOk: Boolean! = true): PostAnalyticsSyncResult!
+  syncExperimentAnalytics(experimentId: UUID!, days: Int! = 30, startDate: Date = null, endDate: Date = null, platform: String = null, approveLivePull: Boolean! = false, dryRun: Boolean! = false, partialOk: Boolean! = true): PostAnalyticsSyncResult!
+}
+
+type PostAnalyticsItem {
+  publicationId: String!
+  platform: String!
+  externalPostId: String
+  postUrl: String
+  jobId: String
+  experimentId: String
+  variantKey: String
+  title: String!
+  state: String!
+  lastSyncedAt: String
+  lastSyncError: String
+  views: Int!
+  watchSeconds: Float!
+  avgWatchS: Float
+  likes: Int!
+  comments: Int!
+  shares: Int!
+  impressions: Int
+  ctr: Float
+  engagementRate: Float
+}
+
+type PostAnalyticsSummary {
+  windowDays: Int!
+  platform: String
+  posts: [PostAnalyticsItem!]!
+  totals: PostMetricsTotals!
+  byPlatform: JSON!
+  daily: JSON!
+}
+
+type PostAnalyticsSyncResult {
+  dryRun: Boolean!
+  startDate: String!
+  endDate: String!
+  targetedCount: Int!
+  syncedCount: Int!
+  failedCount: Int!
+  experimentId: String
+  targets: JSON!
+  outcomes: [PostSyncOutcome!]!
+  experiment: JSON
+}
+
+type PostMetricsTotals {
+  views: Int!
+  watchSeconds: Float!
+  avgWatchS: Float
+  likes: Int!
+  comments: Int!
+  shares: Int!
+  impressions: Int
+  ctr: Float
+  engagementRate: Float
+}
+
+type PostSyncOutcome {
+  publicationId: String!
+  platform: String!
+  externalPostId: String
+  experimentId: String
+  variantKey: String
+  ok: Boolean!
+  syncedDays: Int!
+  error: String
 }
 
 type ProviderCosts {
@@ -260,6 +351,23 @@ type Publication {
   updatedAt: DateTime!
 }
 
+type PublicationAnalyticsDetail {
+  windowDays: Int!
+  publicationId: String!
+  platform: String!
+  externalPostId: String
+  postUrl: String
+  jobId: String
+  experimentId: String
+  variantKey: String
+  title: String!
+  state: String!
+  lastSyncedAt: String
+  lastSyncError: String
+  totals: PostMetricsTotals!
+  daily: JSON!
+}
+
 type Query {
   job(id: UUID!): Job!
   jobs(limit: Int! = 20, before: DateTime = null): [Job!]!
@@ -280,6 +388,9 @@ type Query {
   account: Account!
   agentCosts(month: String = null): AgentCosts!
   agentNotes: [AgentNote!]!
+  postAnalytics(days: Int! = 30, platform: String = null): PostAnalyticsSummary!
+  publicationAnalytics(publicationId: UUID!, days: Int! = 30): PublicationAnalyticsDetail!
+  experimentPublications(experimentId: UUID!): ExperimentPublications!
 }
 
 scalar UUID

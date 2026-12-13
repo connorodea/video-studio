@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **396** `video-studio` commands.
+Auto-generated reference for all **402** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -99,6 +99,7 @@ Global flags work both before and after any subcommand.
 | [`model3d`](#model3d) | 3 | 3D modeling with Sculta (eval) and Three.js camera shots (shot) |
 | [`pilot`](#pilot) | 1 | [server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md) |
 | [`pilot-register`](#pilot-register) | 1 | [server] Register a verified pilot package as a job and a publication awaiting review |
+| [`post-analytics`](#post-analytics) | 6 | Pull YouTube, TikTok, and Instagram post metrics into A/B experiments and stats |
 | [`presets`](#presets) | 5 | Saved presets and brand kits: list, create, show, update, delete |
 | [`production`](#production) | 6 | Plan a video sequence with AI production agents |
 | [`publications`](#publications) | 9 | YouTube publications (docs/PUBLICATIONS.md): list, show, create, edit, submit, approve, cancel, ... |
@@ -3582,6 +3583,101 @@ video-studio pilot-register --tenant <tenant> --channel <channel> --package <pac
 | `--channel` | `string` | yes | — | — | channel profile slug (its config must match the package's) |
 | `--package` | `string` | yes | — | — | pilot job directory with package.json |
 | `--publish-at` | `string` | no | — | — | ISO time with offset; the video stays private until then |
+
+
+## post-analytics
+
+Pull YouTube, TikTok, and Instagram post metrics into A/B experiments and stats
+
+### `video-studio post-analytics bind`
+
+Bind a published post to an A/B experiment variant
+
+```bash
+video-studio post-analytics bind <experiment-id> --publication <publication> --variant A --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `experiment_id` | `string` | yes | — | — | experiment UUID |
+| `--publication` | `string` | yes | — | — | publication UUID |
+| `--variant` | `string` | yes | — | `A`, `B`, `C`, `D` | experiment variant key (A-D) |
+
+### `video-studio post-analytics list-experiment`
+
+List published posts linked to an experiment and their metrics
+
+```bash
+video-studio post-analytics list-experiment <experiment-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `experiment_id` | `string` | yes | — | — | experiment UUID |
+
+### `video-studio post-analytics show`
+
+Show aggregated and daily metrics for one published post
+
+```bash
+video-studio post-analytics show <publication-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `publication_id` | `string` | yes | — | — | publication UUID |
+| `--days` | `integer` | no | `30` | — | lookback window in days (1-365) |
+
+### `video-studio post-analytics stats`
+
+Show per-post views, watch time, engagement, and honest CTR
+
+```bash
+video-studio post-analytics stats --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--days` | `integer` | no | `30` | — | lookback window in days (1-365) |
+| `--platform` | `string` | no | — | `youtube`, `tiktok`, `instagram` | filter to one platform |
+
+### `video-studio post-analytics sync`
+
+Pull daily post metrics from connected platforms (requires --yes or --dry-run)
+
+```bash
+video-studio post-analytics sync --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--days` | `integer` | no | `30` | — | lookback window in days when --start-date is omitted (1-365) |
+| `--start-date` | `string` | no | — | — | inclusive UTC start date (YYYY-MM-DD) |
+| `--end-date` | `string` | no | — | — | inclusive UTC end date (YYYY-MM-DD) |
+| `--platform` | `string` | no | — | `youtube`, `tiktok`, `instagram` | only sync posts on this platform |
+| `--publication-id` | `string` | no | — | — | only sync one publication UUID |
+| `--dry-run` | `boolean` | no | `false` | — | preview sync targets without calling external platform APIs |
+| `--yes` | `boolean` | no | `false` | — | approve live calls to external platform analytics APIs |
+| `--fail-fast` | `boolean` | no | `false` | — | abort immediately on the first platform error |
+
+### `video-studio post-analytics sync-experiment`
+
+Pull platform metrics for an experiment's published variants into A/B observations
+
+```bash
+video-studio post-analytics sync-experiment <experiment-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `experiment_id` | `string` | yes | — | — | experiment UUID |
+| `--days` | `integer` | no | `30` | — | lookback window in days when --start-date is omitted (1-365) |
+| `--start-date` | `string` | no | — | — | inclusive UTC start date (YYYY-MM-DD) |
+| `--end-date` | `string` | no | — | — | inclusive UTC end date (YYYY-MM-DD) |
+| `--platform` | `string` | no | — | `youtube`, `tiktok`, `instagram` | only sync posts on this platform |
+| `--dry-run` | `boolean` | no | `false` | — | preview sync targets without calling external platform APIs |
+| `--yes` | `boolean` | no | `false` | — | approve live calls to external platform analytics APIs |
+| `--fail-fast` | `boolean` | no | `false` | — | abort immediately on the first platform error |
 
 
 ## presets
