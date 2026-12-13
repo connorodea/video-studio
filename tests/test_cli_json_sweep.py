@@ -665,6 +665,68 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
         if method == "DELETE":
             return httpx.Response(204)
         return httpx.Response(200, json=draft_obj)
+    dialogue_obj = {
+        "id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        "mode": "dialogue",
+        "topic": "Ocean tides",
+        "title": "Ocean tides",
+        "speakers": [
+            {"id": "host", "name": "Host", "voice": "en-us+f3", "speed": 1.0, "role": "host", "accent_color": None},
+            {"id": "guest", "name": "Guest", "voice": "en-gb+m3", "speed": 1.0, "role": "guest", "accent_color": None},
+        ],
+        "turns": [
+            {
+                "speaker": "host",
+                "text": "Welcome to the podcast.",
+                "visual_note": None,
+                "pause_ms": 0,
+                "source_ids": [],
+            },
+            {"speaker": "guest", "text": "Glad to be here.", "visual_note": None, "pause_ms": 0, "source_ids": []},
+        ],
+        "sources": [],
+        "description": "Ocean tides\n",
+        "provider": "dialogue_deterministic",
+        "job_id": None,
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+    }
+    if path == "/v1/dialogues/voices":
+        return httpx.Response(
+            200,
+            json={
+                "tts_provider": "espeak",
+                "default_dialogue_speakers": dialogue_obj["speakers"],
+                "default_news_speakers": dialogue_obj["speakers"],
+                "voices": [
+                    {
+                        "id": "en-us+f3",
+                        "name": "US Female",
+                        "language": "en-us",
+                        "language_name": "American English",
+                        "gender": "female",
+                    },
+                    {
+                        "id": "en-gb+m3",
+                        "name": "UK Male",
+                        "language": "en-gb",
+                        "language_name": "British English",
+                        "gender": "male",
+                    },
+                ],
+                "consent_required_prefixes": ["voicebox:"],
+            },
+        )
+    if path == "/v1/dialogues":
+        return httpx.Response(
+            201 if method == "POST" else 200, json=dialogue_obj if method == "POST" else [dialogue_obj]
+        )
+    if path.startswith("/v1/dialogues/"):
+        if path.endswith("/render"):
+            return httpx.Response(202, json=job_obj)
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json=dialogue_obj)
     if path == "/v1/presets":
         return httpx.Response(200, json=[preset_obj] if method == "GET" else preset_obj)
     if path.startswith("/v1/presets/"):
@@ -2085,6 +2147,19 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("drafts edit", lambda f: ["drafts", "edit", "d1", "--title", "New Title", "--json"]),
     ("drafts delete", lambda f: ["drafts", "delete", "d1", "--yes", "--json"]),
     ("drafts render", lambda f: ["drafts", "render", "d1", "--json"]),
+    ("dialogues voices", lambda f: ["dialogues", "voices", "--json"]),
+    ("dialogues create", lambda f: ["dialogues", "create", "Ocean tides", "--json"]),
+    ("dialogues list", lambda f: ["dialogues", "list", "--json"]),
+    ("dialogues show", lambda f: ["dialogues", "show", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "--json"]),
+    (
+        "dialogues edit",
+        lambda f: ["dialogues", "edit", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "--title", "New Title", "--json"],
+    ),
+    ("dialogues delete", lambda f: ["dialogues", "delete", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "--yes", "--json"]),
+    (
+        "dialogues render",
+        lambda f: ["dialogues", "render", "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "--no-wait", "--json"],
+    ),
     ("uploads list", lambda f: ["uploads", "list", "--json"]),
     ("uploads show", lambda f: ["uploads", "show", "u1", "--json"]),
     ("uploads add", lambda f: ["uploads", "add", str(f["wav"]), "--json"]),

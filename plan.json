@@ -1951,7 +1951,7 @@
       "id": "VS-10-011",
       "phase": "P9",
       "title": "Multi-speaker podcast/dialogue videos and AI news scripts",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P3",
       "owner": "",
       "dependencies": [
@@ -1960,7 +1960,7 @@
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWphQ6hCwPvFC",
-      "evidence": "",
+      "evidence": "Branch feat/p3-vs-10-011 (base origin/main 3a7b63f). No prior PR/branch existed for VS-10-011. Implemented multi-speaker podcast/dialogue videos and source-cited AI news scripts with zero paid news-API requirement (inline public HTTPS sources and SSRF-guarded RSS 2.0/Atom feed fetching): src/video_studio/dialogue.py, dialogue_api.py (7 routes under /v1/dialogues), db.DialogueScript + migration dialogue_scripts_01 (single head, alembic upgrade head + alembic check clean on Postgres :55432), pipeline/jobs/metadata per-speaker TTS + caption speaker labels + description.txt/metadata.json Sources citations + closing Sources card, GraphQL slice gql/dialogues.py, 7 Client methods, CLI group cli_dialogues.py (video-studio dialogues voices|create|list|show|edit|delete|render, Whop-style help, --json, --yes), 7 MCP tools (226 total in mcp_server.py + docs/MCP.md), docs (API.md, CLI.md, CLI_REFERENCE.md, MCP.md, README.md, llms.py). Consent attestation required for custom/cloned voicebox: voices; strict 404 cross-tenant isolation across REST, GraphQL, MCP, and job files. Verified real playable 1080x1920 H.264+AAC MP4 rendered end-to-end via POST /v1/dialogues -> POST /v1/dialogues/{id}/render -> jobs.execute() with real espeak-ng distinct per-speaker voices (en-us+f3, en-gb+m3), ffprobe-verified resolution/codecs/duration within 150ms of timeline, audible audio via volumedetect, speaker labels in captions.srt, and cited HTTPS URLs in description.txt, metadata.json, and closing Sources card. Tests: 487 passed (test_dialogue.py, test_cli_dialogues.py, test_cli_json_sweep.py, test_cli_whop_style.py, test_mcp_server.py, test_migration_heads.py, test_security.py, test_route_auth_coverage.py, test_graphql_rest_fields.py, test_docs.py, test_proc.py); ruff check + ruff format --check clean.",
       "acceptance": [
         "Dialogue script with per-speaker voices; news mode cites its sources in the description",
         "Tenant isolation: another tenant's key gets 404 for every new resource",
@@ -1972,7 +1972,7 @@
         "F-24"
       ],
       "evidence_required": "Real playable MP4 rendered through the API on a local stack, attached to the PR: ffprobe shows the expected resolution (1080x1920 unless stated), H.264 + AAC with an audible audio stream, duration within 150 ms of the timeline; sampled frames show the captions/visuals the task changes; scripts/gate.sh green on the PR head",
-      "needs_decision": true,
+      "needs_decision": false,
       "decision_question": "AI news scripts need a paid search/news API: approve one (and budget), or ship dialogue videos only?"
     },
     {

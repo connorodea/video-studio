@@ -230,6 +230,15 @@ RESEARCH_SOURCE_TOOLS = {
     "verify_research_claims",
     "check_research_originality",
 }
+DIALOGUE_TOOLS = {
+    "list_dialogue_voices",
+    "create_dialogue",
+    "list_dialogues",
+    "get_dialogue",
+    "update_dialogue",
+    "delete_dialogue",
+    "render_dialogue",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -256,6 +265,7 @@ TOOLS = (
     | POST_ANALYTICS_TOOLS
     | DEMO_CAPTURE_TOOLS
     | RESEARCH_SOURCE_TOOLS
+    | DIALOGUE_TOOLS
 )
 
 
@@ -982,3 +992,51 @@ def test_research_source_mcp_tools_delegate_to_client():
         _json(_call(server, "check_research_originality", title="Fresh", script_body="Unique text."))["passed"] is True
     )
     assert _json(_call(server, "delete_research_source", source_ref="s1"))["deleted"] is True
+
+
+@pytest.mark.db
+def test_dialogue_mcp_tools_end_to_end(client, make_tenant, monkeypatch):
+    import uuid
+
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    _, auth_a = make_tenant(f"mcp-dlg-a-{uuid.uuid4().hex[:8]}")
+    _, auth_b = make_tenant(f"mcp-dlg-b-{uuid.uuid4().hex[:8]}")
+    srv_a = _server(client, auth_a)
+    srv_b = _server(client, auth_b)
+
+    voices = _json(_call(srv_a, "list_dialogue_voices"))
+    assert len(voices["voices"]) >= 2
+
+    created = _json(
+        _call(
+            srv_a,
+            "create_dialogue",
+            topic="Ocean thermal energy briefing",
+            mode="news",
+            sources=[
+                {
+                    "title": "Deep Ocean Cooling Pilot Launches",
+                    "url": "https://news.example.com/ocean-cooling",
+                    "publisher": "Marine Science Wire",
+                    "published_at": "2026-11-11",
+                    "summary": "A pilot plant began testing deep-water heat exchangers.",
+                }
+            ],
+        )
+    )
+    did = created["id"]
+    assert created["mode"] == "news"
+    assert "https://news.example.com/ocean-cooling" in created["description"]
+
+    err_b = _call(srv_b, "get_dialogue", dialogue_id=did)
+    assert err_b.isError
+    assert "404" in err_b.content[0].text or "not_found" in err_b.content[0].text
+
+    updated = _json(_call(srv_a, "update_dialogue", dialogue_id=did, title="Ocean Cooling News Update"))
+    assert updated["title"] == "Ocean Cooling News Update"
+
+    job = _json(_call(srv_a, "render_dialogue", dialogue_id=did, template="bold", effects=False))
+    assert job["status"] == "queued"
+
+    deleted = _json(_call(srv_a, "delete_dialogue", dialogue_id=did))
+    assert deleted == {"deleted": True, "dialogue_id": did}

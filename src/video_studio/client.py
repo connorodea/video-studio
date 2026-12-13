@@ -3760,3 +3760,110 @@ class Client:
         if thresholds:
             body["thresholds"] = dict(thresholds)
         return self._check(self.http.post("/v1/research/originality/check", json=body))
+
+    # ---------- Multi-speaker podcast/dialogue & AI news scripts (VS-10-011) ----------
+
+    def dialogue_voices(self) -> dict:
+        """List valid speaker voices and default speaker presets for dialogue/news scripts."""
+        return self._check(self._get("/v1/dialogues/voices"))
+
+    def create_dialogue(
+        self,
+        topic: str,
+        *,
+        mode: str = "dialogue",
+        title: str | None = None,
+        speakers: list[dict] | None = None,
+        turns: list[dict] | None = None,
+        markup: str | None = None,
+        sources: list[dict] | None = None,
+        feed_urls: list[str] | None = None,
+        turn_count: int | None = None,
+    ) -> dict:
+        """Create a multi-speaker podcast/dialogue or source-cited AI news script (POST /v1/dialogues)."""
+        body: dict[str, object] = {"topic": topic, "mode": mode}
+        if title is not None:
+            body["title"] = title
+        if speakers is not None:
+            body["speakers"] = speakers
+        if turns is not None:
+            body["turns"] = turns
+        if markup is not None:
+            body["markup"] = markup
+        if sources is not None:
+            body["sources"] = sources
+        if feed_urls is not None:
+            body["feed_urls"] = feed_urls
+        if turn_count is not None:
+            body["turn_count"] = turn_count
+        return self._check(self.http.post("/v1/dialogues", json=body))
+
+    def dialogues(self, *, mode: str | None = None, limit: int = 50) -> list:
+        """List this tenant's dialogue/news scripts, newest first (GET /v1/dialogues)."""
+        params: dict[str, object] = {"limit": limit}
+        if mode is not None:
+            params["mode"] = mode
+        return self._check(self._get("/v1/dialogues", params=params))
+
+    def dialogue(self, dialogue_id: str) -> dict:
+        """Read one dialogue/news script by UUID (GET /v1/dialogues/{id})."""
+        return self._check(self._get(f"/v1/dialogues/{quote(str(dialogue_id), safe='')}"))
+
+    def update_dialogue(
+        self,
+        dialogue_id: str,
+        *,
+        title: str | None = None,
+        speakers: list[dict] | None = None,
+        turns: list[dict] | None = None,
+        markup: str | None = None,
+        sources: list[dict] | None = None,
+    ) -> dict:
+        """Edit a dialogue/news script before rendering (PATCH /v1/dialogues/{id})."""
+        body: dict[str, object] = {}
+        if title is not None:
+            body["title"] = title
+        if speakers is not None:
+            body["speakers"] = speakers
+        if turns is not None:
+            body["turns"] = turns
+        if markup is not None:
+            body["markup"] = markup
+        if sources is not None:
+            body["sources"] = sources
+        return self._check(self.http.patch(f"/v1/dialogues/{quote(str(dialogue_id), safe='')}", json=body))
+
+    def delete_dialogue(self, dialogue_id: str) -> None:
+        """Delete a dialogue/news script (DELETE /v1/dialogues/{id})."""
+        r = self.http.delete(f"/v1/dialogues/{quote(str(dialogue_id), safe='')}")
+        if r.status_code != 204:
+            self._check(r)
+
+    def render_dialogue(
+        self,
+        dialogue_id: str,
+        *,
+        template: str | None = None,
+        transition: str | None = None,
+        effects: bool | None = None,
+        visuals: str | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        show_speaker_labels: bool | None = None,
+    ) -> dict:
+        """Queue a multi-speaker video render job for a dialogue/news script (POST /v1/dialogues/{id}/render)."""
+        body: dict[str, object] = {}
+        for k, v in (
+            ("template", template),
+            ("transition", transition),
+            ("effects", effects),
+            ("visuals", visuals),
+            ("caption_style", caption_style),
+            ("caption_font", caption_font),
+            ("caption_emoji", caption_emoji),
+            ("show_speaker_labels", show_speaker_labels),
+        ):
+            if v is not None:
+                body[k] = v
+        return self._check(self.http.post(f"/v1/dialogues/{quote(str(dialogue_id), safe='')}/render", json=body))
