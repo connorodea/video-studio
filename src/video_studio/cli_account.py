@@ -38,17 +38,30 @@ def _account(args: argparse.Namespace) -> int:
     from rich.table import Table
 
     from video_studio import cli, cli_output
+    from video_studio.client import ClientError
 
-    acct = cli._client().account()
+    client = cli._client()
+    try:
+        acct = client.account()
+    except ClientError as exc:
+        if exc.status == 402 and hasattr(client, "billing_status"):
+            acct = client.billing_status()
+        else:
+            raise
     console = cli._console()
     if cli_output.is_json(args):
         cli_output.emit_json(acct)
         return 0
     if cli_output.is_quiet(args):
         return 0
+    status_val = acct.get("status") or acct.get("billing_status")
+    status_part = f"  status [cyan]{status_val}[/]" if status_val else ""
     console.print(
-        f"[bold]{acct.get('name', '')}[/]  plan [magenta]{acct.get('plan', '')}[/]  ({acct.get('tenant_id', '')})"
+        f"[bold]{acct.get('name', '')}[/]  plan [magenta]{acct.get('plan', '')}[/]{status_part}  "
+        f"({acct.get('tenant_id', '')})"
     )
+    if acct.get("active") is False and acct.get("pricing_url"):
+        console.print(f"[yellow]Payment required:[/] complete your subscription at {acct['pricing_url']}")
     for title, key in (("Limits", "limits"), ("Usage this billing period", "usage")):
         t = Table(title=title)
         t.add_column("name")

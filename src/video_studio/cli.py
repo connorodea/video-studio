@@ -49,6 +49,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "catalog",
     "renders",
     "budget",
+    "auth",
 )
 # fmt: on
 
@@ -499,6 +500,11 @@ def _client():
 
 
 def _login(args: argparse.Namespace) -> int:
+    if getattr(args, "email", None):
+        from video_studio.cli_auth import login_with_email
+
+        return login_with_email(args)
+
     import httpx
 
     from video_studio import cli_output, cli_rails
@@ -512,6 +518,10 @@ def _login(args: argparse.Namespace) -> int:
     if rails is not None and not raw_url and not key:
         raw_url = rails.text("API URL", default="http://localhost:8080")
     if not key:
+        if getattr(args, "yes", False):
+            return cli_output.emit_error(
+                cli_output.NoInputError("API key or --email required in non-interactive mode"), args=args
+            )
         cli_output.require_interactive(
             "API key required: pass --key when running with --no-input or without a TTY", args=args
         )
@@ -522,15 +532,27 @@ def _login(args: argparse.Namespace) -> int:
     url = (raw_url or "http://localhost:8080").rstrip("/")
     cfg = ClientConfig(url, key)
     timeout = cli_output.current_context().timeout
+    payment_url: str | None = None
     try:
         c = Client(cfg, timeout=timeout) if timeout is not None else Client(cfg)
+
+        def _verify() -> None:
+            nonlocal payment_url
+            c.health()
+            try:
+                c.jobs(limit=1)
+            except ClientError as exc:
+                if exc.status == 402:
+                    status_info = c.billing_status() if hasattr(c, "billing_status") else {}
+                    payment_url = status_info.get("pricing_url")
+                else:
+                    raise
+
         if rails is not None:
             with rails.spinner_step(f"Verifying credentials at {cfg.url}…", done_title=f"Authorized at {cfg.url}"):
-                c.health()
-                c.jobs(limit=1)
+                _verify()
         else:
-            c.health()
-            c.jobs(limit=1)
+            _verify()
     except (ClientError, httpx.HTTPError, TimeoutError, OSError) as exc:
         if cli_output.is_machine_output(args):
             return cli_output.emit_error(exc, args=args)
@@ -551,11 +573,18 @@ def _login(args: argparse.Namespace) -> int:
                 f"logged in to {cfg.url} — saved to {path} (mode 600)",
                 next_hint="Run `video-studio --help` to choose what to do next.",
             )
-            return
-        _console().print(f"[green]✓ logged in[/] to {cfg.url} — saved to {path} (mode 600)")
+        else:
+            _console().print(f"[green]✓ logged in[/] to {cfg.url} — saved to {path} (mode 600)")
+        if payment_url:
+            _console().print(f"[yellow]Payment required:[/] complete your subscription at {payment_url}")
+
+    out: dict = {"ok": True, "url": cfg.url, "config_path": str(path), "logged_in": True}
+    if payment_url:
+        out["active"] = False
+        out["pricing_url"] = payment_url
 
     cli_output.emit(
-        {"url": cfg.url, "config_path": str(path), "logged_in": True},
+        out,
         _render_human,
         args=args,
         quiet_value=str(path),
@@ -2531,9 +2560,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("menu", help="Open the interactive full-screen app (the default with no command)")
     p.set_defaults(func=_menu)
 
-    p = sub.add_parser("login", help="Save API URL and key")
+    p = sub.add_parser("login", help="Save API URL and key, or sign in with --email")
     p.add_argument("--url", default=argparse.SUPPRESS, help="API URL (default: http://localhost:8080)")
     p.add_argument("--key", help="API key (prompted if omitted)")
+    p.add_argument("--email", help="Account email address (mints an API key)")
+    p.add_argument("--password", help="Account password for --email login")
+    p.add_argument("--password-stdin", action="store_true", help="Read password from stdin for --email login")
+    p.add_argument("--yes", action="store_true", help="Non-interactive mode; never prompt")
+    p.add_argument("--json", action="store_true", help="Print raw JSON to stdout")
     p.set_defaults(func=_login)
 
     p = sub.add_parser("make", help="Create a video, watch it render, download and preview it")

@@ -247,9 +247,22 @@ class Settings(BaseSettings):
 
     stripe_secret_key: str = Field(default="", repr=False)
     stripe_webhook_secret: str = Field(default="", repr=False)
+    # Explicit Stripe Price IDs (price_...) override lookup keys when set; lookup keys remain configurable.
+    stripe_price_pro: str = ""
+    stripe_price_business: str = ""
+    stripe_lookup_pro: str = "vs_pro_monthly"
+    stripe_lookup_business: str = "vs_business_monthly"
+    # Optional JSON array of plan display definitions for /pricing (never hard-coded amounts in source).
+    stripe_plans_json: str = ""
     # Unset, or blank, they follow VS_PUBLIC_BASE_URL (see _derive_billing_urls); an explicit value always wins.
     billing_success_url: str = DEV_BILLING_SUCCESS_URL
     billing_cancel_url: str = DEV_BILLING_CANCEL_URL
+
+    # Self-serve auth sessions and transactional email verification/reset tokens.
+    auth_session_ttl_s: int = Field(default=60 * 60 * 24 * 7, ge=300, le=60 * 60 * 24 * 90)
+    auth_token_ttl_s: int = Field(default=60 * 60 * 24, ge=300, le=60 * 60 * 24 * 7)
+    auth_email_from: str = ""
+    resend_api_key: str = Field(default="", repr=False)
 
     log_level: str = "INFO"
     rate_limit_backend: Literal["redis", "memory", "off"] = "redis"
@@ -423,6 +436,17 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _enforce_stripe_key_mode(self) -> "Settings":
+        # Live Stripe keys (sk_live_/rk_live_) are only allowed in production so dev/staging stay test-mode-only.
+        key = self.stripe_secret_key.strip()
+        if key and self.vs_env != "production" and key.startswith(("sk_live_", "rk_live_")):
+            raise ValueError(
+                f"VS_STRIPE_SECRET_KEY cannot use a live Stripe key in VS_ENV={self.vs_env}; "
+                "use a test key (sk_test_...) outside production"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _derive_billing_urls(self) -> "Settings":
         # A billing URL the operator set (non-blank) wins. An unset or blank one follows the public origin. A loopback
         # origin is the local API, which has no web UI, so Stripe keeps returning to the dev web UI on 3100.
@@ -454,6 +478,10 @@ def production_problems(settings: Settings) -> list[tuple[str, str]]:
         problems.append(("VS_STRIPE_WEBHOOK_SECRET", "must be set when VS_STRIPE_SECRET_KEY is set"))
     if settings.fish_api_key.strip() and not settings.fish_webhook_secret.strip():
         problems.append(("VS_FISH_WEBHOOK_SECRET", "must be set when VS_FISH_API_KEY is set"))
+    if not settings.resend_api_key.strip():
+        problems.append(("VS_RESEND_API_KEY", "must be set in production so verification and reset emails are sent"))
+    if not settings.auth_email_from.strip():
+        problems.append(("VS_AUTH_EMAIL_FROM", "must be set in production for transactional auth email delivery"))
     return problems
 
 

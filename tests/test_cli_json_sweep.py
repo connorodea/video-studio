@@ -827,6 +827,35 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             json={"id": "res1", "state": "settled", "provider": "replicate", "operation": "img", "charged_usd": 0.01},
         )
 
+    # Self-serve auth & billing plans/status
+    if path in ("/v1/auth/signup", "/v1/auth/login"):
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "email": "user@example.com",
+                "plan": "pro",
+                "status": "active",
+                "active": True,
+                "api_key": "vs_minted_key",
+            },
+        )
+    if path == "/v1/auth/logout":
+        return httpx.Response(200, json={"ok": True})
+    if path == "/v1/auth/me":
+        return httpx.Response(
+            200,
+            json={"tenant_id": "t1", "email": "user@example.com", "plan": "pro", "status": "active", "active": True},
+        )
+    if path == "/v1/auth/verify-email":
+        return httpx.Response(200, json={"verified": True, "email": "user@example.com"})
+    if path in ("/v1/auth/password-reset/request", "/v1/auth/password-reset/confirm"):
+        return httpx.Response(200, json={"ok": True})
+    if path == "/v1/billing/plans":
+        return httpx.Response(200, json=[{"id": "pro", "name": "Pro", "price_display": "$29/mo", "limits": {}}])
+    if path == "/v1/billing/status":
+        return httpx.Response(200, json={"tenant_id": "t1", "plan": "pro", "status": "active", "active": True})
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -1317,6 +1346,40 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         "budget reconcile",
         lambda f: ["budget", "reconcile", "res1", "--usd", "0.01", "--note", "confirmed", "--yes", "--json"],
     ),
+    # Self-serve auth & billing status/plans
+    (
+        "signup",
+        lambda f: [
+            "signup",
+            "--url",
+            "https://api.example",
+            "--email",
+            "user@example.com",
+            "--password",
+            "s3cretpass!",
+            "--yes",
+            "--json",
+        ],
+    ),
+    ("logout", lambda f: ["logout", "--yes", "--json"]),
+    ("auth me", lambda f: ["auth", "me", "--json"]),
+    ("auth verify-email", lambda f: ["auth", "verify-email", "--token", "tok1234567890abcdef", "--json"]),
+    ("auth reset-request", lambda f: ["auth", "reset-request", "--email", "user@example.com", "--json"]),
+    (
+        "auth reset-confirm",
+        lambda f: [
+            "auth",
+            "reset-confirm",
+            "--token",
+            "tok1234567890abcdef",
+            "--password",
+            "n3wsecretpass!",
+            "--yes",
+            "--json",
+        ],
+    ),
+    ("billing status", lambda f: ["billing", "status", "--json"]),
+    ("billing plans", lambda f: ["billing", "plans", "--json"]),
 ]
 
 

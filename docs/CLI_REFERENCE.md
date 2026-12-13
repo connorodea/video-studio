@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **327** `video-studio` commands.
+Auto-generated reference for all **335** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -52,9 +52,10 @@ Global flags work both before and after any subcommand.
 | [`anim`](#anim) | 9 | Character explainer cartoon: plan, voice, timing, bind and validate stages |
 | [`ask`](#ask) | 1 | Talk to the agent: it writes scripts and makes videos for you |
 | [`assets`](#assets) | 3 | The B-roll clip library that videos match against the narration |
+| [`auth`](#auth) | 4 | Account authentication helpers (me, verify-email, password reset) |
 | [`batch`](#batch) | 1 | Render one video per line of a text file, with a live table |
 | [`batches`](#batches) | 1 | Inspect batch campaigns |
-| [`billing`](#billing) | 2 | Stripe billing: checkout and customer portal URLs |
+| [`billing`](#billing) | 4 | Subscription status, plans, Stripe checkout and billing portal |
 | [`budget`](#budget) | 4 | Inspect persistent provider budget reservations and reconcile unknown outcomes |
 | [`cancel`](#cancel) | 1 | Cancel a job |
 | [`caption`](#caption) | 1 | Caption your own talking-head video: cuts pauses, zooms, animated captions |
@@ -86,7 +87,8 @@ Global flags work both before and after any subcommand.
 | [`graphql`](#graphql) | 1 | Run a GraphQL query or mutation via POST /v1/graphql |
 | [`jobs`](#jobs) | 5 | List recent jobs, edit/translate captions, or stream live events (`jobs events ID`) |
 | [`keys`](#keys) | 4 | List, create, revoke or rotate this tenant's API keys |
-| [`login`](#login) | 1 | Save API URL and key |
+| [`login`](#login) | 1 | Save API URL and key, or sign in with --email |
+| [`logout`](#logout) | 1 | Log out and remove saved CLI credentials |
 | [`make`](#make) | 1 | Create a video, watch it render, download and preview it |
 | [`menu`](#menu) | 1 | Open the interactive full-screen app (the default with no command) |
 | [`model3d`](#model3d) | 3 | 3D modeling with Sculta (eval) and Three.js camera shots (shot) |
@@ -108,6 +110,7 @@ Global flags work both before and after any subcommand.
 | [`scout`](#scout) | 1 | Rank faceless-channel niche ideas for a topic, each with its evidence |
 | [`scripts`](#scripts) | 1 | Generate or normalize narration scripts via POST /v1/scripts |
 | [`show`](#show) | 1 | Download and preview a finished job |
+| [`signup`](#signup) | 1 | Create an account and get the payment URL |
 | [`stats`](#stats) | 1 | Usage analytics for your account |
 | [`studio`](#studio) | 46 | Studio editing API: projects, media, transcripts, word edits, renders, clips, cleanup, workflow |
 | [`style-bible`](#style-bible) | 6 | Per-tenant versioned style bibles (create, list, show, edit, use) |
@@ -822,6 +825,63 @@ video-studio assets upload input.mp4 --json
 | `--author` | `string` | no | `` | — | — |
 
 
+## auth
+
+Account authentication helpers (me, verify-email, password reset)
+
+### `video-studio auth me`
+
+Show the currently authenticated account and billing status
+
+```bash
+video-studio auth me --json
+```
+
+No command-specific arguments.
+
+### `video-studio auth reset-confirm`
+
+Confirm a password reset with a token
+
+```bash
+video-studio auth reset-confirm --token <token> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--token` | `string` | yes | — | — | Password reset token |
+| `--password` | `string` | no | — | — | New password (min 8 chars) |
+| `--password-stdin` | `boolean` | no | `false` | — | Read new password from stdin |
+| `--url` | `string` | no | — | — | API base URL |
+| `--yes` | `boolean` | no | `false` | — | Non-interactive mode |
+
+### `video-studio auth reset-request`
+
+Request a password reset link
+
+```bash
+video-studio auth reset-request --email <email> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--email` | `string` | yes | — | — | Account email address |
+| `--url` | `string` | no | — | — | API base URL |
+
+### `video-studio auth verify-email`
+
+Verify your email address with a token
+
+```bash
+video-studio auth verify-email --token <token> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--token` | `string` | yes | — | — | Email verification token |
+| `--url` | `string` | no | — | — | API base URL |
+
+
 ## batch
 
 Render one video per line of a text file, with a live table
@@ -866,7 +926,7 @@ video-studio batches show <batch-id> --json
 
 ## billing
 
-Stripe billing: checkout and customer portal URLs
+Subscription status, plans, Stripe checkout and billing portal
 
 ### `video-studio billing checkout`
 
@@ -882,6 +942,18 @@ video-studio billing checkout --json
 | `--plan` | `string` | no | — | `pro`, `business` | plan to subscribe to (pro or business) |
 | `--open` | `boolean` | no | `false` | — | open URL in browser (interactive TTY only) |
 
+### `video-studio billing plans`
+
+List available subscription plans
+
+```bash
+video-studio billing plans --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--url` | `string` | no | — | — | API base URL |
+
 ### `video-studio billing portal`
 
 Create a Stripe customer billing portal URL
@@ -893,6 +965,16 @@ video-studio billing portal --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `--open` | `boolean` | no | `false` | — | open URL in browser (interactive TTY only) |
+
+### `video-studio billing status`
+
+Show subscription plan and billing status
+
+```bash
+video-studio billing status --json
+```
+
+No command-specific arguments.
 
 
 ## budget
@@ -3087,11 +3169,11 @@ video-studio keys rotate --json
 
 ## login
 
-Save API URL and key
+Save API URL and key, or sign in with --email
 
 ### `video-studio login`
 
-Save API URL and key
+Save API URL and key, or sign in with --email
 
 ```bash
 video-studio login --url https://api.example.com --key <api-key> --json
@@ -3101,6 +3183,27 @@ video-studio login --url https://api.example.com --key <api-key> --json
 |---|---|---|---|---|---|
 | `--url` | `string` | no | — | — | API URL (default: http://localhost:8080) |
 | `--key` | `string` | no | — | — | API key (prompted if omitted) |
+| `--email` | `string` | no | — | — | Account email address (mints an API key) |
+| `--password` | `string` | no | — | — | Account password for --email login |
+| `--password-stdin` | `boolean` | no | `false` | — | Read password from stdin for --email login |
+| `--yes` | `boolean` | no | `false` | — | Non-interactive mode; never prompt |
+
+
+## logout
+
+Log out and remove saved CLI credentials
+
+### `video-studio logout`
+
+Log out and remove saved CLI credentials
+
+```bash
+video-studio logout --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--yes` | `boolean` | no | `false` | — | Non-interactive mode |
 
 
 ## make
@@ -3919,6 +4022,28 @@ video-studio show <job-id> --json
 | `job_id` | `string` | yes | — | — | — |
 | `--out` | `string` | no | `videos` | — | — |
 | `--open` | `boolean` | no | `false` | — | — |
+
+
+## signup
+
+Create an account and get the payment URL
+
+### `video-studio signup`
+
+Create an account and get the payment URL
+
+```bash
+video-studio signup --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--url` | `string` | no | — | — | API base URL (default: VS_API_URL or http://localhost:8080) |
+| `--email` | `string` | no | — | — | Account email address |
+| `--password` | `string` | no | — | — | Account password (min 8 chars) |
+| `--password-stdin` | `boolean` | no | `false` | — | Read password from stdin |
+| `--name` | `string` | no | — | — | Workspace display name |
+| `--yes` | `boolean` | no | `false` | — | Non-interactive mode; never prompt |
 
 
 ## stats

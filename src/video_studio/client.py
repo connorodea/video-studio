@@ -76,9 +76,8 @@ class Client:
         self.idempotency_key = idempotency_key
         self._explicit_timeout: float | None = float(timeout) if timeout is not None else None
         self.timeout: float = 30.0 if timeout is None else float(timeout)
-        self.http = http or httpx.Client(
-            base_url=cfg.url, timeout=self.timeout, headers={"Authorization": f"Bearer {cfg.api_key}"}
-        )
+        headers = {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else {}
+        self.http = http or httpx.Client(base_url=cfg.url, timeout=self.timeout, headers=headers)
         if timeout is not None and http is not None:
             self.set_timeout(self.timeout)
         if idempotency_key:
@@ -972,8 +971,19 @@ class Client:
     def test_voicebox(self) -> dict:
         return self._check(self.http.post("/v1/integrations/voicebox/test", timeout=60))
 
-    def billing_checkout(self, plan: str) -> dict:
-        return self._check(self.http.post("/v1/billing/checkout", json={"plan": plan}))
+    def billing_checkout(
+        self,
+        plan: str,
+        *,
+        success_path: str | None = None,
+        cancel_path: str | None = None,
+    ) -> dict:
+        body: dict = {"plan": plan}
+        if success_path is not None:
+            body["success_path"] = success_path
+        if cancel_path is not None:
+            body["cancel_path"] = cancel_path
+        return self._check(self.http.post("/v1/billing/checkout", json=body))
 
     def billing_portal(self) -> dict:
         return self._check(self.http.post("/v1/billing/portal"))
@@ -2022,3 +2032,43 @@ class Client:
         return self._check(
             self.http.post(f"/v1/budget/reservations/{quote(reservation_id, safe='')}/reconcile", json=body)
         )
+
+    def auth_signup(
+        self,
+        email: str,
+        password: str,
+        *,
+        name: str | None = None,
+        mint_api_key: bool = True,
+    ) -> dict:
+        body: dict = {"email": email, "password": password, "mint_api_key": mint_api_key}
+        if name:
+            body["name"] = name
+        return self._check(self.http.post("/v1/auth/signup", json=body))
+
+    def auth_login(self, email: str, password: str, *, mint_api_key: bool = True) -> dict:
+        body = {"email": email, "password": password, "mint_api_key": mint_api_key}
+        return self._check(self.http.post("/v1/auth/login", json=body))
+
+    def auth_logout(self) -> dict:
+        return self._check(self.http.post("/v1/auth/logout"))
+
+    def auth_me(self) -> dict:
+        return self._check(self._get("/v1/auth/me"))
+
+    def auth_verify_email(self, token: str) -> dict:
+        return self._check(self.http.post("/v1/auth/verify-email", json={"token": token}))
+
+    def auth_password_reset_request(self, email: str) -> dict:
+        return self._check(self.http.post("/v1/auth/password-reset/request", json={"email": email}))
+
+    def auth_password_reset_confirm(self, token: str, new_password: str) -> dict:
+        return self._check(
+            self.http.post("/v1/auth/password-reset/confirm", json={"token": token, "new_password": new_password})
+        )
+
+    def billing_status(self) -> dict:
+        return self._check(self._get("/v1/billing/status"))
+
+    def billing_plans(self) -> list[dict]:
+        return self._check(self._get("/v1/billing/plans"))

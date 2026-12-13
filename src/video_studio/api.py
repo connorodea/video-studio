@@ -79,26 +79,60 @@ def _limiter():
     return _LIMITER
 
 
+# `/v1/auth` and `/v1/billing` stay reachable so unpaid users can sign in, check status, and pay.
+# `/v1/media/` stays exempt intentionally: signed download URLs are short-lived tokens for already-completed renders,
+# and unpaid tenants cannot mint new download links because `/v1/jobs/{id}/files` is gated by 402.
+_ENTITLEMENT_EXEMPT_PREFIXES = ("/v1/auth", "/v1/billing", "/v1/media/")
+_ENTITLEMENT_EXEMPT_EXACT = frozenset({"/health", "/ready", "/llms.txt", "/metrics"})
+
+
+def _entitlement_exempt(path: str) -> bool:
+    if path in _ENTITLEMENT_EXEMPT_EXACT:
+        return True
+    for prefix in _ENTITLEMENT_EXEMPT_PREFIXES:
+        if path == prefix or path.startswith(prefix if prefix.endswith("/") else f"{prefix}/"):
+            return True
+    return False
+
+
 def current_tenant(
     request: Request, db: DbSession, authorization: Annotated[str | None, Header(include_in_schema=False)] = None
 ) -> uuid.UUID:
-    if not authorization or not authorization.startswith("Bearer "):
+    from video_studio.auth import SESSION_COOKIE_NAME, lookup_active_session, verify_cookie_csrf
+
+    tenant_id: uuid.UUID
+    rl_subject: str
+
+    if authorization and authorization.startswith("Bearer "):
+        key = db.execute(
+            select(ApiKey).where(ApiKey.key_hash == hash_key(authorization[7:].strip()), ApiKey.revoked_at.is_(None))
+        ).scalar_one_or_none()
+        if key is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid API key", headers={"WWW-Authenticate": "Bearer"})
+        request.state.api_key_id = key.id  # GET /v1/keys marks it "current"; revoking it needs confirm_self
+        tenant_id = key.tenant_id
+        rl_subject = str(key.id)
+    elif raw_session := request.cookies.get(SESSION_COOKIE_NAME):
+        verify_cookie_csrf(request, get_settings())
+        sess = lookup_active_session(db, raw_session)
+        if sess is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or expired session")
+        request.state.session_id = sess.id
+        request.state.user_id = sess.user_id
+        tenant_id = sess.tenant_id
+        rl_subject = f"sess:{sess.id}"
+    else:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "missing bearer token", headers={"WWW-Authenticate": "Bearer"}
         )
-    key = db.execute(
-        select(ApiKey).where(ApiKey.key_hash == hash_key(authorization[7:].strip()), ApiKey.revoked_at.is_(None))
-    ).scalar_one_or_none()
-    if key is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid API key", headers={"WWW-Authenticate": "Bearer"})
-    bind(tenant_id=str(key.tenant_id))
-    request.state.api_key_id = key.id  # GET /v1/keys marks it "current"; revoking it needs confirm_self
+
+    bind(tenant_id=str(tenant_id))
     limiter = _limiter()
     if limiter:
         from video_studio.ratelimit import LIMITS, tier_for
 
         kind = tier_for(request.method, request.url.path)
-        verdict = limiter.hit(f"{key.id}:{kind}", LIMITS[kind])
+        verdict = limiter.hit(f"{rl_subject}:{kind}", LIMITS[kind])
         if not verdict.allowed:
             audit("rate_limited", kind=kind)
             raise HTTPException(
@@ -110,7 +144,22 @@ def current_tenant(
                     "X-RateLimit-Consumed": str(LIMITS[kind].capacity - verdict.remaining),
                 },
             )
-    return key.tenant_id
+
+    if not _entitlement_exempt(request.url.path):
+        tenant = db.get(Tenant, tenant_id)
+        if tenant is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid credentials")
+        if tenant.billing_status != "active":
+            raise HTTPException(
+                status.HTTP_402_PAYMENT_REQUIRED,
+                {
+                    "code": "payment_required",
+                    "message": f"an active subscription is required (status: {tenant.billing_status})",
+                    "billing_status": tenant.billing_status,
+                    "pricing_url": f"{get_settings().web_origin}/pricing",
+                },
+            )
+    return tenant_id
 
 
 TenantId = Annotated[uuid.UUID, Depends(current_tenant)]
@@ -1102,6 +1151,8 @@ def account(tenant_id: TenantId, db: DbSession) -> dict:
         "tenant_id": str(tenant.id),
         "name": tenant.name,
         "plan": plan.name,
+        "status": tenant.billing_status,
+        "billing_status": tenant.billing_status,
         "limits": {
             "monthly_render_seconds": plan.monthly_render_seconds,
             "max_concurrent_jobs": plan.max_concurrent_jobs,
@@ -1953,6 +2004,8 @@ def export_job(job_id: uuid.UUID, body: ExportRequest, tenant_id: TenantId, db: 
 
 class CheckoutRequest(BaseModel):
     plan: str
+    success_path: str | None = Field(default=None, max_length=200)
+    cancel_path: str | None = Field(default=None, max_length=200)
 
     @field_validator("plan")
     @classmethod
@@ -1961,13 +2014,25 @@ class CheckoutRequest(BaseModel):
             raise ValueError("plan must be pro or business")
         return v
 
+    @field_validator("success_path", "cancel_path")
+    @classmethod
+    def _relative_path(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if not v.startswith("/") or v.startswith("//") or any(ch in v for ch in ("\r", "\n", "\\", " ")):
+            raise ValueError("return path must be a relative path starting with /")
+        return v
+
 
 def _stripe():
-    from video_studio.billing import StripeClient
+    from video_studio.billing import StripeClient, stripe_key_is_live
 
-    key = get_settings().stripe_secret_key
+    settings = get_settings()
+    key = settings.stripe_secret_key
     if not key:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "billing is not configured")
+    if stripe_key_is_live(key) is True and settings.vs_env != "production":
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "live Stripe key is not allowed outside production")
     return StripeClient(key)
 
 
@@ -1978,23 +2043,69 @@ def _customer_id(db: Session, tenant: Tenant, stripe) -> str:
     return tenant.stripe_customer_id
 
 
+@app.get("/v1/billing/plans")
+def billing_plans() -> list[dict]:
+    """Configured subscription plans and their quota limits (no hard-coded dollar amounts)."""
+    from video_studio.billing import billing_plans_catalog
+
+    return billing_plans_catalog(get_settings())
+
+
+@app.get("/v1/billing/status")
+def billing_status(tenant_id: TenantId, db: DbSession) -> dict:
+    """Caller's billing status, plan, limits and usage (always accessible while authenticated, even when unpaid)."""
+    from video_studio.quotas import next_period_start
+    from video_studio.usage import current_usage, plan_for
+
+    tenant = db.get(Tenant, tenant_id)
+    plan, usage = plan_for(tenant), current_usage(db, tenant, utcnow())
+    s = get_settings()
+    return {
+        "tenant_id": str(tenant.id),
+        "name": tenant.name,
+        "plan": plan.name,
+        "status": tenant.billing_status,
+        "billing_status": tenant.billing_status,
+        "active": tenant.billing_status == "active",
+        "has_billing_account": bool(tenant.stripe_customer_id),
+        "pricing_url": f"{s.web_origin}/pricing",
+        "limits": {
+            "monthly_render_seconds": plan.monthly_render_seconds,
+            "max_concurrent_jobs": plan.max_concurrent_jobs,
+            "max_video_seconds": plan.max_video_seconds,
+            "max_upload_bytes": plan.max_upload_bytes,
+            "max_upload_seconds": plan.max_upload_seconds,
+            "max_upload_storage_bytes": plan.max_upload_storage_bytes,
+        },
+        "usage": {
+            "period_start": usage.period_start.isoformat(),
+            "period_end": next_period_start(usage.period_start, tenant.created_at.day).isoformat(),
+            "render_seconds_used": usage.render_seconds_used,
+            "jobs_running": usage.jobs_running,
+        },
+    }
+
+
 @app.post("/v1/billing/checkout")
 def billing_checkout(body: CheckoutRequest, tenant_id: TenantId, db: DbSession) -> dict:
-    from video_studio.billing import PLAN_LOOKUP_KEYS, BillingError
+    from video_studio.billing import BillingError, resolve_plan_price_id
 
     stripe = _stripe()
     tenant = db.get(Tenant, tenant_id)
-    lookup = next(k for k, plan in PLAN_LOOKUP_KEYS.items() if plan == body.plan)
     s = get_settings()
+    success_url = f"{s.web_origin}{body.success_path}" if body.success_path else s.billing_success_url
+    cancel_url = f"{s.web_origin}{body.cancel_path}" if body.cancel_path else s.billing_cancel_url
     try:
         customer = _customer_id(db, tenant, stripe)
+        price_id = resolve_plan_price_id(stripe, body.plan, s)
         url = stripe.create_checkout_session(
             customer,
-            stripe.price_for_lookup_key(lookup),
-            s.billing_success_url,
-            s.billing_cancel_url,
+            price_id,
+            success_url,
+            cancel_url,
             str(tenant_id),
             f"checkout-{tenant_id}-{body.plan}-{uuid.uuid4().hex[:8]}",
+            plan=body.plan,
         )
     except BillingError as exc:
         log.warning("billing checkout refused (HTTP %s): %s", exc.status, exc)  # Stripe's text can repeat the name sent
@@ -2021,24 +2132,16 @@ def billing_portal(tenant_id: TenantId, db: DbSession) -> dict:
 def _apply_stripe_event(event: dict) -> dict:
     """Apply one verified Stripe event once, and never let an older, foreign, or cancelled subscription win.
 
-    Ordering rules, per tenant (the row is locked for the whole decision):
-    - the event must come from the tenant's own Stripe customer (`metadata.tenant_id` alone is not proof);
-    - both top-level `event.created` and `data.object.created` must be integers;
-    - per subscription (`stripe_subscriptions`): once terminally cancelled (`deleted`, `canceled`, or
-      `incomplete_expired`), no later event for that subscription may apply (`unpaid` is non-terminal and
-      can reactivate when paid); `customer.subscription.created` is initial state and never overwrites an
-      already-recorded subscription; events older than `last_event_created` are ignored;
-    - across subscriptions: a `"free"` event for a subscription that does not own `stripe_subscription_id`
-      records its per-subscription state without claiming `stripe_subscription_id`; a paid subscription
-      takes over from another when `sub_created > stripe_subscription_created` (or `>=` when the tenant is
-      currently on `"free"`).
-
-    Runs in a worker thread: it is sync DB work. The event id insert and the plan change share one
-    transaction, so a crash leaves neither and Stripe's retry applies it cleanly.
+    Handles `checkout.session.completed`, `customer.subscription.created/updated/deleted`, and
+    `invoice.payment_failed`. The event id insert and tenant update share one transaction so retries are
+    strictly idempotent.
     """
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     from video_studio.billing import (
+        billing_status_from_subscription_event,
+        checkout_session_from_event,
+        invoice_payment_failed_from_event,
         is_terminal_subscription_event,
         plan_change_from_event,
         subscription_created,
@@ -2052,12 +2155,8 @@ def _apply_stripe_event(event: dict) -> dict:
     if not isinstance(event_id, str) or not event_id:
         return skipped
     event_type = event.get("type")
-    change = plan_change_from_event(event)
-    terminal = is_terminal_subscription_event(event)
-    sub_id, created = subscription_ref(event)
-    sub_created = subscription_created(event)
-    customer = subscription_customer(event)
-    plan_changed = False
+    settings = get_settings()
+
     with session_scope() as db:
         first = db.execute(
             pg_insert(StripeEvent)
@@ -2067,6 +2166,116 @@ def _apply_stripe_event(event: dict) -> dict:
         ).scalar_one_or_none()
         if first is None:
             return skipped
+
+        if event_type == "checkout.session.completed":
+            info = checkout_session_from_event(event)
+            if not info or not info["customer"]:
+                return skipped
+            tenant = None
+            if info["tenant_id"]:
+                try:
+                    tid = uuid.UUID(info["tenant_id"])
+                except ValueError:
+                    return skipped
+                tenant = db.execute(select(Tenant).where(Tenant.id == tid).with_for_update()).scalar_one_or_none()
+            else:
+                tenant = db.execute(
+                    select(Tenant).where(Tenant.stripe_customer_id == info["customer"]).with_for_update()
+                ).scalar_one_or_none()
+            if tenant is None or tenant.stripe_customer_id != info["customer"]:
+                return skipped
+            raw_created = event.get("created")
+            event_created = raw_created if isinstance(raw_created, int) and not isinstance(raw_created, bool) else None
+            chk_sub_id = info["subscription"]
+            if chk_sub_id:
+                sub_row = db.get(StripeSubscription, (tenant.id, chk_sub_id))
+                if sub_row is not None and (
+                    sub_row.terminal or (event_created is not None and event_created < sub_row.last_event_created)
+                ):
+                    return skipped
+            elif tenant.stripe_subscription_id:
+                cur_sub = db.get(StripeSubscription, (tenant.id, tenant.stripe_subscription_id))
+                if cur_sub is not None and cur_sub.terminal:
+                    return skipped
+            tenant.billing_status = "active"
+            if info["plan"] and tenant.plan == "free":
+                tenant.plan = info["plan"]
+            activated_plan = tenant.plan
+            activated_tid = str(tenant.id)
+            audit("billing.checkout_completed", tenant=activated_tid, plan=activated_plan)
+            return {"received": True, "applied": True, "status": "active", "plan": activated_plan}
+
+        if event_type == "invoice.payment_failed":
+            info = invoice_payment_failed_from_event(event)
+            if not info or not info["customer"]:
+                return skipped
+            tenant = None
+            if info["tenant_id"]:
+                try:
+                    tid = uuid.UUID(info["tenant_id"])
+                except ValueError:
+                    return skipped
+                tenant = db.execute(select(Tenant).where(Tenant.id == tid).with_for_update()).scalar_one_or_none()
+            else:
+                tenant = db.execute(
+                    select(Tenant).where(Tenant.stripe_customer_id == info["customer"]).with_for_update()
+                ).scalar_one_or_none()
+            if tenant is None or tenant.stripe_customer_id != info["customer"]:
+                return skipped
+            if (
+                info["subscription"]
+                and tenant.stripe_subscription_id
+                and tenant.stripe_subscription_id != info["subscription"]
+            ):
+                return skipped
+            tenant.billing_status = "past_due"
+            failed_plan = tenant.plan
+            failed_tid = str(tenant.id)
+            audit("billing.payment_failed", tenant=failed_tid, plan=failed_plan)
+            return {"received": True, "applied": True, "status": "past_due", "plan": failed_plan}
+
+        change = plan_change_from_event(event, settings=settings)
+        new_billing_status = billing_status_from_subscription_event(event)
+        terminal = is_terminal_subscription_event(event)
+        sub_id, created = subscription_ref(event)
+        sub_created = subscription_created(event)
+        customer = subscription_customer(event)
+
+        # `past_due` subscription updates keep the tenant's plan (per plan_change_from_event)
+        # while transitioning billing_status to `past_due` so entitlement blocks until paid.
+        if change is None and new_billing_status == "past_due":
+            meta_tid = (event.get("data") or {}).get("object", {}).get("metadata") or {}
+            raw_tid = meta_tid.get("tenant_id") if isinstance(meta_tid, dict) else None
+            if not isinstance(raw_tid, str) or not raw_tid or sub_id is None or created is None or customer is None:
+                return skipped
+            try:
+                tenant_uuid = uuid.UUID(raw_tid)
+            except ValueError:
+                return skipped
+            tenant = db.execute(select(Tenant).where(Tenant.id == tenant_uuid).with_for_update()).scalar_one_or_none()
+            if tenant is None or tenant.stripe_customer_id != customer:
+                return skipped
+            sub_row = db.get(StripeSubscription, (tenant.id, sub_id))
+            if sub_row is not None and (sub_row.terminal or created < sub_row.last_event_created):
+                return skipped
+            if tenant.stripe_subscription_id is not None and tenant.stripe_subscription_id != sub_id:
+                return skipped
+            if sub_row is None:
+                db.add(
+                    StripeSubscription(
+                        tenant_id=tenant.id,
+                        id=sub_id,
+                        last_event_created=created,
+                        terminal=False,
+                    )
+                )
+            else:
+                sub_row.last_event_created = max(sub_row.last_event_created, created)
+            tenant.billing_status = "past_due"
+            pd_plan = tenant.plan
+            audit("billing.status_changed", tenant=str(tenant_uuid), status="past_due", stripe_event=event_type)
+            return {"received": True, "applied": True, "status": "past_due", "plan": pd_plan}
+
         if (
             not (change and isinstance(change[0], str) and change[0] and change[1])
             or sub_id is None
@@ -2131,11 +2340,15 @@ def _apply_stripe_event(event: dict) -> dict:
             # A subscription that never activated must not claim stripe_subscription_id or block an earlier
             # 3DS/async checkout that is still completing.
             tenant.plan = "free"
+            if new_billing_status and tenant.billing_status != "active":
+                tenant.billing_status = new_billing_status
         else:
             tenant.stripe_subscription_id = sub_id
             tenant.stripe_subscription_created = sub_created
             tenant.plan = plan
             tenant.plan_event_created = created
+            if new_billing_status:
+                tenant.billing_status = new_billing_status
         plan_changed = previous_plan != tenant.plan
     if plan_changed:
         audit("billing.plan_changed", tenant=str(tenant_uuid), plan=plan, stripe_event=event_type)
@@ -2147,9 +2360,10 @@ async def billing_webhook(request: Request) -> dict:
     """Stripe webhook: signature-verified; switches the tenant's plan on subscription changes."""
     from fastapi.concurrency import run_in_threadpool
 
-    from video_studio.billing import BillingError, verify_webhook
+    from video_studio.billing import BillingError, stripe_key_is_live, verify_webhook
 
-    secret = get_settings().stripe_webhook_secret
+    settings = get_settings()
+    secret = settings.stripe_webhook_secret
     if not secret:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "billing is not configured")
     payload = await request.body()
@@ -2159,6 +2373,15 @@ async def billing_webhook(request: Request) -> dict:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     if not isinstance(event, dict):
         return {"received": True, "applied": False}
+    expected_live = stripe_key_is_live(settings.stripe_secret_key)
+    livemode = event.get("livemode")
+    if expected_live is not None:
+        if not isinstance(livemode, bool) or livemode != expected_live:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "webhook livemode does not match configured Stripe key mode"
+            )
+    elif livemode is True and settings.vs_env != "production":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "live Stripe webhooks are refused outside production")
     return await run_in_threadpool(_apply_stripe_event, event)
 
 
@@ -2468,6 +2691,7 @@ from video_studio.agent_cost_api import router as _agent_cost_router  # noqa: E4
 from video_studio.agent_memory_api import router as _agent_memory_router  # noqa: E402
 from video_studio.agent_schedule_api import router as _agent_schedule_router  # noqa: E402
 from video_studio.asset_api import router as _asset_router  # noqa: E402
+from video_studio.auth_api import router as _auth_router  # noqa: E402
 from video_studio.budget_api import router as _budget_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.catalog_api import router as _catalog_router  # noqa: E402
@@ -2514,6 +2738,7 @@ app.include_router(_agent_memory_router)
 app.include_router(_caption_router)
 app.include_router(_clips_router)
 app.include_router(_asset_router)
+app.include_router(_auth_router)
 app.include_router(_creative_element_router)
 app.include_router(_creative_batch_router)
 app.include_router(_creative_render_router)
