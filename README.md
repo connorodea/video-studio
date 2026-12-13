@@ -100,7 +100,7 @@ Content Posting API adapter). Compose runs it as the `worker` service, memory-ca
 (default `4g`). Outside Docker, with Postgres and Redis up and migrations applied:
 
 ```bash
-uv run celery -A video_studio.worker worker --loglevel=INFO --concurrency=2
+uv run celery -A video_studio.worker worker -Q render,fast,publish --loglevel=INFO --concurrency=2
 ```
 
 On macOS, add `-P threads`: Celery's default forking pool fails there with
@@ -138,6 +138,7 @@ uv run video-studio ask "How tides work"                  # talk to the agent (o
 uv run video-studio agent "How tides work"                # same (`agent` is an alias for `ask`)
 uv run video-studio drafts create "How tides work"        # script drafts: create | list | show | edit | render | delete
 uv run video-studio jobs                                  # recent jobs
+uv run video-studio dlq list                              # dead-letter quarantined jobs: list | show | requeue
 uv run video-studio commissioning list                   # video concepts to review and approve (Spectanda)
 uv run video-studio styles                                # video types and AI models; styles show | make-like
 uv run video-studio watch <id> | show <id> | cancel <id>

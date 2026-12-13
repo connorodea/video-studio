@@ -885,3 +885,18 @@ class Client:
 
     def agent_read_alert(self, alert_id: str) -> dict:
         return self._check(self.http.post(f"/v1/agent/alerts/{quote(alert_id, safe='')}/read"))
+
+    # ---------- dead-letter queue (quarantined jobs) ----------
+
+    def dlq_jobs(self, limit: int = 20, before: str | None = None) -> list:
+        params: dict = {"limit": limit}
+        if before:
+            params["before"] = before
+        return self._check(self._get("/v1/jobs/dead-letter", params=params))
+
+    def dlq_job(self, job_id: str) -> dict:
+        return self._check(self._get(f"/v1/jobs/dead-letter/{quote(str(job_id), safe='')}"))
+
+    def requeue_job(self, job_id: str, reason: str | None = None) -> dict:
+        body = {"reason": reason} if reason else {}
+        return self._check(self.http.post(f"/v1/jobs/{quote(str(job_id), safe='')}/requeue", json=body))
