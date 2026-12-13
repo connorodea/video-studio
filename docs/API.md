@@ -2547,7 +2547,7 @@ original job. Reusing its key with different inputs returns `409`.
 | --- | --- | --- |
 | `png` | `frame` selects a zero-based frame and defaults to 0. Set `transparent` to preserve alpha. | `output.png` |
 | `jpeg` | `frame` selects a zero-based opaque frame and defaults to 0. | `output.jpg` |
-| `mp4` | Renders the complete design at 240 pixels or more per side and at least 12 fps. Optional `audio` cues use the existing clock. | `output.mp4`, H.264 with AAC |
+| `mp4` | Renders the complete design at 240 pixels or more per side and at least 12 fps. Optional `audio` cues use the existing clock. Optional `chunk_frames` (`1..7200`, default `90`) and `concurrency` (`1..16`) enable deterministic parallel frame-range chunk rendering with lossless FFmpeg concat. | `output.mp4`, H.264 with AAC |
 
 An audio cue accepts a ready workspace audio upload UUID as `asset_id`,
 its `asset_sha256`, a zero-based `start_frame`, an exclusive `end_frame`,
@@ -2572,6 +2572,18 @@ a job is queued or running. A still reserves one render second. A video
 reserves its composition duration rounded up to a second. A failed or
 cancelled job releases its reservation. A verified success records one
 render charge and returns the artifact's SHA-256, dimensions and size.
+
+### `POST /v1/creative/renders/benchmark`
+
+Benchmark serial 1-chunk vs deterministic parallel N-chunk headless Chromium
+rendering on this server. Accepts optional even `width` (`64..1920`, default
+`1080`), `height` (`64..1920`, default `1920`), `fps` (`1..60`, default `30`),
+`duration_s` (`0..30`, default `10.0`), `chunk_frames` (`1..1800`, default
+`90`), `concurrency` (`1..16`, default `4`), and `verify_hashes` (default
+`true`). Returns serial vs parallel elapsed seconds, lossless concat elapsed
+seconds, speedup factor, and decoded per-frame MD5 parity across all frames
+and chunk seams. Requires a bearer API key; returns `503` if headless Chromium
+or FFmpeg is unavailable. See `docs/PARALLEL_RENDER.md`.
 
 ## End-to-end walkthrough
 

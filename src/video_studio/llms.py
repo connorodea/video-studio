@@ -27,7 +27,7 @@ Presets & brand kits: GET/POST /v1/presets, GET/PATCH/DELETE /v1/presets/{{id}} 
 Review a script first: POST /v1/scripts (`video-studio scripts create`), or POST /v1/drafts, PATCH /v1/drafts/{{id}}, POST /v1/drafts/{{id}}/render.
 Edit or translate finished captions: POST /v1/jobs/{{id}}/edits (`video-studio jobs edit`), POST /v1/jobs/{{id}}/translations (`video-studio jobs translate`).
 Caption your own video: POST /v1/uploads, then POST /v1/jobs with source_upload_id.
-Creative renders: POST /v1/creative/renders/estimate, POST /v1/creative/renders (requires Idempotency-Key; returns 202), and POST /v1/creative/batches.
+Creative renders: POST /v1/creative/renders/estimate, POST /v1/creative/renders (requires Idempotency-Key; returns 202; supports optional `chunk_frames` and `concurrency` for deterministic parallel chunk rendering), POST /v1/creative/renders/benchmark (`video-studio renders benchmark --json`), and POST /v1/creative/batches.
 Suggest clips from a transcript: POST /v1/clips/suggest (`video-studio clips suggest`).
 Voicebox & billing: `video-studio voicebox show|set|delete|test`, `video-studio billing checkout|portal`, `video-studio batches show`.
 

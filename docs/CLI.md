@@ -1447,3 +1447,19 @@ video-studio logout --yes --json
 ```
 
 Every auth and billing command accepts `--json` for single-document machine output on stdout and `--yes` for non-interactive runs (never prompts when `--yes` or non-TTY; pass `--password`, `--password-stdin`, or `VS_PASSWORD`). API-key login (`video-studio login --url <url> --key <key>`) remains available for agents. See [BILLING.md](BILLING.md) for Stripe configuration and webhook details.
+
+## Parallel chunk render benchmark (`renders benchmark`)
+
+`video-studio renders benchmark` calls `POST /v1/creative/renders/benchmark` to compare serial 1-chunk vs parallel
+frame-range chunk Chromium rendering and verify decoded frame-hash parity across chunk seams (see
+[PARALLEL_RENDER.md](PARALLEL_RENDER.md)).
+
+```bash
+video-studio renders benchmark --json
+video-studio renders benchmark --width 1080 --height 1920 --fps 30 --duration 10 --chunk-frames 75 --concurrency 4 --json
+```
+
+- `--json` emits one JSON report on stdout (`serial_elapsed_s`, `parallel_elapsed_s`, `concat_elapsed_s`, `speedup`,
+  `frame_count_match`, `frame_hashes_identical`, `seam_frames`, `seam_hashes_identical`) and writes errors to stderr.
+- Never prompts (`--yes` is accepted as a no-op for non-interactive automation); returns exit code `1` on API or
+  transport errors.
