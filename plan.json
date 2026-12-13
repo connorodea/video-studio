@@ -1252,9 +1252,9 @@
       "id": "VS-08-007",
       "phase": "P7",
       "title": "Brand kit: logo watermark, colors, fonts, intro/outro",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P2",
-      "owner": "",
+      "owner": "feat/p2-vs-08-007",
       "dependencies": [
         "VS-08-006",
         "VS-07-005"
@@ -1262,7 +1262,7 @@
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWgM3GGVjpFFj",
-      "evidence": "",
+      "evidence": "Ported PR #258 brand_kit.py (replaced preexec_fn with video_studio.proc.run_bounded; added placement updates & clear_* flags), added /v1/brand-kits REST API (10 routes, strict 404 tenant isolation), wired brand_kit/brand_kit_id through POST /v1/jobs -> jobs.py -> pipeline.py -> effects.py/render.py, added Client methods, `video-studio brand-kits` CLI group (10 subcommands, Whop-style help, --json), 10 MCP tools (206 total), updated docs (API.md, CLI.md, CLI_REFERENCE.md, MCP.md, README.md, llms.py). Verified with VS_ENV_FILE=/dev/null VS_GATE_REMOTE=0: ruff check + format clean (822 files); alembic single head render_templates_merge_01 + alembic check clean on Postgres :55432; pytest 470 passed, 0 failed across test_brand_kit.py, test_brand_kit_api.py, test_cli_brand_kits.py, test_presets.py, test_effects.py, test_proc.py, test_route_auth_coverage.py, test_docs.py, test_migration_heads.py, test_mcp_server.py, test_cli_whop_style.py, test_cli_json_sweep.py. Real API-rendered playable MP4 evidence at /Volumes/GDriveODEA/lanes/video-studio-cli-loop-24h/p2-vs-08-007/evidence/output.mp4 (1080x1920 H.264+AAC, 8.167s, 0.33ms drift, 209413 bytes, sha256 eb1d68a99b67842c6a02235d4f9829f3d3dfef86a1c3582cfec7f886a7a2b889) with pixel-verified frame_intro.png (crimson intro), frame_body_logo_captions.png (cobalt body + top-right gold RGBA watermark + neon cyan custom-font captions), and frame_outro.png (emerald outro).",
       "acceptance": [
         "Brand kit per tenant; a job with brand_kit applies logo position/opacity, caption colors/font and intro/outro clips",
         "Sample MP4 shows the logo and intro/outro",

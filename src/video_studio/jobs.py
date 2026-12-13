@@ -1553,12 +1553,25 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 if uploaded or studio or dub or magic_clip or transcript_cut or sourced
                 else _library_media_options(job)
             )
+            bk_meta = (job.options or {}).get("brand_kit") or {}
+            brand_kit_id = (
+                bk_meta.get("id")
+                if not uploaded
+                and not studio
+                and not dub
+                and not magic_clip
+                and not transcript_cut
+                and not sourced
+                and bk_meta.get("source") == "brand_kit_store"
+                else None
+            )
             if (
-                (captions is not None or library_media is not None)
+                (captions is not None or library_media is not None or brand_kit_id is not None)
                 and providers is not None
                 and providers.director is not None
             ):
-                # Director renders its own captions/visuals; caption look or library media runs one-shot.
+                # Director renders its own captions/visuals/timeline; caption look, library media, or brand kit runs
+                # the one-shot pipeline so those overlays, media, and bumpers apply cleanly.
                 from dataclasses import replace
 
                 providers = replace(providers, director=None)
@@ -1612,6 +1625,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     tenant_id=job.tenant_id,
                     job_id=job.id,
                     library_media=library_media,
+                    brand_kit_id=brand_kit_id,
                     **({"captions": captions} if captions is not None else {}),
                 )
             if not uploaded and not studio and not dub and not magic_clip and not transcript_cut and not sourced:

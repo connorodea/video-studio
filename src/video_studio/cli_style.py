@@ -112,6 +112,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "fonts": "ASSETS",
     "visuals": "ASSETS",
     "presets": "ASSETS",
+    "brand-kits": "ASSETS",
     "styles": "ASSETS",
     "style-bible": "ASSETS",
     "catalog": "ASSETS",
@@ -214,6 +215,13 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     "transcript-cuts apply": (
         "video-studio transcript-cuts apply <job-id> --delete-words 4-6 --json # Cut words 4..6 into a child job",
         "video-studio transcript-cuts apply <job-id> --remove-fillers --filler-language es --wait --json",
+    ),
+    "brand-kits create": (
+        'video-studio brand-kits create "Acme" --primary-color "#00F5D4" --default --json',
+        'video-studio brand-kits create "Acme" --logo logo.png --intro intro.mp4 --outro outro.mp4 --json',
+    ),
+    "brand-kits set-logo": (
+        "video-studio brand-kits set-logo <kit-id> logo.png --position top-right --opacity 0.85 --json",
     ),
 }
 

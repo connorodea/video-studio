@@ -1749,3 +1749,22 @@ video-studio transcript-cuts apply <job-id> --delete-words 4,5,6 [--delete-range
 ```
 
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with semantic non-zero codes on error.
+
+## Brand kits (`video-studio brand-kits`)
+
+Manage tenant-scoped brand kits with RGBA logo watermarks, caption colors and typography, custom `.ttf`/`.otf` fonts, and 0.5–15 s intro/outro video bumpers (`/v1/brand-kits`), then pass `--brand-kit-id <kit_id>` to `video-studio make`:
+
+```bash
+video-studio brand-kits list [--json]
+video-studio brand-kits default [--json]
+video-studio brand-kits show <kit_id|default> [--json]
+video-studio brand-kits create "Acme Tech" --default --primary-color "#00F5D4" --stroke-color "#050816" [--logo logo.png --logo-position top-right --logo-opacity 0.85] [--font brand.ttf] [--intro intro.mp4] [--outro outro.mp4] [--json]
+video-studio brand-kits update <kit_id> [--name NAME] [--default|--no-default] [--primary-color HEX] [--no-box] [--logo-position POS] [--logo-opacity 0.85] [--clear-logo|--clear-font|--clear-intro|--clear-outro] [--json]
+video-studio brand-kits set-logo <kit_id> logo.png [--position top-left|top-right|bottom-left|bottom-right|top-center] [--opacity 0.85] [--scale 0.18] [--margin 48] [--json]
+video-studio brand-kits set-font <kit_id> brand.ttf [--json]
+video-studio brand-kits set-intro <kit_id> intro.mp4 [--json]
+video-studio brand-kits set-outro <kit_id> outro.mp4 [--json]
+video-studio brand-kits delete <kit_id> [--yes] [--json]
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
