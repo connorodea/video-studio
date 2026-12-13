@@ -759,12 +759,13 @@ def run_caption_pipeline(
         caption_lang = json.loads(translation_path.read_text()).get("language") or caption_lang
     (job_dir / "captions.srt").write_text(to_srt(page_cues), encoding="utf-8")
     (job_dir / "captions.vtt").write_text(to_vtt(page_cues), encoding="utf-8")
-    (job_dir / "captions.ass").write_text(
-        to_ass(page_cues, width=out_size[0], height=out_size[1], language=caption_lang), encoding="utf-8"
-    )
-    from video_studio.subtitle_quality import validate_subtitles
+    if translation_path.exists():
+        (job_dir / "captions.ass").write_text(
+            to_ass(page_cues, width=out_size[0], height=out_size[1], language=caption_lang), encoding="utf-8"
+        )
+        from video_studio.subtitle_quality import validate_subtitles
 
-    _write_json(job_dir / "subtitle_report.json", validate_subtitles(page_cues, language=caption_lang).to_dict())
+        _write_json(job_dir / "subtitle_report.json", validate_subtitles(page_cues, language=caption_lang).to_dict())
     labels = json.loads(speakers_path.read_text())["labels"] if speakers_path.exists() else None
     _write_json(
         job_dir / "transcript.json",

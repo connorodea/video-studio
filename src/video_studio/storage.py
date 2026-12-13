@@ -20,8 +20,9 @@ DOWNLOADABLE = {
     "output.png": "image/png",
     "output.jpg": "image/jpeg",
     "captions.srt": "application/x-subrip",
-    # Written by uploaded-video jobs: WebVTT cues, ASS subtitles, validation report, and speaker-labelled words.
+    # Written by uploaded-video jobs: WebVTT cues, and the words with a speaker number plus speaker turns.
     "captions.vtt": "text/vtt; charset=utf-8",
+    # Written by translated/dubbed jobs: ASS subtitles, validation report, glossary, dub track, and dub report.
     "captions.ass": "text/plain; charset=utf-8",
     "subtitle_report.json": "application/json",
     "glossary.json": "application/json",
