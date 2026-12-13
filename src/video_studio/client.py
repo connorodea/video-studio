@@ -3502,3 +3502,11 @@ class Client:
         """Complete an OIDC PKCE callback and mint a server-side session."""
         body = {"code": code, "state": state, "mint_api_key": mint_api_key}
         return self._check(self.http.post(f"/v1/auth/oidc/{quote(slug, safe='')}/callback", json=body))
+
+    # ---------- Social publishing additions (VS-09-001) ----------
+
+    def social_account(self, channel_id: str, platform: str) -> dict:
+        """Inspect one connected social platform account on a channel (never returns a token)."""
+        return self._check(
+            self._get(f"/v1/channels/{quote(str(channel_id), safe='')}/platforms/{quote(str(platform), safe='')}")
+        )

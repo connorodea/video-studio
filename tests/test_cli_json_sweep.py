@@ -1752,6 +1752,10 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("publications resolve", lambda f: ["publications", "resolve", "p1", "--confirmed-absent", "--json"]),
     ("social accounts list", lambda f: ["social", "accounts", "list", "--channel", CH_ID, "--json"]),
     (
+        "social accounts show",
+        lambda f: ["social", "accounts", "show", "--channel", CH_ID, "--platform", "tiktok", "--json"],
+    ),
+    (
         "social accounts connect",
         lambda f: [
             "social",

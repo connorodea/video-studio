@@ -161,8 +161,8 @@ INGEST_SERVE_DEST_TOOLS = {
     "retry_destination_delivery",
 }
 SOCIAL_TOOLS = {
-    "list_social_accounts", "create_social_post", "list_social_posts", "get_social_post", "submit_social_post",
-    "approve_social_post", "cancel_social_post", "schedule_social_post",
+    "list_social_accounts", "get_social_account", "create_social_post", "list_social_posts", "get_social_post",
+    "submit_social_post", "approve_social_post", "cancel_social_post", "schedule_social_post",
 }  # fmt: skip
 AUDIO_POLISH_TOOLS = {
     "audio_polish_capabilities",
