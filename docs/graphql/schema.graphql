@@ -224,6 +224,8 @@ type Mutation {
   schedulePublication(id: UUID!, publishAt: DateTime): Publication!
   addAgentNote(text: String!): AgentNote!
   deleteAgentNote(id: UUID!): AgentNote!
+  createWebhookSubscription(connector: String!, targetUrl: String!, events: [String!] = null): WebhookSubscription!
+  deleteWebhookSubscription(id: String!): Boolean!
 }
 
 type ProviderCosts {
@@ -262,7 +264,7 @@ type Publication {
 
 type Query {
   job(id: UUID!): Job!
-  jobs(limit: Int! = 20, before: DateTime = null): [Job!]!
+  jobs(limit: Int! = 20, before: DateTime = null, status: String = null): [Job!]!
   agentStatus: AgentStatus!
   agentTools: [AgentTool!]!
   agentConversations(limit: Int! = 50): [AgentConversation!]!
@@ -280,6 +282,32 @@ type Query {
   account: Account!
   agentCosts(month: String = null): AgentCosts!
   agentNotes: [AgentNote!]!
+  webhookSubscriptions(connector: String = null): [WebhookSubscription!]!
+  webhookSubscription(id: String!): WebhookSubscription!
+  webhookSubscriptionDeliveries(subscriptionId: String!): [WebhookSubscriptionDelivery!]!
 }
 
 scalar UUID
+
+type WebhookSubscription {
+  id: String!
+  tenantId: String!
+  connector: String!
+  targetUrl: String!
+  events: [String!]!
+  active: Boolean!
+  createdAt: String!
+}
+
+type WebhookSubscriptionDelivery {
+  id: String!
+  subscriptionId: String!
+  connector: String!
+  deliveryId: String!
+  event: String!
+  status: String!
+  statusCode: Int
+  error: String
+  targetUrl: String!
+  createdAt: String!
+}

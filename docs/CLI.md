@@ -1687,3 +1687,23 @@ video-studio export <job_id> --preset portrait45 --fps 60 --gif --greenscreen-ca
 - `60` fps exports require a paid plan (`pro` or `business`); `free` plan tenants receive HTTP `403` (exit code `3`).
 - Another tenant's job ID always returns HTTP `404` (exit code `4`) across both `exports create` and `exports files`.
 - Every `exports` command calls the live HTTP API via `Client`, supports `--json` (single JSON document on stdout, structured error JSON on stderr), never prompts non-interactively, and returns semantic non-zero exit codes on error.
+
+## Automation integrations (`video-studio integrations`)
+
+Export and validate Zapier, Make, and n8n connector definitions, verify `X-VS-Signature` webhook payloads, and manage tenant-isolated REST Hook subscriptions over the HTTP API (`/v1/integrations/*` and `/v1/webhooks/subscriptions*`; see [docs/INTEGRATIONS.md](INTEGRATIONS.md)):
+
+```bash
+video-studio integrations connectors [--json]
+video-studio integrations export <zapier|make|n8n> [--base-url https://studio.example.com] [-o ./out] [--json]
+video-studio integrations validate [--base-url https://studio.example.com] [--json]
+video-studio integrations verify-webhook --signature "t=...,v1=..." (--body JSON | --body-file payload.json) [--tolerance 300] [--json]
+video-studio integrations subscriptions list [--connector zapier|make|n8n] [--json]
+video-studio integrations subscriptions create --connector <zapier|make|n8n> --target-url https://... [--event job.succeeded] [--json]
+video-studio integrations subscriptions show <subscription_id> [--json]
+video-studio integrations subscriptions delete <subscription_id> [--yes] [--json]
+video-studio integrations subscriptions deliveries <subscription_id> [--json]
+video-studio integrations subscriptions test <subscription_id> [--yes] [--json]
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
+- `subscriptions create` requires a tenant signing secret (`video-studio webhooks secret create`) and a public HTTPS URL (`422` otherwise); another tenant's subscription ID always returns `404` (exit code `4`).

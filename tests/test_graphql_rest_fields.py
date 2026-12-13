@@ -17,6 +17,7 @@ from video_studio import (
     agent_schedule_api,
     api,
     asset_api,
+    automation_api,
     channel_api,
     publication_api,
 )
@@ -25,7 +26,14 @@ from video_studio.gql.agent_runs import AgentConversation, AgentQuery, AgentRun,
 from video_studio.gql.assets import Asset
 from video_studio.gql.channels import Channel, ChannelQuery, Publication
 from video_studio.gql.jobs import Job
-from video_studio.gql.usage import Account, AgentCosts, AgentNote, UsageQuery
+from video_studio.gql.usage import (
+    Account,
+    AgentCosts,
+    AgentNote,
+    UsageQuery,
+    WebhookSubscription,
+    WebhookSubscriptionDelivery,
+)
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -362,3 +370,38 @@ def test_account_costs_and_note_ignore_extra_rest_fields(monkeypatch: pytest.Mon
 
     note = AgentNote.of(FutureNoteOut(id=uuid.uuid4(), text="short", source="user", run_id=None, created_at=NOW))
     assert note.text == "short"
+
+    class FutureSubOut(automation_api.SubscriptionOut):
+        future_field: str = "added later"
+
+    class FutureDelivOut(automation_api.SubscriptionDeliveryOut):
+        future_field: str = "added later"
+
+    sub = WebhookSubscription.of(
+        FutureSubOut(
+            id="sub_future1",
+            tenant_id=str(tid),
+            connector="zapier",
+            target_url="https://hooks.zapier.com/catch/1/2",
+            events=["job.succeeded"],
+            active=True,
+            created_at=NOW.isoformat(),
+        )
+    )
+    assert sub.id == "sub_future1" and sub.connector == "zapier"
+
+    deliv = WebhookSubscriptionDelivery.of(
+        FutureDelivOut(
+            id="dlv_future1",
+            subscription_id="sub_future1",
+            connector="zapier",
+            delivery_id="deliv-1",
+            event="job.succeeded",
+            status="delivered",
+            status_code=200,
+            error=None,
+            target_url="https://hooks.zapier.com/catch/1/2",
+            created_at=NOW.isoformat(),
+        )
+    )
+    assert deliv.id == "dlv_future1" and deliv.status_code == 200

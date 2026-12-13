@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **219 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **228 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -372,6 +372,20 @@ The server registers **219 tools** (expanded from the original 46). Every REST r
 | `GET /v1/media/items/{media_id}/content` | `download_library_media` | Covered |
 | `DELETE /v1/media/items/{media_id}` | `delete_library_media` | Covered |
 | `POST /v1/jobs` (library media refs) | `create_job_with_library_media` | Covered |
+
+### Automation Integrations (Zapier, Make, n8n)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/integrations/connectors` | `list_integration_connectors` | Covered |
+| `GET /v1/integrations/connectors/{connector}` | `get_integration_connector` | Covered |
+| `POST /v1/integrations/connectors/validate` | `validate_integration_connectors` | Covered |
+| `GET /v1/webhooks/subscriptions` | `list_webhook_subscriptions` | Covered |
+| `GET /v1/webhooks/subscriptions/{subscription_id}` | `get_webhook_subscription` | Covered |
+| `POST /v1/webhooks/subscriptions` | `create_webhook_subscription` | Covered |
+| `DELETE /v1/webhooks/subscriptions/{subscription_id}` | `delete_webhook_subscription` | Covered |
+| `GET /v1/webhooks/subscriptions/{subscription_id}/deliveries` | `list_webhook_subscription_deliveries` | Covered |
+| `POST /v1/webhooks/subscriptions/{subscription_id}/test` | `test_webhook_subscription` | Covered |
 
 ### Intentionally Excluded Routes
 

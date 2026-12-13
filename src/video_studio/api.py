@@ -1471,14 +1471,20 @@ def list_jobs(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     before: datetime | None = None,
     quarantined: bool | None = None,
+    status: JobStatus | None = None,
 ) -> list[JobOut]:
     if quarantined is True:
         from video_studio.jobs import list_quarantined_jobs
 
-        return [_out(j) for j in list_quarantined_jobs(db, tenant_id, limit=limit, before=before)]
+        jobs = list_quarantined_jobs(db, tenant_id, limit=limit, before=before)
+        if status is not None:
+            jobs = [j for j in jobs if j.status == status]
+        return [_out(j) for j in jobs]
     q = select(Job).where(Job.tenant_id == tenant_id)
     if before:
         q = q.where(Job.created_at < before)
+    if status is not None:
+        q = q.where(Job.status == status)
     if quarantined is False:
         from video_studio.jobs import is_quarantined
 
@@ -2862,6 +2868,7 @@ from video_studio.agent_schedule_api import router as _agent_schedule_router  # 
 from video_studio.asset_api import router as _asset_router  # noqa: E402
 from video_studio.audio_polish_api import router as _audio_polish_router  # noqa: E402
 from video_studio.auth_api import router as _auth_router  # noqa: E402
+from video_studio.automation_api import router as _automation_router  # noqa: E402
 from video_studio.budget_api import router as _budget_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.catalog_api import router as _catalog_router  # noqa: E402
@@ -2937,6 +2944,7 @@ app.include_router(_direct_upload_router)
 app.include_router(_draft_router)
 app.include_router(_film_router)
 app.include_router(_webhook_router)
+app.include_router(_automation_router)
 app.include_router(_build_job_events_router())
 app.include_router(_catalog_router)
 app.include_router(_agent_router)

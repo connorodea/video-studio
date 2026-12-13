@@ -162,6 +162,17 @@ MEDIA_LIBRARY_TOOLS = {
     "delete_library_media",
     "create_job_with_library_media",
 }
+INTEGRATION_TOOLS = {
+    "list_integration_connectors",
+    "get_integration_connector",
+    "validate_integration_connectors",
+    "list_webhook_subscriptions",
+    "get_webhook_subscription",
+    "create_webhook_subscription",
+    "delete_webhook_subscription",
+    "list_webhook_subscription_deliveries",
+    "test_webhook_subscription",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -180,6 +191,7 @@ TOOLS = (
     | SOCIAL_TOOLS
     | AUDIO_POLISH_TOOLS
     | MEDIA_LIBRARY_TOOLS
+    | INTEGRATION_TOOLS
 )
 
 
@@ -634,4 +646,47 @@ def test_media_tools_mcp_list_and_run_and_rejects_traversal():
     )
 
     bad = _call(server, "tools_run", name="../escape", inputs={"video": "u-1"})
+    assert bad.isError
+
+
+def test_integration_connectors_and_subscriptions_mcp_tools():
+    api = mock.Mock()
+    api.integration_connectors.return_value = {"valid": True, "connectors": [{"name": "zapier"}]}
+    api.integration_connector.return_value = {"connector": "n8n", "valid": True, "descriptor": {}}
+    api.validate_integration_connectors.return_value = {"valid": True, "connectors": ["n8n", "make", "zapier"]}
+    api.create_webhook_subscription.return_value = {
+        "id": "sub_abc123",
+        "connector": "zapier",
+        "target_url": "https://hooks.zapier.com/catch/1/2",
+        "events": ["job.succeeded"],
+        "active": True,
+    }
+    api.webhook_subscriptions.return_value = [api.create_webhook_subscription.return_value]
+    api.webhook_subscription.return_value = api.create_webhook_subscription.return_value
+    api.webhook_subscription_deliveries.return_value = [{"id": "dlv_1", "status": "delivered"}]
+    api.test_webhook_subscription.return_value = {"id": "dlv_test", "status": "delivered", "status_code": 200}
+    api.delete_webhook_subscription.return_value = {"id": "sub_abc123", "unsubscribed": True}
+    server = build_server(lambda: api)
+
+    assert _json(_call(server, "list_integration_connectors"))["valid"] is True
+    assert _json(_call(server, "get_integration_connector", connector="n8n"))["connector"] == "n8n"
+    assert _json(_call(server, "validate_integration_connectors"))["valid"] is True
+
+    created = _json(
+        _call(
+            server,
+            "create_webhook_subscription",
+            connector="zapier",
+            target_url="https://hooks.zapier.com/catch/1/2",
+            events=["job.succeeded"],
+        )
+    )
+    assert created["id"] == "sub_abc123"
+    assert _json(_call(server, "list_webhook_subscriptions", connector="zapier"))["id"] == "sub_abc123"
+    assert _json(_call(server, "get_webhook_subscription", subscription_id="sub_abc123"))["id"] == "sub_abc123"
+    assert _json(_call(server, "test_webhook_subscription", subscription_id="sub_abc123"))["status"] == "delivered"
+    assert _json(_call(server, "list_webhook_subscription_deliveries", subscription_id="sub_abc123"))["id"] == "dlv_1"
+    assert _json(_call(server, "delete_webhook_subscription", subscription_id="sub_abc123"))["unsubscribed"] is True
+
+    bad = _call(server, "get_webhook_subscription", subscription_id="../escape")
     assert bad.isError

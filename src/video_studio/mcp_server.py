@@ -2688,6 +2688,10 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
+    from video_studio import mcp_integrations
+
+    mcp_integrations.register(server, make_client)
+
     return server
 
 

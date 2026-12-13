@@ -593,7 +593,9 @@ Parameters: `Authorization` header; query `limit` (integer, 1–100, default 20)
 query `before` (ISO 8601 date-time, e.g. `2025-01-15T00:00:00Z`) — only jobs created
 before this instant. Page by passing the oldest `created_at` on the current page.
 Optional query `quarantined` (boolean) filters to only dead-letter quarantined jobs
-(`true`) or non-quarantined jobs (`false`).
+(`true`) or non-quarantined jobs (`false`). Optional query `status` (`queued`,
+`running`, `succeeded`, `failed`, or `cancelled`) filters to jobs in that status (used by
+Zapier's `performList` trigger fallback).
 
 Responses: `200` — array of `JobOut`; `422` — validation error.
 
@@ -1020,6 +1022,51 @@ config object.
 The delivery state of one job: `id`, `job_id`, `url`, `stage_events`, `status` (`pending`, `delivered`, `failed`), `attempts`,
 `next_attempt_at` (only while `pending`), `last_status_code`, `last_error` (a fixed phrase such as `timed out` or
 `non-2xx response`) and `delivered_at`. `404` for a job with no webhook and for another tenant's job.
+
+## Automation integrations (Zapier, Make, n8n)
+
+REST Hook subscriptions and schema-validated connector definitions for Zapier, Make, and n8n; see [INTEGRATIONS.md](INTEGRATIONS.md).
+Every subscription requires an active signing secret (`POST /v1/webhooks/secret`) and a public HTTPS `target_url` checked through `netguard` (private, loopback, link-local, metadata, HTTP, or credential-bearing URLs return `422`). Deliveries are signed with `X-VS-Signature` (`t=<unix>,v1=<hex>`) and include `X-VS-Delivery` and `X-VS-Event`. Another tenant's subscription always returns `404`.
+
+### `GET /v1/integrations/connectors`
+
+Lists supported automation connectors (`zapier`, `make`, `n8n`), their MIT license and action/trigger catalogs, supported events (`job.succeeded`, `job.failed`, `job.canceled`), signing header names, and live parity validation status against this server's templates and voices.
+
+### `GET /v1/integrations/connectors/{connector}`
+
+Exports the schema-validated connector package or app definition for `zapier`, `make`, or `n8n`, tailored to this server's templates and installed voices. Optional query `base_url` overrides the public HTTPS origin (`422` if not a valid HTTPS URL without query/fragment). Unknown connector returns `404`.
+
+### `POST /v1/integrations/connectors/validate`
+
+Validates all three connector descriptors (n8n, Make, Zapier) for structural integrity, HTTPS endpoints, unsubscribe placeholder syntax, and template/voice parity. Optional body `{"base_url": "https://..."}`. Returns `{valid, base_url, connectors, template_ids, voice_ids, events}`.
+
+### `POST /v1/integrations/webhooks/verify`
+
+Verifies an `X-VS-Signature` header and raw JSON webhook body against the authenticated tenant's active webhook signing secret. Body: `{"signature": "t=...,v1=...", "body": "...", "tolerance_s": 300}`. Returns `200 {valid: true, timestamp, delivery_id, event}`, `401` on invalid/expired signature, or `422` when the tenant has no signing secret. Never echoes the signing secret.
+
+### `POST /v1/webhooks/subscriptions`
+
+Registers a tenant-owned REST Hook subscription (`201`) for `connector` (`zapier`, `make`, or `n8n`), `target_url` (public HTTPS only; stored sanitized without query/fragment in responses), and `events` (non-empty list from `job.succeeded`, `job.failed`, `job.canceled`; `job.cancelled` normalizes to `job.canceled`; defaults to `["job.succeeded"]`). Requires a signing secret first (`422` without one).
+
+### `GET /v1/webhooks/subscriptions`
+
+Lists this tenant's active REST Hook subscriptions, oldest first. Optional query `connector` (`zapier`, `make`, `n8n`) filters by platform.
+
+### `GET /v1/webhooks/subscriptions/{subscription_id}`
+
+Inspects one owned active REST Hook subscription. Returns `404` when missing, unsubscribed, or owned by another tenant.
+
+### `DELETE /v1/webhooks/subscriptions/{subscription_id}`
+
+Unsubscribes and deactivates one owned REST Hook subscription. Returns `200 {"id": "...", "unsubscribed": true}`, or `404` when missing or owned by another tenant.
+
+### `GET /v1/webhooks/subscriptions/{subscription_id}/deliveries`
+
+Lists sanitized webhook delivery logs (`id`, `subscription_id`, `connector`, `delivery_id`, `event`, `status`, `status_code`, `error`, `target_url`, `created_at`) for one owned subscription. Returns `404` when missing or owned by another tenant.
+
+### `POST /v1/webhooks/subscriptions/{subscription_id}/test`
+
+Dispatches one signed synthetic test event (using the tenant's active signing secret and DNS-pinned HTTPS delivery) to an owned REST Hook subscription and records the delivery outcome. Returns `200` with the delivery record, or `404` when missing or owned by another tenant.
 
 ## The agent
 

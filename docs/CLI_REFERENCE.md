@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **396** `video-studio` commands.
+Auto-generated reference for all **406** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -89,6 +89,7 @@ Global flags work both before and after any subcommand.
 | [`graphql`](#graphql) | 1 | Run a GraphQL query or mutation via POST /v1/graphql |
 | [`illustrated`](#illustrated) | 9 | 16:9 illustrated-explainer template: plan, validate, check, render |
 | [`ingest`](#ingest) | 1 | Ingest media transforms: transcode uploads or HTTPS sources into CFR proxies, WAV audio, and sprites |
+| [`integrations`](#integrations) | 10 | Zapier, Make, and n8n automation connectors and REST Hook subscriptions |
 | [`jobs`](#jobs) | 6 | List recent jobs, edit/translate captions, or stream live events (`jobs events ID`) |
 | [`keys`](#keys) | 4 | List, create, revoke or rotate this tenant's API keys |
 | [`login`](#login) | 1 | Save API URL and key, or sign in with --email |
@@ -3144,6 +3145,138 @@ video-studio ingest transform --json
 | `--tile-width` | `integer` | no | `320` | — | tile width in pixels for --contact-sheet (default: 320) |
 | `--image-format` | `string` | no | `jpg` | `jpg`, `png` | image format for thumbnail/contact-sheet |
 | `--retention-ttl-s` | `integer` | no | — | — | retention TTL in seconds for produced Serve assets |
+
+
+## integrations
+
+Zapier, Make, and n8n automation connectors and REST Hook subscriptions
+
+### `video-studio integrations connectors`
+
+List supported connectors (Zapier, Make, n8n) and parity status
+
+```bash
+video-studio integrations connectors --json
+```
+
+No command-specific arguments.
+
+### `video-studio integrations export`
+
+Export a validated Zapier, Make, or n8n connector descriptor
+
+```bash
+video-studio integrations export zapier --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `connector` | `string` | yes | — | `zapier`, `make`, `n8n` | Connector platform to export |
+| `--base-url` | `string` | no | — | — | Override HTTPS public API base URL |
+| `-o`, `--out` | `string` | no | — | — | Write descriptor to this JSON file (or directory for n8n) |
+
+### `video-studio integrations subscriptions create`
+
+Register a public HTTPS REST Hook subscription
+
+```bash
+video-studio integrations subscriptions create --connector zapier --target-url <target-url> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--connector` | `string` | yes | — | `zapier`, `make`, `n8n` | Connector platform |
+| `--target-url` | `string` | yes | — | — | Public HTTPS target URL for signed deliveries |
+| `--event` | `string` | no | `[]` | `job.succeeded`, `job.failed`, `job.canceled` | Job lifecycle event to subscribe to (repeatable; default: job.succeeded) |
+
+### `video-studio integrations subscriptions delete`
+
+Unsubscribe and deactivate a REST Hook subscription
+
+```bash
+video-studio integrations subscriptions delete <subscription-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `subscription_id` | `string` | yes | — | — | Subscription ID (sub_...) |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio integrations subscriptions deliveries`
+
+List sanitized webhook delivery logs for one subscription
+
+```bash
+video-studio integrations subscriptions deliveries <subscription-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `subscription_id` | `string` | yes | — | — | Subscription ID (sub_...) |
+
+### `video-studio integrations subscriptions list`
+
+List active REST Hook subscriptions
+
+```bash
+video-studio integrations subscriptions list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--connector` | `string` | no | — | `zapier`, `make`, `n8n` | Filter by connector platform |
+
+### `video-studio integrations subscriptions show`
+
+Inspect one REST Hook subscription
+
+```bash
+video-studio integrations subscriptions show <subscription-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `subscription_id` | `string` | yes | — | — | Subscription ID (sub_...) |
+
+### `video-studio integrations subscriptions test`
+
+Send a signed synthetic test event to one subscription
+
+```bash
+video-studio integrations subscriptions test <subscription-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `subscription_id` | `string` | yes | — | — | Subscription ID (sub_...) |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio integrations validate`
+
+Validate Zapier, Make, and n8n descriptors against this server
+
+```bash
+video-studio integrations validate --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--base-url` | `string` | no | — | — | Override HTTPS public API base URL |
+
+### `video-studio integrations verify-webhook`
+
+Verify an X-VS-Signature header and payload against your signing secret
+
+```bash
+video-studio integrations verify-webhook --signature <signature> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--signature` | `string` | yes | — | — | Value of the X-VS-Signature header (t=...,v1=...) |
+| `--body` | `string` | no | — | — | Raw JSON webhook request body |
+| `--body-file` | `string` | no | — | — | Path to a file containing the raw JSON webhook body |
+| `--tolerance` | `integer` | no | `300` | — | Replay window tolerance in seconds (default: 300) |
 
 
 ## jobs
