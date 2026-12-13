@@ -1282,9 +1282,9 @@
       "id": "VS-08-008",
       "phase": "P7",
       "title": "User-saved presets and custom templates",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P2",
-      "owner": "",
+      "owner": "p2-vs-08-008",
       "dependencies": [
         "VS-07-005",
         "branch:feat/legacy-effects"
@@ -1292,7 +1292,7 @@
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWgQjQMfj2v9j",
-      "evidence": "",
+      "evidence": "Branch feat/p2-vs-08-008 (supersedes PR #259): ported custom_presets.py, added /v1/templates CRUD + verified 540x960 PNG preview frames, POST /v1/jobs/{id}/preset, music override in presets/jobs/batches, preset/brand-kit/custom-template reuse in POST /v1/jobs, POST /v1/jobs/estimate, and POST /v1/batches with strict 404 tenant isolation, video-studio custom-templates CLI group + presets save-from-job + batch --preset-id, and 6 MCP tools (202 total). Real API-rendered MP4 at /Volumes/GDriveODEA/lanes/video-studio-cli-loop-24h/p2-vs-08-008/evidence/output.mp4 (1080x1920 H.264+AAC, 7504ms, 0ms drift, 2713 gold custom-template caption hits in sample_frame.png, plus preview_solaris_editorial.png and preview_bold.png). Single alembic head render_templates_merge_01 + alembic check clean; ruff check/format clean.",
       "acceptance": [
         "Save a job's settings (template, caption style, voice, music, effects) as a named preset; reuse in jobs and batches",
         "Template catalog shows built-ins and the tenant's own templates with preview frames",

@@ -335,9 +335,10 @@ class JobCreate(BaseModel):
     captions: CaptionOptions | None = None
     # Narrate this script instead of writing one (docs/integrations/MONEYPRINTERTURBO.md); the topic is its title.
     script: str | None = Field(default=None, max_length=5000)
-    # Scene transitions (GET /v1/transitions) and the template's FilmFusion effects preset; topic jobs only.
+    # Scene transitions (GET /v1/transitions), effects pack toggle, and music bed override; topic jobs only.
     transition: str = "auto"
     effects: bool = True
+    music: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"^[a-z0-9][a-z0-9._-]{0,127}$")
     # Narrator for a topic job (GET /v1/voices) and its speed.
     voice: VoiceId = None
     speed: Speed = None
@@ -425,8 +426,10 @@ class JobCreate(BaseModel):
             raise ValueError("script applies only to a job made from a topic")
         if self.source_upload_id is not None and (self.voice is not None or self.speed is not None):
             raise ValueError("voice and speed apply only to a job made from a topic")
-        if self.source_upload_id is not None and (self.transition != "auto" or not self.effects):
-            raise ValueError("transition and effects apply only to a job made from a topic")
+        if self.source_upload_id is not None and (
+            self.transition != "auto" or not self.effects or self.music is not None
+        ):
+            raise ValueError("transition, effects and music apply only to a job made from a topic")
         from video_studio.templates import PACK_TRANSITIONS
 
         if self.transition in PACK_TRANSITIONS and not self.effects:
@@ -483,7 +486,7 @@ class JobCreate(BaseModel):
     def look(self):
         from video_studio.templates import Look
 
-        return Look(transition=self.transition, effects=self.effects)
+        return Look(transition=self.transition, effects=self.effects, music=self.music)
 
     def narration_options(self) -> dict:
         """The job's stored options for a topic job: only what the caller set."""
@@ -510,7 +513,16 @@ class JobCreate(BaseModel):
             opts["transition"] = self.transition
         if not self.effects:
             opts["effects"] = False
+        if self.music is not None:
+            opts["music"] = self.music
         return opts
+
+    @field_validator("music")
+    @classmethod
+    def _valid_music(cls, v: str | None) -> str | None:
+        if v is not None and ".." in v:
+            raise ValueError("music must be 'none' or a safe lowercase track identifier")
+        return v
 
     @field_validator("transition")
     @classmethod
@@ -534,9 +546,13 @@ class JobCreate(BaseModel):
     @field_validator("template")
     @classmethod
     def _known_template(cls, v: str) -> str:
+        import re
+
         from video_studio.templates import TEMPLATES
 
-        if v != AUTO_TEMPLATE and v not in TEMPLATES:
+        if v == AUTO_TEMPLATE or v in TEMPLATES:
+            return v
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", v) or len(v) > 96:
             raise ValueError(f"unknown template; choose one of {', '.join(TEMPLATES)} or {AUTO_TEMPLATE}")
         return v
 
@@ -791,12 +807,12 @@ def create_job(
             for option in ("voice", "speed", "voiceover_upload_id", "visuals"):
                 if (existing.options or {}).get(option) != wanted.get(option):
                     raise HTTPException(status.HTTP_409_CONFLICT, f"idempotency key reused with a different {option}")
-            look_keys = ("transition", "effects")
+            look_keys = ("transition", "effects", "music")
             if {k: (existing.options or {}).get(k) for k in look_keys} != {
                 k: body.look_options().get(k) for k in look_keys
             }:
                 raise HTTPException(
-                    status.HTTP_409_CONFLICT, "idempotency key reused with different transition or effects"
+                    status.HTTP_409_CONFLICT, "idempotency key reused with different transition, effects or music"
                 )
             stored = {k: v for k, v in (existing.options or {}).items() if k.startswith("caption_")}
             if stored != body.caption_options():
@@ -820,6 +836,9 @@ def create_job(
             return _out(existing)
     saved_presets = _apply_presets(db, tenant_id, body)
     channel = _apply_channel(db, tenant_id, body) if body.channel_id is not None else None
+    resolved_tpl_pair = None
+    if body.source_upload_id is None:
+        resolved_tpl_pair = _resolve_template_obj(db, tenant_id, body.template)
     _check_voice(db, tenant_id, body.voice)
     if body.webhook_url is not None:
         from video_studio.webhooks import target_problem
@@ -844,12 +863,13 @@ def create_job(
     if body.source_upload_id is not None:
         job = _upload_job(db, tenant_id, body, idempotency_key)
     else:
-        template = _resolve_template(db, tenant_id, body.template)
+        assert resolved_tpl_pair is not None
+        template, tpl_obj = resolved_tpl_pair
         source_filename: str | None = None
         if body.source is not None:
             source_filename, _ = _check_source(db, tenant_id, body.source, lock=True)
         if body.voiceover_upload_id is not None:
-            _check_voiceover(db, tenant_id, body.voiceover_upload_id, template)
+            _check_voiceover(db, tenant_id, body.voiceover_upload_id, template, tail_ms=tpl_obj.tail_ms)
         if body.caption_font is not None:
             from video_studio.caption_api import owned_font
 
@@ -872,6 +892,8 @@ def create_job(
             except HTTPException:
                 db.rollback()
                 raise
+        from video_studio.templates import TEMPLATES
+
         options = {
             **body.narration_options(),
             **body.source_options(),
@@ -882,6 +904,8 @@ def create_job(
         if channel is not None:
             options["channel"] = channel
         options.update(saved_presets)
+        if template not in TEMPLATES:
+            options["_custom_template"] = tpl_obj.model_dump(mode="json")
         resolved_topic = (
             body.topic if body.topic is not None else source_default_topic(body.source, upload_filename=source_filename)
         )
@@ -935,6 +959,9 @@ def estimate_job(body: JobCreate, tenant_id: TenantId, db: DbSession) -> JobEsti
 
     saved_presets = _apply_presets(db, tenant_id, body)
     channel = _apply_channel(db, tenant_id, body) if body.channel_id is not None else None
+    resolved_tpl_pair = None
+    if body.source_upload_id is None:
+        resolved_tpl_pair = _resolve_template_obj(db, tenant_id, body.template)
     _check_voice(db, tenant_id, body.voice)
     if body.webhook_url is not None:
         from video_studio.webhooks import target_problem
@@ -968,8 +995,10 @@ def estimate_job(body: JobCreate, tenant_id: TenantId, db: DbSession) -> JobEsti
         upload_duration_ms = upload.duration_ms
         template = (body.captions or CaptionOptions()).style
         resolved_topic = body.topic
+        tpl_obj = None
     else:
-        template = _resolve_template(db, tenant_id, body.template)
+        assert resolved_tpl_pair is not None
+        template, tpl_obj = resolved_tpl_pair
         source_filename: str | None = None
         if body.source is not None:
             source_filename, upload_duration_ms = _check_source(db, tenant_id, body.source, lock=False)
@@ -1028,22 +1057,27 @@ def estimate_job(body: JobCreate, tenant_id: TenantId, db: DbSession) -> JobEsti
         preset_snapshot=saved_presets.get("preset"),
         brand_kit_snapshot=saved_presets.get("brand_kit"),
         channel_snapshot=channel,
+        template_obj=tpl_obj,
     )
 
 
-def _fill_preset_defaults(body: JobCreate, defaults_by_kind: dict[str, dict]) -> None:
-    """Apply preset, then brand-kit defaults onto unset JobCreate fields in place and check cross-field rules."""
+def _fill_preset_defaults(body: "JobCreate | BatchCreate", defaults_by_kind: dict[str, dict]) -> None:
+    """Apply preset, then brand-kit defaults onto unset request fields in place and check cross-field rules."""
     from video_studio.templates import PACK_TRANSITIONS
 
     for kind in ("preset", "brand_kit"):
         defaults = dict(defaults_by_kind.get(kind) or {})
         if not defaults:
             continue
-        if body.voiceover_upload_id is not None or (body.source is not None and body.source.kind == "audio"):
+        if getattr(body, "voiceover_upload_id", None) is not None or (
+            getattr(body, "source", None) is not None and body.source.kind == "audio"
+        ):
             defaults.pop("voice", None), defaults.pop("speed", None)
         if isinstance(defaults.get("caption_font"), str):
             defaults["caption_font"] = uuid.UUID(defaults["caption_font"])
         for key, value in defaults.items():
+            if not hasattr(body, key):
+                continue
             if key in ("template", "transition", "effects"):
                 if key not in body.model_fields_set:
                     setattr(body, key, value)
@@ -1051,7 +1085,7 @@ def _fill_preset_defaults(body: JobCreate, defaults_by_kind: dict[str, dict]) ->
                 setattr(body, key, value)
     if body.transition in PACK_TRANSITIONS and not body.effects:
         raise _unprocessable("transition", "this transition comes from the effects pack; it needs effects on")
-    if body.caption_emoji is not None and body.caption_style is None and body.channel_id is None:
+    if body.caption_emoji is not None and body.caption_style is None and getattr(body, "channel_id", None) is None:
         raise _unprocessable("caption_emoji", "caption_emoji needs a caption_style (none set here or on the preset)")
 
 
@@ -1072,7 +1106,7 @@ def _brand_kit_store_snapshot(kit, *, requested: str | None = None) -> dict:
     return snap
 
 
-def _apply_presets(db: Session, tenant_id: uuid.UUID, body: JobCreate) -> dict:
+def _apply_presets(db: Session, tenant_id: uuid.UUID, body: "JobCreate | BatchCreate") -> dict:
     """Fill the request's unset options from its preset, then its brand kit, in place; return the {preset, brand_kit}
     snapshots the job stores. A wrong id or the wrong kind of row is 404 (as is another tenant's)."""
     from video_studio import brand_kit as bk
@@ -1087,14 +1121,15 @@ def _apply_presets(db: Session, tenant_id: uuid.UUID, body: JobCreate) -> dict:
         defaults_by_kind["preset"] = presets.job_defaults(row)
         snapshots["preset"] = presets.snapshot(row)
 
-    if body.brand_kit == "default":
+    brand_kit_attr = getattr(body, "brand_kit", None)
+    if brand_kit_attr == "default":
         try:
             kit = bk.get_default_brand_kit(bk.brand_kit_root(get_settings().data_dir), tenant_id)
         except bk.BrandKitNotFoundError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
         snapshots["brand_kit"] = _brand_kit_store_snapshot(kit, requested="default")
     else:
-        wanted_bk = body.brand_kit_id or (body.brand_kit if isinstance(body.brand_kit, uuid.UUID) else None)
+        wanted_bk = body.brand_kit_id or (brand_kit_attr if isinstance(brand_kit_attr, uuid.UUID) else None)
         if wanted_bk is not None:
             row = presets.owned(db, tenant_id, wanted_bk, "brand_kit")
             if row is not None:
@@ -1226,7 +1261,9 @@ def _check_source(
     raise _unprocessable("source", "unsupported source kind")
 
 
-def _check_voiceover(db: Session, tenant_id: uuid.UUID, upload_id: uuid.UUID, template: str) -> None:
+def _check_voiceover(
+    db: Session, tenant_id: uuid.UUID, upload_id: uuid.UUID, template: str, *, tail_ms: int | None = None
+) -> None:
     """The voiceover must be the caller's ready audio upload, fit the plan's video length with the template's
     closing hold, and this server must have speech recognition (its words time the captions)."""
     from video_studio import voiceover
@@ -1247,13 +1284,13 @@ def _check_voiceover(db: Session, tenant_id: uuid.UUID, upload_id: uuid.UUID, te
         raise HTTPException(status.HTTP_409_CONFLICT, f"voiceover upload is {upload.status.value}, not ready")
     problem = None
     max_ms = plan_for(db.get(Tenant, tenant_id)).max_video_seconds * 1000
-    tail_ms = get_template(template).tail_ms
+    resolved_tail_ms = tail_ms if tail_ms is not None else get_template(template).tail_ms
     if not is_audio(upload.filename):
         problem = "this upload is a video; a voiceover is a .wav, .mp3, .m4a or .flac upload"
-    elif (upload.duration_ms or 0) + tail_ms > max_ms:
+    elif (upload.duration_ms or 0) + resolved_tail_ms > max_ms:
         problem = (
-            f"the voiceover is {upload.duration_ms / 1000:.1f} s; with the template's {tail_ms} ms closing hold the "
-            f"video would pass your plan's {max_ms // 1000} s limit"
+            f"the voiceover is {upload.duration_ms / 1000:.1f} s; with the template's {resolved_tail_ms} ms "
+            f"closing hold the video would pass your plan's {max_ms // 1000} s limit"
         )
     elif not voiceover.asr_available():
         problem = "voiceovers need speech recognition, which is not installed on this server (the asr extra)"
@@ -1437,13 +1474,6 @@ def visuals(_tenant_id: TenantId) -> dict:
     from video_studio.pipeline import visuals_catalog
 
     return visuals_catalog(get_settings())
-
-
-@app.get("/v1/templates")
-def templates(_tenant_id: TenantId) -> list[dict]:
-    from video_studio.templates import catalog
-
-    return catalog()
 
 
 @app.get("/v1/transitions")
@@ -1851,6 +1881,14 @@ class BatchCreate(BaseModel):
     voice: VoiceId = None
     speed: Speed = None
     visuals: Visuals = None
+    transition: str = "auto"
+    effects: bool = True
+    music: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"^[a-z0-9][a-z0-9._-]{0,127}$")
+    caption_style: str | None = None
+    caption_font: uuid.UUID | None = None
+    caption_emoji: bool | None = None
+    preset_id: uuid.UUID | None = None
+    brand_kit_id: uuid.UUID | None = None
 
     @field_validator("name")
     @classmethod
@@ -1869,6 +1907,39 @@ class BatchCreate(BaseModel):
         return cleaned
 
     _check_template = field_validator("template")(JobCreate._known_template.__func__)
+    _check_transition = field_validator("transition")(JobCreate._known_transition.__func__)
+    _check_caption_style = field_validator("caption_style")(JobCreate._known_caption_style.__func__)
+    _check_music = field_validator("music")(JobCreate._valid_music.__func__)
+
+    @model_validator(mode="after")
+    def _batch_cross_fields(self) -> "BatchCreate":
+        from video_studio.templates import PACK_TRANSITIONS
+
+        if self.transition in PACK_TRANSITIONS and not self.effects:
+            raise ValueError("this transition comes from the effects pack; it needs effects on")
+        saved = self.preset_id or self.brand_kit_id
+        if self.caption_emoji is not None and self.caption_style is None and saved is None:
+            raise ValueError("caption_emoji needs a caption_style")
+        return self
+
+    def job_options(self) -> dict:
+        opts: dict = {}
+        for k, v in (
+            ("voice", self.voice),
+            ("speed", self.speed),
+            ("visuals", self.visuals),
+            ("music", self.music),
+            ("caption_style", self.caption_style),
+            ("caption_font", str(self.caption_font) if self.caption_font else None),
+            ("caption_emoji", self.caption_emoji),
+        ):
+            if v is not None:
+                opts[k] = v
+        if self.transition != "auto":
+            opts["transition"] = self.transition
+        if not self.effects:
+            opts["effects"] = False
+        return opts
 
 
 class BatchOut(BaseModel):
@@ -1899,10 +1970,17 @@ def _batch_out(batch: Batch, jobs: list[Job]) -> BatchOut:
 def create_batch(body: BatchCreate, tenant_id: TenantId, db: DbSession) -> BatchOut:
     """Queue one job per topic. Workers start at most the plan's concurrency limit at once (the rest wait
     in the queue); a batch that would overrun the queue cap or the monthly budget is rejected whole."""
+    from video_studio.templates import TEMPLATES
     from video_studio.usage import bulk_rejection, current_usage, plan_for
 
     _require_storage()
+    saved_presets = _apply_presets(db, tenant_id, body)
+    template, tpl_obj = _resolve_template_obj(db, tenant_id, body.template)
     _check_voice(db, tenant_id, body.voice)
+    if body.caption_font is not None:
+        from video_studio.caption_api import owned_font
+
+        owned_font(db, tenant_id, body.caption_font)
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
     plan, usage = plan_for(tenant), current_usage(db, tenant, utcnow(), include_reserved=True)
     if reason := bulk_rejection(plan, usage, len(body.topics)):
@@ -1911,13 +1989,25 @@ def create_batch(body: BatchCreate, tenant_id: TenantId, db: DbSession) -> Batch
     from video_studio.spend import require_spend_capacity
 
     require_spend_capacity(db, get_settings(), tenant_id, operation="batches.create", rollback_on_deny=True)
-    template = _resolve_template(db, tenant_id, body.template)
     batch = Batch(tenant_id=tenant_id, name=body.name, template=template)
     db.add(batch)
     db.flush()
-    chosen = (("voice", body.voice), ("speed", body.speed), ("visuals", body.visuals))
-    opts = {k: v for k, v in chosen if v is not None} or None
-    jobs = [Job(tenant_id=tenant_id, topic=t, template=template, batch_id=batch.id, options=opts) for t in body.topics]
+    opts: dict = body.job_options()
+    for snap_key in ("preset", "brand_kit"):
+        if snap_key in saved_presets:
+            opts[snap_key] = saved_presets[snap_key]
+    if template not in TEMPLATES:
+        opts["_custom_template"] = tpl_obj.model_dump(mode="json")
+    jobs = [
+        Job(
+            tenant_id=tenant_id,
+            topic=t,
+            template=template,
+            batch_id=batch.id,
+            options=dict(opts) if opts else None,
+        )
+        for t in body.topics
+    ]
     db.add_all(jobs)
     db.commit()
     _enqueue_all(db, jobs)
@@ -2874,6 +2964,28 @@ def _resolve_template(db: Session, tenant_id: uuid.UUID, template: str) -> str:
     return _recommendation(db, tenant_id)["template"] if template == AUTO_TEMPLATE else template
 
 
+def _resolve_template_obj(db: Session, tenant_id: uuid.UUID, template: str):
+    """Resolve `template` (built-in, 'auto', or tenant custom template) to `(template_id, Template)`.
+
+    Raises 404 when `template` belongs to another tenant, and 422 when unknown everywhere.
+    """
+    from video_studio.custom_presets import CustomPresetNotFoundError, PresetValidationError, resolve_template
+    from video_studio.templates import TEMPLATES
+
+    tid = _resolve_template(db, tenant_id, template)
+    if tid in TEMPLATES:
+        return tid, TEMPLATES[tid]
+    try:
+        tpl = resolve_template(tenant_id, tid, settings=get_settings())
+    except CustomPresetNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "template not found") from exc
+    except PresetValidationError as exc:
+        raise _unprocessable(
+            "template", f"unknown template; choose one of {', '.join(TEMPLATES)} or {AUTO_TEMPLATE}"
+        ) from exc
+    return tid, tpl
+
+
 def _recommendation(db: Session, tenant_id: uuid.UUID, half_life_days: float = 30.0) -> dict:
     from video_studio.db import Experiment, ExperimentObservation, ExperimentVariant
     from video_studio.experiments import Observation
@@ -3054,6 +3166,7 @@ from video_studio.commissioning_api import router as _commissioning_router  # no
 from video_studio.creative_batch_api import router as _creative_batch_router  # noqa: E402
 from video_studio.creative_element_api import router as _creative_element_router  # noqa: E402
 from video_studio.creative_render_api import router as _creative_render_router  # noqa: E402
+from video_studio.custom_templates_api import router as _custom_templates_router  # noqa: E402
 from video_studio.descript_agent_jobs import agent_job_router  # noqa: E402
 from video_studio.descript_agent_models import agent_models_router  # noqa: E402
 from video_studio.descript_drive_import import router as _drive_import_router  # noqa: E402
@@ -3108,6 +3221,7 @@ app.include_router(_brand_kit_router)
 app.include_router(_creative_element_router)
 app.include_router(_creative_batch_router)
 app.include_router(_creative_render_router)
+app.include_router(_custom_templates_router)
 app.include_router(_render_spec_router)
 app.include_router(_render_template_router)
 app.include_router(_serve_router)

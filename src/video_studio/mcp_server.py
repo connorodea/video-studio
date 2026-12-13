@@ -287,6 +287,7 @@ def build_server(
         visuals: Annotated[Literal["ai", "stock"] | None, Field(description="Visual source: 'ai' or 'stock'.")] = None,
         transition: Annotated[str | None, Field(description="Transition id from list_transitions.")] = None,
         effects: Annotated[bool | None, Field(description="Enable template effects pack (default true).")] = None,
+        music: Annotated[str | None, Field(description="Music track id or 'none' to mute music bed.")] = None,
         webhook_url: Annotated[
             str | None, Field(description="Public HTTPS webhook URL for completion delivery.")
         ] = None,
@@ -310,6 +311,26 @@ def build_server(
         list_voices for valid names. `preset_id` / `brand_kit_id` (see list_presets) fill in the options you leave out.
         `webhook_url` needs a signing secret (POST /v1/webhooks/secret). Reuse an
         `idempotency_key` to retry without making a second video."""
+        if music is not None:
+            return make_client().create_job_with_options(
+                topic,
+                idempotency_key=idempotency_key,
+                template=template,
+                script=script,
+                voice=voice,
+                speed=speed,
+                visuals=visuals,
+                transition=transition,
+                effects=effects,
+                music=music,
+                voiceover_upload_id=voiceover_upload_id,
+                caption_style=caption_style,
+                caption_font=caption_font,
+                caption_emoji=caption_emoji,
+                webhook_url=webhook_url,
+                preset_id=preset_id,
+                brand_kit_id=brand_kit_id,
+            )
         return make_client().create_job(
             topic,
             idempotency_key=idempotency_key,
@@ -562,12 +583,43 @@ def build_server(
     def create_batch(
         name: Annotated[str, Field(min_length=1, max_length=200, description="Batch campaign name.")],
         topics: Annotated[list[str], Field(min_length=1, description="List of video topics to queue in one batch.")],
-        template: Annotated[str, Field(description="Template id from list_templates.")] = "bold",
+        template: Annotated[str, Field(description="Template id from list_templates (built-in or custom).")] = "bold",
         voice: Annotated[str | None, Field(description="Voice id from list_voices.")] = None,
         speed: Annotated[float | None, Field(ge=0.7, le=1.3, description="Narration speed multiplier.")] = None,
         visuals: Annotated[Literal["ai", "stock"] | None, Field(description="Visual source: 'ai' or 'stock'.")] = None,
+        preset_id: Annotated[str | None, Field(description="Preset UUID from list_presets to fill defaults.")] = None,
+        brand_kit_id: Annotated[str | None, Field(description="Brand kit UUID from list_presets.")] = None,
+        transition: Annotated[str | None, Field(description="Transition id from list_transitions.")] = None,
+        effects: Annotated[bool | None, Field(description="Enable template effects pack (default true).")] = None,
+        music: Annotated[str | None, Field(description="Music track id or 'none' to disable music bed.")] = None,
+        caption_style: Annotated[str | None, Field(description="Caption style id from list_caption_styles.")] = None,
+        caption_font: Annotated[str | None, Field(description="Caption font UUID from list_caption_fonts.")] = None,
+        caption_emoji: Annotated[
+            bool | None, Field(description="Show keyword emojis (requires caption_style).")
+        ] = None,
     ) -> dict:
-        """Queue a batch of videos across multiple topics; jobs queue safely past single-job concurrency limits."""
+        """Queue a batch of videos across topics; supports reusing saved presets/brand kits and custom templates."""
+        pid = _validate_uuid(preset_id, "preset_id") if preset_id is not None else None
+        bkid = _validate_uuid(brand_kit_id, "brand_kit_id") if brand_kit_id is not None else None
+        cfid = _validate_uuid(caption_font, "caption_font") if caption_font is not None else None
+        if any(x is not None for x in (pid, bkid, transition, effects, music, caption_style, cfid, caption_emoji)):
+            tpl_arg = None if ((pid or bkid) and template == "bold") else template
+            return make_client().create_batch_with_preset(
+                name,
+                topics,
+                preset_id=pid,
+                brand_kit_id=bkid,
+                template=tpl_arg,
+                voice=voice,
+                speed=speed,
+                visuals=visuals,
+                transition=transition,
+                effects=effects,
+                music=music,
+                caption_style=caption_style,
+                caption_font=cfid,
+                caption_emoji=caption_emoji,
+            )
         return make_client().create_batch(name, topics, template=template, voice=voice, speed=speed, visuals=visuals)
 
     @server.tool()
@@ -883,6 +935,15 @@ def build_server(
         """Delete a preset or brand kit. Jobs already made from it keep their values."""
         return make_client().delete_preset(_validate_uuid(preset_id, "preset_id"))
 
+    @server.tool()
+    def save_preset_from_job(
+        job_id: Annotated[str, Field(description="Source topic video job UUID.")],
+        name: Annotated[str, Field(min_length=1, max_length=100, description="Unique preset name.")],
+        overrides: Annotated[dict | None, Field(description="Optional PresetConfig field overrides.")] = None,
+    ) -> dict:
+        """Save a tenant-owned video job's settings (template, captions, voice, music, effects) as a named preset."""
+        return make_client().save_preset_from_job(_validate_uuid(job_id, "job_id"), name, overrides=overrides)
+
     # ---------- catalog, options, fonts, assets, account & webhooks ----------
 
     @server.tool()
@@ -899,8 +960,93 @@ def build_server(
 
     @server.tool()
     def list_templates() -> list:
-        """The video templates this server offers."""
+        """Built-in video templates plus this tenant's custom templates, each with preview frame metadata."""
         return make_client().templates()
+
+    @server.tool()
+    def get_template(
+        template_id: Annotated[
+            str, Field(min_length=1, max_length=96, description="Built-in or custom template slug.")
+        ],
+    ) -> dict:
+        """Read one built-in or tenant custom template with preview metadata."""
+        if not _SLUG_ID_RE.fullmatch(template_id):
+            raise ValueError("invalid template_id: expected lowercase slug identifier")
+        return make_client().template(template_id)
+
+    @server.tool()
+    def create_custom_template(
+        template_id: Annotated[
+            str,
+            Field(min_length=1, max_length=96, description="Unique lowercase slug id (cannot collide with built-ins)."),
+        ],
+        name: Annotated[str, Field(min_length=1, max_length=64, description="Display name.")],
+        description: Annotated[str, Field(min_length=1, max_length=280, description="Template description.")],
+        caption_style: Annotated[dict | None, Field(description="Optional CaptionStyle overrides.")] = None,
+        motion_pattern: Annotated[list[str] | None, Field(description="Motion pattern list (1-4 entries).")] = None,
+        words_per_caption: Annotated[int | None, Field(ge=2, le=6, description="Words per caption cue (2-6).")] = None,
+        tts_words_per_minute: Annotated[
+            int | None, Field(ge=130, le=200, description="Narration pacing WPM (130-200).")
+        ] = None,
+        tail_ms: Annotated[
+            int | None, Field(ge=300, le=1500, description="Closing hold per caption in ms (300-1500).")
+        ] = None,
+        transition: Annotated[
+            str | None, Field(description="Plain xfade transition name (e.g. 'fade', 'wipeleft').")
+        ] = None,
+        voice: Annotated[str | None, Field(description="Optional Kokoro voice id (e.g. 'af_heart').")] = None,
+        effects: Annotated[dict | None, Field(description="Optional EffectsSpec object.")] = None,
+    ) -> dict:
+        """Create a tenant-owned custom video template and generate its deterministic PNG preview frame."""
+        if not _SLUG_ID_RE.fullmatch(template_id):
+            raise ValueError("invalid template_id: expected lowercase slug identifier")
+        payload: dict[str, Any] = {"id": template_id, "name": name, "description": description}
+        for key, value in (
+            ("caption_style", caption_style),
+            ("motion_pattern", motion_pattern),
+            ("words_per_caption", words_per_caption),
+            ("tts_words_per_minute", tts_words_per_minute),
+            ("tail_ms", tail_ms),
+            ("transition", transition),
+            ("voice", voice),
+            ("effects", effects),
+        ):
+            if value is not None:
+                payload[key] = value
+        return make_client().create_template(payload)
+
+    @server.tool()
+    def update_custom_template(
+        template_id: Annotated[str, Field(min_length=1, max_length=96, description="Tenant custom template slug id.")],
+        updates: Annotated[dict, Field(description="Partial template fields to update.")],
+    ) -> dict:
+        """Update a tenant-owned custom video template and regenerate its preview PNG."""
+        if not _SLUG_ID_RE.fullmatch(template_id):
+            raise ValueError("invalid template_id: expected lowercase slug identifier")
+        return make_client().update_template(template_id, updates)
+
+    @server.tool()
+    def delete_custom_template(
+        template_id: Annotated[str, Field(min_length=1, max_length=96, description="Tenant custom template slug id.")],
+    ) -> dict:
+        """Delete a tenant-owned custom video template and its preview PNG."""
+        if not _SLUG_ID_RE.fullmatch(template_id):
+            raise ValueError("invalid template_id: expected lowercase slug identifier")
+        return make_client().delete_template(template_id)
+
+    @server.tool()
+    def download_template_preview(
+        template_id: Annotated[
+            str, Field(min_length=1, max_length=96, description="Built-in or custom template slug.")
+        ],
+        dest_dir: Annotated[str, Field(description="Local directory path to save the preview PNG into.")],
+    ) -> dict:
+        """Download a template's verified PNG preview frame into `dest_dir`."""
+        if not _SLUG_ID_RE.fullmatch(template_id):
+            raise ValueError("invalid template_id: expected lowercase slug identifier")
+        dest = _safe_download_target(Path(dest_dir), f"template-{template_id}.png")
+        saved = make_client().template_preview(template_id, dest)
+        return {"template_id": template_id, "path": str(saved), "size_bytes": saved.stat().st_size}
 
     @server.tool()
     def list_voices() -> list:

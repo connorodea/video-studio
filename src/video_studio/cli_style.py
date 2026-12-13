@@ -106,6 +106,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "ingest": "ASSETS",
     "serve": "ASSETS",
     "templates": "ASSETS",
+    "custom-templates": "ASSETS",
     "transitions": "ASSETS",
     "voices": "ASSETS",
     "caption-styles": "ASSETS",
@@ -222,6 +223,14 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     ),
     "brand-kits set-logo": (
         "video-studio brand-kits set-logo <kit-id> logo.png --position top-right --opacity 0.85 --json",
+    ),
+    "custom-templates list": (
+        "video-studio custom-templates list                        # List built-ins and your custom templates",
+        "video-studio custom-templates list --origin tenant --json # List only your custom templates as JSON",
+    ),
+    "presets save-from-job": (
+        'video-studio presets save-from-job <job-id> "My Style"    # Save a job\'s settings as a reusable preset',
+        'video-studio presets save-from-job <job-id> "My Style" --json',
     ),
 }
 

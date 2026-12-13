@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **242 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **248 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -103,7 +103,7 @@ The server registers **242 tools** (expanded from the original 46). Every REST r
 | `POST /v1/jobs/{job_id}/translations` | `translate_job_captions` | Covered |
 | `POST /v1/jobs/{job_id}/exports` | `export_job` | Covered |
 | `POST /v1/scripts` | `write_script` | Covered |
-| `POST /v1/batches` | `create_batch` | Covered |
+| `POST /v1/batches` | `create_batch` | Covered (supports `preset_id`, `brand_kit_id`, `music`, `transition`, `effects`, captions, custom templates) |
 | `GET /v1/batches/{batch_id}` | `get_batch` | Covered |
 | `POST /v1/experiments` | `create_experiment` | Covered |
 | `GET /v1/experiments/{experiment_id}` | `get_experiment` | Covered |
@@ -270,7 +270,13 @@ The server registers **242 tools** (expanded from the original 46). Every REST r
 |---|---|---|
 | `GET /v1/account` | `get_account` | Covered |
 | `GET /v1/analytics` | `get_analytics` | Covered |
-| `GET /v1/templates` | `list_templates` | Covered |
+| `POST /v1/jobs/{job_id}/preset` | `save_preset_from_job` | Covered |
+| `GET /v1/templates` | `list_templates` | Covered (built-ins + tenant custom templates with preview metadata) |
+| `POST /v1/templates` | `create_custom_template` | Covered |
+| `GET /v1/templates/{template_id}` | `get_template` | Covered |
+| `PATCH /v1/templates/{template_id}` | `update_custom_template` | Covered |
+| `DELETE /v1/templates/{template_id}` | `delete_custom_template` | Covered |
+| `GET /v1/templates/{template_id}/preview.png` | `download_template_preview` | Covered |
 | `GET /v1/voices` | `list_voices` | Covered |
 | `GET /v1/visuals` | `list_visuals` | Covered |
 | `GET /v1/transitions` | `list_transitions` | Covered |

@@ -807,9 +807,20 @@ def _make(args: argparse.Namespace) -> int:
         return render_estimate(est, as_json=cli_output.is_json(args))
     if getattr(args, "voiceover", None):
         extra["voiceover_upload_id"] = _upload_voiceover(c, Path(args.voiceover).expanduser(), _status_console(args))
-    job = c.create_job(
-        args.topic, args.idempotency_key, args.template, **extra, **_voice_kwargs(args), **_caption_kwargs(args)
-    )
+    if getattr(args, "music", None):
+        job = c.create_job_with_options(
+            args.topic,
+            idempotency_key=args.idempotency_key,
+            template=args.template,
+            music=args.music,
+            **extra,
+            **_voice_kwargs(args),
+            **_caption_kwargs(args),
+        )
+    else:
+        job = c.create_job(
+            args.topic, args.idempotency_key, args.template, **extra, **_voice_kwargs(args), **_caption_kwargs(args)
+        )
     if not getattr(args, "wait", True):
         cli_output.emit(
             job,
@@ -1078,7 +1089,38 @@ def _batch(args: argparse.Namespace) -> int:
     topics = [line.strip() for line in Path(args.file).read_text().splitlines() if line.strip()]
     c = _client()
     visuals = {"visuals": args.visuals} if args.visuals else {}
-    batch = c.create_batch(args.name or Path(args.file).stem, topics, args.template, **_voice_kwargs(args), **visuals)
+    preset_id = getattr(args, "preset_id", None)
+    brand_kit_id = getattr(args, "brand_kit_id", None)
+    transition = getattr(args, "transition", None)
+    effects = getattr(args, "effects", None)
+    music = getattr(args, "music", None)
+    caption_kw = (
+        _caption_kwargs(args)
+        if any(getattr(args, k, None) is not None for k in ("caption_style", "caption_font", "caption_emoji"))
+        else {}
+    )
+    use_preset_api = any(x is not None for x in (preset_id, brand_kit_id, transition, effects, music)) or bool(
+        caption_kw
+    )
+    if use_preset_api:
+        tpl_arg = None if ((preset_id or brand_kit_id) and args.template == "bold") else args.template
+        batch = c.create_batch_with_preset(
+            args.name or Path(args.file).stem,
+            topics,
+            preset_id=preset_id,
+            brand_kit_id=brand_kit_id,
+            template=tpl_arg,
+            transition=transition,
+            effects=effects,
+            music=music,
+            **_voice_kwargs(args),
+            **visuals,
+            **caption_kw,
+        )
+    else:
+        batch = c.create_batch(
+            args.name or Path(args.file).stem, topics, args.template, **_voice_kwargs(args), **visuals
+        )
     if not getattr(args, "wait", True):
         cli_output.emit(
             batch,
@@ -1598,8 +1640,8 @@ def _templates(args: argparse.Namespace) -> int:
     rows = _client().templates()
     cli_output.emit_table(
         rows,
-        ("id", "name", "description"),
-        lambda tpl: (tpl["id"], tpl["name"], tpl["description"]),
+        ("id", "origin", "name", "description"),
+        lambda tpl: (tpl["id"], tpl.get("origin", "builtin"), tpl["name"], tpl["description"]),
         title="Templates",
         args=args,
     )
@@ -2261,6 +2303,7 @@ def _register_groups(sub: argparse._SubParsersAction) -> None:
         importlib.import_module(f"video_studio.cli_{name}").register(sub)
     importlib.import_module("video_studio.cli_output").register(sub)
     importlib.import_module("video_studio.cli_core_extra").register(sub)
+    importlib.import_module("video_studio.cli_custom_templates").register(sub)
     importlib.import_module("video_studio.cli_job_events").register(sub)
     importlib.import_module("video_studio.cli_chunk_bench").register(sub)
 
@@ -2607,6 +2650,7 @@ def build_parser() -> argparse.ArgumentParser:
         "name such as fade, slideup, circleopen (list: `video-studio transitions`)",
     )
     p.add_argument("--no-effects", action="store_true", help="no grade, texture, music or SFX from the effects pack")
+    p.add_argument("--music", help="music track id from effects pack, or 'none' to disable music bed")
     _add_voice_args(p)
     _add_caption_args(p)
     _add_visuals_arg(p)
@@ -2660,8 +2704,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("batch", help="Render one video per line of a text file, with a live table")
     p.add_argument("file")
     p.add_argument("--name")
-    p.add_argument("--template", default="bold", help="template id, or auto")
+    p.add_argument("--template", default="bold", help="template id (built-in or custom), or auto")
+    p.add_argument("--preset-id", help="saved preset id from `video-studio presets list`")
+    p.add_argument("--brand-kit-id", help="saved brand kit id from `video-studio presets list --kind brand_kit`")
+    p.add_argument("--transition", help="scene transition id (auto, none, film-burn, xfade, ...)")
+    p.add_argument("--effects", action=argparse.BooleanOptionalAction, default=None, help="effects pack on/off")
+    p.add_argument("--music", help="music track id or 'none'")
     _add_voice_args(p)
+    _add_caption_args(p)
     _add_visuals_arg(p)
     p.add_argument("--download", action="store_true")
     p.add_argument("--out", default="videos")

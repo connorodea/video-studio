@@ -216,6 +216,7 @@ uv run video-studio destinations list --json                  # tenant delivery 
 uv run video-studio render-templates list --json                # parameterized {{merge}} templates: list | create | show | update | delete | preview | render | batch
 uv run video-studio reframe status --json                       # face-tracking 9:16 auto-reframe: status | create | list | show | verify | download
 uv run video-studio transcript-cuts fillers --json              # per-language filler removal & word-deletion video cuts: fillers | show | preview | apply
+uv run video-studio custom-templates list --json                # built-in + tenant custom templates with PNG preview frames: list | show | create | update | delete | preview
 uv run video-studio production plan --help                  # five local agents plan a video sequence
 uv run video-studio budget summary --json                   # provider budget reservations, caps, and reconciliation
 uv run video-studio anim brief --job-dir DIR --topic "How a toilet flushes"   # cartoon plan stages: brief | research | cast | script | shotplan

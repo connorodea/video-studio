@@ -22,7 +22,7 @@ from video_studio.providers.offline import DeterministicScriptProvider
 from video_studio.quotas import Plan, Usage, check_admission
 from video_studio.research import unresearched_medical
 from video_studio.script_text import parse_script
-from video_studio.templates import get_template
+from video_studio.templates import Template, get_template
 from video_studio.usage import ESTIMATED_VIDEO_SECONDS
 
 
@@ -73,6 +73,7 @@ def _estimate_duration(
     script: str | None,
     speed: float | None,
     template_id: str,
+    template_obj: Template | None = None,
     plan: Plan,
     settings: Settings,
     use_director: bool,
@@ -88,7 +89,7 @@ def _estimate_duration(
             basis=f"uploaded video ({upload_duration_ms / 1000.0:.2f}s, capped at plan max {plan.max_video_seconds}s)",
         )
 
-    tpl = get_template(template_id)
+    tpl = template_obj if template_obj is not None else get_template(template_id)
     if kind == "voiceover":
         if upload_duration_ms is None:
             return DurationEstimateOut(expected_seconds=None, scenes=None, basis="voiceover duration unavailable")
@@ -260,6 +261,7 @@ def estimate_job_plan(
     preset_snapshot: dict | None = None,
     brand_kit_snapshot: dict | None = None,
     channel_snapshot: dict | None = None,
+    template_obj: Template | None = None,
 ) -> JobEstimateOut:
     """Compute a dry-run estimate of quota, expected duration, and provider cost."""
     if source_upload_id is not None:
@@ -281,6 +283,7 @@ def estimate_job_plan(
         script=script,
         speed=speed,
         template_id=template,
+        template_obj=template_obj,
         plan=plan,
         settings=settings,
         use_director=use_director,

@@ -3060,3 +3060,119 @@ class Client:
                 timeout=600,
             )
         )
+
+    # ---------- custom templates, save-preset-from-job, and preset-backed batches (VS-08-008) ----------
+
+    def save_preset_from_job(self, job_id: str, name: str, *, overrides: dict | None = None) -> dict:
+        """Save a tenant-owned video job's settings as a named preset (POST /v1/jobs/{id}/preset)."""
+        body: dict = {"name": name}
+        if overrides:
+            body["overrides"] = overrides
+        return self._check(self.http.post(f"/v1/jobs/{quote(str(job_id), safe='')}/preset", json=body))
+
+    def create_batch_with_preset(
+        self,
+        name: str,
+        topics: list[str],
+        *,
+        preset_id: str | None = None,
+        brand_kit_id: str | None = None,
+        template: str | None = None,
+        voice: str | None = None,
+        speed: float | None = None,
+        visuals: str | None = None,
+        transition: str | None = None,
+        effects: bool | None = None,
+        music: str | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+    ) -> dict:
+        """Create a multi-topic batch reusing a saved preset/brand kit and/or full look/caption options."""
+        body: dict = {"name": name, "topics": topics}
+        for key, value in (
+            ("preset_id", preset_id),
+            ("brand_kit_id", brand_kit_id),
+            ("template", template),
+            ("voice", voice),
+            ("speed", speed),
+            ("visuals", visuals),
+            ("transition", transition),
+            ("effects", effects),
+            ("music", music),
+            ("caption_style", caption_style),
+            ("caption_font", caption_font),
+            ("caption_emoji", caption_emoji),
+        ):
+            if value is not None:
+                body[key] = value
+        return self._check(self.http.post("/v1/batches", json=body))
+
+    def create_job_with_options(
+        self,
+        topic: str,
+        *,
+        idempotency_key: str | None = None,
+        template: str = "bold",
+        script: str | None = None,
+        voice: str | None = None,
+        speed: float | None = None,
+        transition: str | None = None,
+        effects: bool | None = None,
+        music: str | None = None,
+        voiceover_upload_id: str | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        visuals: str | None = None,
+        webhook_url: str | None = None,
+        preset_id: str | None = None,
+        brand_kit_id: str | None = None,
+    ) -> dict:
+        """Queue one video job including optional `music` override (POST /v1/jobs)."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        options = {
+            "visuals": visuals,
+            "script": script,
+            "voice": voice,
+            "speed": speed,
+            "transition": transition,
+            "effects": effects,
+            "music": music,
+            "voiceover_upload_id": voiceover_upload_id,
+            "caption_style": caption_style,
+            "caption_font": caption_font,
+            "caption_emoji": caption_emoji,
+            "webhook_url": webhook_url,
+            "preset_id": preset_id,
+            "brand_kit_id": brand_kit_id,
+        }
+        body: dict = {"topic": topic, **{k: v for k, v in options.items() if v is not None}}
+        if not ((preset_id or brand_kit_id) and template == "bold"):
+            body["template"] = template
+        return self._check(self.http.post("/v1/jobs", json=body, headers=headers))
+
+    def template(self, template_id: str) -> dict:
+        """Fetch one built-in or tenant custom template with preview metadata (GET /v1/templates/{id})."""
+        return self._check(self._get(f"/v1/templates/{quote(str(template_id), safe='')}"))
+
+    def create_template(self, payload: dict) -> dict:
+        """Create a tenant-owned custom video template (POST /v1/templates)."""
+        return self._check(self.http.post("/v1/templates", json=payload))
+
+    def update_template(self, template_id: str, payload: dict) -> dict:
+        """Update a tenant-owned custom video template (PATCH /v1/templates/{id})."""
+        return self._check(self.http.patch(f"/v1/templates/{quote(str(template_id), safe='')}", json=payload))
+
+    def delete_template(self, template_id: str) -> dict:
+        """Delete a tenant-owned custom video template (DELETE /v1/templates/{id})."""
+        return self._check(self.http.delete(f"/v1/templates/{quote(str(template_id), safe='')}"))
+
+    def template_preview(self, template_id: str, dest: Path) -> Path:
+        """Download the PNG preview frame for a built-in or custom template (GET /v1/templates/{id}/preview.png)."""
+        r = self._get(f"/v1/templates/{quote(str(template_id), safe='')}/preview.png")
+        if r.is_error:
+            self._check(r)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(r.content)
+        return dest

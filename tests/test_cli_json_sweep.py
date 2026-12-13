@@ -392,7 +392,34 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             json={"template": "bold", "confidence": "high", "reason": "wins", "scores": {}},
         )
     if path == "/v1/templates":
-        return httpx.Response(200, json=[{"id": "bold", "name": "Bold", "description": "Bold look"}])
+        tpl = {
+            "id": "bold",
+            "origin": "builtin",
+            "name": "Bold",
+            "description": "Bold look",
+            "caption_style": {"font_size": 68, "text_color": "#FFFFFF"},
+            "voice": None,
+            "preview_url": "/v1/templates/bold/preview.png",
+            "preview_sha256": "0" * 64,
+            "preview_dimensions": [540, 960],
+        }
+        return httpx.Response(200 if method == "GET" else 201, json=[tpl] if method == "GET" else tpl)
+    if path.startswith("/v1/templates/"):
+        if path.endswith("/preview.png"):
+            return httpx.Response(200, content=b"\x89PNG\r\n\x1a\n", headers={"content-type": "image/png"})
+        tpl = {
+            "id": "solaris",
+            "origin": "tenant",
+            "name": "Solaris",
+            "description": "Custom look",
+            "caption_style": {"font_size": 76, "text_color": "#FFD166"},
+            "voice": "af_heart",
+            "transition": "wipeleft",
+            "preview_url": "/v1/templates/solaris/preview.png",
+            "preview_sha256": "1" * 64,
+            "preview_dimensions": [540, 960],
+        }
+        return httpx.Response(200, json=tpl)
     if path == "/v1/transitions":
         return httpx.Response(200, json=[{"id": "fade", "kind": "xfade", "name": "Fade"}])
     if path == "/v1/voices":
@@ -499,6 +526,8 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=[preset_obj] if method == "GET" else preset_obj)
     if path.startswith("/v1/presets/"):
         return httpx.Response(200, json=preset_obj)
+    if path.startswith("/v1/jobs/") and path.endswith("/preset"):
+        return httpx.Response(201, json=preset_obj)
     if path == "/v1/voicebox":
         if method == "DELETE":
             return httpx.Response(204)
@@ -1432,6 +1461,18 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("stats", lambda f: ["stats", "--json"]),
     ("recommend", lambda f: ["recommend", "--json"]),
     ("templates", lambda f: ["templates", "--json"]),
+    ("custom-templates list", lambda f: ["custom-templates", "list", "--json"]),
+    ("custom-templates show", lambda f: ["custom-templates", "show", "solaris", "--json"]),
+    (
+        "custom-templates create",
+        lambda f: ["custom-templates", "create", "solaris", "--name", "Solaris", "--description", "Custom", "--json"],
+    ),
+    ("custom-templates update", lambda f: ["custom-templates", "update", "solaris", "--name", "Solaris2", "--json"]),
+    ("custom-templates delete", lambda f: ["custom-templates", "delete", "solaris", "--yes", "--json"]),
+    (
+        "custom-templates preview",
+        lambda f: ["custom-templates", "preview", "solaris", "--out", str(f["out"] / "tpl.png"), "--json"],
+    ),
     ("transitions", lambda f: ["transitions", "--json"]),
     ("voices", lambda f: ["voices", "--json"]),
     ("caption-styles", lambda f: ["caption-styles", "--json"]),
@@ -1834,6 +1875,7 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("presets create", lambda f: ["presets", "create", "Bold", "--template", "bold", "--json"]),
     ("presets update", lambda f: ["presets", "update", "pr1", "--name", "Bold2", "--json"]),
     ("presets delete", lambda f: ["presets", "delete", "pr1", "--yes", "--json"]),
+    ("presets save-from-job", lambda f: ["presets", "save-from-job", "j1", "Saved From Job", "--json"]),
     ("scripts create", lambda f: ["scripts", "create", "Ocean tides", "--json"]),
     ("batches show", lambda f: ["batches", "show", "b1", "--json"]),
     ("voicebox show", lambda f: ["voicebox", "show", "--json"]),
