@@ -32,7 +32,8 @@ from video_studio.captions import Cue, to_ass, to_srt, to_vtt
 from video_studio.config import Settings
 from video_studio.ingest import durations_agree
 from video_studio.pipeline import Cancelled, _sha256
-from video_studio.render import RenderError, _ffmpeg, _run_with_progress, _threads, cpu_limits, verify_output
+from video_studio.proc import OutputLimitExceeded, run_bounded
+from video_studio.render import RenderError, _ffmpeg, _run_with_progress, _threads, verify_output
 from video_studio.timeline import Asset, Caption, Provenance, Timeline, VisualClip
 from video_studio.transcript import build_transcript
 
@@ -142,9 +143,11 @@ def _write_json(path: Path, data: object) -> None:
 
 def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=timeout, preexec_fn=cpu_limits(timeout))
+        proc = run_bounded(cmd, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise RenderError(f"ffmpeg timed out after {timeout}s") from exc
+    except OutputLimitExceeded as exc:
+        raise RenderError(f"ffmpeg {exc.stream} exceeded {exc.limit_bytes} byte limit") from exc
     if proc.returncode != 0:
         raise RenderError(proc.stderr.decode(errors="replace")[-2000:])
     return proc
