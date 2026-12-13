@@ -39,6 +39,7 @@ DOWNLOADABLE = {
     "cover.jpg": "image/jpeg",
     # Studio jobs (video_studio.studio.jobs): audio output, transcripts, the cut in editor formats, clips.
     "output.m4a": "audio/mp4",
+    "output.wav": "audio/wav",
     "transcript.txt": "text/plain; charset=utf-8",
     "transcript.srt": "application/x-subrip",
     "transcript.vtt": "text/vtt; charset=utf-8",

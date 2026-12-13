@@ -2702,6 +2702,7 @@ from video_studio.agent_cost_api import router as _agent_cost_router  # noqa: E4
 from video_studio.agent_memory_api import router as _agent_memory_router  # noqa: E402
 from video_studio.agent_schedule_api import router as _agent_schedule_router  # noqa: E402
 from video_studio.asset_api import router as _asset_router  # noqa: E402
+from video_studio.audio_polish_api import router as _audio_polish_router  # noqa: E402
 from video_studio.auth_api import router as _auth_router  # noqa: E402
 from video_studio.budget_api import router as _budget_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
@@ -2785,6 +2786,7 @@ app.include_router(_studio_workflow_router)
 app.include_router(_tools_router)
 app.include_router(_model3d_router)
 app.include_router(_localize_router())
+app.include_router(_audio_polish_router)
 
 # Native job representations are already used by Studio clients. The compatibility API has its own base.
 app.add_exception_handler(DescriptHTTPError, descript_http_error)
