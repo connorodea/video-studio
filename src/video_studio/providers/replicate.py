@@ -208,10 +208,18 @@ class ReplicateClient:
                 url, body = f"{API_URL}/models/{model}/predictions", {"input": inputs}
             headers = {"Prefer": "wait=10"}
             if idempotency_key:
+                # Replicate's HTTP API does not guarantee server-side Idempotency-Key deduplication on
+                # POST /v1/predictions (verified against official docs 2026-12-12); this header is sent only
+                # for traceability. Callers MUST NOT blindly re-POST after a pre-ID timeout/5xx/crash.
                 headers["Idempotency-Key"] = idempotency_key
             # Prefer: wait lets fast models (FLUX schnell) answer in the create call; slower ones are polled.
             prediction = self._request_json("POST", url, body, deadline, headers)
-            if on_prediction_created is not None and prediction.get("id"):
+            if not prediction.get("id"):
+                raise ProviderError(
+                    "Replicate POST response missing prediction id; outcome unknown",
+                    retryable=True,
+                )
+            if on_prediction_created is not None:
                 on_prediction_created(prediction)
         while True:
             pid = prediction.get("id", "?")
@@ -430,7 +438,11 @@ def _execute_replicate_reserved(
         elif not exc.retryable:
             budget.release(reservation, str(exc)[:100])
         else:
-            budget.mark_uncertain(reservation, "dispatch failed before prediction id; reconcile before retrying")
+            budget.mark_uncertain(
+                reservation,
+                "dispatch failed before prediction id; reconcile before retrying",
+                provider_meta={"dispatch_error": str(exc)[:200]},
+            )
         raise
     urls = output_urls(output)
     if not urls:
@@ -519,20 +531,49 @@ class ReplicateVideoProvider:
     def fetch(self, query: str, index: int, out_dir: Path, width: int, height: int) -> MediaResult:
         if index >= self._video_scenes:
             return self._fallback.fetch(query, index, out_dir, width, height)
-        inputs: dict[str, Any] = {"prompt": VIDEO_PROMPT.format(query=query)}
+        prompt = VIDEO_PROMPT.format(query=query)
+        inputs: dict[str, Any] = {"prompt": prompt}
         if self._mode == "image":
-            _path, image_url = self._images.render(query, index, out_dir, width, height)
+            # Reserve the video clip atomically under _lock_scope BEFORE paying for the still, so a video
+            # whose clip does not fit the budget never spends money on an orphaned still (no read-then-write check).
+            pre_digest = _input_hash(
+                self._model,
+                {
+                    "prompt": prompt,
+                    "mode": "image",
+                    "image_model": self._images._model,
+                    "query": query,
+                    "width": width,
+                    "height": height,
+                },
+            )
+            key = self._budget.make_key("replicate", "video", index, pre_digest[:16])
+            res = self._budget.reserve(
+                self._price,
+                f"replicate video {query!r}",
+                idempotency_key=key,
+                provider="replicate",
+                model=self._model,
+                input_hash=pre_digest,
+            )
+            try:
+                _path, image_url = self._images.render(query, index, out_dir, width, height)
+            except Exception as exc:
+                if not res.reused and res.state == "reserved" and not res.provider_request_id:
+                    self._budget.release(res, f"still failed before video dispatch: {exc}"[:100])
+                raise
             inputs["image"] = image_url
-        digest = _input_hash(self._model, inputs)
-        key = self._budget.make_key("replicate", "video", index, digest[:16])
-        res = self._budget.reserve(
-            self._price,
-            f"replicate video {query!r}",
-            idempotency_key=key,
-            provider="replicate",
-            model=self._model,
-            input_hash=digest,
-        )
+        else:
+            digest = _input_hash(self._model, inputs)
+            key = self._budget.make_key("replicate", "video", index, digest[:16])
+            res = self._budget.reserve(
+                self._price,
+                f"replicate video {query!r}",
+                idempotency_key=key,
+                provider="replicate",
+                model=self._model,
+                input_hash=digest,
+            )
         urls, _settled = _execute_replicate_reserved(self._client, self._budget, res, self._model, inputs, self._price)
         dest = out_dir / f"replicate_video_{index:02d}.mp4"
         if not dest.exists():

@@ -972,3 +972,329 @@ def test_worker_provider_probe_uses_existing_request_only(monkeypatch, provider)
         == "unknown"
     )
     assert len(seen) == http_count
+
+
+# ---------- REL-04 hardening: overage audit/metrics, fail-closed non-PG, history, pre-ID timeouts ----------
+
+
+def _prom_sample(metric_name: str, *, scope: str, provider: str) -> float:
+    from video_studio.observability import render_prometheus
+
+    prefix = f'{metric_name}{{scope="{scope}",provider="{provider}"}} '
+    for line in render_prometheus().splitlines():
+        if line.startswith(prefix):
+            return float(line[len(prefix) :])
+    return 0.0
+
+
+def test_settlement_tenant_overage_emits_audit_metrics_and_exhausts_cap(database, make_tenant):
+    import io
+    import json
+    import logging
+
+    from video_studio.config import Settings
+    from video_studio.observability import JsonFormatter
+    from video_studio.providers.budget import budget_summary
+
+    tenant_id, _ = make_tenant("overage-tenant")
+    tid = uuid.UUID(tenant_id)
+    job_id = _make_job(tenant_id, "Overage Job")
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+    audit_logger = logging.getLogger("video_studio.audit")
+    prev_handlers, prev_propagate, prev_level = list(audit_logger.handlers), audit_logger.propagate, audit_logger.level
+    audit_logger.handlers, audit_logger.propagate, audit_logger.level = [handler], False, logging.INFO
+
+    before_count = _prom_sample("provider_budget_overages_total", scope="tenant", provider="replicate")
+    before_usd = _prom_sample("provider_budget_overage_usd_total", scope="tenant", provider="replicate")
+    try:
+        ledger = CostBudget(
+            max_usd=0.50,
+            tenant_id=tid,
+            job_id=job_id,
+            tenant_max_usd=0.05,
+            provider="replicate",
+        )
+        res = ledger.reserve(0.04, "scene-overage", idempotency_key="overage-tenant:1")
+        settled = ledger.settle(res, 0.07, provider_request_id="pred_over_1")
+    finally:
+        audit_logger.handlers = prev_handlers
+        audit_logger.propagate = prev_propagate
+        audit_logger.level = prev_level
+
+    # Accurate ledger total is preserved and tenant overage metadata is recorded.
+    assert settled.state == "settled"
+    assert settled.actual_micros == 70_000
+    rows = _provider_rows(tenant_id, job_id)
+    assert len(rows) == 1
+    assert rows[0].actual_micros == 70_000
+    assert rows[0].provider_meta["cap_scope"] == "tenant"
+    assert rows[0].provider_meta["cap_scopes"] == ["tenant"]
+    assert rows[0].provider_meta["overage_usd"] == pytest.approx(0.02)
+    assert rows[0].provider_meta["cap_exhausted"] is True
+    assert rows[0].provider_meta["tenant_cap_exhausted"] is True
+    assert ledger.spent_usd == pytest.approx(0.07)
+
+    # Audit event emitted on video_studio.audit with overage details.
+    audit_events = [json.loads(line) for line in stream.getvalue().splitlines()]
+    overage_events = [e for e in audit_events if e.get("event") == "budget.settlement_overage"]
+    assert len(overage_events) == 1
+    ev = overage_events[0]
+    assert ev["tenant_id"] == tenant_id
+    assert ev["job_id"] == str(job_id)
+    assert ev["scope"] == "tenant"
+    assert ev["provider"] == "replicate"
+    assert ev["reserved_usd"] == pytest.approx(0.04)
+    assert ev["actual_usd"] == pytest.approx(0.07)
+    assert ev["cap_usd"] == pytest.approx(0.05)
+    assert ev["overage_usd"] == pytest.approx(0.02)
+    assert ev["cap_exhausted"] is True
+
+    # Prometheus overage count and USD counters incremented.
+    after_count = _prom_sample("provider_budget_overages_total", scope="tenant", provider="replicate")
+    after_usd = _prom_sample("provider_budget_overage_usd_total", scope="tenant", provider="replicate")
+    assert after_count - before_count == pytest.approx(1.0)
+    assert after_usd - before_usd == pytest.approx(0.02)
+
+    # Tenant cap is immediately exhausted for subsequent checks, reservations, and summaries.
+    assert ledger.can_afford(0.001) is False
+    with pytest.raises(BudgetCapExceeded) as exc_info:
+        ledger.reserve(0.001, "blocked-next", idempotency_key="overage-tenant:2")
+    assert exc_info.value.scope == "tenant"
+
+    with session_scope() as db:
+        summary = budget_summary(db, Settings(_env_file=None, provider_tenant_monthly_budget_usd=0.05), tid)
+    assert summary["settled_usd"] == pytest.approx(0.07)
+    assert summary["remaining_tenant_usd"] == 0.0
+
+
+def test_settlement_multi_scope_overage_audits_and_counts_all_scopes(database, make_tenant):
+    import io
+    import json
+    import logging
+
+    from video_studio.observability import JsonFormatter
+
+    tenant_id, _ = make_tenant("overage-multi")
+    tid = uuid.UUID(tenant_id)
+    job_id = _make_job(tenant_id, "Multi Scope Overage")
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+    audit_logger = logging.getLogger("video_studio.audit")
+    prev_handlers, prev_propagate, prev_level = list(audit_logger.handlers), audit_logger.propagate, audit_logger.level
+    audit_logger.handlers, audit_logger.propagate, audit_logger.level = [handler], False, logging.INFO
+
+    # Use a dedicated past month clock so deployment spend from other tests does not interfere.
+    from datetime import UTC, datetime
+
+    isolated_now = datetime(2025, 4, 15, tzinfo=UTC)
+    before = {
+        s: _prom_sample("provider_budget_overages_total", scope=s, provider="fal")
+        for s in ("job", "tenant", "deployment")
+    }
+    try:
+        ledger = CostBudget(
+            max_usd=0.05,
+            tenant_id=tid,
+            job_id=job_id,
+            tenant_max_usd=0.06,
+            deployment_max_usd=0.07,
+            provider="fal",
+            clock=lambda: isolated_now,
+        )
+        res = ledger.reserve(0.02, "clip", idempotency_key="multi-overage:1")
+        ledger.settle(res, 0.10, provider_request_id="fal_over_1")
+    finally:
+        audit_logger.handlers = prev_handlers
+        audit_logger.propagate = prev_propagate
+        audit_logger.level = prev_level
+
+    row = _provider_rows(tenant_id, job_id)[0]
+    assert row.actual_micros == 100_000
+    assert row.provider_meta["cap_scopes"] == ["job", "tenant", "deployment"]
+    assert row.provider_meta["tenant_cap_exhausted"] is True
+    assert row.provider_meta["deployment_cap_exhausted"] is True
+    assert row.provider_meta["cap_overages"]["job"]["overage_usd"] == pytest.approx(0.05)
+    assert row.provider_meta["cap_overages"]["tenant"]["overage_usd"] == pytest.approx(0.04)
+    assert row.provider_meta["cap_overages"]["deployment"]["overage_usd"] == pytest.approx(0.03)
+
+    events = [json.loads(line) for line in stream.getvalue().splitlines()]
+    overage_scopes = [e["scope"] for e in events if e.get("event") == "budget.settlement_overage"]
+    assert overage_scopes == ["job", "tenant", "deployment"]
+    for s in ("job", "tenant", "deployment"):
+        assert _prom_sample("provider_budget_overages_total", scope=s, provider="fal") - before[s] == pytest.approx(1.0)
+
+
+def test_lock_scope_fails_closed_on_sqlite_when_caps_enabled_and_allows_when_disabled():
+    from contextlib import contextmanager
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from video_studio.providers.budget import BudgetConfigurationError, _lock_scope
+
+    engine = create_engine("sqlite:///:memory:")
+    AgentLedgerEntry.__table__.create(bind=engine)
+    SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+    @contextmanager
+    def sqlite_factory():
+        session = SessionLocal()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    tid = uuid.uuid4()
+    job_id = uuid.uuid4()
+
+    # Direct _lock_scope calls must fail closed on SQLite when caps locking is required.
+    with sqlite_factory() as db:
+        with pytest.raises(BudgetConfigurationError, match="require PostgreSQL") as exc_tenant:
+            _lock_scope(db, tid, job_id, lock_deployment=False, require_caps_lock=True)
+        assert not exc_tenant.value.retryable
+        with pytest.raises(BudgetConfigurationError, match="sqlite"):
+            _lock_scope(db, tid, job_id, lock_deployment=True)
+
+    # CostBudget.reserve() with tenant or deployment caps enabled fails closed on SQLite.
+    with pytest.raises(BudgetConfigurationError, match="require PostgreSQL"):
+        CostBudget(1.0, tenant_id=tid, job_id=job_id, tenant_max_usd=1.0, session_factory=sqlite_factory).reserve(
+            0.01, "tenant-capped"
+        )
+    with pytest.raises(BudgetConfigurationError, match="require PostgreSQL"):
+        CostBudget(1.0, tenant_id=tid, job_id=job_id, deployment_max_usd=5.0, session_factory=sqlite_factory).reserve(
+            0.01, "deployment-capped"
+        )
+
+    # SQLite IS allowed when tenant/deployment caps are explicitly disabled (None) for unit tests.
+    uncapped = CostBudget(
+        1.0,
+        tenant_id=tid,
+        job_id=job_id,
+        tenant_max_usd=None,
+        deployment_max_usd=None,
+        session_factory=sqlite_factory,
+    )
+    res = uncapped.reserve(0.02, "sqlite-unit-test", idempotency_key="sqlite:ok:1")
+    assert res.state == "reserved"
+
+    # Even settle() fails closed if tenant/deployment caps are enabled on SQLite.
+    capped_on_sqlite = CostBudget(
+        1.0,
+        tenant_id=tid,
+        job_id=job_id,
+        tenant_max_usd=1.0,
+        session_factory=sqlite_factory,
+    )
+    with pytest.raises(BudgetConfigurationError, match="require PostgreSQL"):
+        capped_on_sqlite.settle(res, 0.02)
+
+    # Settling without tenant/deployment caps succeeds on SQLite.
+    settled = uncapped.settle(res, 0.015)
+    assert settled.state == "settled"
+    assert settled.actual_micros == 15_000
+    engine.dispose()
+
+
+def test_past_month_summary_remaining_tenant_usd_isolated_across_months(database, make_tenant):
+    from datetime import UTC, datetime
+
+    from video_studio.config import Settings
+    from video_studio.providers.budget import budget_summary
+
+    tenant_id, _ = make_tenant("past-month-summary")
+    tid = uuid.UUID(tenant_id)
+    sept = datetime(2026, 9, 10, tzinfo=UTC)
+    oct_ = datetime(2026, 10, 15, tzinfo=UTC)
+    dec = datetime(2026, 12, 12, tzinfo=UTC)
+    job_sept = _make_job(tenant_id, "Sept Job")
+    job_oct_a = _make_job(tenant_id, "Oct A")
+    job_oct_b = _make_job(tenant_id, "Oct B")
+    job_dec = _make_job(tenant_id, "Dec Job")
+
+    # Sept spends $0.12 (over $0.10 tenant cap), Oct spends $0.02 + $0.03 = $0.05, Dec spends $0.09.
+    for jid, when, est, actual in [
+        (job_sept, sept, 0.05, 0.12),
+        (job_oct_a, oct_, 0.02, 0.02),
+        (job_oct_b, oct_, 0.03, 0.03),
+        (job_dec, dec, 0.09, 0.09),
+    ]:
+        ledger = CostBudget(1.0, tenant_id=tid, job_id=jid, tenant_max_usd=0.10, clock=lambda w=when: w)
+        r = ledger.reserve(est, "monthly-entry")
+        ledger.settle(r, actual)
+
+    settings = Settings(_env_file=None, provider_tenant_monthly_budget_usd=0.10)
+    with session_scope() as db:
+        sum_sept = budget_summary(db, settings, tid, month="2026-09", now=dec)
+        sum_oct_all = budget_summary(db, settings, tid, month="2026-10", now=dec)
+        sum_oct_job = budget_summary(db, settings, tid, month="2026-10", job_id=job_oct_a, now=dec)
+        sum_dec = budget_summary(db, settings, tid, month="2026-12", now=dec)
+
+    assert sum_sept["settled_usd"] == pytest.approx(0.12)
+    assert sum_sept["remaining_tenant_usd"] == 0.0
+    assert sum_oct_all["settled_usd"] == pytest.approx(0.05)
+    assert sum_oct_all["remaining_tenant_usd"] == pytest.approx(0.05)
+    assert sum_oct_job["settled_usd"] == pytest.approx(0.02)
+    assert sum_oct_job["remaining_tenant_usd"] == pytest.approx(0.05)
+    assert sum_dec["settled_usd"] == pytest.approx(0.09)
+    assert sum_dec["remaining_tenant_usd"] == pytest.approx(0.01)
+
+
+@pytest.mark.parametrize("failure_mode", ["read_timeout", "connect_timeout", "missing_id"])
+def test_replicate_pre_prediction_id_timeout_and_missing_id_mark_uncertain_without_repost(
+    database, make_tenant, tmp_path, failure_mode
+):
+    tenant_id, _ = make_tenant(f"replicate-pre-id-{failure_mode}")
+    tid = uuid.UUID(tenant_id)
+    job_id = _make_job(tenant_id, f"Replicate {failure_mode}")
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if failure_mode == "read_timeout":
+            raise httpx.ReadTimeout("timed out waiting for Replicate prediction response")
+        if failure_mode == "connect_timeout":
+            raise httpx.ConnectTimeout("timed out connecting to Replicate")
+        return httpx.Response(201, json={"status": "starting"})
+
+    http1 = httpx.Client(transport=httpx.MockTransport(handler))
+    budget1 = CostBudget(0.003, tenant_id=tid, job_id=job_id, provider="replicate")
+    client1 = ReplicateClient(
+        "tok", client=http1, poll_interval_s=0.0, sleep=lambda _: pytest.fail("must not blindly retry POST")
+    )
+    provider1 = ReplicateImageProvider(client1, budget1, price_per_image=0.003)
+
+    with pytest.raises(ProviderError) as first_exc:
+        provider1.fetch("canyon sunrise", 0, tmp_path, 1080, 1920)
+    http1.close()
+    assert first_exc.value.retryable is True
+
+    rows_after_first = _provider_rows(tenant_id, job_id)
+    assert len(rows_after_first) == 1
+    assert rows_after_first[0].state == "uncertain"
+    assert rows_after_first[0].provider_request_id is None
+    assert rows_after_first[0].reserved_micros == 3000
+    assert (rows_after_first[0].provider_meta or {}).get("dispatch_error")
+
+    # A second worker retry MUST NOT blindly re-POST because Replicate does not guarantee Idempotency-Key dedupe.
+    http2 = httpx.Client(transport=httpx.MockTransport(handler))
+    budget2 = CostBudget(0.003, tenant_id=tid, job_id=job_id, provider="replicate")
+    client2 = ReplicateClient(
+        "tok", client=http2, poll_interval_s=0.0, sleep=lambda _: pytest.fail("must not blindly retry POST")
+    )
+    provider2 = ReplicateImageProvider(client2, budget2, price_per_image=0.003)
+
+    with pytest.raises(ProviderError, match="reconcile before retrying") as second_exc:
+        provider2.fetch("canyon sunrise", 0, tmp_path, 1080, 1920)
+    http2.close()
+    assert second_exc.value.retryable is False
+    assert len(seen) == 1
+    assert budget2.spent_usd == pytest.approx(0.003)

@@ -206,8 +206,10 @@ SOFTWARE.
 
 ### Replicate API recovery contract (2026-12-12)
 
-The official [HTTP API reference](https://replicate.com/docs/reference/http) documents prediction lookup by ID
-but gives no prediction-create guarantee for `Idempotency-Key` deduplication. Video Studio does not depend on
-that header to prevent a second paid call. Ambiguous POST failures retain their budget reservation and require
-reconciliation; known prediction IDs use GET recovery. This audit used public documentation, with no live paid
-calls and no additional upstream source or assets. See `docs/BUDGET_RECOVERY.md`.
+The official Replicate [HTTP API reference](https://replicate.com/docs/reference/http) documents prediction creation
+and lookup by ID (`GET /v1/predictions/{id}`), while Replicate's idempotency docs apply to webhook consumers rather
+than server-side `Idempotency-Key` deduplication on `POST /v1/predictions`. Video Studio does not depend on
+`Idempotency-Key` to prevent a second paid call: pre-prediction-ID timeouts, 5xx responses, malformed/missing-ID 2xx
+responses, and crashes mark the budget reservation `uncertain` (fail-closed) and refuse to re-POST until reconciled;
+known prediction IDs use GET recovery. This audit used public documentation only, with no live paid calls and no
+additional upstream source or assets. See `docs/BUDGET_RECOVERY.md`.

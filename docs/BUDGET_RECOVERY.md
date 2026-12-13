@@ -58,16 +58,34 @@ a crash, cost can be reconciled, but the worker will not regenerate the missing 
 
 ## Estimate overages and storage requirements
 
-A provider can report an actual cost above the estimate. Settlement records the full actual cost under the
-same budget locks, logs an error, and stores `cap_overage` and `cap_scope` in the ledger metadata. Further
-reservations use the higher actual total. Recording the actual charge is required even when the cap is exceeded.
-Persistent tenant or deployment caps require PostgreSQL; other dialects are refused before dispatch.
-Historical job-filtered summaries calculate tenant remaining funds for the requested month across all jobs.
+A provider can report an actual cost above the reservation estimate (`actual_usd > reserved_usd`). Under
+`_lock_scope`, `CostBudget.settle()` checks every configured cap scope (`job`, `tenant`, `deployment`), records the
+full actual charge (preserving accurate ledger totals so subsequent `reserve()` / `can_afford()` calls see the
+exhausted cap immediately and `budget_summary()` reports `remaining_tenant_usd == 0.0`), persists structured overage
+details (`cap_overage`, `cap_scope`, `cap_scopes`, `overage_usd`, `cap_overages`, `cap_exhausted`, and
+`tenant_cap_exhausted` / `deployment_cap_exhausted`) in `provider_meta`, logs an error, emits a
+`budget.settlement_overage` audit record on `video_studio.audit`, and increments the Prometheus counters
+`provider_budget_overages_total{scope,provider}` and `provider_budget_overage_usd_total{scope,provider}` exposed on
+`/metrics`.
+
+`_lock_scope()` fails closed with `BudgetConfigurationError` (a non-retryable `ProviderError`) whenever tenant or
+deployment caps are enabled on any non-PostgreSQL SQLAlchemy dialect (e.g., SQLite), covering both `reserve()` and
+`settle()`. Non-PostgreSQL dialects are permitted only when tenant and deployment caps are explicitly disabled
+(`None`) for isolated unit tests.
+
+Historical `budget_summary()` queries compute `remaining_tenant_usd` from the requested `month` across all jobs for
+the tenant (bounded `[start, end)` in UTC) rather than the current calendar month.
 
 ## Replicate retry guarantee audit (2026-12-12)
 
-The [official HTTP reference](https://replicate.com/docs/reference/http) documents retrieving a prediction by
-ID. Its prediction-create header list does not promise `Idempotency-Key` deduplication. This is a documentation
-check, not a live paid experiment. The client sends the header but does not rely on it: ambiguous POST failures
-are not re-dispatched. Saved IDs are used for GET recovery; missing IDs require operator reconciliation.
+The [official Replicate HTTP API reference](https://replicate.com/docs/reference/http) documents creating predictions
+(`POST /v1/predictions`, `POST /v1/models/{owner}/{name}/predictions`) and retrieving a prediction by ID
+(`GET /v1/predictions/{id}`), while Replicate's idempotency documentation covers consumer webhook handlers rather than
+server-side `Idempotency-Key` deduplication on prediction creation. This verification used public documentation only,
+with zero live paid API calls.
+
+Accordingly, `ReplicateClient` sends `Idempotency-Key` solely as a best-effort trace header and never relies on it to
+re-POST safely: any pre-prediction-ID timeout (`ReadTimeout` / `ConnectTimeout`), 5xx, malformed JSON, missing `id` on
+a 2xx response, or worker crash marks the reservation `uncertain` (retaining `reserved_micros` fail-closed and recording
+`dispatch_error` in `provider_meta`) and refuses a second POST until reconciled. Saved prediction IDs use GET recovery.
 No upstream code or assets were added.
