@@ -49,6 +49,7 @@ VIDEO_TOOLS = {
     "list_job_versions",
     "translate_job_captions",
     "export_job",
+    "get_export_capabilities",
     "create_batch",
     "get_batch",
     "create_experiment",

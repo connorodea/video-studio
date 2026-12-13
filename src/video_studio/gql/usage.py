@@ -18,6 +18,24 @@ class AccountLimits:
     max_upload_bytes: float  # byte counts outgrow GraphQL's 32-bit Int
     max_upload_seconds: int
     max_upload_storage_bytes: float
+    max_export_resolution: str
+    allowed_export_resolutions: list[str]
+
+
+@strawberry.type
+class ExportCapabilities:
+    plan: str
+    max_export_resolution: str
+    allowed_resolutions: list[str]
+    allowed_fps: list[int]
+    max_video_seconds: int
+    max_upload_seconds: int
+    monthly_render_seconds: int
+    presets: JSON
+
+    @classmethod
+    def of(cls, out: dict) -> "ExportCapabilities":
+        return from_rest(cls, out)
 
 
 @strawberry.type
@@ -39,11 +57,17 @@ class Account:
     @classmethod
     def of(cls, out: dict) -> "Account":
         usage = out["usage"]
+        limits_raw = out["limits"]
+        limits_overrides: dict[str, object] = {}
+        if "max_export_resolution" not in limits_raw:
+            limits_overrides["max_export_resolution"] = "1080p"
+        if "allowed_export_resolutions" not in limits_raw:
+            limits_overrides["allowed_export_resolutions"] = ["1080p"]
         return from_rest(
             cls,
             out,
             tenant_id=uuid.UUID(out["tenant_id"]),
-            limits=from_rest(AccountLimits, out["limits"]),
+            limits=from_rest(AccountLimits, limits_raw, **limits_overrides),
             usage=from_rest(
                 AccountUsage,
                 usage,
@@ -275,6 +299,10 @@ class UsageQuery:
     @strawberry.field
     def account(self, info: Info) -> Account:
         return Account.of(rest(api.account, info.context.tenant_id, info.context.db))
+
+    @strawberry.field
+    def export_capabilities(self, info: Info) -> ExportCapabilities:
+        return ExportCapabilities.of(rest(api.export_capabilities, info.context.tenant_id, info.context.db))
 
     @strawberry.field
     def agent_costs(self, info: Info, month: str | None = None) -> AgentCosts:

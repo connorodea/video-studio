@@ -2704,7 +2704,7 @@ class Client:
             body["music_duck"] = music_duck
         return self._check(self.http.post("/v1/jobs", json=body, headers=headers))
 
-    # ---------- Multi-format exports (VS-08-009) ----------
+    # ---------- Multi-format exports (VS-08-009 / VS-08-013) ----------
 
     def export_video(
         self,
@@ -2712,6 +2712,7 @@ class Client:
         preset: str = "vertical",
         *,
         fps: int = 30,
+        resolution: str = "1080p",
         include_gif: bool = False,
         include_greenscreen_captions: bool = False,
         chroma_hex: str = "#00FF00",
@@ -2719,13 +2720,15 @@ class Client:
         gif_fps: int = 15,
         gif_max_duration_ms: int = 15_000,
     ) -> dict:
-        """Queue a multi-format export of a succeeded job (preset, 30/60 fps, optional GIF & green-screen captions)."""
+        """Queue a multi-format export (preset, 1080p/1440p/2160p, 30/60 fps, optional GIF & green-screen)."""
         body: dict[str, object] = {
             "preset": preset,
             "fps": fps,
             "include_gif": include_gif,
             "include_greenscreen_captions": include_greenscreen_captions,
         }
+        if resolution != "1080p":
+            body["resolution"] = resolution
         if include_greenscreen_captions or chroma_hex != "#00FF00":
             body["chroma_hex"] = chroma_hex
         if include_gif or gif_width != 540:
@@ -3867,3 +3870,7 @@ class Client:
             if v is not None:
                 body[k] = v
         return self._check(self.http.post(f"/v1/dialogues/{quote(str(dialogue_id), safe='')}/render", json=body))
+
+    def export_capabilities(self) -> dict:
+        """Return this tenant's plan-scoped export resolutions (1080p/1440p/2160p), fps, presets, and duration caps."""
+        return self._check(self._get("/v1/exports/capabilities"))

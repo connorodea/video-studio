@@ -404,7 +404,7 @@ The first captioning job on a server with an empty model cache also downloads th
 its own limit of 15 minutes and does not count against the transcription limit, which scales with the video's length.
 A job past the download limit fails with `the speech model is still downloading; try again in a few minutes`, and the
 download goes on, so the next job uses it.
-The finished video is at most the plan's `max_video_seconds` (free 60 s, pro 180 s, business 600 s), the same cap
+The finished video is at most the plan's `max_video_seconds` (free 60 s, pro 600 s, business 1800 s), the same cap
 as generated videos: whatever remains after the cuts is trimmed from the end (an edit-list removal with reason
 `length`). The source itself may be longer, up to `max_upload_seconds`, because the cuts usually shorten it.
 
@@ -2472,15 +2472,26 @@ curl -s -X POST "$BASE/v1/jobs/$JOB_ID/translations" \
   -d '{"language": "es"}'
 ```
 
+### `GET /v1/exports/capabilities`
+
+Return the authenticated tenant's plan-scoped export limits: `plan`, `max_export_resolution` (`1080p` on `free`, `1440p` on `pro`, `2160p` on `business`, overridable via `VS_MAX_EXPORT_RESOLUTION_<PLAN>`), `allowed_resolutions`, `allowed_fps`, `max_video_seconds` (`60` / `600` / `1800`, overridable via `VS_MAX_VIDEO_SECONDS_<PLAN>`), `max_upload_seconds`, `monthly_render_seconds`, and the full `presets` dimension matrix (`vertical`, `portrait45`, `square`, `landscape` × `1080p` / `1440p` / `2160p` with `width`, `height`, and `allowed`).
+
+Responses: `200` — JSON capabilities object; `401` — missing or invalid key.
+
+```bash
+curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/exports/capabilities"
+```
+
 ### `POST /v1/jobs/{job_id}/exports`
 
-Re-render a **succeeded** job at another aspect ratio and/or frame rate as a new child job, with optional animated GIF preview and chroma-key green-screen captions-only MP4. The script, visuals and narration are reused; visuals are re-cropped and captions keep their style.
+Re-render a **succeeded** job at another aspect ratio, resolution (`1080p`, `1440p` / 2K on `pro`+, `2160p` / 4K on `business`), and/or frame rate as a new child job, with optional animated GIF preview and chroma-key green-screen captions-only MP4. The script, visuals and narration are reused; visuals are re-cropped/scaled and captions scale proportionally above 1080p.
 
 Request body:
 
 | field | type | notes |
 |---|---|---|
-| `preset` | string | `vertical` / `portrait` (1080×1920), `portrait45` (1080×1350, 4:5), `square` (1080×1080) or `landscape` (1920×1080); default `vertical` |
+| `preset` | string | `vertical` / `portrait` (9:16), `portrait45` (4:5), `square` (1:1) or `landscape` (16:9); default `vertical` |
+| `resolution` | string | `1080p` (default, all plans), `1440p` / `2k` (`pro` and `business`: 1440×2560 vertical, 1440×1800 4:5, 1440×1440 square, 2560×1440 landscape), or `2160p` / `4k` (`business`: 2160×3840 vertical, 2160×2700 4:5, 2160×2160 square, 3840×2160 landscape). Disallowed plan receives `403 Forbidden`; invalid tier receives `422` |
 | `fps` | integer | `30` (default) or `60` (`60` fps requires a paid plan — `pro` or `business`; `free` plan receives `403 Forbidden`) |
 | `include_gif` | boolean | Optional (default `false`): also render an animated Lanczos palette GIF (`preview.gif`) |
 | `gif_width` | integer | Even pixel width for `preview.gif` (`64`–`1920`, default `540`) |
@@ -2489,14 +2500,14 @@ Request body:
 | `include_greenscreen_captions` | boolean | Optional (default `false`): also render a caption-only chroma-key MP4 (`captions_greenscreen.mp4`) |
 | `chroma_hex` | string | Solid `#RRGGBB` chroma background color for `captions_greenscreen.mp4` (default `#00FF00`) |
 
-Responses: `202` with the child `JobOut` (`source_job_id` = the parent), `403` (60 fps requested on `free` plan), `404` (not your job), `409` (parent not
-succeeded), `422` (unknown preset or invalid option), `429` (concurrency limit, quota or rate limit — see
+Responses: `202` with the child `JobOut` (`source_job_id` = the parent, `options.export_resolution` set), `403` (60 fps or 1440p/2160p requested on a plan that does not allow it), `404` (not your job — checked before plan gating), `409` (parent not
+succeeded), `422` (unknown preset, resolution or invalid option), `429` (concurrency limit, quota or rate limit — see
 [Concurrency limit](#concurrency-limit)).
 
 ```bash
 curl -X POST localhost:8080/v1/jobs/$JOB_ID/exports -H "Authorization: Bearer $KEY" \
      -H 'Content-Type: application/json' \
-     -d '{"preset":"portrait45","fps":60,"include_gif":true,"include_greenscreen_captions":true}'
+     -d '{"preset":"landscape","resolution":"2160p","fps":60,"include_gif":true,"include_greenscreen_captions":true}'
 ```
 
 ### `POST /v1/jobs/{job_id}/purge`

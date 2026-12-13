@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **298 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **299 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -104,7 +104,8 @@ The server registers **298 tools** (expanded from the original 46). Every REST r
 | `POST /v1/jobs/{job_id}/scenes` | `edit_job_scenes` | Covered |
 | `GET /v1/jobs/{job_id}/versions` | `list_job_versions` | Covered |
 | `POST /v1/jobs/{job_id}/translations` | `translate_job_captions` | Covered |
-| `POST /v1/jobs/{job_id}/exports` | `export_job` | Covered |
+| `POST /v1/jobs/{job_id}/exports` | `export_job` | Covered (presets, 1080p/1440p/2160p resolution, 30/60 fps, GIF, green-screen) |
+| `GET /v1/exports/capabilities` | `get_export_capabilities` | Covered |
 | `POST /v1/scripts` | `write_script` | Covered |
 | `POST /v1/batches` | `create_batch` | Covered (supports `preset_id`, `brand_kit_id`, `music`, `transition`, `effects`, captions, custom templates) |
 | `GET /v1/batches/{batch_id}` | `get_batch` | Covered |
