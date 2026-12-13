@@ -776,6 +776,47 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             },
         )
 
+    # Illustrated explainer (VS-15-002)
+    if path == "/v1/illustrated/styles":
+        return httpx.Response(
+            200,
+            json={
+                "template_id": "illustrated-explainer",
+                "canvas": [1920, 1080],
+                "styles": [{"id": "editorial-ink", "name": "Editorial Ink", "camera_pattern": ["push_in"]}],
+            },
+        )
+    if path.startswith("/v1/illustrated/styles/"):
+        return httpx.Response(200, json={"id": "editorial-ink", "name": "Editorial Ink"})
+    if path == "/v1/illustrated/plan":
+        return httpx.Response(
+            201,
+            json={"episode_id": "ep_1", "plan": {"title": "Demo"}, "plan_check": {"passed": True}},
+        )
+    if path == "/v1/illustrated/validate":
+        return httpx.Response(200, json={"passed": True, "errors": [], "warnings": []})
+    if path == "/v1/illustrated/character-check":
+        return httpx.Response(200, json={"passed": True, "vision_check": {"passed": True}})
+    if path == "/v1/illustrated/contact-sheet":
+        return httpx.Response(201, json={"episode_id": "ep_1", "contact_sheet": {"shot_count": 2}})
+    if path == "/v1/illustrated/render":
+        return httpx.Response(201, json={"episode_id": "ep_1", "receipt": {"output_mp4": "out/output.mp4"}})
+    if path == "/v1/illustrated/episodes":
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "episode_id": "ep_1",
+                    "title": "Demo",
+                    "style_profile_id": "editorial-ink",
+                    "beat_count": 2,
+                    "status": "rendered",
+                }
+            ],
+        )
+    if path.startswith("/v1/illustrated/episodes/"):
+        return httpx.Response(200, json={"episode_id": "ep_1", "metadata": {"chapters": []}})
+
     # Localization, glossaries, subtitles, dubbing
     if path == "/v1/localize/languages":
         return httpx.Response(200, json=[{"code": "es", "name": "Spanish", "script": "Latin", "rtl": False}])
@@ -1403,6 +1444,15 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ),
     ("billing status", lambda f: ["billing", "status", "--json"]),
     ("billing plans", lambda f: ["billing", "plans", "--json"]),
+    ("illustrated styles", lambda f: ["illustrated", "styles", "--json"]),
+    ("illustrated style", lambda f: ["illustrated", "style", "editorial-ink", "--json"]),
+    ("illustrated plan", lambda f: ["illustrated", "plan", str(f["json_obj"]), "--json"]),
+    ("illustrated validate", lambda f: ["illustrated", "validate", str(f["json_obj"]), "--json"]),
+    ("illustrated character-check", lambda f: ["illustrated", "character-check", str(f["json_obj"]), "--json"]),
+    ("illustrated contact-sheet", lambda f: ["illustrated", "contact-sheet", str(f["json_obj"]), "--json"]),
+    ("illustrated render", lambda f: ["illustrated", "render", str(f["json_obj"]), "--json"]),
+    ("illustrated list", lambda f: ["illustrated", "list", "--json"]),
+    ("illustrated show", lambda f: ["illustrated", "show", "ep_1", "--json"]),
 ]
 
 

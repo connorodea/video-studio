@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **336** `video-studio` commands.
+Auto-generated reference for all **345** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -85,6 +85,7 @@ Global flags work both before and after any subcommand.
 | [`fish-agent`](#fish-agent) | 11 | Fish Audio WhatsApp Voice Agent (docs/FISH_WHATSAPP_AGENT.md): setup, status, bind-whatsapp |
 | [`fonts`](#fonts) | 4 | Your caption fonts: list, upload (TTF/OTF), show or delete |
 | [`graphql`](#graphql) | 1 | Run a GraphQL query or mutation via POST /v1/graphql |
+| [`illustrated`](#illustrated) | 9 | 16:9 illustrated-explainer template: plan, validate, check, render |
 | [`jobs`](#jobs) | 5 | List recent jobs, edit/translate captions, or stream live events (`jobs events ID`) |
 | [`keys`](#keys) | 4 | List, create, revoke or rotate this tenant's API keys |
 | [`login`](#login) | 1 | Save API URL and key, or sign in with --email |
@@ -3033,6 +3034,143 @@ video-studio graphql --json
 | `--variables` | `string` | no | — | — | JSON object of GraphQL variables |
 | `--variables-file` | `string` | no | — | — | Path to JSON file of GraphQL variables (or - for stdin) |
 | `--operation-name` | `string` | no | — | — | GraphQL operationName |
+
+
+## illustrated
+
+16:9 illustrated-explainer template: plan, validate, check, render
+
+### `video-studio illustrated character-check`
+
+Run structural SVG lock and calibrated cross-beat vision check
+
+```bash
+video-studio illustrated character-check <plan> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `plan` | `string` | yes | — | — | plan JSON file (or '-') |
+| `--fragments` | `string` | no | — | — | optional JSON map of scene_id -> SVG fragment |
+| `--threshold` | `number` | no | — | — | explicit similarity threshold (0..1) |
+| `--provider` | `string` | no | `procedural` | `procedural`, `doodle` | — |
+
+### `video-studio illustrated contact-sheet`
+
+Render a labeled mid-frame contact sheet preview before full render
+
+```bash
+video-studio illustrated contact-sheet <plan> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `plan` | `string` | yes | — | — | plan JSON file (or '-') |
+| `--episode-id` | `string` | no | — | — | explicit episode id |
+| `--provider` | `string` | no | `procedural` | `procedural`, `doodle` | — |
+| `--columns` | `integer` | no | `4` | — | grid columns (1-8) |
+| `-o`, `--out` | `string` | no | — | — | save contact sheet PNG to this local path |
+| `-y`, `--yes` | `boolean` | no | `false` | — | overwrite existing output without prompting |
+
+### `video-studio illustrated list`
+
+List this tenant's illustrated-explainer episodes
+
+```bash
+video-studio illustrated list --json
+```
+
+No command-specific arguments.
+
+### `video-studio illustrated plan`
+
+Plan 16:9 beats from chapters and a VS-15-001 reference profile
+
+```bash
+video-studio illustrated plan <input> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `input` | `string` | yes | — | — | JSON file (or '-') with title, chapters, and reference_profile |
+| `--profile` | `string` | no | — | — | optional reference profile JSON file overriding reference_profile |
+| `--style` | `string` | no | — | — | style profile id (default: editorial-ink) |
+| `--mode` | `string` | no | — | `overlay`, `shift` | chapter card timing mode (overlay or shift) |
+| `--fps` | `integer` | no | — | — | override output frames per second |
+| `--episode-id` | `string` | no | — | — | explicit episode id for tenant storage |
+| `-o`, `--out` | `string` | no | — | — | optional path to save the returned plan JSON |
+| `-y`, `--yes` | `boolean` | no | `false` | — | overwrite existing output without prompting |
+
+### `video-studio illustrated render`
+
+Render a 16:9 illustrated-explainer MP4 with per-shot caching and ffprobe QA
+
+```bash
+video-studio illustrated render <plan> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `plan` | `string` | yes | — | — | plan JSON file (or '-') |
+| `--episode-id` | `string` | no | — | — | reuse an episode id to resume from cached shots |
+| `--narration` | `string` | no | — | — | path to an immutable narration WAV file |
+| `--words` | `string` | no | — | — | optional measured word timestamps JSON list |
+| `--provider` | `string` | no | `procedural` | `procedural`, `doodle` | — |
+| `--threshold` | `number` | no | — | — | explicit character consistency threshold (0..1) |
+| `--concurrency` | `integer` | no | `4` | — | parallel shot workers (1-8) |
+| `--skip-contact-sheet` | `boolean` | no | `false` | — | skip generating contact_sheet.png |
+| `--idempotency-key` | `string` | no | — | — | optional Idempotency-Key header |
+| `-y`, `--yes` | `boolean` | no | `false` | — | run non-interactively without prompting |
+
+### `video-studio illustrated show`
+
+Show one illustrated-explainer episode
+
+```bash
+video-studio illustrated show <episode-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `episode_id` | `string` | yes | — | — | episode id |
+
+### `video-studio illustrated style`
+
+Show one built-in style profile
+
+```bash
+video-studio illustrated style <style-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `style_id` | `string` | yes | — | — | style profile id (e.g. editorial-ink) |
+
+### `video-studio illustrated styles`
+
+List built-in style profiles, shot vocabulary, and camera moves
+
+```bash
+video-studio illustrated styles --json
+```
+
+No command-specific arguments.
+
+### `video-studio illustrated validate`
+
+Validate sentence coverage, cue words, shot bounds, and character lock
+
+```bash
+video-studio illustrated validate <plan> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `plan` | `string` | yes | — | — | plan JSON file (or '-') |
+| `--profile` | `string` | no | — | — | optional reference profile JSON file |
+| `--words` | `string` | no | — | — | optional measured word timestamps JSON list |
+| `--max-shot-s` | `number` | no | — | — | override max shot duration warning threshold (seconds) |
+| `--min-shot-s` | `number` | no | — | — | override min shot duration warning threshold (seconds) |
 
 
 ## jobs

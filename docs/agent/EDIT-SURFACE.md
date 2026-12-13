@@ -265,3 +265,12 @@ the model to send that caption's present words.
 | `GET /v1/auth/me` | none | Account/session identity inspection is an auth/CLI surface (`auth me`), outside the chat edit tools. |
 | `GET /v1/billing/plans` | none | Public subscription plan catalog is a billing/CLI surface (`billing plans`), outside the chat edit tools. |
 | `GET /v1/billing/status` | none | Subscription entitlement status is a billing/CLI surface (`billing status`), outside the chat edit tools. |
+| `GET /v1/illustrated/styles` | none | Illustrated-explainer style profile and shot-vocabulary catalog is driven via the CLI (`illustrated styles`) and HTTP API. |
+| `GET /v1/illustrated/styles/{style_id}` | none | Illustrated-explainer style profile inspection is driven via the CLI (`illustrated style`) and HTTP API. |
+| `POST /v1/illustrated/plan` | none | Reference-profile beat planning for 16:9 illustrated explainers is driven via the CLI (`illustrated plan`) and HTTP API. |
+| `POST /v1/illustrated/validate` | none | Pre-render plan checking (sentence coverage, cue words, shot length bounds, character lock) is driven via the CLI (`illustrated validate`). |
+| `POST /v1/illustrated/character-check` | none | Structural SVG character-sheet lock and calibrated vision check are driven via the CLI (`illustrated character-check`). |
+| `POST /v1/illustrated/contact-sheet` | none | Mid-frame contact sheet preview generation is driven via the CLI (`illustrated contact-sheet`) before full render. |
+| `POST /v1/illustrated/render` | none | Per-shot cached 16:9 illustrated-explainer rendering is driven via the CLI (`illustrated render`) and HTTP API. |
+| `GET /v1/illustrated/episodes` | none | Tenant-scoped illustrated-explainer episode listing is driven via the CLI (`illustrated list`) and HTTP API. |
+| `GET /v1/illustrated/episodes/{episode_id}` | none | Tenant-scoped illustrated-explainer episode inspection is driven via the CLI (`illustrated show`) and HTTP API. |

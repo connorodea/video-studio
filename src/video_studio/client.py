@@ -2094,3 +2094,40 @@ class Client:
             "verify_hashes": verify_hashes,
         }
         return self._check(self.http.post("/v1/creative/renders/benchmark", json=body, timeout=300))
+
+    def illustrated_styles(self) -> dict:
+        """List available illustrated-explainer style profiles, shot kinds, and camera moves."""
+        return self._check(self._get("/v1/illustrated/styles"))
+
+    def illustrated_style(self, style_id: str) -> dict:
+        """Inspect one built-in illustrated-explainer style profile."""
+        return self._check(self._get(f"/v1/illustrated/styles/{quote(style_id, safe='')}"))
+
+    def illustrated_plan(self, body: dict) -> dict:
+        """Plan 16:9 illustrated-explainer beats from chapters and a ReferenceProfile."""
+        return self._check(self.http.post("/v1/illustrated/plan", json=body))
+
+    def illustrated_validate(self, body: dict) -> dict:
+        """Validate an illustrated-explainer plan (sentence coverage, cues, shot bounds, character lock)."""
+        return self._check(self.http.post("/v1/illustrated/validate", json=body))
+
+    def illustrated_character_check(self, body: dict) -> dict:
+        """Run structural SVG character lock and calibrated cross-beat vision consistency check."""
+        return self._check(self.http.post("/v1/illustrated/character-check", json=body, timeout=180))
+
+    def illustrated_contact_sheet(self, body: dict) -> dict:
+        """Render a labeled mid-frame contact sheet preview before the full render."""
+        return self._check(self.http.post("/v1/illustrated/contact-sheet", json=body, timeout=180))
+
+    def illustrated_render(self, body: dict, *, idempotency_key: str | None = None) -> dict:
+        """Render an illustrated-explainer episode with per-shot caching, vision QA, and ffprobe."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/illustrated/render", json=body, headers=headers, timeout=600))
+
+    def illustrated_episodes(self) -> list[dict]:
+        """List this tenant's illustrated-explainer episodes."""
+        return self._check(self._get("/v1/illustrated/episodes"))
+
+    def illustrated_episode(self, episode_id: str) -> dict:
+        """Fetch one tenant-owned illustrated-explainer episode."""
+        return self._check(self._get(f"/v1/illustrated/episodes/{quote(episode_id, safe='')}"))

@@ -1466,3 +1466,28 @@ video-studio renders benchmark --width 1080 --height 1920 --fps 30 --duration 10
   `seam_hashes_identical`) and writes structured errors to stderr.
 - Never prompts (`--yes` is accepted as a no-op for non-interactive automation); returns semantic non-zero exit codes
   on API or transport errors.
+
+## Illustrated explainer (`video-studio illustrated`)
+
+Plan, validate, character-check, preview, and render 16:9 (1920x1080) hand-drawn illustrated-explainer episodes over
+`/v1/illustrated` (VS-15-002). Every subcommand calls the real HTTP API via `Client`, supports `--json` for single-document
+stdout output, never prompts when `--yes` or non-TTY, and returns semantic non-zero exit codes on errors (exit `7` when
+`validate` or `character-check` fails).
+
+```bash
+video-studio illustrated styles --json
+video-studio illustrated style editorial-ink --json
+video-studio illustrated plan episode-input.json --profile ref-profile.json --style editorial-ink -o plan.json --yes --json
+video-studio illustrated validate plan.json --profile ref-profile.json --words words.json --json
+video-studio illustrated character-check plan.json --provider procedural --json
+video-studio illustrated contact-sheet plan.json -o contact_sheet.png --yes --json
+video-studio illustrated render plan.json --episode-id ep_01 --narration voice.wav --idempotency-key run-1 --json
+video-studio illustrated list --json
+video-studio illustrated show ep_01 --json
+```
+
+- Beat count and shot lengths come from the measured VS-15-001 `ReferenceProfile` (`--profile` or `reference_profile`).
+- Fixed palette, typography, and slow `push_in` / `pull_out` / `parallax` camera moves come from a reusable `StyleProfile`.
+- Offline `procedural` illustration mode is the default; paid image providers stay opt-in.
+- Per-shot immutable caching lets you edit one beat and re-render only that shot by reusing `--episode-id`.
+- See [docs/illustrate.md](illustrate.md) for the full template contract, shot vocabulary, cue words, and chapter card modes.
