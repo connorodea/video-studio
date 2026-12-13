@@ -145,6 +145,45 @@ type Asset {
   author: String
 }
 
+type BrollInsertRecord {
+  index: Int!
+  startMs: Int!
+  endMs: Int!
+  durationMs: Int!
+  query: String!
+  layout: String!
+  requestedLayout: String!
+  sourceMode: String!
+  assetId: String!
+  path: String!
+  container: String
+  sha256: String!
+  provenance: BrollProvenance!
+}
+
+type BrollLayout {
+  id: String!
+  aliases: [String!]!
+  description: String!
+}
+
+type BrollManifest {
+  jobId: UUID!
+  sourceUploadId: UUID
+  frequency: Int!
+  durationMs: Int!
+  insertCount: Int!
+  inserts: [BrollInsertRecord!]!
+}
+
+type BrollProvenance {
+  source: String!
+  license: String!
+  author: String
+  url: String
+  uploadId: String
+}
+
 type Channel {
   id: UUID!
   slug: String!
@@ -289,6 +328,14 @@ type Query {
   agentSchedules(limit: Int! = 50): [AgentSchedule!]!
   agentSchedule(id: UUID!): AgentSchedule!
   assets: [Asset!]!
+
+  """Supported B-roll layouts and user-facing aliases."""
+  brollLayouts: [BrollLayout!]!
+
+  """
+  Inserted B-roll assets, layouts, hashes, and provenance for a finished job.
+  """
+  brollManifest(jobId: UUID!): BrollManifest!
   channels: [Channel!]!
   channel(id: UUID!): Channel!
   channelVersion(id: UUID!, version: Int!): ChannelVersion!

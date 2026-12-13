@@ -1409,6 +1409,25 @@ def _upload_job(db: Session, tenant_id: uuid.UUID, body: JobCreate, idempotency_
         db.rollback()
         raise _unprocessable("source_upload_id", "this upload is audio; pass it as voiceover_upload_id with a topic")
     options = body.captions or CaptionOptions()
+    for m in options.broll_manual:
+        if m.asset_upload_id:
+            from video_studio.broll_compositor import (
+                BrollResourceNotFoundError,
+                BrollValidationError,
+                check_upload_for_tenant,
+            )
+
+            try:
+                check_upload_for_tenant(db, tenant_id, m.asset_upload_id, require_video=True)
+            except BrollResourceNotFoundError as exc:
+                db.rollback()
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "upload not found") from exc
+            except BrollValidationError as exc:
+                db.rollback()
+                msg = str(exc)
+                if "not ready" in msg:
+                    raise HTTPException(status.HTTP_409_CONFLICT, msg) from exc
+                raise _unprocessable("captions.broll_manual", msg) from exc
     title = " ".join(PurePath(upload.filename).stem.replace("_", " ").split())[:500]
     return Job(
         tenant_id=tenant_id,
@@ -3271,6 +3290,7 @@ from video_studio.asset_api import router as _asset_router  # noqa: E402
 from video_studio.audio_polish_api import router as _audio_polish_router  # noqa: E402
 from video_studio.auth_api import router as _auth_router  # noqa: E402
 from video_studio.brand_kit_api import router as _brand_kit_router  # noqa: E402
+from video_studio.broll_api import build_router as _broll_router  # noqa: E402
 from video_studio.budget_api import router as _budget_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.catalog_api import router as _catalog_router  # noqa: E402
@@ -3331,6 +3351,7 @@ app.include_router(_caption_router)
 app.include_router(_clips_router)
 app.include_router(_asset_router)
 app.include_router(_media_library_router)
+app.include_router(_broll_router())
 app.include_router(_auth_router)
 app.include_router(_brand_kit_router)
 app.include_router(_creative_element_router)

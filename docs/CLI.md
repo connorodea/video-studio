@@ -1798,3 +1798,16 @@ video-studio make "How tides work" --visuals ai --visual-style anime --quality-t
 
 - Every command calls the live HTTP API via `Client`, supports `--json` / `--format table|json|jsonl` / `--quiet`, never prompts when `--yes` / `--no-input` / non-TTY is active, and exits non-zero on error.
 - Another tenant's custom visual style ID returns HTTP 404 (exit code `4`).
+## Auto B-roll for uploaded footage (`video-studio broll`)
+
+Plan, composite, and inspect multi-layout auto/manual B-roll (`cover`, `split-50` / `split_50_50`, `pip` / `pip-br`, `pip-tr`, `split-35`, `rounded`) inserted over uploaded talking-head footage with full canonical `timeline.json` provenance over the HTTP API (`/v1/broll/*`):
+
+```bash
+video-studio broll layouts --json
+video-studio broll plan <upload_id> --frequency 60 --layout cover --layout-cycle cover,split_50_50,pip --words-file words.json --json
+video-studio broll compose <upload_id> --frequency 60 --layout cover --layout-cycle cover,split_50_50,pip --manual-file inserts.json --idempotency-key broll-1 --wait --download ./out --json
+video-studio broll manifest <job_id> --json
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts on non-TTY, and exits with semantic non-zero codes (`4` on 404/cross-tenant, `7` on 422, `5` on 409).
+- Upload tenant B-roll library clips first with `video-studio assets upload <clip.mp4> --tags ocean,waves --license CC0` or pin ready video uploads per insert via `asset_upload_id`.

@@ -991,6 +991,40 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
     if path.endswith("/dub"):
         return httpx.Response(202, json=job_obj)
 
+    # Auto B-roll compositor (VS-08-003)
+    if path == "/v1/broll/layouts":
+        return httpx.Response(
+            200, json=[{"id": "full", "aliases": ["cover"], "description": "Full-frame cover cutaway."}]
+        )
+    if path == "/v1/broll/plan":
+        return httpx.Response(
+            200,
+            json={
+                "upload_id": "11111111-2222-4333-8444-555555555555",
+                "duration_ms": 9000,
+                "frequency": 40,
+                "default_layout": "full",
+                "insert_count": 0,
+                "coverage_ms": 0,
+                "coverage_pct": 0.0,
+                "planned": [],
+            },
+        )
+    if path == "/v1/broll/jobs":
+        return httpx.Response(202, json=job_obj)
+    if path.startswith("/v1/broll/jobs/") and path.endswith("/manifest"):
+        return httpx.Response(
+            200,
+            json={
+                "job_id": "22222222-3333-4444-8555-666666666666",
+                "source_upload_id": "11111111-2222-4333-8444-555555555555",
+                "frequency": 40,
+                "duration_ms": 9000,
+                "insert_count": 0,
+                "inserts": [],
+            },
+        )
+
     # Declarative timeline renders
     if path == "/v1/schemas/render-spec/1":
         return httpx.Response(200, json={"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object"})
@@ -2226,6 +2260,11 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         lambda f: ["visual-styles", "update", "studio-noir", "--name", "Noir Updated", "--json"],
     ),
     ("visual-styles delete", lambda f: ["visual-styles", "delete", "studio-noir", "--yes", "--json"]),
+    # Auto B-roll compositor (VS-08-003)
+    ("broll layouts", lambda f: ["broll", "layouts", "--json"]),
+    ("broll plan", lambda f: ["broll", "plan", "11111111-2222-4333-8444-555555555555", "--json"]),
+    ("broll compose", lambda f: ["broll", "compose", "11111111-2222-4333-8444-555555555555", "--json"]),
+    ("broll manifest", lambda f: ["broll", "manifest", "22222222-3333-4444-8555-666666666666", "--json"]),
 ]
 
 

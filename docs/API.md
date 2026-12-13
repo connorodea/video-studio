@@ -3627,3 +3627,28 @@ Update a tenant-owned custom visual style preset (`name`, `description`, `prompt
 ### `DELETE /v1/visual-styles/{style_id}`
 
 Delete a tenant-owned custom visual style preset (`200` returning the deleted record). Existing jobs retain their copied style prompt snapshot. Built-in styles return `409`; unknown or cross-tenant styles return `404`.
+## Auto B-roll for uploaded footage
+
+### `GET /v1/broll/layouts`
+
+List supported B-roll insert layouts and user-facing aliases (`cover`/`full`, `split`/`split_50_50`/`split-50`, `split-35`, `pip`/`pip-br`, `pip-tr`, `rounded`).
+
+Responses: `200` — array of `BrollLayoutOut` (`id`, `aliases`, `description`).
+
+### `POST /v1/broll/plan`
+
+Dry-run B-roll planning over a `ready` uploaded talking-head video (`upload_id`) with a `0–100` `frequency` slider, `default_layout`, optional `layout_cycle` (e.g. `["cover", "split_50_50", "pip"]`), `slot_ms` (1000–4000), optional transcript `words`, and explicit `manual_inserts` (each optionally pinning a tenant-owned `asset_upload_id`). No job is queued and no quota is charged.
+
+Responses: `200` — `BrollPlanOut` (`upload_id`, `duration_ms`, `frequency`, `default_layout`, `insert_count`, `coverage_ms`, `coverage_pct`, `planned[]`); `404` — unknown, deleted, or cross-tenant `upload_id` or `asset_upload_id`; `409` — upload not `ready`; `422` — invalid frequency, unknown layout, non-video upload, or overlapping/out-of-bounds manual windows.
+
+### `POST /v1/broll/jobs`
+
+Queue an uploaded-footage auto/manual B-roll compositing job (`kind: "broll_compose"`, supports `Idempotency-Key`). Resolves each planned insert across explicit tenant uploads (`asset_upload_id`), the tenant B-roll library (`/v1/assets`), stock footage, and optional offline procedural B-roll (`enable_procedural_fallback`), renders a `1080x1920@30fps` H.264 + untouched AAC MP4 with optional burned-in captions, and records every inserted B-roll clip with verified SHA-256 and `Provenance` in `timeline.json` and `broll_manifest.json`.
+
+Responses: `202` — `JobOut`; `404` — unknown, deleted, or cross-tenant `upload_id` or `asset_upload_id`; `409` — upload not `ready` or idempotency key reused with different options; `422` — validation error; `429` — quota or concurrency limit reached.
+
+### `GET /v1/broll/jobs/{job_id}/manifest`
+
+Inspect every B-roll asset inserted into a succeeded tenant-owned job (`broll_compose` or upload captioning job), including timestamps, normalized and requested layouts, SHA-256 digest, and timeline `provenance` (`source`, `license`, `author`, `url`, `upload_id`).
+
+Responses: `200` — `BrollManifestOut`; `404` — unknown job, cross-tenant job, or job without a B-roll manifest; `409` — job has not succeeded yet.

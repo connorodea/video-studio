@@ -202,6 +202,7 @@ uv run video-studio visual-styles list --json             # per-job visual style
 uv run video-studio watch <id> | show <id> | cancel <id>
 uv run video-studio caption talk.mp4 --style pop --open   # captions for your own video (styles: video-studio caption-styles)
 uv run video-studio magic-clips list --json               # Magic Clips long-video-to-shorts: create | list | show (POST/GET /v1/clips)
+uv run video-studio broll layouts --json                  # auto B-roll for uploaded footage: layouts | plan | compose | manifest
 uv run video-studio uploads list                          # source/voiceover/PDF files: list | show | add | put | delete
 uv run video-studio sources url https://example.com/post --json   # multimodal sources: url | pdf | social | audio -> 9:16 MP4
 uv run video-studio desktop proxy master.mov review.mp4 --host M1Desktop   # encode a review copy on the Mac desktop
