@@ -621,8 +621,8 @@ def test_http_create_render_tenant_isolation_for_missing_upload(api_env):
     assert r.status_code == 404
 
 
-def test_http_create_render_rejects_provider_only_clip(api_env):
-    provider_spec = {
+def test_http_create_render_accepts_supported_provider_and_rejects_unsupported(api_env):
+    supported_spec = {
         "schema_version": "1",
         "tracks": [
             {
@@ -631,7 +631,7 @@ def test_http_create_render_rejects_provider_only_clip(api_env):
                 "clips": [
                     {
                         "kind": "image",
-                        "provider": {"name": "replicate", "prompt": "sunset"},
+                        "provider": {"name": "replicate", "prompt": "sunset over ocean"},
                         "start_ms": 0,
                         "in_ms": 0,
                         "out_ms": 2000,
@@ -640,9 +640,30 @@ def test_http_create_render_rejects_provider_only_clip(api_env):
             }
         ],
     }
-    r = api_env.client.post("/v1/renders", json=provider_spec)
-    assert r.status_code == 422
-    assert any(err["code"] == "provider_render_unsupported" for err in r.json()["detail"])
+    r_ok = api_env.client.post("/v1/renders", json=supported_spec)
+    assert r_ok.status_code == 202, r_ok.text
+
+    unsupported_spec = {
+        "schema_version": "1",
+        "tracks": [
+            {
+                "id": "v",
+                "kind": "video",
+                "clips": [
+                    {
+                        "kind": "image",
+                        "provider": {"name": "unknown_vendor", "prompt": "sunset"},
+                        "start_ms": 0,
+                        "in_ms": 0,
+                        "out_ms": 2000,
+                    }
+                ],
+            }
+        ],
+    }
+    r_bad = api_env.client.post("/v1/renders", json=unsupported_spec)
+    assert r_bad.status_code == 422
+    assert any(err["code"] == "provider_render_unsupported" for err in r_bad.json()["detail"])
 
 
 def test_http_frame_refuses_failed_job(api_env):

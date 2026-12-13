@@ -26,12 +26,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from video_studio.asset_library import VIDEO_SUFFIXES, library_dir
+from video_studio.config import Settings, get_settings
 from video_studio.db import Job, JobStatus, Upload, UploadStatus, session_scope, utcnow
 from video_studio.graphics.creative_spec import compile_scene, image_refs
 from video_studio.graphics.render import GraphicsRenderError, render_scene
 from video_studio.ingest import source_path
 from video_studio.objectstore import S3ObjectStore, from_settings, object_key, upload_key
 from video_studio.pipeline import Cancelled
+from video_studio.provider_materialize import ProviderHandler, materialize_provider_clip
+from video_studio.providers.budget import CostBudget
 from video_studio.render import (
     RenderError,
     _ffmpeg,
@@ -941,11 +944,16 @@ def render_spec_sync(
     *,
     db: Session | None = None,
     tenant_id: uuid.UUID | None = None,
+    job_id: uuid.UUID | None = None,
     data_dir: Path | None = None,
     object_store: S3ObjectStore | None = None,
     local_files: dict[str, Path] | None = None,
     effects_dir: Path | None = None,
     local_luts: Mapping[str, Path] | None = None,
+    settings: Settings | None = None,
+    budget: CostBudget | None = None,
+    provider_cache_dir: Path | None = None,
+    provider_overrides: Mapping[Any, ProviderHandler] | None = None,
     timeout_s: int = 300,
     progress: Callable[[float, str], None] = lambda _f, _d: None,
 ) -> dict:
@@ -966,6 +974,42 @@ def render_spec_sync(
     assets: dict[str, Asset] = {}
     items: list = []
     extra_overlays: list[_OverlayItem] = []
+
+    cfg = settings if settings is not None else get_settings()
+    resolved_cache_dir = (
+        provider_cache_dir
+        if provider_cache_dir is not None
+        else ((data_dir / "provider-cache") if data_dir is not None else (work_dir / "provider-cache"))
+    )
+    shared_budget = budget
+    if shared_budget is None and any(getattr(c, "provider", None) is not None for t in spec.tracks for c in t.clips):
+        cap = max(float(cfg.replicate_max_usd_per_job), float(cfg.openrouter_image_max_usd_per_job), 1.0)
+        shared_budget = CostBudget.for_job(
+            cfg,
+            cap,
+            tenant_id=tenant_id,
+            job_id=job_id,
+            provider="render_spec",
+            model="inline",
+        )
+
+    def materialize_clip(clip: Any, stem: str, box_w: int, box_h: int):
+        return materialize_provider_clip(
+            clip.provider,
+            clip_kind=clip.kind,
+            dest_dir=asset_root,
+            dest_stem=stem,
+            width=box_w,
+            height=box_h,
+            duration_ms=clip.effective_duration_ms,
+            seed=spec.seed,
+            tenant_id=tenant_id,
+            job_id=job_id,
+            settings=cfg,
+            budget=shared_budget,
+            cache_dir=resolved_cache_dir,
+            provider_overrides=provider_overrides,
+        )
 
     def ensure_bg_asset() -> str:
         bg_id = "canvas_bg"
@@ -1114,8 +1158,11 @@ def render_spec_sync(
 
             if isinstance(clip, ImageClipSpec):
                 if clip.provider is not None:
-                    raise RenderError("provider clips cannot be rendered directly; supply upload_id or solid_color")
-                if clip.solid_color is not None:
+                    mat = materialize_clip(clip, f"{aid}_prov", box_w, box_h)
+                    img_path = mat.path
+                    digest = mat.sha256
+                    prov = mat.provenance
+                elif clip.solid_color is not None:
                     img_path = asset_root / f"{aid}.png"
                     digest = _write_solid_png(img_path, w, h, clip.solid_color)
                     prov = Provenance(source="procedural", license="generated")
@@ -1214,8 +1261,17 @@ def render_spec_sync(
                 )
             elif isinstance(clip, VideoClipSpec):
                 if clip.provider is not None:
-                    raise RenderError("provider clips cannot be rendered directly; supply upload_id or asset_name")
-                src_path, digest, source_name = resolve_media(clip.upload_id, clip.asset_name, clip.sha256)
+                    mat = materialize_clip(clip, f"{aid}_prov", box_w, box_h)
+                    src_path = mat.path
+                    digest = mat.sha256
+                    prov = mat.provenance
+                else:
+                    src_path, digest, source_name = resolve_media(clip.upload_id, clip.asset_name, clip.sha256)
+                    prov = Provenance(
+                        source=source_name,
+                        license="user",
+                        upload_id=str(clip.upload_id) if clip.upload_id else None,
+                    )
                 vid_path = src_path
                 if clip.in_ms > 0 or clip.fit != "cover" or has_fx:
                     trimmed = asset_root / f"{aid}_trim.mp4"
@@ -1240,11 +1296,6 @@ def render_spec_sync(
                         local_luts=local_luts,
                     )
                     vid_path = trimmed
-                prov = Provenance(
-                    source=source_name,
-                    license="user",
-                    upload_id=str(clip.upload_id) if clip.upload_id else None,
-                )
                 assets[aid] = Asset(id=aid, kind="video", path=vid_path.name, sha256=digest, provenance=prov)
                 primary_visual_clips.append(
                     VisualClip(asset_id=aid, start_ms=clip.start_ms, duration_ms=dur, motion=clip.motion)
@@ -1301,13 +1352,17 @@ def render_spec_sync(
             tr_out = getattr(clip, "transition_out", None)
 
             if isinstance(clip, ImageClipSpec):
-                if clip.provider is not None:
-                    raise RenderError("provider clips cannot be rendered directly; supply upload_id or solid_color")
                 box_w, box_h = resolve_target_box(clip_tf, w, h)
                 matte_path, matte_inv, matte_feather = resolve_luma_for_clip(
                     clip, sec_track.z_index, box_w, box_h, ov_tag
                 )
-                if clip.solid_color is not None:
+                if clip.provider is not None:
+                    mat = materialize_clip(clip, f"{ov_tag}_prov", box_w, box_h)
+                    src_img = mat.path
+                    assets[ov_tag] = Asset(
+                        id=ov_tag, kind="image", path=mat.path.name, sha256=mat.sha256, provenance=mat.provenance
+                    )
+                elif clip.solid_color is not None:
                     src_img = asset_root / f"{ov_tag}_solid.png"
                     _write_solid_png(src_img, box_w, box_h, clip.solid_color)
                 else:
@@ -1393,10 +1448,15 @@ def render_spec_sync(
                     )
                 )
             elif isinstance(clip, VideoClipSpec):
-                if clip.provider is not None:
-                    raise RenderError("provider clips cannot be rendered directly; supply upload_id or asset_name")
-                src_path, _, _ = resolve_media(clip.upload_id, clip.asset_name, clip.sha256)
                 box_w, box_h = resolve_target_box(clip_tf, w, h)
+                if clip.provider is not None:
+                    mat = materialize_clip(clip, f"{ov_tag}_prov", box_w, box_h)
+                    src_path = mat.path
+                    assets[ov_tag] = Asset(
+                        id=ov_tag, kind="video", path=mat.path.name, sha256=mat.sha256, provenance=mat.provenance
+                    )
+                else:
+                    src_path, _, _ = resolve_media(clip.upload_id, clip.asset_name, clip.sha256)
                 matte_path, matte_inv, matte_feather = resolve_luma_for_clip(
                     clip, sec_track.z_index, box_w, box_h, ov_tag
                 )
@@ -1442,15 +1502,26 @@ def render_spec_sync(
         if track.kind == "audio" and not track.muted:
             for ci, clip in enumerate(track.clips):
                 assert isinstance(clip, AudioClipSpec)
-                if clip.provider is not None:
-                    raise RenderError(
-                        "provider audio clips cannot be rendered directly; supply upload_id, tone_hz, or silence"
-                    )
                 dur = clip.effective_duration_ms
                 clip_counter += 1
                 aid = f"a_{ti}_{ci}_{clip_counter}"
                 wav_path = asset_root / f"{aid}.wav"
-                if clip.tone_hz is not None or clip.silence:
+                if clip.provider is not None:
+                    mat = materialize_clip(clip, f"{aid}_prov", w, h)
+                    digest = _trim_audio_source(
+                        mat.path,
+                        wav_path,
+                        in_ms=clip.in_ms,
+                        duration_ms=dur,
+                        sample_rate=sr,
+                        channels=ch,
+                        fade_in_ms=clip.fade_in_ms,
+                        fade_out_ms=clip.fade_out_ms,
+                        speed=clip.speed,
+                        timeout_s=timeout_s,
+                    )
+                    prov = mat.provenance
+                elif clip.tone_hz is not None or clip.silence:
                     digest = _generate_audio_wav(
                         wav_path,
                         duration_ms=dur,
@@ -1854,9 +1925,11 @@ def run(ctx: Context) -> dict:
             work,
             db=db,
             tenant_id=ctx.job.tenant_id,
+            job_id=ctx.job.id,
             data_dir=ctx.settings.data_dir,
             object_store=store,
             effects_dir=ctx.settings.effects_dir,
+            settings=ctx.settings,
             timeout_s=ctx.timeout,
             progress=lambda f, d: ctx.on_progress(0.1 + 0.8 * f, d),
         )
