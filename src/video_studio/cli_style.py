@@ -61,6 +61,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "production": "CREATE",
     "film": "CREATE",
     "sources": "CREATE",
+    "public-tools": "CREATE",
     # EDIT
     "caption": "EDIT",
     "repurpose": "EDIT",

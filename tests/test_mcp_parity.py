@@ -900,6 +900,14 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("upload_brand_kit_font", {"file_path": str(tmp_path / "font.ttf")}, "kit_id"),
         ("upload_brand_kit_intro", {"file_path": str(tmp_path / "intro.mp4")}, "kit_id"),
         ("upload_brand_kit_outro", {"file_path": str(tmp_path / "outro.mp4")}, "kit_id"),
+        # Free public tools workspace artifacts (VS-09-005)
+        (
+            "save_public_tool_artifact",
+            {"tool_kind": "script", "title": "My Script", "payload": {"formatted_script": "Hi"}},
+            "artifact_id",
+        ),
+        ("get_public_tool_artifact", {}, "artifact_id"),
+        ("delete_public_tool_artifact", {}, "artifact_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.
@@ -913,6 +921,7 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         "_validate_uuid",
         "_validate_slug_id",
         "_validate_identifier",
+        "_validate_artifact_id",
         "_validate_asset_name",
     }
     for node in ast.walk(tree):

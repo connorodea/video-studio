@@ -3560,3 +3560,86 @@ Responses: `200` — updated `BrandKitOut`; `404` — unknown or cross-tenant ki
 Upload or replace a brand kit's outro bumper video clip (raw MP4, MOV, WebM, or MKV bytes as the request body; 0.5–15 s, up to 250 MiB, verified via process-isolated `ffprobe`). Query parameter: `filename`.
 
 Responses: `200` — updated `BrandKitOut`; `404` — unknown or cross-tenant kit id; `413` — exceeds 250 MiB; `422` — unsupported codec/container or out-of-range duration.
+
+### `GET /tools`
+
+Zero-login public HTML directory page listing the four free search-traffic creator tools (`script-generator`, `hook-generator`, `safe-zone-checker`, `srt-vtt-converter`). Rate-limited per IP (IPv4 `/32`, IPv6 `/64`).
+
+Responses: `200` — `text/html`; `429` — rate limit exceeded (`Retry-After`).
+
+### `GET /tools/{tool_slug}`
+
+Zero-login public HTML page for one free tool (`script-generator`, `hook-generator`, `safe-zone-checker`, or `srt-vtt-converter`). Rate-limited per IP. Platform video downloader/ripper slugs are explicitly rejected per `docs/MEDIA_RIGHTS.md`.
+
+Responses: `200` — `text/html`; `404` — unknown tool slug; `422` — prohibited platform video downloader/scraper slug; `429` — rate limit exceeded (`Retry-After`).
+
+### `GET /v1/public-tools`
+
+Unauthenticated public catalog of the four free search-traffic tools, their per-IP rate limits, supported templates, hook angles, 9:16 platforms, subtitle formats, offline fallback status, and media-rights policy (`platform_video_downloaders_allowed: false`).
+
+Responses: `200` — JSON catalog; `429` — rate limit exceeded (`Retry-After`).
+
+### `POST /v1/public-tools/script`
+
+Generate a structured 9:16 short-form video script (`hook`, `body`, `cta` scenes with `[visual: ...]` cues and duration/word estimates) with no login required. Rate-limited per IP and cost-capped: uses the deterministic `offline_fallback` generator whenever no LLM key is configured (or if an optional LLM hook fails). Rejects third-party platform URLs (YouTube, TikTok, Instagram, X/Twitter, Vimeo, Twitch, Reddit, Facebook) and download/rip/scrape actions per `docs/MEDIA_RIGHTS.md`.
+
+Request body (`application/json`): `topic` (3–300 chars), optional `target_duration_s` (15–180, default `45`), `tone` (default `"bold"`), `template_id`, `audience` (default `"general creators"`), `action`.
+
+Responses: `200` — script JSON (`mode`, `fallback_used`, `template`, `scenes`, `formatted_script`, `word_count`, `estimated_duration_s`, `caption_cue_count`); `422` — validation error or prohibited third-party media source; `429` — rate limit exceeded (`Retry-After`).
+
+### `POST /v1/public-tools/hooks`
+
+Generate 1–10 multi-angle opening hooks (`<= 3.0s` spoken time across `curiosity_gap`, `contrarian`, `quantified_proof`, `mistake_warning`, `story_open`) with no login required. Rate-limited per IP; uses deterministic `offline_fallback` when no LLM key is set. Rejects third-party platform URLs and download/rip actions per `docs/MEDIA_RIGHTS.md`.
+
+Request body (`application/json`): `topic` (3–300 chars), optional `count` (1–10, default `5`), `angles`, `action`.
+
+Responses: `200` — hooks JSON (`mode`, `fallback_used`, `count`, `hooks`); `422` — validation error or prohibited source; `429` — rate limit exceeded (`Retry-After`).
+
+### `POST /v1/public-tools/safe-zone/check`
+
+Audit candidate 9:16 `overlay_boxes` (`label`, `x`, `y`, `width`, `height` on `1080x1920`) and/or a base64-encoded PNG/JPEG frame (`image_base64`, up to 10 MiB) against TikTok, YouTube Shorts, and Instagram Reels UI chrome occlusion zones with no login required. Rate-limited per IP.
+
+Request body (`application/json`): at least one of `overlay_boxes` or `image_base64`; optional `platforms` (`tiktok`, `youtube_shorts`, `instagram_reels`), `pixel_danger_threshold` (default `0.025`), `action`.
+
+Responses: `200` — safe-zone report (`all_platforms_safe`, `universal_safe_rect`, per-platform `safe`, `occluded_ratio`, `image_danger_energy_ratio`, `encroached_zones`, `safe_rect`, `recommended_y_ratio`, `recommended_max_width_ratio`); `413` — image exceeds 10 MiB; `422` — invalid input or prohibited action; `429` — rate limit exceeded (`Retry-After`).
+
+### `POST /v1/public-tools/safe-zone/guide.png`
+
+Render an annotated `1080x1920` 9:16 PNG safe-zone guide highlighting TikTok, YouTube Shorts, and Instagram Reels UI chrome, the universal safe rectangle, and any candidate `overlay_boxes` over an optional `image_base64` frame. No login required; rate-limited per IP.
+
+Responses: `200` — `image/png`; `413` — image exceeds 10 MiB; `422` — invalid input or prohibited action; `429` — rate limit exceeded (`Retry-After`).
+
+### `POST /v1/public-tools/subtitles/convert`
+
+Strictly validate monotonic timestamps and losslessly convert subtitles between SubRip (`.srt`) and WebVTT (`.vtt`) with no login required. Rate-limited per IP; payload capped at 512 KiB. Rejects malformed timestamps, missing `WEBVTT` headers, reversed/overlapping cues, and prohibited third-party platform downloader URLs (`docs/MEDIA_RIGHTS.md`).
+
+Request body (`application/json`): `payload`, `target_format` (`"srt"` or `"vtt"`), optional `source_format` (`"auto"`, `"srt"`, `"vtt"`), `action`.
+
+Responses: `200` — converted subtitles JSON (`source_format`, `target_format`, `cue_count`, `duration_ms`, `content`); `413` — payload exceeds 512 KiB; `422` — malformed/overlapping cues or prohibited source; `429` — rate limit exceeded (`Retry-After`).
+
+### `POST /v1/public-tools/artifacts`
+
+Promote a public-tool output into the authenticated tenant's isolated workspace (`Authorization: Bearer <api-key>`). Rejects third-party platform downloader content (`422`) and returns `404` if an explicit `artifact_id` belongs to another tenant.
+
+Request body (`application/json`): `tool_kind` (`script`, `hooks`, `safe_zone`, `subtitles`), `title` (1–160 chars), `payload` (JSON object), optional `artifact_id`.
+
+Responses: `201` — `PublicArtifactOut`; `401` — unauthorized; `404` — explicit `artifact_id` belongs to another tenant; `422` — invalid input or prohibited media source.
+
+### `GET /v1/public-tools/artifacts`
+
+List this authenticated tenant's saved public-tool artifacts, newest first. Optional query parameter: `tool_kind` (`script`, `hooks`, `safe_zone`, `subtitles`).
+
+Responses: `200` — array of `PublicArtifactOut`; `401` — unauthorized.
+
+### `GET /v1/public-tools/artifacts/{artifact_id}`
+
+Fetch one saved public-tool artifact owned by the authenticated tenant.
+
+Responses: `200` — `PublicArtifactOut`; `401` — unauthorized; `404` — unknown, malformed, or another tenant's `artifact_id`.
+
+### `DELETE /v1/public-tools/artifacts/{artifact_id}`
+
+Delete one saved public-tool artifact owned by the authenticated tenant.
+
+Responses: `200` — `{"artifact_id": "<id>", "deleted": true}`; `401` — unauthorized; `404` — unknown, malformed, or another tenant's `artifact_id`.
+

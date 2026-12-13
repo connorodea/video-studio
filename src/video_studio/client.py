@@ -3060,3 +3060,144 @@ class Client:
                 timeout=600,
             )
         )
+
+    # ---------- public tools (VS-09-005) ----------
+
+    def public_tools_catalog(self) -> dict:
+        """Fetch the unauthenticated public tools catalog, rate limits, and media-rights policy."""
+        return self._check(self._get("/v1/public-tools"))
+
+    def public_tool_script(
+        self,
+        topic: str,
+        *,
+        target_duration_s: int = 45,
+        tone: str = "bold",
+        template_id: str | None = None,
+        audience: str = "general creators",
+    ) -> dict:
+        """Generate a structured 9:16 script via POST /v1/public-tools/script."""
+        body: dict = {
+            "topic": topic,
+            "target_duration_s": target_duration_s,
+            "tone": tone,
+            "audience": audience,
+        }
+        if template_id is not None:
+            body["template_id"] = template_id
+        return self._check(self.http.post("/v1/public-tools/script", json=body))
+
+    def public_tool_hooks(
+        self,
+        topic: str,
+        *,
+        count: int = 5,
+        angles: list[str] | None = None,
+    ) -> dict:
+        """Generate 1-10 multi-angle 3-second viral hooks via POST /v1/public-tools/hooks."""
+        body: dict = {"topic": topic, "count": count}
+        if angles is not None:
+            body["angles"] = list(angles)
+        return self._check(self.http.post("/v1/public-tools/hooks", json=body))
+
+    def public_tool_safe_zone_check(
+        self,
+        *,
+        overlay_boxes: list[dict] | None = None,
+        image_path: Path | None = None,
+        image_base64: str | None = None,
+        platforms: list[str] | None = None,
+        pixel_danger_threshold: float = 0.025,
+    ) -> dict:
+        """Check 9:16 overlay boxes and/or a frame image via POST /v1/public-tools/safe-zone/check."""
+        import base64
+
+        body: dict = {"pixel_danger_threshold": pixel_danger_threshold}
+        if overlay_boxes is not None:
+            body["overlay_boxes"] = list(overlay_boxes)
+        if image_path is not None:
+            body["image_base64"] = base64.b64encode(Path(image_path).read_bytes()).decode("ascii")
+        elif image_base64 is not None:
+            body["image_base64"] = image_base64
+        if platforms is not None:
+            body["platforms"] = list(platforms)
+        return self._check(self.http.post("/v1/public-tools/safe-zone/check", json=body, timeout=60))
+
+    def public_tool_safe_zone_guide(
+        self,
+        out_path: Path,
+        *,
+        overlay_boxes: list[dict] | None = None,
+        image_path: Path | None = None,
+        image_base64: str | None = None,
+        platforms: list[str] | None = None,
+    ) -> dict:
+        """Render and save a 1080x1920 annotated safe-zone guide PNG via POST /v1/public-tools/safe-zone/guide.png."""
+        import base64
+
+        body: dict = {}
+        if overlay_boxes is not None:
+            body["overlay_boxes"] = list(overlay_boxes)
+        if image_path is not None:
+            body["image_base64"] = base64.b64encode(Path(image_path).read_bytes()).decode("ascii")
+        elif image_base64 is not None:
+            body["image_base64"] = image_base64
+        if platforms is not None:
+            body["platforms"] = list(platforms)
+        resp = self.http.post("/v1/public-tools/safe-zone/guide.png", json=body, timeout=60)
+        if resp.is_error:
+            self._check(resp)
+        dest = Path(out_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(resp.content)
+        return {
+            "path": str(dest),
+            "bytes": len(resp.content),
+            "content_type": resp.headers.get("content-type", "image/png"),
+        }
+
+    def public_tool_convert_subtitles(
+        self,
+        payload: str,
+        *,
+        target_format: str,
+        source_format: str = "auto",
+    ) -> dict:
+        """Convert SRT <-> WebVTT subtitles via POST /v1/public-tools/subtitles/convert."""
+        return self._check(
+            self.http.post(
+                "/v1/public-tools/subtitles/convert",
+                json={
+                    "payload": payload,
+                    "target_format": target_format,
+                    "source_format": source_format,
+                },
+            )
+        )
+
+    def save_public_tool_artifact(
+        self,
+        *,
+        tool_kind: str,
+        title: str,
+        payload: dict,
+        artifact_id: str | None = None,
+    ) -> dict:
+        """Promote a public-tool output into this tenant's workspace via POST /v1/public-tools/artifacts."""
+        body: dict = {"tool_kind": tool_kind, "title": title, "payload": payload}
+        if artifact_id is not None:
+            body["artifact_id"] = artifact_id
+        return self._check(self.http.post("/v1/public-tools/artifacts", json=body))
+
+    def list_public_tool_artifacts(self, *, tool_kind: str | None = None) -> list[dict]:
+        """List this tenant's saved public-tool artifacts via GET /v1/public-tools/artifacts."""
+        params = {"tool_kind": tool_kind} if tool_kind else None
+        return self._check(self._get("/v1/public-tools/artifacts", params=params))
+
+    def get_public_tool_artifact(self, artifact_id: str) -> dict:
+        """Fetch one tenant-owned public-tool artifact via GET /v1/public-tools/artifacts/{id}."""
+        return self._check(self._get(f"/v1/public-tools/artifacts/{quote(str(artifact_id), safe='')}"))
+
+    def delete_public_tool_artifact(self, artifact_id: str) -> dict:
+        """Delete one tenant-owned public-tool artifact via DELETE /v1/public-tools/artifacts/{id}."""
+        return self._check(self.http.delete(f"/v1/public-tools/artifacts/{quote(str(artifact_id), safe='')}"))

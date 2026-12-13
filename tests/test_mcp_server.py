@@ -180,6 +180,17 @@ BRAND_KIT_TOOLS = {
     "delete_brand_kit", "upload_brand_kit_logo", "upload_brand_kit_font", "upload_brand_kit_intro",
     "upload_brand_kit_outro",
 }  # fmt: skip
+PUBLIC_TOOLS = {
+    "list_public_tools",
+    "generate_public_script",
+    "generate_public_hooks",
+    "check_public_safe_zones",
+    "convert_public_subtitles",
+    "save_public_tool_artifact",
+    "list_public_tool_artifacts",
+    "get_public_tool_artifact",
+    "delete_public_tool_artifact",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -201,6 +212,7 @@ TOOLS = (
     | REFRAME_TOOLS
     | TRANSCRIPT_CUT_TOOLS
     | BRAND_KIT_TOOLS
+    | PUBLIC_TOOLS
 )
 
 
@@ -757,3 +769,64 @@ def test_brand_kit_mcp_crud_uploads_and_tenant_isolation(isolated_client, make_t
 
     deleted = _json(_call(owner, "delete_brand_kit", kit_id=kit_id))
     assert deleted == {"deleted": kit_id}
+
+
+def test_public_tools_mcp_end_to_end_and_tenant_isolation(isolated_client, make_tenant):
+    from video_studio import public_tools_api
+
+    public_tools_api.reset_public_limiter()
+    _, owner_h = make_tenant("mcp-pt-owner")
+    _, other_h = make_tenant("mcp-pt-other")
+    owner = _server(isolated_client, owner_h)
+    other = _server(isolated_client, other_h)
+
+    catalog = _json(_call(owner, "list_public_tools"))
+    assert catalog["auth_required"] is False
+    assert catalog["platform_video_downloaders_allowed"] is False
+
+    script = _json(_call(owner, "generate_public_script", topic="How tidal turbines generate electricity"))
+    assert script["mode"] == "offline_fallback"
+
+    hooks = _json(_call(owner, "generate_public_hooks", topic="How tidal turbines generate electricity", count=3))
+    assert len(hooks["hooks"]) == 3
+
+    sz = _json(
+        _call(
+            owner,
+            "check_public_safe_zones",
+            overlay_boxes=[{"label": "caption", "x": 96, "y": 980, "width": 760, "height": 180}],
+        )
+    )
+    assert sz["all_platforms_safe"] is True
+
+    sub = _json(
+        _call(
+            owner,
+            "convert_public_subtitles",
+            payload="1\n00:00:00,200 --> 00:00:02,000\nClean captions.\n",
+            target_format="vtt",
+        )
+    )
+    assert sub["content"].startswith("WEBVTT\n\n")
+
+    saved = _json(
+        _call(
+            owner,
+            "save_public_tool_artifact",
+            tool_kind="script",
+            title="Tidal Script",
+            payload=script,
+        )
+    )
+    aid = saved["artifact_id"]
+    assert _json(_call(owner, "get_public_tool_artifact", artifact_id=aid))["title"] == "Tidal Script"
+    assert len(_call(owner, "list_public_tool_artifacts").content) == 1
+
+    # Strict 404 cross-tenant isolation
+    cross_get = _call(other, "get_public_tool_artifact", artifact_id=aid)
+    assert cross_get.isError and "404" in cross_get.content[0].text
+    cross_del = _call(other, "delete_public_tool_artifact", artifact_id=aid)
+    assert cross_del.isError and "404" in cross_del.content[0].text
+
+    deleted = _json(_call(owner, "delete_public_tool_artifact", artifact_id=aid))
+    assert deleted == {"artifact_id": aid, "deleted": True}
