@@ -1603,6 +1603,31 @@ class ResearchSource(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ResearchedScriptRun(Base):
+    """Tenant-scoped researched script run with fact sheet, verification, citations, and rubric (VS-15-004)."""
+
+    __tablename__ = "researched_script_runs"
+    __table_args__ = (
+        Index("ix_researched_script_runs_tenant_created", "tenant_id", "created_at"),
+        Index("ix_researched_script_runs_tenant_status", "tenant_id", "status"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    topic: Mapped[str] = mapped_column(String(500))
+    domain: Mapped[str] = mapped_column(String(24), default="general")
+    status: Mapped[str] = mapped_column(String(24))  # "passed" | "failed"
+    title: Mapped[str | None] = mapped_column(String(200))
+    error: Mapped[str | None] = mapped_column(Text)
+    outline: Mapped[dict | None] = mapped_column(JSON)
+    fact_sheet: Mapped[dict] = mapped_column(JSON)
+    script: Mapped[dict | None] = mapped_column(JSON)
+    verification: Mapped[dict] = mapped_column(JSON)
+    rubric_score: Mapped[float | None] = mapped_column(Float)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

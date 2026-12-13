@@ -112,6 +112,10 @@ class CreateJob(_Params):
     logo_corner: Literal["top-left", "top-right", "bottom-left", "bottom-right"] = "top-right"
     music_gain_db: float | None = Field(default=None, ge=-48.0, le=0.0, allow_inf_nan=False)
     music_duck: bool | None = None
+    research_mode: Literal["auto", "researched"] | None = Field(
+        default=None,
+        description="'researched' runs fact-sheet citation and claim verification on any non-medical topic",
+    )
 
 
 class Nothing(_Params):

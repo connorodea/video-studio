@@ -399,6 +399,12 @@ the model to send that caption's present words.
 | `DELETE /v1/research/sources/{source_ref}` | none | Deleting a stored research source is exposed via the CLI (`sources delete`) and MCP (`delete_research_source`). |
 | `POST /v1/research/claims/verify` | none | Verifying claim-to-source links with excerpts and checksums is exposed via the CLI (`sources verify-claims`) and MCP (`verify_research_claims`). |
 | `POST /v1/research/originality/check` | none | Running channel-history repetition and verbatim source-copy originality checks is exposed via the CLI (`sources check-originality`) and MCP (`check_research_originality`). |
+| `POST /v1/researched-scripts/generate` | none | Generating cited researched scripts with scholarly sources, strict verification, and structure rubrics is exposed via the CLI (`researched-scripts generate`) and MCP (`generate_researched_script`). |
+| `POST /v1/researched-scripts/rubric` | none | Evaluating a researched script against a reference outline structure rubric is exposed via the CLI (`researched-scripts rubric`) and MCP (`evaluate_researched_script_rubric`). |
+| `GET /v1/researched-scripts` | none | Listing tenant researched script runs is exposed via the CLI (`researched-scripts list`) and MCP (`list_researched_scripts`). |
+| `GET /v1/researched-scripts/{run_id}` | none | Inspecting a tenant researched script run, its citations, and rubric is exposed via the CLI (`researched-scripts show`) and MCP (`get_researched_script`). |
+| `DELETE /v1/researched-scripts/{run_id}` | none | Deleting a tenant researched script run is exposed via the CLI (`researched-scripts delete`) and MCP (`delete_researched_script`). |
+| `POST /v1/researched-scripts/{run_id}/render` | none | Rendering a verified researched script run into a video job is exposed via the CLI (`researched-scripts render`) and MCP (`render_researched_script`). |
 | `GET /v1/dialogues/voices` | none | Listing valid speaker voices and presets for multi-speaker dialogue/news scripts is exposed via the CLI (`dialogues voices`) and MCP (`list_dialogue_voices`). |
 | `POST /v1/dialogues` | none | Creating a multi-speaker dialogue or source-cited AI news script is driven via the CLI (`dialogues create`) and MCP (`create_dialogue`). |
 | `GET /v1/dialogues` | none | Listing tenant dialogue and AI news scripts is exposed via the CLI (`dialogues list`) and MCP (`list_dialogues`). |

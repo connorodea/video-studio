@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **338 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **344 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -479,6 +479,12 @@ The server registers **338 tools** (expanded from the original 46). Every REST r
 | `DELETE /v1/research/sources/{source_ref}` | `delete_research_source` | Covered |
 | `POST /v1/research/claims/verify` | `verify_research_claims` | Covered |
 | `POST /v1/research/originality/check` | `check_research_originality` | Covered |
+| `POST /v1/researched-scripts/generate` | `generate_researched_script` | Covered |
+| `POST /v1/researched-scripts/rubric` | `evaluate_researched_script_rubric` | Covered |
+| `GET /v1/researched-scripts` | `list_researched_scripts` | Covered |
+| `GET /v1/researched-scripts/{run_id}` | `get_researched_script` | Covered |
+| `DELETE /v1/researched-scripts/{run_id}` | `delete_researched_script` | Covered |
+| `POST /v1/researched-scripts/{run_id}/render` | `render_researched_script` | Covered |
 
 ### Multi-Speaker Dialogues & AI News Scripts
 

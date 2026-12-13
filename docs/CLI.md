@@ -2022,3 +2022,23 @@ video-studio intel youtube-key clear --yes --json
 - Every command calls the live HTTP API via `Client` (no local DB shortcuts), supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with semantic non-zero codes on error.
 - Every suggested topic includes explicit `source` attribution (`provider`, `license_type`, `video_id`, `video_url`, `channel_title`, `views`, `outlier_score`, `views_per_sub`).
 - Saved trend and outlier reports are strictly tenant-isolated (another tenant's key receives `404` / exit code `4`) and expire after 30 days per YouTube API Services policy.
+
+## Researched scripts (`video-studio researched-scripts`)
+
+Generate, verify, rubric-check, inspect, delete, and render cited researched scripts for general science/psychology (or medical) topics over the HTTP API (`/v1/researched-scripts/*`):
+
+```bash
+video-studio researched-scripts generate "Why loss aversion shapes everyday choices" --domain general --outline-file outline.json --strict --json
+video-studio researched-scripts generate "How the Zeigarnik effect affects memory" --format-profile format.json --study-chapter 1 --source-id web-1 --json
+video-studio researched-scripts rubric --run-id <run_id> --strict --json
+video-studio researched-scripts rubric --script-file script.json --outline-file outline.json --fact-sheet research.json --json
+video-studio researched-scripts list [--status passed|failed] [--domain general|medical] --json
+video-studio researched-scripts show <run_id> --json
+video-studio researched-scripts render <run_id> --template bold --visuals stock --wait --json
+video-studio researched-scripts delete <run_id> --yes --json
+```
+
+- Every subcommand calls the live HTTP API via `Client` (no local DB shortcuts), supports `--json` (one valid JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits non-zero on error.
+- Scripts may use only claims in the fact sheet, citing study, author, and year whenever the source gives them. Any script that still contains an unsupported claim after one rewrite fails with a clear user-facing reason and cannot be rendered.
+- Structure is evaluated against the reference outline (or converted `FormatProfile`) by a structured rubric checking named effect/study placement in the chapters where the reference uses them — never by counting words.
+

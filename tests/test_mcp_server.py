@@ -230,6 +230,12 @@ RESEARCH_SOURCE_TOOLS = {
     "delete_research_source",
     "verify_research_claims",
     "check_research_originality",
+    "generate_researched_script",
+    "evaluate_researched_script_rubric",
+    "list_researched_scripts",
+    "get_researched_script",
+    "delete_researched_script",
+    "render_researched_script",
 }
 DIALOGUE_TOOLS = {
     "list_dialogue_voices",
@@ -1044,6 +1050,27 @@ def test_research_source_mcp_tools_delegate_to_client():
         _json(_call(server, "check_research_originality", title="Fresh", script_body="Unique text."))["passed"] is True
     )
     assert _json(_call(server, "delete_research_source", source_ref="s1"))["deleted"] is True
+
+
+def test_researched_scripts_mcp_tools_delegate_to_client():
+    api = mock.Mock()
+    api.generate_researched_script.return_value = {"id": "run-1", "status": "passed", "domain": "general"}
+    api.evaluate_researched_script_rubric.return_value = {"passed": True, "overall_score": 9.0, "threshold": 7.0}
+    api.list_researched_scripts.return_value = [{"id": "run-1", "status": "passed"}]
+    api.get_researched_script.return_value = {"id": "run-1", "status": "passed", "citations": []}
+    api.delete_researched_script.return_value = {"deleted": True, "id": "run-1"}
+    api.render_researched_script.return_value = {"id": "job-1", "status": "queued"}
+    server = build_server(lambda: api)
+
+    gen = _json(_call(server, "generate_researched_script", topic="Why loss aversion shapes choices"))
+    assert gen["id"] == "run-1" and gen["status"] == "passed"
+    rub = _json(_call(server, "evaluate_researched_script_rubric", run_id="run-1"))
+    assert rub["passed"] is True and rub["overall_score"] == 9.0
+    assert _call(server, "list_researched_scripts").isError is False
+    assert _json(_call(server, "get_researched_script", run_id="run-1"))["id"] == "run-1"
+    assert _json(_call(server, "render_researched_script", run_id="run-1"))["id"] == "job-1"
+    assert _json(_call(server, "delete_researched_script", run_id="run-1"))["deleted"] is True
+    assert _call(server, "get_researched_script", run_id="../escape").isError is True
 
 
 @pytest.mark.db

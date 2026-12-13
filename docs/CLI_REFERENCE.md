@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **542** `video-studio` commands.
+Auto-generated reference for all **548** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -124,6 +124,7 @@ Global flags work both before and after any subcommand.
 | [`renders`](#renders) | 8 | Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame, benchmark |
 | [`repurpose`](#repurpose) | 1 | Cut the best vertical clips out of a long video (needs the asr extra) |
 | [`research`](#research) | 1 | Research a video topic or medical subject via POST /v1/research |
+| [`researched-scripts`](#researched-scripts) | 6 | Cited researched script generation, verification, rubric checks, and rendering |
 | [`revoke-key`](#revoke-key) | 1 | [server] Revoke an API key by id (a leaked or lost key) |
 | [`scene-editor`](#scene-editor) | 6 | Edit scenes of a finished job: list, reorder, replace, regenerate, edit, versions |
 | [`scenes`](#scenes) | 1 | List the scenes (shots) of a video file |
@@ -6254,6 +6255,117 @@ video-studio research "How ocean tides work" --json
 |---|---|---|---|---|---|
 | `topic` | `string` | yes | — | — | Topic to research (3-500 characters) |
 | `--mode` | `string` | no | `auto` | `auto`, `general`, `medical` | Research mode |
+
+
+## researched-scripts
+
+Cited researched script generation, verification, rubric checks, and rendering
+
+### `video-studio researched-scripts delete`
+
+Delete a researched script run
+
+```bash
+video-studio researched-scripts delete <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `RUN_ID` | `string` | yes | — | — | Researched script run UUID |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio researched-scripts generate`
+
+Generate and verify a cited researched script for any science/psychology topic
+
+```bash
+video-studio researched-scripts generate "How ocean tides work" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `topic` | `string` | yes | — | — | Video topic (e.g. 'Why loss aversion shapes everyday choices') |
+| `--domain` | `string` | no | `general` | `general`, `medical`, `auto` | Research domain |
+| `--outline-file` | `string` | no | — | — | ReferenceOutline JSON file with chapter structure |
+| `--format-profile` | `string` | no | — | — | FormatProfile JSON converted into a reference outline |
+| `--study-chapter` | `integer` | no | `[]` | — | 0-based chapter index requiring a named effect or study (with --format-profile) |
+| `--source-id` | `string` | no | `[]` | — | Tenant-stored VS-12-005 research source_id to include in the fact sheet |
+| `--sources-file` | `string` | no | — | — | Optional JSON array of inline scholarly sources |
+| `--fact-sheet` | `string` | no | — | — | Optional pre-built FactSheet JSON file |
+| `--rubric-threshold` | `number` | no | `7.0` | — | Minimum structure rubric score (0..10) |
+| `--min-coverage` | `number` | no | — | — | Optional override for verified sentence coverage (0..1) |
+| `--no-rubric-judge` | `boolean` | no | `false` | — | Use deterministic chapter/attribution rubric only |
+| `--strict` | `boolean` | no | `false` | — | Exit non-zero (HTTP 422) if verification fails after rewrite |
+
+### `video-studio researched-scripts list`
+
+List this tenant's researched script runs
+
+```bash
+video-studio researched-scripts list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--status` | `string` | no | — | `passed`, `failed` | Filter by verification status |
+| `--domain` | `string` | no | — | `general`, `medical` | Filter by research domain |
+| `--limit` | `integer` | no | `50` | — | Maximum runs to return (1..200) |
+| `--offset` | `integer` | no | `0` | — | Pagination offset |
+
+### `video-studio researched-scripts render`
+
+Queue a video render job from a verified researched script run
+
+```bash
+video-studio researched-scripts render <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `RUN_ID` | `string` | yes | — | — | Passed researched script run UUID |
+| `--template` | `string` | no | `bold` | — | Template name (default: bold) |
+| `--voice` | `string` | no | — | — | Voice id from `video-studio voices` |
+| `--speed` | `number` | no | — | — | Narration speed (0.7..1.3) |
+| `--visuals` | `string` | no | — | `ai`, `stock` | Visuals mode |
+| `--caption-style` | `string` | no | — | — | Caption style id |
+| `--channel` | `string` | no | — | — | Channel profile UUID |
+| `--preset` | `string` | no | — | — | Preset UUID |
+| `--brand-kit` | `string` | no | — | — | Brand kit UUID |
+| `--wait` | `boolean` | no | `false` | — | Wait for render job to finish |
+| `--wait-timeout` | `integer` | no | `300` | — | Max wait seconds (default: 300) |
+
+### `video-studio researched-scripts rubric`
+
+Evaluate a script against a reference outline rubric (never word counts)
+
+```bash
+video-studio researched-scripts rubric --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--run-id` | `string` | no | — | — | Stored researched script run UUID to evaluate |
+| `--topic` | `string` | no | — | — | Optional topic label when evaluating inline JSON files |
+| `--script-file` | `string` | no | — | — | GroundedScript JSON file (or - for stdin) |
+| `--outline-file` | `string` | no | — | — | ReferenceOutline JSON file |
+| `--format-profile` | `string` | no | — | — | FormatProfile JSON file |
+| `--study-chapter` | `integer` | no | `[]` | — | 0-based chapter index requiring a named effect or study (with --format-profile) |
+| `--fact-sheet` | `string` | no | — | — | FactSheet JSON file |
+| `--threshold` | `number` | no | `7.0` | — | Minimum passing rubric score (0..10) |
+| `--use-judge` | `boolean` | no | `false` | — | Also run the temperature-0 LLM rubric judge |
+| `--strict` | `boolean` | no | `false` | — | Exit non-zero (HTTP 422) when rubric fails |
+
+### `video-studio researched-scripts show`
+
+Inspect one researched script run with fact sheet, citations, and rubric
+
+```bash
+video-studio researched-scripts show <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `RUN_ID` | `string` | yes | — | — | Researched script run UUID |
 
 
 ## revoke-key

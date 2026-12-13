@@ -457,6 +457,8 @@ type Mutation {
   deleteResearchSource(sourceRef: String!): Boolean!
   verifyResearchClaims(claims: JSON!, sourceIds: [String!], sources: JSON, strict: Boolean! = false): ClaimAudit!
   checkResearchOriginality(title: String!, scriptBody: String!, hook: String! = "", claims: [String!], channelId: UUID, history: JSON, sourceIds: [String!], sources: JSON, thresholds: JSON, strict: Boolean! = false): OriginalityReport!
+  deleteResearchedScript(runId: UUID!): Boolean!
+  evaluateResearchedScriptRubric(runId: UUID, topic: String, script: JSON, outline: JSON, formatProfile: JSON, studyChapters: [Int!], factSheet: JSON, threshold: Float! = 7, useJudge: Boolean! = false, strict: Boolean! = false): StructureRubric!
   deleteDialogue(id: UUID!): Boolean!
   createMotionGraphicsScene(name: String!, spec: JSON!, description: String = null): MotionGraphicsScene!
   updateMotionGraphicsScene(id: UUID!, name: String, description: String, spec: JSON): MotionGraphicsScene!
@@ -712,6 +714,8 @@ type Query {
   teamOidcConfig: OidcConfig!
   researchSources(channelId: UUID = null, kind: String = null, limit: Int! = 50, offset: Int! = 0): [ResearchSource!]!
   researchSource(sourceRef: String!): ResearchSourceDetail!
+  researchedScripts(status: String = null, domain: String = null, limit: Int! = 50, offset: Int! = 0): [ResearchedScriptRun!]!
+  researchedScript(runId: UUID!): ResearchedScriptRunDetail!
   dialogue(id: UUID!): DialogueScript!
   dialogues(mode: String = null, limit: Int! = 50): [DialogueScript!]!
   motionGraphicsTemplates: [MotionGraphicsTemplate!]!
@@ -787,6 +791,65 @@ type ResearchSourceDetail {
   createdAt: DateTime!
 }
 
+type ResearchedScriptCitation {
+  claimId: String!
+  claimText: String!
+  study: String
+  author: String
+  year: Int
+  effect: String
+  evidenceLevel: String!
+  sources: JSON!
+}
+
+type ResearchedScriptRun {
+  id: UUID!
+  topic: String!
+  domain: String!
+  status: String!
+  title: String
+  error: String
+  claimsCount: Int!
+  sourcesCount: Int!
+  rubricScore: Float
+  jobId: UUID
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type ResearchedScriptRunDetail {
+  id: UUID!
+  topic: String!
+  domain: String!
+  status: String!
+  title: String
+  error: String
+  claimsCount: Int!
+  sourcesCount: Int!
+  rubricScore: Float
+  jobId: UUID
+  createdAt: DateTime!
+  updatedAt: DateTime!
+  outline: JSON
+  factSheet: JSON!
+  script: JSON
+  verification: JSON!
+  citations: [ResearchedScriptCitation!]!
+  rubric: StructureRubric
+}
+
+type RubricChapterAssessmentGql {
+  chapterId: String!
+  present: Boolean!
+  followsOutlinePurpose: Boolean!
+  expectsNamedEffectOrStudy: Boolean!
+  hasNamedEffectOrStudy: Boolean!
+  namedEffectsOrStudies: [String!]!
+  attributionComplete: Boolean!
+  score: Float!
+  note: String!
+}
+
 input SceneEditOpInput {
   op: String!
   order: [Int!] = null
@@ -794,6 +857,17 @@ input SceneEditOpInput {
   uploadId: String = null
   prompt: String = null
   motion: String = null
+}
+
+type StructureRubric {
+  passed: Boolean!
+  overallScore: Float!
+  threshold: Float!
+  dimensions: JSON!
+  chapters: [RubricChapterAssessmentGql!]!
+  problems: [String!]!
+  feedback: String!
+  judgeUsed: Boolean!
 }
 
 type TeamInvite {
