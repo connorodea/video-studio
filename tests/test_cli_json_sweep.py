@@ -49,6 +49,10 @@ EXEMPT_NON_HTTP_COMMANDS: frozenset[str] = frozenset(
         "anim cast",
         "anim script",
         "anim shotplan",
+        "anim voice",
+        "anim timing",
+        "anim bind",
+        "anim validate",
         "production motion-cuts",
         "production import-mpt",
         "production plan",
@@ -644,6 +648,126 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             return httpx.Response(200, content=b"media-bytes", headers={"content-type": "video/mp4"})
         return httpx.Response(200, json={"id": "x1", "items": [], "assets": []})
 
+    # Dead-letter queue (dlq)
+    if path == "/v1/jobs/dead-letter":
+        return httpx.Response(200, json=[{**job_obj, "quarantined": True, "quarantine": {"reason": "worker_lost"}}])
+    if path.startswith("/v1/jobs/dead-letter/"):
+        return httpx.Response(200, json={**job_obj, "quarantined": True, "quarantine": {"reason": "worker_lost"}})
+    if path.endswith("/requeue"):
+        return httpx.Response(200, json={**job_obj, "status": "queued", "quarantined": False})
+
+    # Style bibles
+    if path == "/v1/style-bibles":
+        row = {"id": "sb1", "name": "Night Desk", "version": 1, "style_id": "pixel_art", "active": True, "config": {}}
+        return httpx.Response(200, json=[row] if method == "GET" else row)
+    if path.startswith("/v1/style-bibles/"):
+        row = {"id": "sb1", "name": "Night Desk", "version": 1, "style_id": "pixel_art", "active": True, "config": {}}
+        return httpx.Response(200, json=row)
+
+    # Films & shot gates
+    if path == "/v1/films/styles":
+        return httpx.Response(
+            200,
+            json=[{"id": "pixel_art", "name": "Pixel Art", "renderer": "graphics.render", "description": "Retro"}],
+        )
+    if path in ("/v1/films/style-test", "/v1/films/ideas", "/v1/films/shots/preview"):
+        return httpx.Response(202, json=job_obj)
+    if path.startswith("/v1/films/shots/"):
+        if path.endswith("/render"):
+            return httpx.Response(202, json=job_obj)
+        return httpx.Response(200, json={"id": "gate1", "shot_id": "s1", "status": "approved"})
+    if path == "/v1/films":
+        return httpx.Response(200, json=[{"id": "f1", "title": "Streak", "status": "approved", "style_id": "ink_wash"}])
+    if path == "/v1/films/plan":
+        return httpx.Response(202, json={"film": {"id": "f1", "status": "awaiting_approval"}, "job": job_obj})
+    if path.startswith("/v1/films/"):
+        if path.endswith(("/revise", "/render", "/fix", "/export", "/thumbnails", "/titles")):
+            return httpx.Response(202, json={"film": {"id": "f1", "status": "approved"}, "job": job_obj})
+        return httpx.Response(200, json={"id": "f1", "title": "Streak", "status": "approved", "style_id": "ink_wash"})
+
+    # Media tools
+    if path == "/v1/tools":
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "name": "video-trim",
+                    "category": "video",
+                    "summary": "Trim a clip",
+                    "inputs": {"video": "mp4"},
+                    "params_schema": {},
+                    "available": True,
+                }
+            ],
+        )
+    if path.startswith("/v1/tools/") and path.endswith("/runs"):
+        return httpx.Response(202, json=job_obj)
+    if path.startswith("/v1/tools/"):
+        return httpx.Response(
+            200,
+            json={
+                "name": "video-trim",
+                "category": "video",
+                "summary": "Trim a clip",
+                "inputs": {"video": "mp4"},
+                "params_schema": {},
+                "available": True,
+            },
+        )
+
+    # 3D modeling (Sculta)
+    if path == "/v1/model3d/status":
+        return httpx.Response(
+            200,
+            json={"sculta": {"available": True, "detail": "ok"}, "shot_renderer": {"available": True, "detail": "ok"}},
+        )
+    if path == "/v1/model3d/eval":
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "runner": "sculta",
+                "artifacts": {},
+                "sizes": {},
+                "sha256": {},
+                "inspect": {},
+                "lint": {},
+            },
+        )
+    if path == "/v1/model3d/shot":
+        import base64
+
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "mp4_b64": base64.b64encode(b"\x00\x00\x00\x18ftypmp42").decode("ascii"),
+                "move": "turntable",
+                "lighting": "studio",
+                "width": 1080,
+                "height": 1080,
+                "fps": 30,
+                "frames": 180,
+                "duration_s": 6.0,
+                "size_bytes": 12,
+                "sha256": "abc",
+            },
+        )
+
+    # Localization, glossaries, subtitles, dubbing
+    if path == "/v1/localize/languages":
+        return httpx.Response(200, json=[{"code": "es", "name": "Spanish", "script": "Latin", "rtl": False}])
+    if path.startswith("/v1/glossaries"):
+        return httpx.Response(200, json={"terms": [{"src": "K8s", "tgt": "K8s", "note": ""}]})
+    if path == "/v1/subtitles/validate" or path.endswith("/subtitles/validate"):
+        return httpx.Response(200, json={"ok": True, "issues": [], "stats": {"cue_count": 1}})
+    if path.endswith("/subtitles/optimize"):
+        return httpx.Response(200, json={"format": "srt", "content": "1\n00:00:00,000 --> 00:00:02,000\nHi\n"})
+    if path.endswith("/subtitles"):
+        return httpx.Response(200, json={"format": "srt", "content": "1\n00:00:00,000 --> 00:00:02,000\nHi\n"})
+    if path.endswith("/dub"):
+        return httpx.Response(202, json=job_obj)
+
     # Fallback for any other JSON route
     return httpx.Response(200, json={"ok": True, "path": path})
 
@@ -1067,6 +1191,57 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         lambda f: ["clip-suggest", "--srt-text", "1\n00:00:00,000 --> 00:00:25,000\nHello world\n", "--json"],
     ),
     ("graphql", lambda f: ["graphql", "{ health }", "--json"]),
+    # Dead-letter queue (dlq)
+    ("dlq list", lambda f: ["dlq", "list", "--json"]),
+    ("dlq show", lambda f: ["dlq", "show", "j1", "--json"]),
+    ("dlq requeue", lambda f: ["dlq", "requeue", "j1", "--yes", "--json"]),
+    # Style bibles
+    ("style-bible create", lambda f: ["style-bible", "create", "Night Desk", "--style", "pixel_art", "--json"]),
+    ("style-bible list", lambda f: ["style-bible", "list", "--json"]),
+    ("style-bible show", lambda f: ["style-bible", "show", "sb1", "--json"]),
+    ("style-bible edit", lambda f: ["style-bible", "edit", "sb1", "--notes", "Sharper pacing", "--json"]),
+    ("style-bible use", lambda f: ["style-bible", "use", "sb1", "--json"]),
+    ("style-bible delete", lambda f: ["style-bible", "delete", "sb1", "--yes", "--json"]),
+    # Film director
+    ("film styles", lambda f: ["film", "styles", "--json"]),
+    ("film style-test", lambda f: ["film", "style-test", "pixel_art", "--json"]),
+    ("film ideas", lambda f: ["film", "ideas", "--topic", "habits", "--json"]),
+    ("film list", lambda f: ["film", "list", "--json"]),
+    ("film show", lambda f: ["film", "show", "f1", "--json"]),
+    ("film plan", lambda f: ["film", "plan", "A runner builds a streak", "--style", "ink_wash", "--json"]),
+    ("film approve", lambda f: ["film", "approve", "f1", "--json"]),
+    ("film revise", lambda f: ["film", "revise", "f1", "Faster montage", "--json"]),
+    ("film render", lambda f: ["film", "render", "f1", "--json"]),
+    ("film fix", lambda f: ["film", "fix", "f1", "Punchier title", "--json"]),
+    ("film export", lambda f: ["film", "export", "f1", "--json"]),
+    ("film thumbnails", lambda f: ["film", "thumbnails", "f1", "--json"]),
+    ("film titles", lambda f: ["film", "titles", "f1", "--json"]),
+    ("film shot preview", lambda f: ["film", "shot", "preview", "--film", "f1", "--shot-id", "s1", "--json"]),
+    ("film shot show", lambda f: ["film", "shot", "show", "gate1", "--json"]),
+    ("film shot approve", lambda f: ["film", "shot", "approve", "gate1", "--json"]),
+    ("film shot reject", lambda f: ["film", "shot", "reject", "gate1", "--notes", "Too dark", "--json"]),
+    ("film shot render", lambda f: ["film", "shot", "render", "gate1", "--json"]),
+    # Media tools
+    ("tools list", lambda f: ["tools", "list", "--json"]),
+    ("tools show", lambda f: ["tools", "show", "video-trim", "--json"]),
+    ("tools run", lambda f: ["tools", "run", "video-trim", "--in", f"video={f['mp4']}", "--json"]),
+    # 3D modeling
+    ("model3d status", lambda f: ["model3d", "status", "--json"]),
+    ("model3d eval", lambda f: ["model3d", "eval", str(f["pipe"]), "--json"]),
+    ("model3d shot", lambda f: ["model3d", "shot", str(f["glb"]), "-o", str(f["shot_mp4"]), "--yes", "--json"]),
+    # Localization, subtitles, dubbing
+    ("translate languages", lambda f: ["translate", "languages", "--json"]),
+    ("translate job", lambda f: ["translate", "job", "j1", "--lang", "es", "--json"]),
+    ("translate glossary list", lambda f: ["translate", "glossary", "list", "--json"]),
+    ("translate glossary add", lambda f: ["translate", "glossary", "add", "--src", "K8s", "--tgt", "K8s", "--json"]),
+    ("translate glossary set", lambda f: ["translate", "glossary", "set", str(f["glossary"]), "--yes", "--json"]),
+    ("translate glossary remove", lambda f: ["translate", "glossary", "remove", "K8s", "--yes", "--json"]),
+    ("subtitles validate", lambda f: ["subtitles", "validate", "j1", "--json"]),
+    ("subtitles export", lambda f: ["subtitles", "export", "j1", "--json"]),
+    ("subtitles optimize", lambda f: ["subtitles", "optimize", "j1", "--json"]),
+    ("dub languages", lambda f: ["dub", "languages", "--json"]),
+    ("dub create", lambda f: ["dub", "create", "j1", "--lang", "es", "--json"]),
+    ("dub status", lambda f: ["dub", "status", "j1", "--json"]),
 ]
 
 
@@ -1116,6 +1291,12 @@ def sweep_env(monkeypatch, tmp_path):
     cred.chmod(0o600)
     json_obj = tmp_path / "req.json"
     json_obj.write_text(json.dumps({"design_id": "d1"}), encoding="utf-8")
+    pipe_file = tmp_path / "part.pipe"
+    pipe_file.write_text("box 1 1 1\n", encoding="utf-8")
+    glb_file = tmp_path / "mesh.glb"
+    glb_file.write_bytes(b"glTF\x02\x00\x00\x00" + b"\x00" * 24)
+    glossary_file = tmp_path / "glossary.json"
+    glossary_file.write_text(json.dumps([{"src": "K8s", "tgt": "K8s"}]), encoding="utf-8")
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     return {
@@ -1127,6 +1308,10 @@ def sweep_env(monkeypatch, tmp_path):
         "srt": srt,
         "cred": cred,
         "json_obj": json_obj,
+        "pipe": pipe_file,
+        "glb": glb_file,
+        "shot_mp4": tmp_path / "shot.mp4",
+        "glossary": glossary_file,
         "out": out_dir,
         "preview": tmp_path / "preview.png",
         "dl": tmp_path / "downloaded.bin",

@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **267** `video-studio` commands.
+Auto-generated reference for all **316** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -46,7 +46,7 @@ Global flags work both before and after any subcommand.
 | [`agent`](#agent) | 34 | Manage agent conversations, runs, grants, tool modes, memory, schedules, alerts and costs |
 | [`agent-costs`](#agent-costs) | 1 | [server] The agent's Claude spend for the whole server, and what to reconcile |
 | [`agent-reconcile`](#agent-reconcile) | 1 | [server] Record the real charge of a call whose cost is unknown |
-| [`anim`](#anim) | 5 | Character explainer cartoon: plan stages (brief, research, cast, script, shots) |
+| [`anim`](#anim) | 9 | Character explainer cartoon: plan, voice, timing, bind and validate stages |
 | [`ask`](#ask) | 1 | Talk to the agent: it writes scripts and makes videos for you |
 | [`assets`](#assets) | 3 | The B-roll clip library that videos match against the narration |
 | [`batch`](#batch) | 1 | Render one video per line of a text file, with a live table |
@@ -69,11 +69,14 @@ Global flags work both before and after any subcommand.
 | [`demo`](#demo) | 1 | Run a full end-to-end product check with PASS/FAIL results |
 | [`descript`](#descript) | 25 | Descript-compatible API: status, projects, search, jobs, import, drive, agent, export, publish, handoff |
 | [`desktop`](#desktop) | 1 | Run a private media task on a trusted desktop |
+| [`dlq`](#dlq) | 3 | Dead-letter queue for quarantined poison-pill jobs: list, show, requeue |
 | [`doctor`](#doctor) | 1 | Check the API, its dependencies and local tools; exit 1 if any fails |
 | [`drafts`](#drafts) | 6 | Script drafts: write or store a script, edit it, then render it |
+| [`dub`](#dub) | 3 | Dub finished videos into target languages |
 | [`estimate`](#estimate) | 1 | Validate a job request and estimate quota, duration and provider cost without creating a job |
 | [`experiment`](#experiment) | 3 | A/B test templates on one topic |
 | [`export`](#export) | 1 | Re-render a finished video as vertical, square or landscape |
+| [`film`](#film) | 18 | No-voiceover animated films: styles, ideas, plan, approve, render, export |
 | [`fish-agent`](#fish-agent) | 11 | Fish Audio WhatsApp Voice Agent (docs/FISH_WHATSAPP_AGENT.md): setup, status, bind-whatsapp |
 | [`fonts`](#fonts) | 4 | Your caption fonts: list, upload (TTF/OTF), show or delete |
 | [`graphql`](#graphql) | 1 | Run a GraphQL query or mutation via POST /v1/graphql |
@@ -82,6 +85,7 @@ Global flags work both before and after any subcommand.
 | [`login`](#login) | 1 | Save API URL and key |
 | [`make`](#make) | 1 | Create a video, watch it render, download and preview it |
 | [`menu`](#menu) | 1 | Open the interactive full-screen app (the default with no command) |
+| [`model3d`](#model3d) | 3 | 3D modeling with Sculta (eval) and Three.js camera shots (shot) |
 | [`pilot`](#pilot) | 1 | [server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md) |
 | [`pilot-register`](#pilot-register) | 1 | [server] Register a verified pilot package as a job and a publication awaiting review |
 | [`presets`](#presets) | 5 | Saved presets and brand kits: list, create, show, update, delete |
@@ -101,9 +105,13 @@ Global flags work both before and after any subcommand.
 | [`show`](#show) | 1 | Download and preview a finished job |
 | [`stats`](#stats) | 1 | Usage analytics for your account |
 | [`studio`](#studio) | 46 | Studio editing API: projects, media, transcripts, word edits, renders, clips, cleanup, workflow |
+| [`style-bible`](#style-bible) | 6 | Per-tenant versioned style bibles (create, list, show, edit, use) |
 | [`styles`](#styles) | 3 | Video types and AI models in plain words; make-like writes a prompt to start from |
+| [`subtitles`](#subtitles) | 3 | Validate, optimize, and export subtitles (SRT/VTT/ASS) |
 | [`templates`](#templates) | 1 | List video templates |
+| [`tools`](#tools) | 3 | Single-purpose media tools: list, show, run |
 | [`transitions`](#transitions) | 1 | List scene transitions for `make --transition` |
+| [`translate`](#translate) | 6 | Translate captions and manage terminology glossaries |
 | [`uploads`](#uploads) | 5 | Your uploaded source and voiceover files: list, show, add, put or delete |
 | [`version`](#version) | 1 | Show CLI version (use --json for machine output) |
 | [`visuals`](#visuals) | 1 | Show the visuals choices (ai \| stock), the default and what each costs |
@@ -615,7 +623,19 @@ video-studio agent-reconcile <entry-id> --usd 0.01 --note "invoice reconciliatio
 
 ## anim
 
-Character explainer cartoon: plan stages (brief, research, cast, script, shots)
+Character explainer cartoon: plan, voice, timing, bind and validate stages
+
+### `video-studio anim bind`
+
+episode.timed.json + timing.json + rigs + backgrounds + voice -> episode.json
+
+```bash
+video-studio anim bind --job-dir <job-dir> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--job-dir` | `string` | yes | — | — | the job's anim directory (files are in it) |
 
 ### `video-studio anim brief`
 
@@ -685,6 +705,50 @@ video-studio anim shotplan --job-dir <job-dir> --json
 | `--fps` | `integer` | no | — | `24`, `25`, `30`, `60` | — |
 | `--language` | `string` | no | — | — | spoken language, for example en or en-US |
 | `--episode-id` | `string` | no | — | — | default: made from the script title |
+
+### `video-studio anim timing`
+
+episode.draft.json + voice/voice.json -> timing.json + episode.timed.json (measured frames & mouth shapes)
+
+```bash
+video-studio anim timing --job-dir <job-dir> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--job-dir` | `string` | yes | — | — | the job's anim directory (files are in it) |
+| `--fps` | `integer` | no | — | `24`, `25`, `30`, `60` | — |
+| `--aligner` | `string` | no | `auto` | `auto`, `whisper`, `envelope` | word-timing aligner: auto (cached Whisper else line-measured/word-estimated PCM envelope), whisper, or envelope |
+| `--whisper-model` | `string` | no | `tiny.en` | — | faster-whisper model size when using Whisper |
+| `--strict-duration` | `boolean` | no | `false` | — | refuse measured episode duration outside format.duration_s (90 to 240 s) |
+
+### `video-studio anim validate`
+
+episode.json + rigs + backgrounds -> validation.json (schema, refs, rigs, gaps, drawable actions)
+
+```bash
+video-studio anim validate --job-dir <job-dir> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--job-dir` | `string` | yes | — | — | the job's anim directory (files are in it) |
+| `--episode` | `string` | no | — | — | episode JSON path (default: DIR/episode.json) |
+
+### `video-studio anim voice`
+
+script.json + cast.json -> voice/voice.json + one WAV per line (distinct character voices)
+
+```bash
+video-studio anim voice --job-dir <job-dir> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--job-dir` | `string` | yes | — | — | the job's anim directory (files are in it) |
+| `--language` | `string` | no | — | — | spoken language, for example en |
+| `--budget-usd` | `number` | no | `0.0` | — | maximum paid TTS spend (default 0) |
+| `--provider` | `string` | no | — | `espeak`, `kokoro`, `deepgram`, `fish_audio` | TTS adapter (default: VS_TTS_PROVIDER) |
 
 
 ## ask
@@ -1979,6 +2043,52 @@ video-studio desktop proxy <input> <output> --host <host> --json
 | `--timeout` | `integer` | no | `3600` | — | Total deadline (default 3600) |
 
 
+## dlq
+
+Dead-letter queue for quarantined poison-pill jobs: list, show, requeue
+
+### `video-studio dlq list`
+
+List quarantined jobs in this tenant's dead-letter queue
+
+```bash
+video-studio dlq list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `20` | — | maximum jobs to return (1-100) |
+| `--before` | `string` | no | — | — | only jobs created before this UTC ISO timestamp |
+
+### `video-studio dlq requeue`
+
+Requeue a quarantined job with a fresh attempt budget
+
+```bash
+video-studio dlq requeue <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | quarantined job UUID |
+| `--reason` | `string` | no | — | — | optional operator reason recorded on the quarantine audit trail |
+| `--yes` | `boolean` | no | `false` | — | skip interactive confirmation |
+
+### `video-studio dlq show`
+
+Inspect one quarantined dead-letter job
+
+Aliases: `video-studio dlq inspect`
+
+```bash
+video-studio dlq show <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | quarantined job UUID |
+
+
 ## doctor
 
 Check the API, its dependencies and local tools; exit 1 if any fails
@@ -2088,6 +2198,65 @@ video-studio drafts show <draft-id> --json
 | `draft_id` | `string` | yes | — | — | — |
 
 
+## dub
+
+Dub finished videos into target languages
+
+### `video-studio dub create`
+
+Queue a dubbing job for a succeeded video
+
+```bash
+video-studio dub create <job-id> --lang <lang> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | Source job UUID |
+| `--lang` | `string` | yes | — | — | Target ISO 639-1 language code |
+| `--voice` | `string` | no | — | — | Optional TTS voice id |
+| `--speed` | `number` | no | `1.0` | — | Base narration speed (0.7-1.3) |
+| `--min-speed` | `number` | no | `0.85` | — | Minimum duration-fit speed |
+| `--max-speed` | `number` | no | `1.4` | — | Maximum duration-fit speed |
+| `--single-pass` | `boolean` | no | `false` | — | Use single-pass translation |
+| `--no-summarize` | `boolean` | no | `false` | — | Skip summary/glossary extraction |
+| `--background` | `string` | no | `auto` | `auto`, `demucs`, `duck`, `off` | Background audio handling (Demucs stems if installed else ducking) |
+| `--no-original-track` | `boolean` | no | `false` | — | Omit original audio stream |
+| `--burn-subtitles` | `boolean` | no | `false` | — | Burn target subtitles into video |
+| `--voice-match` | `boolean` | no | `false` | — | Match source speaker (requires consent) |
+| `--consent-speaker` | `string` | no | — | — | Attested source speaker name |
+| `--consent-rights-holder` | `string` | no | — | — | Attested rights holder |
+| `--consent-statement` | `string` | no | — | — | Explicit voice consent statement (>=10 chars) |
+| `--channel` | `string` | no | — | — | Channel UUID whose saved glossary to include |
+| `--glossary` | `string` | no | — | — | Path to JSON glossary file |
+| `--captions-file` | `string` | no | — | — | Path to JSON file with custom target lines |
+| `--style` | `string` | no | — | — | Optional translation style guidance |
+| `--wait` | `boolean` | no | `false` | — | Wait for the dub job to finish |
+
+### `video-studio dub languages`
+
+List supported dubbing languages
+
+```bash
+video-studio dub languages --json
+```
+
+No command-specific arguments.
+
+### `video-studio dub status`
+
+Check (or wait on) a dubbing job
+
+```bash
+video-studio dub status <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | Dub job UUID |
+| `--wait` | `boolean` | no | `false` | — | Wait until terminal status |
+
+
 ## estimate
 
 Validate a job request and estimate quota, duration and provider cost without creating a job
@@ -2181,6 +2350,276 @@ video-studio export <job-id> --preset vertical --json
 | `--out` | `string` | no | `videos` | — | — |
 | `--open` | `boolean` | no | `false` | — | — |
 | `--wait`, `--no-wait` | `boolean` | no | `true` | — | wait for the export to finish via SSE, falling back to polling (--no-wait returns after queueing) |
+
+
+## film
+
+No-voiceover animated films: styles, ideas, plan, approve, render, export
+
+### `video-studio film approve`
+
+Approve a planned film's scene list before rendering
+
+```bash
+video-studio film approve <film-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `film_id` | `string` | yes | — | — | — |
+| `--yes` | `boolean` | no | `false` | — | non-interactive mode |
+
+### `video-studio film export`
+
+Export the final mastered MP4 for a film
+
+```bash
+video-studio film export <film-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `film_id` | `string` | yes | — | — | — |
+| `--quality` | `string` | no | `high` | `high`, `standard` | — |
+| `--wait` | `boolean` | no | `false` | — | wait for the export job to finish |
+| `--timeout` | `number` | no | `600.0` | — | wait timeout in seconds |
+
+### `video-studio film fix`
+
+Iterate on a film from plain-English fix notes
+
+```bash
+video-studio film fix <film-id> <notes> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `film_id` | `string` | yes | — | — | — |
+| `notes` | `string` | yes | — | — | plain-English fix instructions |
+| `--no-render` | `boolean` | no | `false` | — | update scenes only without re-rendering |
+| `--skip-frame-gate`, `--no-skip-frame-gate` | `boolean` | no | `true` | — | skip reference-frame gate during re-render (default true) |
+| `--wait` | `boolean` | no | `false` | — | wait for the fix job to finish |
+| `--timeout` | `number` | no | `600.0` | — | wait timeout in seconds |
+
+### `video-studio film ideas`
+
+Generate 10 no-voiceover film ideas (with vision reference image support)
+
+```bash
+video-studio film ideas --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--reference` | `path` | no | — | — | channel screenshot image file (PNG/JPEG/WebP) |
+| `--topic` | `string` | no | `` | — | topic or niche hint |
+| `--style-bible` | `string` | no | — | — | style bible id or name |
+| `--count` | `integer` | no | `10` | — | number of ideas (default 10) |
+| `--wait` | `boolean` | no | `false` | — | wait for the job to finish |
+| `--timeout` | `number` | no | `180.0` | — | wait timeout in seconds |
+
+### `video-studio film list`
+
+List this tenant's films
+
+```bash
+video-studio film list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `50` | — | — |
+
+### `video-studio film plan`
+
+Plan a film into a scene list (status awaiting_approval)
+
+```bash
+video-studio film plan <idea> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `idea` | `string` | yes | — | — | film idea summary |
+| `--title` | `string` | no | — | — | working title |
+| `--style` | `string` | no | — | — | animation style id from `film styles` |
+| `--style-bible` | `string` | no | — | — | style bible id or name |
+| `--duration` | `integer` | no | — | — | target duration in seconds |
+| `--scenes-file` | `path` | no | — | — | JSON file of explicit scenes (skips model) |
+| `--wait` | `boolean` | no | `false` | — | wait for the planning job to finish |
+| `--timeout` | `number` | no | `180.0` | — | wait timeout in seconds |
+
+### `video-studio film render`
+
+Render an approved film (with reference-frame gate unless --skip-frame-gate)
+
+```bash
+video-studio film render <film-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `film_id` | `string` | yes | — | — | — |
+| `--wait` | `boolean` | no | `false` | — | wait for the render job to finish |
+| `--skip-frame-gate` | `boolean` | no | `false` | — | bypass reference-frame approval gate |
+| `--shot-id` | `string` | no | — | — | optional shot identifier for the frame gate |
+| `--timeout` | `number` | no | `600.0` | — | wait timeout in seconds |
+
+### `video-studio film revise`
+
+Revise a planned film's scenes from plain-English notes
+
+```bash
+video-studio film revise <film-id> <notes> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `film_id` | `string` | yes | — | — | — |
+| `notes` | `string` | yes | — | — | plain-English revision instructions |
+| `--wait` | `boolean` | no | `false` | — | wait for the revision job to finish |
+| `--timeout` | `number` | no | `180.0` | — | wait timeout in seconds |
+
+### `video-studio film shot approve`
+
+Approve a reference frame gate so full render may proceed
+
+```bash
+video-studio film shot approve <gate-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `gate_id` | `string` | yes | — | — | — |
+| `--notes` | `string` | no | `` | — | — |
+| `--yes` | `boolean` | no | `false` | — | non-interactive mode |
+
+### `video-studio film shot preview`
+
+Render (or reuse) one full-res reference test frame for a shot
+
+```bash
+video-studio film shot preview --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--film` | `string` | no | — | — | optional film id |
+| `--shot-id` | `string` | no | `shot_1` | — | shot identifier |
+| `--style` | `string` | no | — | — | animation style id |
+| `--style-bible` | `string` | no | — | — | style bible id or name |
+| `--scene-index` | `integer` | no | `0` | — | — |
+| `--wait` | `boolean` | no | `false` | — | wait for preview job to finish |
+| `--timeout` | `number` | no | `180.0` | — | — |
+
+### `video-studio film shot reject`
+
+Reject a reference frame gate with notes
+
+```bash
+video-studio film shot reject <gate-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `gate_id` | `string` | yes | — | — | — |
+| `--notes` | `string` | no | `` | — | — |
+| `--yes` | `boolean` | no | `false` | — | non-interactive mode |
+
+### `video-studio film shot render`
+
+Render the full shot MP4 (requires approval unless --skip-frame-gate)
+
+```bash
+video-studio film shot render <gate-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `gate_id` | `string` | yes | — | — | — |
+| `--skip-frame-gate` | `boolean` | no | `false` | — | — |
+| `--wait` | `boolean` | no | `false` | — | — |
+| `--timeout` | `number` | no | `600.0` | — | — |
+
+### `video-studio film shot show`
+
+Show a reference-frame gate status and metadata
+
+```bash
+video-studio film shot show <gate-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `gate_id` | `string` | yes | — | — | — |
+
+### `video-studio film show`
+
+Show a film's status, scenes, and artifacts
+
+```bash
+video-studio film show <film-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `film_id` | `string` | yes | — | — | — |
+
+### `video-studio film style-test`
+
+Render the same 10s test sequence in N styles side by side
+
+```bash
+video-studio film style-test <styles> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `styles` | `string` | yes | — | — | one to six style ids (e.g. pixel_art paper_cutout ink_wash) |
+| `--duration` | `number` | no | `10.0` | — | test duration in seconds (default 10) |
+| `--title` | `string` | no | `STYLE TEST` | — | title card word for the test clip |
+| `--style-bible` | `string` | no | — | — | style bible id or name |
+| `--wait` | `boolean` | no | `false` | — | wait until the comparison render finishes |
+| `--timeout` | `number` | no | `300.0` | — | wait timeout in seconds |
+
+### `video-studio film styles`
+
+List the 23 built-in animation styles and mapped motion engines
+
+```bash
+video-studio film styles --json
+```
+
+No command-specific arguments.
+
+### `video-studio film thumbnails`
+
+Generate 3 thumbnails at 1280x720 (text <= 3 words)
+
+```bash
+video-studio film thumbnails <film-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `film_id` | `string` | yes | — | — | — |
+| `--offline` | `boolean` | no | `false` | — | use deterministic fallback thumbnail concepts without LLM |
+| `--wait` | `boolean` | no | `false` | — | wait for the thumbnails job to finish |
+| `--timeout` | `number` | no | `180.0` | — | wait timeout in seconds |
+
+### `video-studio film titles`
+
+Generate 5 title ideas for a film
+
+```bash
+video-studio film titles <film-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `film_id` | `string` | yes | — | — | — |
+| `--wait` | `boolean` | no | `false` | — | wait for the titles job to finish |
+| `--timeout` | `number` | no | `180.0` | — | wait timeout in seconds |
 
 
 ## fish-agent
@@ -2622,6 +3061,66 @@ Open the interactive full-screen app (the default with no command)
 
 ```bash
 video-studio menu
+```
+
+No command-specific arguments.
+
+
+## model3d
+
+3D modeling with Sculta (eval) and Three.js camera shots (shot)
+
+### `video-studio model3d eval`
+
+Evaluate a Sculta-Pipe file into GLB, PNG preview, and/or SVG blueprint
+
+```bash
+video-studio model3d eval input.mp4 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `file` | `string` | yes | — | — | Path to a .pipe / .sculta file, or '-' to read stdin |
+| `--out`, `-o` | `string` | no | — | — | Export mesh path (.glb, .obj, .stl, .3mf, .step) |
+| `--render` | `string` | no | — | — | Render studio preview PNG path |
+| `--draw` | `string` | no | — | — | Export 3-view orthographic blueprint SVG path |
+| `--strict`, `--no-strict` | `boolean` | no | `true` | — | Enforce watertight manifold |
+| `--critique` | `boolean` | no | `false` | — | Run craftsmanship lint and assembly contact checks |
+| `--scene` | `boolean` | no | `false` | — | Export/render/draw all named parts together |
+| `--view` | `string` | no | `quad` | `quad`, `front`, `back`, `right`, `left`, `top`, `iso` | Preview camera angle (default: quad) |
+| `--size` | `integer` | no | `512` | — | Preview PNG size in pixels (64-2048, default: 512) |
+| `--unit` | `string` | no | `m` | `m`, `cm`, `mm`, `um`, `in`, `ft` | Model length unit (default: m) |
+| `--timeout` | `number` | no | `30.0` | — | Server eval timeout in seconds (default: 30) |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Overwrite existing output files without failing |
+
+### `video-studio model3d shot`
+
+Render a GLB model to a deterministic MP4 camera shot via Chromium + Three.js
+
+```bash
+video-studio model3d shot <glb> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `glb` | `string` | yes | — | — | Path to an input .glb file |
+| `--move` | `string` | no | `turntable` | `turntable`, `dolly`, `orbit`, `reveal` | Camera move (default: turntable) |
+| `--lighting` | `string` | no | `studio` | `studio`, `dramatic`, `warm`, `cool`, `flat` | Lighting preset (default: studio) |
+| `--seconds` | `number` | no | `6.0` | — | Shot duration in seconds (default: 6) |
+| `--width` | `integer` | no | `1080` | — | Output width in pixels (even, default: 1080) |
+| `--height` | `integer` | no | `1080` | — | Output height in pixels (even, default: 1080) |
+| `--fps` | `integer` | no | `30` | — | Output frames per second (default: 30) |
+| `--background` | `string` | no | `#0f141e` | — | Background hex color (default: #0f141e) |
+| `--timeout` | `number` | no | `180.0` | — | Server render timeout in seconds (default: 180) |
+| `--out`, `-o` | `string` | yes | — | — | Destination MP4 file path |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Overwrite existing output file without failing |
+
+### `video-studio model3d status`
+
+Show server availability for Sculta and the 3D shot renderer
+
+```bash
+video-studio model3d status --json
 ```
 
 No command-specific arguments.
@@ -3958,6 +4457,97 @@ video-studio studio workflow status <project-id> --json
 | `project_id` | `string` | yes | — | — | — |
 
 
+## style-bible
+
+Per-tenant versioned style bibles (create, list, show, edit, use)
+
+### `video-studio style-bible create`
+
+Create a new versioned style bible
+
+```bash
+video-studio style-bible create my-item --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `name` | `string` | yes | — | — | unique name for this style bible |
+| `--style` | `string` | no | — | — | seed palette and look from a built-in animation style id |
+| `--file` | `path` | no | — | — | JSON file with style bible rules |
+| `--notes` | `string` | no | — | — | extra direction notes |
+| `--set` | `string` | no | — | — | override a rule field (dot paths allowed) |
+| `--activate` | `boolean` | no | `false` | — | set this bible active immediately |
+| `--yes` | `boolean` | no | `false` | — | non-interactive mode |
+
+### `video-studio style-bible delete`
+
+Delete a style bible
+
+```bash
+video-studio style-bible delete <bible-ref> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `bible_ref` | `string` | yes | — | — | style bible id or name |
+| `--yes` | `boolean` | no | `false` | — | skip confirmation prompt |
+
+### `video-studio style-bible edit`
+
+Edit a style bible (bumps version and saves previous revision)
+
+```bash
+video-studio style-bible edit <bible-ref> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `bible_ref` | `string` | yes | — | — | style bible id or name |
+| `--name` | `string` | no | — | — | rename the style bible |
+| `--style` | `string` | no | — | — | adapt/rewrite the rules around a chosen built-in animation style |
+| `--file` | `path` | no | — | — | JSON file with rule updates |
+| `--replace` | `boolean` | no | `false` | — | replace entire rule config instead of merging |
+| `--notes` | `string` | no | — | — | update direction notes |
+| `--set` | `string` | no | — | — | override a rule field (dot paths allowed) |
+| `--yes` | `boolean` | no | `false` | — | non-interactive mode |
+
+### `video-studio style-bible list`
+
+List this tenant's style bibles
+
+```bash
+video-studio style-bible list --json
+```
+
+No command-specific arguments.
+
+### `video-studio style-bible show`
+
+Show a style bible (or the active one)
+
+```bash
+video-studio style-bible show --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `bible_ref` | `string` | no | — | — | style bible id or name (omit to show active) |
+| `--active` | `boolean` | no | `false` | — | show the currently active style bible |
+| `--version` | `integer` | no | — | — | inspect a specific historical version number |
+
+### `video-studio style-bible use`
+
+Activate a style bible for director and film runs
+
+```bash
+video-studio style-bible use <bible-ref> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `bible_ref` | `string` | yes | — | — | style bible id or name |
+
+
 ## styles
 
 Video types and AI models in plain words; make-like writes a prompt to start from
@@ -3998,6 +4588,70 @@ video-studio styles show <id> --json
 | `ID` | `string` | yes | — | — | — |
 
 
+## subtitles
+
+Validate, optimize, and export subtitles (SRT/VTT/ASS)
+
+### `video-studio subtitles export`
+
+Export job subtitles as SRT, VTT, or ASS
+
+```bash
+video-studio subtitles export <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | Job UUID |
+| `--format` | `string` | no | `srt` | `srt`, `vtt`, `ass` | Output subtitle format |
+| `--reflow` | `boolean` | no | `false` | — | Apply Netflix-style balanced reflow before export |
+| `--max-chars` | `integer` | no | — | — | Max characters per line when reflowing |
+| `--out` | `string` | no | — | — | Write subtitle text to this local file |
+
+### `video-studio subtitles optimize`
+
+Optimize job subtitles (meaning-split + balanced reflow + report)
+
+```bash
+video-studio subtitles optimize <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | Job UUID |
+| `--llm-split` | `boolean` | no | `false` | — | Use LLM meaning-split for long lines |
+| `--format` | `string` | no | `srt` | `srt`, `vtt`, `ass` | Export format in response |
+| `--lang` | `string` | no | — | — | ISO 639-1 language code (adjusts CJK vs Latin limits) |
+| `--max-chars` | `integer` | no | — | — | Max characters per line |
+| `--max-lines` | `integer` | no | — | — | Max lines per cue (default 2) |
+| `--min-ms` | `integer` | no | — | — | Minimum cue duration in ms |
+| `--max-ms` | `integer` | no | — | — | Maximum cue duration in ms |
+| `--max-cps` | `number` | no | — | — | Maximum reading speed in chars/sec |
+| `--allow-orphans` | `boolean` | no | `false` | — | Allow orphan words |
+| `--out` | `string` | no | — | — | Write optimized subtitles to this local file |
+
+### `video-studio subtitles validate`
+
+Validate subtitles against Netflix-style quality limits
+
+```bash
+video-studio subtitles validate --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | no | — | — | Job UUID to validate (omit when passing --file) |
+| `--file` | `string` | no | — | — | Local SRT or VTT file to validate via API |
+| `--lang` | `string` | no | — | — | ISO 639-1 language code (adjusts CJK vs Latin limits) |
+| `--max-chars` | `integer` | no | — | — | Max characters per line |
+| `--max-lines` | `integer` | no | — | — | Max lines per cue (default 2) |
+| `--min-ms` | `integer` | no | — | — | Minimum cue duration in ms |
+| `--max-ms` | `integer` | no | — | — | Maximum cue duration in ms |
+| `--max-cps` | `number` | no | — | — | Maximum reading speed in chars/sec |
+| `--allow-orphans` | `boolean` | no | `false` | — | Allow orphan words |
+| `--strict` | `boolean` | no | `false` | — | Exit 1 when validation fails |
+
+
 ## templates
 
 List video templates
@@ -4013,6 +4667,61 @@ video-studio templates --json
 No command-specific arguments.
 
 
+## tools
+
+Single-purpose media tools: list, show, run
+
+### `video-studio tools list`
+
+List available media tools
+
+```bash
+video-studio tools list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--category` | `string` | no | — | `video`, `audio`, `image` | filter by tool category |
+| `--local` | `boolean` | no | `false` | — | inspect local in-process tool registry (no API) |
+
+### `video-studio tools run`
+
+Run a media tool via the API (or in-process with --local)
+
+```bash
+video-studio tools run my-item --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `name` | `string` | yes | — | — | tool name (e.g. video-trim) |
+| `--in` | `string` | no | `[]` | — | input file path, upload UUID, asset name, or https URL (repeatable) |
+| `--param` | `string` | no | `[]` | — | tool parameter override (JSON-parsed value or string; repeatable) |
+| `--params` | `string` | no | — | — | tool parameters as JSON object or @file.json |
+| `-o`, `--out` | `string` | no | — | — | output file path or directory |
+| `--wait` | `boolean` | no | `false` | — | wait for the remote job to finish (and download if -o) |
+| `--local` | `boolean` | no | `false` | — | run the tool locally in-process (no API) |
+| `--idempotency-key` | `string` | no | — | — | idempotency key for remote job submission |
+| `--timeout` | `number` | no | `300.0` | — | wait timeout in seconds (default 300) |
+| `--consent-who` | `string` | no | — | — | person attesting consent (for consent-gated tools) |
+| `--consent-scope` | `string` | no | — | — | consent scope statement (for consent-gated tools) |
+| `--rights` | `string` | no | — | — | rights attestation statement (for rights-gated tools) |
+| `--yes` | `boolean` | no | `false` | — | non-interactive confirmation flag |
+
+### `video-studio tools show`
+
+Show a tool's accepted inputs and parameter JSON Schema
+
+```bash
+video-studio tools show my-item --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `name` | `string` | yes | — | — | tool name (e.g. video-trim) |
+| `--local` | `boolean` | no | `false` | — | inspect local in-process tool registry (no API) |
+
+
 ## transitions
 
 List scene transitions for `make --transition`
@@ -4023,6 +4732,100 @@ List scene transitions for `make --transition`
 
 ```bash
 video-studio transitions --json
+```
+
+No command-specific arguments.
+
+
+## translate
+
+Translate captions and manage terminology glossaries
+
+### `video-studio translate glossary add`
+
+Add or update glossary term(s)
+
+```bash
+video-studio translate glossary add --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--src` | `string` | no | — | — | Source term |
+| `--tgt` | `string` | no | — | — | Target translation |
+| `--note` | `string` | no | `` | — | Brief context note |
+| `--file` | `string` | no | — | — | Import multiple terms from a JSON file |
+| `--channel` | `string` | no | — | — | Channel UUID (optional) |
+
+### `video-studio translate glossary list`
+
+List glossary terms
+
+```bash
+video-studio translate glossary list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--channel` | `string` | no | — | — | Channel UUID (optional) |
+| `--channel-only` | `boolean` | no | `false` | — | Exclude tenant default terms |
+
+### `video-studio translate glossary remove`
+
+Remove one term from the glossary
+
+```bash
+video-studio translate glossary remove <src> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `src` | `string` | yes | — | — | Source term to remove |
+| `--channel` | `string` | no | — | — | Channel UUID (optional) |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio translate glossary set`
+
+Replace the tenant or channel glossary from a JSON file
+
+```bash
+video-studio translate glossary set input.mp4 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `file` | `string` | yes | — | — | Path to JSON glossary file |
+| `--channel` | `string` | no | — | — | Channel UUID (optional) |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio translate job`
+
+Translate a succeeded job's captions into another language
+
+```bash
+video-studio translate job <job-id> --lang <lang> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | Source job UUID |
+| `--lang` | `string` | yes | — | — | Target ISO 639-1 language code (e.g. es, ja, zh, ar) |
+| `--two-pass` | `boolean` | no | `false` | — | Run faithful + expressive two-pass translation |
+| `--summarize` | `boolean` | no | `false` | — | Extract per-video summary + glossary before translating |
+| `--length-fit` | `boolean` | no | `false` | — | Trim translated lines to source timing |
+| `--style` | `string` | no | — | — | Optional translation tone/style instruction |
+| `--channel` | `string` | no | — | — | Channel UUID whose saved glossary to include |
+| `--glossary` | `string` | no | — | — | Path to JSON glossary file |
+| `--captions-file` | `string` | no | — | — | Path to JSON file with custom caption lines |
+| `--hook` | `string` | no | — | — | Custom translated hook title (when using --captions-file) |
+| `--wait` | `boolean` | no | `false` | — | Wait for the child translation job to finish |
+
+### `video-studio translate languages`
+
+List supported localization/caption languages (Latin, CJK, RTL)
+
+```bash
+video-studio translate languages --json
 ```
 
 No command-specific arguments.

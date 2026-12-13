@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
-import sys
 import tempfile
 import uuid
 from datetime import UTC, datetime
@@ -14,12 +13,15 @@ from typing import Any
 
 
 def _print_json(data: object) -> None:
-    print(json.dumps(data, ensure_ascii=False))
+    from video_studio import cli_output
+
+    cli_output.emit_json(data)
 
 
-def _fail(msg: str) -> int:
-    print(f"error: {msg}", file=sys.stderr)
-    return 1
+def _fail(exc: Exception | str) -> int:
+    from video_studio import cli_output
+
+    return cli_output.emit_error(exc if isinstance(exc, BaseException) else RuntimeError(str(exc)))
 
 
 def _describe_local(tool) -> dict[str, Any]:
@@ -129,9 +131,11 @@ def _list_cmd(args: argparse.Namespace) -> int:
         try:
             rows = cli._client().tools_list(category=args.category)
         except ClientError as exc:
-            return _fail(str(exc))
+            return _fail(exc)
 
-    if args.json:
+    from video_studio import cli_output
+
+    if cli_output.is_json(args):
         _print_json(rows)
         return 0
 
@@ -167,9 +171,11 @@ def _show_cmd(args: argparse.Namespace) -> int:
         try:
             info = cli._client().tool_info(args.name)
         except ClientError as exc:
-            return _fail(str(exc))
+            return _fail(exc)
 
-    if args.json:
+    from video_studio import cli_output
+
+    if cli_output.is_json(args):
         _print_json(info)
         return 0
 
@@ -231,7 +237,9 @@ def _run_local(args: argparse.Namespace, params: dict[str, Any]) -> int:
         "files": [str(p) for p in saved],
         "data": result.data,
     }
-    if args.json:
+    from video_studio import cli_output
+
+    if cli_output.is_json(args):
         _print_json(payload)
     else:
         console = cli._console()
@@ -307,9 +315,11 @@ def _run_remote(args: argparse.Namespace, params: dict[str, Any]) -> int:
                         client.download(url, dest)
                         downloaded[fname] = str(dest)
     except (ClientError, ValueError, OSError) as exc:
-        return _fail(str(exc))
+        return _fail(exc)
 
-    if args.json:
+    from video_studio import cli_output
+
+    if cli_output.is_json(args):
         out_obj: Any = {**job, "downloaded": downloaded} if downloaded else job
         _print_json(out_obj)
         return 0

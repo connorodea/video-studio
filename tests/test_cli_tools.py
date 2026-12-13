@@ -75,8 +75,10 @@ def test_tools_show_remote_and_local_and_404(use_client, console, capsys):  # no
     local_info = json.loads(capsys.readouterr().out)
     assert local_info["name"] == "video-trim" and "params_schema" in local_info
 
+    from video_studio import cli_output
+
     use_client(FakeClient(tool_info=ClientError("HTTP 404: unknown tool: nope", 404)))
-    assert cli.main(["tools", "show", "nope"]) == 1
+    assert cli.main(["tools", "show", "nope"]) == cli_output.EXIT_NOT_FOUND
     assert "404" in capsys.readouterr().err
 
 
