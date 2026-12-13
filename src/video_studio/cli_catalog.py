@@ -735,6 +735,6 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument(
         "--group",
         metavar="NAME",
-        help="filter commands to a single top-level group (e.g. studio, agent, descript)",
+        help="filter commands to a single top-level group (e.g. studio, agent, publish-adapter)",
     )
     p.set_defaults(func=_commands_cmd)

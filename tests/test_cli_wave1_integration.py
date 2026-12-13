@@ -58,7 +58,7 @@ def _last_json_error(stderr: str) -> dict:
         ),
         (["--json", "presets", "list"], "GET", "/v1/presets", []),
         (
-            ["--json", "descript", "status"],
+            ["--json", "publish-adapter", "status"],
             "GET",
             "/v1/descript/status",
             {"drive_id": "d1", "drive_name": "Acme", "adapter_version": "1"},
@@ -157,7 +157,7 @@ def test_global_no_input_refuses_destructive_deletes_without_yes(monkeypatch, ca
     assert seen == []
 
 
-def test_global_url_does_not_collide_with_descript_import_media_url(monkeypatch, capsys):
+def test_global_url_does_not_collide_with_publish_adapter_import_media_url(monkeypatch, capsys):
     monkeypatch.setenv("VS_API_KEY", "vs_k")
 
     def handler(req: httpx.Request) -> httpx.Response:
@@ -172,7 +172,7 @@ def test_global_url_does_not_collide_with_descript_import_media_url(monkeypatch,
             "--url",
             "https://custom.api.example",
             "--json",
-            "descript",
+            "publish-adapter",
             "import",
             "project",
             "--project-name",
@@ -193,7 +193,7 @@ def test_global_url_does_not_collide_with_descript_import_media_url(monkeypatch,
         (["--json", "agent", "status"], 401, cli_output.EXIT_AUTH),
         (["--json", "agent", "costs"], 429, cli_output.EXIT_RATE_LIMITED),
         (["--json", "presets", "show", "p1"], 503, cli_output.EXIT_SERVER),
-        (["--json", "descript", "jobs", "show", "j1"], 409, cli_output.EXIT_CONFLICT),
+        (["--json", "publish-adapter", "jobs", "show", "j1"], 409, cli_output.EXIT_CONFLICT),
     ],
 )
 def test_semantic_exit_codes_and_request_id_across_all_lanes(monkeypatch, capsys, argv, status, expected_rc):
@@ -223,7 +223,7 @@ def test_completion_includes_all_wave1_command_groups(capsys):
         for group in (
             "studio",
             "agent",
-            "descript",
+            "publish-adapter",
             "presets",
             "scripts",
             "voicebox",

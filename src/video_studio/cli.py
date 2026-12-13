@@ -45,7 +45,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "localize",
     "dlq",
     "studio",
-    "descript",
+    "publish_adapter",
     "catalog",
     "renders",
     "budget",

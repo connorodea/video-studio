@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **336** `video-studio` commands.
+Auto-generated reference for all **337** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -72,7 +72,6 @@ Global flags work both before and after any subcommand.
 | [`create-tenant`](#create-tenant) | 1 | [server] Create a tenant and print its API key once |
 | [`creative`](#creative) | 14 | Inspect and render native creative designs |
 | [`demo`](#demo) | 1 | Run a full end-to-end product check with PASS/FAIL results |
-| [`descript`](#descript) | 25 | Descript-compatible API: status, projects, search, jobs, import, drive, agent, export, publish, handoff |
 | [`desktop`](#desktop) | 1 | Run a private media task on a trusted desktop |
 | [`dlq`](#dlq) | 3 | Dead-letter queue for quarantined poison-pill jobs: list, show, requeue |
 | [`doctor`](#doctor) | 1 | Check the API, its dependencies and local tools; exit 1 if any fails |
@@ -85,7 +84,7 @@ Global flags work both before and after any subcommand.
 | [`fish-agent`](#fish-agent) | 11 | Fish Audio WhatsApp Voice Agent (docs/FISH_WHATSAPP_AGENT.md): setup, status, bind-whatsapp |
 | [`fonts`](#fonts) | 4 | Your caption fonts: list, upload (TTF/OTF), show or delete |
 | [`graphql`](#graphql) | 1 | Run a GraphQL query or mutation via POST /v1/graphql |
-| [`jobs`](#jobs) | 6 | List recent jobs, show one job, edit/translate captions, or stream live events (`jobs events ID`) |
+| [`jobs`](#jobs) | 6 | List recent jobs, edit/translate captions, or stream live events (`jobs events ID`) |
 | [`keys`](#keys) | 4 | List, create, revoke or rotate this tenant's API keys |
 | [`login`](#login) | 1 | Save API URL and key, or sign in with --email |
 | [`logout`](#logout) | 1 | Log out and remove saved CLI credentials |
@@ -98,11 +97,12 @@ Global flags work both before and after any subcommand.
 | [`production`](#production) | 6 | Plan a video sequence with AI production agents |
 | [`publications`](#publications) | 9 | YouTube publications (docs/PUBLICATIONS.md): list, show, create, edit, submit, approve, cancel, ... |
 | [`publish`](#publish) | 1 | Upload a finished video to YouTube (Short or regular video) |
+| [`publish-adapter`](#publish-adapter) | 25 | Studio publish & media adapter: status, projects, search, jobs, import, drive, agent, export, publish, handoff |
 | [`purge`](#purge) | 1 | Delete a downloaded job's video from the server |
 | [`recommend`](#recommend) | 1 | Best template for you, from your A/B experiments |
 | [`record`](#record) | 2 | Record yourself with Cap and send the video to FilmFusion |
 | [`render`](#render) | 1 | [server] Run the pipeline locally for one topic, no API |
-| [`renders`](#renders) | 7 | Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame |
+| [`renders`](#renders) | 8 | Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame, benchmark |
 | [`repurpose`](#repurpose) | 1 | Cut the best vertical clips out of a long video (needs the asr extra) |
 | [`research`](#research) | 1 | Research a video topic or medical subject via POST /v1/research |
 | [`revoke-key`](#revoke-key) | 1 | [server] Revoke an API key by id (a leaked or lost key) |
@@ -1335,7 +1335,7 @@ video-studio commands --json
 | `--write` | `boolean` | no | `false` | — | write Markdown reference directly to docs/CLI_REFERENCE.md (implies --markdown) |
 | `--check` | `boolean` | no | `false` | — | exit non-zero if docs/CLI_REFERENCE.md (or --out) is stale (implies --markdown) |
 | `--out` | `string` | no | — | — | write output to PATH instead of stdout (or target file for --check) |
-| `--group` | `string` | no | — | — | filter commands to a single top-level group (e.g. studio, agent, descript) |
+| `--group` | `string` | no | — | — | filter commands to a single top-level group (e.g. studio, agent, publish-adapter) |
 
 
 ## commissioning
@@ -1782,402 +1782,6 @@ video-studio demo --json
 |---|---|---|---|---|---|
 | `--topic` | `string` | no | `How bees make honey` | — | — |
 | `--out` | `string` | no | `videos` | — | — |
-
-
-## descript
-
-Descript-compatible API: status, projects, search, jobs, import, drive, agent, export, publish, handoff
-
-### `video-studio descript agent models`
-
-List available Studio editing models and aliases
-
-```bash
-video-studio descript agent models --json
-```
-
-No command-specific arguments.
-
-### `video-studio descript agent run`
-
-Edit a project or create a title card (POST /v1/descript/jobs/agent)
-
-```bash
-video-studio descript agent run --prompt "Remove filler words" --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `--prompt` | `string` | yes | — | — | editing or title-card instruction |
-| `--project-id` | `string` | no | — | — | existing project UUID to edit |
-| `--project-name` | `string` | no | — | — | name for a new private title-card project |
-| `--conversation-id` | `string` | no | — | — | continue an earlier editing conversation |
-| `--composition-id` | `string` | no | — | — | composition UUID, prefix, or URL |
-| `--model` | `string` | no | — | — | model id or alias from `descript agent models` |
-| `--team-access` | `string` | no | — | `none`, `edit`, `comment`, `view` | — |
-| `--callback-url` | `string` | no | — | — | public HTTPS callback URL |
-| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header |
-| `--wait` | `boolean` | no | `false` | — | Poll until the job stops or is cancelled |
-| `--poll-interval` | `number` | no | `2.0` | — | Seconds between polls with --wait |
-| `--timeout` | `number` | no | `3600.0` | — | Maximum seconds to wait with --wait |
-
-### `video-studio descript drive asset`
-
-Show verified metadata for one workspace drive media asset
-
-```bash
-video-studio descript drive asset <asset-id> --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `asset_id` | `string` | yes | — | — | — |
-
-### `video-studio descript drive download`
-
-Download original verified bytes of a drive media asset
-
-```bash
-video-studio descript drive download <asset-id> --out output --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `asset_id` | `string` | yes | — | — | — |
-| `--out` | `string` | yes | — | — | destination file path |
-
-### `video-studio descript drive folder`
-
-List contents of a workspace media library folder
-
-```bash
-video-studio descript drive folder <folder-id> --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `folder_id` | `string` | yes | — | — | — |
-
-### `video-studio descript drive import-assets`
-
-List imported assets and states for a drive import job
-
-```bash
-video-studio descript drive import-assets <job-id> --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `job_id` | `string` | yes | — | — | — |
-
-### `video-studio descript export transcript`
-
-Export transcript as txt, markdown, html, rtf, docx, or srt
-
-```bash
-video-studio descript export transcript <project-id> --format txt --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `project_id` | `string` | yes | — | — | — |
-| `--format` | `string` | yes | — | `txt`, `markdown`, `html`, `rtf`, `docx`, `srt` | — |
-| `--composition-id` | `string` | no | — | — | composition UUID, 5-char prefix, or project/composition URL |
-| `--speaker-labels` | `string` | no | `changes` | `off`, `changes`, `every_paragraph` | — |
-| `--include-markers` | `boolean` | no | `false` | — | — |
-| `--timecodes-frequency` | `number` | no | — | — | interval in seconds (>0) |
-| `--timecodes-paragraphs` | `boolean` | no | `false` | — | — |
-| `--timecodes-speakers` | `boolean` | no | `false` | — | — |
-| `--timecodes-markers` | `boolean` | no | `false` | — | — |
-| `--timecodes-offset` | `number` | no | — | — | offset seconds for exported timecodes |
-| `--out` | `string` | no | — | — | write exported bytes to this file (required for docx) |
-
-### `video-studio descript handoff issue`
-
-Issue a single-use partner import link (POST /v1/descript/edit_in_descript/schema)
-
-```bash
-video-studio descript handoff issue --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `--request` | `path` | no | — | — | full PartnerRequest JSON file |
-| `--partner-drive-id` | `string` | no | — | — | issuing partner tenant UUID |
-| `--uri` | `string` | no | — | — | approved public HTTPS media URL |
-| `--name` | `string` | no | — | — | optional plain display filename |
-| `--start-offset` | `number` | no | — | — | optional start offset in seconds (must be 0) |
-
-### `video-studio descript handoff preview`
-
-Preview a partner handoff nonce (POST /v1/studio/partner-handoffs/preview)
-
-```bash
-video-studio descript handoff preview <nonce> --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `nonce` | `string` | yes | — | — | 43-char partner import token from the handoff URL fragment |
-
-### `video-studio descript handoff redeem`
-
-Redeem a partner handoff nonce into a workspace (POST /v1/studio/partner-handoffs/import)
-
-```bash
-video-studio descript handoff redeem <nonce> --drive-id <drive-id> --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `nonce` | `string` | yes | — | — | 43-char partner import token |
-| `--drive-id` | `string` | yes | — | — | recipient workspace UUID |
-| `--folder` | `string` | no | `/` | — | destination project folder (default /) |
-
-### `video-studio descript import drive`
-
-Import 1-100 files into workspace media library (POST /v1/descript/jobs/import/drive_media)
-
-```bash
-video-studio descript import drive --rights customer-owned --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `--rights` | `string` | yes | — | `customer-owned`, `cleared-commercial-license`, `public-domain` | X-Studio-Media-Rights attestation |
-| `--request` | `path` | no | — | — | full DriveImport JSON file |
-| `--folder-id` | `string` | no | — | — | target folder UUID or 'root' |
-| `--url` | `string` | no | `[]` | — | HTTPS media source (repeatable) |
-| `--file` | `string` | no | `[]` | — | local file for direct PUT (repeatable) |
-| `--content-type` | `string` | no | `[]` | — | override MIME type for --file |
-| `--callback-url` | `string` | no | — | — | public HTTPS callback URL for terminal job status |
-| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header for safe retries |
-| `--upload` | `boolean` | no | `false` | — | immediately PUT each --file to its returned upload_url |
-| `--wait` | `boolean` | no | `false` | — | Poll until the job stops or is cancelled |
-| `--poll-interval` | `number` | no | `2.0` | — | Seconds between polls with --wait |
-| `--timeout` | `number` | no | `3600.0` | — | Maximum seconds to wait with --wait |
-
-### `video-studio descript import project`
-
-Import media into a new or existing project (POST /v1/descript/jobs/import/project_media)
-
-```bash
-video-studio descript import project --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `--request` | `path` | no | — | — | full ImportProjectMedia JSON file |
-| `--project-id` | `string` | no | — | — | existing project UUID to add media or named compositions to |
-| `--project-name` | `string` | no | — | — | name for a new private project |
-| `--folder-name` | `string` | no | — | — | project folder path (default /) |
-| `--url` | `string` | no | `[]` | — | HTTPS media source (repeatable) |
-| `--file` | `string` | no | `[]` | — | local file for direct PUT (repeatable) |
-| `--content-type` | `string` | no | `[]` | — | override MIME type for --file |
-| `--language` | `string` | no | — | — | ISO 639-1 transcription language code |
-| `--composition` | `string` | no | `[]` | — | composition object JSON or @FILE (repeatable) |
-| `--callback-url` | `string` | no | — | — | public HTTPS callback URL for terminal job status |
-| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header for safe retries |
-| `--upload` | `boolean` | no | `false` | — | immediately PUT each --file to its returned upload_url |
-| `--wait` | `boolean` | no | `false` | — | Poll until the job stops or is cancelled |
-| `--poll-interval` | `number` | no | `2.0` | — | Seconds between polls with --wait |
-| `--timeout` | `number` | no | `3600.0` | — | Maximum seconds to wait with --wait |
-
-### `video-studio descript jobs cancel`
-
-Cancel a queued or running Descript job
-
-```bash
-video-studio descript jobs cancel <job-id> --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `job_id` | `string` | yes | — | — | — |
-| `--yes` | `boolean` | no | `false` | — | do not ask |
-
-### `video-studio descript jobs list`
-
-List recent import, agent, and publish jobs
-
-```bash
-video-studio descript jobs list --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `--project-id` | `string` | no | — | — | filter by project UUID |
-| `--type` | `string` | no | — | `import/project_media`, `import/drive_media`, `agent`, `publish` | — |
-| `--created-after` | `string` | no | — | — | ISO UTC lower bound (max 30 days lookback) |
-| `--created-before` | `string` | no | — | — | ISO UTC upper bound |
-| `--cursor` | `string` | no | — | — | opaque pagination cursor |
-| `--limit` | `integer` | no | — | — | results per page (1-100) |
-
-### `video-studio descript jobs show`
-
-Show one Descript job's state and result
-
-```bash
-video-studio descript jobs show <job-id> --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `job_id` | `string` | yes | — | — | — |
-| `--wait` | `boolean` | no | `false` | — | Poll until the job stops or is cancelled |
-| `--poll-interval` | `number` | no | `2.0` | — | Seconds between polls with --wait |
-| `--timeout` | `number` | no | `3600.0` | — | Maximum seconds to wait with --wait |
-
-### `video-studio descript projects list`
-
-List workspace projects with filters and keyset cursor
-
-```bash
-video-studio descript projects list --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `--name` | `string` | no | — | — | case-insensitive substring filter |
-| `--folder-path` | `string` | no | — | — | direct folder path filter |
-| `--created-after` | `string` | no | — | — | ISO UTC lower bound |
-| `--created-before` | `string` | no | — | — | ISO UTC upper bound |
-| `--updated-after` | `string` | no | — | — | ISO UTC lower bound |
-| `--updated-before` | `string` | no | — | — | ISO UTC upper bound |
-| `--sort` | `string` | no | — | `name`, `created_at`, `updated_at` | — |
-| `--direction` | `string` | no | — | `asc`, `desc` | — |
-| `--cursor` | `string` | no | — | — | opaque pagination cursor from previous page |
-| `--limit` | `integer` | no | — | — | results per page (1-100) |
-
-### `video-studio descript projects show`
-
-Show one project's media, compositions, and publications
-
-```bash
-video-studio descript projects show <project-id> --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `project_id` | `string` | yes | — | — | — |
-
-### `video-studio descript publish create`
-
-Queue a publication job (POST /v1/descript/jobs/publish)
-
-```bash
-video-studio descript publish create <project-id> --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `project_id` | `string` | yes | — | — | — |
-| `--composition-id` | `string` | no | — | — | composition UUID, prefix, or URL |
-| `--media-type` | `string` | no | — | `Audio`, `Video` | — |
-| `--resolution` | `string` | no | — | `480p`, `720p`, `1080p`, `1440p`, `4K` | — |
-| `--access-level` | `string` | no | `private` | `private`, `unlisted`, `public` | — |
-| `--callback-url` | `string` | no | — | — | public HTTPS callback URL |
-| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header |
-| `--wait` | `boolean` | no | `false` | — | Poll until the job stops or is cancelled |
-| `--poll-interval` | `number` | no | `2.0` | — | Seconds between polls with --wait |
-| `--timeout` | `number` | no | `3600.0` | — | Maximum seconds to wait with --wait |
-
-### `video-studio descript publish download`
-
-Download published or shared media (or VTT captions) using a signed token
-
-```bash
-video-studio descript publish download my-channel --token <token> --out output --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `slug` | `string` | yes | — | — | — |
-| `--token` | `string` | yes | — | — | signed media token |
-| `--out` | `string` | yes | — | — | destination file path |
-| `--shared` | `boolean` | no | `false` | — | use unauthenticated /v1/studio/shared/{slug}/media/{token} |
-| `--captions` | `boolean` | no | `false` | — | download WebVTT subtitles instead of media |
-
-### `video-studio descript publish playback`
-
-Download media or captions for a pinned playback revision
-
-```bash
-video-studio descript publish playback my-channel <revision> --out output --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `slug` | `string` | yes | — | — | — |
-| `revision` | `string` | yes | — | — | playback revision hex from X-Studio-Playback-Revision |
-| `--out` | `string` | yes | — | — | destination file path |
-| `--shared` | `boolean` | no | `false` | — | use unauthenticated /v1/studio/shared/{slug}/playback/{revision} |
-| `--captions` | `boolean` | no | `false` | — | download WebVTT subtitles instead of media |
-
-### `video-studio descript publish private`
-
-Immediately withdraw sharing / pin a finished render as private
-
-```bash
-video-studio descript publish private <project-id> --render-job-id <render-job-id> --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `project_id` | `string` | yes | — | — | — |
-| `--render-job-id` | `string` | yes | — | — | finished render job UUID to pin privately |
-
-### `video-studio descript publish shared`
-
-Fetch public/unlisted shared playback metadata (unauthenticated)
-
-```bash
-video-studio descript publish shared my-channel --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `slug` | `string` | yes | — | — | 32-char hex published project slug |
-
-### `video-studio descript publish show`
-
-Fetch authenticated published project metadata and signed download URL
-
-```bash
-video-studio descript publish show my-channel --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `slug` | `string` | yes | — | — | 32-char hex published project slug |
-
-### `video-studio descript search`
-
-Search projects, transcripts, media files, and folders
-
-```bash
-video-studio descript search interview --json
-```
-
-| Argument | Type | Required | Default | Choices | Help |
-|---|---|---|---|---|---|
-| `query` | `string` | yes | — | — | search query string |
-| `--type` | `string` | no | `[]` | `project`, `video`, `image`, `audio`, `project_folder`, `media_library_folder` | restrict result types (repeatable) |
-| `--match` | `string` | no | `[]` | `name`, `content` | restrict match kinds (repeatable) |
-| `--updated-after` | `string` | no | — | — | inclusive ISO date or UTC timestamp |
-| `--updated-before` | `string` | no | — | — | inclusive ISO date or UTC timestamp |
-| `--sort` | `string` | no | — | `relevance`, `newest`, `oldest` | — |
-| `--limit` | `integer` | no | — | — | maximum results (1-100) |
-
-### `video-studio descript status`
-
-Show workspace UUID, name, and Descript adapter API version
-
-```bash
-video-studio descript status --json
-```
-
-No command-specific arguments.
 
 
 ## desktop
@@ -3710,6 +3314,402 @@ video-studio publish <job-id> --json
 | `--tag` | `string` | no | — | — | — |
 
 
+## publish-adapter
+
+Studio publish & media adapter: status, projects, search, jobs, import, drive, agent, export, publish, handoff
+
+### `video-studio publish-adapter agent models`
+
+List available Studio editing models and aliases
+
+```bash
+video-studio publish-adapter agent models --json
+```
+
+No command-specific arguments.
+
+### `video-studio publish-adapter agent run`
+
+Edit a project or create a title card via the adapter
+
+```bash
+video-studio publish-adapter agent run --prompt "Remove filler words" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--prompt` | `string` | yes | — | — | editing or title-card instruction |
+| `--project-id` | `string` | no | — | — | existing project UUID to edit |
+| `--project-name` | `string` | no | — | — | name for a new private title-card project |
+| `--conversation-id` | `string` | no | — | — | continue an earlier editing conversation |
+| `--composition-id` | `string` | no | — | — | composition UUID, prefix, or URL |
+| `--model` | `string` | no | — | — | model id or alias from `publish-adapter agent models` |
+| `--team-access` | `string` | no | — | `none`, `edit`, `comment`, `view` | — |
+| `--callback-url` | `string` | no | — | — | public HTTPS callback URL |
+| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header |
+| `--wait` | `boolean` | no | `false` | — | Poll until the job stops or is cancelled |
+| `--poll-interval` | `number` | no | `2.0` | — | Seconds between polls with --wait |
+| `--timeout` | `number` | no | `3600.0` | — | Maximum seconds to wait with --wait |
+
+### `video-studio publish-adapter drive asset`
+
+Show verified metadata for one workspace drive media asset
+
+```bash
+video-studio publish-adapter drive asset <asset-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `asset_id` | `string` | yes | — | — | — |
+
+### `video-studio publish-adapter drive download`
+
+Download original verified bytes of a drive media asset
+
+```bash
+video-studio publish-adapter drive download <asset-id> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `asset_id` | `string` | yes | — | — | — |
+| `--out` | `string` | yes | — | — | destination file path |
+
+### `video-studio publish-adapter drive folder`
+
+List contents of a workspace media library folder
+
+```bash
+video-studio publish-adapter drive folder <folder-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `folder_id` | `string` | yes | — | — | — |
+
+### `video-studio publish-adapter drive import-assets`
+
+List imported assets and states for a drive import job
+
+```bash
+video-studio publish-adapter drive import-assets <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | — |
+
+### `video-studio publish-adapter export transcript`
+
+Export transcript as txt, markdown, html, rtf, docx, or srt
+
+```bash
+video-studio publish-adapter export transcript <project-id> --format txt --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `project_id` | `string` | yes | — | — | — |
+| `--format` | `string` | yes | — | `txt`, `markdown`, `html`, `rtf`, `docx`, `srt` | — |
+| `--composition-id` | `string` | no | — | — | composition UUID, 5-char prefix, or project/composition URL |
+| `--speaker-labels` | `string` | no | `changes` | `off`, `changes`, `every_paragraph` | — |
+| `--include-markers` | `boolean` | no | `false` | — | — |
+| `--timecodes-frequency` | `number` | no | — | — | interval in seconds (>0) |
+| `--timecodes-paragraphs` | `boolean` | no | `false` | — | — |
+| `--timecodes-speakers` | `boolean` | no | `false` | — | — |
+| `--timecodes-markers` | `boolean` | no | `false` | — | — |
+| `--timecodes-offset` | `number` | no | — | — | offset seconds for exported timecodes |
+| `--out` | `string` | no | — | — | write exported bytes to this file (required for docx) |
+
+### `video-studio publish-adapter handoff issue`
+
+Issue a single-use partner import link
+
+```bash
+video-studio publish-adapter handoff issue --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--request` | `path` | no | — | — | full PartnerRequest JSON file |
+| `--partner-drive-id` | `string` | no | — | — | issuing partner tenant UUID |
+| `--uri` | `string` | no | — | — | approved public HTTPS media URL |
+| `--name` | `string` | no | — | — | optional plain display filename |
+| `--start-offset` | `number` | no | — | — | optional start offset in seconds (must be 0) |
+
+### `video-studio publish-adapter handoff preview`
+
+Preview a partner handoff nonce (POST /v1/studio/partner-handoffs/preview)
+
+```bash
+video-studio publish-adapter handoff preview <nonce> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `nonce` | `string` | yes | — | — | 43-char partner import token from the handoff URL fragment |
+
+### `video-studio publish-adapter handoff redeem`
+
+Redeem a partner handoff nonce into a workspace (POST /v1/studio/partner-handoffs/import)
+
+```bash
+video-studio publish-adapter handoff redeem <nonce> --drive-id <drive-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `nonce` | `string` | yes | — | — | 43-char partner import token |
+| `--drive-id` | `string` | yes | — | — | recipient workspace UUID |
+| `--folder` | `string` | no | `/` | — | destination project folder (default /) |
+
+### `video-studio publish-adapter import drive`
+
+Import 1-100 files into workspace media library
+
+```bash
+video-studio publish-adapter import drive --rights customer-owned --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--rights` | `string` | yes | — | `customer-owned`, `cleared-commercial-license`, `public-domain` | X-Studio-Media-Rights attestation |
+| `--request` | `path` | no | — | — | full DriveImport JSON file |
+| `--folder-id` | `string` | no | — | — | target folder UUID or 'root' |
+| `--url` | `string` | no | `[]` | — | HTTPS media source (repeatable) |
+| `--file` | `string` | no | `[]` | — | local file for direct PUT (repeatable) |
+| `--content-type` | `string` | no | `[]` | — | override MIME type for --file |
+| `--callback-url` | `string` | no | — | — | public HTTPS callback URL for terminal job status |
+| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header for safe retries |
+| `--upload` | `boolean` | no | `false` | — | immediately PUT each --file to its returned upload_url |
+| `--wait` | `boolean` | no | `false` | — | Poll until the job stops or is cancelled |
+| `--poll-interval` | `number` | no | `2.0` | — | Seconds between polls with --wait |
+| `--timeout` | `number` | no | `3600.0` | — | Maximum seconds to wait with --wait |
+
+### `video-studio publish-adapter import project`
+
+Import media into a new or existing Studio project
+
+```bash
+video-studio publish-adapter import project --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--request` | `path` | no | — | — | full ImportProjectMedia JSON file |
+| `--project-id` | `string` | no | — | — | existing project UUID to add media or named compositions to |
+| `--project-name` | `string` | no | — | — | name for a new private project |
+| `--folder-name` | `string` | no | — | — | project folder path (default /) |
+| `--url` | `string` | no | `[]` | — | HTTPS media source (repeatable) |
+| `--file` | `string` | no | `[]` | — | local file for direct PUT (repeatable) |
+| `--content-type` | `string` | no | `[]` | — | override MIME type for --file |
+| `--language` | `string` | no | — | — | ISO 639-1 transcription language code |
+| `--composition` | `string` | no | `[]` | — | composition object JSON or @FILE (repeatable) |
+| `--callback-url` | `string` | no | — | — | public HTTPS callback URL for terminal job status |
+| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header for safe retries |
+| `--upload` | `boolean` | no | `false` | — | immediately PUT each --file to its returned upload_url |
+| `--wait` | `boolean` | no | `false` | — | Poll until the job stops or is cancelled |
+| `--poll-interval` | `number` | no | `2.0` | — | Seconds between polls with --wait |
+| `--timeout` | `number` | no | `3600.0` | — | Maximum seconds to wait with --wait |
+
+### `video-studio publish-adapter jobs cancel`
+
+Cancel a queued or running adapter job
+
+```bash
+video-studio publish-adapter jobs cancel <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | — |
+| `--yes` | `boolean` | no | `false` | — | do not ask |
+
+### `video-studio publish-adapter jobs list`
+
+List recent import, agent, and publish jobs
+
+```bash
+video-studio publish-adapter jobs list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--project-id` | `string` | no | — | — | filter by project UUID |
+| `--type` | `string` | no | — | `import/project_media`, `import/drive_media`, `agent`, `publish` | — |
+| `--created-after` | `string` | no | — | — | ISO UTC lower bound (max 30 days lookback) |
+| `--created-before` | `string` | no | — | — | ISO UTC upper bound |
+| `--cursor` | `string` | no | — | — | opaque pagination cursor |
+| `--limit` | `integer` | no | — | — | results per page (1-100) |
+
+### `video-studio publish-adapter jobs show`
+
+Show one adapter job's state and result
+
+```bash
+video-studio publish-adapter jobs show <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | — |
+| `--wait` | `boolean` | no | `false` | — | Poll until the job stops or is cancelled |
+| `--poll-interval` | `number` | no | `2.0` | — | Seconds between polls with --wait |
+| `--timeout` | `number` | no | `3600.0` | — | Maximum seconds to wait with --wait |
+
+### `video-studio publish-adapter projects list`
+
+List workspace projects with filters and keyset cursor
+
+```bash
+video-studio publish-adapter projects list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--name` | `string` | no | — | — | case-insensitive substring filter |
+| `--folder-path` | `string` | no | — | — | direct folder path filter |
+| `--created-after` | `string` | no | — | — | ISO UTC lower bound |
+| `--created-before` | `string` | no | — | — | ISO UTC upper bound |
+| `--updated-after` | `string` | no | — | — | ISO UTC lower bound |
+| `--updated-before` | `string` | no | — | — | ISO UTC upper bound |
+| `--sort` | `string` | no | — | `name`, `created_at`, `updated_at` | — |
+| `--direction` | `string` | no | — | `asc`, `desc` | — |
+| `--cursor` | `string` | no | — | — | opaque pagination cursor from previous page |
+| `--limit` | `integer` | no | — | — | results per page (1-100) |
+
+### `video-studio publish-adapter projects show`
+
+Show one project's media, compositions, and publications
+
+```bash
+video-studio publish-adapter projects show <project-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `project_id` | `string` | yes | — | — | — |
+
+### `video-studio publish-adapter publish create`
+
+Queue a publication job via the publish adapter
+
+```bash
+video-studio publish-adapter publish create <project-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `project_id` | `string` | yes | — | — | — |
+| `--composition-id` | `string` | no | — | — | composition UUID, prefix, or URL |
+| `--media-type` | `string` | no | — | `Audio`, `Video` | — |
+| `--resolution` | `string` | no | — | `480p`, `720p`, `1080p`, `1440p`, `4K` | — |
+| `--access-level` | `string` | no | `private` | `private`, `unlisted`, `public` | — |
+| `--callback-url` | `string` | no | — | — | public HTTPS callback URL |
+| `--idempotency-key` | `string` | no | — | — | Idempotency-Key header |
+| `--wait` | `boolean` | no | `false` | — | Poll until the job stops or is cancelled |
+| `--poll-interval` | `number` | no | `2.0` | — | Seconds between polls with --wait |
+| `--timeout` | `number` | no | `3600.0` | — | Maximum seconds to wait with --wait |
+
+### `video-studio publish-adapter publish download`
+
+Download published or shared media (or VTT captions) using a signed token
+
+```bash
+video-studio publish-adapter publish download my-channel --token <token> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `slug` | `string` | yes | — | — | — |
+| `--token` | `string` | yes | — | — | signed media token |
+| `--out` | `string` | yes | — | — | destination file path |
+| `--shared` | `boolean` | no | `false` | — | use unauthenticated /v1/studio/shared/{slug}/media/{token} |
+| `--captions` | `boolean` | no | `false` | — | download WebVTT subtitles instead of media |
+
+### `video-studio publish-adapter publish playback`
+
+Download media or captions for a pinned playback revision
+
+```bash
+video-studio publish-adapter publish playback my-channel <revision> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `slug` | `string` | yes | — | — | — |
+| `revision` | `string` | yes | — | — | playback revision hex from X-Studio-Playback-Revision |
+| `--out` | `string` | yes | — | — | destination file path |
+| `--shared` | `boolean` | no | `false` | — | use unauthenticated /v1/studio/shared/{slug}/playback/{revision} |
+| `--captions` | `boolean` | no | `false` | — | download WebVTT subtitles instead of media |
+
+### `video-studio publish-adapter publish private`
+
+Immediately withdraw sharing / pin a finished render as private
+
+```bash
+video-studio publish-adapter publish private <project-id> --render-job-id <render-job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `project_id` | `string` | yes | — | — | — |
+| `--render-job-id` | `string` | yes | — | — | finished render job UUID to pin privately |
+
+### `video-studio publish-adapter publish shared`
+
+Fetch public/unlisted shared playback metadata (unauthenticated)
+
+```bash
+video-studio publish-adapter publish shared my-channel --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `slug` | `string` | yes | — | — | 32-char hex published project slug |
+
+### `video-studio publish-adapter publish show`
+
+Fetch authenticated published project metadata and signed download URL
+
+```bash
+video-studio publish-adapter publish show my-channel --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `slug` | `string` | yes | — | — | 32-char hex published project slug |
+
+### `video-studio publish-adapter search`
+
+Search projects, transcripts, media files, and folders
+
+```bash
+video-studio publish-adapter search interview --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `query` | `string` | yes | — | — | search query string |
+| `--type` | `string` | no | `[]` | `project`, `video`, `image`, `audio`, `project_folder`, `media_library_folder` | restrict result types (repeatable) |
+| `--match` | `string` | no | `[]` | `name`, `content` | restrict match kinds (repeatable) |
+| `--updated-after` | `string` | no | — | — | inclusive ISO date or UTC timestamp |
+| `--updated-before` | `string` | no | — | — | inclusive ISO date or UTC timestamp |
+| `--sort` | `string` | no | — | `relevance`, `newest`, `oldest` | — |
+| `--limit` | `integer` | no | — | — | maximum results (1-100) |
+
+### `video-studio publish-adapter status`
+
+Show workspace UUID, name, and adapter API version
+
+```bash
+video-studio publish-adapter status --json
+```
+
+No command-specific arguments.
+
+
 ## purge
 
 Delete a downloaded job's video from the server
@@ -3803,7 +3803,26 @@ video-studio render "How ocean tides work" --out output --json
 
 ## renders
 
-Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame
+Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame, benchmark
+
+### `video-studio renders benchmark`
+
+Benchmark serial 1-chunk vs parallel N-chunk Chromium graphics rendering via the API
+
+```bash
+video-studio renders benchmark --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--width` | `integer` | no | `1080` | — | Canvas width in pixels (default 1080) |
+| `--height` | `integer` | no | `1920` | — | Canvas height in pixels (default 1920) |
+| `--fps` | `integer` | no | `30` | — | Frames per second (1-60, default 30) |
+| `--duration` | `number` | no | `10.0` | — | Duration in seconds (0-30, default 10.0) |
+| `--chunk-frames` | `integer` | no | `90` | — | Frames per chunk (default 90) |
+| `--concurrency` | `integer` | no | `4` | — | Parallel worker count (1-16, default 4) |
+| `--no-verify-hashes` | `boolean` | no | `false` | — | Skip per-frame MD5 parity verification |
+| `--yes` | `boolean` | no | `false` | — | Non-interactive confirmation (no-op; never prompts) |
 
 ### `video-studio renders create`
 

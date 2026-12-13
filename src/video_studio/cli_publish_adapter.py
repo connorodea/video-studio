@@ -1,4 +1,4 @@
-"""`video-studio descript ...`: CLI group covering every Descript-compatible adapter route
+"""`video-studio publish-adapter ...`: CLI group covering the Studio publish & media compatibility adapter routes
 (`/v1/descript/*`, `/v1/studio/drive-media/*`, `/v1/studio/published/*`, `/v1/studio/shared/*`,
 `/v1/studio/projects/{id}/private-publications`, `/v1/studio/partner-handoffs/*`)."""
 
@@ -25,7 +25,7 @@ _CONTENT_TYPES: dict[str, str] = {
     ".webp": "image/webp",
 }
 
-_DESCRIPT_TERMINAL = {"stopped", "cancelled"}
+_ADAPTER_TERMINAL = {"stopped", "cancelled"}
 
 
 def _emit_json(data: object) -> None:
@@ -83,7 +83,7 @@ def _guess_content_type(name: str, path: Path, overrides: dict[str, str]) -> str
     raise ValueError(f"cannot infer content type for {name!r}; pass --content-type {name}=MIME")
 
 
-def _wait_descript_job(client, job_id: str, *, poll_s: float, timeout_s: float, json_lines: bool) -> int:
+def _wait_adapter_job(client, job_id: str, *, poll_s: float, timeout_s: float, json_lines: bool) -> int:
     from video_studio import cli
 
     if poll_s < 0 or timeout_s <= 0:
@@ -95,7 +95,7 @@ def _wait_descript_job(client, job_id: str, *, poll_s: float, timeout_s: float, 
         state = job.get("job_state")
         progress = job.get("progress") or {}
         key = (state, progress.get("label"), progress.get("percent"))
-        if state in _DESCRIPT_TERMINAL:
+        if state in _ADAPTER_TERMINAL:
             if json_lines:
                 print(json.dumps({"event": "final", **job}, ensure_ascii=False), flush=True)
             else:
@@ -103,7 +103,7 @@ def _wait_descript_job(client, job_id: str, *, poll_s: float, timeout_s: float, 
             result = job.get("result") or {}
             if state == "cancelled" or result.get("status") == "error":
                 msg = result.get("error_message") or state
-                print(f"error: descript job {job_id} {state}: {msg}", file=sys.stderr)
+                print(f"error: adapter job {job_id} {state}: {msg}", file=sys.stderr)
                 return 1
             return 0
         if key != last_key:
@@ -117,7 +117,7 @@ def _wait_descript_job(client, job_id: str, *, poll_s: float, timeout_s: float, 
         if cli.time.monotonic() >= deadline:
             if json_lines:
                 print(json.dumps({"event": "timeout", **job}, ensure_ascii=False), flush=True)
-            print(f"error: descript job {job_id} timed out after {timeout_s:g}s", file=sys.stderr)
+            print(f"error: adapter job {job_id} timed out after {timeout_s:g}s", file=sys.stderr)
             return 1
         cli.time.sleep(poll_s)
 
@@ -159,7 +159,7 @@ def _projects_list(args: argparse.Namespace) -> int:
     if not rows:
         console.print("no projects")
         return 0
-    t = Table(title=f"Descript Projects ({len(rows)})")
+    t = Table(title=f"Adapter Projects ({len(rows)})")
     for col in ("id", "name", "folder_path", "updated_at"):
         t.add_column(col)
     for row in rows:
@@ -245,7 +245,7 @@ def _jobs_list(args: argparse.Namespace) -> int:
     if not rows:
         console.print("no jobs")
         return 0
-    t = Table(title=f"Descript Jobs ({len(rows)})")
+    t = Table(title=f"Adapter Jobs ({len(rows)})")
     for col in ("job_id", "job_type", "job_state", "project_id", "created_at"):
         t.add_column(col)
     for row in rows:
@@ -267,7 +267,7 @@ def _jobs_show(args: argparse.Namespace) -> int:
 
     client = cli._client()
     if args.wait:
-        return _wait_descript_job(
+        return _wait_adapter_job(
             client, args.job_id, poll_s=args.poll_interval, timeout_s=args.timeout, json_lines=bool(args.json)
         )
     data = client.descript_job(args.job_id)
@@ -285,7 +285,7 @@ def _jobs_cancel(args: argparse.Namespace) -> int:
     if args.json:
         _emit_json({"job_id": args.job_id, "cancelled": True})
     else:
-        cli._console().print(f"cancelled descript job {args.job_id}")
+        cli._console().print(f"cancelled adapter job {args.job_id}")
     return 0
 
 
@@ -352,7 +352,7 @@ def _import_project(args: argparse.Namespace) -> int:
             uploads_done[name] = client.put_direct_upload(target["upload_url"], local_files[name])
         receipt = {**receipt, "uploaded": uploads_done}
     if args.wait:
-        return _wait_descript_job(
+        return _wait_adapter_job(
             client,
             str(receipt["job_id"]),
             poll_s=args.poll_interval,
@@ -416,7 +416,7 @@ def _import_drive(args: argparse.Namespace) -> int:
             uploads_done[ref] = client.put_direct_upload(target["upload_url"], local_files[ref])
         receipt = {**receipt, "uploaded": uploads_done}
     if args.wait:
-        return _wait_descript_job(
+        return _wait_adapter_job(
             client,
             str(receipt["job_id"]),
             poll_s=args.poll_interval,
@@ -505,7 +505,7 @@ def _agent_models(args: argparse.Namespace) -> int:
     if not models and not aliases:
         console.print("no editing models available")
         return 0
-    t = Table(title="Descript Editing Models")
+    t = Table(title="Adapter Editing Models")
     for col in ("id", "cost", "resolves_to", "description"):
         t.add_column(col)
     for m in models:
@@ -544,7 +544,7 @@ def _agent_run(args: argparse.Namespace) -> int:
     client = cli._client()
     receipt = client.descript_agent_job(body, idempotency_key=args.idempotency_key)
     if args.wait:
-        return _wait_descript_job(
+        return _wait_adapter_job(
             client,
             str(receipt["job_id"]),
             poll_s=args.poll_interval,
@@ -632,7 +632,7 @@ def _publish_create(args: argparse.Namespace) -> int:
     client = cli._client()
     receipt = client.descript_publish(body, idempotency_key=args.idempotency_key)
     if args.wait:
-        return _wait_descript_job(
+        return _wait_adapter_job(
             client,
             str(receipt["job_id"]),
             poll_s=args.poll_interval,
@@ -774,18 +774,21 @@ def register(sub: argparse._SubParsersAction) -> None:
 
     g = subcommands(
         sub,
-        "descript",
-        help="Descript-compatible API: status, projects, search, jobs, import, drive, agent, export, publish, handoff",
+        "publish-adapter",
+        help=(
+            "Studio publish & media adapter: status, projects, search, jobs, import, drive, agent, export, "
+            "publish, handoff"
+        ),
     )
 
     # status
-    p = g.add_parser("status", help="Show workspace UUID, name, and Descript adapter API version")
+    p = g.add_parser("status", help="Show workspace UUID, name, and adapter API version")
     p.add_argument("--json", action="store_true", help="output JSON")
     p.set_defaults(func=_status)
 
     # projects
     proj = g.add_parser("projects", help="List or inspect workspace projects")
-    psub = proj.add_subparsers(dest="descript_projects_cmd", required=True, metavar="COMMAND")
+    psub = proj.add_subparsers(dest="adapter_projects_cmd", required=True, metavar="COMMAND")
     p = psub.add_parser("list", help="List workspace projects with filters and keyset cursor")
     p.add_argument("--name", help="case-insensitive substring filter")
     p.add_argument("--folder-path", help="direct folder path filter")
@@ -830,8 +833,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=_search)
 
     # jobs
-    jobs = g.add_parser("jobs", help="List, inspect, wait on, or cancel Descript jobs")
-    jsub = jobs.add_subparsers(dest="descript_jobs_cmd", required=True, metavar="COMMAND")
+    jobs = g.add_parser("jobs", help="List, inspect, wait on, or cancel adapter jobs")
+    jsub = jobs.add_subparsers(dest="adapter_jobs_cmd", required=True, metavar="COMMAND")
     p = jsub.add_parser("list", help="List recent import, agent, and publish jobs")
     p.add_argument("--project-id", help="filter by project UUID")
     p.add_argument("--type", choices=("import/project_media", "import/drive_media", "agent", "publish"))
@@ -842,13 +845,13 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--json", action="store_true", help="output JSON")
     p.set_defaults(func=_jobs_list)
 
-    p = jsub.add_parser("show", help="Show one Descript job's state and result")
+    p = jsub.add_parser("show", help="Show one adapter job's state and result")
     p.add_argument("job_id")
     _add_wait_flags(p)
     p.add_argument("--json", action="store_true", help="output JSON (JSON lines with --wait)")
     p.set_defaults(func=_jobs_show)
 
-    p = jsub.add_parser("cancel", help="Cancel a queued or running Descript job")
+    p = jsub.add_parser("cancel", help="Cancel a queued or running adapter job")
     p.add_argument("job_id")
     p.add_argument("--yes", action="store_true", help="do not ask")
     p.add_argument("--json", action="store_true", help="output JSON")
@@ -856,10 +859,8 @@ def register(sub: argparse._SubParsersAction) -> None:
 
     # import
     imp = g.add_parser("import", help="Import project media or workspace drive media")
-    isub = imp.add_subparsers(dest="descript_import_cmd", required=True, metavar="COMMAND")
-    p = isub.add_parser(
-        "project", help="Import media into a new or existing project (POST /v1/descript/jobs/import/project_media)"
-    )
+    isub = imp.add_subparsers(dest="adapter_import_cmd", required=True, metavar="COMMAND")
+    p = isub.add_parser("project", help="Import media into a new or existing Studio project")
     p.add_argument("--request", type=Path, help="full ImportProjectMedia JSON file")
     p.add_argument("--project-id", help="existing project UUID to add media or named compositions to")
     p.add_argument("--project-name", help="name for a new private project")
@@ -893,9 +894,7 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--json", action="store_true", help="output JSON (JSON lines with --wait)")
     p.set_defaults(func=_import_project)
 
-    p = isub.add_parser(
-        "drive", help="Import 1-100 files into workspace media library (POST /v1/descript/jobs/import/drive_media)"
-    )
+    p = isub.add_parser("drive", help="Import 1-100 files into workspace media library")
     p.add_argument(
         "--rights",
         required=True,
@@ -927,7 +926,7 @@ def register(sub: argparse._SubParsersAction) -> None:
 
     # drive media library inspection
     drv = g.add_parser("drive", help="Inspect and download workspace drive media folders and assets")
-    dsub = drv.add_subparsers(dest="descript_drive_cmd", required=True, metavar="COMMAND")
+    dsub = drv.add_subparsers(dest="adapter_drive_cmd", required=True, metavar="COMMAND")
     p = dsub.add_parser("folder", help="List contents of a workspace media library folder")
     p.add_argument("folder_id")
     p.add_argument("--json", action="store_true", help="output JSON")
@@ -950,19 +949,19 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=_drive_download)
 
     # agent
-    ag = g.add_parser("agent", help="List editing models or run a Descript agent job")
-    asub = ag.add_subparsers(dest="descript_agent_cmd", required=True, metavar="COMMAND")
+    ag = g.add_parser("agent", help="List editing models or run an adapter agent job")
+    asub = ag.add_subparsers(dest="adapter_agent_cmd", required=True, metavar="COMMAND")
     p = asub.add_parser("models", help="List available Studio editing models and aliases")
     p.add_argument("--json", action="store_true", help="output JSON")
     p.set_defaults(func=_agent_models)
 
-    p = asub.add_parser("run", help="Edit a project or create a title card (POST /v1/descript/jobs/agent)")
+    p = asub.add_parser("run", help="Edit a project or create a title card via the adapter")
     p.add_argument("--prompt", required=True, help="editing or title-card instruction")
     p.add_argument("--project-id", help="existing project UUID to edit")
     p.add_argument("--project-name", help="name for a new private title-card project")
     p.add_argument("--conversation-id", help="continue an earlier editing conversation")
     p.add_argument("--composition-id", help="composition UUID, prefix, or URL")
-    p.add_argument("--model", help="model id or alias from `descript agent models`")
+    p.add_argument("--model", help="model id or alias from `publish-adapter agent models`")
     p.add_argument("--team-access", choices=("none", "edit", "comment", "view"))
     p.add_argument("--callback-url", help="public HTTPS callback URL")
     p.add_argument("--idempotency-key", help="Idempotency-Key header")
@@ -972,7 +971,7 @@ def register(sub: argparse._SubParsersAction) -> None:
 
     # export
     exp = g.add_parser("export", help="Export transcripts from a project or composition")
-    esub = exp.add_subparsers(dest="descript_export_cmd", required=True, metavar="COMMAND")
+    esub = exp.add_subparsers(dest="adapter_export_cmd", required=True, metavar="COMMAND")
     p = esub.add_parser("transcript", help="Export transcript as txt, markdown, html, rtf, docx, or srt")
     p.add_argument("project_id")
     p.add_argument("--format", required=True, choices=("txt", "markdown", "html", "rtf", "docx", "srt"))
@@ -989,9 +988,9 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=_export_transcript)
 
     # publish
-    pub = g.add_parser("publish", help="Publish, inspect, download, or withdraw Descript publications")
-    pubsub = pub.add_subparsers(dest="descript_publish_cmd", required=True, metavar="COMMAND")
-    p = pubsub.add_parser("create", help="Queue a publication job (POST /v1/descript/jobs/publish)")
+    pub = g.add_parser("publish", help="Publish, inspect, download, or withdraw adapter publications")
+    pubsub = pub.add_subparsers(dest="adapter_publish_cmd", required=True, metavar="COMMAND")
+    p = pubsub.add_parser("create", help="Queue a publication job via the publish adapter")
     p.add_argument("project_id")
     p.add_argument("--composition-id", help="composition UUID, prefix, or URL")
     p.add_argument("--media-type", choices=("Audio", "Video"))
@@ -1040,11 +1039,9 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=_publish_playback)
 
     # handoff
-    ho = g.add_parser("handoff", help="Partner Edit-in-Descript handoff links: issue, preview, redeem")
-    hsub = ho.add_subparsers(dest="descript_handoff_cmd", required=True, metavar="COMMAND")
-    p = hsub.add_parser(
-        "issue", help="Issue a single-use partner import link (POST /v1/descript/edit_in_descript/schema)"
-    )
+    ho = g.add_parser("handoff", help="Partner handoff links: issue, preview, redeem")
+    hsub = ho.add_subparsers(dest="adapter_handoff_cmd", required=True, metavar="COMMAND")
+    p = hsub.add_parser("issue", help="Issue a single-use partner import link")
     p.add_argument("--request", type=Path, help="full PartnerRequest JSON file")
     p.add_argument("--partner-drive-id", help="issuing partner tenant UUID")
     p.add_argument("--uri", help="approved public HTTPS media URL")
