@@ -4,7 +4,7 @@ Endpoints:
   GET  /v1/tools                              list registered media tools and their JSON schemas
   GET  /v1/tools/{name}                       inspect one media tool
   POST /v1/tools/{name}/runs                  validate and queue an async tool run (202 JobOut)
-  GET  /v1/tools/runs/{job_id}/files/{name}   download a finished tool run output file (signed token or Bearer auth)
+  GET  /v1/tools/runs/{job_id}/files/{name}   download a tool output file (Bearer auth; signed links: /v1/media/{tok})
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Header, HTTPException, Query, status
@@ -31,14 +31,13 @@ from video_studio import asset_library as al
 from video_studio import ingest
 from video_studio.api import DbSession, DownloadLinks, JobOut, TenantId
 from video_studio.config import Settings, get_settings
-from video_studio.db import ApiKey, Job, JobStatus, Upload, UploadStatus, hash_key, session_scope, utcnow
+from video_studio.db import Job, JobStatus, Upload, UploadStatus, session_scope, utcnow
 from video_studio.observability import audit
 from video_studio.providers.base import ProviderError
 from video_studio.providers.netguard import require_public_https
 from video_studio.render import RenderError
 from video_studio.storage import SigningError, check_writable, job_dir
 from video_studio.storage import sign as sign_download
-from video_studio.storage import verify as verify_download
 from video_studio.tools.base import Tool, ToolInputError
 from video_studio.tools.registry import TOOLS, get_tool
 from video_studio.tools.video_basic import _validate_params
@@ -123,7 +122,7 @@ def tool_job_files(job: Job, tenant_id: uuid.UUID) -> DownloadLinks:
         links = {}
         for name in files:
             tok = sign_download(s.signing_secret, tenant_id, job.id, name, s.signed_url_ttl_s, kind=TOOL_RUN_KIND)
-            links[name] = f"{base}/v1/tools/runs/{job.id}/files/{quote(name, safe='')}?token={tok}"
+            links[name] = f"{base}/v1/media/{tok}"
     except SigningError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "downloads are not configured") from exc
     return DownloadLinks(expires_in=s.signed_url_ttl_s, files=links)
@@ -433,35 +432,13 @@ def run_tool(
 def download_tool_file(
     job_id: uuid.UUID,
     filename: str,
+    tenant_id: TenantId,
     db: DbSession,
-    token: Annotated[str | None, Query()] = None,
-    authorization: Annotated[str | None, Header(include_in_schema=False)] = None,
 ) -> FileResponse:
-    """Download one output file from a finished tool run, via signed query token or tenant Bearer key."""
+    """Download one output file from a finished tool run for the authenticated tenant."""
     s = get_settings()
     if Path(filename).name != filename or filename in {"", ".", ".."}:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "file not found")
-
-    tenant_id: uuid.UUID
-    if token:
-        try:
-            tok_tenant, tok_job, tok_name = verify_download(s.signing_secret, token, kind=TOOL_RUN_KIND)
-        except SigningError as exc:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
-        if tok_job != job_id or tok_name != filename:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "token does not match requested file")
-        tenant_id = tok_tenant
-    else:
-        if not authorization or not authorization.startswith("Bearer "):
-            raise HTTPException(
-                status.HTTP_401_UNAUTHORIZED, "missing bearer token", headers={"WWW-Authenticate": "Bearer"}
-            )
-        key = db.execute(
-            select(ApiKey).where(ApiKey.key_hash == hash_key(authorization[7:].strip()), ApiKey.revoked_at.is_(None))
-        ).scalar_one_or_none()
-        if key is None:
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid API key", headers={"WWW-Authenticate": "Bearer"})
-        tenant_id = key.tenant_id
 
     job = db.scalar(select(Job).where(Job.id == job_id, Job.tenant_id == tenant_id, Job.kind == TOOL_RUN_KIND))
     if job is None or job.purged_at is not None:

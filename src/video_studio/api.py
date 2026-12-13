@@ -1,5 +1,6 @@
 import json
 import logging
+import mimetypes
 import threading
 import time
 import uuid
@@ -54,7 +55,7 @@ init_telemetry("api", get_settings())
 app.add_middleware(InflightLimitMiddleware, limit=get_settings().api_max_inflight, exempt=("/health", "/v1/media/"))
 app.add_middleware(RequestContextMiddleware)
 
-DbSession = Annotated[Session, Depends(get_session)]
+DbSession = Annotated[Session, Depends(get_session, scope="function")]
 
 
 _LIMITER = None
@@ -2243,14 +2244,23 @@ def job_files(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> Download
 @app.get("/v1/media/{token}")
 def media(token: str) -> FileResponse:
     s = get_settings()
+    media_type: str | None = None
     try:
         tenant_id, job_id, name = verify(s.signing_secret, token)
+        media_type = DOWNLOADABLE[name]
     except SigningError as exc:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+        if str(exc) != "wrong token kind":
+            raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+        try:
+            tenant_id, job_id, name = verify(s.signing_secret, token, kind="tool_run")
+        except SigningError as tool_exc:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, str(tool_exc)) from tool_exc
     path = job_dir(s.data_dir, tenant_id, job_id) / name
-    if not path.is_file():
+    if not path.is_file() or path.is_symlink():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "file not found")
-    return FileResponse(path, media_type=DOWNLOADABLE[name], filename=name)
+    if media_type is None:
+        media_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    return FileResponse(path, media_type=media_type, filename=name)
 
 
 # Upload routes live in their own module; imported last because it uses TenantId and DbSession from here.
@@ -2286,7 +2296,7 @@ from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.film_api import router as _film_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
-from video_studio.job_events import router as _job_events_router  # noqa: E402
+from video_studio.job_events import build_router as _build_job_events_router  # noqa: E402
 from video_studio.localize_api import build_router as _localize_router  # noqa: E402
 from video_studio.model3d_api import router as _model3d_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
@@ -2314,7 +2324,7 @@ app.include_router(_direct_upload_router)
 app.include_router(_draft_router)
 app.include_router(_film_router)
 app.include_router(_webhook_router)
-app.include_router(_job_events_router)
+app.include_router(_build_job_events_router())
 app.include_router(_catalog_router)
 app.include_router(_agent_router)
 app.include_router(_agent_schedule_router)

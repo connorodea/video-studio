@@ -2600,7 +2600,7 @@ Validate inputs and parameters and queue an asynchronous `tool_run` job on the w
 
 ### `GET /v1/tools/runs/{job_id}/files/{filename}`
 
-Download one output file written by a succeeded `tool_run` job. Accepts either the signed `?token=...` issued by `storage.sign(..., kind="tool_run")` (returned by `GET /v1/jobs/{job_id}/files`) or the owning tenant's `Authorization: Bearer <api-key>` header. Returns `404` for unknown or cross-tenant jobs and files.
+Download one output file written by a succeeded `tool_run` job for the authenticated tenant (`Authorization: Bearer <api-key>`). For unauthenticated signed download links, fetch `GET /v1/jobs/{job_id}/files`, which returns signed `/v1/media/{token}` URLs issued by `storage.sign(..., kind="tool_run")`. Returns `404` for unknown or cross-tenant jobs and files.
 
 ## Style bibles and no-voiceover animated films
 

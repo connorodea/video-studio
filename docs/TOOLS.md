@@ -11,7 +11,7 @@ Single-purpose media processing tools behind one shared Python contract (`video_
 
 ## Surfaces
 
-- **HTTP API**: `GET /v1/tools`, `GET /v1/tools/{name}`, `POST /v1/tools/{name}/runs` (202 async job via the worker `studio/jobs.py` runner registry, tenant-scoped, quota-checked; inputs may be upload UUIDs, B-roll asset names, or public `https://` URLs; outputs are stored as tenant assets and downloadable via `GET /v1/jobs/{id}/files` and `GET /v1/tools/runs/{job_id}/files/{filename}` using `storage.sign`/`storage.verify` with `kind="tool_run"`).
+- **HTTP API**: `GET /v1/tools`, `GET /v1/tools/{name}`, `POST /v1/tools/{name}/runs` (202 async job via the worker `studio/jobs.py` runner registry, tenant-scoped, quota-checked; inputs may be upload UUIDs, B-roll asset names, or public `https://` URLs; outputs are stored as tenant assets and downloadable via `GET /v1/jobs/{id}/files` — which returns signed `/v1/media/{token}` links using `storage.sign`/`storage.verify` with `kind="tool_run"` — or via Bearer-authenticated `GET /v1/tools/runs/{job_id}/files/{filename}`).
 - **CLI**:
   - `video-studio tools list [--category video|audio|image] [--local] [--json]`
   - `video-studio tools show <name> [--local] [--json]`

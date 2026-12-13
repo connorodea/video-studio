@@ -1168,7 +1168,10 @@ def session_scope() -> Iterator[Session]:
     session = _sessionmaker()()
     try:
         yield session
-        session.commit()
+        if session.is_active:
+            session.commit()
+        else:
+            session.rollback()
     except Exception:
         session.rollback()
         raise
