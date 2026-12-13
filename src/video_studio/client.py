@@ -2713,3 +2713,115 @@ class Client:
     def export_files(self, job_id: str) -> dict:
         """Return signed download URLs and TTL for a succeeded job (including captions.vtt, GIF, green-screen)."""
         return self._check(self._get(f"/v1/jobs/{quote(str(job_id), safe='')}/files"))
+
+    # ---------- Motion-graphics scenes (VS-10-009) ----------
+
+    def list_motion_graphics_templates(self) -> dict:
+        """List all bundled motion-graphics templates and variants (GET /v1/motion-graphics/templates)."""
+        return self._check(self._get("/v1/motion-graphics/templates"))
+
+    def get_motion_graphics_template(self, template_id: str) -> dict:
+        """Inspect one bundled motion-graphics template schema (GET /v1/motion-graphics/templates/{id})."""
+        return self._check(self._get(f"/v1/motion-graphics/templates/{quote(str(template_id), safe='')}"))
+
+    def validate_motion_graphics_spec(self, spec: dict) -> dict:
+        """Validate a motion-graphics scene spec without persisting (POST /v1/motion-graphics/validate)."""
+        return self._check(self.http.post("/v1/motion-graphics/validate", json=spec))
+
+    def create_motion_graphics_scene(
+        self,
+        name: str,
+        spec: dict,
+        *,
+        description: str | None = None,
+    ) -> dict:
+        """Create a tenant-scoped motion-graphics scene (POST /v1/motion-graphics/scenes)."""
+        body: dict[str, object] = {"name": name, "spec": spec}
+        if description is not None:
+            body["description"] = description
+        return self._check(self.http.post("/v1/motion-graphics/scenes", json=body))
+
+    def list_motion_graphics_scenes(
+        self,
+        *,
+        template: str | None = None,
+        limit: int = 50,
+    ) -> list[dict]:
+        """List this tenant's saved motion-graphics scenes (GET /v1/motion-graphics/scenes)."""
+        params: dict[str, object] = {"limit": limit}
+        if template is not None:
+            params["template"] = template
+        return self._check(self._get("/v1/motion-graphics/scenes", params=params))
+
+    def get_motion_graphics_scene(self, scene_id: str) -> dict:
+        """Fetch one tenant-owned motion-graphics scene (GET /v1/motion-graphics/scenes/{id})."""
+        return self._check(self._get(f"/v1/motion-graphics/scenes/{quote(str(scene_id), safe='')}"))
+
+    def update_motion_graphics_scene(
+        self,
+        scene_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        spec: dict | None = None,
+    ) -> dict:
+        """Update a saved motion-graphics scene (PATCH /v1/motion-graphics/scenes/{id})."""
+        body: dict[str, object] = {}
+        if name is not None:
+            body["name"] = name
+        if description is not None:
+            body["description"] = description
+        if spec is not None:
+            body["spec"] = spec
+        return self._check(self.http.patch(f"/v1/motion-graphics/scenes/{quote(str(scene_id), safe='')}", json=body))
+
+    def delete_motion_graphics_scene(self, scene_id: str) -> None:
+        """Delete a tenant-owned motion-graphics scene and its artifacts (DELETE /v1/motion-graphics/scenes/{id})."""
+        resp = self.http.delete(f"/v1/motion-graphics/scenes/{quote(str(scene_id), safe='')}")
+        if resp.status_code != 204:
+            self._check(resp)
+
+    def preview_motion_graphics_scene(
+        self,
+        scene_id: str,
+        *,
+        t_s: float | None = None,
+        include_png_b64: bool = False,
+    ) -> dict:
+        """Render a single PNG preview frame for a saved scene (POST /v1/motion-graphics/scenes/{id}/preview)."""
+        body: dict[str, object] = {"include_png_b64": include_png_b64}
+        if t_s is not None:
+            body["t_s"] = t_s
+        return self._check(
+            self.http.post(f"/v1/motion-graphics/scenes/{quote(str(scene_id), safe='')}/preview", json=body)
+        )
+
+    def render_motion_graphics_scene(
+        self,
+        scene_id: str,
+        *,
+        renderer: str | None = None,
+        audio_cue: str | None = None,
+    ) -> dict:
+        """Render a saved motion-graphics scene to an H.264+AAC MP4 (POST /v1/motion-graphics/scenes/{id}/render)."""
+        body: dict[str, object] = {}
+        if renderer is not None:
+            body["renderer"] = renderer
+        if audio_cue is not None:
+            body["audio_cue"] = audio_cue
+        return self._check(
+            self.http.post(f"/v1/motion-graphics/scenes/{quote(str(scene_id), safe='')}/render", json=body)
+        )
+
+    def download_motion_graphics_artifact(self, scene_id: str, filename: str, dest: Path) -> Path:
+        """Download a rendered motion-graphics artifact (output.mp4 or preview.png) to disk."""
+        url = f"/v1/motion-graphics/scenes/{quote(str(scene_id), safe='')}/artifacts/{quote(str(filename), safe='')}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with self.http.stream("GET", url) as resp:
+            if resp.status_code >= 400:
+                resp.read()
+                self._check(resp)
+            with dest.open("wb") as handle:
+                for chunk in resp.iter_bytes():
+                    handle.write(chunk)
+        return dest

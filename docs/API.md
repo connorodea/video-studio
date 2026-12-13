@@ -3394,3 +3394,73 @@ Responses: `200` — `verify.json` object; `404` — unknown, purged, missing `v
 Download a produced output artifact (`output.mp4`, `output.wav`, `output.m4a`, or `verify.json`) from a tenant-owned succeeded audio-polish job.
 
 Responses: `200` — binary/JSON file; `404` — unknown file, traversal path, unknown/purged job, or cross-tenant job; `409` — job has not succeeded.
+
+## Motion-graphics scenes
+
+Create, validate, preview, and render animated text and diagram scenes on the native `video_studio.graphics` + Pillow/FFmpeg stack (default `1080x1920`, H.264 `yuv420p` + synthesized AAC stereo audio verified by `ffprobe`). Every tenant-scoped scene resource enforces strict `404` cross-tenant isolation.
+
+### `GET /v1/motion-graphics/templates`
+
+List all bundled motion-graphics templates (`kinetic_text`, `diagram`, `bar_chart_d3`, `counter`, `filmstyles`, `pixelfx`, `three_title`), their sub-layouts/variants, licenses, examples, and runtime renderer availability (`pillow`, `chromium`).
+
+Responses: `200` — `{"templates": [...], "count": 7}`.
+
+### `GET /v1/motion-graphics/templates/{template_id}`
+
+Inspect one bundled motion-graphics template.
+
+Responses: `200` — template object; `404` — unknown template.
+
+### `POST /v1/motion-graphics/validate`
+
+Validate a `MotionGraphicsSceneSpec` without saving it.
+
+Responses: `200` — `{"valid": bool, "template": ..., "frame_count": ..., "duration_ms": ..., "renderer_resolved": ..., "errors": [...]}`.
+
+### `POST /v1/motion-graphics/scenes`
+
+Create a saved tenant-owned motion-graphics scene (`name`, optional `description`, and validated `spec`).
+
+Responses: `201` — `MotionSceneOut`; `409` — duplicate scene name within this tenant; `422` — invalid spec; `429` — per-tenant scene limit reached.
+
+### `GET /v1/motion-graphics/scenes`
+
+List this tenant's saved motion-graphics scenes, newest first. Optional query params: `template` (filter by template id), `limit` (1–100, default 50).
+
+Responses: `200` — `MotionSceneOut[]`; `422` — unknown `template` filter.
+
+### `GET /v1/motion-graphics/scenes/{scene_id}`
+
+Fetch one saved motion-graphics scene.
+
+Responses: `200` — `MotionSceneOut`; `404` — unknown or cross-tenant scene.
+
+### `PATCH /v1/motion-graphics/scenes/{scene_id}`
+
+Update `name`, `description`, and/or `spec` (increments `version`).
+
+Responses: `200` — `MotionSceneOut`; `404` — unknown or cross-tenant scene; `409` — duplicate name; `422` — empty update or invalid spec.
+
+### `DELETE /v1/motion-graphics/scenes/{scene_id}`
+
+Delete a saved motion-graphics scene and remove its rendered artifacts from storage.
+
+Responses: `204`; `404` — unknown or cross-tenant scene.
+
+### `POST /v1/motion-graphics/scenes/{scene_id}/preview`
+
+Render a single PNG preview frame at optional timestamp `t_s` (defaults to midpoint). Optional `include_png_b64: true` embeds the PNG bytes in base64.
+
+Responses: `200` — `MotionPreviewOut`; `404` — unknown or cross-tenant scene; `422` — `t_s` out of range.
+
+### `POST /v1/motion-graphics/scenes/{scene_id}/render`
+
+Render the saved motion-graphics scene to a playable H.264 `yuv420p` + AAC MP4 verified by `ffprobe` (duration within 150 ms, audible audio track, measured frame motion). Optional body overrides: `renderer` (`auto`, `pillow`, `chromium`), `audio_cue` (`auto`, `whoosh`, `pop`, `hit`, `typewriter`, `ui_click`, `riser`, `silent`).
+
+Responses: `200` — `MotionRenderOut` (includes `receipt` and `ffprobe` telemetry); `404` — unknown or cross-tenant scene; `503` — `chromium` renderer explicitly requested when unavailable.
+
+### `GET /v1/motion-graphics/scenes/{scene_id}/artifacts/{filename}`
+
+Download a rendered artifact (`output.mp4` or `preview.png`) for a tenant-owned motion-graphics scene.
+
+Responses: `200` — binary file; `404` — unknown filename, not yet rendered, unknown scene, or cross-tenant scene.

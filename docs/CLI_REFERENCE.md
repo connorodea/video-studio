@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **396** `video-studio` commands.
+Auto-generated reference for all **407** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -97,6 +97,7 @@ Global flags work both before and after any subcommand.
 | [`media`](#media) | 6 | Reusable tenant media library: images, clips, logos, and music (/v1/media) |
 | [`menu`](#menu) | 1 | Open the interactive full-screen app (the default with no command) |
 | [`model3d`](#model3d) | 3 | 3D modeling with Sculta (eval) and Three.js camera shots (shot) |
+| [`motion-graphics`](#motion-graphics) | 11 | Create, preview, and render animated text & diagram motion-graphics scenes |
 | [`pilot`](#pilot) | 1 | [server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md) |
 | [`pilot-register`](#pilot-register) | 1 | [server] Register a verified pilot package as a job and a publication awaiting review |
 | [`presets`](#presets) | 5 | Saved presets and brand kits: list, create, show, update, delete |
@@ -3542,6 +3543,158 @@ video-studio model3d status --json
 ```
 
 No command-specific arguments.
+
+
+## motion-graphics
+
+Create, preview, and render animated text & diagram motion-graphics scenes
+
+### `video-studio motion-graphics create`
+
+Create a saved tenant motion-graphics scene
+
+```bash
+video-studio motion-graphics create --name my-item --spec <spec> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--name` | `string` | yes | — | — | Unique scene name within your workspace |
+| `--spec` | `string` | yes | — | — | Path to spec JSON file, inline JSON, or '-' for stdin |
+| `--description` | `string` | no | — | — | Optional scene description |
+
+### `video-studio motion-graphics delete`
+
+Delete a saved motion-graphics scene and its rendered artifacts
+
+```bash
+video-studio motion-graphics delete <scene-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `scene_id` | `string` | yes | — | — | Motion scene UUID |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio motion-graphics download`
+
+Download a rendered output.mp4 or preview.png artifact
+
+```bash
+video-studio motion-graphics download <scene-id> output.mp4 --output <output> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `scene_id` | `string` | yes | — | — | Motion scene UUID |
+| `filename` | `string` | yes | — | `output.mp4`, `preview.png` | Artifact filename |
+| `-o`, `--output` | `string` | yes | — | — | Local destination path |
+| `--yes` | `boolean` | no | `false` | — | Overwrite existing output file |
+
+### `video-studio motion-graphics list`
+
+List saved motion-graphics scenes in your workspace
+
+```bash
+video-studio motion-graphics list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--template` | `string` | no | — | — | Filter by template id |
+| `--limit` | `integer` | no | `50` | — | Maximum scenes to return (1..100) |
+
+### `video-studio motion-graphics preview`
+
+Render a single PNG preview frame of a motion-graphics scene
+
+```bash
+video-studio motion-graphics preview <scene-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `scene_id` | `string` | yes | — | — | Motion scene UUID |
+| `--t` | `number` | no | — | — | Timestamp in seconds (defaults to midpoint) |
+| `-o`, `--output` | `string` | no | — | — | Optional local path to save preview.png |
+| `--yes` | `boolean` | no | `false` | — | Overwrite existing output file |
+
+### `video-studio motion-graphics render`
+
+Render a saved motion-graphics scene to an H.264+AAC MP4
+
+```bash
+video-studio motion-graphics render <scene-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `scene_id` | `string` | yes | — | — | Motion scene UUID |
+| `--renderer` | `string` | no | — | `auto`, `pillow`, `chromium` | Override renderer (auto, pillow, chromium) |
+| `--audio-cue` | `string` | no | — | `auto`, `whoosh`, `pop`, `hit`, `typewriter`, `ui_click`, `riser`, `silent` | Override synthesized audio cue |
+| `-o`, `--output` | `string` | no | — | — | Optional local path to save output.mp4 |
+| `--yes` | `boolean` | no | `false` | — | Overwrite existing output file |
+
+### `video-studio motion-graphics show`
+
+Show details for one saved motion-graphics scene
+
+```bash
+video-studio motion-graphics show <scene-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `scene_id` | `string` | yes | — | — | Motion scene UUID |
+
+### `video-studio motion-graphics template`
+
+Show schema and examples for one motion-graphics template
+
+```bash
+video-studio motion-graphics template <template-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `template_id` | `string` | yes | — | — | Template id (e.g. kinetic_text, diagram, filmstyles, pixelfx) |
+
+### `video-studio motion-graphics templates`
+
+List bundled motion-graphics templates and variants
+
+```bash
+video-studio motion-graphics templates --json
+```
+
+No command-specific arguments.
+
+### `video-studio motion-graphics update`
+
+Update a saved motion-graphics scene
+
+```bash
+video-studio motion-graphics update <scene-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `scene_id` | `string` | yes | — | — | Motion scene UUID |
+| `--name` | `string` | no | — | — | New scene name |
+| `--description` | `string` | no | — | — | New description |
+| `--spec` | `string` | no | — | — | New spec JSON file, inline JSON, or '-' for stdin |
+
+### `video-studio motion-graphics validate`
+
+Validate a motion-graphics scene spec JSON file or inline JSON
+
+```bash
+video-studio motion-graphics validate <spec> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `spec` | `string` | yes | — | — | Path to spec JSON file, inline JSON object, or '-' for stdin |
 
 
 ## pilot

@@ -1687,3 +1687,24 @@ video-studio export <job_id> --preset portrait45 --fps 60 --gif --greenscreen-ca
 - `60` fps exports require a paid plan (`pro` or `business`); `free` plan tenants receive HTTP `403` (exit code `3`).
 - Another tenant's job ID always returns HTTP `404` (exit code `4`) across both `exports create` and `exports files`.
 - Every `exports` command calls the live HTTP API via `Client`, supports `--json` (single JSON document on stdout, structured error JSON on stderr), never prompts non-interactively, and returns semantic non-zero exit codes on error.
+
+## Motion-graphics scenes (`video-studio motion-graphics`)
+
+Create, validate, preview, and render animated text and diagram motion-graphics scenes (`kinetic_text`, `diagram`, `bar_chart_d3`, `counter`, `filmstyles`, `pixelfx`, `three_title`) over the HTTP API (`/v1/motion-graphics/*`):
+
+```bash
+video-studio motion-graphics templates [--json]
+video-studio motion-graphics template <template_id> [--json]
+video-studio motion-graphics validate <spec.json | '{...}' | -> [--json]
+video-studio motion-graphics create --name "Intro Card" --spec scene.json [--description "..."] [--json]
+video-studio motion-graphics list [--template kinetic_text|diagram|...] [--limit 50] [--json]
+video-studio motion-graphics show <scene_id> [--json]
+video-studio motion-graphics update <scene_id> [--name NAME] [--description DESC] [--spec scene.json] [--json]
+video-studio motion-graphics delete <scene_id> [--yes] [--json]
+video-studio motion-graphics preview <scene_id> [--t 1.0] [-o preview.png] [--yes] [--json]
+video-studio motion-graphics render <scene_id> [--renderer auto|pillow|chromium] [--audio-cue auto|whoosh|pop|hit|typewriter|ui_click|riser|silent] [-o output.mp4] [--yes] [--json]
+video-studio motion-graphics download <scene_id> <output.mp4|preview.png> -o <path> [--yes] [--json]
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with non-zero codes on error (`validate` exits `7` when invalid).
+- Rendered MP4s default to `1080x1920` 30 fps H.264 `yuv420p` + synthesized AAC stereo audio verified by `ffprobe`, with strict `404` tenant isolation across every scene and artifact route.

@@ -209,6 +209,29 @@ type Job {
   purgedAt: DateTime
 }
 
+type MotionGraphicsScene {
+  id: UUID!
+  name: String!
+  description: String
+  template: String!
+  spec: JSON!
+  version: Int!
+  lastRenderMeta: JSON
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type MotionGraphicsTemplate {
+  id: String!
+  category: String!
+  summary: String!
+  variants: JSON!
+  renderers: [String!]!
+  chromiumAvailable: Boolean!
+  license: String!
+  example: JSON!
+}
+
 type Mutation {
   cancelJob(id: UUID!): Job!
   createAgentConversation(title: String = null): AgentConversation!
@@ -224,6 +247,9 @@ type Mutation {
   schedulePublication(id: UUID!, publishAt: DateTime): Publication!
   addAgentNote(text: String!): AgentNote!
   deleteAgentNote(id: UUID!): AgentNote!
+  createMotionGraphicsScene(name: String!, spec: JSON!, description: String = null): MotionGraphicsScene!
+  updateMotionGraphicsScene(id: UUID!, name: String, description: String, spec: JSON): MotionGraphicsScene!
+  deleteMotionGraphicsScene(id: UUID!): Boolean!
 }
 
 type ProviderCosts {
@@ -280,6 +306,9 @@ type Query {
   account: Account!
   agentCosts(month: String = null): AgentCosts!
   agentNotes: [AgentNote!]!
+  motionGraphicsTemplates: [MotionGraphicsTemplate!]!
+  motionGraphicsScenes(template: String = null, limit: Int! = 50): [MotionGraphicsScene!]!
+  motionGraphicsScene(id: UUID!): MotionGraphicsScene!
 }
 
 scalar UUID

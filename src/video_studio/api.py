@@ -2897,6 +2897,7 @@ from video_studio.job_events import build_router as _build_job_events_router  # 
 from video_studio.localize_api import build_router as _localize_router  # noqa: E402
 from video_studio.media_library_api import router as _media_library_router  # noqa: E402
 from video_studio.model3d_api import router as _model3d_router  # noqa: E402
+from video_studio.motion_graphics_api import router as _motion_graphics_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
 from video_studio.render_spec_api import router as _render_spec_router  # noqa: E402
@@ -2950,6 +2951,7 @@ app.include_router(_studio_router)
 app.include_router(_studio_workflow_router)
 app.include_router(_tools_router)
 app.include_router(_model3d_router)
+app.include_router(_motion_graphics_router)
 app.include_router(_illustrated_router)
 app.include_router(_localize_router())
 app.include_router(_audio_polish_router)

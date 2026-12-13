@@ -1357,6 +1357,23 @@ class RenderTemplateBatch(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class MotionScene(Base):
+    """Tenant-scoped saved motion-graphics scene definition and latest render receipt (VS-10-009)."""
+
+    __tablename__ = "motion_scenes"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_motion_scenes_tenant_name"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str | None] = mapped_column(String(500))
+    template: Mapped[str] = mapped_column(String(48))
+    spec: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    last_render_meta: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

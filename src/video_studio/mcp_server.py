@@ -2688,6 +2688,93 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
+    # ---------- Motion-graphics scenes (VS-10-009) ----------
+
+    @server.tool()
+    def list_motion_graphics_templates() -> dict:
+        """List bundled motion-graphics templates (kinetic_text, diagram, charts, filmstyles, pixelfx)."""
+        return make_client().list_motion_graphics_templates()
+
+    @server.tool()
+    def get_motion_graphics_template(template_id: str) -> dict:
+        """Show schema, variants, and example spec for one motion-graphics template."""
+        return make_client().get_motion_graphics_template(template_id)
+
+    @server.tool()
+    def validate_motion_graphics_spec(spec: dict) -> dict:
+        """Validate a motion-graphics scene spec without saving it (POST /v1/motion-graphics/validate)."""
+        return make_client().validate_motion_graphics_spec(spec)
+
+    @server.tool()
+    def create_motion_graphics_scene(
+        name: Annotated[str, Field(min_length=1, max_length=128)],
+        spec: dict,
+        description: Annotated[str | None, Field(max_length=500)] = None,
+    ) -> dict:
+        """Create a tenant-scoped motion-graphics scene (POST /v1/motion-graphics/scenes)."""
+        return make_client().create_motion_graphics_scene(name, spec, description=description)
+
+    @server.tool()
+    def list_motion_graphics_scenes(
+        template: str | None = None,
+        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+    ) -> list[dict]:
+        """List saved motion-graphics scenes owned by this tenant (GET /v1/motion-graphics/scenes)."""
+        return make_client().list_motion_graphics_scenes(template=template, limit=limit)
+
+    @server.tool()
+    def get_motion_graphics_scene(scene_id: str) -> dict:
+        """Get one tenant-owned motion-graphics scene (GET /v1/motion-graphics/scenes/{id})."""
+        return make_client().get_motion_graphics_scene(_validate_uuid(scene_id, "scene_id"))
+
+    @server.tool()
+    def update_motion_graphics_scene(
+        scene_id: str,
+        name: Annotated[str | None, Field(min_length=1, max_length=128)] = None,
+        description: Annotated[str | None, Field(max_length=500)] = None,
+        spec: dict | None = None,
+    ) -> dict:
+        """Update a saved motion-graphics scene (PATCH /v1/motion-graphics/scenes/{id})."""
+        return make_client().update_motion_graphics_scene(
+            _validate_uuid(scene_id, "scene_id"),
+            name=name,
+            description=description,
+            spec=spec,
+        )
+
+    @server.tool()
+    def delete_motion_graphics_scene(scene_id: str) -> dict:
+        """Delete a tenant-owned motion-graphics scene and its rendered artifacts."""
+        sid = _validate_uuid(scene_id, "scene_id")
+        make_client().delete_motion_graphics_scene(sid)
+        return {"id": sid, "deleted": True}
+
+    @server.tool()
+    def preview_motion_graphics_scene(
+        scene_id: str,
+        t_s: Annotated[float | None, Field(ge=0.0, le=60.0)] = None,
+        include_png_b64: bool = False,
+    ) -> dict:
+        """Render a single PNG preview frame of a saved motion-graphics scene."""
+        return make_client().preview_motion_graphics_scene(
+            _validate_uuid(scene_id, "scene_id"),
+            t_s=t_s,
+            include_png_b64=include_png_b64,
+        )
+
+    @server.tool()
+    def render_motion_graphics_scene(
+        scene_id: str,
+        renderer: Literal["auto", "pillow", "chromium"] | None = None,
+        audio_cue: Literal["auto", "whoosh", "pop", "hit", "typewriter", "ui_click", "riser", "silent"] | None = None,
+    ) -> dict:
+        """Render a saved motion-graphics scene to an H.264+AAC MP4 verified by ffprobe."""
+        return make_client().render_motion_graphics_scene(
+            _validate_uuid(scene_id, "scene_id"),
+            renderer=renderer,
+            audio_cue=audio_cue,
+        )
+
     return server
 
 

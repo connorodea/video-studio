@@ -884,6 +884,78 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
     if path.startswith("/v1/illustrated/episodes/"):
         return httpx.Response(200, json={"episode_id": "ep_1", "metadata": {"chapters": []}})
 
+    # Motion-graphics scenes (VS-10-009)
+    if path == "/v1/motion-graphics/templates":
+        return httpx.Response(
+            200,
+            json={
+                "count": 1,
+                "templates": [{"id": "kinetic_text", "category": "typography", "variants": [], "summary": "Text"}],
+            },
+        )
+    if path.startswith("/v1/motion-graphics/templates/"):
+        return httpx.Response(200, json={"id": "kinetic_text", "category": "typography"})
+    if path == "/v1/motion-graphics/validate":
+        return httpx.Response(200, json={"valid": True, "template": "kinetic_text", "errors": []})
+    if path == "/v1/motion-graphics/scenes" and method == "POST":
+        return httpx.Response(
+            201,
+            json={
+                "id": "11111111-1111-4111-8111-111111111111",
+                "name": "Intro",
+                "template": "kinetic_text",
+                "version": 1,
+            },
+        )
+    if path == "/v1/motion-graphics/scenes" and method == "GET":
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": "11111111-1111-4111-8111-111111111111",
+                    "name": "Intro",
+                    "template": "kinetic_text",
+                    "version": 1,
+                    "updated_at": "2026-12-13T00:00:00Z",
+                }
+            ],
+        )
+    if path.startswith("/v1/motion-graphics/scenes/") and "/artifacts/" in path:
+        return httpx.Response(200, content=b"mock-artifact")
+    if path.startswith("/v1/motion-graphics/scenes/") and path.endswith("/preview"):
+        return httpx.Response(
+            200,
+            json={
+                "scene_id": "11111111-1111-4111-8111-111111111111",
+                "width": 1080,
+                "height": 1920,
+                "t_s": 0.5,
+                "filename": "preview.png",
+            },
+        )
+    if path.startswith("/v1/motion-graphics/scenes/") and path.endswith("/render"):
+        return httpx.Response(
+            200,
+            json={
+                "scene_id": "11111111-1111-4111-8111-111111111111",
+                "version": 1,
+                "filename": "output.mp4",
+                "receipt": {"width": 1080, "height": 1920, "duration_ms": 2000, "renderer_used": "pillow"},
+            },
+        )
+    if path.startswith("/v1/motion-graphics/scenes/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={
+                "id": "11111111-1111-4111-8111-111111111111",
+                "name": "Intro",
+                "template": "kinetic_text",
+                "version": 2,
+            },
+        )
+
     # Localization, glossaries, subtitles, dubbing
     if path == "/v1/localize/languages":
         return httpx.Response(200, json=[{"code": "es", "name": "Spanish", "script": "Latin", "rtl": False}])
@@ -1860,6 +1932,55 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("media download", lambda f: ["media", "download", "m1", "-o", str(f["dl"]), "--json"]),
     ("media delete", lambda f: ["media", "delete", "m1", "--yes", "--json"]),
     ("media render", lambda f: ["media", "render", "Ocean Tides", "--scene-media", "m1", "--json"]),
+    # Motion-graphics scenes (VS-10-009)
+    ("motion-graphics templates", lambda f: ["motion-graphics", "templates", "--json"]),
+    ("motion-graphics template", lambda f: ["motion-graphics", "template", "kinetic_text", "--json"]),
+    ("motion-graphics validate", lambda f: ["motion-graphics", "validate", str(f["json_obj"]), "--json"]),
+    (
+        "motion-graphics create",
+        lambda f: ["motion-graphics", "create", "--name", "Intro", "--spec", str(f["json_obj"]), "--json"],
+    ),
+    ("motion-graphics list", lambda f: ["motion-graphics", "list", "--json"]),
+    (
+        "motion-graphics show",
+        lambda f: ["motion-graphics", "show", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "motion-graphics update",
+        lambda f: ["motion-graphics", "update", "11111111-1111-4111-8111-111111111111", "--name", "Intro v2", "--json"],
+    ),
+    (
+        "motion-graphics delete",
+        lambda f: ["motion-graphics", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    (
+        "motion-graphics preview",
+        lambda f: ["motion-graphics", "preview", "11111111-1111-4111-8111-111111111111", "--t", "0.5", "--json"],
+    ),
+    (
+        "motion-graphics render",
+        lambda f: [
+            "motion-graphics",
+            "render",
+            "11111111-1111-4111-8111-111111111111",
+            "--renderer",
+            "pillow",
+            "--json",
+        ],
+    ),
+    (
+        "motion-graphics download",
+        lambda f: [
+            "motion-graphics",
+            "download",
+            "11111111-1111-4111-8111-111111111111",
+            "output.mp4",
+            "-o",
+            str(f["dl"]),
+            "--yes",
+            "--json",
+        ],
+    ),
 ]
 
 

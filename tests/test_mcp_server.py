@@ -162,6 +162,18 @@ MEDIA_LIBRARY_TOOLS = {
     "delete_library_media",
     "create_job_with_library_media",
 }
+MOTION_GRAPHICS_TOOLS = {
+    "list_motion_graphics_templates",
+    "get_motion_graphics_template",
+    "validate_motion_graphics_spec",
+    "create_motion_graphics_scene",
+    "list_motion_graphics_scenes",
+    "get_motion_graphics_scene",
+    "update_motion_graphics_scene",
+    "delete_motion_graphics_scene",
+    "preview_motion_graphics_scene",
+    "render_motion_graphics_scene",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -180,6 +192,7 @@ TOOLS = (
     | SOCIAL_TOOLS
     | AUDIO_POLISH_TOOLS
     | MEDIA_LIBRARY_TOOLS
+    | MOTION_GRAPHICS_TOOLS
 )
 
 
@@ -635,3 +648,39 @@ def test_media_tools_mcp_list_and_run_and_rejects_traversal():
 
     bad = _call(server, "tools_run", name="../escape", inputs={"video": "u-1"})
     assert bad.isError
+
+
+def test_motion_graphics_mcp_tools_delegate_to_client():
+    sid = "44444444-4444-4444-8444-444444444444"
+    api = mock.Mock()
+    api.list_motion_graphics_templates.return_value = {"count": 7, "templates": [{"id": "kinetic_text"}]}
+    api.create_motion_graphics_scene.return_value = {
+        "id": sid,
+        "name": "Demo",
+        "template": "kinetic_text",
+        "version": 1,
+    }
+    api.get_motion_graphics_scene.return_value = {"id": sid, "name": "Demo", "template": "kinetic_text", "version": 1}
+    api.render_motion_graphics_scene.return_value = {"scene_id": sid, "filename": "output.mp4"}
+    api.delete_motion_graphics_scene.return_value = None
+    server = build_server(lambda: api)
+
+    assert _json(_call(server, "list_motion_graphics_templates"))["count"] == 7
+    created = _json(
+        _call(
+            server,
+            "create_motion_graphics_scene",
+            name="Demo",
+            spec={"template": "kinetic_text", "params": {"title": "Hi"}},
+        )
+    )
+    assert created["id"] == sid
+    assert _json(_call(server, "get_motion_graphics_scene", scene_id=sid))["id"] == sid
+    assert (
+        _json(_call(server, "render_motion_graphics_scene", scene_id=sid, renderer="pillow"))["filename"]
+        == "output.mp4"
+    )
+    assert _json(_call(server, "delete_motion_graphics_scene", scene_id=sid)) == {"id": sid, "deleted": True}
+
+    bad_uuid = _call(server, "get_motion_graphics_scene", scene_id="not-a-uuid")
+    assert bad_uuid.isError
