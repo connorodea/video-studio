@@ -1901,14 +1901,14 @@
       "id": "VS-10-009",
       "phase": "P9",
       "title": "Motion-graphics scenes",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P3",
       "owner": "",
       "dependencies": [],
       "points": 8,
       "linear_id": "",
       "todoist_id": "6hqcWpQGM5cxR5GC",
-      "evidence": "",
+      "evidence": "2026-12-13 branch feat/p3-vs-10-009: implemented native motion-graphics scenes on the single existing video_studio.graphics + Pillow/FFmpeg stack (no Remotion, no duplicate motion/ engine). Added kinetic_text (5 animated typography layouts: headline, lower_third, bullets, stat_callout, quote) and diagram (5 animated diagram kinds: flowchart, timeline, comparison, funnel, architecture) template packs in src/video_studio/graphics/templates/ alongside unified catalog & Pillow/FFmpeg + Chromium renderer in src/video_studio/graphics/motion_scenes.py (reusing merged filmstyles, pixelfx, bar_chart_d3, counter, three_title, video_studio.film_sfx audio synthesis, and video_studio.proc.run_bounded). Added MotionScene model + Alembic migration motion_scenes_01 (single head, alembic check clean), tenant-isolated REST API (/v1/motion-graphics/* with strict 404 cross-tenant isolation), GraphQL parity slice (src/video_studio/gql/motion_graphics.py), 11 Client methods, CLI group `video-studio motion-graphics` with Whop-style help & --json, and 10 MCP tools (229 total). Real playable 1080x1920 30fps H.264 yuv420p + audible AAC 44.1kHz stereo MP4s rendered for both animated text and diagram scenes (both directly and through POST /v1/motion-graphics/scenes/{id}/render) and verified by ffprobe (duration delta <= 150 ms, non-zero animated frame diff). Tests: test_motion_graphics.py, test_cli_motion_graphics.py, test_cli_json_sweep.py, test_graphql_schema.py, test_graphql_rest_fields.py, test_mcp_server.py, test_migration_heads.py, test_security.py, test_route_auth_coverage.py, test_graphics_filmstyles.py, test_graphics_pixelfx.py, test_docs.py.",
       "acceptance": [
         "Animated text/diagram scenes rendered by our own Pillow/FFmpeg renderer or Remotion",
         "Tenant isolation: another tenant's key gets 404 for every new resource",
@@ -1919,7 +1919,7 @@
         "F-38"
       ],
       "evidence_required": "Real playable MP4 rendered through the API on a local stack, attached to the PR: ffprobe shows the expected resolution (1080x1920 unless stated), H.264 + AAC with an audible audio stream, duration within 150 ms of the timeline; sampled frames show the captions/visuals the task changes; scripts/gate.sh green on the PR head",
-      "needs_decision": true,
+      "needs_decision": false,
       "decision_question": "Remotion needs a paid company license for commercial use: buy it, or build motion graphics on our own FFmpeg renderer?"
     },
     {

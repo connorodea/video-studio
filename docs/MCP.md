@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **299 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **309 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -491,6 +491,21 @@ The server registers **299 tools** (expanded from the original 46). Every REST r
 | `PATCH /v1/dialogues/{dialogue_id}` | `update_dialogue` | Covered |
 | `DELETE /v1/dialogues/{dialogue_id}` | `delete_dialogue` | Covered |
 | `POST /v1/dialogues/{dialogue_id}/render` | `render_dialogue` | Covered |
+
+### Motion-Graphics Scenes
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/motion-graphics/templates` | `list_motion_graphics_templates` | Covered |
+| `GET /v1/motion-graphics/templates/{template_id}` | `get_motion_graphics_template` | Covered |
+| `POST /v1/motion-graphics/validate` | `validate_motion_graphics_spec` | Covered |
+| `POST /v1/motion-graphics/scenes` | `create_motion_graphics_scene` | Covered |
+| `GET /v1/motion-graphics/scenes` | `list_motion_graphics_scenes` | Covered |
+| `GET /v1/motion-graphics/scenes/{scene_id}` | `get_motion_graphics_scene` | Covered |
+| `PATCH /v1/motion-graphics/scenes/{scene_id}` | `update_motion_graphics_scene` | Covered |
+| `DELETE /v1/motion-graphics/scenes/{scene_id}` | `delete_motion_graphics_scene` | Covered |
+| `POST /v1/motion-graphics/scenes/{scene_id}/preview` | `preview_motion_graphics_scene` | Covered |
+| `POST /v1/motion-graphics/scenes/{scene_id}/render` | `render_motion_graphics_scene` | Covered |
 
 ### Intentionally Excluded Routes
 

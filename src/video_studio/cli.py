@@ -70,6 +70,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "post_analytics",
     "demo_capture",
     "dialogues",
+    "motion_graphics",
 )
 # fmt: on
 

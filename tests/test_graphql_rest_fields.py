@@ -19,6 +19,7 @@ from video_studio import (
     asset_api,
     broll_api,
     channel_api,
+    motion_graphics_api,
     publication_api,
     research_api,
 )
@@ -27,6 +28,7 @@ from video_studio.gql.agent_runs import AgentConversation, AgentQuery, AgentRun,
 from video_studio.gql.assets import Asset, BrollLayout, BrollManifest
 from video_studio.gql.channels import Channel, ChannelQuery, Publication
 from video_studio.gql.jobs import Job
+from video_studio.gql.motion_graphics import MotionGraphicsScene, MotionGraphicsTemplate
 from video_studio.gql.research import ClaimAudit, OriginalityReport, ResearchSource, ResearchSourceDetail
 from video_studio.gql.usage import (
     Account,
@@ -640,3 +642,38 @@ def test_dialogue_graphql_tolerates_extra_rest_fields():
     assert gql.mode == "news"
     assert len(gql.sources) == 1
     assert gql.speakers[0].voice == "en-us+f3"
+
+
+def test_motion_graphics_graphql_ignores_future_rest_fields() -> None:
+    class FutureMotionSceneOut(motion_graphics_api.MotionSceneOut):
+        future_field: str = "added later"
+
+    scene = MotionGraphicsScene.of(
+        FutureMotionSceneOut(
+            id=uuid.uuid4(),
+            name="Kinetic Intro",
+            description="Animated opener",
+            template="kinetic_text",
+            spec={"template": "kinetic_text", "params": {"title": "Hi"}},
+            version=1,
+            last_render_meta=None,
+            created_at=NOW,
+            updated_at=NOW,
+        )
+    )
+    assert scene.name == "Kinetic Intro" and scene.template == "kinetic_text"
+
+    tpl = MotionGraphicsTemplate.of(
+        {
+            "id": "kinetic_text",
+            "category": "typography",
+            "summary": "Animated text",
+            "variants": [{"id": "headline"}],
+            "renderers": ["pillow", "chromium"],
+            "chromium_available": False,
+            "license": "first-party",
+            "example": {"template": "kinetic_text"},
+            "future_field": "ignored",
+        }
+    )
+    assert tpl.id == "kinetic_text" and tpl.renderers == ["pillow", "chromium"]

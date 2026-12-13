@@ -9,7 +9,18 @@ from strawberry.tools import merge_types
 
 from video_studio.gql.context import ArgumentError
 
-SLICES = ("jobs", "agent_runs", "assets", "channels", "usage", "visual_styles", "team", "research", "dialogues")
+SLICES = (
+    "jobs",
+    "agent_runs",
+    "assets",
+    "channels",
+    "usage",
+    "visual_styles",
+    "team",
+    "research",
+    "dialogues",
+    "motion_graphics",
+)
 
 
 class _ViewerMutationGuard(SchemaExtension):
