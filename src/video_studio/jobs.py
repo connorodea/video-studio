@@ -1126,9 +1126,28 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
             studio = job.kind not in ("video", "dub")
             voiceover = None
             if not uploaded and not studio and not dub:
-                template = get_template(job.template)
                 opts = job.options or {}
-                look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
+                custom_tpl_raw = opts.get("_custom_template")
+                if isinstance(custom_tpl_raw, dict):
+                    from video_studio.templates import Template
+
+                    template = Template.model_validate(custom_tpl_raw)
+                else:
+                    from video_studio.templates import TEMPLATES
+
+                    if job.template in TEMPLATES:
+                        template = get_template(job.template)
+                    else:
+                        from video_studio.custom_presets import store_for_settings
+
+                        template = (
+                            store_for_settings(settings).get_catalog_template(str(job.tenant_id), job.template).template
+                        )
+                look = Look(
+                    transition=opts.get("transition", "auto"),
+                    effects=opts.get("effects", True),
+                    music=opts.get("music"),
+                )
                 providers = providers or _job_providers(settings, template, job.tenant_id, opts, job_id=job.id)
                 if opts.get("script"):
                     providers = _with_custom_script(providers, job.options["script"])

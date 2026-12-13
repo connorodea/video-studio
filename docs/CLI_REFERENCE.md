@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **359** `video-studio` commands.
+Auto-generated reference for all **366** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -71,6 +71,7 @@ Global flags work both before and after any subcommand.
 | [`create-key`](#create-key) | 1 | [server] Issue a new API key for a tenant and print it once |
 | [`create-tenant`](#create-tenant) | 1 | [server] Create a tenant and print its API key once |
 | [`creative`](#creative) | 14 | Inspect and render native creative designs |
+| [`custom-templates`](#custom-templates) | 6 | Built-in and tenant custom templates with preview frames: list, show, create, update, delete, preview |
 | [`demo`](#demo) | 1 | Run a full end-to-end product check with PASS/FAIL results |
 | [`desktop`](#desktop) | 1 | Run a private media task on a trusted desktop |
 | [`destinations`](#destinations) | 8 | Tenant-owned delivery destinations (S3, R2, GCS, Azure, Mux, Vimeo, HTTP push) and delivery receipts |
@@ -95,7 +96,7 @@ Global flags work both before and after any subcommand.
 | [`model3d`](#model3d) | 3 | 3D modeling with Sculta (eval) and Three.js camera shots (shot) |
 | [`pilot`](#pilot) | 1 | [server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md) |
 | [`pilot-register`](#pilot-register) | 1 | [server] Register a verified pilot package as a job and a publication awaiting review |
-| [`presets`](#presets) | 5 | Saved presets and brand kits: list, create, show, update, delete |
+| [`presets`](#presets) | 6 | Saved presets and brand kits: list, create, show, update, delete |
 | [`production`](#production) | 6 | Plan a video sequence with AI production agents |
 | [`publications`](#publications) | 9 | YouTube publications (docs/PUBLICATIONS.md): list, show, create, edit, submit, approve, cancel, ... |
 | [`publish`](#publish) | 1 | Upload a finished video to YouTube (Short or regular video) |
@@ -914,9 +915,17 @@ video-studio batch input.mp4 --json
 |---|---|---|---|---|---|
 | `file` | `string` | yes | — | — | — |
 | `--name` | `string` | no | — | — | — |
-| `--template` | `string` | no | `bold` | — | template id, or auto |
+| `--template` | `string` | no | `bold` | — | template id (built-in or custom), or auto |
+| `--preset-id` | `string` | no | — | — | saved preset id from `video-studio presets list` |
+| `--brand-kit-id` | `string` | no | — | — | saved brand kit id from `video-studio presets list --kind brand_kit` |
+| `--transition` | `string` | no | — | — | scene transition id (auto, none, film-burn, xfade, ...) |
+| `--effects`, `--no-effects` | `boolean` | no | — | — | effects pack on/off |
+| `--music` | `string` | no | — | — | music track id or 'none' |
 | `--voice` | `string` | no | — | — | Kokoro voice id from `video-studio voices` (default: the template's voice) |
 | `--speed` | `number` | no | — | — | narration speed 0.7-1.3; 1.0 = natural (default: template pace) |
+| `--caption-style` | `string` | no | — | — | caption style id from `video-studio caption-styles` (default: template's) |
+| `--caption-emoji`, `--no-caption-emoji` | `boolean` | no | — | — | icons above key words (default: the style's own setting) |
+| `--caption-font` | `string` | no | — | — | font id from `video-studio fonts list` |
 | `--visuals` | `string` | no | — | `ai`, `stock` | ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`) |
 | `--download` | `boolean` | no | `false` | — | — |
 | `--out` | `string` | no | `videos` | — | — |
@@ -1780,6 +1789,119 @@ video-studio creative still <design> --json
 | `--timeout-ms` | `integer` | no | — | — | Whole render timeout in milliseconds |
 | `--frame` | `integer` | no | `0` | — | Zero-based frame, negative indexes count from end |
 | `--transparent` | `boolean` | no | `false` | — | Keep PNG alpha |
+
+
+## custom-templates
+
+Built-in and tenant custom templates with preview frames: list, show, create, update, delete, preview
+
+### `video-studio custom-templates create`
+
+Create a tenant-owned custom template and generate its preview frame
+
+```bash
+video-studio custom-templates create <template-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `template_id` | `string` | yes | — | — | lowercase hyphenated slug id (must not collide with built-ins) |
+| `--spec` | `string` | no | — | — | JSON object or @FILE with custom template fields |
+| `--name` | `string` | no | — | — | display name (1-64 chars) |
+| `--description` | `string` | no | — | — | short description (1-280 chars) |
+| `--font-size` | `integer` | no | — | — | caption font size in px |
+| `--text-color` | `string` | no | — | — | caption text hex color (e.g. #FFD166) |
+| `--stroke-color` | `string` | no | — | — | caption outline hex color (e.g. #000000) |
+| `--stroke-width` | `integer` | no | — | — | caption outline width in px |
+| `--box-color` | `string` | no | — | — | caption box hex/hexa color (e.g. #1D1E4EE0) |
+| `--no-box` | `boolean` | no | `false` | — | disable caption background box |
+| `--y-ratio` | `number` | no | — | — | vertical caption center ratio (0.1-0.95) |
+| `--motion` | `string` | no | — | — | comma-separated motion pattern (e.g. zoom_in,zoom_out) |
+| `--words-per-caption` | `integer` | no | — | — | words per caption cue (2-6) |
+| `--wpm` | `integer` | no | — | — | narration pacing words per minute (130-200) |
+| `--tail-ms` | `integer` | no | — | — | closing hold per caption in ms (300-1500) |
+| `--transition` | `string` | no | — | — | plain xfade transition name (e.g. fade, wipeleft) |
+| `--voice` | `string` | no | — | — | default Kokoro voice id (e.g. af_heart) |
+| `--effects-spec` | `string` | no | — | — | JSON object or @FILE with EffectsSpec |
+
+### `video-studio custom-templates delete`
+
+Delete a tenant-owned custom template
+
+```bash
+video-studio custom-templates delete <template-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `template_id` | `string` | yes | — | — | tenant custom template slug id |
+| `--yes`, `-y` | `boolean` | no | `false` | — | delete without prompting |
+
+### `video-studio custom-templates list`
+
+List built-in and tenant custom templates with preview metadata
+
+```bash
+video-studio custom-templates list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--origin` | `string` | no | — | `builtin`, `tenant` | filter by template origin |
+
+### `video-studio custom-templates preview`
+
+Download a template's PNG preview frame
+
+```bash
+video-studio custom-templates preview <template-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `template_id` | `string` | yes | — | — | built-in or tenant custom template slug id |
+| `--out` | `string` | no | — | — | output PNG path (default: template-<id>.png) |
+
+### `video-studio custom-templates show`
+
+Show one built-in or tenant custom template
+
+```bash
+video-studio custom-templates show <template-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `template_id` | `string` | yes | — | — | template slug id |
+
+### `video-studio custom-templates update`
+
+Update a tenant-owned custom template and regenerate its preview frame
+
+```bash
+video-studio custom-templates update <template-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `template_id` | `string` | yes | — | — | tenant custom template slug id |
+| `--spec` | `string` | no | — | — | JSON object or @FILE with custom template fields |
+| `--name` | `string` | no | — | — | display name (1-64 chars) |
+| `--description` | `string` | no | — | — | short description (1-280 chars) |
+| `--font-size` | `integer` | no | — | — | caption font size in px |
+| `--text-color` | `string` | no | — | — | caption text hex color (e.g. #FFD166) |
+| `--stroke-color` | `string` | no | — | — | caption outline hex color (e.g. #000000) |
+| `--stroke-width` | `integer` | no | — | — | caption outline width in px |
+| `--box-color` | `string` | no | — | — | caption box hex/hexa color (e.g. #1D1E4EE0) |
+| `--no-box` | `boolean` | no | `false` | — | disable caption background box |
+| `--y-ratio` | `number` | no | — | — | vertical caption center ratio (0.1-0.95) |
+| `--motion` | `string` | no | — | — | comma-separated motion pattern (e.g. zoom_in,zoom_out) |
+| `--words-per-caption` | `integer` | no | — | — | words per caption cue (2-6) |
+| `--wpm` | `integer` | no | — | — | narration pacing words per minute (130-200) |
+| `--tail-ms` | `integer` | no | — | — | closing hold per caption in ms (300-1500) |
+| `--transition` | `string` | no | — | — | plain xfade transition name (e.g. fade, wipeleft) |
+| `--voice` | `string` | no | — | — | default Kokoro voice id (e.g. af_heart) |
+| `--effects-spec` | `string` | no | — | — | JSON object or @FILE with EffectsSpec |
 
 
 ## demo
@@ -3021,6 +3143,7 @@ video-studio make "How ocean tides work" --no-wait --json
 | `--template` | `string` | no | `bold` | — | bold \| minimal \| karaoke \| calm \| vintage-film \| vhs \| cinematic \| auto (= `recommend` pick) |
 | `--transition` | `string` | no | — | — | scene transition: auto (template default) \| none \| film-burn \| film-gate \| glitch \| an ffmpeg xfade name such as fade, slideup, circleopen (list: `video-studio transitions`) |
 | `--no-effects` | `boolean` | no | `false` | — | no grade, texture, music or SFX from the effects pack |
+| `--music` | `string` | no | — | — | music track id from effects pack, or 'none' to disable music bed |
 | `--voice` | `string` | no | — | — | Kokoro voice id from `video-studio voices` (default: the template's voice) |
 | `--speed` | `number` | no | — | — | narration speed 0.7-1.3; 1.0 = natural (default: template pace) |
 | `--caption-style` | `string` | no | — | — | caption style id from `video-studio caption-styles` (default: template's) |
@@ -3172,6 +3295,7 @@ video-studio presets create my-item --json
 | `--visuals` | `string` | no | — | `ai`, `stock` | ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`) |
 | `--transition` | `string` | no | — | — | scene transition id (preset only) |
 | `--effects`, `--no-effects` | `boolean` | no | — | — | effects pack on/off |
+| `--music` | `string` | no | — | — | music track id or 'none' (preset only) |
 | `--caption-style` | `string` | no | — | — | caption style id from `video-studio caption-styles` (default: template's) |
 | `--caption-emoji`, `--no-caption-emoji` | `boolean` | no | — | — | icons above key words (default: the style's own setting) |
 | `--caption-font` | `string` | no | — | — | font id from `video-studio fonts list` |
@@ -3204,6 +3328,34 @@ video-studio presets list --json
 |---|---|---|---|---|---|
 | `--kind` | `string` | no | — | `preset`, `brand_kit` | filter by kind |
 
+### `video-studio presets save-from-job`
+
+Save an existing job's settings as a named preset
+
+```bash
+video-studio presets save-from-job <job-id> my-item --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | source video job UUID |
+| `name` | `string` | yes | — | — | unique preset name |
+| `--overrides` | `string` | no | — | — | JSON object or @FILE with field overrides |
+| `--config` | `string` | no | — | — | JSON object or @FILE with preset/brand_kit config |
+| `--template` | `string` | no | — | — | template id (preset only) |
+| `--voice` | `string` | no | — | — | Kokoro voice id from `video-studio voices` (default: the template's voice) |
+| `--speed` | `number` | no | — | — | narration speed 0.7-1.3; 1.0 = natural (default: template pace) |
+| `--visuals` | `string` | no | — | `ai`, `stock` | ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`) |
+| `--transition` | `string` | no | — | — | scene transition id (preset only) |
+| `--effects`, `--no-effects` | `boolean` | no | — | — | effects pack on/off |
+| `--music` | `string` | no | — | — | music track id or 'none' (preset only) |
+| `--caption-style` | `string` | no | — | — | caption style id from `video-studio caption-styles` (default: template's) |
+| `--caption-emoji`, `--no-caption-emoji` | `boolean` | no | — | — | icons above key words (default: the style's own setting) |
+| `--caption-font` | `string` | no | — | — | font id from `video-studio fonts list` |
+| `--primary-color` | `string` | no | — | — | primary hex color, e.g. #1a2b3c (brand_kit only) |
+| `--accent-color` | `string` | no | — | — | accent hex color, e.g. #ff9900 (brand_kit only) |
+| `--logo-url` | `string` | no | — | — | HTTPS logo URL (brand_kit only) |
+
 ### `video-studio presets show`
 
 Show one preset or brand kit
@@ -3235,6 +3387,7 @@ video-studio presets update <preset-id> --json
 | `--visuals` | `string` | no | — | `ai`, `stock` | ai = paid AI images and clips; stock = free Pexels/Pixabay (default: the server's, see `visuals`) |
 | `--transition` | `string` | no | — | — | scene transition id (preset only) |
 | `--effects`, `--no-effects` | `boolean` | no | — | — | effects pack on/off |
+| `--music` | `string` | no | — | — | music track id or 'none' (preset only) |
 | `--caption-style` | `string` | no | — | — | caption style id from `video-studio caption-styles` (default: template's) |
 | `--caption-emoji`, `--no-caption-emoji` | `boolean` | no | — | — | icons above key words (default: the style's own setting) |
 | `--caption-font` | `string` | no | — | — | font id from `video-studio fonts list` |

@@ -306,6 +306,7 @@ Request body (`application/json`, required) — `JobCreate`:
 | `script` | string | no | Narrate this text instead of a written script; not with `source_upload_id`. 20–5000 characters, at most 40 narration lines after splitting on `. ! ? …` (and CJK/Arabic marks; `2.5` and `1,000` are not breaks) and at each `<break>`. May use [script markup](#script-markup): blank lines for scenes, `[notes]` for visuals, `<break 1s>` for pauses; malformed markup is `422`. The `topic` becomes the title and the footage search term (a scene's `[note]` replaces the search term for that scene). Research and the director pipeline are skipped; a script that reads as medical fails the job (`error` says why) unless the operator set `VS_RESEARCH=off`. Echoed in `JobOut.options.script`; an `Idempotency-Key` replay with a different script is `409` |
 | `transition` | string | no | Scene transition, default `"auto"` (the template's own). `"none"` = hard cuts. `"film-burn"`, `"film-gate"`, `"glitch"` = FilmFusion pack transitions (need `effects: true`; without the pack the template's plain transition is used and `result.warnings` says so). Any other name from `GET /v1/transitions` is a plain ffmpeg xfade (`fade`, `dissolve`, `slideup`, `circleopen`, …) that needs no pack. Unknown name: `422`. Topic jobs only |
 | `effects` | boolean | no | Default `true`: the template's effects preset from the FilmFusion pack (colour grade, film/VHS texture, caption font, SFX, music bed). `false` = none of these; transitions still follow `transition`. When the server has no pack, the video still renders, with plain xfade transitions, and `result.warnings` says so. Topic jobs only |
+| `music` | string | no | Optional music bed track id from the effects pack (e.g. `"music-dark-meditations"`), or `"none"` to disable the template's music bed. Topic jobs only |
 | `webhook_url` | string | no | `https` URL, at most 2048 characters, no username or password, host resolving to public addresses only (`422` otherwise). Needs a signing secret first (`422` without one). Gets one signed `POST` when the job finishes; see [Webhooks](#webhooks). An `Idempotency-Key` replay with a different URL is `409` |
 | `webhook_events` | string[] | no | Opt-in event list for `webhook_url`: `"job.terminal"` and/or `"job.stage"` (requires `webhook_url`, `422` otherwise). When omitted, inherits the authenticating API key's `key_stage_events` and the tenant's `stage_events` setting from `PUT /v1/webhooks/config` (both default off). An `Idempotency-Key` replay with different `webhook_events` is `409` |
 | `voice` | string | no | A voice `id` from `GET /v1/voices`; not with `source_upload_id`. Default: the template's voice (`voice` in `GET /v1/templates`) when it is installed on this server, else the server's voice (`VS_KOKORO_VOICE`); an espeak server ignores template voices. A voice that is not installed is `422`; so is any voice on a server that narrates with espeak (`VS_TTS_PROVIDER=espeak`): espeak voices are not mapped to Kokoro ones, so a job never silently gets a voice the caller did not pick. A `voicebox:<profile id>` voice narrates with the tenant's own Voicebox server (see [Voicebox](#voicebox-bring-your-own-voices)); it needs a saved connection that lists that profile (`422` otherwise, `503` when the Voicebox cannot be reached). Echoed in `JobOut.options.voice` |
@@ -694,22 +695,49 @@ curl -s -X POST "$BASE/v1/clips/suggest" -H "Authorization: Bearer $KEY" -H 'Con
 
 ### `GET /v1/templates`
 
-List the templates usable by job and batch creation. Each entry's identifier is what
-`template` accepts in `POST /v1/jobs` and `POST /v1/batches`.
+List the built-in templates plus the authenticated tenant's own custom templates usable by job, preset, and batch creation. Each entry's `id` is what `template` accepts in `POST /v1/jobs`, `POST /v1/batches`, and `POST /v1/presets`.
 
-Each entry: `id`, `name`, `description`, `caption_style` and `voice` — the Kokoro voice id that fits the
-template's tone (`bold`: `null`, the server voice; `minimal`: `af_sky`; `karaoke`: `af_bella`; `calm`:
-`af_nicole`; `vintage-film`: `bm_george`; `vhs`: `am_puck`; `cinematic`: `am_michael`). A job that names no
-`voice` narrates with it on a Kokoro server; when that voice is not in the server's voices file the server voice
-(`VS_KOKORO_VOICE`) is used instead, so the job never fails for it.
+Each entry: `id`, `name`, `description`, `caption_style`, `voice`, `origin` (`"builtin"` or `"tenant"`), `preview_url` (`/v1/templates/{id}/preview.png`), `preview_sha256` (64-char SHA-256 hex), and `preview_dimensions` (`[540, 960]`). Built-in template voices: `bold`: `null` (server voice); `minimal`: `af_sky`; `karaoke`: `af_bella`; `calm`: `af_nicole`; `vintage-film`: `bm_george`; `vhs`: `am_puck`; `cinematic`: `am_michael`.
 
 Parameters: `Authorization` header.
 
-Responses: `200` — array of template objects; `422` — validation error.
+Responses: `200` — array of template catalog objects; `401` — unauthorized.
 
 ```bash
 curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/templates"
 ```
+
+### `POST /v1/templates`
+
+Create a tenant-owned custom video template and deterministically render its `540x960` PNG preview frame.
+
+Body (`CustomTemplateCreate`): `id` (lowercase hyphenated slug, 1–96 chars, must not collide with built-in templates), `name` (1–64), `description` (1–280), optional `caption_style` (`CaptionStyle`), `motion_pattern` (1–4 motions), `words_per_caption` (2–6), `tts_words_per_minute` (130–200), `tail_ms` (300–1500), `transition` (`Xfade`), `voice` (Kokoro voice id), `effects` (`EffectsSpec`).
+
+Responses: `201` — template detail object with `origin: "tenant"` and preview metadata; `409` — custom template id already exists for this tenant; `422` — built-in id collision or validation error.
+
+### `GET /v1/templates/{template_id}`
+
+Fetch one built-in or tenant-owned custom template with full configuration and preview metadata. Another tenant's custom template returns `404`.
+
+Responses: `200` — template detail object; `404` — template not found.
+
+### `PATCH /v1/templates/{template_id}`
+
+Update a tenant-owned custom template and regenerate its PNG preview frame. Built-in templates cannot be modified (`422`); another tenant's or unknown custom template returns `404`.
+
+Responses: `200` — updated template detail object; `404` — template not found; `422` — built-in template or invalid update.
+
+### `DELETE /v1/templates/{template_id}`
+
+Delete a tenant-owned custom template and its preview frame. Jobs already queued from it keep their immutable template snapshot. Built-in templates, unknown ids, and another tenant's custom templates return `404`.
+
+Responses: `200` — the deleted template detail object; `404` — template not found.
+
+### `GET /v1/templates/{template_id}/preview.png`
+
+Serve the verified `540x960` PNG preview frame (`image/png`) for a built-in template or the authenticated tenant's own custom template. Another tenant's custom template, a missing template, or a tampered preview returns `404`.
+
+Responses: `200` — `image/png`; `404` — template preview not found.
 
 ### `GET /v1/transitions`
 
@@ -1890,6 +1918,14 @@ Body (all optional): `name`; `config`, the whole config, which replaces the stor
 
 Jobs made from it keep the values they copied. Responses: `200` the deleted `PresetOut`; `404`.
 
+### `POST /v1/jobs/{job_id}/preset`
+
+Save a tenant-owned topic video job's creative settings (`template`, `caption_style`, `caption_font`, `caption_emoji`, `voice`, `speed`, `visuals`, `transition`, `effects`, `music`) as a named preset (`kind: "preset"`), enriching from on-disk `timeline.json` and `narration.json` when rendered.
+
+Body (`JobPresetSave`): `name` (1–100, unique per tenant for presets), optional `overrides` (`PresetConfig` fields overriding extracted job values).
+
+Responses: `201` `PresetOut`; `404` job or referenced custom template not found (including another tenant's); `409` preset name already exists; `422` non-video/upload job or invalid overrides.
+
 ## Publications
 
 A publication is the reviewed intent to put one finished job's `output.mp4` on one channel profile. Nothing here
@@ -2118,12 +2154,20 @@ Request body (`application/json`, required) — `BatchCreate`:
 |---|---|---|---|
 | `name` | string | yes | 1–200 characters |
 | `topics` | array of strings | yes | 1–50 items |
-| `template` | string | no | Defaults to `"bold"` |
+| `template` | string | no | Defaults to `"bold"`; built-in template, tenant custom template, or `"auto"` |
 | `voice` | string | no | As in `POST /v1/jobs`; applied to every job |
 | `speed` | number | no | 0.7–1.3, as in `POST /v1/jobs`; applied to every job |
 | `visuals` | string | no | `"ai"` or `"stock"`, as in `POST /v1/jobs`; applied to every job (`422` on any other value) |
+| `transition` | string | no | Scene transition id as in `POST /v1/jobs` (default `"auto"`) |
+| `effects` | boolean | no | Effects pack toggle (default `true`) |
+| `music` | string | no | Music bed track id or `"none"` |
+| `caption_style` | string | no | Caption style id from `GET /v1/caption-styles` |
+| `caption_font` | string (uuid) | no | Tenant caption font id from `GET /v1/caption-fonts` (404 cross-tenant) |
+| `caption_emoji` | boolean | no | Keyword icons toggle (requires `caption_style`) |
+| `preset_id` | string (uuid) | no | Saved preset UUID from `POST /v1/presets` or `POST /v1/jobs/{id}/preset` (404 cross-tenant or wrong kind); fills unset batch fields while explicit request fields win |
+| `brand_kit_id` | string (uuid) | no | Saved brand kit UUID (404 cross-tenant or wrong kind); fills caption defaults after `preset_id` |
 
-Responses: `202` — `BatchOut`; `422` — validation error (including an unknown voice); `429` — queue cap or
+Responses: `202` — `BatchOut`; `404` — unknown or cross-tenant `preset_id`, `brand_kit_id`, `caption_font`, or custom `template`; `422` — validation error (including an unknown voice or unknown template); `429` — queue cap or
 monthly budget (`detail` says which).
 
 `BatchOut` fields:

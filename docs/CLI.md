@@ -1055,15 +1055,29 @@ All commands below call the HTTP API via `Client`, support `--json` (one JSON do
 
 ### Presets and brand kits (`presets`)
 
-Manage saved production presets and brand kits (`/v1/presets`), then pass `--preset-id` or `--brand-kit-id` to `video-studio make` or `video-studio estimate`:
+Manage saved production presets and brand kits (`/v1/presets` and `POST /v1/jobs/{job_id}/preset`), then pass `--preset-id` or `--brand-kit-id` to `video-studio make`, `video-studio batch`, or `video-studio estimate`:
 
 ```bash
 video-studio presets list [--kind preset|brand_kit] [--json]
 video-studio presets show <preset_id> [--json]
-video-studio presets create "Fast Stock" --template minimal --visuals stock --speed 1.1 [--json]
+video-studio presets create "Fast Stock" --template minimal --visuals stock --music music-dark-meditations --speed 1.1 [--json]
 video-studio presets create "Acme Brand" --kind brand_kit --caption-style neon --primary-color "#112233" --accent-color "#ffaa00" --logo-url "https://cdn.example.com/logo.png" [--json]
+video-studio presets save-from-job <job_id> "Editorial Preset" [--music none] [--overrides @ovr.json] [--json]
 video-studio presets update <preset_id> --name "New Name" --config @preset.json [--json]
 video-studio presets delete <preset_id> --yes [--json]
+```
+
+### Custom templates and preview frames (`custom-templates`)
+
+Manage tenant-owned custom video templates alongside built-in templates (`/v1/templates`), with deterministic `540x960` PNG preview frames:
+
+```bash
+video-studio custom-templates list [--origin builtin|tenant] [--json]
+video-studio custom-templates show <template_id> [--json]
+video-studio custom-templates create solaris-editorial --name "Solaris Editorial" --description "Gold captions on indigo pill" --text-color "#FFD166" --box-color "#1D1E4EE0" --transition wipeleft --motion zoom_in,zoom_out [--json]
+video-studio custom-templates update solaris-editorial --name "Solaris Pro" [--spec @tpl.json] [--json]
+video-studio custom-templates preview solaris-editorial --out solaris.png [--json]
+video-studio custom-templates delete solaris-editorial --yes [--json]
 ```
 
 ### Scripts (`scripts`)
