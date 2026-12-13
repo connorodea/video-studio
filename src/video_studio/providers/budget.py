@@ -45,6 +45,11 @@ from video_studio.agent import budget as agent_budget
 from video_studio.agent import costs as agent_costs
 from video_studio.config import Settings
 from video_studio.db import AgentLedgerEntry, Job, Tenant, session_scope, utcnow
+from video_studio.observability import (
+    audit,
+    provider_budget_overage_usd_total,
+    provider_budget_overages_total,
+)
 from video_studio.providers.base import MediaProvider, MediaResult, ProviderError
 
 MICROS = agent_budget.MICROS
@@ -254,6 +259,13 @@ class BudgetCapExceeded(ProviderError):
         self.scope = scope
 
 
+class BudgetConfigurationError(ProviderError):
+    """Invalid persistence/locking configuration for enforced budget caps (e.g. caps enabled on SQLite)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, retryable=False)
+
+
 class ReservationNotFound(Exception):
     """Reservation does not exist or does not belong to this tenant."""
 
@@ -367,9 +379,22 @@ def _lock_scope(
     job_id: uuid.UUID | None,
     *,
     lock_deployment: bool,
+    require_caps_lock: bool = False,
 ) -> None:
-    """Serialize budget check+insert in deterministic order (deployment -> tenant -> job) so deadlocks cannot occur."""
+    """Serialize budget check+insert in deterministic order (deployment -> tenant -> job) so deadlocks cannot occur.
+
+    Fails closed with `BudgetConfigurationError` whenever tenant or deployment caps are enabled on a non-PostgreSQL
+    SQLAlchemy dialect (such as SQLite), allowing non-PostgreSQL dialects only when those caps are explicitly disabled
+    for isolated unit tests.
+    """
     if not _is_postgres(db):
+        if require_caps_lock or lock_deployment:
+            bind = db.get_bind()
+            dialect = bind.dialect.name if bind is not None else "unknown"
+            raise BudgetConfigurationError(
+                f"persistent tenant/deployment caps require PostgreSQL advisory/row locks "
+                f"(got SQLAlchemy dialect {dialect!r}); disable tenant/deployment caps for non-PostgreSQL unit tests"
+            )
         return
     if lock_deployment:
         db.execute(select(func.pg_advisory_xact_lock(_PROVIDER_GLOBAL_LOCK_KEY)))
@@ -426,12 +451,14 @@ def tenant_charged_micros(db: Session, tenant_id: uuid.UUID, now: datetime) -> i
 
 
 def deployment_charged_micros(db: Session, now: datetime) -> int:
-    """Aggregate provider spend across the whole deployment in the current UTC calendar month."""
+    """Aggregate provider spend across the whole deployment in the UTC calendar month of `now`."""
+    start, end = agent_costs.month_range(now.strftime("%Y-%m"), now)
     return int(
         db.scalar(
             select(_charged_expr()).where(
                 AgentLedgerEntry.entry_kind == PROVIDER_ENTRY_KIND,
-                AgentLedgerEntry.created_at >= month_start(now),
+                AgentLedgerEntry.created_at >= start,
+                AgentLedgerEntry.created_at < end,
             )
         )
         or 0
@@ -730,6 +757,55 @@ class CostBudget:
         self._persist()
         return req
 
+    def _cap_breaches_locked(
+        self,
+        db: Session,
+        delta_micros: int,
+        now: datetime,
+    ) -> list[dict[str, Any]]:
+        """Return every cap scope (`job`, `tenant`, `deployment`) exceeded by `delta_micros` under `_lock_scope`."""
+        assert self._tenant_id is not None
+        if delta_micros <= 0:
+            return []
+        breaches: list[dict[str, Any]] = []
+        if self._job_id is not None:
+            job_used = job_charged_micros(db, self._tenant_id, self._job_id)
+            projected = job_used + delta_micros
+            if projected > self._max_micros:
+                breaches.append(
+                    {
+                        "scope": "job",
+                        "cap_micros": self._max_micros,
+                        "projected_micros": projected,
+                        "overage_micros": min(delta_micros, projected - self._max_micros),
+                    }
+                )
+        if self._tenant_max_micros is not None:
+            tenant_used = tenant_charged_micros(db, self._tenant_id, now)
+            projected = tenant_used + delta_micros
+            if projected > self._tenant_max_micros:
+                breaches.append(
+                    {
+                        "scope": "tenant",
+                        "cap_micros": self._tenant_max_micros,
+                        "projected_micros": projected,
+                        "overage_micros": min(delta_micros, projected - self._tenant_max_micros),
+                    }
+                )
+        if self._deployment_max_micros is not None:
+            dep_used = deployment_charged_micros(db, now)
+            projected = dep_used + delta_micros
+            if projected > self._deployment_max_micros:
+                breaches.append(
+                    {
+                        "scope": "deployment",
+                        "cap_micros": self._deployment_max_micros,
+                        "projected_micros": projected,
+                        "overage_micros": min(delta_micros, projected - self._deployment_max_micros),
+                    }
+                )
+        return breaches
+
     def reserve(
         self,
         usd: float,
@@ -763,15 +839,12 @@ class CostBudget:
         key = idempotency_key[:160] if idempotency_key else None
 
         with self._session_factory() as db:
-            if (self._tenant_max_micros is not None or self._deployment_max_micros is not None) and not _is_postgres(
-                db
-            ):
-                raise ProviderError("persistent tenant/deployment caps require PostgreSQL", retryable=False)
             _lock_scope(
                 db,
                 self._tenant_id,
                 self._job_id,
                 lock_deployment=self._deployment_max_micros is not None,
+                require_caps_lock=self._tenant_max_micros is not None or self._deployment_max_micros is not None,
             )
             if key is not None:
                 existing = db.execute(
@@ -1044,8 +1117,21 @@ class CostBudget:
 
         assert self._tenant_id is not None
         now = self._clock()
+        breaches: list[dict[str, Any]] = []
+        entry_id_str = ""
+        provider_label = self._provider
+        model_label = self._model
+        operation_label = "settlement"
+        reserved_micros_val = 0
+        delta = 0
         with self._session_factory() as db:
-            _lock_scope(db, self._tenant_id, self._job_id, lock_deployment=self._deployment_max_micros is not None)
+            _lock_scope(
+                db,
+                self._tenant_id,
+                self._job_id,
+                lock_deployment=self._deployment_max_micros is not None,
+                require_caps_lock=self._tenant_max_micros is not None or self._deployment_max_micros is not None,
+            )
             entry = db.execute(
                 select(AgentLedgerEntry)
                 .where(
@@ -1059,14 +1145,44 @@ class CostBudget:
             if entry.state == "settled":
                 return _to_reservation(entry, reused=reservation.reused)
             delta = actual_micros - _to_reservation(entry).charged_micros
+            reserved_micros_val = int(entry.reserved_micros)
+            provider_label = (entry.provider or self._provider or "provider")[:48]
+            model_label = entry.model
+            operation_label = entry.operation or "settlement"
+            entry_id_str = str(entry.id)
             if delta > 0:
-                try:
-                    self._check_caps_locked(db, delta, entry.operation or "settlement", now)
-                except BudgetCapExceeded as exc:
-                    entry.provider_meta = _merge_meta(
-                        entry.provider_meta, {"cap_overage": str(exc), "cap_scope": exc.scope}
-                    )
-                    logging.getLogger(__name__).error("provider settlement exceeded %s cap: %s", exc.scope, exc)
+                breaches = self._cap_breaches_locked(db, delta, now)
+            if provider_meta is not None:
+                entry.provider_meta = _merge_meta(entry.provider_meta, provider_meta)
+            if breaches:
+                primary = breaches[0]
+                overage_by_scope = {
+                    b["scope"]: {
+                        "cap_usd": round(b["cap_micros"] / MICROS, 6),
+                        "projected_usd": round(b["projected_micros"] / MICROS, 6),
+                        "overage_usd": round(b["overage_micros"] / MICROS, 6),
+                    }
+                    for b in breaches
+                }
+                scopes = [b["scope"] for b in breaches]
+                primary_summary = (
+                    f"{primary['scope']} cost budget exceeded for {operation_label}: "
+                    f"settled to {primary['projected_micros'] / MICROS:.6f} USD "
+                    f"of {primary['cap_micros'] / MICROS:.6f} USD"
+                )
+                overage_meta: dict[str, Any] = {
+                    "cap_overage": primary_summary,
+                    "cap_scope": primary["scope"],
+                    "cap_scopes": scopes,
+                    "overage_usd": round(primary["overage_micros"] / MICROS, 6),
+                    "cap_overages": overage_by_scope,
+                    "cap_exhausted": True,
+                }
+                if "tenant" in scopes:
+                    overage_meta["tenant_cap_exhausted"] = True
+                if "deployment" in scopes:
+                    overage_meta["deployment_cap_exhausted"] = True
+                entry.provider_meta = _merge_meta(entry.provider_meta, overage_meta)
             entry.state = "settled"
             entry.actual_micros = actual_micros
             entry.settled_at = now
@@ -1074,8 +1190,6 @@ class CostBudget:
             if provider_request_id is not None:
                 entry.provider_request_id = provider_request_id[:160]
                 entry.provider_message_id = provider_request_id[:100]
-            if provider_meta is not None:
-                entry.provider_meta = _merge_meta(entry.provider_meta, provider_meta)
             if input_tokens is not None:
                 entry.input_tokens = input_tokens
             if output_tokens is not None:
@@ -1083,7 +1197,41 @@ class CostBudget:
             if note is not None:
                 entry.note = note[:100]
             db.flush()
-            return _to_reservation(entry, reused=reservation.reused)
+            settled_res = _to_reservation(entry, reused=reservation.reused)
+
+        for breach in breaches:
+            scope = breach["scope"]
+            overage_usd = round(breach["overage_micros"] / MICROS, 6)
+            cap_usd = round(breach["cap_micros"] / MICROS, 6)
+            projected_usd = round(breach["projected_micros"] / MICROS, 6)
+            provider_budget_overages_total.inc(scope=scope, provider=provider_label)
+            provider_budget_overage_usd_total.inc(scope=scope, provider=provider_label, amount=overage_usd)
+            logging.getLogger(__name__).error(
+                "provider settlement exceeded %s cap for %s: projected=%.6f USD cap=%.6f USD overage=%.6f USD",
+                scope,
+                operation_label,
+                projected_usd,
+                cap_usd,
+                overage_usd,
+            )
+            audit(
+                "budget.settlement_overage",
+                tenant_id=str(self._tenant_id),
+                job_id=str(self._job_id) if self._job_id else None,
+                entry_id=entry_id_str,
+                provider=provider_label,
+                model=model_label,
+                operation=operation_label,
+                scope=scope,
+                reserved_usd=round(reserved_micros_val / MICROS, 6),
+                actual_usd=round(actual_micros / MICROS, 6),
+                delta_usd=round(delta / MICROS, 6),
+                cap_usd=cap_usd,
+                projected_usd=projected_usd,
+                overage_usd=overage_usd,
+                cap_exhausted=True,
+            )
+        return settled_res
 
     def release(self, reservation: Reservation | str, note: str = "", *, reason: str = "") -> Any:
         """Release a reservation when the provider definitively rejected the request without billing."""
