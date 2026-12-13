@@ -1482,6 +1482,13 @@ class TranslationCreate(BaseModel):
     captions: list[str] | None = Field(default=None, min_length=1, max_length=500)
     # Your own translation of an uploaded video's hook title. Ignored without `captions` or without a hook.
     hook: str | None = Field(default=None, max_length=80)
+    # VideoLingo-inspired translation quality options (all optional; defaults keep single-pass behavior).
+    two_pass: bool = False
+    summarize: bool = False
+    glossary: list[dict[str, str]] | None = Field(default=None, max_length=200)
+    channel_id: uuid.UUID | None = None
+    translation_style: str | None = Field(default=None, max_length=200)
+    length_fit: bool = False
 
     @field_validator("language")
     @classmethod
@@ -1506,18 +1513,48 @@ class TranslationCreate(BaseModel):
         return lines
 
 
-def _translated_text(db: Session, body: TranslationCreate, source: list[str]) -> list[str]:
+def _translated_text(
+    db: Session,
+    body: TranslationCreate,
+    source: list[str],
+    *,
+    tenant_id: uuid.UUID | None = None,
+    durations_ms: list[int] | None = None,
+) -> list[str]:
     """The new lines, from the caller or the server's model, always one for each line in `source`."""
+    from video_studio import channels
     from video_studio.providers.base import ProviderError
-    from video_studio.translate import NoTranslator, translate_lines
+    from video_studio.translate import GlossaryTerm, NoTranslator, load_glossary, merge_glossaries, translate_lines
 
     if body.captions is not None:
         if len(body.captions) != len(source):
             raise _unprocessable("captions", f"this video has {len(source)} captions, not {len(body.captions)}")
         return body.captions
+    custom_terms: list[GlossaryTerm] = []
+    if body.channel_id is not None and tenant_id is not None:
+        if channels.owned(db, tenant_id, body.channel_id) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "channel not found")
+        custom_terms.extend(load_glossary(get_settings().data_dir, tenant_id, channel_id=body.channel_id))
+    elif tenant_id is not None and (body.two_pass or body.summarize):
+        custom_terms.extend(load_glossary(get_settings().data_dir, tenant_id))
+    if body.glossary:
+        try:
+            custom_terms = merge_glossaries(custom_terms, [GlossaryTerm.from_dict(g) for g in body.glossary])
+        except ValueError as exc:
+            raise _unprocessable("glossary", str(exc)) from exc
     db.rollback()  # a model call can take a minute; hold no connection or row lock through it
     try:
-        return translate_lines(source, body.language, get_settings())
+        return translate_lines(
+            source,
+            body.language,
+            get_settings(),
+            two_pass=body.two_pass,
+            summarize=body.summarize,
+            custom_terms=custom_terms,
+            style=body.translation_style,
+            durations_ms=durations_ms,
+            length_fit=body.length_fit,
+        )
     except NoTranslator as exc:
         raise _unprocessable("captions", "this server has no translation model; send your own lines") from exc
     except ProviderError as exc:
@@ -1551,17 +1588,18 @@ def _translate_upload_job(db: Session, tenant_id: uuid.UUID, parent: Job, body: 
     source = [" ".join(w["text"] for w in page["words"]) for page in plan["pages"]]
     if not source:
         raise HTTPException(status.HTTP_409_CONFLICT, "this video has no captions to translate")
+    durations = [max(1, int(page["end_ms"]) - int(page["start_ms"])) for page in plan["pages"]]
     hook = plan.get("hook")
     new_hook = None
     if hook:
         if body.captions is None:
-            lines = _translated_text(db, body, [*source, hook])
+            lines = _translated_text(db, body, [*source, hook], tenant_id=tenant_id, durations_ms=[*durations, 2000])
             lines, new_hook = lines[:-1], lines[-1][:80]
         else:
-            lines = _translated_text(db, body, source)
+            lines = _translated_text(db, body, source, tenant_id=tenant_id, durations_ms=durations)
             new_hook = body.hook or hook
     else:
-        lines = _translated_text(db, body, source)
+        lines = _translated_text(db, body, source, tenant_id=tenant_id, durations_ms=durations)
     upload = locked_upload()
     _admit_or_429(db, tenant_id)
     child = Job(
@@ -1619,7 +1657,8 @@ def translate_job(job_id: uuid.UUID, body: TranslationCreate, tenant_id: TenantI
         raise HTTPException(status.HTTP_409_CONFLICT, "this video has no captions to translate")
     if len(source) > 500:
         raise HTTPException(status.HTTP_409_CONFLICT, "this video has too many captions to translate")
-    lines = _translated_text(db, body, source)
+    durations = [max(1, c.duration_ms) for c in tl.captions()]
+    lines = _translated_text(db, body, source, tenant_id=tenant_id, durations_ms=durations)
     edits = [CaptionEdit(index=i, text=line) for i, line in enumerate(lines)]
     return _derive_job(
         db,
@@ -2187,6 +2226,7 @@ from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.film_api import router as _film_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
 from video_studio.graphql_api import router as _graphql_router  # noqa: E402
+from video_studio.localize_api import build_router as _localize_router  # noqa: E402
 from video_studio.model3d_api import router as _model3d_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
@@ -2223,6 +2263,7 @@ app.include_router(_studio_router)
 app.include_router(_studio_workflow_router)
 app.include_router(_tools_router)
 app.include_router(_model3d_router)
+app.include_router(_localize_router())
 
 # Native job representations are already used by Studio clients. The compatibility API has its own base.
 app.add_exception_handler(DescriptHTTPError, descript_http_error)

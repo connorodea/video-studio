@@ -1995,6 +1995,178 @@ def build_server(
             "sha256": res.get("sha256"),
         }
 
+    # ---------- localization, subtitles, glossaries, dubbing ----------
+
+    @server.tool()
+    def list_localize_languages() -> dict:
+        """List supported caption, translation, and dubbing languages (Latin, Cyrillic, Greek, CJK, RTL)."""
+        return make_client().localize_languages()
+
+    @server.tool()
+    def translate_job_localized(
+        job_id: Annotated[str, Field(description="Succeeded source job UUID.")],
+        language: Annotated[str, Field(description="Target ISO 639-1 language code (e.g. es, ja, zh, ko, ar, he).")],
+        two_pass: Annotated[bool, Field(description="Use faithful + expressive two-pass translation.")] = True,
+        summarize: Annotated[bool, Field(description="Extract video summary + terminology glossary first.")] = True,
+        length_fit: Annotated[bool, Field(description="Trim translated lines to fit source cue timing.")] = False,
+        channel_id: Annotated[str | None, Field(description="Optional channel UUID whose glossary to include.")] = None,
+        glossary: Annotated[
+            list[dict[str, str]] | None, Field(description="Optional [{src, tgt, note}] terms.")
+        ] = None,
+        translation_style: Annotated[str | None, Field(description="Optional tone/style instruction.")] = None,
+        captions: Annotated[list[str] | None, Field(description="Optional caller-supplied translated lines.")] = None,
+        hook: Annotated[str | None, Field(description="Optional translated hook title.")] = None,
+    ) -> dict:
+        """Translate a finished job's captions with optional two-pass polish, summary glossary, and length fitting."""
+        return make_client().translate_job_localized(
+            _validate_uuid(job_id, "job_id"),
+            language,
+            captions=captions,
+            hook=hook,
+            two_pass=two_pass,
+            summarize=summarize,
+            glossary=glossary,
+            channel_id=_validate_uuid(channel_id, "channel_id") if channel_id else None,
+            translation_style=translation_style,
+            length_fit=length_fit,
+        )
+
+    @server.tool()
+    def dub_job(
+        job_id: Annotated[str, Field(description="Succeeded source job UUID.")],
+        language: Annotated[str, Field(description="Target ISO 639-1 language code.")],
+        voice: Annotated[str | None, Field(description="Optional TTS voice id.")] = None,
+        speed: Annotated[float, Field(ge=0.7, le=1.3, description="Base narration speed.")] = 1.0,
+        preserve_background: Annotated[
+            Literal["auto", "demucs", "duck", "off"],
+            Field(description="Background audio preservation: auto (Demucs else ducking), demucs, duck, or off."),
+        ] = "auto",
+        include_original_audio: Annotated[bool, Field(description="Keep original audio as a second stream.")] = True,
+        burn_subtitles: Annotated[bool, Field(description="Burn target-language subtitles into video.")] = False,
+        two_pass: Annotated[bool, Field(description="Run faithful + expressive translation.")] = True,
+        summarize: Annotated[bool, Field(description="Summarize video and extract glossary.")] = True,
+        channel_id: Annotated[str | None, Field(description="Optional channel UUID for glossary.")] = None,
+        glossary: Annotated[
+            list[dict[str, str]] | None, Field(description="Optional [{src, tgt, note}] terms.")
+        ] = None,
+        captions: Annotated[list[str] | None, Field(description="Optional pre-translated lines.")] = None,
+        voice_match: Annotated[
+            bool, Field(description="Match source speaker voice (requires consent_attestation).")
+        ] = False,
+        consent_attestation: Annotated[
+            dict[str, Any] | None,
+            Field(
+                description="Required when voice_match=True: {attested: true, speaker_name, rights_holder, statement}."
+            ),
+        ] = None,
+    ) -> dict:
+        """Queue a dubbed child job producing a target-language dubbed MP4 and isolated dub track."""
+        body: dict[str, Any] = {
+            "language": language,
+            "speed": speed,
+            "preserve_background": preserve_background,
+            "include_original_audio": include_original_audio,
+            "burn_subtitles": burn_subtitles,
+            "two_pass": two_pass,
+            "summarize": summarize,
+            "voice_match": voice_match,
+        }
+        if voice is not None:
+            body["voice"] = voice
+        if channel_id is not None:
+            body["channel_id"] = _validate_uuid(channel_id, "channel_id")
+        if glossary is not None:
+            body["glossary"] = glossary
+        if captions is not None:
+            body["captions"] = captions
+        if consent_attestation is not None:
+            body["consent_attestation"] = consent_attestation
+        return make_client().dub_job(_validate_uuid(job_id, "job_id"), body)
+
+    @server.tool()
+    def validate_subtitles(
+        job_id: Annotated[str | None, Field(description="Job UUID to validate (omit when passing content).")] = None,
+        content: Annotated[str | None, Field(description="Raw SRT or VTT subtitle text.")] = None,
+        format: Annotated[Literal["srt", "vtt"], Field(description="Format of raw content.")] = "srt",
+        language: Annotated[str | None, Field(description="ISO 639-1 language code.")] = None,
+        max_chars_per_line: Annotated[int | None, Field(ge=8, le=120)] = None,
+        max_cps: Annotated[float | None, Field(ge=4.0, le=60.0)] = None,
+    ) -> dict:
+        """Validate subtitles against Netflix-style line length, duration, reading speed, and orphan-word rules."""
+        body: dict[str, Any] = {
+            k: v
+            for k, v in (
+                ("language", language),
+                ("max_chars_per_line", max_chars_per_line),
+                ("max_cps", max_cps),
+            )
+            if v is not None
+        }
+        if job_id:
+            return make_client().validate_job_subtitles(_validate_uuid(job_id, "job_id"), body)
+        if not content:
+            raise ValueError("pass either job_id or content")
+        body["content"] = content
+        body["format"] = format
+        return make_client().validate_subtitles(body)
+
+    @server.tool()
+    def export_subtitles(
+        job_id: Annotated[str, Field(description="Succeeded job UUID.")],
+        format: Annotated[Literal["srt", "vtt", "ass"], Field(description="Export format: srt, vtt, or ass.")] = "srt",
+        reflow: Annotated[bool, Field(description="Reflow cues to Netflix limits before export.")] = False,
+        max_chars_per_line: Annotated[int | None, Field(ge=8, le=120)] = None,
+    ) -> dict:
+        """Export a job's subtitles as SRT, VTT, or ASS with a Netflix quality validation report."""
+        return make_client().export_job_subtitles(
+            _validate_uuid(job_id, "job_id"),
+            fmt=format,
+            reflow=reflow,
+            max_chars_per_line=max_chars_per_line,
+        )
+
+    @server.tool()
+    def optimize_subtitles(
+        job_id: Annotated[str, Field(description="Succeeded job UUID.")],
+        llm_split: Annotated[bool, Field(description="Use LLM meaning-split for overly long lines.")] = False,
+        format: Annotated[Literal["srt", "vtt", "ass"], Field(description="Export format.")] = "srt",
+        language: Annotated[str | None, Field(description="ISO 639-1 language override.")] = None,
+    ) -> dict:
+        """Optimize a job's subtitles with sentence/meaning splitting, balanced 2-line reflow, and validation."""
+        body: dict[str, Any] = {"llm_split": llm_split, "format": format}
+        if language is not None:
+            body["language"] = language
+        return make_client().optimize_job_subtitles(_validate_uuid(job_id, "job_id"), body)
+
+    @server.tool()
+    def get_glossary(
+        channel_id: Annotated[str | None, Field(description="Optional channel UUID.")] = None,
+        include_default: Annotated[
+            bool, Field(description="Merge tenant default terms when channel_id is set.")
+        ] = True,
+    ) -> dict:
+        """Read the tenant or channel terminology glossary."""
+        cid = _validate_uuid(channel_id, "channel_id") if channel_id else None
+        return make_client().get_glossary(channel_id=cid, include_default=include_default)
+
+    @server.tool()
+    def upsert_glossary_terms(
+        terms: Annotated[list[dict[str, str]], Field(description="List of {src, tgt, note?} terms.")],
+        channel_id: Annotated[str | None, Field(description="Optional channel UUID.")] = None,
+    ) -> dict:
+        """Add or update custom terminology glossary terms for the tenant or a channel."""
+        cid = _validate_uuid(channel_id, "channel_id") if channel_id else None
+        return make_client().add_glossary_terms(terms, channel_id=cid)
+
+    @server.tool()
+    def delete_glossary_term(
+        src: Annotated[str, Field(description="Source term to remove.")],
+        channel_id: Annotated[str | None, Field(description="Optional channel UUID.")] = None,
+    ) -> dict:
+        """Delete one custom terminology glossary term."""
+        cid = _validate_uuid(channel_id, "channel_id") if channel_id else None
+        return make_client().delete_glossary_term(src, channel_id=cid)
+
     return server
 
 

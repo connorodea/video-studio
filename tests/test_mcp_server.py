@@ -107,6 +107,11 @@ FILM_TOOLS = {
 }  # fmt: skip
 MEDIA_TOOLS = {"tools_list", "tools_run"}
 MODEL3D_TOOLS = {"model3d_status", "model3d_eval", "model3d_shot"}
+LOCALIZE_AND_DUB_TOOLS = {
+    "list_localize_languages", "translate_job_localized", "dub_job", "validate_subtitles",
+    "export_subtitles", "optimize_subtitles", "get_glossary", "upsert_glossary_terms",
+    "delete_glossary_term",
+}  # fmt: skip
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -117,6 +122,7 @@ TOOLS = (
     | FILM_TOOLS
     | MEDIA_TOOLS
     | MODEL3D_TOOLS
+    | LOCALIZE_AND_DUB_TOOLS
 )
 
 

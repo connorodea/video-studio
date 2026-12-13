@@ -609,3 +609,48 @@ video-studio model3d shot flange.glb --move turntable --lighting studio --second
 - `model3d status [--json]`: checks server availability for external Sculta and headless Chromium.
 - `model3d eval <file.pipe|-> [--out x.glb] [--render x.png] [--draw x.svg] [--strict|--no-strict] [--critique] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] [--unit m|cm|mm|um|in|ft] [--timeout 30] [--yes] [--json]`: evaluates Sculta-Pipe source, saves requested artifacts atomically, and outputs parsed `inspect` and `lint` JSON.
 - `model3d shot <file.glb> [--move turntable|dolly|orbit|reveal] [--lighting studio|dramatic|warm|cool|flat] [--seconds 6] [--width 1080] [--height 1080] [--fps 30] [--background #0f141e] -o shot.mp4 [--yes] [--json]`: renders a deterministic H.264 MP4 camera shot with PBR materials from the GLB. The shot is square (1:1) and silent, with no captions or audio; see [3D output scope](3D.md#output-scope-of-3d-shots).
+
+## Translate captions and manage glossaries (`translate`)
+
+Translate a finished video's captions into 26 languages including Latin, Cyrillic, Greek, CJK (`zh`, `ja`, `ko`), and
+RTL (`ar`, `he`, `fa`, `ur`) with bundled OFL Noto fonts, per-video summary + terminology extraction, two-pass
+faithful-then-expressive polish, and timing length-fitting.
+
+```bash
+video-studio translate languages --json
+video-studio translate job <job_id> --lang ja --two-pass --summarize --length-fit --json
+video-studio translate glossary list --json
+video-studio translate glossary add --src "Kubernetes" --tgt "Kubernetes" --note "Keep untranslated" --json
+video-studio translate glossary set glossary.json --channel <channel_id> --yes --json
+video-studio translate glossary remove "Kubernetes" --yes --json
+```
+
+All commands call the HTTP API (`GET /v1/localize/languages`, `POST /v1/jobs/{id}/translations`, `/v1/glossaries`) and
+emit a single JSON document on stdout when `--json` is passed.
+
+## Validate, optimize, and export subtitles (`subtitles`)
+
+Validate subtitles against Netflix-style quality rules (max chars/line, max 2 lines, min/max duration, CPS reading
+speed, no orphan words, no overlaps), run sentence/meaning splitting and balanced reflow, and export SRT, VTT, or ASS.
+
+```bash
+video-studio subtitles validate <job_id> --strict --json
+video-studio subtitles validate --file captions.srt --lang ja --json
+video-studio subtitles export <job_id> --format ass --reflow --out captions.ass --json
+video-studio subtitles optimize <job_id> --llm-split --format srt --out optimized.srt --json
+```
+
+## Dub videos into target languages (`dub`)
+
+Synthesize per-segment target-language TTS, fit segment durations via pitch-preserving `atempo` (with LLM re-phrasing
+when over budget), preserve background audio via Demucs stem separation (when installed) or sidechain ducking, and mux a
+dubbed MP4 plus an isolated `dub_track.wav`. Optional `--voice-match` requires an explicit speaker consent attestation.
+
+```bash
+video-studio dub languages --json
+video-studio dub create <job_id> --lang es --background auto --wait --json
+video-studio dub create <job_id> --lang fr --voice-match \
+  --consent-speaker "Jane Doe" --consent-rights-holder "Jane Doe" \
+  --consent-statement "I grant permission to match my voice for French dubbing" --json
+video-studio dub status <dub_job_id> --wait --json
+```

@@ -15,6 +15,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from video_studio.providers.base import ProviderError
+from video_studio.text_shaping import select_font_path, shape_text, wrap_text_lines
 from video_studio.timeline import Caption, CaptionStyle, Card, CutFx, Timeline, VisualClip
 
 FONT_PATH = Path(__file__).resolve().parent / "assets" / "fonts" / "DejaVuSans-Bold.ttf"
@@ -314,14 +315,7 @@ def _hex_rgba(value: str) -> tuple[int, int, int, int]:
 
 
 def _wrap(text: str, font: ImageFont.FreeTypeFont, max_w: int, draw: ImageDraw.ImageDraw) -> list[str]:
-    lines: list[str] = []
-    for word in text.split():
-        trial = f"{lines[-1]} {word}" if lines else word
-        if lines and draw.textlength(trial, font=font) <= max_w:
-            lines[-1] = trial
-        else:
-            lines.append(word)
-    return lines
+    return wrap_text_lines(text, lambda s: draw.textlength(shape_text(s).text, font=font), max_w)
 
 
 @dataclass(frozen=True)
@@ -331,39 +325,46 @@ class CaptionImage:
     y: int
 
 
-def _load_font(path: Path | None, size: int) -> ImageFont.FreeTypeFont:
-    if path is not None:
+def _load_font(path: Path | None, size: int, text: str = "") -> ImageFont.FreeTypeFont:
+    resolved = select_font_path(text, preferred=path)
+    if resolved != FONT_PATH:
         try:
-            return ImageFont.truetype(str(path), size)
+            return ImageFont.truetype(str(resolved), size)
         except OSError as exc:
-            log.warning("caption font %s unusable (%s); using the bundled font", path.name, exc)
+            log.warning("caption font %s unusable (%s); using the bundled font", resolved.name, exc)
     return ImageFont.truetype(str(FONT_PATH), size)
 
 
 def render_caption_png(
     text: str, style: CaptionStyle, width: int, height: int, out: Path, font_path: Path | None = None
 ) -> CaptionImage:
-    font = _load_font(font_path, style.font_size)
+    font = _load_font(font_path, style.font_size, text)
     probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     max_w = int(width * style.max_width_ratio)
-    lines = _wrap(text, font, max_w, probe)
+    raw_lines = _wrap(text, font, max_w, probe)
+    shaped_lines = [shape_text(line) for line in raw_lines]
     line_h = int(style.font_size * 1.22)
     pad = style.font_size // 3 + style.stroke_width
-    text_w = max(int(probe.textlength(line, font=font)) for line in lines)
-    box_w, box_h = text_w + 2 * pad, line_h * len(lines) + 2 * pad
+    text_w = max(
+        int(probe.textlength(s.text, font=font, **({"direction": s.direction} if s.direction else {})))
+        for s in shaped_lines
+    )
+    box_w, box_h = text_w + 2 * pad, line_h * len(shaped_lines) + 2 * pad
     img = Image.new("RGBA", (box_w, box_h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     if style.box_color:
         draw.rounded_rectangle([0, 0, box_w - 1, box_h - 1], radius=pad, fill=_hex_rgba(style.box_color))
-    for i, line in enumerate(lines):
-        lw = draw.textlength(line, font=font)
+    for i, s in enumerate(shaped_lines):
+        dir_kw = {"direction": s.direction} if s.direction else {}
+        lw = draw.textlength(s.text, font=font, **dir_kw)
         draw.text(
             ((box_w - lw) / 2, pad + i * line_h),
-            line,
+            s.text,
             font=font,
             fill=_hex_rgba(style.text_color),
             stroke_width=style.stroke_width,
             stroke_fill=_hex_rgba(style.stroke_color),
+            **dir_kw,
         )
     img.save(out, format="PNG")
     x = (width - box_w) // 2
