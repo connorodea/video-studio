@@ -109,13 +109,34 @@ def _entitlement_exempt(path: str) -> bool:
     return False
 
 
+_VIEWER_MUTATION_EXEMPT_PREFIXES = ("/v1/auth/sessions", "/v1/auth/logout")
+_VIEWER_MUTATION_EXEMPT_EXACT = frozenset({"/v1/graphql"})
+
+
+def _viewer_allowed_mutation(path: str) -> bool:
+    if path in _VIEWER_MUTATION_EXEMPT_EXACT:
+        return True
+    return any(path == p or path.startswith(f"{p}/") for p in _VIEWER_MUTATION_EXEMPT_PREFIXES)
+
+
+def _require_owner_role(request: Request) -> None:
+    if getattr(request.state, "role", "owner") != "owner":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "owner role required for this action")
+
+
 def current_tenant(
     request: Request, db: DbSession, authorization: Annotated[str | None, Header(include_in_schema=False)] = None
 ) -> uuid.UUID:
-    from video_studio.auth import SESSION_COOKIE_NAME, lookup_active_session, verify_cookie_csrf
+    from video_studio.auth import (
+        SESSION_COOKIE_NAME,
+        lookup_active_session,
+        resolve_session_role,
+        verify_cookie_csrf,
+    )
 
     tenant_id: uuid.UUID
     rl_subject: str
+    role: str = "owner"
 
     if authorization and authorization.startswith("Bearer "):
         key = db.execute(
@@ -124,6 +145,10 @@ def current_tenant(
         if key is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid API key", headers={"WWW-Authenticate": "Bearer"})
         request.state.api_key_id = key.id  # GET /v1/keys marks it "current"; revoking it needs confirm_self
+        if key.user_id is not None:
+            request.state.user_id = key.user_id
+        role = key.role or "owner"
+        request.state.role = role
         tenant_id = key.tenant_id
         rl_subject = str(key.id)
     elif raw_session := request.cookies.get(SESSION_COOKIE_NAME):
@@ -131,8 +156,13 @@ def current_tenant(
         sess = lookup_active_session(db, raw_session)
         if sess is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or expired session")
+        resolved_role = resolve_session_role(db, sess)
+        if resolved_role is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or expired session")
         request.state.session_id = sess.id
         request.state.user_id = sess.user_id
+        request.state.role = resolved_role
+        role = resolved_role
         tenant_id = sess.tenant_id
         rl_subject = f"sess:{sess.id}"
     else:
@@ -158,6 +188,10 @@ def current_tenant(
                     "X-RateLimit-Consumed": str(LIMITS[kind].capacity - verdict.remaining),
                 },
             )
+
+    if role == "viewer" and request.method.upper() not in ("GET", "HEAD", "OPTIONS"):
+        if not _viewer_allowed_mutation(request.url.path):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "viewer role is read-only")
 
     if not _entitlement_exempt(request.url.path):
         tenant = db.get(Tenant, tenant_id)
@@ -238,6 +272,7 @@ def list_keys(tenant_id: TenantId, request: Request, db: DbSession) -> list[ApiK
 def create_key(tenant_id: TenantId, request: Request, db: DbSession) -> ApiKeyCreated:
     from video_studio.db import create_api_key
 
+    _require_owner_role(request)
     _lock_tenant(db, tenant_id, request)
     if _active_keys(db, tenant_id) >= MAX_ACTIVE_KEYS:
         raise HTTPException(
@@ -257,6 +292,7 @@ def revoke_key(
     db: DbSession,
     confirm_self: Annotated[bool, Query(description="required to revoke the key this request uses")] = False,
 ) -> ApiKeyOut:
+    _require_owner_role(request)
     _lock_tenant(db, tenant_id, request)
     key = db.execute(
         select(ApiKey)
@@ -287,6 +323,7 @@ def revoke_key(
 def rotate_key(tenant_id: TenantId, key_id: uuid.UUID, request: Request, db: DbSession) -> ApiKeyCreated:
     from video_studio.db import create_api_key
 
+    _require_owner_role(request)
     _lock_tenant(db, tenant_id, request)
     key = db.execute(
         select(ApiKey)
@@ -2658,8 +2695,10 @@ def billing_status(tenant_id: TenantId, db: DbSession) -> dict:
 
 
 @app.post("/v1/billing/checkout")
-def billing_checkout(body: CheckoutRequest, tenant_id: TenantId, db: DbSession) -> dict:
+def billing_checkout(body: CheckoutRequest, tenant_id: TenantId, request: Request, db: DbSession) -> dict:
     from video_studio.billing import BillingError, resolve_plan_price_id
+
+    _require_owner_role(request)
 
     stripe = _stripe()
     tenant = db.get(Tenant, tenant_id)
@@ -2686,8 +2725,10 @@ def billing_checkout(body: CheckoutRequest, tenant_id: TenantId, db: DbSession) 
 
 
 @app.post("/v1/billing/portal")
-def billing_portal(tenant_id: TenantId, db: DbSession) -> dict:
+def billing_portal(tenant_id: TenantId, request: Request, db: DbSession) -> dict:
     from video_studio.billing import BillingError
+
+    _require_owner_role(request)
 
     stripe = _stripe()
     tenant = db.get(Tenant, tenant_id)
@@ -3340,6 +3381,7 @@ from video_studio.spend_api import router as _spend_router  # noqa: E402
 from video_studio.studio.drive_put import router as _drive_put_router  # noqa: E402
 from video_studio.studio_api import router as _studio_router  # noqa: E402
 from video_studio.studio_workflow_api import router as _studio_workflow_router  # noqa: E402
+from video_studio.team_api import router as _team_router  # noqa: E402
 from video_studio.tools_api import router as _tools_router  # noqa: E402
 from video_studio.transcript_cuts_api import build_router as _transcript_cuts_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
@@ -3355,6 +3397,7 @@ app.include_router(_media_library_router)
 app.include_router(_broll_router())
 app.include_router(_auth_router)
 app.include_router(_brand_kit_router)
+app.include_router(_team_router)
 app.include_router(_creative_element_router)
 app.include_router(_creative_batch_router)
 app.include_router(_creative_render_router)

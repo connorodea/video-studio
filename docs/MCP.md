@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **260 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **271 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -433,12 +433,28 @@ The server registers **260 tools** (expanded from the original 46). Every REST r
 | `POST /v1/broll/jobs` | `create_broll_job` | Covered |
 | `GET /v1/broll/jobs/{job_id}/manifest` | `get_broll_manifest` | Covered |
 
+### Team Workspaces, Invites, Server-Side Sessions & OIDC SSO
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/team/workspace` | `get_team_workspace` | Covered |
+| `GET /v1/team/members` | `list_team_members` | Covered |
+| `GET /v1/team/members/{user_id}` | `get_team_member` | Covered |
+| `PATCH /v1/team/members/{user_id}` | `update_team_member_role` | Covered |
+| `DELETE /v1/team/members/{user_id}` | `remove_team_member` | Covered |
+| `GET /v1/team/invites` | `list_team_invites` | Covered |
+| `GET /v1/team/invites/{invite_id}` | `get_team_invite` | Covered |
+| `DELETE /v1/team/invites/{invite_id}` | `revoke_team_invite` | Covered |
+| `GET /v1/auth/sessions` | `list_auth_sessions` | Covered |
+| `DELETE /v1/auth/sessions/{session_id}` | `revoke_auth_session` | Covered |
+| `GET /v1/team/sso/oidc` | `get_team_oidc_config` | Covered |
+
 ### Intentionally Excluded Routes
 
 | Route family | Reason excluded from MCP |
 |---|---|
 | `PUT/DELETE /v1/channels/{id}/platforms/{platform}` | Connecting a TikTok or Instagram token is credential management: use `video-studio social accounts connect --token-file` (the token never goes through an agent or argv). |
-| `POST/GET /v1/keys*`, `POST /v1/webhooks/secret`, `PUT/DELETE /v1/channels/{id}/credential`, `GET/PUT/DELETE/POST /v1/integrations/voicebox*` | Credential, secret, and OAuth token management stays on the CLI (`video-studio keys`, `video-studio webhooks`, `video-studio youtube login`) and dashboard so agents cannot mint, rotate, or exfiltrate secrets. |
+| `POST/GET /v1/keys*`, `POST /v1/webhooks/secret`, `PUT/DELETE /v1/channels/{id}/credential`, `GET/PUT/DELETE/POST /v1/integrations/voicebox*`, `POST /v1/team/invites`, `POST /v1/auth/invites/accept`, `POST /v1/auth/sessions*`, `PUT/DELETE /v1/team/sso/oidc`, `POST /v1/auth/oidc/{slug}/*` | Credential, secret, invite-token, session-cookie, and OAuth/OIDC client-secret management stays on the CLI (`video-studio keys`, `video-studio team`, `video-studio webhooks`, `video-studio youtube login`) and dashboard so agents cannot mint, rotate, or exfiltrate secrets or session tokens. |
 | `POST /v1/billing/checkout`, `POST /v1/billing/portal`, `POST /v1/billing/webhook` | Human subscription checkout and Stripe inbound webhook surface. |
 | `GET /v1/media/{token}`, `GET /v1/voices/{id}/preview`, `GET /v1/caption-styles/{id}/preview.png`, `GET /v1/studio/.../previews/...`, `PUT /v1/studio/...` signed direct PUT routes | Binary media streaming and signed upload/download URLs (use `download_job_files`, `upload_media`, or `upload_file` instead). |
 | `/v1/descript/*`, `/v1/studio/drive-media/*`, `/v1/studio/project-folders/*`, `/v1/studio/published/*`, `/v1/studio/shared/*` | Descript-compatible adapter and public share-page endpoints; MCP agents use native Studio tools directly. |

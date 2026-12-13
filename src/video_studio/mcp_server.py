@@ -3525,6 +3525,77 @@ def build_server(
         """Read every B-roll asset inserted into a finished job, including layout, SHA-256, and provenance."""
         return make_client().broll_manifest(_validate_uuid(job_id, "job_id"))
 
+    # ---------- team workspaces, members, invites, sessions, OIDC SSO ----------
+
+    @server.tool()
+    def get_team_workspace() -> dict:
+        """Get current workspace summary: role, member/invite/session counts, and OIDC status."""
+        return make_client().team_workspace()
+
+    @server.tool()
+    def list_team_members() -> list[dict]:
+        """List all members and roles in the current workspace (GET /v1/team/members)."""
+        return make_client().team_members()
+
+    @server.tool()
+    def get_team_member(user_id: str) -> dict:
+        """Get one member of the current workspace by user UUID (GET /v1/team/members/{user_id})."""
+        return make_client().team_member(_validate_uuid(user_id, "user_id"))
+
+    @server.tool()
+    def update_team_member_role(
+        user_id: str,
+        role: Literal["owner", "editor", "viewer"] | None = None,
+        display_name: Annotated[str, Field(max_length=200)] | None = None,
+    ) -> dict:
+        """Update a workspace member's role or display name (owner only; PATCH /v1/team/members/{user_id})."""
+        return make_client().update_team_member(
+            _validate_uuid(user_id, "user_id"),
+            role=role,
+            display_name=display_name,
+        )
+
+    @server.tool()
+    def remove_team_member(user_id: str) -> dict:
+        """Remove a workspace member and revoke their sessions (owner only)."""
+        return make_client().remove_team_member(_validate_uuid(user_id, "user_id"))
+
+    @server.tool()
+    def list_team_invites(
+        status: Literal["pending", "accepted", "revoked", "expired"] | None = None,
+    ) -> list[dict]:
+        """List workspace email invites (owner only; GET /v1/team/invites)."""
+        return make_client().team_invites(status=status)
+
+    @server.tool()
+    def get_team_invite(invite_id: str) -> dict:
+        """Get one workspace email invite by UUID (owner only; GET /v1/team/invites/{invite_id})."""
+        return make_client().team_invite(_validate_uuid(invite_id, "invite_id"))
+
+    @server.tool()
+    def revoke_team_invite(invite_id: str) -> dict:
+        """Revoke a pending workspace invite (owner only; DELETE /v1/team/invites/{invite_id})."""
+        return make_client().revoke_team_invite(_validate_uuid(invite_id, "invite_id"))
+
+    @server.tool()
+    def list_auth_sessions(
+        user_id: str | None = None,
+        include_revoked: bool = False,
+    ) -> list[dict]:
+        """List active server-side sessions in the current workspace (GET /v1/auth/sessions)."""
+        uid = _validate_uuid(user_id, "user_id") if user_id is not None else None
+        return make_client().auth_sessions(user_id=uid, include_revoked=include_revoked)
+
+    @server.tool()
+    def revoke_auth_session(session_id: str) -> dict:
+        """Revoke a server-side session by UUID (DELETE /v1/auth/sessions/{session_id})."""
+        return make_client().revoke_auth_session(_validate_uuid(session_id, "session_id"))
+
+    @server.tool()
+    def get_team_oidc_config() -> dict:
+        """Read this workspace's OIDC SSO configuration without secrets (owner only; GET /v1/team/sso/oidc)."""
+        return make_client().team_oidc_config()
+
     return server
 
 

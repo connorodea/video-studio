@@ -3724,3 +3724,133 @@ Responses: `202` — `JobOut`; `404` — unknown, deleted, or cross-tenant `uplo
 Inspect every B-roll asset inserted into a succeeded tenant-owned job (`broll_compose` or upload captioning job), including timestamps, normalized and requested layouts, SHA-256 digest, and timeline `provenance` (`source`, `license`, `author`, `url`, `upload_id`).
 
 Responses: `200` — `BrollManifestOut`; `404` — unknown job, cross-tenant job, or job without a B-roll manifest; `409` — job has not succeeded yet.
+
+## Team workspaces, roles, invites, server-side sessions, and OIDC SSO
+
+Workspaces support role-based access control (`owner`, `editor`, `viewer`), single-use email invitations, server-side `vs_session` browser sessions (replacing raw API-key cookies), multi-workspace switching, and OIDC SSO for the `business` plan. Another tenant's member, invite, session, or OIDC configuration always returns `404`.
+
+### `GET /v1/team/workspace`
+
+Return a live summary for the authenticated workspace: `tenant_id`, `name`, `plan`, `billing_status`, caller `role`, `member_count`, `pending_invite_count`, `active_session_count`, `oidc_configured`, `oidc_enabled`, and `oidc_slug`.
+
+Responses: `200` — `TeamWorkspaceOut`.
+
+### `GET /v1/team/members`
+
+List all members of the authenticated workspace with their `role` (`owner`, `editor`, `viewer`), email verification state, and display name. Accessible to `owner`, `editor`, and `viewer`.
+
+Responses: `200` — array of `TeamMemberOut`.
+
+### `GET /v1/team/members/{user_id}`
+
+Fetch one workspace member by user UUID (`404` for unknown or cross-tenant users).
+
+Responses: `200` — `TeamMemberOut`; `404` — member not found.
+
+### `PATCH /v1/team/members/{user_id}`
+
+Update a workspace member's `role` (`owner`, `editor`, `viewer`) and/or `display_name`. Requires `owner` role (`403` otherwise). Refuses demoting the workspace's last owner (`409`).
+
+Responses: `200` — `TeamMemberOut`; `403` — not an owner; `404` — unknown or cross-tenant member; `409` — last owner guard; `422` — validation error.
+
+### `DELETE /v1/team/members/{user_id}`
+
+Remove a member from the workspace and immediately revoke all their server-side sessions and user-scoped API keys in this tenant. Requires `owner` role (`403` otherwise). Refuses removing the workspace's last owner (`409`).
+
+Responses: `200` — removed `TeamMemberOut`; `403` — not an owner; `404` — unknown or cross-tenant member; `409` — last owner guard.
+
+### `POST /v1/team/invites`
+
+Create a single-use, expiring email invitation (`email`, `role` defaulting to `"editor"`, `expires_in_hours` 1–336 defaulting to 168) and send the invite link in the background via Resend when configured. Only the SHA-256 hash of `invite_token` (`vsi_...`) is stored; the raw token is returned once in the `201` response. Requires `owner` role.
+
+Responses: `201` — `TeamInviteCreatedOut`; `403` — not an owner; `409` — user already a member or pending invite already exists; `422` — invalid email/role; `429` — pending invite cap or rate limit reached.
+
+### `GET /v1/team/invites`
+
+List invitations for the authenticated workspace (optional `?status=pending|accepted|revoked|expired`). Never exposes raw tokens or token hashes. Requires `owner` role.
+
+Responses: `200` — array of `TeamInviteOut`; `403` — not an owner.
+
+### `GET /v1/team/invites/{invite_id}`
+
+Inspect one invitation owned by the authenticated workspace (`404` for unknown or cross-tenant invites). Requires `owner` role.
+
+Responses: `200` — `TeamInviteOut`; `403` — not an owner; `404` — invite not found.
+
+### `DELETE /v1/team/invites/{invite_id}`
+
+Revoke a pending invitation owned by the authenticated workspace (`409` if already accepted, `404` if unknown or cross-tenant). Requires `owner` role.
+
+Responses: `200` — revoked `TeamInviteOut`; `403` — not an owner; `404` — invite not found; `409` — invite already accepted.
+
+### `POST /v1/auth/invites/accept`
+
+Unauthenticated single-use signed-token endpoint (IP rate-limited). Atomically consumes `token`, creates or attaches the user's `WorkspaceMembership` with the invite's role, sets an `HttpOnly` server-side `vs_session` cookie (clearing any legacy `vs_key` cookie), and optionally mints a role-scoped CLI API key when `mint_api_key: true`. New accounts require `password` (8–128 chars); existing accounts must prove ownership with their password or active session cookie.
+
+Responses: `200` — auth payload with `role` and `session_id`; `400` — invalid, expired, revoked, or already-used invite token; `401` — missing/wrong password for existing account; `422` — missing/invalid password for new account.
+
+### `POST /v1/auth/sessions`
+
+Exchange an authenticated Bearer API key or existing session for a server-side `vs_session` cookie (stored as SHA-256 hash in `user_sessions`), clearing any legacy `vs_key` cookie. Sessions created from an API key are automatically invalidated if that API key is revoked.
+
+Responses: `201` — `AuthSessionOut` (plus `Set-Cookie: vs_session=...`).
+
+### `GET /v1/auth/sessions`
+
+List server-side sessions for the authenticated workspace (optional `?user_id=<uuid>&include_revoked=false`). Owners see all tenant sessions; editors and viewers see only their own sessions. Never returns raw tokens or hashes.
+
+Responses: `200` — array of `AuthSessionOut`.
+
+### `DELETE /v1/auth/sessions/{session_id}`
+
+Revoke one server-side session in the authenticated workspace (`404` for unknown, cross-tenant, or another user's session when called by a non-owner). Clears the `vs_session` cookie if revoking the calling session.
+
+Responses: `200` — revoked `AuthSessionOut`; `404` — session not found.
+
+### `POST /v1/auth/sessions/revoke-all`
+
+Revoke all active server-side sessions for the calling user, or (for `owner` callers) for a specific `user_id` or the entire workspace (`all_tenant: true`). Clears `vs_session` if the calling session was revoked.
+
+Responses: `200` — `{"ok": true, "revoked": <int>}`; `403` — non-owner requesting tenant-wide or another user's revocation.
+
+### `POST /v1/auth/sessions/switch`
+
+Switch an authenticated multi-workspace user to another tenant workspace (`{"tenant_id": "<uuid>"}`) they belong to, rotating the server-side `vs_session` cookie and updating the active `role`. Returns `404` if the user is not a member of the target tenant.
+
+Responses: `200` — auth payload for the target workspace; `400` — non-user API-key caller; `404` — target workspace not found or not a member.
+
+### `GET /v1/auth/workspaces`
+
+List every workspace the authenticated user belongs to with their role and `current: true` on the active workspace.
+
+Responses: `200` — array of `AuthWorkspaceOut`.
+
+### `GET /v1/team/sso/oidc`
+
+Read the authenticated workspace's OIDC SSO configuration (`404` when unconfigured). Never returns `client_secret`; reports `has_client_secret` and `callback_url`. Requires `owner` role.
+
+Responses: `200` — `OidcConfigOut`; `403` — not an owner; `404` — OIDC SSO not configured.
+
+### `PUT /v1/team/sso/oidc`
+
+Create or update the authenticated workspace's OIDC SSO provider configuration. Requires `owner` role and the `business` plan (`403` on `free` or `pro`). Validates `issuer` and optional endpoints as public HTTPS URLs via `netguard`, seals `client_secret` at rest with `tenant_secrets.seal`, and enforces unique `slug`.
+
+Responses: `200` — `OidcConfigOut`; `403` — not an owner or not on the `business` plan; `409` — slug already in use; `422` — invalid URL/SSRF, slug, scopes, or allowed domains.
+
+### `DELETE /v1/team/sso/oidc`
+
+Delete the authenticated workspace's OIDC SSO configuration (`404` if not configured). Requires `owner` role.
+
+Responses: `204`; `403` — not an owner; `404` — OIDC SSO not configured.
+
+### `POST /v1/auth/oidc/{slug}/start`
+
+Public IP-rate-limited route to initiate an OIDC PKCE (`S256`) authorization-code login flow for an enabled `business`-plan workspace. Performs OIDC discovery when endpoints are not explicitly configured, stores a short-lived single-use `OidcAuthState` (`state_hash`, `nonce`, `code_verifier`), and returns `authorization_url`, `state`, and `expires_at`.
+
+Responses: `200` — `OidcStartOut`; `402` — workspace subscription inactive; `403` — workspace not on `business` plan; `404` — unknown or disabled SSO slug; `502` — discovery error.
+
+### `POST /v1/auth/oidc/{slug}/callback`
+
+Public IP-rate-limited route to complete an OIDC PKCE callback (`code`, `state`, optional `mint_api_key`). Atomically consumes `OidcAuthState`, exchanges `code` + `code_verifier` at the IdP's `token_endpoint`, cryptographically verifies the RS256/384/512 or ES256/384/512 `id_token` signature against the IdP's JWKS and validates `iss`, `aud`/`azp`, `exp`, `nonce`, `email_verified`, and `allowed_domains`, provisions or attaches the workspace member, and sets a server-side `vs_session` cookie.
+
+Responses: `200` — auth payload (`auth_method: "oidc"`); `400` — invalid/expired/replayed state; `401` — invalid token/signature/claims; `402` — inactive subscription; `403` — non-business plan, unverified email, disallowed domain, or `auto_provision: false`; `404` — unknown/disabled SSO slug; `502` — IdP error.

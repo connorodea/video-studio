@@ -200,6 +200,11 @@ BROLL_TOOLS = {
     "create_broll_job",
     "get_broll_manifest",
 }
+TEAM_TOOLS = {
+    "get_team_workspace", "list_team_members", "get_team_member", "update_team_member_role",
+    "remove_team_member", "list_team_invites", "get_team_invite", "revoke_team_invite",
+    "list_auth_sessions", "revoke_auth_session", "get_team_oidc_config",
+}  # fmt: skip
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -222,6 +227,7 @@ TOOLS = (
     | TRANSCRIPT_CUT_TOOLS
     | BRAND_KIT_TOOLS
     | BROLL_TOOLS
+    | TEAM_TOOLS
 )
 
 

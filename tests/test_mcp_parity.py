@@ -912,6 +912,14 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("plan_broll_inserts", {}, "upload_id"),
         ("create_broll_job", {}, "upload_id"),
         ("get_broll_manifest", {}, "job_id"),
+        # Team workspaces, invites, and server-side sessions
+        ("get_team_member", {}, "user_id"),
+        ("update_team_member_role", {"role": "editor"}, "user_id"),
+        ("remove_team_member", {}, "user_id"),
+        ("get_team_invite", {}, "invite_id"),
+        ("revoke_team_invite", {}, "invite_id"),
+        ("list_auth_sessions", {}, "user_id"),
+        ("revoke_auth_session", {}, "session_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

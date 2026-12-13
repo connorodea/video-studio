@@ -135,6 +135,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "signup": "ACCOUNT",
     "logout": "ACCOUNT",
     "auth": "ACCOUNT",
+    "team": "ACCOUNT",
     "account": "ACCOUNT",
     "keys": "ACCOUNT",
     "billing": "ACCOUNT",
@@ -158,6 +159,8 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
         "video-studio login                                        # Interactive login prompt",
         "video-studio login --url https://api.example.com --key <k> # Non-interactive login",
     ),
+    "team invites create": ("video-studio team invites create --email dev@acme.com --role editor --json",),
+    "team sso set": ("video-studio team sso set --slug acme --issuer https://idp.acme.com --client-id vs --json",),
     "make": (
         'video-studio make "How ocean tides work"                  # Render, watch, and download',
         'video-studio make "How ocean tides work" --no-wait --json # Queue and return job JSON',
