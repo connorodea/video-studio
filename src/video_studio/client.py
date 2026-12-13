@@ -885,3 +885,25 @@ class Client:
 
     def agent_read_alert(self, alert_id: str) -> dict:
         return self._check(self.http.post(f"/v1/agent/alerts/{quote(alert_id, safe='')}/read"))
+
+    def benchmark_render(
+        self,
+        *,
+        width: int = 1080,
+        height: int = 1920,
+        fps: int = 30,
+        duration_s: float = 10.0,
+        chunk_frames: int = 90,
+        concurrency: int = 4,
+        verify_hashes: bool = True,
+    ) -> dict:
+        body = {
+            "width": width,
+            "height": height,
+            "fps": fps,
+            "duration_s": duration_s,
+            "chunk_frames": chunk_frames,
+            "concurrency": concurrency,
+            "verify_hashes": verify_hashes,
+        }
+        return self._check(self.http.post("/v1/creative/renders/benchmark", json=body, timeout=300))

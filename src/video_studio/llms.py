@@ -17,6 +17,7 @@ Requests and responses are JSON. A 429 carries Retry-After. Another tenant's res
 3. GET /v1/jobs/{{id}}/files returns download links for the video and its captions.
 
 Options: GET /v1/templates, GET /v1/voices, GET /v1/visuals, GET /v1/transitions, GET /v1/caption-styles.
+Creative renders: POST /v1/creative/renders (supports optional `chunk_frames` and `concurrency` for deterministic parallel chunk rendering) and POST /v1/creative/renders/benchmark (`video-studio renders benchmark --json`).
 Review a script first: POST /v1/drafts, PATCH /v1/drafts/{{id}}, POST /v1/drafts/{{id}}/render.
 Caption your own video: POST /v1/uploads, then POST /v1/jobs with source_upload_id.
 
