@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **423** `video-studio` commands.
+Auto-generated reference for all **438** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -87,6 +87,7 @@ Global flags work both before and after any subcommand.
 | [`film`](#film) | 18 | No-voiceover animated films: styles, ideas, plan, approve, render, export |
 | [`fish-agent`](#fish-agent) | 11 | Fish Audio WhatsApp Voice Agent (docs/FISH_WHATSAPP_AGENT.md): setup, status, bind-whatsapp |
 | [`fonts`](#fonts) | 4 | Your caption fonts: list, upload (TTF/OTF), show or delete |
+| [`gdrive`](#gdrive) | 15 | Least-privilege Google Drive watched-folder automation (drive.file scope only) |
 | [`graphql`](#graphql) | 1 | Run a GraphQL query or mutation via POST /v1/graphql |
 | [`illustrated`](#illustrated) | 9 | 16:9 illustrated-explainer template: plan, validate, check, render |
 | [`ingest`](#ingest) | 1 | Ingest media transforms: transcode uploads or HTTPS sources into CFR proxies, WAV audio, and sprites |
@@ -3120,6 +3121,228 @@ video-studio fonts upload input.mp4 --license "Commercial license" --json
 | `file` | `string` | yes | — | — | .ttf or .otf file |
 | `--license` | `string` | yes | — | — | your statement that you may use this font in videos |
 | `--name` | `string` | no | — | — | display name (default: the font's family) |
+
+
+## gdrive
+
+Least-privilege Google Drive watched-folder automation (drive.file scope only)
+
+### `video-studio gdrive authorize-url`
+
+Build a PKCE S256 Google OAuth authorize URL locked to drive.file
+
+```bash
+video-studio gdrive authorize-url --client-id <client-id> --redirect-uri <redirect-uri> --state <state> --code-challenge <code-challenge> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--client-id` | `string` | yes | — | — | Google OAuth client ID |
+| `--redirect-uri` | `string` | yes | — | — | HTTPS OAuth redirect URI |
+| `--state` | `string` | yes | — | — | CSRF state token |
+| `--code-challenge` | `string` | yes | — | — | PKCE S256 code challenge |
+| `--scope` | `string` | no | — | — | OAuth scope (repeatable; must include drive.file only) |
+| `--access-type` | `string` | no | `offline` | `offline`, `online` | OAuth access_type |
+| `--prompt` | `string` | no | `consent` | — | OAuth prompt parameter |
+
+### `video-studio gdrive connections create`
+
+Save a tenant-supplied Google Drive OAuth connection
+
+```bash
+video-studio gdrive connections create --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--token-file` | `string` | no | — | — | Path to file containing the OAuth access token |
+| `--token-stdin` | `boolean` | no | `false` | — | Read OAuth access token from stdin |
+| `--refresh-token-file` | `string` | no | — | — | Optional path to file containing the refresh token |
+| `--email` | `string` | no | — | — | Optional Google account email for display |
+| `--scope` | `string` | no | — | — | Granted OAuth scope (repeatable; drive.file only) |
+| `--connection-id` | `string` | no | — | — | Optional explicit connection ID |
+| `--verify-remote-scopes` | `boolean` | no | `false` | — | Verify granted scopes live against Google OAuth tokeninfo before saving |
+
+### `video-studio gdrive connections delete`
+
+Delete a Google Drive connection and cascading watches
+
+```bash
+video-studio gdrive connections delete <connection-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `connection_id` | `string` | yes | — | — | Connection ID |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Skip delete confirmation prompt |
+
+### `video-studio gdrive connections list`
+
+List this tenant's Google Drive connections (no tokens)
+
+```bash
+video-studio gdrive connections list --json
+```
+
+No command-specific arguments.
+
+### `video-studio gdrive connections show`
+
+Show one Google Drive connection
+
+```bash
+video-studio gdrive connections show <connection-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `connection_id` | `string` | yes | — | — | Connection ID |
+
+### `video-studio gdrive connections update`
+
+Rotate OAuth tokens for a Google Drive connection
+
+```bash
+video-studio gdrive connections update <connection-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `connection_id` | `string` | yes | — | — | Connection ID |
+| `--token-file` | `string` | no | — | — | Path to file containing the new OAuth access token |
+| `--token-stdin` | `boolean` | no | `false` | — | Read new OAuth access token from stdin |
+| `--refresh-token-file` | `string` | no | — | — | Optional path to file containing a new refresh token |
+| `--scope` | `string` | no | — | — | Granted OAuth scope (repeatable; drive.file only) |
+| `--verify-remote-scopes` | `boolean` | no | `false` | — | Verify granted scopes live against Google OAuth tokeninfo before updating |
+
+### `video-studio gdrive items list`
+
+List Google Drive sync items
+
+```bash
+video-studio gdrive items list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--watch-id` | `string` | no | — | — | Filter items by watch ID |
+
+### `video-studio gdrive items show`
+
+Show one Google Drive sync item
+
+```bash
+video-studio gdrive items show <item-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `item_id` | `string` | yes | — | — | Sync item ID |
+
+### `video-studio gdrive items writeback`
+
+Upload a succeeded job's outputs into the watched Drive output folder
+
+```bash
+video-studio gdrive items writeback <item-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `item_id` | `string` | yes | — | — | Sync item ID |
+| `--approve` | `boolean` | no | `false` | — | Explicitly approve writing outputs to Google Drive |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Non-interactive approval for Drive writeback |
+| `--no-captions` | `boolean` | no | `false` | — | Skip uploading captions.srt alongside output.mp4 |
+| `--include-manifest` | `boolean` | no | `false` | — | Also upload a provenance manifest JSON file |
+| `--verify-remote-scopes` | `boolean` | no | `false` | — | Verify granted scopes live against Google tokeninfo before upload |
+
+### `video-studio gdrive watches create`
+
+Create a watched input/output Google Drive folder pair
+
+```bash
+video-studio gdrive watches create --connection-id <connection-id> --input-folder <input-folder> --output-folder <output-folder> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--connection-id` | `string` | yes | — | — | Owned Drive connection ID |
+| `--input-folder` | `string` | yes | — | — | Input Google Drive folder ID |
+| `--output-folder` | `string` | yes | — | — | Output Google Drive folder ID (must differ from input) |
+| `--name` | `string` | no | `Drive Watch` | — | Display name for the watch |
+| `--template` | `string` | no | `bold` | — | Render template name |
+| `--voice` | `string` | no | — | — | Optional voice ID |
+| `--clips` | `integer` | no | `3` | — | Number of clips per video (1..10) |
+
+### `video-studio gdrive watches delete`
+
+Delete a watched Google Drive folder pair
+
+```bash
+video-studio gdrive watches delete <watch-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `watch_id` | `string` | yes | — | — | Watch ID |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Skip delete confirmation prompt |
+
+### `video-studio gdrive watches list`
+
+List this tenant's watched Google Drive folder pairs
+
+```bash
+video-studio gdrive watches list --json
+```
+
+No command-specific arguments.
+
+### `video-studio gdrive watches show`
+
+Show one watched Google Drive folder pair
+
+```bash
+video-studio gdrive watches show <watch-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `watch_id` | `string` | yes | — | — | Watch ID |
+
+### `video-studio gdrive watches sync`
+
+Poll a watched Drive input folder and queue jobs for new videos
+
+```bash
+video-studio gdrive watches sync <watch-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `watch_id` | `string` | yes | — | — | Watch ID |
+| `--verify-remote-scopes` | `boolean` | no | `false` | — | Verify granted scopes live against Google tokeninfo before polling |
+| `--license-basis` | `string` | no | `customer-owned` | `customer-owned`, `cleared-commercial-license`, `public-domain` | Rights basis attested for ingested videos |
+| `--attested-by` | `string` | no | — | — | Human or principal attesting rights |
+| `--no-rights-attestation` | `boolean` | no | `false` | — | Send rights_attested=false (rejected by the server with 422) |
+
+### `video-studio gdrive watches update`
+
+Update settings or paused state on a folder watch
+
+```bash
+video-studio gdrive watches update <watch-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `watch_id` | `string` | yes | — | — | Watch ID |
+| `--name` | `string` | no | — | — | New watch display name |
+| `--template` | `string` | no | — | — | New render template name |
+| `--voice` | `string` | no | — | — | New voice ID |
+| `--clear-voice` | `boolean` | no | `false` | — | Reset voice to default |
+| `--clips` | `integer` | no | — | — | New clip count (1..10) |
+| `--pause` | `boolean` | no | — | — | Pause polling |
+| `--resume` | `boolean` | no | `true` | — | Resume polling |
 
 
 ## graphql

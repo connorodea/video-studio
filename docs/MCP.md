@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **242 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **253 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -411,10 +411,27 @@ The server registers **242 tools** (expanded from the original 46). Every REST r
 | `PUT /v1/brand-kits/{kit_id}/intro` | `upload_brand_kit_intro` | Covered |
 | `PUT /v1/brand-kits/{kit_id}/outro` | `upload_brand_kit_outro` | Covered |
 
+### Google Drive Folder Automation (`drive.file` scope)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/gdrive/connections` | `list_gdrive_connections` | Covered (metadata only, no tokens) |
+| `GET /v1/gdrive/connections/{connection_id}` | `get_gdrive_connection` | Covered (metadata only, no tokens) |
+| `GET /v1/gdrive/watches` | `list_gdrive_watches` | Covered |
+| `GET /v1/gdrive/watches/{watch_id}` | `get_gdrive_watch` | Covered |
+| `POST /v1/gdrive/watches` | `create_gdrive_watch` | Covered |
+| `PATCH /v1/gdrive/watches/{watch_id}` | `update_gdrive_watch` | Covered |
+| `DELETE /v1/gdrive/watches/{watch_id}` | `delete_gdrive_watch` | Covered |
+| `POST /v1/gdrive/watches/{watch_id}/sync` | `sync_gdrive_watch` | Covered |
+| `GET /v1/gdrive/items` | `list_gdrive_items` | Covered |
+| `GET /v1/gdrive/items/{item_id}` | `get_gdrive_item` | Covered |
+| `POST /v1/gdrive/items/{item_id}/writeback` | `writeback_gdrive_item` | Covered (requires `approved=true`) |
+
 ### Intentionally Excluded Routes
 
 | Route family | Reason excluded from MCP |
 |---|---|
+| `POST /v1/gdrive/oauth/authorize-url`, `POST/PATCH/DELETE /v1/gdrive/connections*` | OAuth token credential management stays on the CLI (`video-studio gdrive connections create --token-file`) and dashboard so agents never handle raw OAuth tokens. |
 | `PUT/DELETE /v1/channels/{id}/platforms/{platform}` | Connecting a TikTok or Instagram token is credential management: use `video-studio social accounts connect --token-file` (the token never goes through an agent or argv). |
 | `POST/GET /v1/keys*`, `POST /v1/webhooks/secret`, `PUT/DELETE /v1/channels/{id}/credential`, `GET/PUT/DELETE/POST /v1/integrations/voicebox*` | Credential, secret, and OAuth token management stays on the CLI (`video-studio keys`, `video-studio webhooks`, `video-studio youtube login`) and dashboard so agents cannot mint, rotate, or exfiltrate secrets. |
 | `POST /v1/billing/checkout`, `POST /v1/billing/portal`, `POST /v1/billing/webhook` | Human subscription checkout and Stripe inbound webhook surface. |

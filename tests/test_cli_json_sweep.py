@@ -1155,6 +1155,162 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             },
         )
 
+    # Google Drive folder automation (VS-09-004)
+    if path == "/v1/gdrive/oauth/authorize-url":
+        return httpx.Response(
+            200,
+            json={
+                "authorize_url": "https://accounts.google.com/o/oauth2/v2/auth?scope=drive.file",
+                "scopes": ["https://www.googleapis.com/auth/drive.file"],
+            },
+        )
+    if path == "/v1/gdrive/connections":
+        gconn = {
+            "connection_id": "gconn_1234567890abcdef",
+            "tenant_id": "11111111-1111-4111-8111-111111111111",
+            "account_email": "ops@example.com",
+            "granted_scopes": ["https://www.googleapis.com/auth/drive.file"],
+            "has_refresh_token": False,
+            "created_at": "2026-12-13T00:00:00Z",
+            "updated_at": "2026-12-13T00:00:00Z",
+        }
+        return httpx.Response(200 if method == "GET" else 201, json=[gconn] if method == "GET" else gconn)
+    if path.startswith("/v1/gdrive/connections/"):
+        if method == "DELETE":
+            return httpx.Response(200, json={"deleted": True, "connection_id": "gconn_1234567890abcdef"})
+        return httpx.Response(
+            200,
+            json={
+                "connection_id": "gconn_1234567890abcdef",
+                "tenant_id": "11111111-1111-4111-8111-111111111111",
+                "account_email": "ops@example.com",
+                "granted_scopes": ["https://www.googleapis.com/auth/drive.file"],
+                "has_refresh_token": False,
+                "created_at": "2026-12-13T00:00:00Z",
+                "updated_at": "2026-12-13T00:00:00Z",
+            },
+        )
+    if path == "/v1/gdrive/watches":
+        gwatch = {
+            "watch_id": "gwatch_1234567890abcdef",
+            "tenant_id": "11111111-1111-4111-8111-111111111111",
+            "connection_id": "gconn_1234567890abcdef",
+            "name": "Daily Intake",
+            "input_folder_id": "folder_in_001",
+            "output_folder_id": "folder_out_002",
+            "template": "bold",
+            "voice": None,
+            "clips_count": 3,
+            "plan_name": "pro",
+            "paused": False,
+            "last_polled_at": None,
+            "created_at": "2026-12-13T00:00:00Z",
+            "updated_at": "2026-12-13T00:00:00Z",
+        }
+        return httpx.Response(200 if method == "GET" else 201, json=[gwatch] if method == "GET" else gwatch)
+    if path.startswith("/v1/gdrive/watches/") and path.endswith("/sync"):
+        return httpx.Response(
+            200,
+            json={
+                "watch_id": "gwatch_1234567890abcdef",
+                "skipped_paused": False,
+                "discovered_count": 1,
+                "downloaded_count": 1,
+                "jobs_created_count": 1,
+                "duplicates_skipped": 0,
+                "failed_count": 0,
+                "created_job_ids": ["j1"],
+            },
+        )
+    if path.startswith("/v1/gdrive/watches/"):
+        if method == "DELETE":
+            return httpx.Response(200, json={"deleted": True, "watch_id": "gwatch_1234567890abcdef"})
+        return httpx.Response(
+            200,
+            json={
+                "watch_id": "gwatch_1234567890abcdef",
+                "tenant_id": "11111111-1111-4111-8111-111111111111",
+                "connection_id": "gconn_1234567890abcdef",
+                "name": "Daily Intake",
+                "input_folder_id": "folder_in_001",
+                "output_folder_id": "folder_out_002",
+                "template": "bold",
+                "voice": None,
+                "clips_count": 3,
+                "plan_name": "pro",
+                "paused": True,
+                "last_polled_at": None,
+                "created_at": "2026-12-13T00:00:00Z",
+                "updated_at": "2026-12-13T00:00:00Z",
+            },
+        )
+    if path == "/v1/gdrive/items":
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "item_id": "gitem_1234567890abcdef",
+                    "tenant_id": "11111111-1111-4111-8111-111111111111",
+                    "watch_id": "gwatch_1234567890abcdef",
+                    "drive_file_id": "drv_src_001",
+                    "drive_file_name": "clip.mp4",
+                    "mime_type": "video/mp4",
+                    "content_fingerprint": "md5:abc",
+                    "source_size_bytes": 4096,
+                    "source_md5": "abc",
+                    "source_sha256": "a" * 64,
+                    "state": "job_created",
+                    "job_id": "j1",
+                    "output_drive_file_id": None,
+                    "caption_drive_file_id": None,
+                    "manifest_drive_file_id": None,
+                    "output_sha256": None,
+                    "error_message": None,
+                    "created_at": "2026-12-13T00:00:00Z",
+                    "updated_at": "2026-12-13T00:00:00Z",
+                }
+            ],
+        )
+    if path.startswith("/v1/gdrive/items/") and path.endswith("/writeback"):
+        return httpx.Response(
+            200,
+            json={
+                "item_id": "gitem_1234567890abcdef",
+                "watch_id": "gwatch_1234567890abcdef",
+                "job_id": "j1",
+                "output_drive_file_id": "drv_out_001",
+                "caption_drive_file_id": None,
+                "manifest_drive_file_id": None,
+                "output_sha256": "b" * 64,
+                "web_view_link": "https://drive.google.com/file/d/drv_out_001/view",
+            },
+        )
+    if path.startswith("/v1/gdrive/items/"):
+        return httpx.Response(
+            200,
+            json={
+                "item_id": "gitem_1234567890abcdef",
+                "tenant_id": "11111111-1111-4111-8111-111111111111",
+                "watch_id": "gwatch_1234567890abcdef",
+                "drive_file_id": "drv_src_001",
+                "drive_file_name": "clip.mp4",
+                "mime_type": "video/mp4",
+                "content_fingerprint": "md5:abc",
+                "source_size_bytes": 4096,
+                "source_md5": "abc",
+                "source_sha256": "a" * 64,
+                "state": "job_created",
+                "job_id": "j1",
+                "output_drive_file_id": None,
+                "caption_drive_file_id": None,
+                "manifest_drive_file_id": None,
+                "output_sha256": None,
+                "error_message": None,
+                "created_at": "2026-12-13T00:00:00Z",
+                "updated_at": "2026-12-13T00:00:00Z",
+            },
+        )
+
     # Parameterized render templates
     if path == "/v1/render-templates":
         tpl = {
@@ -2107,6 +2263,77 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     (
         "brand-kits delete",
         lambda f: ["brand-kits", "delete", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--yes", "--json"],
+    ),
+    # Google Drive folder automation (VS-09-004)
+    (
+        "gdrive authorize-url",
+        lambda f: [
+            "gdrive",
+            "authorize-url",
+            "--client-id",
+            "cid-1",
+            "--redirect-uri",
+            "https://studio.example.com/cb",
+            "--state",
+            "csrf-1234",
+            "--code-challenge",
+            "challenge-1234",
+            "--json",
+        ],
+    ),
+    ("gdrive connections list", lambda f: ["gdrive", "connections", "list", "--json"]),
+    ("gdrive connections show", lambda f: ["gdrive", "connections", "show", "gconn_1234567890abcdef", "--json"]),
+    (
+        "gdrive connections create",
+        lambda f: ["gdrive", "connections", "create", "--token-file", str(f["token"]), "--json"],
+    ),
+    (
+        "gdrive connections update",
+        lambda f: [
+            "gdrive",
+            "connections",
+            "update",
+            "gconn_1234567890abcdef",
+            "--token-file",
+            str(f["token"]),
+            "--json",
+        ],
+    ),
+    (
+        "gdrive connections delete",
+        lambda f: ["gdrive", "connections", "delete", "gconn_1234567890abcdef", "--yes", "--json"],
+    ),
+    ("gdrive watches list", lambda f: ["gdrive", "watches", "list", "--json"]),
+    ("gdrive watches show", lambda f: ["gdrive", "watches", "show", "gwatch_1234567890abcdef", "--json"]),
+    (
+        "gdrive watches create",
+        lambda f: [
+            "gdrive",
+            "watches",
+            "create",
+            "--connection-id",
+            "gconn_1234567890abcdef",
+            "--input-folder",
+            "folder_in_001",
+            "--output-folder",
+            "folder_out_002",
+            "--json",
+        ],
+    ),
+    (
+        "gdrive watches update",
+        lambda f: ["gdrive", "watches", "update", "gwatch_1234567890abcdef", "--pause", "--json"],
+    ),
+    (
+        "gdrive watches delete",
+        lambda f: ["gdrive", "watches", "delete", "gwatch_1234567890abcdef", "--yes", "--json"],
+    ),
+    ("gdrive watches sync", lambda f: ["gdrive", "watches", "sync", "gwatch_1234567890abcdef", "--json"]),
+    ("gdrive items list", lambda f: ["gdrive", "items", "list", "--json"]),
+    ("gdrive items show", lambda f: ["gdrive", "items", "show", "gitem_1234567890abcdef", "--json"]),
+    (
+        "gdrive items writeback",
+        lambda f: ["gdrive", "items", "writeback", "gitem_1234567890abcdef", "--approve", "--json"],
     ),
 ]
 

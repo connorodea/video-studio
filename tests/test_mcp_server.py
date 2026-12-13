@@ -180,6 +180,11 @@ BRAND_KIT_TOOLS = {
     "delete_brand_kit", "upload_brand_kit_logo", "upload_brand_kit_font", "upload_brand_kit_intro",
     "upload_brand_kit_outro",
 }  # fmt: skip
+GDRIVE_TOOLS = {
+    "list_gdrive_connections", "get_gdrive_connection", "list_gdrive_watches", "get_gdrive_watch",
+    "create_gdrive_watch", "update_gdrive_watch", "delete_gdrive_watch", "sync_gdrive_watch",
+    "list_gdrive_items", "get_gdrive_item", "writeback_gdrive_item",
+}  # fmt: skip
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -201,6 +206,7 @@ TOOLS = (
     | REFRAME_TOOLS
     | TRANSCRIPT_CUT_TOOLS
     | BRAND_KIT_TOOLS
+    | GDRIVE_TOOLS
 )
 
 

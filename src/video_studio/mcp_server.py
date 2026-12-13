@@ -3074,6 +3074,134 @@ def build_server(
             _existing_file(file_path),
         )
 
+    # ---------- Google Drive folder automation (VS-09-004) ----------
+
+    @server.tool()
+    def list_gdrive_connections() -> list[dict]:
+        """List this tenant's Google Drive OAuth connections (metadata only, no tokens; GET /v1/gdrive/connections)."""
+        return make_client().gdrive_connections()
+
+    @server.tool()
+    def get_gdrive_connection(
+        connection_id: Annotated[str, Field(description="Google Drive connection ID.")],
+    ) -> dict:
+        """Fetch one tenant-owned Google Drive OAuth connection (GET /v1/gdrive/connections/{id})."""
+        return make_client().gdrive_connection(_validate_identifier(connection_id, "connection_id"))
+
+    @server.tool()
+    def list_gdrive_watches() -> list[dict]:
+        """List this tenant's watched Google Drive folder pairs (GET /v1/gdrive/watches)."""
+        return make_client().gdrive_watches()
+
+    @server.tool()
+    def get_gdrive_watch(
+        watch_id: Annotated[str, Field(description="Google Drive folder watch ID.")],
+    ) -> dict:
+        """Fetch one watched Google Drive folder pair (GET /v1/gdrive/watches/{id})."""
+        return make_client().gdrive_watch(_validate_identifier(watch_id, "watch_id"))
+
+    @server.tool()
+    def create_gdrive_watch(
+        connection_id: Annotated[str, Field(description="Owned Google Drive connection ID (drive.file scope).")],
+        input_folder_id: Annotated[str, Field(description="Google Drive input folder ID.")],
+        output_folder_id: Annotated[str, Field(description="Google Drive output folder ID (must differ from input).")],
+        name: Annotated[str, Field(min_length=1, max_length=120)] = "Drive Watch",
+        template: Annotated[str, Field(min_length=1, max_length=64)] = "bold",
+        voice: Annotated[str | None, Field(description="Optional voice ID.")] = None,
+        clips_count: Annotated[int, Field(ge=1, le=10)] = 3,
+    ) -> dict:
+        """Create a watched Google Drive input/output folder pair (POST /v1/gdrive/watches)."""
+        return make_client().create_gdrive_watch(
+            connection_id=_validate_identifier(connection_id, "connection_id"),
+            input_folder_id=_validate_identifier(input_folder_id, "input_folder_id"),
+            output_folder_id=_validate_identifier(output_folder_id, "output_folder_id"),
+            name=name,
+            template=template,
+            voice=voice,
+            clips_count=clips_count,
+        )
+
+    @server.tool()
+    def update_gdrive_watch(
+        watch_id: Annotated[str, Field(description="Google Drive folder watch ID.")],
+        name: Annotated[str | None, Field(min_length=1, max_length=120)] = None,
+        template: Annotated[str | None, Field(min_length=1, max_length=64)] = None,
+        voice: Annotated[str | None, Field(description="Optional new voice ID.")] = None,
+        clear_voice: bool = False,
+        clips_count: Annotated[int | None, Field(ge=1, le=10)] = None,
+        paused: bool | None = None,
+    ) -> dict:
+        """Update settings or paused state on a Google Drive folder watch (PATCH /v1/gdrive/watches/{id})."""
+        return make_client().update_gdrive_watch(
+            _validate_identifier(watch_id, "watch_id"),
+            name=name,
+            template=template,
+            voice=voice,
+            clear_voice=clear_voice,
+            clips_count=clips_count,
+            paused=paused,
+        )
+
+    @server.tool()
+    def delete_gdrive_watch(
+        watch_id: Annotated[str, Field(description="Google Drive folder watch ID.")],
+    ) -> dict:
+        """Delete a watched Google Drive folder pair (DELETE /v1/gdrive/watches/{id})."""
+        return make_client().delete_gdrive_watch(_validate_identifier(watch_id, "watch_id"))
+
+    @server.tool()
+    def sync_gdrive_watch(
+        watch_id: Annotated[str, Field(description="Google Drive folder watch ID.")],
+        verify_remote_scopes: bool = False,
+        rights_attested: bool = True,
+        license_basis: Annotated[
+            Literal["customer-owned", "cleared-commercial-license", "public-domain"],
+            Field(description="Rights basis attested for ingested Drive videos."),
+        ] = "customer-owned",
+    ) -> dict:
+        """Poll a watched Drive input folder and queue jobs (POST /v1/gdrive/watches/{id}/sync)."""
+        return make_client().sync_gdrive_watch(
+            _validate_identifier(watch_id, "watch_id"),
+            verify_remote_scopes=verify_remote_scopes,
+            rights_attested=rights_attested,
+            license_basis=license_basis,
+        )
+
+    @server.tool()
+    def list_gdrive_items(
+        watch_id: Annotated[str | None, Field(description="Optional watch ID filter.")] = None,
+    ) -> list[dict]:
+        """List Google Drive sync items for this tenant (GET /v1/gdrive/items)."""
+        clean_watch = _validate_identifier(watch_id, "watch_id") if watch_id is not None else None
+        return make_client().gdrive_items(watch_id=clean_watch)
+
+    @server.tool()
+    def get_gdrive_item(
+        item_id: Annotated[str, Field(description="Google Drive sync item ID.")],
+    ) -> dict:
+        """Fetch one tenant-owned Google Drive sync item (GET /v1/gdrive/items/{id})."""
+        return make_client().gdrive_item(_validate_identifier(item_id, "item_id"))
+
+    @server.tool()
+    def writeback_gdrive_item(
+        item_id: Annotated[str, Field(description="Google Drive sync item ID.")],
+        approved: Annotated[
+            bool,
+            Field(description="Must be true: explicit approval required before uploading outputs to Google Drive."),
+        ] = False,
+        include_captions: bool = True,
+        include_manifest_json: bool = False,
+        verify_remote_scopes: bool = False,
+    ) -> dict:
+        """Upload succeeded job outputs to the Drive output folder (POST /v1/gdrive/items/{id}/writeback)."""
+        return make_client().writeback_gdrive_item(
+            _validate_identifier(item_id, "item_id"),
+            approved=approved,
+            include_captions=include_captions,
+            include_manifest_json=include_manifest_json,
+            verify_remote_scopes=verify_remote_scopes,
+        )
+
     return server
 
 
