@@ -78,6 +78,7 @@ def supervise(
     import logging
 
     from video_studio.observability import worker_loop_last_run_timestamp_seconds
+    from video_studio.observability_metrics import publish_worker_loop_heartbeat
 
     log = logging.getLogger(__name__)
     done = 0
@@ -86,7 +87,9 @@ def supervise(
             step()
         except Exception:
             log.warning("%s pass failed", name, exc_info=True)
-        worker_loop_last_run_timestamp_seconds.set(time.time(), name)
+        now_ts = time.time()
+        worker_loop_last_run_timestamp_seconds.set(now_ts, name)
+        publish_worker_loop_heartbeat(name, now_ts)
         done += 1
         threading.Event().wait(interval() if callable(interval) else interval)
 

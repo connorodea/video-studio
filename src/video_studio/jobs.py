@@ -448,6 +448,9 @@ def _claim(job_id: uuid.UUID) -> Job | None:
             audit("job.failed_defer_timeout", **deferred_timeout_audit)
         return None
     if deferred_raise is not None:
+        from video_studio.observability_metrics import record_job_deferred
+
+        record_job_deferred()
         raise JobDeferred(deferred_raise[0], deferred_seconds=deferred_raise[1])
     _emit_update(
         job_id,

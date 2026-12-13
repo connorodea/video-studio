@@ -70,6 +70,50 @@ worker logs), (2) worker logs for tracebacks, (3) disk space on the `video_data`
 Check (1) `docker compose ps worker`, (2) `docker compose restart worker`, (3) worker logs for
 startup failures (OOM, bad config).
 
+**WorkerSupervisorStale** (page): a worker background supervisor loop (`reaper`, `webhook`, or
+`agent-schedules`) has not finished a pass in over 5 minutes (`time() - worker_loop_last_run_timestamp_seconds > 300`
+for 2m). Stale jobs will stop being reaped and webhooks/schedules will stall. Check (1)
+`docker compose ps worker worker-fast`, (2) `docker compose logs worker worker-fast --tail 300`,
+(3) Postgres/Redis connectivity and restart the stalled worker container.
+
+**DeferredJobStarvation** (ticket): more than 15 `JobDeferred` retries (`vs_jobs_deferred_total`)
+occurred over 15m for 10m — tenants are hitting concurrency caps repeatedly and queued jobs risk
+failing at `VS_JOB_DEFER_MAX_SECONDS`. Check (1) running vs queued jobs per tenant in Postgres,
+(2) worker logs for stuck or unusually slow FFmpeg renders, (3) `VS_JOB_DEFER_MAX_SECONDS` and
+worker `--concurrency`.
+
+**CeleryQueueStarvation** (ticket): per-queue Redis depth (`vs_queue_depth{queue="..."}`) exceeds
+20 on `fast`/`publish` or 50 on `render` for 10m — consumers for that queue are stalled or
+undersized. Check (1) `docker compose ps worker worker-fast`, (2) Redis `LLEN render`, `LLEN fast`,
+`LLEN publish`, (3) worker logs for OOM kills, deadlocks, or crash loops, and scale worker replicas
+if healthy.
+
+**BudgetUncertainBacklog** (ticket): `vs_budget_uncertain_entries > 0` for 15m — one or more paid
+provider ledger entries remain in `state="uncertain"` and keep their reserved USD locked fail-closed
+against caps. Check (1) `video-studio budget list --state uncertain --json`, (2) verify whether the
+external provider billed the call using `provider_request_id` in the provider dashboard, (3) resolve
+with `video-studio budget reconcile <id> --actual-usd <usd> --note "..."` or `--release`.
+
+**BudgetBurnSpike** (page): deployment-wide settled provider spend (`vs_budget_settled_usd_total`)
+exceeded $25 over 1h for 5m. Check (1) break down burn by `provider` label and query recent rows in
+`agent_ledger`, (2) inspect active jobs and agent runs for retry loops or unexpectedly expensive
+templates, (3) lower `VS_PROVIDER_MONTHLY_BUDGET_USD` or throttle offending tenants.
+
+**BudgetCapOverage** (page): `vs_budget_overage_total` increased in the last 15m — a confirmed
+provider settlement exceeded its configured job, tenant, or deployment USD cap. Check (1) query
+`agent_ledger` rows whose `provider_meta` contains `cap_overage`, (2) compare reservation estimates
+against actual billed USD for that provider/model, (3) increase reservation headroom multipliers or
+tighten per-job caps.
+
+**WorkerMemoryNearLimit** (warning, `deploy/server/monitoring/rules.yml`): `worker` (3000m) or
+`worker-fast` (500m; 3500m combined) container memory usage (`vs_container_memory_usage_bytes /
+vs_container_memory_limit_bytes`) exceeds 85% for 5m and risks an OOM kill. Check (1)
+`docker stats --no-stream video-studio-worker-1 video-studio-worker-fast-1`, (2)
+`docker inspect -f '{{.State.OOMKilled}}' video-studio-worker-1`, (3) inspect active concurrent
+renders/effects and either raise `VS_WORKER_MEM_LIMIT` or reduce `--concurrency`. Note: deploy
+the updated `deploy/server/vs-container-metrics.sh` to `/opt/video-studio/vs-container-metrics.sh`
+on `HetznerVS` so `vs_containers.prom` exports the memory gauges.
+
 ## Backup / Restore
 
 Backup the database and data volume:
