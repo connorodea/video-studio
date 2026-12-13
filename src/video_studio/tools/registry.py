@@ -38,6 +38,7 @@ TOOLS: dict[str, str] = {
     "tts": "video_studio.tools.audio_ai:TTSTool",
     "voice-convert": "video_studio.tools.audio_ai:VoiceConvertTool",
     "sfx-generate": "video_studio.tools.audio_ai:SfxGenerateTool",
+    "beat-analyze": "video_studio.tools.beats:BeatAnalyzeTool",
 }
 # fmt: on
 

@@ -84,3 +84,11 @@ Unifies transcription onto `video_studio.align.WhisperAligner` (plus Deepgram No
 | `tts` | audio | Text-to-speech wrapping Deepgram Aura, Fish Audio, Kokoro, or eSpeak NG. |
 | `voice-convert` | audio | Voice conversion via OpenVoice v2 (MIT) with mandatory consent attestation and embedded container AI disclosure metadata. |
 | `sfx-generate` | audio | Deterministic offline procedural SFX via `video_studio.film_sfx` (8 presets) plus optional commercial hosted fal.ai/ElevenLabs SFX. |
+
+## Beat & Music Analysis (`video_studio.tools.beats`)
+
+Reclassified from a standalone motion engine into a pure audio analysis tool using `librosa` (ISC, optional `beats` extra) and `video_studio.render._ffmpeg` / `render.probe`. Emits tempo, beat times, onset strength, structural sections, and frame-aligned beat cut boundaries (`beats.json`) for downstream `timeline.py` / `render.py` edits.
+
+| Tool | Category | Description |
+|---|---|---|
+| `beat-analyze` | audio | Detect tempo (BPM), beat times, onset strength, structural sections, and frame-aligned beat cut segments using librosa (ISC). |

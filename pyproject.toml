@@ -58,6 +58,9 @@ localize = [
 segment = [
     "rembg[cpu]>=2.0.65",
 ]
+beats = [
+    "librosa>=0.10.2",
+]
 
 [dependency-groups]
 dev = [
