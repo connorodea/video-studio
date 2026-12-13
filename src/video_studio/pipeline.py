@@ -44,7 +44,18 @@ if TYPE_CHECKING:
 
 TAIL_MS = 600
 # narration.json keys copied into the timeline's narration asset provenance.
-NARRATOR_KEYS = ("engine", "voice", "speed", "source", "license", "upload_id")
+NARRATOR_KEYS = (
+    "engine",
+    "voice",
+    "speed",
+    "source",
+    "license",
+    "upload_id",
+    "model_id",
+    "ai_generated",
+    "watermark_id",
+    "consent_attestation_sha256",
+)
 # Media providers that mean "AI visuals"; both use Replicate first when its token is set (see Settings).
 AI_MEDIA_PROVIDERS = ("replicate", "fal", "openrouter_image")
 # A job's visuals (POST /v1/jobs "visuals"): paid AI images/clips, or free stock (Pexels/Pixabay, else procedural).
@@ -240,6 +251,11 @@ def tts_provenance(tts: TTSProvider) -> dict:
     speed = getattr(tts, "speed", None)
     if isinstance(speed, int | float) and not isinstance(speed, bool):
         info["speed"] = float(speed)
+    extra = getattr(tts, "provenance_extra", None)
+    if isinstance(extra, dict):
+        for k, v in extra.items():
+            if v is not None:
+                info[k] = v
     return info
 
 

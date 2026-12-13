@@ -253,6 +253,7 @@ uv run video-studio audio capabilities --json             # audio polish: capabi
 uv run video-studio model3d status                        # 3D modeling: status | eval | shot (Sculta + Three.js camera shots, see docs/3D.md)
 uv run video-studio demo-capture run --seed 42 --json     # repeatable Playwright demo capture: fixture | script | plan-crop | run | list | show | timeline | verify | download
 uv run video-studio avatars stock --json                  # talking AI avatar presenters: stock | providers | custom-* | create | list | show | update | render | disclosure | download | delete
+uv run video-studio voice-studio models --json            # tenant-private voice cloning (self-only with consent), voice design, and voice changer
 uv run video-studio demo                                  # end-to-end product check, PASS/FAIL table
 uv run video-studio render "Why sleep matters" --out var/demo   # one job locally, no API (needs ffmpeg, espeak-ng)
 ```

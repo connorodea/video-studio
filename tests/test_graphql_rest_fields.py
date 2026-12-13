@@ -30,6 +30,7 @@ from video_studio import (
     publication_api,
     reference_service,
     research_api,
+    voice_cloning_api,
 )
 from video_studio.db import JobStatus, PublicationState
 from video_studio.gql.agent_runs import AgentConversation, AgentQuery, AgentRun, AgentTurn
@@ -64,6 +65,17 @@ from video_studio.gql.usage import (
     UsageQuery,
     WebhookSubscription,
     WebhookSubscriptionDelivery,
+)
+from video_studio.gql.voice_cloning import (
+    CustomVoice as GqlCustomVoice,
+)
+from video_studio.gql.voice_cloning import (
+    VoiceChangeRun as GqlVoiceChangeRun,
+)
+from video_studio.gql.voice_cloning import (
+    VoiceConsentPhrase,
+    VoiceModelsCatalog,
+    VoiceSynthesizeResult,
 )
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -1193,3 +1205,99 @@ def test_avatar_gql_types_ignore_future_rest_fields():
 
     ren = FutureRenderOut(scene=scene, job_id=None, probe={"width": 1080}, artifacts=["output.mp4"])
     assert AvatarRenderResult.of(ren).scene.id == scene.id
+
+
+def test_voice_studio_mappers_ignore_future_rest_fields():
+    class FutureModelsCatalog(voice_cloning_api.VoiceModelsCatalogOut):
+        future_field: str = "added later"
+
+    class FutureConsentPhrase(voice_cloning_api.ConsentPhraseOut):
+        future_field: str = "added later"
+
+    class FutureCustomVoice(voice_cloning_api.CustomVoiceOut):
+        future_field: str = "added later"
+
+    class FutureSynth(voice_cloning_api.VoiceSynthesizeOut):
+        future_field: str = "added later"
+
+    class FutureChangeRun(voice_cloning_api.VoiceChangeRunOut):
+        future_field: str = "added later"
+
+    cat = FutureModelsCatalog(
+        models=[
+            voice_cloning_api.VoiceModelOut(
+                id="openvoice-v2",
+                name="OpenVoice v2",
+                capabilities=["clone", "change"],
+                license="MIT",
+                commercial_use=True,
+                upstream="https://github.com/myshell-ai/OpenVoice",
+                provider="openvoice",
+                notes="MIT",
+            )
+        ],
+        blocked_non_commercial_models={"xtts-v2": "CPML"},
+    )
+    assert VoiceModelsCatalog.of(cat).models[0].id == "openvoice-v2"
+
+    phrase = FutureConsentPhrase(
+        phrase_id="vc-consent-0123456789abcdef",
+        phrase_text="I authorize Video Studio.",
+        speaker_name="Alex",
+        policy="Self-only",
+        min_recording_ms=1000,
+        max_recording_ms=60000,
+    )
+    assert VoiceConsentPhrase.of(phrase).phrase_id == "vc-consent-0123456789abcdef"
+
+    vid = uuid.uuid4()
+    voice_out = FutureCustomVoice(
+        id=vid,
+        voice_id=f"custom:{vid}",
+        kind="designed",
+        name="Warm",
+        description="Warm documentary narrator",
+        language="en-us",
+        model_id="kokoro-design",
+        model_license="Apache-2.0",
+        commercial_use_permitted=True,
+        tenant_private=True,
+        watermark_id="wm_0123456789abcdef01234567",
+        preview_url=f"/v1/voice-studio/voices/{vid}/preview",
+        provenance={"ai_generated": True},
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    assert GqlCustomVoice.of(voice_out).voice_id == f"custom:{vid}"
+
+    synth_out = FutureSynth(
+        voice_id=f"custom:{vid}",
+        duration_ms=1200,
+        size_bytes=4096,
+        sha256="a" * 64,
+        watermark_id="wm_0123456789abcdef01234567",
+        model_id="kokoro-design",
+        model_license="Apache-2.0",
+        ai_generated=True,
+        provenance={"ai_generated": True},
+        audio_base64="UklGRg==",
+    )
+    assert VoiceSynthesizeResult.of(synth_out).duration_ms == 1200
+
+    run_out = FutureChangeRun(
+        id=uuid.uuid4(),
+        source_upload_id=uuid.uuid4(),
+        target_voice_id=f"custom:{vid}",
+        model_id="openvoice-v2",
+        model_license="MIT",
+        source_kind="audio",
+        output_format="wav",
+        output_sha256="b" * 64,
+        duration_ms=2000,
+        watermark_id="wm_fedcba9876543210fedcba98",
+        output_url="/v1/voice-studio/changes/1/output",
+        consent_attestation={"attested": True},
+        provenance={"ai_generated": True},
+        created_at=NOW,
+    )
+    assert GqlVoiceChangeRun.of(run_out).output_format == "wav"

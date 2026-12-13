@@ -131,6 +131,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "style-bible": "ASSETS",
     "catalog": "ASSETS",
     "voicebox": "ASSETS",
+    "voice-studio": "ASSETS",
     # PUBLISH
     "publish": "PUBLISH",
     "publications": "PUBLISH",
@@ -259,6 +260,14 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     "scene-editor list": (
         "video-studio scene-editor list <job-id>                   # Inspect scenes, timings, and assets",
         "video-studio scene-editor list <job-id> --json            # Emit scene inventory as JSON",
+    ),
+    "voice-studio design": (
+        'video-studio voice-studio design "Warm Narrator" --description "Warm calm British narrator" --json',
+    ),
+    "voice-studio clone": (
+        "video-studio voice-studio consent-phrase --speaker-name 'Alex Rivera' --json",
+        "video-studio voice-studio clone 'My Voice' --sample-upload-id <uuid> "
+        "--consent-upload-id <uuid> --consent-phrase-id <id> --account-holder --json",
     ),
     "scene-editor reorder": (
         "video-studio scene-editor reorder <job-id> --order 2,0,1  # Reorder scenes into a new child job",

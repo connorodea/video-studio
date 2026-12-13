@@ -2211,3 +2211,36 @@ video-studio avatars delete <scene_id> --yes --json
 - Commercial-license models only (`native_lipsync` Apache-2.0, `musetalk_http` MIT, `heygen_api` Commercial API); non-commercial models (`wav2lip`, `sadtalker`) are rejected.
 - Custom avatars require recorded consent attestation; `voicebox:` profiles require `--voice-consent` (reusing VS-10-011 rules); public-figure impersonation is prohibited.
 - MCP tools: `list_stock_avatars`, `get_stock_avatar`, `list_avatar_providers`, `create_custom_avatar`, `list_custom_avatars`, `get_custom_avatar`, `delete_custom_avatar`, `create_avatar_scene`, `list_avatar_scenes`, `get_avatar_scene`, `update_avatar_scene`, `delete_avatar_scene`, `render_avatar_scene`, `get_avatar_scene_disclosure`.
+
+## Voice Studio (`video-studio voice-studio`)
+
+Tenant-private commercial-licensed voice cloning (self-only with a recorded consent phrase), text-to-voice design, and voice changer over the HTTP API (`/v1/voice-studio/*`):
+
+```bash
+video-studio voice-studio models [--capability clone|design|change] [--json]
+video-studio voice-studio consent-phrase [--speaker-name "Alex Rivera"] [--json]
+video-studio voice-studio list [--kind cloned|designed] [--json]
+video-studio voice-studio show <voice-id> [--json]
+video-studio voice-studio clone "My Voice" --sample-upload-id <uuid> --consent-upload-id <uuid> \
+  --consent-phrase-id <phrase-id> --speaker-name "Alex Rivera" --rights-holder "Alex Rivera" \
+  --recorded-transcript "I, Alex Rivera, am the account holder and I authorize Video Studio to clone my voice for my private workspace." \
+  --statement "I am the account holder and authorize cloning my own voice." --account-holder [--model openvoice-v2] [--json]
+video-studio voice-studio design "Warm Narrator" --description "Warm calm British female documentary narrator" \
+  [--model kokoro-design] [--gender female] [--tone warm] [--pitch 1.5] [--pace 0.95] [--json]
+video-studio voice-studio update <voice-id> [--name "New Name"] [--pitch 1.0] [--json]
+video-studio voice-studio delete <voice-id> --yes [--json]
+video-studio voice-studio preview <voice-id> -o preview.wav [--json]
+video-studio voice-studio synthesize <voice-id> --text "Welcome to Video Studio." [-o speech.wav] [--json]
+video-studio voice-studio change --source-upload-id <uuid> --target-voice custom:<uuid> \
+  --speaker-name "Alex Rivera" --rights-holder "Alex Rivera" \
+  --statement "I hold voice rights and consent to this voice conversion." [--model openvoice-v2] [--json]
+video-studio voice-studio changes [--limit 50] [--json]
+video-studio voice-studio change-show <run-id> [--json]
+video-studio voice-studio change-download <run-id> -o converted.mp4 [--json]
+video-studio voice-studio change-delete <run-id> --yes [--json]
+```
+
+- **Commercial licenses only**: only MIT / Apache-2.0 models (`openvoice-v2`, `voicebox-clone`, `qwen3-tts-clone`, `chatterbox-tts`, `kokoro-design`, `qwen3-tts-design`, `voicebox-design`) are permitted; non-commercial models (`xtts-v2`, `fish-speech-cc-by-nc`, etc.) fail with exit code `7` (`HTTP 422`).
+- **Self-only cloning & anti-impersonation**: cloning requires `--account-holder`, a server-issued consent phrase (`consent-phrase`), a separate audible consent recording upload, and a matching transcript. Public-figure impersonation is refused across all commands.
+- **Tenant privacy & deletion**: cloned and designed voices (`custom:<uuid>`) appear in `GET /v1/voices`, work directly in `video-studio make --voice custom:<uuid>`, return `404` (exit code `4`) to other tenants, and are permanently scrubbed on `delete`.
+- **Watermarking & provenance**: every preview, synthesized clip, voice-changer output, and rendered MP4 carries embedded container AI-disclosure metadata, watermark `vs-audio-wm-v1`, and canonical provenance JSON.

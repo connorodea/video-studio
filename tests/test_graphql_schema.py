@@ -37,6 +37,7 @@ def test_every_slice_is_mounted_on_the_root_types():
         "music_videos",
         "characters",
         "avatars",
+        "voice_cloning",
     )
     sdl = str(build_schema())
     queries = _root_fields(sdl, "Query")
@@ -75,6 +76,12 @@ def test_every_slice_is_mounted_on_the_root_types():
         "avatarProviders",
         "avatarScenes",
         "avatarSceneDisclosure",
+        "voiceStudioModels",
+        "voiceConsentPhrase",
+        "customVoices",
+        "customVoice",
+        "voiceChangeRuns",
+        "voiceChangeRun",
     } <= queries
     mutations = _root_fields(sdl, "Mutation")
     assert {
@@ -108,6 +115,13 @@ def test_every_slice_is_mounted_on_the_root_types():
         "createCustomAvatar",
         "createAvatarScene",
         "renderAvatarScene",
+        "cloneVoice",
+        "designVoice",
+        "updateCustomVoice",
+        "deleteCustomVoice",
+        "synthesizeCustomVoice",
+        "changeVoice",
+        "deleteVoiceChangeRun",
     } <= mutations
 
 

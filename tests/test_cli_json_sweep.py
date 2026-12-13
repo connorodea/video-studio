@@ -3004,6 +3004,90 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
         )
 
     # Fallback for any other JSON route
+    # Voice Studio (VS-10-006)
+    vs_voice = {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "voice_id": "custom:11111111-1111-4111-8111-111111111111",
+        "kind": "designed",
+        "name": "Warm Narrator",
+        "description": "Warm calm narrator",
+        "language": "en-us",
+        "model_id": "kokoro-design",
+        "model_license": "Apache-2.0",
+        "commercial_use_permitted": True,
+        "tenant_private": True,
+        "watermark_id": "wm_0123456789abcdef01234567",
+        "preview_url": "/v1/voice-studio/voices/11111111-1111-4111-8111-111111111111/preview",
+        "provenance": {"ai_generated": True},
+        "created_at": "2026-12-13T00:00:00Z",
+        "updated_at": "2026-12-13T00:00:00Z",
+    }
+    vs_change = {
+        "id": "44444444-4444-4444-8444-444444444444",
+        "source_upload_id": "22222222-2222-4222-8222-222222222222",
+        "target_voice_id": "custom:11111111-1111-4111-8111-111111111111",
+        "model_id": "openvoice-v2",
+        "model_license": "MIT",
+        "source_kind": "audio",
+        "output_format": "wav",
+        "output_sha256": "b" * 64,
+        "duration_ms": 1500,
+        "watermark_id": "wm_fedcba9876543210fedcba98",
+        "output_url": "/v1/voice-studio/changes/44444444-4444-4444-8444-444444444444/output",
+        "consent_attestation": {"attested": True},
+        "provenance": {"ai_generated": True},
+        "created_at": "2026-12-13T00:00:00Z",
+    }
+    if path == "/v1/voice-studio/models":
+        return httpx.Response(200, json={"models": [], "blocked_non_commercial_models": {"xtts-v2": "CPML"}})
+    if path == "/v1/voice-studio/consent-phrase":
+        return httpx.Response(
+            200,
+            json={
+                "phrase_id": "vc-consent-0123456789abcdef",
+                "phrase_text": "I authorize Video Studio to clone my voice.",
+                "speaker_name": "Alex",
+                "policy": "Self-only",
+                "min_recording_ms": 1000,
+                "max_recording_ms": 60000,
+            },
+        )
+    if path == "/v1/voice-studio/voices":
+        return httpx.Response(200, json=[vs_voice])
+    if path in ("/v1/voice-studio/voices/clone", "/v1/voice-studio/voices/design"):
+        return httpx.Response(201, json=vs_voice)
+    if path.startswith("/v1/voice-studio/voices/") and path.endswith("/preview"):
+        return httpx.Response(200, content=b"RIFF\x24\x00\x00\x00WAVEfmt ", headers={"content-type": "audio/wav"})
+    if path.startswith("/v1/voice-studio/voices/") and path.endswith("/synthesize"):
+        return httpx.Response(
+            200,
+            json={
+                "voice_id": vs_voice["voice_id"],
+                "duration_ms": 1200,
+                "size_bytes": 12,
+                "sha256": "a" * 64,
+                "watermark_id": vs_voice["watermark_id"],
+                "model_id": "kokoro-design",
+                "model_license": "Apache-2.0",
+                "ai_generated": True,
+                "provenance": {"ai_generated": True},
+                "audio_base64": "UklGRiQAAABXQVZFZm10IA==",
+            },
+        )
+    if path.startswith("/v1/voice-studio/voices/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json=vs_voice)
+    if path == "/v1/voice-studio/change":
+        return httpx.Response(201, json=vs_change)
+    if path == "/v1/voice-studio/changes":
+        return httpx.Response(200, json=[vs_change])
+    if path.startswith("/v1/voice-studio/changes/") and path.endswith("/output"):
+        return httpx.Response(200, content=b"RIFF\x24\x00\x00\x00WAVEfmt ", headers={"content-type": "audio/wav"})
+    if path.startswith("/v1/voice-studio/changes/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json=vs_change)
     return httpx.Response(200, json={"ok": True, "path": path})
 
 
@@ -4414,6 +4498,114 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
             str(f["dl"]),
             "--json",
         ],
+    ),
+    # Voice Studio: cloning, design, and voice changer (VS-10-006)
+    ("voice-studio models", lambda f: ["voice-studio", "models", "--json"]),
+    ("voice-studio consent-phrase", lambda f: ["voice-studio", "consent-phrase", "--speaker-name", "Alex", "--json"]),
+    ("voice-studio list", lambda f: ["voice-studio", "list", "--json"]),
+    ("voice-studio show", lambda f: ["voice-studio", "show", "11111111-1111-4111-8111-111111111111", "--json"]),
+    (
+        "voice-studio clone",
+        lambda f: [
+            "voice-studio",
+            "clone",
+            "My Voice",
+            "--sample-upload-id",
+            "22222222-2222-4222-8222-222222222222",
+            "--consent-upload-id",
+            "33333333-3333-4333-8333-333333333333",
+            "--consent-phrase-id",
+            "vc-consent-0123456789abcdef",
+            "--speaker-name",
+            "Alex",
+            "--rights-holder",
+            "Alex",
+            "--recorded-transcript",
+            "I, Alex, am the account holder and I authorize Video Studio to clone my voice for my private workspace.",
+            "--statement",
+            "I am the account holder and authorize cloning my own voice.",
+            "--account-holder",
+            "--json",
+        ],
+    ),
+    (
+        "voice-studio design",
+        lambda f: [
+            "voice-studio",
+            "design",
+            "Warm Narrator",
+            "--description",
+            "Warm calm British female documentary narrator",
+            "--json",
+        ],
+    ),
+    (
+        "voice-studio update",
+        lambda f: ["voice-studio", "update", "11111111-1111-4111-8111-111111111111", "--name", "Updated", "--json"],
+    ),
+    (
+        "voice-studio delete",
+        lambda f: ["voice-studio", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    (
+        "voice-studio preview",
+        lambda f: [
+            "voice-studio",
+            "preview",
+            "11111111-1111-4111-8111-111111111111",
+            "-o",
+            str(f["dl"]),
+            "--json",
+        ],
+    ),
+    (
+        "voice-studio synthesize",
+        lambda f: [
+            "voice-studio",
+            "synthesize",
+            "11111111-1111-4111-8111-111111111111",
+            "--text",
+            "Hello world",
+            "--json",
+        ],
+    ),
+    (
+        "voice-studio change",
+        lambda f: [
+            "voice-studio",
+            "change",
+            "--source-upload-id",
+            "22222222-2222-4222-8222-222222222222",
+            "--target-voice",
+            "custom:11111111-1111-4111-8111-111111111111",
+            "--speaker-name",
+            "Alex",
+            "--rights-holder",
+            "Alex",
+            "--statement",
+            "I consent to voice conversion for this audio.",
+            "--json",
+        ],
+    ),
+    ("voice-studio changes", lambda f: ["voice-studio", "changes", "--json"]),
+    (
+        "voice-studio change-show",
+        lambda f: ["voice-studio", "change-show", "44444444-4444-4444-8444-444444444444", "--json"],
+    ),
+    (
+        "voice-studio change-download",
+        lambda f: [
+            "voice-studio",
+            "change-download",
+            "44444444-4444-4444-8444-444444444444",
+            "-o",
+            str(f["dl"]),
+            "--json",
+        ],
+    ),
+    (
+        "voice-studio change-delete",
+        lambda f: ["voice-studio", "change-delete", "44444444-4444-4444-8444-444444444444", "--yes", "--json"],
     ),
 ]
 
