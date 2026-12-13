@@ -267,7 +267,7 @@ def _sandbox_env(work_dir: Path) -> dict[str, str]:
 
 
 # Runs in a fresh isolated interpreter, applies rlimits, then replaces itself with the Sculta command. This keeps
-# the parent process free of preexec_fn, which is not safe in a multi-threaded API worker.
+# the parent process free of fork-time callbacks, which are not safe in a multi-threaded API worker.
 _LIMIT_LAUNCHER = """
 import os, resource, sys
 cpu, fsize, mem, cap_as = (int(v) for v in sys.argv[1:5])

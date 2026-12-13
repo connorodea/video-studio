@@ -26,9 +26,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from video_studio.captions import Cue, to_ass, to_srt, to_vtt
 from video_studio.config import Settings
 from video_studio.pipeline import _sha256
+from video_studio.proc import OutputLimitExceeded, run_bounded
 from video_studio.providers.base import ProviderError, TTSProvider
 from video_studio.providers.offline import EspeakTTS
-from video_studio.render import RenderError, _ffmpeg, _threads, cpu_limits
+from video_studio.render import RenderError, _ffmpeg, _threads
 from video_studio.subtitle_quality import validate_subtitles
 from video_studio.translate import CAPTION_LANGUAGES, clean_line, trim_line_to_duration
 
@@ -213,9 +214,11 @@ class DubResult:
 
 def _run_ffmpeg(cmd: list[str], timeout_s: int = 300) -> subprocess.CompletedProcess:
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=timeout_s, preexec_fn=cpu_limits(timeout_s))
+        proc = run_bounded(cmd, timeout=timeout_s)
     except subprocess.TimeoutExpired as exc:
         raise RenderError(f"ffmpeg timed out after {timeout_s}s") from exc
+    except OutputLimitExceeded as exc:
+        raise RenderError(f"ffmpeg output exceeded limit: {exc}") from exc
     if proc.returncode != 0:
         raise RenderError(proc.stderr.decode(errors="replace")[-2000:])
     return proc

@@ -2,7 +2,7 @@
 extract-audio, audio-separate, color-correct, video-diff.
 
 All tools implement the shared contract in `video_studio.tools.base.Tool` and reuse
-`video_studio.render._ffmpeg`, `video_studio.render.cpu_limits`, and `video_studio.render.probe`.
+`video_studio.render._ffmpeg`, `video_studio.proc.run_bounded`, and `video_studio.render.probe`.
 GIF export, green-screen export, and 9:16 safe-zone checks are owned by the dedicated
 VS-08-009 (`export_formats`) and VS-09-005 (`public_tools`) tracks to avoid duplication.
 """
@@ -22,7 +22,8 @@ import numpy as np
 from PIL import Image
 
 from video_studio.effects import filter_path
-from video_studio.render import RenderError, _ffmpeg, cpu_limits
+from video_studio.proc import OutputLimitExceeded, run_bounded
+from video_studio.render import RenderError, _ffmpeg
 from video_studio.render import probe as render_probe
 from video_studio.scenes import SceneError, detect_scenes
 from video_studio.tools.base import Tool, ToolInputError, ToolOutput
@@ -79,16 +80,11 @@ def _ffmpeg_available() -> tuple[bool, str]:
 def _run_ffmpeg(args: list[str], *, timeout: int = _DEFAULT_TIMEOUT_S) -> subprocess.CompletedProcess[str]:
     cmd = [_ffmpeg(), "-hide_banner", "-nostdin", "-y", *args]
     try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            preexec_fn=cpu_limits(timeout),
-            check=False,
-        )
+        proc = run_bounded(cmd, timeout=timeout, text=True)
     except subprocess.TimeoutExpired as exc:
         raise RenderError(f"ffmpeg timed out after {timeout}s") from exc
+    except OutputLimitExceeded as exc:
+        raise RenderError(f"ffmpeg output exceeded limit: {exc}") from exc
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout or "")[-2000:]
         raise RenderError(f"ffmpeg failed (exit {proc.returncode}): {tail}")

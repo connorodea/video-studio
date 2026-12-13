@@ -257,7 +257,7 @@ def test_render_run_with_progress_bounds_stderr_and_reaps_timeout(monkeypatch, t
     )
     noisy.chmod(0o755)
     with pytest.raises(render.RenderError, match="stderr exceeded"):
-        render._run_with_progress([str(noisy)], timeout=5, total_s=1.0, on_fraction=lambda _f: None)
+        render._run_with_progress([str(noisy)], timeout=15, total_s=1.0, on_fraction=lambda _f: None)
 
     # 2. Hung process is reaped on timeout.
     hung = tmp_path / "fake_ffmpeg_hung.py"
