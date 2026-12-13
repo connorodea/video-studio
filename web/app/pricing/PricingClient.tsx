@@ -130,26 +130,20 @@ const FEATURES = [
   },
 ];
 
-const TESTIMONIALS = [
-  {
-    quote:
-      "We went from spending three hours editing one vertical explainer to generating a full week of captioned shorts before lunch.",
-    author: "Maya R.",
-    role: "Head of Content, B2B SaaS",
-  },
-  {
-    quote:
-      "No onboarding maze or password juggling — clicked pay, landed in the studio, and had our first 9:16 MP4 downloaded in ninety seconds.",
-    author: "Devon K.",
-    role: "Founder & Indie Creator",
-  },
-  {
-    quote:
-      "Having the exact same pipeline in the web app and the CLI meant our automation agent started shipping client drafts the same afternoon.",
-    author: "Priya S.",
-    role: "Automation Lead, Growth Agency",
-  },
-];
+type Testimonial = { quote: string; author: string; role: string };
+
+// Real, permission-granted customer quotes only, supplied by the owner as JSON in NEXT_PUBLIC_TESTIMONIALS_JSON.
+// Never ship invented quotes: with no real quotes configured, the section is not rendered.
+const TESTIMONIALS: Testimonial[] = (() => {
+  try {
+    const raw = JSON.parse(process.env.NEXT_PUBLIC_TESTIMONIALS_JSON || "[]");
+    return Array.isArray(raw)
+      ? raw.filter((t): t is Testimonial => !!t && typeof t.quote === "string" && typeof t.author === "string")
+      : [];
+  } catch {
+    return [];
+  }
+})();
 
 function fmtMinutes(seconds: number): string {
   const mins = Math.round(seconds / 60);
@@ -304,7 +298,7 @@ export function PricingClient({
         <div className="mx-auto max-w-3xl text-center">
           <div className="inline-flex items-center gap-2 rounded-full border border-[#2a2e36] bg-[#14161a] px-3.5 py-1.5 text-xs font-medium text-[#adb2bd]">
             <span aria-hidden className="size-2 rounded-full bg-[#6fdeb1]" />
-            <span>Trusted by 1,200+ creators, studios &amp; automation builders</span>
+            <span>No account form before checkout · Passwordless access</span>
           </div>
 
           <h1
@@ -498,7 +492,8 @@ export function PricingClient({
         </div>
       </section>
 
-      {/* Testimonials */}
+      {/* Testimonials: only real, owner-supplied quotes */}
+      {TESTIMONIALS.length > 0 ? (
       <section aria-labelledby="testimonials-heading" className="mx-auto max-w-6xl px-4 sm:px-8">
         <div className="mx-auto max-w-2xl text-center">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9bc8ff]">Creators shipping daily</p>
@@ -524,6 +519,7 @@ export function PricingClient({
           ))}
         </div>
       </section>
+      ) : null}
 
       {/* Plan selection & repeated primary CTA */}
       <section id="plans" aria-labelledby="plans-heading" className="mx-auto max-w-5xl px-4 sm:px-8">
