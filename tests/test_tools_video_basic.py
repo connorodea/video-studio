@@ -255,6 +255,41 @@ def test_clip_merge_concat_and_crossfade(media_fixtures, tmp_path):
     assert 2.6 <= out_xf.data["output_duration_s"] <= 3.3
 
 
+def test_clip_merge_xfade_preserves_cfr_after_setpts(monkeypatch, media_fixtures, tmp_path):
+    """FFmpeg 7.x `setpts` resets link frame_rate to 1/0, which makes `xfade` fail unless `fps` follows `setpts`."""
+    from video_studio.tools import video_basic
+
+    captured: list[list[str]] = []
+    real_run = video_basic._run_ffmpeg
+
+    def _spy(args: list[str], *, timeout: int = video_basic._DEFAULT_TIMEOUT_S):
+        captured.append(list(args))
+        return real_run(args, timeout=timeout)
+
+    monkeypatch.setattr(video_basic, "_run_ffmpeg", _spy)
+    tool = get_tool("clip-merge")
+    out = tool.run(
+        {
+            "clip_1": media_fixtures["clip_a"],
+            "clip_2": media_fixtures["clip_b"],
+            "clip_3": media_fixtures["clip_red"],
+        },
+        {"width": 160, "height": 120, "fps": 15, "crossfade_s": 0.3, "transition": "fade"},
+        tmp_path / "xfade3",
+    )
+    assert out.files[0].is_file()
+    assert len(captured) == 1
+    fc = captured[0][captured[0].index("-filter_complex") + 1]
+    video_chains = [c for c in fc.split(";") if "[v" in c or "[xv" in c or "[vout]" in c]
+    assert video_chains
+    for chain in video_chains:
+        if "setpts=" in chain:
+            assert "fps=" in chain, f"missing fps filter in video chain: {chain}"
+            assert chain.rfind("fps=") > chain.rfind("setpts="), (
+                f"setpts must not follow fps before xfade (breaks FFmpeg 7.x CFR): {chain}"
+            )
+
+
 def test_speed_ramp_constant_and_keyframed(media_fixtures, tmp_path):
     tool = get_tool("speed-ramp")
     out_fast = tool.run({"video": media_fixtures["clip_a"]}, {"speed": 2.0}, tmp_path / "fast")

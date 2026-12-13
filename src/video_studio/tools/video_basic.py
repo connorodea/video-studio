@@ -462,8 +462,8 @@ class ClipMergeTool(_FfmpegTool):
             dur = _duration_s(info)
             durations.append(dur)
             filters.append(
-                f"[{idx}:v]{scale_chain},setsar=1,fps=fps={fps_int}:eof_action=pass,"
-                f"settb=1/{fps_int},setpts=N,format=yuv420p[v{idx}]"
+                f"[{idx}:v]{scale_chain},setsar=1,setpts=PTS-STARTPTS,"
+                f"fps=fps={fps_int}:eof_action=pass,format=yuv420p[v{idx}]"
             )
             if _audio_streams(info):
                 filters.append(
