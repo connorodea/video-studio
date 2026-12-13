@@ -621,6 +621,31 @@ def build_server(
         language: Annotated[
             str | None, Field(description="ISO 639-1 speech language code; omit to auto-detect.")
         ] = None,
+        broll_frequency: Annotated[
+            int | None, Field(ge=0, le=100, description="Auto B-roll coverage percentage (0-100).")
+        ] = None,
+        broll_layout: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "Default B-roll layout: cover/full, split/split_50_50/split-50, "
+                    "split-35, pip/pip-br, pip-tr, or rounded."
+                )
+            ),
+        ] = None,
+        broll_layout_cycle: Annotated[
+            list[str] | None,
+            Field(max_length=20, description="Optional per-insert layout cycle across auto-planned B-roll slots."),
+        ] = None,
+        broll_manual: Annotated[
+            list[dict] | None,
+            Field(
+                max_length=50,
+                description=(
+                    "Optional manual B-roll cutaway objects ({start_ms, end_ms, query, layout, asset_upload_id})."
+                ),
+            ),
+        ] = None,
     ) -> dict:
         """Queue a captioning and auto-cut job for a ready uploaded video."""
         raw = {
@@ -633,6 +658,10 @@ def build_server(
             "hook_title": hook_title,
             "hook_text": hook_text,
             "language": language,
+            "broll_frequency": broll_frequency,
+            "broll_layout": broll_layout,
+            "broll_layout_cycle": broll_layout_cycle,
+            "broll_manual": broll_manual,
         }
         options = {k: v for k, v in raw.items() if v is not None} or None
         return make_client().create_caption_job(upload_id, options=options)
@@ -2395,6 +2424,119 @@ def build_server(
             strict=strict,
             idempotency_key=idempotency_key,
         )
+
+    # ---------- Auto B-roll compositor (VS-08-003) ----------
+
+    @server.tool()
+    def list_broll_layouts() -> list[dict]:
+        """List supported B-roll layouts and user-facing aliases (cover, split 50/50, PiP, rounded)."""
+        return make_client().broll_layouts()
+
+    @server.tool()
+    def plan_broll_inserts(
+        upload_id: Annotated[str, Field(description="Ready uploaded talking-head video UUID.")],
+        frequency: Annotated[int, Field(ge=0, le=100, description="Target B-roll coverage percentage (0-100).")] = 40,
+        default_layout: Annotated[
+            str,
+            Field(
+                description=(
+                    "Default layout: cover/full, split/split_50_50/split-50, split-35, pip/pip-br, pip-tr, rounded."
+                )
+            ),
+        ] = "cover",
+        layout_cycle: Annotated[
+            list[str] | None, Field(max_length=20, description="Optional per-insert layout cycle across auto slots.")
+        ] = None,
+        slot_ms: Annotated[int, Field(ge=1000, le=4000, description="Target slot duration in milliseconds.")] = 2400,
+        manual_inserts: Annotated[
+            list[dict] | None,
+            Field(
+                max_length=50,
+                description="Optional manual insert specs ({start_ms, end_ms, query, layout, asset_upload_id}).",
+            ),
+        ] = None,
+        words: Annotated[
+            list[dict] | None,
+            Field(max_length=10000, description="Optional transcript word timings ({text, start_ms, end_ms})."),
+        ] = None,
+    ) -> dict:
+        """Dry-run B-roll planning over an uploaded video without queuing a render job."""
+        return make_client().plan_broll(
+            _validate_uuid(upload_id, "upload_id"),
+            frequency=frequency,
+            default_layout=default_layout,
+            layout_cycle=layout_cycle,
+            slot_ms=slot_ms,
+            manual_inserts=manual_inserts,
+            words=words,
+        )
+
+    @server.tool()
+    def create_broll_job(
+        upload_id: Annotated[str, Field(description="Ready uploaded talking-head video UUID.")],
+        frequency: Annotated[int, Field(ge=0, le=100, description="Target B-roll coverage percentage (0-100).")] = 40,
+        default_layout: Annotated[
+            str,
+            Field(
+                description=(
+                    "Default layout: cover/full, split/split_50_50/split-50, split-35, pip/pip-br, pip-tr, rounded."
+                )
+            ),
+        ] = "cover",
+        layout_cycle: Annotated[
+            list[str] | None, Field(max_length=20, description="Optional per-insert layout cycle across auto slots.")
+        ] = None,
+        slot_ms: Annotated[int, Field(ge=1000, le=4000, description="Target slot duration in milliseconds.")] = 2400,
+        manual_inserts: Annotated[
+            list[dict] | None,
+            Field(
+                max_length=50,
+                description="Optional manual insert specs ({start_ms, end_ms, query, layout, asset_upload_id}).",
+            ),
+        ] = None,
+        words: Annotated[
+            list[dict] | None,
+            Field(max_length=10000, description="Optional transcript word timings ({text, start_ms, end_ms})."),
+        ] = None,
+        captions: Annotated[
+            list[dict] | None,
+            Field(max_length=2000, description="Optional canonical Caption cues to burn over the composite."),
+        ] = None,
+        burn_captions: Annotated[
+            bool, Field(description="Burn word-timed captions when words or captions are supplied.")
+        ] = True,
+        enable_procedural_fallback: Annotated[
+            bool, Field(description="Synthesize offline procedural B-roll when library and stock have no match.")
+        ] = True,
+        width: Annotated[int, Field(ge=240, le=4096, description="Output width (even pixels, default 1080).")] = 1080,
+        height: Annotated[int, Field(ge=240, le=4096, description="Output height (even pixels, default 1920).")] = 1920,
+        fps: Annotated[int, Field(ge=12, le=60, description="Output FPS (default 30).")] = 30,
+        idempotency_key: Annotated[str | None, Field(max_length=128)] = None,
+    ) -> dict:
+        """Queue an uploaded-footage auto/manual B-roll compositing job with full timeline provenance."""
+        return make_client().create_broll_job(
+            _validate_uuid(upload_id, "upload_id"),
+            frequency=frequency,
+            default_layout=default_layout,
+            layout_cycle=layout_cycle,
+            slot_ms=slot_ms,
+            manual_inserts=manual_inserts,
+            words=words,
+            captions=captions,
+            burn_captions=burn_captions,
+            enable_procedural_fallback=enable_procedural_fallback,
+            width=width,
+            height=height,
+            fps=fps,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def get_broll_manifest(
+        job_id: Annotated[str, Field(description="Succeeded B-roll or captioning job UUID.")],
+    ) -> dict:
+        """Read every B-roll asset inserted into a finished job, including layout, SHA-256, and provenance."""
+        return make_client().broll_manifest(_validate_uuid(job_id, "job_id"))
 
     return server
 

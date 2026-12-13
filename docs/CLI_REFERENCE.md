@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **359** `video-studio` commands.
+Auto-generated reference for all **363** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -56,6 +56,7 @@ Global flags work both before and after any subcommand.
 | [`batch`](#batch) | 1 | Render one video per line of a text file, with a live table |
 | [`batches`](#batches) | 1 | Inspect batch campaigns |
 | [`billing`](#billing) | 4 | Subscription status, plans, Stripe checkout and billing portal |
+| [`broll`](#broll) | 4 | Auto B-roll for uploaded footage: layouts, dry-run plan, compose job, and timeline provenance manifest |
 | [`budget`](#budget) | 4 | Inspect persistent provider budget reservations and reconcile unknown outcomes |
 | [`cancel`](#cancel) | 1 | Cancel a job |
 | [`caption`](#caption) | 1 | Caption your own talking-head video: cuts pauses, zooms, animated captions |
@@ -991,6 +992,81 @@ video-studio billing status --json
 ```
 
 No command-specific arguments.
+
+
+## broll
+
+Auto B-roll for uploaded footage: layouts, dry-run plan, compose job, and timeline provenance manifest
+
+### `video-studio broll compose`
+
+Queue an uploaded-footage B-roll compositing job (cover, split 50/50, PiP)
+
+```bash
+video-studio broll compose <upload-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `upload_id` | `string` | yes | — | — | ready video upload UUID |
+| `--frequency` | `integer` | no | `40` | — | B-roll coverage target 0-100 (default 40) |
+| `--layout` | `string` | no | `cover` | — | default layout: cover/full, split/split_50_50/split-50, split-35, pip/pip-br, pip-tr, rounded |
+| `--layout-cycle` | `string` | no | — | — | comma-separated per-insert layout cycle (e.g. cover,split_50_50,pip) |
+| `--slot-ms` | `integer` | no | `2400` | — | target auto slot length in ms (1000-4000, default 2400) |
+| `--manual` | `string` | no | — | — | JSON array of manual B-roll insert objects |
+| `--manual-file` | `string` | no | — | — | path to JSON file of manual B-roll insert objects |
+| `--words` | `string` | no | — | — | JSON array of {text, start_ms, end_ms} transcript words |
+| `--words-file` | `string` | no | — | — | path to JSON file of transcript words |
+| `--captions-file` | `string` | no | — | — | path to JSON file of canonical Caption objects |
+| `--no-captions` | `boolean` | no | `false` | — | skip burning word-timed captions over the composite |
+| `--no-procedural-fallback` | `boolean` | no | `false` | — | do not synthesize offline procedural B-roll when library and stock have no match |
+| `--width` | `integer` | no | `1080` | — | output width in pixels (default 1080) |
+| `--height` | `integer` | no | `1920` | — | output height in pixels (default 1920) |
+| `--fps` | `integer` | no | `30` | — | output frame rate (default 30) |
+| `--wait`, `--no-wait` | `boolean` | no | `false` | — | wait for job completion |
+| `--download` | `string` | no | — | — | download output files to DIR when --wait finishes |
+
+### `video-studio broll layouts`
+
+List supported B-roll layouts and aliases (cover, split-50, pip, ...)
+
+```bash
+video-studio broll layouts --json
+```
+
+No command-specific arguments.
+
+### `video-studio broll manifest`
+
+Inspect inserted B-roll assets, hashes, and timeline provenance for a job
+
+```bash
+video-studio broll manifest <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | succeeded job UUID |
+
+### `video-studio broll plan`
+
+Dry-run B-roll planner (0-100% frequency and per-insert layouts) without queuing
+
+```bash
+video-studio broll plan <upload-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `upload_id` | `string` | yes | — | — | ready video upload UUID |
+| `--frequency` | `integer` | no | `40` | — | B-roll coverage target 0-100 (default 40) |
+| `--layout` | `string` | no | `cover` | — | default layout: cover/full, split/split_50_50/split-50, split-35, pip/pip-br, pip-tr, rounded |
+| `--layout-cycle` | `string` | no | — | — | comma-separated per-insert layout cycle (e.g. cover,split_50_50,pip) |
+| `--slot-ms` | `integer` | no | `2400` | — | target auto slot length in ms (1000-4000, default 2400) |
+| `--manual` | `string` | no | — | — | JSON array of manual B-roll insert objects |
+| `--manual-file` | `string` | no | — | — | path to JSON file of manual B-roll insert objects |
+| `--words` | `string` | no | — | — | JSON array of {text, start_ms, end_ms} transcript words |
+| `--words-file` | `string` | no | — | — | path to JSON file of transcript words |
 
 
 ## budget

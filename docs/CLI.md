@@ -1528,3 +1528,17 @@ video-studio render-templates batch <template_id> rows.json [--format json|csv] 
 - `delete` never prompts when `--yes`, `--json`, or non-TTY stdin is used.
 - `preview` exits `7` when the merged `RenderSpec` fails validation.
 - See [docs/RENDER_TEMPLATES.md](RENDER_TEMPLATES.md) and [docs/RENDER_SPEC.md](RENDER_SPEC.md) for variable types (`string`, `integer`, `number`, `boolean`, `color`, `uuid`), idempotency, and v2 FX fields.
+
+## Auto B-roll for uploaded footage (`video-studio broll`)
+
+Plan, composite, and inspect multi-layout auto/manual B-roll (`cover`, `split-50` / `split_50_50`, `pip` / `pip-br`, `pip-tr`, `split-35`, `rounded`) inserted over uploaded talking-head footage with full canonical `timeline.json` provenance over the HTTP API (`/v1/broll/*`):
+
+```bash
+video-studio broll layouts --json
+video-studio broll plan <upload_id> --frequency 60 --layout cover --layout-cycle cover,split_50_50,pip --words-file words.json --json
+video-studio broll compose <upload_id> --frequency 60 --layout cover --layout-cycle cover,split_50_50,pip --manual-file inserts.json --idempotency-key broll-1 --wait --download ./out --json
+video-studio broll manifest <job_id> --json
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts on non-TTY, and exits with semantic non-zero codes (`4` on 404/cross-tenant, `7` on 422, `5` on 409).
+- Upload tenant B-roll library clips first with `video-studio assets upload <clip.mp4> --tags ocean,waves --license CC0` or pin ready video uploads per insert via `asset_upload_id`.

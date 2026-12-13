@@ -2339,3 +2339,80 @@ class Client:
                 headers=headers,
             )
         )
+
+    # ---------- Auto B-roll (VS-08-003) ----------
+
+    def broll_layouts(self) -> list[dict]:
+        """List supported B-roll layouts and user-facing aliases (GET /v1/broll/layouts)."""
+        return self._check(self._get("/v1/broll/layouts"))
+
+    def plan_broll(
+        self,
+        upload_id: str,
+        *,
+        frequency: int = 40,
+        default_layout: str = "cover",
+        layout_cycle: list[str] | None = None,
+        slot_ms: int = 2400,
+        manual_inserts: list[dict] | None = None,
+        words: list[dict] | None = None,
+    ) -> dict:
+        """Dry-run B-roll planner (POST /v1/broll/plan)."""
+        body: dict = {
+            "upload_id": str(upload_id),
+            "frequency": frequency,
+            "default_layout": default_layout,
+            "slot_ms": slot_ms,
+        }
+        if layout_cycle is not None:
+            body["layout_cycle"] = layout_cycle
+        if manual_inserts is not None:
+            body["manual_inserts"] = manual_inserts
+        if words is not None:
+            body["words"] = words
+        return self._check(self.http.post("/v1/broll/plan", json=body))
+
+    def create_broll_job(
+        self,
+        upload_id: str,
+        *,
+        frequency: int = 40,
+        default_layout: str = "cover",
+        layout_cycle: list[str] | None = None,
+        slot_ms: int = 2400,
+        manual_inserts: list[dict] | None = None,
+        words: list[dict] | None = None,
+        captions: list[dict] | None = None,
+        burn_captions: bool = True,
+        enable_procedural_fallback: bool = True,
+        width: int = 1080,
+        height: int = 1920,
+        fps: int = 30,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue an uploaded-footage auto/manual B-roll compositing job (POST /v1/broll/jobs)."""
+        body: dict = {
+            "upload_id": str(upload_id),
+            "frequency": frequency,
+            "default_layout": default_layout,
+            "slot_ms": slot_ms,
+            "burn_captions": burn_captions,
+            "enable_procedural_fallback": enable_procedural_fallback,
+            "width": width,
+            "height": height,
+            "fps": fps,
+        }
+        if layout_cycle is not None:
+            body["layout_cycle"] = layout_cycle
+        if manual_inserts is not None:
+            body["manual_inserts"] = manual_inserts
+        if words is not None:
+            body["words"] = words
+        if captions is not None:
+            body["captions"] = captions
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/broll/jobs", json=body, headers=headers))
+
+    def broll_manifest(self, job_id: str) -> dict:
+        """Inspect inserted B-roll assets, hashes, and provenance for a finished job."""
+        return self._check(self._get(f"/v1/broll/jobs/{quote(str(job_id), safe='')}/manifest"))

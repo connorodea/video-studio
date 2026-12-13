@@ -122,6 +122,12 @@ INGEST_SERVE_DESTINATION_TOOLS = {
     "delete_serve_asset", "create_destination", "list_destinations", "get_destination", "delete_destination",
     "list_destination_deliveries", "retry_destination_delivery",
 }  # fmt: skip
+BROLL_TOOLS = {
+    "list_broll_layouts",
+    "plan_broll_inserts",
+    "create_broll_job",
+    "get_broll_manifest",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -136,6 +142,7 @@ TOOLS = (
     | RENDER_SPEC_TOOLS
     | RENDER_TEMPLATE_TOOLS
     | INGEST_SERVE_DESTINATION_TOOLS
+    | BROLL_TOOLS
 )
 
 
@@ -591,3 +598,50 @@ def test_media_tools_mcp_list_and_run_and_rejects_traversal():
 
     bad = _call(server, "tools_run", name="../escape", inputs={"video": "u-1"})
     assert bad.isError
+
+
+def test_broll_mcp_tools_delegate_and_validate_uuids():
+    api = mock.Mock()
+    upload_id = "11111111-2222-4333-8444-555555555555"
+    job_id = "22222222-3333-4444-8555-666666666666"
+    api.broll_layouts.return_value = [{"id": "full", "aliases": ["cover"], "description": "Full cover"}]
+    api.plan_broll.return_value = {"upload_id": upload_id, "insert_count": 2, "planned": []}
+    api.create_broll_job.return_value = {"id": job_id, "status": "queued", "kind": "broll_compose"}
+    api.broll_manifest.return_value = {"job_id": job_id, "insert_count": 2, "inserts": []}
+    server = build_server(lambda: api)
+
+    assert not _call(server, "list_broll_layouts").isError
+    api.broll_layouts.assert_called_once_with()
+
+    planned = _json(
+        _call(
+            server,
+            "plan_broll_inserts",
+            upload_id=upload_id,
+            frequency=60,
+            default_layout="cover",
+            layout_cycle=["cover", "split_50_50", "pip"],
+        )
+    )
+    assert planned["insert_count"] == 2
+    api.plan_broll.assert_called_once()
+
+    queued = _json(
+        _call(
+            server,
+            "create_broll_job",
+            upload_id=upload_id,
+            frequency=60,
+            default_layout="split_50_50",
+            idempotency_key="mcp-broll-1",
+        )
+    )
+    assert queued["id"] == job_id
+    api.create_broll_job.assert_called_once()
+
+    manifest = _json(_call(server, "get_broll_manifest", job_id=job_id))
+    assert manifest["job_id"] == job_id
+    api.broll_manifest.assert_called_once_with(job_id)
+
+    assert _call(server, "plan_broll_inserts", upload_id="not-a-uuid").isError
+    assert _call(server, "get_broll_manifest", job_id="../escape").isError

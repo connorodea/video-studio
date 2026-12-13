@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **196 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **200 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -345,6 +345,15 @@ The server registers **196 tools** (expanded from the original 46). Every REST r
 | `GET /v1/glossaries` | `get_glossary` | Covered |
 | `POST /v1/glossaries/terms` | `upsert_glossary_terms` | Covered |
 | `DELETE /v1/glossaries/terms/{src}` | `delete_glossary_term` | Covered |
+
+### Auto B-roll Compositor
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/broll/layouts` | `list_broll_layouts` | Covered |
+| `POST /v1/broll/plan` | `plan_broll_inserts` | Covered |
+| `POST /v1/broll/jobs` | `create_broll_job` | Covered |
+| `GET /v1/broll/jobs/{job_id}/manifest` | `get_broll_manifest` | Covered |
 
 ### Intentionally Excluded Routes
 
