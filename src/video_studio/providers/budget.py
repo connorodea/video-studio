@@ -1,7 +1,10 @@
-"""Persistent per-job and per-tenant USD budget, reservations, provider request tracking, and reconciliation.
+"""Persistent per-job and per-tenant USD budget, canonical model pricing, reservations, and reconciliation.
 
 Extends the existing `CostBudget` and shares the existing `agent_ledger` table (`entry_kind="provider"`) and
 `video_studio.agent.budget` money primitives (`MICROS`, `month_start`, `ReconcileRefused`) — no parallel cost table.
+Also serves as the single source of truth for paid AI media spend caps, canonical model pricing (`MODEL_PRICING`,
+`estimate_model_cost`), and file-ledger reservations across Replicate, fal.ai, and generative media tools
+(`video_studio.tools.generative`).
 
 Every paid provider call follows a crash-safe lifecycle:
 1. `reserve()` commits a `reserved` row under DB locks before any external HTTP call leaves the process.
@@ -19,14 +22,17 @@ Every paid provider call follows a crash-safe lifecycle:
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import math
+import os
+import tempfile
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
@@ -47,6 +53,197 @@ month_start = agent_budget.month_start
 
 PROVIDER_ENTRY_KIND = "provider"
 _PROVIDER_GLOBAL_LOCK_KEY = 0x5653_5042  # "VSPB": deployment-wide provider cap lock key
+
+RequestStatus = Literal["reserved", "settled", "released", "uncertain"]
+
+# Canonical per-model pricing table (USD per unit). Single source of truth for paid media tools & providers.
+MODEL_PRICING: dict[str, dict[str, Any]] = {
+    "fal:fal-ai/flux-pro/v1/fill": {"unit": "megapixel", "unit_price_usd": 0.05},
+    "replicate:black-forest-labs/flux-fill-pro": {"unit": "megapixel", "unit_price_usd": 0.05},
+    "replicate:allenhooo/lama": {"unit": "run", "unit_price_usd": 0.002},
+    "fal:fal-ai/wan-vace-14b/inpainting": {"unit": "second", "unit_price_usd": 0.08},
+    "replicate:wan-video/wan-2.1-vace": {"unit": "second", "unit_price_usd": 0.08},
+    "fal:fal-ai/veed/fabric-1.0": {
+        "unit": "second",
+        "unit_price_usd": 0.08,
+        "by_resolution": {"480p": 0.08, "720p": 0.15},
+    },
+    "replicate:wan-video/wan-2.2-s2v": {"unit": "second", "unit_price_usd": 0.10},
+}
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_raw = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    tmp_path = Path(tmp_raw)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.replace(tmp_path, path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+@dataclass(frozen=True)
+class CostEstimate:
+    """Pre-run cost estimate for a paid provider call; `estimated_usd` is None with `reason` when unknown."""
+
+    estimated_usd: float | None
+    provider: str
+    model: str
+    unit: str | None = None
+    quantity: float | None = None
+    unit_price_usd: float | None = None
+    reason: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "estimated_usd": self.estimated_usd,
+            "provider": self.provider,
+            "model": self.model,
+            "unit": self.unit,
+            "quantity": self.quantity,
+            "unit_price_usd": self.unit_price_usd,
+            "reason": self.reason,
+        }
+
+
+def estimate_model_cost(
+    provider: str,
+    model: str,
+    *,
+    quantity: float | None,
+    expected_unit: str,
+    resolution: str | None = None,
+    pricing_overrides: Mapping[str, dict[str, Any] | None] | None = None,
+) -> CostEstimate:
+    """Compute a pre-run cost estimate from canonical `MODEL_PRICING` (or optional explicit overrides)."""
+    key = f"{provider}:{model}"
+    table: dict[str, dict[str, Any] | None] = dict(MODEL_PRICING)
+    if pricing_overrides:
+        table.update(pricing_overrides)
+    if key not in table or table[key] is None:
+        return CostEstimate(
+            estimated_usd=None,
+            provider=provider,
+            model=model,
+            unit=expected_unit,
+            quantity=quantity,
+            unit_price_usd=None,
+            reason=f"no pricing configured in providers.budget.MODEL_PRICING for {key!r}",
+        )
+    entry = table[key]
+    assert entry is not None
+    unit = str(entry.get("unit") or expected_unit)
+    unit_price: Any = entry.get("unit_price_usd")
+    by_res = entry.get("by_resolution")
+    if resolution and isinstance(by_res, dict):
+        if resolution in by_res:
+            unit_price = by_res[resolution]
+        else:
+            return CostEstimate(
+                estimated_usd=None,
+                provider=provider,
+                model=model,
+                unit=unit,
+                quantity=quantity,
+                unit_price_usd=None,
+                reason=f"no pricing configured for {key!r} at resolution {resolution!r}",
+            )
+    if isinstance(unit_price, bool) or not isinstance(unit_price, (int, float)) or not math.isfinite(unit_price):
+        return CostEstimate(
+            estimated_usd=None,
+            provider=provider,
+            model=model,
+            unit=unit,
+            quantity=quantity,
+            unit_price_usd=None,
+            reason=f"invalid pricing entry for {key!r}",
+        )
+    if unit_price < 0:
+        return CostEstimate(
+            estimated_usd=None,
+            provider=provider,
+            model=model,
+            unit=unit,
+            quantity=quantity,
+            unit_price_usd=None,
+            reason=f"negative unit price configured for {key!r}",
+        )
+    effective_qty = 1.0 if unit in ("run", "image") else quantity
+    if effective_qty is None or not math.isfinite(effective_qty) or effective_qty < 0:
+        return CostEstimate(
+            estimated_usd=None,
+            provider=provider,
+            model=model,
+            unit=unit,
+            quantity=None,
+            unit_price_usd=float(unit_price),
+            reason=f"could not measure {unit} quantity before run for {key!r}",
+        )
+    estimated = round(float(effective_qty) * float(unit_price), 6)
+    return CostEstimate(
+        estimated_usd=estimated,
+        provider=provider,
+        model=model,
+        unit=unit,
+        quantity=round(float(effective_qty), 6),
+        unit_price_usd=float(unit_price),
+        reason=None,
+    )
+
+
+@dataclass
+class GenerationRequest:
+    """Persisted reservation / settlement record for a single paid provider call."""
+
+    request_id: str
+    what: str
+    provider: str
+    model: str
+    reserved_usd: float
+    status: RequestStatus = "reserved"
+    settled_usd: float | None = None
+    provider_request_id: str | None = None
+    reason: str | None = None
+    created_at: str = ""
+    updated_at: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "request_id": self.request_id,
+            "what": self.what,
+            "provider": self.provider,
+            "model": self.model,
+            "reserved_usd": self.reserved_usd,
+            "settled_usd": self.settled_usd,
+            "status": self.status,
+            "provider_request_id": self.provider_request_id,
+            "reason": self.reason,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> GenerationRequest:
+        return cls(
+            request_id=str(data["request_id"]),
+            what=str(data.get("what") or ""),
+            provider=str(data.get("provider") or ""),
+            model=str(data.get("model") or ""),
+            reserved_usd=float(data.get("reserved_usd") or 0.0),
+            status=data.get("status", "reserved"),
+            settled_usd=float(data["settled_usd"]) if data.get("settled_usd") is not None else None,
+            provider_request_id=data.get("provider_request_id"),
+            reason=data.get("reason"),
+            created_at=str(data.get("created_at") or ""),
+            updated_at=str(data.get("updated_at") or ""),
+        )
 
 
 class BudgetCapExceeded(ProviderError):
@@ -80,12 +277,24 @@ class Reservation:
     reused: bool = False
 
     @property
+    def request_id(self) -> str:
+        return self.idempotency_key
+
+    @property
+    def status(self) -> str:
+        return self.state
+
+    @property
     def reserved_usd(self) -> float:
         return self.reserved_micros / MICROS
 
     @property
     def actual_usd(self) -> float | None:
         return None if self.actual_micros is None else self.actual_micros / MICROS
+
+    @property
+    def settled_usd(self) -> float | None:
+        return self.actual_usd
 
     @property
     def charged_micros(self) -> int:
@@ -98,6 +307,21 @@ class Reservation:
     @property
     def charged_usd(self) -> float:
         return self.charged_micros / MICROS
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "request_id": self.idempotency_key,
+            "what": self.operation or "",
+            "provider": self.provider or "",
+            "model": self.model or "",
+            "reserved_usd": self.reserved_usd,
+            "settled_usd": self.actual_usd,
+            "status": self.state,
+            "provider_request_id": self.provider_request_id,
+            "reason": self.note,
+            "created_at": "",
+            "updated_at": "",
+        }
 
 
 @dataclass(frozen=True)
@@ -254,14 +478,14 @@ def _entry_is_stale(entry: AgentLedgerEntry, now: datetime, stale_after_s: int) 
 
 
 class CostBudget:
-    """Running USD budget for paid provider requests (Replicate, fal, OpenRouter, director).
+    """Running USD budget for paid provider requests (Replicate, fal, OpenRouter, director, generative tools).
 
-    When `tenant_id` is supplied, every reservation, request ID, settlement, release, and reconciliation is
-    persisted atomically in `agent_ledger` (`entry_kind="provider"`) under database locks, enforcing aggregate
-    per-job and per-tenant caps across retries, restarts, and concurrent workers.
-
-    When `tenant_id` is None (standalone offline unit tests), keeps the existing lightweight in-memory behavior
-    while supporting the same reservation/idempotency API.
+    Supports three storage modes:
+    1. Persistent PostgreSQL ledger (`tenant_id` supplied): every reservation, request ID, settlement, release, and
+       reconciliation is persisted atomically in `agent_ledger` (`entry_kind="provider"`) under DB locks.
+    2. File-backed JSON ledger (`ledger_path` supplied, used by standalone/local generative tools): persists
+       `GenerationRequest` records atomically to disk and reloads them across process restarts.
+    3. Lightweight in-memory mode (unit tests without DB or `ledger_path`).
     """
 
     def __init__(
@@ -278,6 +502,7 @@ class CostBudget:
         stale_after_s: int = 600,
         session_factory: Callable[[], AbstractContextManager[Session]] | None = None,
         clock: Callable[[], datetime] = utcnow,
+        ledger_path: Path | None = None,
     ) -> None:
         self._max_usd = float(max_usd)
         self._max_micros = to_micros_ceil(self._max_usd)
@@ -298,6 +523,12 @@ class CostBudget:
         self._mem_entries: dict[str, Reservation] = {}
         self._mem_exact: dict[str, Decimal] = {}
         self._mem_order: list[str] = []
+        # File-ledger state used by standalone generative tools (ledger_path supplied).
+        self._direct_spent_usd = 0.0
+        self._ledger_path = Path(ledger_path) if ledger_path is not None else None
+        self._requests: dict[str, GenerationRequest] = {}
+        if self._ledger_path is not None and self._ledger_path.is_file():
+            self._load_ledger()
 
     @classmethod
     def for_job(
@@ -338,6 +569,18 @@ class CostBudget:
         return self._job_id
 
     @property
+    def ledger_path(self) -> Path | None:
+        return self._ledger_path
+
+    @property
+    def requests(self) -> list[GenerationRequest]:
+        return list(self._requests.values())
+
+    @property
+    def _use_file_ledger(self) -> bool:
+        return self._ledger_path is not None or (not self.persistent and bool(self._requests) and not self._mem_entries)
+
+    @property
     def max_usd(self) -> float:
         return self._max_usd
 
@@ -356,6 +599,13 @@ class CostBudget:
 
     @property
     def spent_usd(self) -> float:
+        if self._use_file_ledger:
+            settled = sum(
+                req.settled_usd
+                for req in self._requests.values()
+                if req.status == "settled" and req.settled_usd is not None
+            )
+            return self._direct_spent_usd + settled
         if not self.persistent:
             with self._mem_lock:
                 return float(sum(self._mem_exact.values(), Decimal(0)))
@@ -367,7 +617,28 @@ class CostBudget:
                 micros = tenant_charged_micros(db, self._tenant_id, self._clock())
         return round(micros / MICROS, 6)
 
+    @property
+    def reserved_usd(self) -> float:
+        """Outstanding funds held by active (`reserved`) or un-reconciled (`uncertain`) requests."""
+        if self._use_file_ledger:
+            return sum(req.reserved_usd for req in self._requests.values() if req.status in ("reserved", "uncertain"))
+        if not self.persistent:
+            with self._mem_lock:
+                return sum(
+                    res.reserved_usd for res in self._mem_entries.values() if res.state in ("reserved", "uncertain")
+                )
+        return 0.0
+
+    @property
+    def committed_usd(self) -> float:
+        """Total budget currently committed (`spent_usd + reserved_usd` for file ledger, or fail-closed `spent_usd`)."""
+        if self._use_file_ledger:
+            return self.spent_usd + self.reserved_usd
+        return self.spent_usd
+
     def can_afford(self, usd: float) -> bool:
+        if self._use_file_ledger:
+            return self.committed_usd + usd <= self._max_usd + 1e-12
         amount = to_micros_ceil(usd)
         if not self.persistent:
             exact = Decimal(str(usd))
@@ -423,17 +694,63 @@ class CostBudget:
                     scope="deployment",
                 )
 
+    def _reserve_file_ledger(
+        self,
+        usd: float,
+        *,
+        what: str,
+        provider: str,
+        model: str,
+        request_id: str | None = None,
+    ) -> GenerationRequest:
+        amount = round(float(usd), 6)
+        if amount < 0 or not math.isfinite(amount):
+            raise ProviderError(f"invalid reservation amount {usd!r} for {what}", retryable=False)
+        rid = request_id or f"gen_{uuid.uuid4().hex}"
+        if rid in self._requests:
+            return self._requests[rid]
+        if not self.can_afford(amount):
+            raise BudgetCapExceeded(
+                f"cost budget exceeded for {what}: would spend {self.committed_usd + amount:.6f} USD"
+                f" of {self._max_usd:.6f} USD",
+                scope="job",
+            )
+        now = _now_iso()
+        req = GenerationRequest(
+            request_id=rid,
+            what=what,
+            provider=provider,
+            model=model,
+            reserved_usd=amount,
+            status="reserved",
+            created_at=now,
+            updated_at=now,
+        )
+        self._requests[rid] = req
+        self._persist()
+        return req
+
     def reserve(
         self,
         usd: float,
-        what: str,
+        what: str = "",
         *,
         idempotency_key: str | None = None,
         provider: str | None = None,
         model: str | None = None,
         input_hash: str | None = None,
-    ) -> Reservation:
+        request_id: str | None = None,
+    ) -> Any:
         """Atomically reserve `usd` before a provider call, or reuse an existing reservation for `idempotency_key`."""
+        if self._ledger_path is not None or request_id is not None:
+            return self._reserve_file_ledger(
+                usd,
+                what=what,
+                provider=provider or self._provider,
+                model=model or self._model,
+                request_id=request_id or idempotency_key,
+            )
+
         amount_micros = to_micros_ceil(usd)
         prov = (provider or self._provider)[:48]
         mdl = (model or self._model)[:100]
@@ -617,8 +934,18 @@ class CostBudget:
         idempotency_key: str | None = None,
         provider: str | None = None,
         model: str | None = None,
-    ) -> Reservation:
+    ) -> Any:
         """Reserve (and in legacy callers, account for) `usd` against the cap before sending a request."""
+        if self._use_file_ledger:
+            if not self.can_afford(usd):
+                raise BudgetCapExceeded(
+                    f"cost budget exceeded for {what}: would spend {self.committed_usd + usd:.6f} USD"
+                    f" of {self._max_usd:.6f} USD",
+                    scope="job",
+                )
+            self._direct_spent_usd += usd
+            self._persist()
+            return None
         return self.reserve(usd, what, idempotency_key=idempotency_key, provider=provider, model=model)
 
     def record_request(
@@ -665,16 +992,36 @@ class CostBudget:
 
     def settle(
         self,
-        reservation: Reservation,
-        actual_usd: float,
+        reservation: Reservation | str,
+        actual_usd: float | None = None,
         *,
         provider_request_id: str | None = None,
         provider_meta: dict[str, Any] | None = None,
         input_tokens: int | None = None,
         output_tokens: int | None = None,
         note: str | None = None,
-    ) -> Reservation:
+    ) -> Any:
         """Record the confirmed charge for a reservation, replacing its worst-case hold."""
+        if isinstance(reservation, str):
+            if reservation in self._requests:
+                req = self._get_request(reservation)
+                settled = round(float(req.reserved_usd if actual_usd is None else actual_usd), 6)
+                req.status = "settled"
+                req.settled_usd = settled
+                if provider_request_id is not None:
+                    req.provider_request_id = provider_request_id
+                req.updated_at = _now_iso()
+                self._persist()
+                return req
+            with self._mem_lock:
+                mem_res = self._mem_entries.get(reservation)
+            if mem_res is None:
+                raise KeyError(f"unknown generation request id: {reservation}")
+            reservation = mem_res
+            if actual_usd is None:
+                actual_usd = reservation.reserved_usd
+
+        assert actual_usd is not None
         actual_micros = to_micros_ceil(actual_usd)
         if not self.persistent or reservation.entry_id is None:
             with self._mem_lock:
@@ -738,14 +1085,32 @@ class CostBudget:
             db.flush()
             return _to_reservation(entry, reused=reservation.reused)
 
-    def release(self, reservation: Reservation, note: str) -> Reservation:
+    def release(self, reservation: Reservation | str, note: str = "", *, reason: str = "") -> Any:
         """Release a reservation when the provider definitively rejected the request without billing."""
+        effective_note = note or reason
+        if isinstance(reservation, str):
+            if reservation in self._requests:
+                req = self._get_request(reservation)
+                req.status = "released"
+                req.settled_usd = 0.0
+                req.reason = effective_note or req.reason
+                req.updated_at = _now_iso()
+                self._persist()
+                return req
+            with self._mem_lock:
+                mem_res = self._mem_entries.get(reservation)
+            if mem_res is None:
+                raise KeyError(f"unknown generation request id: {reservation}")
+            reservation = mem_res
+
         if not self.persistent or reservation.entry_id is None:
             with self._mem_lock:
                 cur = self._mem_entries.get(reservation.idempotency_key, reservation)
                 if cur.state == "settled":
                     return cur
-                updated = Reservation(**{**cur.__dict__, "state": "released", "actual_micros": 0, "note": note[:100]})
+                updated = Reservation(
+                    **{**cur.__dict__, "state": "released", "actual_micros": 0, "note": effective_note[:100]}
+                )
                 self._mem_entries[reservation.idempotency_key] = updated
                 self._mem_exact[reservation.idempotency_key] = Decimal(0)
                 return updated
@@ -769,19 +1134,37 @@ class CostBudget:
             entry.actual_micros = 0
             entry.settled_at = now
             entry.updated_at = now
-            entry.note = note[:100]
+            entry.note = effective_note[:100]
             db.flush()
             return _to_reservation(entry, reused=reservation.reused)
 
     def mark_uncertain(
         self,
-        reservation: Reservation,
-        note: str,
+        reservation: Reservation | str,
+        note: str = "",
         *,
+        reason: str = "",
         provider_request_id: str | None = None,
         provider_meta: dict[str, Any] | None = None,
-    ) -> Reservation:
+    ) -> Any:
         """Mark a reservation's outcome as unknown; it stays charged fail-closed until reconciled."""
+        effective_note = note or reason
+        if isinstance(reservation, str):
+            if reservation in self._requests:
+                req = self._get_request(reservation)
+                req.status = "uncertain"
+                req.reason = effective_note or req.reason
+                if provider_request_id is not None:
+                    req.provider_request_id = provider_request_id
+                req.updated_at = _now_iso()
+                self._persist()
+                return req
+            with self._mem_lock:
+                mem_res = self._mem_entries.get(reservation)
+            if mem_res is None:
+                raise KeyError(f"unknown generation request id: {reservation}")
+            reservation = mem_res
+
         if not self.persistent or reservation.entry_id is None:
             with self._mem_lock:
                 cur = self._mem_entries.get(reservation.idempotency_key, reservation)
@@ -793,7 +1176,7 @@ class CostBudget:
                         "state": "uncertain",
                         "provider_request_id": provider_request_id or cur.provider_request_id,
                         "provider_meta": _merge_meta(cur.provider_meta, provider_meta),
-                        "note": note[:100],
+                        "note": effective_note[:100],
                     }
                 )
                 self._mem_entries[reservation.idempotency_key] = updated
@@ -816,7 +1199,7 @@ class CostBudget:
                 return _to_reservation(entry, reused=reservation.reused)
             entry.state = "uncertain"
             entry.updated_at = now
-            entry.note = note[:100]
+            entry.note = effective_note[:100]
             if provider_request_id is not None:
                 entry.provider_request_id = provider_request_id[:160]
                 entry.provider_message_id = provider_request_id[:100]
@@ -824,6 +1207,33 @@ class CostBudget:
                 entry.provider_meta = _merge_meta(entry.provider_meta, provider_meta)
             db.flush()
             return _to_reservation(entry, reused=reservation.reused)
+
+    def _get_request(self, request_id: str) -> GenerationRequest:
+        if request_id not in self._requests:
+            raise KeyError(f"unknown generation request id: {request_id}")
+        return self._requests[request_id]
+
+    def _load_ledger(self) -> None:
+        assert self._ledger_path is not None
+        raw = json.loads(self._ledger_path.read_text(encoding="utf-8"))
+        self._direct_spent_usd = float(raw.get("direct_spent_usd") or 0.0)
+        self._requests = {rid: GenerationRequest.from_dict(item) for rid, item in (raw.get("requests") or {}).items()}
+
+    def _persist(self) -> None:
+        if self._ledger_path is None:
+            return
+        _atomic_write_json(
+            self._ledger_path,
+            {
+                "version": 1,
+                "max_usd": self._max_usd,
+                "direct_spent_usd": round(self._direct_spent_usd, 6),
+                "spent_usd": self.spent_usd,
+                "reserved_usd": self.reserved_usd,
+                "committed_usd": self.committed_usd,
+                "requests": {rid: req.to_dict() for rid, req in self._requests.items()},
+            },
+        )
 
     def reconcile_reservation(
         self,

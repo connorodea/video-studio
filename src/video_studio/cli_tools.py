@@ -76,10 +76,12 @@ def _parse_params(raw_json: str | None, kv_items: list[str]) -> dict[str, Any]:
     return params
 
 
-def _parse_inputs(entries: list[str], declared_keys: list[str]) -> dict[str, str]:
+def _parse_inputs(entries: list[str], declared_keys: list[str], *, require_any: bool = True) -> dict[str, str]:
     """Map `--in KEY=VAL` and bare `--in VAL` arguments to an input dict."""
     if not entries:
-        raise ValueError("at least one --in FILE|ASSET is required")
+        if require_any:
+            raise ValueError("at least one --in FILE|ASSET is required")
+        return {}
     mapped: dict[str, str] = {}
     positional: list[str] = []
     for raw in entries:
@@ -217,7 +219,7 @@ def _run_local(args: argparse.Namespace, params: dict[str, Any]) -> int:
     if not ok:
         return _fail(f"tool '{args.name}' unavailable: {reason}")
     try:
-        raw_inputs = _parse_inputs(args.inputs, list(tool.inputs))
+        raw_inputs = _parse_inputs(args.inputs, list(tool.inputs), require_any=bool(tool.inputs))
     except ValueError as exc:
         return _fail(str(exc))
 
@@ -257,10 +259,12 @@ def _run_remote(args: argparse.Namespace, params: dict[str, Any]) -> int:
         client = cli._client()
         has_bare = any("=" not in entry or entry.startswith(("http://", "https://")) for entry in args.inputs)
         declared_keys: list[str] = []
-        if has_bare:
+        require_any = True
+        if has_bare or not args.inputs:
             info = client.tool_info(args.name)
             declared_keys = list((info.get("inputs") or {}).keys())
-        raw_inputs = _parse_inputs(args.inputs, declared_keys)
+            require_any = bool(declared_keys)
+        raw_inputs = _parse_inputs(args.inputs, declared_keys, require_any=require_any)
 
         input_refs: dict[str, str] = {}
         for key, val in raw_inputs.items():

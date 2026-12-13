@@ -921,7 +921,7 @@ video-studio film shot render <GATE_ID> --wait --json
 
 ## Media tools
 
-Run single-purpose media operations (`video-trim`, `clip-merge`, `speed-ramp`, `frame-extract`, `extract-audio`, `audio-separate`, `color-correct`, `video-diff`) through the API or locally in-process with `--local`. This `src/video_studio/tools/` media-processing registry is distinct from `src/video_studio/agent/tools.py` (the conversational LLM agent's tool catalog). See [docs/TOOLS.md](TOOLS.md) for the full catalog.
+Run single-purpose media operations across video (`video-trim`, `clip-merge`, `speed-ramp`, `frame-extract`, `color-correct`, `video-diff`, `bg-remove-video`, `video-mask`, `text-behind-subject`, `video-upscale`, `frame-interpolate`, `object-remove-video`, `talking-photo`), image (`social-resize`, `checkerboard`, `color-extract`, `coordinate-find`, `speech-bubble`, `image-board`, `bg-remove-image`, `bg-remove-product`, `depth-map`, `pose-map`, `bg-extend`, `object-remove`), and audio (`extract-audio`, `audio-separate`, `noise-remove`, `stem-split`, `vocal-remove`, `transcribe`, `tts`, `voice-convert`, `sfx-generate`, `beat-analyze`) through the API or locally in-process with `--local`. This `src/video_studio/tools/` media-processing registry is distinct from `src/video_studio/agent/tools.py` (the conversational LLM agent's tool catalog). See [docs/TOOLS.md](TOOLS.md) for the full catalog.
 
 ```bash
 video-studio tools list --json
@@ -929,9 +929,11 @@ video-studio tools show video-trim --json
 video-studio tools run video-trim --in clip.mp4 --param start_s=1 --param duration_s=5 -o trimmed.mp4 --wait --json
 video-studio tools run extract-audio --in clip.mp4 --param format=wav --local -o out.wav --json
 video-studio tools run clip-merge --in a.mp4 --in b.mp4 --param crossfade_s=0.5 --local -o merged.mp4 --json
+video-studio tools run sfx-generate --param preset=whoosh --local -o whoosh.wav --json
+video-studio tools run beat-analyze --in track.wav --local -o beats.json --json
 ```
 
-`--in` accepts local files (uploaded automatically in remote mode), upload UUIDs, tenant asset names, or public `https://` URLs, and may be repeated with or without explicit `KEY=` prefixes (`--in video_a=a.mp4 --in video_b=b.mp4`). `--param KEY=VALUE` parses JSON literals (numbers, booleans, arrays) with string fallback; `--params` accepts a JSON object or `@file.json`. All `tools` subcommands support `--json` for single-document stdout output and exit non-zero on error.
+`--in` accepts local files (uploaded automatically in remote mode), upload UUIDs, tenant asset names, or public `https://` URLs, and may be repeated with or without explicit `KEY=` prefixes (`--in video_a=a.mp4 --in video_b=b.mp4`); tools with no required media inputs (`checkerboard`, `tts`, `sfx-generate`) omit `--in`. `--param KEY=VALUE` parses JSON literals (numbers, booleans, arrays) with string fallback; `--params` accepts a JSON object or `@file.json`. Pass `--consent-who` / `--consent-scope` for consent-gated tools (`voice-convert`, `talking-photo`) and `--rights` for rights-gated tools (`object-remove`, `object-remove-video`). All `tools` subcommands support `--json` for single-document stdout output and exit non-zero on error.
 
 ## 3D modeling and shots (`model3d`)
 

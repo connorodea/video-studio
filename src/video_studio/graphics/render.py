@@ -538,6 +538,14 @@ def _inject_sandbox_csp(html: str, *, head_extra: str = "") -> str:
 def _document(spec: SceneSpec) -> str:
     if spec.html is not None:
         raw = spec.html
+    elif spec.template == "filmstyles":
+        from video_studio.graphics.templates import filmstyles
+
+        raw = filmstyles.render_document(spec)
+    elif spec.template == "pixelfx":
+        from video_studio.graphics.templates import pixelfx
+
+        raw = pixelfx.render_document(spec)
     else:
         assert spec.template in TEMPLATE_NAMES
         raw = _inline_vendor((TEMPLATE_DIR / f"{spec.template}.html").read_text(encoding="utf-8"))
