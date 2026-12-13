@@ -4145,6 +4145,8 @@ def sweep_env(monkeypatch, tmp_path):
     template_rows_file.write_text(json.dumps([{"title": "Hi"}]), encoding="utf-8")
     logo_png = tmp_path / "logo.png"
     logo_png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+    svg_file = tmp_path / "character.svg"
+    svg_file.write_text('<svg viewBox="0 0 100 100"/>', encoding="utf-8")
     demo_boxes = tmp_path / "demo-boxes.json"
     demo_boxes.write_text(json.dumps([{"x": 100, "y": 100, "width": 200, "height": 48}]), encoding="utf-8")
     out_dir = tmp_path / "out"
