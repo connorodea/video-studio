@@ -2848,16 +2848,18 @@
       "id": "VS-09-011",
       "phase": "P8",
       "title": "Port channel and topic intelligence core package (format_spec, topic_demand, niche_research, cohort)",
-      "status": "in_progress",
+      "status": "Done",
       "priority": "P1",
       "owner": "intel-core",
       "dependencies": [],
       "points": 5,
       "effort": "M",
       "linear_id": "",
-      "todoist_id": "",
+      "todoist_id": "6j987p7GW93PwhhC",
       "needs_decision": false,
-      "evidence": "uv run pytest tests/intel -q --cov=src/video_studio/intel --cov-report=term-missing",
+      "evidence": [
+        "chore/close-vs09-011 @ 875b0126: uv run pytest tests/intel -q --cov=src/video_studio/intel --cov-report=term-missing => 82 passed, 0 failed, 97% line coverage (>=90%); ruff check src/video_studio/intel tests/intel clean; tests/test_docs.py 17 passed; cross-tenant tests in tests/intel/test_providers_and_isolation.py and tests/intel/test_profile.py::TestTenantIsolation; docs/INTEL.md"
+      ],
       "acceptance": [
         "src/video_studio/intel/{__init__,providers,format_spec,topic_demand,niche_research,cohort}.py provide pure, typed functions with no global state or os.environ secret reads",
         "External reference-video, autocomplete, search-demand, and cohort calls sit behind Protocol interfaces with a deterministic OfflineIntelProvider for tests",
