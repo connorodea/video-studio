@@ -82,8 +82,14 @@ services:
 
   api:
     <<: *app
+    # Trust X-Forwarded-* headers only from explicitly allowed proxy IPs/CIDRs (never "*").
+    # Defaults to 127.0.0.1 (fail-closed). Because host nginx proxies to 127.0.0.1:8080 over Docker's
+    # bridge network, Uvicorn sees the bridge gateway IP (not 127.0.0.1) inside the container namespace:
+    # verify the gateway on the host (`docker network inspect video-studio_default -f '{{(index .IPAM.Config 0).Gateway}}'`)
+    # and set VS_FORWARDED_ALLOW_IPS=127.0.0.1,<gateway-ip> in /opt/video-studio/.env (do not widen to
+    # 172.16.0.0/12, which also covers containers on video-studio-monitoring).
     command: ["uvicorn", "video_studio.api:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers",
-              "--forwarded-allow-ips", "*"]
+              "--forwarded-allow-ips", "${VS_FORWARDED_ALLOW_IPS:-127.0.0.1}"]
     ports:
       - "127.0.0.1:8080:8080"
     mem_limit: 1g
