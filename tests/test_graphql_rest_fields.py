@@ -362,3 +362,41 @@ def test_account_costs_and_note_ignore_extra_rest_fields(monkeypatch: pytest.Mon
 
     note = AgentNote.of(FutureNoteOut(id=uuid.uuid4(), text="short", source="user", run_id=None, created_at=NOW))
     assert note.text == "short"
+
+
+def test_dialogue_graphql_tolerates_extra_rest_fields():
+    from video_studio import dialogue_api
+    from video_studio.dialogue import DialogueTurn, NewsSource, SpeakerSpec
+    from video_studio.gql.dialogues import DialogueScript
+
+    class FutureDialogueOut(dialogue_api.DialogueOut):
+        future_field: str = "added later"
+
+    out = FutureDialogueOut(
+        id=uuid.uuid4(),
+        mode="news",
+        topic="Topic",
+        title="Title",
+        speakers=[SpeakerSpec(id="anchor", name="Anchor", voice="en-us+f3")],
+        turns=[
+            DialogueTurn(speaker="anchor", text="Line one from reporting.", source_ids=["S1"]),
+            DialogueTurn(speaker="anchor", text="Line two with closing citations.", source_ids=["S1"]),
+        ],
+        sources=[
+            NewsSource(
+                id="S1",
+                title="Report",
+                url="https://news.example.com/report",
+                publisher="Wire",
+            )
+        ],
+        description="Title\n\nSources:\n- [1] Wire: Report — https://news.example.com/report\n",
+        provider="news_briefing",
+        job_id=None,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    gql = DialogueScript.of(out)
+    assert gql.mode == "news"
+    assert len(gql.sources) == 1
+    assert gql.speakers[0].voice == "en-us+f3"

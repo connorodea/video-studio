@@ -162,6 +162,15 @@ MEDIA_LIBRARY_TOOLS = {
     "delete_library_media",
     "create_job_with_library_media",
 }
+DIALOGUE_TOOLS = {
+    "list_dialogue_voices",
+    "create_dialogue",
+    "list_dialogues",
+    "get_dialogue",
+    "update_dialogue",
+    "delete_dialogue",
+    "render_dialogue",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -180,6 +189,7 @@ TOOLS = (
     | SOCIAL_TOOLS
     | AUDIO_POLISH_TOOLS
     | MEDIA_LIBRARY_TOOLS
+    | DIALOGUE_TOOLS
 )
 
 
@@ -635,3 +645,51 @@ def test_media_tools_mcp_list_and_run_and_rejects_traversal():
 
     bad = _call(server, "tools_run", name="../escape", inputs={"video": "u-1"})
     assert bad.isError
+
+
+@pytest.mark.db
+def test_dialogue_mcp_tools_end_to_end(client, make_tenant, monkeypatch):
+    import uuid
+
+    monkeypatch.setattr("video_studio.worker.enqueue", lambda job_id: None)
+    _, auth_a = make_tenant(f"mcp-dlg-a-{uuid.uuid4().hex[:8]}")
+    _, auth_b = make_tenant(f"mcp-dlg-b-{uuid.uuid4().hex[:8]}")
+    srv_a = _server(client, auth_a)
+    srv_b = _server(client, auth_b)
+
+    voices = _json(_call(srv_a, "list_dialogue_voices"))
+    assert len(voices["voices"]) >= 2
+
+    created = _json(
+        _call(
+            srv_a,
+            "create_dialogue",
+            topic="Ocean thermal energy briefing",
+            mode="news",
+            sources=[
+                {
+                    "title": "Deep Ocean Cooling Pilot Launches",
+                    "url": "https://news.example.com/ocean-cooling",
+                    "publisher": "Marine Science Wire",
+                    "published_at": "2026-11-11",
+                    "summary": "A pilot plant began testing deep-water heat exchangers.",
+                }
+            ],
+        )
+    )
+    did = created["id"]
+    assert created["mode"] == "news"
+    assert "https://news.example.com/ocean-cooling" in created["description"]
+
+    err_b = _call(srv_b, "get_dialogue", dialogue_id=did)
+    assert err_b.isError
+    assert "404" in err_b.content[0].text or "not_found" in err_b.content[0].text
+
+    updated = _json(_call(srv_a, "update_dialogue", dialogue_id=did, title="Ocean Cooling News Update"))
+    assert updated["title"] == "Ocean Cooling News Update"
+
+    job = _json(_call(srv_a, "render_dialogue", dialogue_id=did, template="bold", effects=False))
+    assert job["status"] == "queued"
+
+    deleted = _json(_call(srv_a, "delete_dialogue", dialogue_id=did))
+    assert deleted == {"deleted": True, "dialogue_id": did}

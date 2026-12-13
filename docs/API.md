@@ -3394,3 +3394,45 @@ Responses: `200` — `verify.json` object; `404` — unknown, purged, missing `v
 Download a produced output artifact (`output.mp4`, `output.wav`, `output.m4a`, or `verify.json`) from a tenant-owned succeeded audio-polish job.
 
 Responses: `200` — binary/JSON file; `404` — unknown file, traversal path, unknown/purged job, or cross-tenant job; `409` — job has not succeeded.
+
+### `GET /v1/dialogues/voices`
+
+List valid speaker voices and default speaker presets for multi-speaker podcast/dialogue and AI news scripts on this server's active TTS provider. Reports `consent_required_prefixes` (`["voicebox:"]`).
+
+Responses: `200` — `DialogueVoicesOut` (`tts_provider`, `default_dialogue_speakers`, `default_news_speakers`, `voices`, `consent_required_prefixes`).
+
+### `POST /v1/dialogues`
+
+Create a multi-speaker podcast/dialogue script (`mode: "dialogue"`) or a source-cited AI news script (`mode: "news"`) without charging render quota. Accepts explicit `speakers` (distinct voices required in dialogue mode; `consent_attestation` required for any `voicebox:` voice), explicit `turns` or `markup` (`Speaker: line [visual note] <break 500ms>`), inline public `https://` `sources`, and/or 1–5 public `https://` RSS/Atom `feed_urls` fetched with SSRF, redirect, size, and timeout guards. News mode requires at least one public HTTPS source and generates a `description` citing every source URL.
+
+Responses: `201` — `DialogueOut`; `422` — validation error (missing news sources, non-HTTPS/private URL, duplicate dialogue speaker voices, unknown voice, missing Voicebox consent attestation, or medical topic); `429` — per-tenant dialogue script limit reached; `502` — upstream RSS/Atom feed fetch failed.
+
+### `GET /v1/dialogues`
+
+List this tenant's dialogue and AI news scripts, newest first. Optional `mode` (`dialogue` or `news`) and `limit` (`1`–`100`, default `50`).
+
+Responses: `200` — array of `DialogueOut`.
+
+### `GET /v1/dialogues/{dialogue_id}`
+
+Read one tenant-owned dialogue or AI news script, including its speakers, turns, cited sources, and formatted description.
+
+Responses: `200` — `DialogueOut`; `404` — unknown or cross-tenant dialogue script.
+
+### `PATCH /v1/dialogues/{dialogue_id}`
+
+Edit `title`, `speakers`, `turns` or `markup`, or `sources` before rendering. Recomputes the source-citing `description` automatically.
+
+Responses: `200` — updated `DialogueOut`; `404` — unknown or cross-tenant dialogue script; `409` — dialogue script has already been rendered to a live or succeeded job; `422` — validation error.
+
+### `DELETE /v1/dialogues/{dialogue_id}`
+
+Delete a tenant-owned dialogue or AI news script. Any video job already rendered from it is kept.
+
+Responses: `204` — deleted; `404` — unknown or cross-tenant dialogue script.
+
+### `POST /v1/dialogues/{dialogue_id}/render`
+
+Queue a multi-speaker video job (`JobOut`) for a dialogue or AI news script; monthly render quota is charged here. Synthesizes each turn with its assigned speaker voice, optionally prefixes burned-in captions with the active speaker's name (`show_speaker_labels`, default `true`), and for news/sourced scripts writes `description.txt`, preserves the `Sources:` block in `metadata.json`, and appends a closing `Sources` card to the rendered timeline.
+
+Responses: `202` — `JobOut`; `404` — unknown or cross-tenant dialogue script; `409` — already rendered to a non-failed/non-cancelled job; `422` — validation error; `429` — concurrency or quota limit reached.

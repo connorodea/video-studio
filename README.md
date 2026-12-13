@@ -192,6 +192,7 @@ uv run video-studio billing portal --no-input --json      # Stripe billing check
 uv run video-studio version --json                        # CLI version (also: video-studio completion bash|zsh|fish)
 uv run video-studio commands --json                       # machine-readable catalog of every command (--markdown --write for docs/CLI_REFERENCE.md)
 uv run video-studio drafts create "How tides work"        # script drafts: create | list | show | edit | render | delete
+uv run video-studio dialogues create "AI batteries"       # multi-speaker podcasts & source-cited AI news: voices | create | list | show | edit | render | delete
 uv run video-studio jobs                                  # recent jobs (also: jobs list | edit | translate; batches show)
 uv run video-studio dlq list                              # dead-letter quarantined jobs: list | show | requeue
 uv run video-studio exports create <id> --preset portrait45 --fps 60 --gif --greenscreen-captions --json  # multi-format exports: create | files (4:5, 30/60 fps, VTT, GIF, green-screen)

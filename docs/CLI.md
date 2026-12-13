@@ -1687,3 +1687,22 @@ video-studio export <job_id> --preset portrait45 --fps 60 --gif --greenscreen-ca
 - `60` fps exports require a paid plan (`pro` or `business`); `free` plan tenants receive HTTP `403` (exit code `3`).
 - Another tenant's job ID always returns HTTP `404` (exit code `4`) across both `exports create` and `exports files`.
 - Every `exports` command calls the live HTTP API via `Client`, supports `--json` (single JSON document on stdout, structured error JSON on stderr), never prompts non-interactively, and returns semantic non-zero exit codes on error.
+
+## Multi-speaker podcast/dialogue & AI news scripts (`video-studio dialogues`)
+
+Create, inspect, edit, delete, and render multi-speaker podcast/dialogue videos (distinct per-speaker voices and optional speaker caption labels) and source-cited AI news briefings (inline public `https://` sources or SSRF-guarded RSS/Atom feeds with automatic `Sources:` citations in `description.txt`, `metadata.json`, and a closing `Sources` card) over `/v1/dialogues`:
+
+```bash
+video-studio dialogues voices [--json]
+video-studio dialogues create "Why solar microgrids scale" --mode dialogue [--speakers-file speakers.json] [--markup-file script.txt | --turns-file turns.json] [--turn-count 6] [--json]
+video-studio dialogues create "Solid-state battery progress" --mode news [--sources-file sources.json] [--feed-url https://news.example.com/rss.xml] [--json]
+video-studio dialogues list [--mode dialogue|news] [--limit 50] [--json]
+video-studio dialogues show <dialogue_id> [--json]
+video-studio dialogues edit <dialogue_id> [--title "New Title"] [--speakers-file speakers.json] [--turns-file turns.json | --markup-file script.txt] [--sources-file sources.json] [--json]
+video-studio dialogues render <dialogue_id> [--template bold] [--visuals stock|ai] [--speaker-labels|--no-speaker-labels] [--wait|--no-wait] [--out videos] [--json]
+video-studio dialogues delete <dialogue_id> [--yes] [--json]
+```
+
+- Custom/cloned `voicebox:` speaker voices require an explicit `consent_attestation` (at least 10 characters confirming the voice owner's permission).
+- News mode requires at least one public `https://` source (via `--sources-file` or `--feed-url`); `http://`, `javascript:`, localhost, and private/link-local addresses are rejected (`422`).
+- Every command calls the HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and returns non-zero on error. Another tenant's dialogue ID always returns `404`.

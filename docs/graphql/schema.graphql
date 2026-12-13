@@ -185,6 +185,49 @@ scalar Date
 """Date with time (isoformat)"""
 scalar DateTime
 
+type DialogueScript {
+  id: UUID!
+  mode: String!
+  topic: String!
+  title: String!
+  speakers: [DialogueSpeaker!]!
+  turns: [DialogueTurnItem!]!
+  sources: [DialogueSource!]!
+  description: String!
+  provider: String!
+  jobId: UUID
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type DialogueSource {
+  id: String!
+  title: String!
+  url: String!
+  publisher: String!
+  publishedAt: String
+  summary: String!
+  retrievedAt: String
+  sha256: String
+}
+
+type DialogueSpeaker {
+  id: String!
+  name: String!
+  voice: String!
+  speed: Float!
+  role: String
+  accentColor: String
+}
+
+type DialogueTurnItem {
+  speaker: String!
+  text: String!
+  visualNote: String
+  pauseMs: Int!
+  sourceIds: [String!]!
+}
+
 """
 The `JSON` scalar type represents JSON values as specified by [ECMA-404](https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf).
 """
@@ -224,6 +267,7 @@ type Mutation {
   schedulePublication(id: UUID!, publishAt: DateTime): Publication!
   addAgentNote(text: String!): AgentNote!
   deleteAgentNote(id: UUID!): AgentNote!
+  deleteDialogue(id: UUID!): Boolean!
 }
 
 type ProviderCosts {
@@ -280,6 +324,8 @@ type Query {
   account: Account!
   agentCosts(month: String = null): AgentCosts!
   agentNotes: [AgentNote!]!
+  dialogue(id: UUID!): DialogueScript!
+  dialogues(mode: String = null, limit: Int! = 50): [DialogueScript!]!
 }
 
 scalar UUID

@@ -2688,6 +2688,131 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
+    # ---------- Multi-speaker podcast/dialogue & AI news scripts (VS-10-011) ----------
+
+    @server.tool()
+    def list_dialogue_voices() -> dict:
+        """List valid speaker voices and default speaker presets for multi-speaker dialogue and news scripts."""
+        return make_client().dialogue_voices()
+
+    @server.tool()
+    def create_dialogue(
+        topic: Annotated[str, Field(min_length=3, max_length=500, description="Topic or headline (3-500 chars).")],
+        mode: Annotated[
+            Literal["dialogue", "news"],
+            Field(description="'dialogue' for multi-speaker podcast/dialogue or 'news' for source-cited AI news."),
+        ] = "dialogue",
+        title: Annotated[
+            str | None, Field(min_length=3, max_length=500, description="Optional title override.")
+        ] = None,
+        speakers: Annotated[
+            list[dict] | None,
+            Field(description="Speaker specs: [{id, name, voice, speed?, role?, consent_attestation?}]."),
+        ] = None,
+        turns: Annotated[
+            list[dict] | None,
+            Field(description="Ordered turns: [{speaker, text, visual_note?, pause_ms?, source_ids?}]."),
+        ] = None,
+        markup: Annotated[
+            str | None,
+            Field(
+                max_length=6000, description="Optional 'Speaker: line' dialogue markup (mutually exclusive with turns)."
+            ),
+        ] = None,
+        sources: Annotated[
+            list[dict] | None,
+            Field(description="Public https news sources: [{title, url, publisher, published_at?, summary?}]."),
+        ] = None,
+        feed_urls: Annotated[
+            list[str] | None,
+            Field(description="1-5 public https RSS/Atom feed URLs to fetch news sources from."),
+        ] = None,
+        turn_count: Annotated[
+            int | None,
+            Field(ge=2, le=12, description="Target turn count when server generates the script (2-12)."),
+        ] = None,
+    ) -> dict:
+        """Create a multi-speaker podcast/dialogue script or source-cited AI news script without charging quota."""
+        return make_client().create_dialogue(
+            topic,
+            mode=mode,
+            title=title,
+            speakers=speakers,
+            turns=turns,
+            markup=markup,
+            sources=sources,
+            feed_urls=feed_urls,
+            turn_count=turn_count,
+        )
+
+    @server.tool()
+    def list_dialogues(
+        mode: Annotated[
+            Literal["dialogue", "news"] | None, Field(description="Optional filter: dialogue or news.")
+        ] = None,
+        limit: Annotated[int, Field(ge=1, le=100, description="Max dialogue scripts to return (1-100).")] = 50,
+    ) -> list:
+        """List saved dialogue and AI news scripts for this tenant, newest first."""
+        return make_client().dialogues(mode=mode, limit=limit)
+
+    @server.tool()
+    def get_dialogue(dialogue_id: Annotated[str, Field(description="Dialogue script UUID.")]) -> dict:
+        """Read one dialogue/news script with its speakers, turns, sources, and cited description."""
+        return make_client().dialogue(_validate_uuid(dialogue_id, "dialogue_id"))
+
+    @server.tool()
+    def update_dialogue(
+        dialogue_id: Annotated[str, Field(description="Dialogue script UUID.")],
+        title: Annotated[str | None, Field(min_length=3, max_length=500, description="Updated title.")] = None,
+        speakers: Annotated[list[dict] | None, Field(description="Updated speaker specs.")] = None,
+        turns: Annotated[list[dict] | None, Field(description="Updated dialogue turns.")] = None,
+        markup: Annotated[str | None, Field(max_length=6000, description="Updated 'Speaker: line' markup.")] = None,
+        sources: Annotated[list[dict] | None, Field(description="Updated public https sources.")] = None,
+    ) -> dict:
+        """Edit a dialogue/news script before rendering (recomputes source-citing description)."""
+        return make_client().update_dialogue(
+            _validate_uuid(dialogue_id, "dialogue_id"),
+            title=title,
+            speakers=speakers,
+            turns=turns,
+            markup=markup,
+            sources=sources,
+        )
+
+    @server.tool()
+    def delete_dialogue(dialogue_id: Annotated[str, Field(description="Dialogue script UUID to delete.")]) -> dict:
+        """Delete a dialogue/news script. Any rendered video job is kept."""
+        did = _validate_uuid(dialogue_id, "dialogue_id")
+        make_client().delete_dialogue(did)
+        return {"deleted": True, "dialogue_id": did}
+
+    @server.tool()
+    def render_dialogue(
+        dialogue_id: Annotated[str, Field(description="Dialogue script UUID to render.")],
+        template: Annotated[str | None, Field(description="Template id from list_templates.")] = None,
+        transition: Annotated[str | None, Field(description="Transition id from list_transitions.")] = None,
+        effects: Annotated[bool | None, Field(description="Enable template effects pack.")] = None,
+        visuals: Annotated[Literal["ai", "stock"] | None, Field(description="Visual source: 'ai' or 'stock'.")] = None,
+        caption_style: Annotated[str | None, Field(description="Caption style id from list_caption_styles.")] = None,
+        caption_font: Annotated[str | None, Field(description="Caption font UUID from list_caption_fonts.")] = None,
+        caption_emoji: Annotated[bool | None, Field(description="Show keyword emojis.")] = None,
+        show_speaker_labels: Annotated[
+            bool | None, Field(description="Prefix captions with the active speaker's name (default true).")
+        ] = None,
+    ) -> dict:
+        """Render a dialogue or AI news script into a multi-speaker MP4 video job (202). Charges render quota."""
+        return make_client().render_dialogue(
+            _validate_uuid(dialogue_id, "dialogue_id"),
+            template=template,
+            transition=transition,
+            effects=effects,
+            visuals=visuals,
+            caption_style=caption_style,
+            caption_font=_validate_uuid(caption_font, "caption_font") if caption_font is not None else None,
+            caption_emoji=caption_emoji,
+            show_speaker_labels=show_speaker_labels,
+        )
+
     return server
 
 

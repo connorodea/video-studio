@@ -690,6 +690,28 @@ def _resolve_stage_events(db: Session, tenant_id: uuid.UUID, request: Request | 
     return bool(secret_row is not None and secret_row.stage_events)
 
 
+def create_job_with_options(
+    body: JobCreate,
+    tenant_id: uuid.UUID,
+    db: Session,
+    idempotency_key: str | None = None,
+    *,
+    request: Request = None,
+    extra_options: dict | None = None,
+) -> JobOut:
+    """Create a job via `create_job`, merging internal `extra_options` into `job.options` before enqueue."""
+    token = _EXTRA_JOB_OPTIONS.set(extra_options)
+    try:
+        return create_job(body, tenant_id, db, idempotency_key, request=request)
+    finally:
+        _EXTRA_JOB_OPTIONS.reset(token)
+
+
+from contextvars import ContextVar  # noqa: E402
+
+_EXTRA_JOB_OPTIONS: ContextVar[dict | None] = ContextVar("_EXTRA_JOB_OPTIONS", default=None)
+
+
 @app.post("/v1/jobs", status_code=status.HTTP_202_ACCEPTED, response_model=JobOut)
 def create_job(
     body: JobCreate,
@@ -831,6 +853,9 @@ def create_job(
         if channel is not None:
             options["channel"] = channel
         options.update(saved_presets)
+        extra_opts = _EXTRA_JOB_OPTIONS.get()
+        if extra_opts:
+            options.update(extra_opts)
         job = Job(
             tenant_id=tenant_id,
             topic=body.topic,
@@ -2886,6 +2911,7 @@ from video_studio.descript_publish import router as _descript_publish_router  # 
 from video_studio.descript_publish_jobs import router as _descript_publish_jobs_router  # noqa: E402
 from video_studio.descript_search import router as _descript_search_router  # noqa: E402
 from video_studio.destinations_api import router as _destinations_router  # noqa: E402
+from video_studio.dialogue_api import router as _dialogue_router  # noqa: E402
 from video_studio.direct_upload import router as _direct_upload_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.film_api import router as _film_router  # noqa: E402
@@ -2934,6 +2960,7 @@ app.include_router(_publication_router)
 app.include_router(_scorecard_router)
 app.include_router(_social_router)
 app.include_router(_direct_upload_router)
+app.include_router(_dialogue_router)
 app.include_router(_draft_router)
 app.include_router(_film_router)
 app.include_router(_webhook_router)

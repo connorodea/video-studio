@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **396** `video-studio` commands.
+Auto-generated reference for all **403** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -75,6 +75,7 @@ Global flags work both before and after any subcommand.
 | [`demo`](#demo) | 1 | Run a full end-to-end product check with PASS/FAIL results |
 | [`desktop`](#desktop) | 1 | Run a private media task on a trusted desktop |
 | [`destinations`](#destinations) | 8 | Tenant-owned delivery destinations (S3, R2, GCS, Azure, Mux, Vimeo, HTTP push) and delivery receipts |
+| [`dialogues`](#dialogues) | 7 | Multi-speaker podcast/dialogue videos and source-cited AI news scripts |
 | [`dlq`](#dlq) | 3 | Dead-letter queue for quarantined poison-pill jobs: list, show, requeue |
 | [`doctor`](#doctor) | 1 | Check the API, its dependencies and local tools; exit 1 if any fails |
 | [`drafts`](#drafts) | 6 | Script drafts: write or store a script, edit it, then render it |
@@ -2086,6 +2087,119 @@ video-studio destinations update <destination-id> --json
 | `--credentials` | `string` | no | — | — | replacement credentials JSON object (rotates sealed secrets) |
 | `--credentials-file` | `path` | no | — | — | path to replacement credentials JSON file |
 | `--enabled`, `--no-enabled` | `boolean` | no | — | — | enable or disable destination delivery |
+
+
+## dialogues
+
+Multi-speaker podcast/dialogue videos and source-cited AI news scripts
+
+### `video-studio dialogues create`
+
+Create a multi-speaker dialogue or AI news script (no quota charged)
+
+```bash
+video-studio dialogues create "How ocean tides work" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `topic` | `string` | yes | — | — | Topic or headline (3-500 characters) |
+| `--mode` | `string` | no | `dialogue` | `dialogue`, `news` | Script mode: dialogue or news (default: dialogue) |
+| `--title` | `string` | no | — | — | Optional title override |
+| `--speakers-file` | `string` | no | — | — | JSON file listing speaker specs (id, name, voice, speed, role) |
+| `--turns-file` | `string` | no | — | — | JSON file listing dialogue turns (speaker, text, visual_note, pause_ms) |
+| `--markup-file` | `string` | no | — | — | Text file with 'Speaker: line' markup |
+| `--sources-file` | `string` | no | — | — | JSON file listing public https news sources |
+| `--feed-url` | `string` | no | — | — | Public https RSS/Atom feed URL (repeatable, max 5) |
+| `--turn-count` | `integer` | no | — | — | Target turn count when server generates the script (2-12) |
+
+### `video-studio dialogues delete`
+
+Delete a dialogue/news script (already rendered videos are kept)
+
+```bash
+video-studio dialogues delete <dialogue-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `dialogue_id` | `string` | yes | — | — | Dialogue script UUID |
+| `-y`, `--yes` | `boolean` | no | `false` | — | Do not ask for confirmation |
+
+### `video-studio dialogues edit`
+
+Edit a dialogue/news script before rendering
+
+```bash
+video-studio dialogues edit <dialogue-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `dialogue_id` | `string` | yes | — | — | Dialogue script UUID |
+| `--title` | `string` | no | — | — | New title |
+| `--speakers-file` | `string` | no | — | — | JSON file with updated speaker specs |
+| `--turns-file` | `string` | no | — | — | JSON file with updated dialogue turns |
+| `--markup-file` | `string` | no | — | — | Text file with updated 'Speaker: line' markup |
+| `--sources-file` | `string` | no | — | — | JSON file with updated news sources |
+
+### `video-studio dialogues list`
+
+List your dialogue and news scripts, newest first
+
+```bash
+video-studio dialogues list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--mode` | `string` | no | — | `dialogue`, `news` | Filter by script mode (dialogue or news) |
+| `--limit` | `integer` | no | `50` | — | Maximum scripts to return (1-100) |
+
+### `video-studio dialogues render`
+
+Render a dialogue/news script into a multi-speaker video (charges quota)
+
+```bash
+video-studio dialogues render <dialogue-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `dialogue_id` | `string` | yes | — | — | Dialogue script UUID |
+| `-t`, `--template` | `string` | no | — | — | Template id |
+| `--transition` | `string` | no | — | — | Scene transition id |
+| `--effects`, `--no-effects` | `boolean` | no | — | — | Enable or disable effects pack |
+| `--visuals` | `string` | no | — | `ai`, `stock` | Visual source: ai or stock |
+| `--caption-style` | `string` | no | — | — | Caption style id |
+| `--caption-font` | `string` | no | — | — | Caption font UUID |
+| `--caption-emoji`, `--no-caption-emoji` | `boolean` | no | — | — | Toggle keyword emoji |
+| `--speaker-labels`, `--no-speaker-labels` | `boolean` | no | — | — | Prefix burned-in captions with the active speaker's name (default: on) |
+| `-o`, `--out` | `string` | no | `videos` | — | Download directory when waiting |
+| `--wait`, `--no-wait` | `boolean` | no | `true` | — | Wait for render and download |
+| `--open` | `boolean` | no | `false` | — | Open output.mp4 when finished |
+
+### `video-studio dialogues show`
+
+Show a dialogue/news script with speakers, turns, sources, and description
+
+```bash
+video-studio dialogues show <dialogue-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `dialogue_id` | `string` | yes | — | — | Dialogue script UUID |
+
+### `video-studio dialogues voices`
+
+List available speaker voices and default speaker presets
+
+```bash
+video-studio dialogues voices --json
+```
+
+No command-specific arguments.
 
 
 ## dlq

@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **219 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **226 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -372,6 +372,18 @@ The server registers **219 tools** (expanded from the original 46). Every REST r
 | `GET /v1/media/items/{media_id}/content` | `download_library_media` | Covered |
 | `DELETE /v1/media/items/{media_id}` | `delete_library_media` | Covered |
 | `POST /v1/jobs` (library media refs) | `create_job_with_library_media` | Covered |
+
+### Multi-Speaker Dialogues & AI News Scripts
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/dialogues/voices` | `list_dialogue_voices` | Covered |
+| `POST /v1/dialogues` | `create_dialogue` | Covered |
+| `GET /v1/dialogues` | `list_dialogues` | Covered |
+| `GET /v1/dialogues/{dialogue_id}` | `get_dialogue` | Covered |
+| `PATCH /v1/dialogues/{dialogue_id}` | `update_dialogue` | Covered |
+| `DELETE /v1/dialogues/{dialogue_id}` | `delete_dialogue` | Covered |
+| `POST /v1/dialogues/{dialogue_id}/render` | `render_dialogue` | Covered |
 
 ### Intentionally Excluded Routes
 
