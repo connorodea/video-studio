@@ -103,6 +103,7 @@ the model to send that caption's present words.
 | `POST /v1/creative/elements/{library_id}/{design_id}/{revision}/resolve` | none | template authoring clients preview bindings through the API |
 | `POST /v1/creative/renders` | `submit_creative_render` | |
 | `POST /v1/creative/renders/estimate` | `estimate_creative_render` | |
+| `POST /v1/creative/renders/benchmark` | none | operator/developer Chromium chunk-render benchmark exposed via `video-studio renders benchmark` |
 | `POST /v1/creative/batches` | `submit_creative_batch` | |
 | `GET /v1/creative/batches` | `list_creative_batches` | |
 | `GET /v1/creative/batches/{batch_id}` | `get_creative_batch` | |
