@@ -1603,6 +1603,67 @@ class ResearchSource(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class YouTubeVideoAnalytics(Base):
+    """Idempotent job-linked YouTube Analytics v2 snapshots per (tenant, video, period) (VS-12-007)."""
+
+    __tablename__ = "youtube_video_analytics"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "external_video_id",
+            "period_start",
+            "period_end",
+            name="uq_yt_video_analytics_tenant_video_period",
+        ),
+        CheckConstraint("video_format IN ('short', 'long_form')", name="video_format_valid"),
+        CheckConstraint("period_start <= period_end", name="period_order"),
+        CheckConstraint("views >= 0", name="views_nonneg"),
+        CheckConstraint("watch_time_minutes >= 0", name="watch_time_nonneg"),
+        CheckConstraint("avg_view_duration_seconds >= 0", name="avg_view_duration_nonneg"),
+        CheckConstraint("subscribers_gained >= 0", name="subscribers_gained_nonneg"),
+        CheckConstraint("subscribers_lost >= 0", name="subscribers_lost_nonneg"),
+        CheckConstraint("impressions IS NULL OR impressions >= 0", name="impressions_nonneg"),
+        CheckConstraint(
+            "impressions_ctr IS NULL OR "
+            "(video_format = 'long_form' AND impressions > 0 AND impressions_ctr >= 0.0 AND impressions_ctr <= 100.0)",
+            name="no_fake_ctr",
+        ),
+        Index("ix_yt_video_analytics_tenant_job", "tenant_id", "job_id"),
+        Index("ix_yt_video_analytics_tenant_format", "tenant_id", "video_format"),
+        Index("ix_yt_video_analytics_tenant_pub", "tenant_id", "publication_id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    external_video_id: Mapped[str] = mapped_column(String(128))
+    publication_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("publications.id", ondelete="SET NULL"), index=True
+    )
+    job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
+    channel_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("channel_profiles.id", ondelete="SET NULL"), index=True
+    )
+    video_format: Mapped[str] = mapped_column(String(16))
+    period_start: Mapped[date] = mapped_column(Date)
+    period_end: Mapped[date] = mapped_column(Date)
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    views: Mapped[int] = mapped_column(Integer)
+    watch_time_minutes: Mapped[float] = mapped_column(Float)
+    avg_view_duration_seconds: Mapped[float] = mapped_column(Float)
+    avg_view_percentage: Mapped[float | None] = mapped_column(Float)
+    subscribers_gained: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    subscribers_lost: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    likes: Mapped[int | None] = mapped_column(Integer)
+    comments: Mapped[int | None] = mapped_column(Integer)
+    shares: Mapped[int | None] = mapped_column(Integer)
+    impressions: Mapped[int | None] = mapped_column(Integer)
+    impressions_ctr: Mapped[float | None] = mapped_column(Float)
+    retention_curve: Mapped[list | None] = mapped_column(JSON)
+    schema_version: Mapped[str] = mapped_column(String(64))
+    metric_definitions: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

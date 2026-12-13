@@ -460,6 +460,123 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
         )
     if path == "/v1/experiments" or path.startswith("/v1/experiments/"):
         return httpx.Response(200, json=exp_obj)
+    if path == "/v1/analytics/youtube/ingest":
+        return httpx.Response(
+            200,
+            json={
+                "dry_run": True,
+                "period_start": "2026-11-15",
+                "period_end": "2026-12-13",
+                "retrieved_at": "2026-12-13T12:00:00+00:00",
+                "targeted_count": 0,
+                "ingested_count": 0,
+                "failed_count": 0,
+                "targets": [],
+                "outcomes": [],
+                "records": [],
+                "summary": {
+                    "tenant_id": "11111111-1111-4111-8111-111111111111",
+                    "shorts": {
+                        "video_format": "short",
+                        "video_count": 0,
+                        "total_views": 0,
+                        "total_watch_time_minutes": 0.0,
+                        "weighted_avg_view_duration_seconds": 0.0,
+                        "total_subscribers_gained": 0,
+                        "total_subscribers_lost": 0,
+                        "net_subscribers_gained": 0,
+                        "videos_with_retention": 0,
+                        "total_impressions": None,
+                        "weighted_impressions_ctr": None,
+                    },
+                    "long_form": {
+                        "video_format": "long_form",
+                        "video_count": 0,
+                        "total_views": 0,
+                        "total_watch_time_minutes": 0.0,
+                        "weighted_avg_view_duration_seconds": 0.0,
+                        "total_subscribers_gained": 0,
+                        "total_subscribers_lost": 0,
+                        "net_subscribers_gained": 0,
+                        "videos_with_retention": 0,
+                        "total_impressions": None,
+                        "weighted_impressions_ctr": None,
+                    },
+                    "schema_version": "youtube_analytics.v1",
+                    "metric_definitions": {},
+                },
+                "schema_version": "youtube_analytics.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path == "/v1/analytics/youtube/definitions":
+        return httpx.Response(200, json={"schema_version": "youtube_analytics.v1", "metric_definitions": {}})
+    if path == "/v1/analytics/youtube/summary":
+        return httpx.Response(
+            200,
+            json={
+                "tenant_id": "11111111-1111-4111-8111-111111111111",
+                "shorts": {"video_format": "short", "video_count": 0, "total_views": 0},
+                "long_form": {"video_format": "long_form", "video_count": 0, "total_views": 0},
+                "schema_version": "youtube_analytics.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path.startswith("/v1/analytics/youtube/jobs/"):
+        return httpx.Response(
+            200,
+            json={
+                "job_id": "11111111-1111-4111-8111-111111111111",
+                "count": 0,
+                "records": [],
+                "summary": {"shorts": {}, "long_form": {}},
+                "schema_version": "youtube_analytics.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path.startswith("/v1/analytics/youtube/records/"):
+        return httpx.Response(
+            200,
+            json={
+                "record_id": "33333333-3333-4333-8333-333333333333",
+                "tenant_id": "11111111-1111-4111-8111-111111111111",
+                "external_video_id": "yt_abc123",
+                "publication_id": None,
+                "job_id": job_obj["id"],
+                "channel_profile_id": None,
+                "video_format": "long_form",
+                "period_start": "2026-11-15",
+                "period_end": "2026-12-13",
+                "retrieved_at": "2026-12-13T12:00:00+00:00",
+                "views": 100,
+                "watch_time_minutes": 25.0,
+                "avg_view_duration_seconds": 15.0,
+                "avg_view_percentage": 50.0,
+                "subscribers_gained": 3,
+                "subscribers_lost": 0,
+                "net_subscribers_gained": 3,
+                "likes": 10,
+                "comments": 2,
+                "shares": 1,
+                "impressions": 500,
+                "impressions_ctr": 6.0,
+                "retention_available": False,
+                "retention_curve": None,
+                "schema_version": "youtube_analytics.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path == "/v1/analytics/youtube":
+        return httpx.Response(
+            200,
+            json={
+                "count": 0,
+                "records": [],
+                "summary": {"shorts": {}, "long_form": {}},
+                "schema_version": "youtube_analytics.v1",
+                "metric_definitions": {},
+            },
+        )
     if path == "/v1/analytics/posts/sync":
         return httpx.Response(
             200,
@@ -2442,6 +2559,18 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         "post-analytics sync-experiment",
         lambda f: ["post-analytics", "sync-experiment", "44444444-4444-4444-8444-444444444444", "--dry-run", "--json"],
     ),
+    ("youtube-analytics list", lambda f: ["youtube-analytics", "list", "--json"]),
+    ("youtube-analytics summary", lambda f: ["youtube-analytics", "summary", "--json"]),
+    (
+        "youtube-analytics job",
+        lambda f: ["youtube-analytics", "job", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "youtube-analytics show",
+        lambda f: ["youtube-analytics", "show", "33333333-3333-4333-8333-333333333333", "--json"],
+    ),
+    ("youtube-analytics ingest", lambda f: ["youtube-analytics", "ingest", "--dry-run", "--json"]),
+    ("youtube-analytics definitions", lambda f: ["youtube-analytics", "definitions", "--json"]),
     ("watch", lambda f: ["watch", "j1", "--json"]),
     ("show", lambda f: ["show", "j1", "--out", str(f["out"]), "--json"]),
     ("jobs list", lambda f: ["jobs", "list", "--json"]),

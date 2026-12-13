@@ -2557,7 +2557,7 @@
       "id": "VS-12-007",
       "phase": "P10",
       "title": "YouTube Analytics ingestion tied to production jobs",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P2",
       "owner": "",
       "dependencies": [
@@ -2569,7 +2569,7 @@
       "todoist_id": "6hrjpMmjC8c7g27j",
       "needs_decision": false,
       "feature_map": [],
-      "evidence": "",
+      "evidence": "Branch feat/p2-vs-12-007 (fully supersedes open PR #247 origin/feat/youtube-analytics-ingestion): ported youtube_analytics.py + test_youtube_analytics.py and added Postgres ORM table youtube_video_analytics + Alembic migration youtube_analytics_01 (revises train12_merge_01, DB-level No-Fake-CTR CHECK constraints and unique (tenant_id, external_video_id, period_start, period_end) key), tenant-isolated REST API (/v1/analytics/youtube, /summary, /definitions, /jobs/{job_id}, /records/{record_id}, /ingest in youtube_analytics_api.py), GraphQL parity (gql/usage.py + regenerated docs/graphql/schema.graphql), 5 read-only conversational agent tools (agent/tools.py + docs/agent/EDIT-SURFACE.md), Client methods (client.py), Whop-style CLI group `video-studio youtube-analytics list|summary|job|show|ingest|definitions` (cli_youtube_analytics.py + cli_style.py + docs/CLI.md + regenerated docs/CLI_REFERENCE.md), 6 MCP tools (mcp_youtube_analytics.py, 344 total in docs/MCP.md + tests/test_mcp_server.py), and docs (API.md, README.md, llms.py). Verified with VS_GATE_REMOTE=0 VS_ENV_FILE=/dev/null: ruff check + ruff format --check clean (989 files); alembic heads = youtube_analytics_01 (single head), alembic upgrade head + alembic check clean; pytest core+MCP+migration+security+docs+GraphQL suite 103 passed + test_agent_surface 2 passed + CLI regression suite (test_cli_youtube_analytics, test_cli_json_sweep, test_cli_whop_style, test_cli_catalog, test_cli_groups) 568 passed.",
       "evidence_required": "Tests + command output; for video changes a playable MP4 with ffprobe and frame/audio checks",
       "acceptance": [
         "Per-video views, watch time, avg view duration, subscribers gained; retention where available",

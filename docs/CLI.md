@@ -1883,6 +1883,25 @@ video-studio post-analytics sync-experiment <experiment_id> --yes [--days 30] [-
 - Honest CTR: `ctr` is computed strictly from real impression-backed platform rows and is `null` (`n/a`) whenever a platform omits impressions.
 - Another tenant's experiment or publication ID always returns HTTP `404` (exit code `4`).
 
+## YouTube Analytics (`video-studio youtube-analytics`)
+
+Ingest and inspect job-linked YouTube Analytics API v2 metrics (views, watch time, average view duration, subscribers gained/lost, and `elapsedVideoTimeRatio` retention curves where available) with strictly separated Shorts vs long-form rollups over `/v1/analytics/youtube*`:
+
+```bash
+video-studio youtube-analytics list [--video-format short|long_form] [--job-id <id>] [--publication-id <id>] [--channel-id <id>] [--start-date YYYY-MM-DD] [--end-date YYYY-MM-DD] [--limit 100] [--json]
+video-studio youtube-analytics summary [--channel-id <id>] [--start-date YYYY-MM-DD] [--end-date YYYY-MM-DD] [--json]
+video-studio youtube-analytics job <job_id> [--json]
+video-studio youtube-analytics show <record_id> [--json]
+video-studio youtube-analytics ingest --dry-run [--days 28] [--job-id <id>] [--channel-id <id>] [--json]
+video-studio youtube-analytics ingest --yes [--start-date 2026-12-01 --end-date 2026-12-13] [--publication-id <id>] [--job-id <id>] [--no-retention] [--fail-fast] [--json]
+video-studio youtube-analytics definitions [--json]
+```
+
+- Live ingestion (`ingest`) requires explicit `--yes` to authorize calls to YouTube Analytics API v2 (or `--dry-run` to preview targets and format classification without external network calls). Missing both exits with code `2` without prompting.
+- Re-ingesting the same `(tenant, external_video_id, period_start, period_end)` window updates metrics, retention curve, retrieval time, and metric definitions in-place while preserving `record_id` (idempotent).
+- Shorts vs long-form stay strictly separated in `summary.shorts` and `summary.long_form`; Shorts always keep `impressions: null` and `impressions_ctr: null`, and long-form never synthesizes CTR from `views / impressions` or defaults missing CTR to `0.0`.
+- Another tenant's `job_id`, `publication_id`, `channel_id`, or `record_id` always returns HTTP `404` (exit code `4`).
+
 ## Repeatable Playwright demo capture (`video-studio demo-capture`)
 
 Capture scripted product workflows against deterministic synthetic fixtures (`@synthetic.invalid` / `@example.test`, zero live credentials), fail visibly with high-contrast red-bannered `diagnostic_frame.png` + `failure_report.json` on broken assertions, keep target controls 100% inside the `1080x1920` vertical frame, sync narration & captions, and record canonical `Timeline` `Asset` `Provenance` over `/v1/demo-captures/*`:

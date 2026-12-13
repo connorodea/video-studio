@@ -688,6 +688,77 @@ Responses: `200` — sync summary and per-publication `outcomes`; `404` — publ
 `422` — missing approval or invalid date window; `501` — platform credentials not configured (when `partial_ok: false`);
 `502` — upstream platform error (when `partial_ok: false`, secrets scrubbed).
 
+### `GET /v1/analytics/youtube`
+
+List stored job-linked YouTube Analytics v2 snapshots for the authenticated tenant alongside strictly separated
+`shorts` and `long_form` rollups, `schema_version`, and canonical `metric_definitions`.
+
+Parameters: `Authorization` header; optional query `video_format` (`short` or `long_form`), `job_id` (UUID),
+`publication_id` (UUID), `channel_profile_id` (UUID), `period_start` (`YYYY-MM-DD`), `period_end` (`YYYY-MM-DD`),
+`limit` (1–500, default 100).
+
+Responses: `200` — `count`, `records`, separated `summary` (`shorts` and `long_form`), `schema_version`,
+`metric_definitions`; `422` — invalid filter or date range.
+
+### `GET /v1/analytics/youtube/summary`
+
+Strictly separated Shorts vs long-form YouTube Analytics rollups for the authenticated tenant. Shorts never carry
+thumbnail impressions or CTR (`null`); long-form reports impression-weighted CTR only across genuine positive-impression
+records reported directly by YouTube.
+
+Parameters: `Authorization` header; optional query `channel_profile_id` (UUID), `period_start` (`YYYY-MM-DD`),
+`period_end` (`YYYY-MM-DD`).
+
+Responses: `200` — `tenant_id`, `shorts`, `long_form`, `schema_version`, `metric_definitions`; `422` — invalid date range.
+
+### `GET /v1/analytics/youtube/definitions`
+
+Canonical metric definitions (`views`, `watch_time_minutes`, `avg_view_duration_seconds`, `avg_view_percentage`,
+`subscribers_gained`, `subscribers_lost`, `likes`, `comments`, `shares`, `impressions`, `impressions_ctr`,
+`audience_watch_ratio`, `relative_retention_performance`) and `schema_version` (`youtube_analytics.v1`).
+
+Parameters: `Authorization` header.
+
+Responses: `200` — `schema_version` and `metric_definitions`.
+
+### `GET /v1/analytics/youtube/jobs/{job_id}`
+
+All stored YouTube Analytics snapshots tied to one tenant-owned production `Job`, with retention curves (where
+available), period, retrieval timestamp, metric definitions, and separated `summary`. Another tenant's or unknown
+`job_id` returns `404`.
+
+Parameters: `Authorization` header; path `job_id` (UUID).
+
+Responses: `200` — `job_id`, `count`, `records`, `summary`, `schema_version`, `metric_definitions`; `404` — job not found.
+
+### `GET /v1/analytics/youtube/records/{record_id}`
+
+Single stored YouTube Analytics snapshot owned by the authenticated tenant, including full `retention_curve`
+(`elapsed_ratio`, `audience_watch_ratio`, `relative_retention_performance`) when available, `period_start`, `period_end`,
+UTC `retrieved_at`, `schema_version`, and `metric_definitions`. Another tenant's or unknown `record_id` returns `404`.
+
+Parameters: `Authorization` header; path `record_id` (UUID).
+
+Responses: `200` — stored record; `404` — record not found.
+
+### `POST /v1/analytics/youtube/ingest`
+
+Idempotently ingest per-video YouTube Analytics v2 metrics (`views`, `estimatedMinutesWatched`, `averageViewDuration`,
+`averageViewPercentage`, `subscribersGained`, `subscribersLost`, `likes`, `comments`, `shares`, plus long-form-only
+`videoThumbnailImpressions` / `videoThumbnailImpressionsClickRate`) and optional `elapsedVideoTimeRatio` retention
+curves tied to tenant-owned YouTube `Publication` and `Job` records. Re-ingesting the same
+`(tenant_id, external_video_id, period_start, period_end)` window updates metrics and `retrieved_at` in-place while
+preserving `record_id`. Requires `approve_live_pull: true` before calling YouTube Analytics API v2, or `dry_run: true`
+to preview resolved targets and format classification without external network calls.
+
+Body: `{"days": 28, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "publication_id": "<uuid>", "job_id": "<uuid>", "channel_profile_id": "<uuid>", "include_retention": true, "approve_live_pull": true, "dry_run": false, "partial_ok": true}`.
+
+Responses: `200` — ingestion counts, `targets` (dry-run) or `outcomes` + `records` + separated `summary`,
+`schema_version`, and `metric_definitions`; `404` — unknown or cross-tenant `publication_id`/`job_id`/`channel_profile_id`;
+`422` — missing approval, non-YouTube publication, or invalid date range; `501` — channel OAuth credential not
+configured (when `partial_ok: false`); `502`/`503` — upstream YouTube Analytics error (when `partial_ok: false`, OAuth
+tokens scrubbed).
+
 ### `GET /v1/account`
 
 The caller's tenant, plan limits and usage in the current billing period (the CLI dashboard shows it as quota

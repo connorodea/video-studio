@@ -214,6 +214,14 @@ POST_ANALYTICS_TOOLS = {
     "bind_experiment_publication",
     "sync_experiment_analytics",
 }
+YOUTUBE_ANALYTICS_TOOLS = {
+    "list_youtube_analytics",
+    "get_youtube_analytics_summary",
+    "get_youtube_job_analytics",
+    "get_youtube_analytics_record",
+    "get_youtube_analytics_definitions",
+    "ingest_youtube_analytics",
+}
 DEMO_CAPTURE_TOOLS = {
     "demo_capture_fixture",
     "demo_capture_script",
@@ -311,6 +319,7 @@ TOOLS = (
     | BROLL_TOOLS
     | TEAM_TOOLS
     | POST_ANALYTICS_TOOLS
+    | YOUTUBE_ANALYTICS_TOOLS
     | DEMO_CAPTURE_TOOLS
     | RESEARCH_SOURCE_TOOLS
     | DIALOGUE_TOOLS
@@ -969,6 +978,76 @@ def test_post_analytics_mcp_tools_delegate_and_validate_uuids():
 
     assert _call(server, "get_publication_analytics", publication_id="not-a-uuid").isError
     assert _call(server, "bind_experiment_publication", experiment_id="bad", publication_id=pub_id, variant="A").isError
+
+
+def test_youtube_analytics_mcp_tools_delegate_and_validate_uuids():
+    job_id = "11111111-1111-4111-8111-111111111111"
+    pub_id = "22222222-2222-4222-8222-222222222222"
+    rec_id = "33333333-3333-4333-8333-333333333333"
+    ch_id = "44444444-4444-4444-8444-444444444444"
+    api = mock.Mock()
+    api.youtube_analytics.return_value = {"count": 1, "records": [], "schema_version": "youtube_analytics.v1"}
+    api.youtube_analytics_summary.return_value = {
+        "shorts": {"video_format": "short", "total_views": 500, "weighted_impressions_ctr": None},
+        "long_form": {"video_format": "long_form", "total_views": 1200, "weighted_impressions_ctr": 6.4},
+    }
+    api.youtube_job_analytics.return_value = {"job_id": job_id, "count": 1, "records": []}
+    api.youtube_analytics_record.return_value = {"record_id": rec_id, "external_video_id": "yt_long_01"}
+    api.youtube_analytics_definitions.return_value = {
+        "schema_version": "youtube_analytics.v1",
+        "metric_definitions": {},
+    }
+    api.ingest_youtube_analytics.return_value = {"dry_run": True, "targeted_count": 2, "ingested_count": 0}
+    server = build_server(lambda: api)
+
+    assert _json(_call(server, "list_youtube_analytics", video_format="short", job_id=job_id, limit=20))["count"] == 1
+    api.youtube_analytics.assert_called_once_with(
+        video_format="short",
+        job_id=job_id,
+        publication_id=None,
+        channel_profile_id=None,
+        period_start=None,
+        period_end=None,
+        limit=20,
+    )
+
+    summary = _json(_call(server, "get_youtube_analytics_summary", channel_profile_id=ch_id))
+    assert summary["shorts"]["weighted_impressions_ctr"] is None
+    api.youtube_analytics_summary.assert_called_once_with(
+        channel_profile_id=ch_id,
+        period_start=None,
+        period_end=None,
+    )
+
+    assert _json(_call(server, "get_youtube_job_analytics", job_id=job_id))["job_id"] == job_id
+    api.youtube_job_analytics.assert_called_once_with(job_id)
+
+    assert _json(_call(server, "get_youtube_analytics_record", record_id=rec_id))["record_id"] == rec_id
+    api.youtube_analytics_record.assert_called_once_with(rec_id)
+
+    assert _json(_call(server, "get_youtube_analytics_definitions"))["schema_version"] == "youtube_analytics.v1"
+    api.youtube_analytics_definitions.assert_called_once_with()
+
+    assert (
+        _json(_call(server, "ingest_youtube_analytics", dry_run=True, publication_id=pub_id, include_retention=False))[
+            "dry_run"
+        ]
+        is True
+    )
+    api.ingest_youtube_analytics.assert_called_once_with(
+        {
+            "days": 28,
+            "include_retention": False,
+            "approve_live_pull": False,
+            "dry_run": True,
+            "partial_ok": True,
+            "publication_id": pub_id,
+        }
+    )
+
+    assert _call(server, "get_youtube_job_analytics", job_id="not-a-uuid").isError
+    assert _call(server, "get_youtube_analytics_record", record_id="bad").isError
+    assert _call(server, "ingest_youtube_analytics", dry_run=True, job_id="bad").isError
 
 
 def test_demo_capture_mcp_tools_delegate_and_validate_run_id():

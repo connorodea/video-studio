@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **542** `video-studio` commands.
+Auto-generated reference for all **548** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -155,6 +155,7 @@ Global flags work both before and after any subcommand.
 | [`watch`](#watch) | 1 | Live progress for a job |
 | [`webhooks`](#webhooks) | 3 | Webhook signing secret and per-job delivery state |
 | [`youtube`](#youtube) | 1 | YouTube account commands |
+| [`youtube-analytics`](#youtube-analytics) | 6 | Job-linked YouTube Analytics v2 ingestion, retention curves, and Shorts vs long-form summaries |
 
 ## account
 
@@ -8718,3 +8719,95 @@ video-studio youtube login --json
 |---|---|---|---|---|---|
 | `--client-secrets` | `string` | no | `~/.config/gcloud/video-studio-youtube-client.json` | — | — |
 | `--no-browser` | `boolean` | no | `false` | — | — |
+
+
+## youtube-analytics
+
+Job-linked YouTube Analytics v2 ingestion, retention curves, and Shorts vs long-form summaries
+
+### `video-studio youtube-analytics definitions`
+
+Show canonical YouTube Analytics metric definitions and schema version
+
+```bash
+video-studio youtube-analytics definitions --json
+```
+
+No command-specific arguments.
+
+### `video-studio youtube-analytics ingest`
+
+Idempotently ingest YouTube Analytics v2 metrics and retention curves (requires --yes or --dry-run)
+
+```bash
+video-studio youtube-analytics ingest --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--days` | `integer` | no | `28` | — | lookback window in days when --start-date is omitted (1-365) |
+| `--start-date` | `string` | no | — | — | inclusive UTC period start date (YYYY-MM-DD) |
+| `--end-date` | `string` | no | — | — | inclusive UTC period end date (YYYY-MM-DD) |
+| `--publication-id` | `string` | no | — | — | only ingest one YouTube publication UUID |
+| `--job-id` | `string` | no | — | — | only ingest publications tied to one production job UUID |
+| `--channel-id` | `string` | no | — | — | only ingest publications for one channel profile UUID |
+| `--no-retention` | `boolean` | no | `false` | — | skip elapsedVideoTimeRatio retention curve fetch |
+| `--dry-run` | `boolean` | no | `false` | — | preview targets without calling YouTube Analytics API v2 |
+| `--yes` | `boolean` | no | `false` | — | approve live calls to YouTube Analytics API v2 |
+| `--fail-fast` | `boolean` | no | `false` | — | abort immediately on the first target failure |
+
+### `video-studio youtube-analytics job`
+
+Show YouTube Analytics snapshots tied to one production job
+
+```bash
+video-studio youtube-analytics job <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | production job UUID |
+
+### `video-studio youtube-analytics list`
+
+List stored YouTube Analytics records and separated Shorts/long-form summary
+
+```bash
+video-studio youtube-analytics list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--video-format` | `string` | no | — | `short`, `long_form` | filter to short or long_form videos |
+| `--job-id` | `string` | no | — | — | filter to one production job UUID |
+| `--publication-id` | `string` | no | — | — | filter to one publication UUID |
+| `--channel-id` | `string` | no | — | — | filter to one channel profile UUID |
+| `--start-date` | `string` | no | — | — | inclusive UTC period start filter (YYYY-MM-DD) |
+| `--end-date` | `string` | no | — | — | inclusive UTC period end filter (YYYY-MM-DD) |
+| `--limit` | `integer` | no | `100` | — | maximum records to return (1-500) |
+
+### `video-studio youtube-analytics show`
+
+Show one stored YouTube Analytics record and its retention curve
+
+```bash
+video-studio youtube-analytics show <record-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `record_id` | `string` | yes | — | — | YouTube Analytics record UUID |
+
+### `video-studio youtube-analytics summary`
+
+Show strictly separated Shorts vs long-form YouTube Analytics rollups
+
+```bash
+video-studio youtube-analytics summary --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--channel-id` | `string` | no | — | — | filter to one channel profile UUID |
+| `--start-date` | `string` | no | — | — | inclusive UTC period start filter (YYYY-MM-DD) |
+| `--end-date` | `string` | no | — | — | inclusive UTC period end filter (YYYY-MM-DD) |

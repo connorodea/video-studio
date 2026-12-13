@@ -4277,3 +4277,65 @@ class Client:
         r = self.http.put("/v1/intel/youtube-key", json={"api_key": api_key})
         if r.is_error:
             self._check(r)
+
+    # ---------- Job-linked YouTube Analytics v2 ingestion (VS-12-007) ----------
+
+    def youtube_analytics(
+        self,
+        *,
+        video_format: str | None = None,
+        job_id: str | None = None,
+        publication_id: str | None = None,
+        channel_profile_id: str | None = None,
+        period_start: str | None = None,
+        period_end: str | None = None,
+        limit: int = 100,
+    ) -> dict:
+        """List stored YouTube Analytics records tied to production jobs (GET /v1/analytics/youtube)."""
+        params: dict[str, object] = {"limit": limit}
+        if video_format:
+            params["video_format"] = video_format
+        if job_id:
+            params["job_id"] = job_id
+        if publication_id:
+            params["publication_id"] = publication_id
+        if channel_profile_id:
+            params["channel_profile_id"] = channel_profile_id
+        if period_start:
+            params["period_start"] = period_start
+        if period_end:
+            params["period_end"] = period_end
+        return self._check(self._get("/v1/analytics/youtube", params=params))
+
+    def youtube_analytics_summary(
+        self,
+        *,
+        channel_profile_id: str | None = None,
+        period_start: str | None = None,
+        period_end: str | None = None,
+    ) -> dict:
+        """Return separated Shorts vs long-form YouTube Analytics rollups (GET /v1/analytics/youtube/summary)."""
+        params: dict[str, object] = {}
+        if channel_profile_id:
+            params["channel_profile_id"] = channel_profile_id
+        if period_start:
+            params["period_start"] = period_start
+        if period_end:
+            params["period_end"] = period_end
+        return self._check(self._get("/v1/analytics/youtube/summary", params=params or None))
+
+    def youtube_job_analytics(self, job_id: str) -> dict:
+        """Return YouTube Analytics snapshots tied to one production job (GET /v1/analytics/youtube/jobs/{job_id})."""
+        return self._check(self._get(f"/v1/analytics/youtube/jobs/{quote(str(job_id), safe='')}"))
+
+    def youtube_analytics_record(self, record_id: str) -> dict:
+        """Return one stored YouTube Analytics record with retention curve (GET /v1/analytics/youtube/records/{id})."""
+        return self._check(self._get(f"/v1/analytics/youtube/records/{quote(str(record_id), safe='')}"))
+
+    def youtube_analytics_definitions(self) -> dict:
+        """Return canonical YouTube Analytics metric definitions (GET /v1/analytics/youtube/definitions)."""
+        return self._check(self._get("/v1/analytics/youtube/definitions"))
+
+    def ingest_youtube_analytics(self, body: dict) -> dict:
+        """Trigger idempotent YouTube Analytics v2 ingestion (POST /v1/analytics/youtube/ingest)."""
+        return self._check(self.http.post("/v1/analytics/youtube/ingest", json=body, timeout=120))

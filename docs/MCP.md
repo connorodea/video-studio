@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **338 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **344 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -277,6 +277,12 @@ The server registers **338 tools** (expanded from the original 46). Every REST r
 | `GET /v1/analytics/posts` | `get_post_analytics` | Covered |
 | `GET /v1/analytics/posts/{publication_id}` | `get_publication_analytics` | Covered |
 | `POST /v1/analytics/posts/sync` | `sync_post_analytics` | Covered |
+| `GET /v1/analytics/youtube` | `list_youtube_analytics` | Covered |
+| `GET /v1/analytics/youtube/summary` | `get_youtube_analytics_summary` | Covered |
+| `GET /v1/analytics/youtube/definitions` | `get_youtube_analytics_definitions` | Covered |
+| `GET /v1/analytics/youtube/jobs/{job_id}` | `get_youtube_job_analytics` | Covered |
+| `GET /v1/analytics/youtube/records/{record_id}` | `get_youtube_analytics_record` | Covered |
+| `POST /v1/analytics/youtube/ingest` | `ingest_youtube_analytics` | Covered |
 | `GET /v1/experiments/{experiment_id}/publications` | `list_experiment_publications` | Covered |
 | `POST /v1/experiments/{experiment_id}/publications` | `bind_experiment_publication` | Covered |
 | `POST /v1/experiments/{experiment_id}/sync-analytics` | `sync_experiment_analytics` | Covered |
