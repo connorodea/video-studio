@@ -837,6 +837,17 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("get_glossary", {}, "channel_id"),
         ("upsert_glossary_terms", {"terms": [{"src": "API", "tgt": "API"}]}, "channel_id"),
         ("delete_glossary_term", {"src": "API"}, "channel_id"),
+        # Ingest transforms, Serve registry, and tenant delivery destinations
+        ("create_ingest_transform", {"transforms": [{"kind": "cfr_proxy"}]}, "upload_id"),
+        ("list_serve_assets", {}, "job_id"),
+        ("get_serve_asset", {}, "asset_id"),
+        ("get_serve_render_assets", {}, "render_id"),
+        ("delete_serve_asset", {}, "asset_id"),
+        ("get_destination", {}, "destination_id"),
+        ("delete_destination", {}, "destination_id"),
+        ("list_destination_deliveries", {}, "destination_id"),
+        ("list_destination_deliveries", {"destination_id": valid_uuid}, "job_id"),
+        ("retry_destination_delivery", {}, "delivery_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

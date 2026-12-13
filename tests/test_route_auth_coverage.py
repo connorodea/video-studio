@@ -129,6 +129,10 @@ ROUTE_AUTH_ALLOWLIST: dict[tuple[str, str], AllowlistEntry] = {
         mechanism="signed_token",
         rationale="HMAC-SHA256 signed download token binding tenant, job, filename, and expiry (storage.verify).",
     ),
+    ("GET", "/v1/serve/media/{token}"): AllowlistEntry(
+        mechanism="signed_token",
+        rationale="HMAC-SHA256 signed serve-asset download token verified by storage.verify(..., kind='serve_asset').",
+    ),
     ("POST", "/v1/auth/verify-email"): AllowlistEntry(
         mechanism="signed_token",
         rationale="Single-use hashed email verification token consumed atomically; IP rate-limited.",

@@ -685,20 +685,26 @@ class CostBudget:
                 if deployment_charged_micros(db, now) + amount > self._deployment_max_micros:
                     return False
             from video_studio.config import get_settings
-            from video_studio.spend import TenantSpendCapExceeded, check_unified_cap_in_session
+            from video_studio.spend import (
+                TenantSpendCapExceeded,
+                any_spend_cap_configured,
+                check_unified_cap_in_session,
+            )
 
-            try:
-                check_unified_cap_in_session(
-                    db,
-                    get_settings(),
-                    self._tenant_id,
-                    requested_micros=amount,
-                    operation="provider.can_afford",
-                    now=now,
-                    lock=False,
-                )
-            except TenantSpendCapExceeded:
-                return False
+            settings = get_settings()
+            if any_spend_cap_configured(settings):
+                try:
+                    check_unified_cap_in_session(
+                        db,
+                        settings,
+                        self._tenant_id,
+                        requested_micros=amount,
+                        operation="provider.can_afford",
+                        now=now,
+                        lock=False,
+                    )
+                except TenantSpendCapExceeded:
+                    return False
         return True
 
     def _check_caps_locked(
@@ -736,20 +742,26 @@ class CostBudget:
                     scope="deployment",
                 )
         from video_studio.config import get_settings
-        from video_studio.spend import TenantSpendCapExceeded, check_unified_cap_in_session
+        from video_studio.spend import (
+            TenantSpendCapExceeded,
+            any_spend_cap_configured,
+            check_unified_cap_in_session,
+        )
 
-        try:
-            check_unified_cap_in_session(
-                db,
-                get_settings(),
-                self._tenant_id,
-                requested_micros=amount_micros,
-                operation=what,
-                now=now,
-                lock=False,
-            )
-        except TenantSpendCapExceeded as exc:
-            raise BudgetCapExceeded(str(exc), scope="tenant") from exc
+        settings = get_settings()
+        if any_spend_cap_configured(settings):
+            try:
+                check_unified_cap_in_session(
+                    db,
+                    settings,
+                    self._tenant_id,
+                    requested_micros=amount_micros,
+                    operation=what,
+                    now=now,
+                    lock=False,
+                )
+            except TenantSpendCapExceeded as exc:
+                raise BudgetCapExceeded(str(exc), scope="tenant") from exc
 
     def _reserve_file_ledger(
         self,

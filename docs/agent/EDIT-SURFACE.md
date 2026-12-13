@@ -265,3 +265,18 @@ the model to send that caption's present words.
 | `GET /v1/auth/me` | none | Account/session identity inspection is an auth/CLI surface (`auth me`), outside the chat edit tools. |
 | `GET /v1/billing/plans` | none | Public subscription plan catalog is a billing/CLI surface (`billing plans`), outside the chat edit tools. |
 | `GET /v1/billing/status` | none | Subscription entitlement status is a billing/CLI surface (`billing status`), outside the chat edit tools. |
+| `GET /v1/account/spend` | none | Unified monthly USD spend and CPU quota breakdown is an account/CLI surface (`account spend`), outside the chat edit tools. |
+| `POST /v1/ingest/transforms` | none | Media ingest transcodes (CFR proxy, WAV audio, thumbnail, contact sheet) are driven via the CLI (`ingest transform`) and MCP (`create_ingest_transform`). |
+| `GET /v1/serve/assets` | none | Durable Serve asset listing is exposed via the CLI (`serve list`) and MCP (`list_serve_assets`). |
+| `GET /v1/serve/assets/{asset_id}` | none | Durable Serve asset inspection is exposed via the CLI (`serve show`) and MCP (`get_serve_asset`). |
+| `DELETE /v1/serve/assets/{asset_id}` | none | Deleting durable Serve assets is driven via the CLI (`serve delete`) and MCP (`delete_serve_asset`). |
+| `GET /v1/serve/renders/{render_id}` | none | Inspecting durable Serve assets and delivery receipts for a render is exposed via the CLI (`serve render`) and MCP (`get_serve_render_assets`). |
+| `GET /v1/serve/media/{token}` | none | A signed Serve media download link works for anyone who holds it. |
+| `GET /v1/destinations` | none | Tenant delivery destination listing is exposed via the CLI (`destinations list`) and MCP (`list_destinations`). |
+| `POST /v1/destinations` | none | Configuring encrypted external delivery destinations holds credentials and is driven via the CLI (`destinations create`) and MCP (`create_destination`). |
+| `GET /v1/destinations/{destination_id}` | none | Tenant delivery destination inspection is exposed via the CLI (`destinations show`) and MCP (`get_destination`). |
+| `PATCH /v1/destinations/{destination_id}` | none | Updating tenant delivery destinations and credentials stays on the CLI (`destinations update`) and HTTP API. |
+| `DELETE /v1/destinations/{destination_id}` | none | Deleting tenant delivery destinations is driven via the CLI (`destinations delete`) and MCP (`delete_destination`). |
+| `GET /v1/destinations/{destination_id}/deliveries` | none | Listing destination delivery receipts is exposed via the CLI (`destinations deliveries`) and MCP (`list_destination_deliveries`). |
+| `GET /v1/destinations/deliveries/{delivery_id}` | none | Inspecting a destination delivery receipt stays on the CLI (`destinations delivery`) and HTTP API. |
+| `POST /v1/destinations/deliveries/{delivery_id}/retry` | none | Retrying a destination delivery is driven via the CLI (`destinations retry`) and MCP (`retry_destination_delivery`). |

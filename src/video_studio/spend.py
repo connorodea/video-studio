@@ -103,6 +103,17 @@ def raise_spend_cap_http_error(exc: TenantSpendCapExceeded) -> NoReturn:
     ) from exc
 
 
+def any_spend_cap_configured(settings: Settings) -> bool:
+    """Return True when any plan has a configured unified monthly USD spend cap."""
+    if (
+        settings.spend_cap_free_monthly_usd is not None
+        or settings.spend_cap_pro_monthly_usd is not None
+        or settings.spend_cap_business_monthly_usd is not None
+    ):
+        return True
+    return any(plan.monthly_spend_cap_usd is not None for plan in PLANS.values())
+
+
 def plan_spend_cap_usd(settings: Settings, plan_name: str) -> tuple[float | None, str | None]:
     """Resolve the unified monthly USD spend cap for `plan_name` strictly from config/plan.
 

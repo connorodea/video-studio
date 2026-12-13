@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **176 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **187 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -199,6 +199,22 @@ The server registers **176 tools** (expanded from the original 46). Every REST r
 | `POST /v1/renders/validate` | `validate_render_spec` | Covered |
 | `POST /v1/renders/estimate` | `estimate_render_spec` | Covered |
 | `POST /v1/renders` | `create_render` | Covered |
+
+### Ingest Transforms, Serve Asset Registry & Tenant Destinations
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `POST /v1/ingest/transforms` | `create_ingest_transform` | Covered |
+| `GET /v1/serve/assets` | `list_serve_assets` | Covered |
+| `GET /v1/serve/assets/{asset_id}` | `get_serve_asset` | Covered |
+| `GET /v1/serve/renders/{render_id}` | `get_serve_render_assets` | Covered |
+| `DELETE /v1/serve/assets/{asset_id}` | `delete_serve_asset` | Covered |
+| `GET /v1/destinations` | `list_destinations` | Covered |
+| `POST /v1/destinations` | `create_destination` | Covered |
+| `GET /v1/destinations/{destination_id}` | `get_destination` | Covered |
+| `DELETE /v1/destinations/{destination_id}` | `delete_destination` | Covered |
+| `GET /v1/destinations/{destination_id}/deliveries` | `list_destination_deliveries` | Covered |
+| `POST /v1/destinations/deliveries/{delivery_id}/retry` | `retry_destination_delivery` | Covered |
 
 ### Agent Conversations, Runs, Memory, Costs & Schedules
 
