@@ -65,6 +65,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "clips": "EDIT",
     "clip-suggest": "EDIT",
     "scenes": "EDIT",
+    "scene-editor": "EDIT",
     "export": "EDIT",
     "record": "EDIT",
     "tools": "EDIT",
@@ -176,6 +177,26 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     "keys revoke": (
         "video-studio keys revoke <key-id>                         # Confirm interactively and revoke",
         "video-studio keys revoke <key-id> --yes --json            # Revoke without prompting",
+    ),
+    "scene-editor list": (
+        "video-studio scene-editor list <job-id>                   # Inspect scenes, timings, and assets",
+        "video-studio scene-editor list <job-id> --json            # Emit scene inventory as JSON",
+    ),
+    "scene-editor reorder": (
+        "video-studio scene-editor reorder <job-id> --order 2,0,1  # Reorder scenes into a new child job",
+        "video-studio scene-editor reorder <job-id> --order 2,0,1 --wait --json",
+    ),
+    "scene-editor replace": (
+        "video-studio scene-editor replace <job-id> --scene 1 --upload-id <upload-id>",
+        "video-studio scene-editor replace <job-id> --scene 1 --upload-id <upload-id> --motion zoom_out --json",
+    ),
+    "scene-editor regenerate": (
+        'video-studio scene-editor regenerate <job-id> --scene 2 --prompt "Neon skyline"',
+        'video-studio scene-editor regenerate <job-id> --scene 2 --prompt "Neon skyline" --wait --json',
+    ),
+    "scene-editor versions": (
+        "video-studio scene-editor versions <job-id>               # Show verified v1..vK child job lineage",
+        "video-studio scene-editor versions <job-id> --json        # Emit version history as JSON",
     ),
 }
 

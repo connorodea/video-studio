@@ -1528,3 +1528,19 @@ video-studio render-templates batch <template_id> rows.json [--format json|csv] 
 - `delete` never prompts when `--yes`, `--json`, or non-TTY stdin is used.
 - `preview` exits `7` when the merged `RenderSpec` fails validation.
 - See [docs/RENDER_TEMPLATES.md](RENDER_TEMPLATES.md) and [docs/RENDER_SPEC.md](RENDER_SPEC.md) for variable types (`string`, `integer`, `number`, `boolean`, `color`, `uuid`), idempotency, and v2 FX fields.
+
+## Scene editor (`video-studio scene-editor`)
+
+Inspect scenes, reorder scenes, replace one scene's visual with a ready tenant upload, regenerate one scene from a new prompt, apply compound atomic edits, and inspect the verified version history (`v1..vK`) over the HTTP API (`/v1/jobs/{id}/scenes`, `/v1/jobs/{id}/versions`):
+
+```bash
+video-studio scene-editor list <job_id> [--json]
+video-studio scene-editor reorder <job_id> --order 2,0,1 [--wait] [--json]
+video-studio scene-editor replace <job_id> --scene 1 --upload-id <upload_id> [--motion zoom_out] [--wait] [--json]
+video-studio scene-editor regenerate <job_id> --scene 2 --prompt "Neon skyline" [--motion zoom_in] [--wait] [--json]
+video-studio scene-editor edit <job_id> --ops @ops.json [--wait] [--json]
+video-studio scene-editor versions <job_id> [--json]
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (exactly one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with semantic non-zero codes on error.
+- Unchanged visual and audio assets are hardlinked into the child job without regeneration, and `versions` verifies the tamper-evident lineage hash chain across every generation.

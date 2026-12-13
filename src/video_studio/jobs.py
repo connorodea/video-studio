@@ -1187,6 +1187,13 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 _record_visuals(summary, job, settings)
             if (job.options or {}).get("caption_language"):
                 summary["caption_language"] = job.options["caption_language"]
+            if (job.options or {}).get("scene_edit"):
+                summary["scene_edit"] = job.options["scene_edit"]
+                import json as _json
+
+                verify_path = directory / "verify.json"
+                if verify_path.is_file():
+                    verify_path.write_text(_json.dumps(summary, indent=2, sort_keys=True))
             if not studio and not dub:
                 from video_studio.metadata import write_bundle
 

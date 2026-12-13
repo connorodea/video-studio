@@ -2740,6 +2740,7 @@ from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
 from video_studio.render_spec_api import router as _render_spec_router  # noqa: E402
 from video_studio.render_template_api import router as _render_template_router  # noqa: E402
+from video_studio.scene_editor_api import router as _scene_editor_router  # noqa: E402
 from video_studio.serve_api import router as _serve_router  # noqa: E402
 from video_studio.spend_api import router as _spend_router  # noqa: E402
 from video_studio.studio.drive_put import router as _drive_put_router  # noqa: E402
@@ -2760,6 +2761,7 @@ app.include_router(_creative_batch_router)
 app.include_router(_creative_render_router)
 app.include_router(_render_spec_router)
 app.include_router(_render_template_router)
+app.include_router(_scene_editor_router)
 app.include_router(_serve_router)
 app.include_router(_ingest_transforms_router)
 app.include_router(_destinations_router)

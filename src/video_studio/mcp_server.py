@@ -410,6 +410,38 @@ def build_server(
         return make_client().edit(_validate_uuid(job_id, "job_id"), captions, caption_style=caption_style)
 
     @server.tool()
+    def list_job_scenes(
+        job_id: Annotated[str, Field(description="Succeeded topic job UUID.")],
+    ) -> dict:
+        """Inspect the ordered visual scenes, assets, timings, and captions of a finished video job."""
+        return make_client().job_scenes(_validate_uuid(job_id, "job_id"))
+
+    @server.tool()
+    def edit_job_scenes(
+        job_id: Annotated[str, Field(description="Succeeded topic job UUID.")],
+        ops: Annotated[
+            list[dict],
+            Field(
+                min_length=1,
+                description=(
+                    "Atomic list of scene-edit ops: {'op':'reorder','order':[...]}, "
+                    "{'op':'replace','scene_index':N,'upload_id':'<uuid>','motion':...}, or "
+                    "{'op':'regenerate','scene_index':N,'prompt':'...','motion':...}."
+                ),
+            ),
+        ],
+    ) -> dict:
+        """Reorder scenes, replace a scene with an upload, or regenerate a scene from a prompt as a child job."""
+        return make_client().edit_job_scenes(_validate_uuid(job_id, "job_id"), ops)
+
+    @server.tool()
+    def list_job_versions(
+        job_id: Annotated[str, Field(description="Any job UUID in a version lineage chain.")],
+    ) -> dict:
+        """Return the ordered, hash-chain verified version history (v1..vK) for a job and its child edits."""
+        return make_client().job_versions(_validate_uuid(job_id, "job_id"))
+
+    @server.tool()
     def translate_job_captions(
         job_id: Annotated[str, Field(description="Succeeded job UUID.")],
         language: Annotated[str, Field(description="Target ISO 639-1 language code (e.g. 'es', 'fr', 'de').")],
