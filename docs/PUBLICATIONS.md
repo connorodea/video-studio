@@ -103,6 +103,14 @@ nothing. Polling costs 1 quota unit per channel per pass while anything is proce
 `status.containsSyntheticMedia` (YouTube's altered or synthetic content disclosure). Both are omitted when not set,
 so existing callers send the same body as before.
 
+## Quality gate
+
+A publication can be approved only for a job whose scorecard (`scorecard.json`, VS-15-007) passes for that exact
+file, and no reviewer has rejected it. A video below the bar is `needs_review` and cannot be approved or uploaded.
+Approval refuses with the reason; an upload that finds the scorecard no longer passing goes back to `awaiting_review`
+with `last_error_kind` `needs_review`. Batches and schedules create publications the same way, so they meet the same
+gate. See docs/CLI.md "Quality scorecard and publish gate".
+
 ## Not done yet
 
 - A timeout for videos that stay in `processing` for days (today they are polled until YouTube settles them).

@@ -1866,6 +1866,26 @@ Body (all optional): `name`; `config`, the whole config, which replaces the stor
 
 Jobs made from it keep the values they copied. Responses: `200` the deleted `PresetOut`; `404`.
 
+## Quality scorecard (VS-15-007)
+
+`scorecard.json` for each finished job (`video_studio/scorecard.py`, `video_studio/scorecard_api.py`). CLI:
+`video-studio scorecard`. Tenant-scoped: another tenant's job is `404`.
+
+- `GET /v1/jobs/{job_id}/scorecard`: the saved scorecard with `publish_gate` (`open`, `reason`). `404` until one is made.
+- `POST /v1/jobs/{job_id}/scorecard` body `{"reference_profile_id": "bold"}` (optional, default the job's template):
+  measures the succeeded job's `output.mp4` against that tenant's reference profile and saves it. `409` for a job that
+  has not succeeded or whose file is gone. Returns the scorecard.
+- `POST /v1/jobs/{job_id}/scorecard/verdict` body `{"verdict": "accepted" | "rejected" | "pending", "note": "..."}`:
+  a person's verdict on the current scorecard. `rejected` closes the publish gate. `409` with no scorecard.
+
+A scorecard has `status` (`pass` or `needs_review`), `output_sha256`, `reference`, `bar` (the derived pace band and
+the director thresholds), `measured`, `pacing` (each check with `measured`, `band`, `reference` and `passed`; `passed`
+is `null` when the reference cannot give that check a band), `rubric`, `claims`, `final_qa`, `numeric`, `technical`,
+`defects` (plain-language reasons) and `human_verdict`.
+
+Publication approval (`POST /v1/publications/{id}/approve`) answers `409` while the gate is closed: no scorecard, a
+scorecard for another file, `needs_review`, or a rejected verdict. The reason is in the response detail.
+
 ## Publications
 
 A publication is the reviewed intent to put one finished job's `output.mp4` on one channel profile. Nothing here
