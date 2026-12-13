@@ -27,6 +27,11 @@ TOOLS: dict[str, str] = {
     "bg-remove-video": "video_studio.tools.segment:BgRemoveVideoTool",
     "video-mask": "video_studio.tools.segment:VideoMaskTool",
     "text-behind-subject": "video_studio.tools.segment:TextBehindSubjectTool",
+    "video-upscale": "video_studio.tools.enhance:VideoUpscaleTool",
+    "frame-interpolate": "video_studio.tools.enhance:FrameInterpolateTool",
+    "depth-map": "video_studio.tools.enhance:DepthMapTool",
+    "pose-map": "video_studio.tools.enhance:PoseMapTool",
+    "noise-remove": "video_studio.tools.enhance:NoiseRemoveTool",
 }
 # fmt: on
 

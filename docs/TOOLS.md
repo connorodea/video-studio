@@ -59,3 +59,15 @@ Hosted-first (`fal`/`replicate` via BiRefNet MIT and Meta SAM 2 Apache-2.0) with
 | `bg-remove-video` | video | Per-frame video matting with motion-adaptive temporal smoothing (ProRes 4444 `.mov`, VP9 WebM alpha, or H.264 composite preserving audio). |
 | `video-mask` | video | Promptable video object tracking & segmentation (SAM 2 Apache-2.0) from click points and/or bounding boxes (`masks.json` + mask video). |
 | `text-behind-subject` | video | Render styled text and/or overlay graphics sandwiched between background and segmented foreground subject for images and videos. |
+
+## Enhancement (`video_studio.tools.enhance`)
+
+Hosted-first (`replicate`/`fal`) for GPU models with CPU fallbacks. Depth Anything V2 Small (Apache-2.0) ONLY — Base/Large CC-BY-NC checkpoints are explicitly refused. Denoise/loudness delegates to the single canonical `video_studio.studio.audio_fx` pipeline (`denoise_audio` / `cleanup_audio`).
+
+| Tool | Category | Description |
+|---|---|---|
+| `video-upscale` | video | Real-ESRGAN (BSD-3-Clause) 2x/4x video upscaling preserving frame rate and audio. |
+| `frame-interpolate` | video | RIFE (MIT) or local FFmpeg `minterpolate` frame-rate multiplication / slow-motion with `atempo` audio sync. |
+| `depth-map` | image | Depth Anything V2 Small (Apache-2.0) or MiDaS (MIT) monocular depth maps for images/videos with colormaps and inversion. |
+| `pose-map` | image | MediaPipe Pose (Apache-2.0) 33-landmark body pose JSON and skeleton overlay (OpenPose is never used). |
+| `noise-remove` | audio | Audio/video track denoising via `studio.audio_fx.denoise_audio` (`afftdn` / RNNoise `arnndn`) or DeepFilterNet (MIT/Apache-2.0) with optional speech EQ and two-pass EBU R128 loudness normalization. |
