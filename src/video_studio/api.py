@@ -2114,6 +2114,10 @@ def job_files(job_id: uuid.UUID, tenant_id: TenantId, db: DbSession) -> Download
         from video_studio.descript_publish_jobs import private_job_files
 
         return private_job_files(db, tenant_id, job.id)
+    if job.kind == "tool_run":
+        from video_studio.tools_api import tool_job_files
+
+        return tool_job_files(job, tenant_id)
     s = get_settings()
     names = available_downloads(job_dir(s.data_dir, tenant_id, job_id), only_existing=job.kind != "video")
     if s.storage_backend == "s3":
@@ -2188,6 +2192,7 @@ from video_studio.publication_api import router as _publication_router  # noqa: 
 from video_studio.studio.drive_put import router as _drive_put_router  # noqa: E402
 from video_studio.studio_api import router as _studio_router  # noqa: E402
 from video_studio.studio_workflow_api import router as _studio_workflow_router  # noqa: E402
+from video_studio.tools_api import router as _tools_router  # noqa: E402
 from video_studio.upload_api import router as _upload_router  # noqa: E402
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402
 
@@ -2215,6 +2220,7 @@ app.include_router(_graphql_router)
 app.include_router(_fish_agent_router)
 app.include_router(_studio_router)
 app.include_router(_studio_workflow_router)
+app.include_router(_tools_router)
 
 # Native job representations are already used by Studio clients. The compatibility API has its own base.
 app.add_exception_handler(DescriptHTTPError, descript_http_error)

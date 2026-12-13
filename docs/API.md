@@ -2500,3 +2500,19 @@ List the saved revision with `GET /v1/creative/elements`. Submit its `library_id
 ### `POST /v1/studio/projects/{project_id}/compositions/{composition_id}/render`
 
 `POST /v1/studio/projects/{project_id}/compositions/{composition_id}/render` queues a private MP4 from a saved named cut. Use its full composition UUID and an optional `Idempotency-Key`. The job uses the saved canvas, scene order and mute settings and up to 64 ordered clip references to retained local videos, including repeats. The total duration must fit four minutes and the workspace export limit. Distinct source bytes must fit the shared staging budget. Poll the returned job and use its signed `output.mp4` link from `GET /v1/jobs/{id}/files`.
+
+### `GET /v1/tools`
+
+List all registered single-purpose media tools (`video-trim`, `clip-merge`, `speed-ramp`, `frame-extract`, `extract-audio`, `audio-separate`, `color-correct`, `video-diff`, and any additional tools registered in `video_studio.tools.registry`). Optional query: `category` (`video`, `audio`, or `image`). Returns an array of tool descriptors with `inputs`, `params_schema`, `license`, `needs_consent`, `needs_rights`, and `available`. Distinct from the conversational LLM agent catalog (`src/video_studio/agent/tools.py`, `/v1/agent/tools`); see [docs/TOOLS.md](TOOLS.md).
+
+### `GET /v1/tools/{name}`
+
+Return the descriptor and parameter JSON Schema for one registered media tool. Returns `404` when `name` is unknown.
+
+### `POST /v1/tools/{name}/runs`
+
+Validate inputs and parameters and queue an asynchronous `tool_run` job on the worker through `video_studio.studio.jobs.RUNNERS` (`202 Accepted`, returns `JobOut`). Enforces tenant isolation, plan concurrency and render quotas, SSRF validation on `https://` input URLs, optional `Idempotency-Key` replay, and consent/rights attestation when required by the tool. Body: `{"inputs": {"video": "<upload-uuid|asset-name|https-url>"}, "params": {...}}`. Poll `GET /v1/jobs/{id}` and download outputs via `GET /v1/jobs/{id}/files`; compatible video/audio/image outputs are also persisted as tenant upload assets listed in `result.assets`.
+
+### `GET /v1/tools/runs/{job_id}/files/{filename}`
+
+Download one output file written by a succeeded `tool_run` job. Accepts either the signed `?token=...` issued by `storage.sign(..., kind="tool_run")` (returned by `GET /v1/jobs/{job_id}/files`) or the owning tenant's `Authorization: Bearer <api-key>` header. Returns `404` for unknown or cross-tenant jobs and files.

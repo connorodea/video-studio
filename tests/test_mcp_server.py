@@ -105,6 +105,7 @@ FILM_TOOLS = {
     "revise_film", "render_film", "fix_film", "export_film", "generate_film_thumbnails", "generate_film_titles",
     "preview_shot_frame", "approve_shot_frame", "render_shot_from_gate",
 }  # fmt: skip
+MEDIA_TOOLS = {"tools_list", "tools_run"}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -113,6 +114,7 @@ TOOLS = (
     | AGENT_TOOLS
     | CHANNEL_AND_PUB_TOOLS
     | FILM_TOOLS
+    | MEDIA_TOOLS
 )
 
 
@@ -534,3 +536,37 @@ def test_film_and_style_bible_mcp_tools_through_api(isolated_client, make_tenant
     rendered = _json(_call(server, "render_film", film_id=fid, skip_frame_gate=True))
     assert rendered["job"]["status"] == "succeeded"
     assert rendered["film"]["status"] == "rendered"
+
+
+def test_media_tools_mcp_list_and_run_and_rejects_traversal():
+    api = mock.Mock()
+    api.tools_list.return_value = [{"name": "video-trim", "category": "video"}]
+    api.run_tool.return_value = {"id": "j-tool-1", "status": "queued", "kind": "tool_run"}
+    server = build_server(lambda: api)
+
+    listed = _call(server, "tools_list", category="video")
+    assert not listed.isError
+    api.tools_list.assert_called_once_with(category="video")
+
+    queued = _json(
+        _call(
+            server,
+            "tools_run",
+            name="video-trim",
+            inputs={"video": "u-1"},
+            params={"start_s": 0, "duration_s": 1},
+            idempotency_key="mcp-t1",
+        )
+    )
+    assert queued["id"] == "j-tool-1"
+    api.run_tool.assert_called_once_with(
+        "video-trim",
+        {"video": "u-1"},
+        params={"start_s": 0, "duration_s": 1},
+        idempotency_key="mcp-t1",
+        consent_attestation=None,
+        rights_attestation=None,
+    )
+
+    bad = _call(server, "tools_run", name="../escape", inputs={"video": "u-1"})
+    assert bad.isError

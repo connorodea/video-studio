@@ -824,6 +824,8 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("publication_action", {"action": "submit"}, "pub_id"),
         ("publication_action", {"pub_id": valid_uuid}, "action"),
         ("get_commission", {}, "commission_id"),
+        # Single-purpose media tools
+        ("tools_run", {"inputs": {"video": valid_uuid}}, "name"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

@@ -1847,6 +1847,34 @@ def build_server(
         """Render the full shot MP4 after reference-frame approval (or with skip_frame_gate=True)."""
         return make_client().film_shot_render(gate_id, skip_frame_gate=skip_frame_gate)
 
+    # ---------- single-purpose media tools (/v1/tools) ----------
+
+    @server.tool()
+    def tools_list(category: Literal["video", "audio", "image"] | None = None) -> list[dict]:
+        """List registered single-purpose media tools (video-trim, clip-merge, speed-ramp, frame-extract,
+        extract-audio, audio-separate, color-correct, video-diff, etc.) and their JSON Schemas."""
+        return make_client().tools_list(category=category)
+
+    @server.tool()
+    def tools_run(
+        name: Annotated[str, Field(min_length=1, max_length=64, description="Kebab-case media tool name.")],
+        inputs: dict[str, str],
+        params: dict | None = None,
+        idempotency_key: str | None = None,
+        consent_attestation: dict | None = None,
+        rights_attestation: str | None = None,
+    ) -> dict:
+        """Queue an async media tool run on the server. `inputs` maps input names to upload UUIDs, asset names, or
+        public https URLs. Poll with wait_for_job and fetch outputs with download_job_files."""
+        return make_client().run_tool(
+            _validate_slug_id(name, "name"),
+            inputs,
+            params=params,
+            idempotency_key=idempotency_key,
+            consent_attestation=consent_attestation,
+            rights_attestation=rights_attestation,
+        )
+
     return server
 
 

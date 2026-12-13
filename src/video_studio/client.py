@@ -1006,3 +1006,33 @@ class Client:
         if style_id is not None:
             body["style_id"] = style_id
         return self._check(self.http.post(f"/v1/films/shots/{quote(gate_id, safe='')}/render", json=body))
+
+    # ---------- media tools (/v1/tools) ----------
+
+    def tools_list(self, category: str | None = None) -> list[dict]:
+        """List registered single-purpose media tools and their parameter schemas."""
+        params = {"category": category} if category else None
+        return self._check(self._get("/v1/tools", params=params))
+
+    def tool_info(self, name: str) -> dict:
+        """Return metadata, accepted inputs, availability, and parameter schema for one tool."""
+        return self._check(self._get(f"/v1/tools/{quote(name, safe='')}"))
+
+    def run_tool(
+        self,
+        name: str,
+        inputs: dict[str, str],
+        params: dict | None = None,
+        *,
+        idempotency_key: str | None = None,
+        consent_attestation: dict | None = None,
+        rights_attestation: str | None = None,
+    ) -> dict:
+        """Queue an asynchronous run of a media tool via POST /v1/tools/{name}/runs."""
+        body: dict = {"inputs": inputs, "params": params or {}}
+        if consent_attestation is not None:
+            body["consent_attestation"] = consent_attestation
+        if rights_attestation is not None:
+            body["rights_attestation"] = rights_attestation
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post(f"/v1/tools/{quote(name, safe='')}/runs", json=body, headers=headers))

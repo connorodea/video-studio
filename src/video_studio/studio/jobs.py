@@ -67,6 +67,7 @@ KINDS = (
     "film_style_test",
     "film_shot_preview",
     "film_shot_render",
+    "tool_run",
 )
 WHISPER_MODELS = ("tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en")
 ProgressFn = Callable[[float, str], None]
@@ -1132,6 +1133,12 @@ def _run_film(ctx: Context) -> dict:
     return FILM_RUNNERS[ctx.job.kind](ctx)
 
 
+def run_tool(ctx: Context) -> dict:
+    from video_studio.tools_api import run_tool_context
+
+    return run_tool_context(ctx)
+
+
 RUNNERS = {
     CREATIVE_RENDER_KIND: run_creative,
     "studio_publish": run_private_publish,
@@ -1154,6 +1161,7 @@ RUNNERS = {
     "film_style_test": _run_film,
     "film_shot_preview": _run_film,
     "film_shot_render": _run_film,
+    "tool_run": run_tool,
 }
 
 
