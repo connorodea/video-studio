@@ -865,6 +865,16 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("delete_library_media", {}, "media_id"),
         ("create_job_with_library_media", {"topic": "Ocean Tides"}, "music_media_id"),
         ("create_job_with_library_media", {"topic": "Ocean Tides"}, "logo_media_id"),
+        # Audio polish
+        ("audio_polish_measure", {}, "upload_id"),
+        ("audio_polish_measure", {}, "job_id"),
+        ("audio_polish_normalize", {}, "upload_id"),
+        ("audio_polish_normalize", {}, "job_id"),
+        ("audio_polish_denoise", {}, "upload_id"),
+        ("audio_polish_denoise", {}, "job_id"),
+        ("audio_polish_waveform", {}, "upload_id"),
+        ("audio_polish_waveform", {"upload_id": valid_uuid}, "background_upload_id"),
+        ("audio_polish_verify", {}, "job_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

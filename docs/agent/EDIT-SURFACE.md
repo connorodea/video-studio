@@ -304,3 +304,15 @@ the model to send that caption's present words.
 | `GET /v1/channels/{profile_id}/platforms/{platform}` | none | Inspecting a channel's connected social account is exposed via the CLI (`social accounts list`) and HTTP API. |
 | `PUT /v1/channels/{profile_id}/platforms/{platform}` | none | Connecting a TikTok or Instagram Reels platform token holds credentials and stays on the CLI (`social accounts connect`) and HTTP API. |
 | `DELETE /v1/channels/{profile_id}/platforms/{platform}` | none | Disconnecting a channel's social platform account stays on the CLI (`social accounts disconnect`) and HTTP API. |
+| `GET /v1/audio-polish/capabilities` | none | Audio polish backend availability probe is exposed via the CLI (`audio capabilities`) and MCP (`audio_polish_capabilities`). |
+| `POST /v1/audio-polish/measure` | none | EBU R128 loudness measurement is exposed via the CLI (`audio measure`) and MCP (`audio_polish_measure`). |
+| `POST /v1/audio-polish/normalize` | none | Two-pass EBU R128 loudness normalization is driven via the CLI (`audio normalize`) and MCP (`audio_polish_normalize`). |
+| `POST /v1/audio-polish/denoise` | none | Process-isolated speech noise removal is driven via the CLI (`audio denoise`) and MCP (`audio_polish_denoise`). |
+| `POST /v1/audio-polish/waveform` | none | Audio-led waveform overlay MP4 rendering is driven via the CLI (`audio waveform`) and MCP (`audio_polish_waveform`). |
+| `GET /v1/audio-polish/jobs/{job_id}/verify` | none | Reading audio-polish `verify.json` loudnorm telemetry is exposed via the CLI (`audio verify`) and MCP (`audio_polish_verify`). |
+| `GET /v1/audio-polish/jobs/{job_id}/files/{filename}` | none | Binary audio-polish artifact download stays on the CLI (`audio download`) and HTTP API. |
+| `POST /v1/media` | none | Uploading reusable tenant media library assets requires human rights attestation and file bytes via the CLI (`media upload`) and MCP (`upload_library_media`). |
+| `GET /v1/media` | none | Listing reusable tenant media library assets is exposed via the CLI (`media list`) and MCP (`list_library_media`). |
+| `GET /v1/media/items/{media_id}` | none | Inspecting one reusable tenant media library asset is exposed via the CLI (`media show`) and MCP (`get_library_media`). |
+| `GET /v1/media/items/{media_id}/content` | none | Binary tenant media library download stays on the CLI (`media download`) and MCP (`download_library_media`). |
+| `DELETE /v1/media/items/{media_id}` | none | Deleting reusable tenant media library assets is driven via the CLI (`media delete`) and MCP (`delete_library_media`). |

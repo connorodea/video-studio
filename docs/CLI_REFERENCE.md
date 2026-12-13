@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **381** `video-studio` commands.
+Auto-generated reference for all **394** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -52,6 +52,7 @@ Global flags work both before and after any subcommand.
 | [`anim`](#anim) | 9 | Character explainer cartoon: plan, voice, timing, bind and validate stages |
 | [`ask`](#ask) | 1 | Talk to the agent: it writes scripts and makes videos for you |
 | [`assets`](#assets) | 3 | The B-roll clip library that videos match against the narration |
+| [`audio`](#audio) | 7 | Audio polish: -14 LUFS loudness normalization, process-isolated denoise, and waveform overlay |
 | [`auth`](#auth) | 4 | Account authentication helpers (me, verify-email, password reset) |
 | [`batch`](#batch) | 1 | Render one video per line of a text file, with a live table |
 | [`batches`](#batches) | 1 | Inspect batch campaigns |
@@ -92,6 +93,7 @@ Global flags work both before and after any subcommand.
 | [`login`](#login) | 1 | Save API URL and key, or sign in with --email |
 | [`logout`](#logout) | 1 | Log out and remove saved CLI credentials |
 | [`make`](#make) | 1 | Create a video, watch it render, download and preview it |
+| [`media`](#media) | 6 | Reusable tenant media library: images, clips, logos, and music (/v1/media) |
 | [`menu`](#menu) | 1 | Open the interactive full-screen app (the default with no command) |
 | [`model3d`](#model3d) | 3 | 3D modeling with Sculta (eval) and Three.js camera shots (shot) |
 | [`pilot`](#pilot) | 1 | [server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md) |
@@ -842,6 +844,146 @@ video-studio assets upload input.mp4 --json
 | `--tags` | `string` | no | `` | — | comma-separated words B-roll matches on |
 | `--license` | `string` | no | `` | — | shown in the video's credits |
 | `--author` | `string` | no | `` | — | — |
+
+
+## audio
+
+Audio polish: -14 LUFS loudness normalization, process-isolated denoise, and waveform overlay
+
+### `video-studio audio capabilities`
+
+Show available denoise, loudnorm, and waveform backends
+
+```bash
+video-studio audio capabilities --json
+```
+
+No command-specific arguments.
+
+### `video-studio audio denoise`
+
+Process-isolated speech noise removal (RNNoise, DeepFilterNet, or FFT)
+
+```bash
+video-studio audio denoise --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--upload-id` | `string` | no | — | — | ready upload UUID |
+| `--job-id` | `string` | no | — | — | succeeded job UUID |
+| `--backend` | `string` | no | `auto` | `auto`, `rnnoise`, `deepfilternet`, `fft`, `nlmeans` | denoise engine |
+| `--noise-floor` | `number` | no | `-25.0` | — | FFT noise floor in dB [-80..-20] |
+| `--mix` | `number` | no | `1.0` | — | RNNoise wet mix (0..1] |
+| `--highpass-hz` | `integer` | no | `80` | — | high-pass cutoff Hz [20..400] |
+| `--no-normalize` | `boolean` | no | `false` | — | skip post-denoise -14 LUFS normalization |
+| `--target-lufs` | `number` | no | `-14.0` | — | post-denoise target LUFS (default: -14.0) |
+| `--true-peak` | `number` | no | `-1.5` | — | true-peak ceiling in dBTP (default: -1.5) |
+| `--tolerance` | `number` | no | `1.0` | — | pass tolerance in LU (default: 1.0) |
+| `--output-format` | `string` | no | `auto` | `auto`, `wav`, `mp4`, `m4a` | output container format |
+| `--wait` | `boolean` | no | `false` | — | wait for the job to finish before returning |
+| `--wait-timeout` | `number` | no | `300.0` | — | max seconds to wait with --wait |
+| `--download`, `-o` | `string` | no | — | — | wait and download the output artifact to PATH |
+| `--yes` | `boolean` | no | `false` | — | overwrite existing --download target without prompting |
+
+### `video-studio audio download`
+
+Download an output artifact from a finished audio-polish job
+
+```bash
+video-studio audio download <job-id> <filename> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | finished audio-polish job UUID |
+| `filename` | `string` | yes | — | — | artifact filename (e.g. output.mp4, output.wav, verify.json) |
+| `-o`, `--out` | `string` | yes | — | — | destination file path |
+| `--yes` | `boolean` | no | `false` | — | overwrite destination file if it exists |
+
+### `video-studio audio measure`
+
+Measure EBU R128 integrated loudness on an owned upload or job
+
+```bash
+video-studio audio measure --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--upload-id` | `string` | no | — | — | ready upload UUID |
+| `--job-id` | `string` | no | — | — | succeeded job UUID |
+| `--target-lufs` | `number` | no | `-14.0` | — | reference loudness target in LUFS (default: -14.0) |
+| `--true-peak` | `number` | no | `-1.5` | — | true-peak ceiling in dBTP (default: -1.5) |
+| `--tolerance` | `number` | no | `1.0` | — | pass tolerance in LU (default: 1.0) |
+
+### `video-studio audio normalize`
+
+Normalize audio loudness to -14 LUFS (+/- 1 LU) and record verify.json
+
+```bash
+video-studio audio normalize --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--upload-id` | `string` | no | — | — | ready upload UUID |
+| `--job-id` | `string` | no | — | — | succeeded job UUID |
+| `--target-lufs` | `number` | no | `-14.0` | — | integrated target in LUFS (default: -14.0) |
+| `--true-peak` | `number` | no | `-1.5` | — | true-peak ceiling in dBTP (default: -1.5) |
+| `--tolerance` | `number` | no | `1.0` | — | pass tolerance in LU (default: 1.0) |
+| `--output-format` | `string` | no | `auto` | `auto`, `wav`, `mp4`, `m4a` | output container format |
+| `--wait` | `boolean` | no | `false` | — | wait for the job to finish before returning |
+| `--wait-timeout` | `number` | no | `300.0` | — | max seconds to wait with --wait |
+| `--download`, `-o` | `string` | no | — | — | wait and download the output artifact to PATH |
+| `--yes` | `boolean` | no | `false` | — | overwrite existing --download target without prompting |
+
+### `video-studio audio verify`
+
+Inspect verify.json (including loudnorm telemetry) for a finished job
+
+```bash
+video-studio audio verify <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | finished job UUID |
+
+### `video-studio audio waveform`
+
+Render an audio-led 9:16 MP4 with optional waveform overlay and -14 LUFS norm
+
+```bash
+video-studio audio waveform <upload-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `upload_id` | `string` | yes | — | — | ready audio upload UUID |
+| `--background-upload-id` | `string` | no | — | — | optional ready image or video upload UUID |
+| `--background-hex` | `string` | no | `#0B1020` | — | solid canvas hex color (#RRGGBB) |
+| `--width` | `integer` | no | `1080` | — | output video width (even integer, default: 1080) |
+| `--height` | `integer` | no | `1920` | — | output video height (even integer, default: 1920) |
+| `--fps` | `integer` | no | `30` | `24`, `25`, `30`, `60` | frame rate (default: 30) |
+| `--no-waveform` | `boolean` | no | `false` | — | omit the waveform overlay (canvas/background only) |
+| `--wf-width` | `integer` | no | `960` | — | waveform width (default: 960) |
+| `--wf-height` | `integer` | no | `220` | — | waveform height (default: 220) |
+| `--wf-mode` | `string` | no | `cline` | `cline`, `line`, `p2p`, `point` | FFmpeg showwaves mode |
+| `--wf-color` | `string` | no | `#38BDF8` | — | waveform hex color (#RRGGBB) |
+| `--wf-opacity` | `number` | no | `0.9` | — | waveform opacity (0..1] |
+| `--wf-position` | `string` | no | `bottom` | `bottom`, `center`, `top` | vertical anchor |
+| `--wf-margin-y` | `integer` | no | `260` | — | vertical margin in pixels |
+| `--no-normalize` | `boolean` | no | `false` | — | skip -14 LUFS loudness normalization |
+| `--denoise` | `boolean` | no | `false` | — | apply process-isolated denoise before rendering |
+| `--denoise-backend` | `string` | no | `auto` | `auto`, `rnnoise`, `deepfilternet`, `fft`, `nlmeans` | denoise engine |
+| `--denoise-noise-floor` | `number` | no | `-25.0` | — | FFT noise floor in dB [-80..-20] |
+| `--denoise-mix` | `number` | no | `1.0` | — | RNNoise wet mix (0..1] |
+| `--denoise-highpass-hz` | `integer` | no | `80` | — | high-pass cutoff Hz [20..400] |
+| `--wait` | `boolean` | no | `false` | — | wait for the job to finish before returning |
+| `--wait-timeout` | `number` | no | `300.0` | — | max seconds to wait with --wait |
+| `--download`, `-o` | `string` | no | — | — | wait and download the output artifact to PATH |
+| `--yes` | `boolean` | no | `false` | — | overwrite existing --download target without prompting |
 
 
 ## auth
@@ -3172,6 +3314,109 @@ video-studio make "How ocean tides work" --no-wait --json
 | `--brand-kit-id` | `string` | no | — | — | saved brand kit id from `video-studio presets list --kind brand_kit` |
 | `--webhook-url` | `string` | no | — | — | HTTPS URL to receive a signed POST when the job finishes |
 | `--dry-run` | `boolean` | no | `false` | — | validate and estimate quota, duration and cost via POST /v1/jobs/estimate without creating a job |
+
+
+## media
+
+Reusable tenant media library: images, clips, logos, and music (/v1/media)
+
+### `video-studio media delete`
+
+Delete a media library item and remove its stored object
+
+```bash
+video-studio media delete <media-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `media_id` | `string` | yes | — | — | Media library item UUID |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio media download`
+
+Download the verified original bytes of a media library item
+
+```bash
+video-studio media download <media-id> --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `media_id` | `string` | yes | — | — | Media library item UUID |
+| `-o`, `--out` | `string` | yes | — | — | Destination file path |
+
+### `video-studio media list`
+
+List reusable media items in your tenant library
+
+```bash
+video-studio media list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--category` | `string` | no | — | `image`, `clip`, `logo`, `music` | Filter by category |
+| `--tag` | `string` | no | — | — | Filter by tag |
+| `--q` | `string` | no | — | — | Filter by filename substring |
+| `--limit` | `integer` | no | `50` | — | Maximum items to return (1..200) |
+| `--offset` | `integer` | no | `0` | — | Pagination offset |
+
+### `video-studio media render`
+
+Queue a video job referencing tenant media library scene media, logo, and music
+
+```bash
+video-studio media render "How ocean tides work" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `topic` | `string` | yes | — | — | Video topic / title |
+| `--template` | `string` | no | `bold` | — | Template name (default: bold) |
+| `--script` | `string` | no | — | — | Inline script text |
+| `--script-file` | `string` | no | — | — | Path to a UTF-8 script file |
+| `--scene-media` | `string` | no | `[]` | — | Library image/clip/logo UUID for scene visuals (repeatable) |
+| `--music-media` | `string` | no | — | — | Library music UUID for background music bed |
+| `--music-gain-db` | `number` | no | — | — | Music bed gain in dB (-48..0) |
+| `--no-music-duck` | `boolean` | no | `false` | — | Disable sidechain ducking under narration |
+| `--logo-media` | `string` | no | — | — | Library logo/image UUID for corner watermark overlay |
+| `--logo-corner` | `string` | no | `top-right` | `top-left`, `top-right`, `bottom-left`, `bottom-right` | Logo overlay corner |
+| `--idempotency-key` | `string` | no | — | — | Reuse this key to safely retry job creation |
+| `--wait`, `--no-wait` | `boolean` | no | `false` | — | Wait for job completion |
+| `--out` | `string` | no | `videos` | — | Download directory when --wait is set |
+
+### `video-studio media show`
+
+Inspect one media library item, including rights attestation and provenance
+
+```bash
+video-studio media show <media-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `media_id` | `string` | yes | — | — | Media library item UUID |
+
+### `video-studio media upload`
+
+Upload an image, clip, RGBA logo, or music file with rights attestation
+
+```bash
+video-studio media upload input.mp4 --category image --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `file` | `string` | yes | — | — | Path to local image, video clip, logo PNG/WebP, or music file |
+| `--category` | `string` | yes | — | `image`, `clip`, `logo`, `music` | Media category |
+| `--rights-attested` | `boolean` | no | `false` | — | Required: attest that you hold rights to upload and reuse this file |
+| `--license-basis` | `string` | no | `customer-owned` | `customer-owned`, `cleared-commercial-license`, `public-domain` | Rights basis recorded in asset provenance (default: customer-owned) |
+| `--attested-by` | `string` | no | — | — | Human or principal attesting rights (defaults to current API key) |
+| `--attested-at` | `string` | no | — | — | Optional ISO-8601 timezone-aware timestamp (defaults to UTC now) |
+| `--attribution` | `string` | no | — | — | Optional author/credit attribution |
+| `--tags` | `string` | no | — | — | Comma-separated tags for reuse lookup |
+| `--filename` | `string` | no | — | — | Optional display filename override |
 
 
 ## menu

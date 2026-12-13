@@ -88,6 +88,14 @@ class CreateJob(_Params):
     channel_id: uuid.UUID | None = Field(default=None, description="a channel profile id; fills options left out")
     preset_id: uuid.UUID | None = Field(default=None, description="a preset id; fills options left out")
     brand_kit_id: uuid.UUID | None = Field(default=None, description="a brand kit id; fills options left out")
+    scene_media_ids: list[uuid.UUID] | None = Field(
+        default=None, min_length=1, max_length=40, description="tenant media library IDs to use as scene visuals"
+    )
+    music_media_id: uuid.UUID | None = Field(default=None, description="tenant media library music track ID")
+    logo_media_id: uuid.UUID | None = Field(default=None, description="tenant media library RGBA logo watermark ID")
+    logo_corner: Literal["top-left", "top-right", "bottom-left", "bottom-right"] = "top-right"
+    music_gain_db: float | None = Field(default=None, ge=-48.0, le=0.0, allow_inf_nan=False)
+    music_duck: bool | None = None
 
 
 class Nothing(_Params):

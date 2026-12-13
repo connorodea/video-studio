@@ -154,6 +154,14 @@ AUDIO_POLISH_TOOLS = {
     "audio_polish_waveform",
     "audio_polish_verify",
 }
+MEDIA_LIBRARY_TOOLS = {
+    "list_library_media",
+    "upload_library_media",
+    "get_library_media",
+    "download_library_media",
+    "delete_library_media",
+    "create_job_with_library_media",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -171,6 +179,7 @@ TOOLS = (
     | INGEST_SERVE_DEST_TOOLS
     | SOCIAL_TOOLS
     | AUDIO_POLISH_TOOLS
+    | MEDIA_LIBRARY_TOOLS
 )
 
 
