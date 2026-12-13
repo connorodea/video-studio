@@ -25,6 +25,7 @@ from video_studio import (
     motion_graphics_api,
     publication_api,
     research_api,
+    self_avatars_api,
 )
 from video_studio.db import JobStatus, PublicationState
 from video_studio.gql.agent_runs import AgentConversation, AgentQuery, AgentRun, AgentTurn
@@ -34,6 +35,14 @@ from video_studio.gql.intel import OutlierReport, ReferenceMetadata, ResearchQuo
 from video_studio.gql.jobs import Job
 from video_studio.gql.motion_graphics import MotionGraphicsScene, MotionGraphicsTemplate
 from video_studio.gql.research import ClaimAudit, OriginalityReport, ResearchSource, ResearchSourceDetail
+from video_studio.gql.self_avatars import (
+    SelfAvatarConsent,
+    SelfAvatarConsentTemplate,
+    SelfAvatarDeletionReceipt,
+    SelfAvatarItem,
+    SelfAvatarRenderDeletionReceipt,
+    SelfAvatarRenderItem,
+)
 from video_studio.gql.usage import (
     Account,
     AgentCosts,
@@ -837,3 +846,131 @@ def test_intel_graphql_types_ignore_extra_rest_fields():
         )
     )
     assert quota.units_left == 290
+
+
+class FutureSelfAvatarConsentTemplateOut(self_avatars_api.SelfAvatarConsentTemplateOut):
+    future_field: str = "added later"
+
+
+class FutureSelfAvatarOut(self_avatars_api.SelfAvatarOut):
+    future_field: str = "added later"
+
+
+class FutureSelfAvatarConsentOut(self_avatars_api.SelfAvatarConsentOut):
+    future_field: str = "added later"
+
+
+class FutureSelfAvatarRenderOut(self_avatars_api.SelfAvatarRenderOut):
+    future_field: str = "added later"
+
+
+class FutureSelfAvatarDeletionReceiptOut(self_avatars_api.SelfAvatarDeletionReceiptOut):
+    future_field: str = "added later"
+
+
+class FutureSelfAvatarRenderDeletionReceiptOut(self_avatars_api.SelfAvatarRenderDeletionReceiptOut):
+    future_field: str = "added later"
+
+
+def test_self_avatars_gql_types_ignore_future_rest_fields():
+    from video_studio import self_avatars as sa
+
+    tpl = SelfAvatarConsentTemplate.of(FutureSelfAvatarConsentTemplateOut(**sa.consent_template_payload()))
+    assert tpl.self_only is True
+    assert tpl.deletion_on_request is True
+
+    aid = uuid.uuid4()
+    rid = uuid.uuid4()
+    av = SelfAvatarItem.of(
+        FutureSelfAvatarOut(
+            id=aid,
+            name="My Studio Self",
+            description="Host",
+            account_holder_name="Alex Rivera",
+            source_video_sha256="a" * 64,
+            source_video_duration_ms=3000,
+            source_video_width=640,
+            source_video_height=640,
+            portrait_sha256="b" * 64,
+            consent_recording_sha256="c" * 64,
+            consent_recording_duration_ms=2500,
+            consent_method="recorded_audio_statement",
+            consent_recorded=True,
+            default_voice="af_bella",
+            voice_consent_recorded=False,
+            style_preset="studio_clean",
+            watermark_text="AI-GENERATED SELF-AVATAR",
+            created_at=NOW,
+            updated_at=NOW,
+        )
+    )
+    assert av.id == aid and av.account_holder_name == "Alex Rivera"
+
+    consent = SelfAvatarConsent.of(
+        FutureSelfAvatarConsentOut(
+            avatar_id=aid,
+            account_holder_name="Alex Rivera",
+            consent_method="recorded_audio_statement",
+            consent_recording_sha256="c" * 64,
+            consent_recording_duration_ms=2500,
+            consent_attestation={"account_holder_confirmed": True},
+            source_video_sha256="a" * 64,
+            voice_consent_recorded=False,
+            created_at=NOW,
+        )
+    )
+    assert consent.avatar_id == aid
+
+    rend = SelfAvatarRenderItem.of(
+        FutureSelfAvatarRenderOut(
+            id=rid,
+            avatar_id=aid,
+            title="Weekly Update",
+            script="Hello world from my self avatar.",
+            voice="af_bella",
+            voice_consent_recorded=False,
+            speed=1.0,
+            lipsync_provider="native_self_lipsync",
+            lipsync_license="Apache-2.0",
+            width=1080,
+            height=1920,
+            fps=30,
+            background_color="#111827",
+            caption_style="clean",
+            watermark_text="AI-GENERATED SELF-AVATAR",
+            status="succeeded",
+            output_sha256="d" * 64,
+            duration_ms=2400,
+            disclosure={"ai_generated": True},
+            provenance={"schema_version": "1.0"},
+            artifacts={"output.mp4": f"/v1/self-avatars/{aid}/renders/{rid}/artifacts/output.mp4"},
+            error=None,
+            created_at=NOW,
+            updated_at=NOW,
+        )
+    )
+    assert rend.id == rid and rend.lipsync_license == "Apache-2.0"
+
+    del_av = SelfAvatarDeletionReceipt.of(
+        FutureSelfAvatarDeletionReceiptOut(
+            deleted=True,
+            avatar_id=aid,
+            deleted_at=NOW,
+            renders_removed=1,
+            files_removed=8,
+            source_video_purged=True,
+            consent_recording_purged=True,
+        )
+    )
+    assert del_av.deleted is True and del_av.consent_recording_purged is True
+
+    del_rend = SelfAvatarRenderDeletionReceipt.of(
+        FutureSelfAvatarRenderDeletionReceiptOut(
+            deleted=True,
+            avatar_id=aid,
+            render_id=rid,
+            deleted_at=NOW,
+            files_removed=5,
+        )
+    )
+    assert del_rend.deleted is True and del_rend.render_id == rid

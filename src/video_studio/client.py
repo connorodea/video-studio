@@ -4277,3 +4277,192 @@ class Client:
         r = self.http.put("/v1/intel/youtube-key", json={"api_key": api_key})
         if r.is_error:
             self._check(r)
+
+    # ---------- Custom avatar of yourself (VS-10-005) ----------
+
+    def self_avatar_consent_template(self) -> dict:
+        """Return canonical consent template & recording policy (GET /v1/self-avatars/consent-template)."""
+        return self._check(self._get("/v1/self-avatars/consent-template"))
+
+    def create_self_avatar(
+        self,
+        *,
+        name: str,
+        consent_attestation: dict,
+        description: str = "",
+        source_video_upload_id: str | None = None,
+        source_video_base64: str | None = None,
+        source_video_filename: str | None = None,
+        consent_recording_upload_id: str | None = None,
+        consent_recording_base64: str | None = None,
+        consent_recording_filename: str | None = None,
+        default_voice: str = "af_bella",
+        voice_consent_attestation: str | None = None,
+        style_preset: str = "studio_clean",
+        watermark_text: str = "AI-GENERATED SELF-AVATAR",
+    ) -> dict:
+        """Enroll a custom self-avatar from recorded video + recorded consent statement (POST /v1/self-avatars)."""
+        body: dict[str, object] = {
+            "name": name,
+            "description": description,
+            "consent_attestation": consent_attestation,
+            "default_voice": default_voice,
+            "style_preset": style_preset,
+            "watermark_text": watermark_text,
+        }
+        if source_video_upload_id is not None:
+            body["source_video_upload_id"] = str(source_video_upload_id)
+        if source_video_base64 is not None:
+            body["source_video_base64"] = source_video_base64
+        if source_video_filename is not None:
+            body["source_video_filename"] = source_video_filename
+        if consent_recording_upload_id is not None:
+            body["consent_recording_upload_id"] = str(consent_recording_upload_id)
+        if consent_recording_base64 is not None:
+            body["consent_recording_base64"] = consent_recording_base64
+        if consent_recording_filename is not None:
+            body["consent_recording_filename"] = consent_recording_filename
+        if voice_consent_attestation is not None:
+            body["voice_consent_attestation"] = voice_consent_attestation
+        return self._check(self.http.post("/v1/self-avatars", json=body, timeout=180))
+
+    def list_self_avatars(self, *, limit: int = 50) -> list[dict]:
+        """List this tenant's custom self-avatars (GET /v1/self-avatars)."""
+        return self._check(self._get("/v1/self-avatars", params={"limit": limit}))
+
+    def get_self_avatar(self, avatar_id: str) -> dict:
+        """Inspect one custom self-avatar (GET /v1/self-avatars/{avatar_id})."""
+        return self._check(self._get(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}"))
+
+    def update_self_avatar(
+        self,
+        avatar_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        default_voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        style_preset: str | None = None,
+        watermark_text: str | None = None,
+    ) -> dict:
+        """Update mutable defaults on a custom self-avatar (PATCH /v1/self-avatars/{avatar_id})."""
+        body: dict[str, object] = {}
+        if name is not None:
+            body["name"] = name
+        if description is not None:
+            body["description"] = description
+        if default_voice is not None:
+            body["default_voice"] = default_voice
+        if voice_consent_attestation is not None:
+            body["voice_consent_attestation"] = voice_consent_attestation
+        if style_preset is not None:
+            body["style_preset"] = style_preset
+        if watermark_text is not None:
+            body["watermark_text"] = watermark_text
+        return self._check(self.http.patch(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}", json=body))
+
+    def delete_self_avatar(self, avatar_id: str) -> dict:
+        """Permanently delete a custom self-avatar, recordings, and renders (DELETE /v1/self-avatars/{id})."""
+        return self._check(self.http.delete(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}"))
+
+    def get_self_avatar_consent(self, avatar_id: str) -> dict:
+        """Inspect recorded consent attestation and hashes (GET /v1/self-avatars/{avatar_id}/consent)."""
+        return self._check(self._get(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/consent"))
+
+    def download_self_avatar_media(self, avatar_id: str, kind: str, dest: Path) -> Path:
+        """Download portrait.png, source_video, or consent_recording (GET /v1/self-avatars/{avatar_id}/media/{kind})."""
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        path = f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/media/{quote(str(kind), safe='')}"
+        with self.http.stream("GET", path, timeout=300) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            with target.open("wb") as fh:
+                for chunk in r.iter_bytes():
+                    fh.write(chunk)
+        return target
+
+    def render_self_avatar(
+        self,
+        avatar_id: str,
+        *,
+        title: str,
+        script: str,
+        voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        speed: float = 1.0,
+        lipsync_provider: str = "native_self_lipsync",
+        width: int = 1080,
+        height: int = 1920,
+        fps: int = 30,
+        background_color: str = "#111827",
+        caption_style: str = "clean",
+        watermark_text: str | None = None,
+    ) -> dict:
+        """Render a talking-head MP4 from a self-avatar (POST /v1/self-avatars/{avatar_id}/renders)."""
+        body: dict[str, object] = {
+            "title": title,
+            "script": script,
+            "speed": speed,
+            "lipsync_provider": lipsync_provider,
+            "width": width,
+            "height": height,
+            "fps": fps,
+            "background_color": background_color,
+            "caption_style": caption_style,
+        }
+        if voice is not None:
+            body["voice"] = voice
+        if voice_consent_attestation is not None:
+            body["voice_consent_attestation"] = voice_consent_attestation
+        if watermark_text is not None:
+            body["watermark_text"] = watermark_text
+        return self._check(
+            self.http.post(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders", json=body, timeout=300)
+        )
+
+    def list_self_avatar_renders(self, avatar_id: str, *, limit: int = 50) -> list[dict]:
+        """List renders for one self-avatar (GET /v1/self-avatars/{avatar_id}/renders)."""
+        return self._check(
+            self._get(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders", params={"limit": limit})
+        )
+
+    def get_self_avatar_render(self, avatar_id: str, render_id: str) -> dict:
+        """Inspect one self-avatar render (GET /v1/self-avatars/{avatar_id}/renders/{render_id})."""
+        return self._check(
+            self._get(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders/{quote(str(render_id), safe='')}")
+        )
+
+    def get_self_avatar_render_provenance(self, avatar_id: str, render_id: str) -> dict:
+        """Inspect AI disclosure & provenance (GET /v1/self-avatars/{avatar_id}/renders/{render_id}/provenance)."""
+        return self._check(
+            self._get(
+                f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders/{quote(str(render_id), safe='')}/provenance"
+            )
+        )
+
+    def download_self_avatar_artifact(self, avatar_id: str, render_id: str, filename: str, dest: Path) -> Path:
+        """Download output.mp4, preview.png, metadata.json, provenance.json, or captions.srt."""
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        path = (
+            f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders/"
+            f"{quote(str(render_id), safe='')}/artifacts/{quote(str(filename), safe='')}"
+        )
+        with self.http.stream("GET", path, timeout=300) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            with target.open("wb") as fh:
+                for chunk in r.iter_bytes():
+                    fh.write(chunk)
+        return target
+
+    def delete_self_avatar_render(self, avatar_id: str, render_id: str) -> dict:
+        """Delete one self-avatar render and its artifacts (DELETE /v1/self-avatars/{avatar_id}/renders/{render_id})."""
+        return self._check(
+            self.http.delete(
+                f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders/{quote(str(render_id), safe='')}"
+            )
+        )

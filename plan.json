@@ -1795,7 +1795,7 @@
       "id": "VS-10-005",
       "phase": "P9",
       "title": "Custom avatar of yourself",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P3",
       "owner": "",
       "dependencies": [
@@ -1804,7 +1804,7 @@
       "points": 8,
       "linear_id": "",
       "todoist_id": "6hqcWp376WpJ972j",
-      "evidence": "",
+      "evidence": "Branch feat/p3-vs-10-005 (base origin/main 381c4c7). No prior PR/branch existed for VS-10-005 (kept self_avatars* module/route/table/CLI/GraphQL/MCP namespace cleanly disjoint from sibling feat/p3-vs-10-004 avatars* branch). Implemented self-only custom avatar enrollment from BOTH the account holder's own recorded video (ffprobe-verified video+audio, duration bounds, portrait extraction) AND a separate audible recorded consent statement (ffprobe + ffmpeg volumedetect rejecting silent or duplicate recordings + timezone-aware SelfAvatarConsentAttestation with account_holder_confirmed=True and first-person self-consent), anti-impersonation/public-figure blocking, VS-10-011 voicebox + MIN_CONSENT_CHARS consent reuse, commercial-only lip-sync (Apache-2.0 native_self_lipsync, rejecting non-commercial wav2lip/sadtalker/roop), mandatory AI disclosure watermark pill + embedded MP4 container tags + provenance.json/metadata.json/captions.srt/preview.png, and permanent deletion on request (DB + disk purge of source video, consent recording, portrait, and all renders with receipt): src/video_studio/self_avatars.py, self_avatars_api.py (14 routes under /v1/self-avatars), db.SelfAvatar + db.SelfAvatarRender + single-head migration self_avatars_01 (alembic upgrade head/check/downgrade clean on Postgres :55432), Client (14 methods), CLI group cli_self_avatars.py (14 commands under video-studio self-avatars, Whop-style help, --json, --yes), GraphQL slice gql/self_avatars.py + docs/graphql/schema.graphql, 12 MCP tools (350 total in mcp_server.py + docs/MCP.md + test_mcp_server.py + test_mcp_parity.py), docs (API.md, CLI.md, CLI_REFERENCE.md, MCP.md, README.md, llms.py). Verified real playable 1080x1920 H.264+AAC MP4 rendered through POST /v1/self-avatars/{id}/renders, ffprobe-verified codecs/resolution/duration within 150ms of timeline, audible audio via volumedetect, embedded AI disclosure container tags, non-uniform preview.png, captions.srt, strict 404 cross-tenant isolation across REST/GraphQL/MCP, and verified on-disk file purge on DELETE. Tests: 184 passed, 0 failed (test_self_avatars.py, test_cli_self_avatars.py, test_mcp_server.py, test_mcp_parity.py, test_migration_heads.py, test_security.py, test_route_auth_coverage.py, test_graphql_schema.py, test_graphql_rest_fields.py, test_docs.py, test_cli_catalog.py, test_cli_whop_style.py, test_proc.py::test_zero_preexec_fn_occurrences_in_src_video_studio); ruff check + ruff format --check clean.",
       "acceptance": [
         "Only from the account holder's own recorded video plus a recorded consent statement; deletion on request",
         "Tenant isolation: another tenant's key gets 404 for every new resource",

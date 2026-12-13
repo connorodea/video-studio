@@ -952,6 +952,30 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("delete_motion_graphics_scene", {}, "scene_id"),
         ("preview_motion_graphics_scene", {}, "scene_id"),
         ("render_motion_graphics_scene", {}, "scene_id"),
+        # Custom self-avatars (VS-10-005)
+        (
+            "create_self_avatar",
+            {
+                "name": "Self",
+                "account_holder_name": "Alex Rivera",
+                "spoken_statement": "I, Alex Rivera, consent to creating an AI avatar of myself.",
+                "rights_confirmation": "I own this video recording and likeness.",
+                "recorded_at": "2026-01-01T00:00:00Z",
+            },
+            "source_video_upload_id",
+        ),
+        ("get_self_avatar", {}, "avatar_id"),
+        ("update_self_avatar", {"name": "Updated"}, "avatar_id"),
+        ("delete_self_avatar", {}, "avatar_id"),
+        ("get_self_avatar_consent", {}, "avatar_id"),
+        ("render_self_avatar", {"title": "Update", "script": "Hello world from my self avatar."}, "avatar_id"),
+        ("list_self_avatar_renders", {}, "avatar_id"),
+        ("get_self_avatar_render", {"render_id": valid_uuid}, "avatar_id"),
+        ("get_self_avatar_render", {"avatar_id": valid_uuid}, "render_id"),
+        ("get_self_avatar_render_provenance", {"render_id": valid_uuid}, "avatar_id"),
+        ("get_self_avatar_render_provenance", {"avatar_id": valid_uuid}, "render_id"),
+        ("delete_self_avatar_render", {"render_id": valid_uuid}, "avatar_id"),
+        ("delete_self_avatar_render", {"avatar_id": valid_uuid}, "render_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

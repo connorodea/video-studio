@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **542** `video-studio` commands.
+Auto-generated reference for all **556** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -130,6 +130,7 @@ Global flags work both before and after any subcommand.
 | [`scorecard`](#scorecard) | 3 | Quality scorecard and publish gate for a finished job: show, run, verdict |
 | [`scout`](#scout) | 1 | Rank faceless-channel niche ideas for a topic, each with its evidence |
 | [`scripts`](#scripts) | 1 | Generate or normalize narration scripts via POST /v1/scripts |
+| [`self-avatars`](#self-avatars) | 14 | Create, render, and delete a custom AI avatar of yourself (recorded video + recorded consent) |
 | [`serve`](#serve) | 4 | Durable Serve asset registry: list, show, inspect render assets, and delete hosted assets |
 | [`show`](#show) | 1 | Download and preview a finished job |
 | [`signup`](#signup) | 1 | Create an account and get the payment URL |
@@ -6465,6 +6466,226 @@ video-studio scripts create "How ocean tides work" --json
 | `topic` | `string` | yes | — | — | — |
 | `--script` | `string` | no | — | — | inline script text (normalized with markup stripped) |
 | `--script-file` | `string` | no | — | — | UTF-8 script file |
+
+
+## self-avatars
+
+Create, render, and delete a custom AI avatar of yourself (recorded video + recorded consent)
+
+### `video-studio self-avatars consent`
+
+Inspect the recorded consent attestation and hashes for a self-avatar
+
+```bash
+video-studio self-avatars consent <avatar-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | — |
+
+### `video-studio self-avatars consent-template`
+
+Show the canonical consent statement template and recording rules
+
+```bash
+video-studio self-avatars consent-template --json
+```
+
+No command-specific arguments.
+
+### `video-studio self-avatars create`
+
+Enroll a custom avatar of yourself from recorded video + recorded consent
+
+```bash
+video-studio self-avatars create --name my-item --account-holder <account-holder> --spoken-statement <spoken-statement> --rights-confirmation <rights-confirmation> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--name` | `string` | yes | — | — | Display name for your custom self-avatar |
+| `--account-holder` | `string` | yes | — | — | Full name of the account holder depicted |
+| `--video` | `string` | no | — | — | Local recorded video file of the account holder |
+| `--video-upload-id` | `string` | no | — | — | Ready upload UUID of the account holder's recorded video |
+| `--consent-recording` | `string` | no | — | — | Local recorded audio/video consent statement file |
+| `--consent-upload-id` | `string` | no | — | — | Ready upload UUID of the recorded consent statement |
+| `--spoken-statement` | `string` | yes | — | — | First-person consent statement spoken in the recording |
+| `--rights-confirmation` | `string` | yes | — | — | Confirmation that you own the recording and likeness |
+| `--recorded-at` | `string` | no | — | — | ISO-8601 timezone-aware consent timestamp (default: now UTC) |
+| `--consent-method` | `string` | no | `recorded_audio_statement` | `recorded_audio_statement`, `recorded_video_statement` | — |
+| `--confirm-self` | `boolean` | no | `false` | — | Attest that this avatar is of the account holder |
+| `--description` | `string` | no | `` | — | Optional description |
+| `--voice` | `string` | no | `af_bella` | — | Default commercial voice id or voicebox:<profile> |
+| `--voice-consent` | `string` | no | — | — | Voice consent attestation (required for voicebox: voices) |
+| `--style` | `string` | no | `studio_clean` | `studio_clean`, `editorial_warm`, `minimal_dark`, `broadcast_frame` | Framing preset |
+| `--watermark` | `string` | no | `AI-GENERATED SELF-AVATAR` | — | Mandatory AI disclosure watermark text |
+
+### `video-studio self-avatars delete`
+
+Permanently delete a custom self-avatar, recordings, and all renders
+
+```bash
+video-studio self-avatars delete <avatar-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | — |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio self-avatars download`
+
+Download a rendered artifact (output.mp4, preview.png, provenance.json, ...)
+
+```bash
+video-studio self-avatars download <avatar-id> <render-id> output.mp4 --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | — |
+| `render_id` | `string` | yes | — | — | — |
+| `artifact` | `string` | yes | — | `output.mp4`, `preview.png`, `metadata.json`, `provenance.json`, `captions.srt` | — |
+| `-o`, `--out` | `string` | yes | — | — | Destination file path |
+| `--yes` | `boolean` | no | `false` | — | Overwrite destination without prompting |
+
+### `video-studio self-avatars list`
+
+List your custom self-avatars
+
+```bash
+video-studio self-avatars list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `50` | — | Maximum rows (1-100) |
+
+### `video-studio self-avatars media`
+
+Download portrait.png, source_video, or consent_recording
+
+```bash
+video-studio self-avatars media <avatar-id> portrait.png --out output --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | — |
+| `kind` | `string` | yes | — | `portrait.png`, `source_video`, `consent_recording` | — |
+| `-o`, `--out` | `string` | yes | — | — | Destination file path |
+| `--yes` | `boolean` | no | `false` | — | Overwrite destination without prompting |
+
+### `video-studio self-avatars provenance`
+
+Inspect AI-generated disclosure and provenance for one render
+
+```bash
+video-studio self-avatars provenance <avatar-id> <render-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | — |
+| `render_id` | `string` | yes | — | — | — |
+
+### `video-studio self-avatars render`
+
+Render a 9:16 talking-head MP4 using your custom self-avatar
+
+```bash
+video-studio self-avatars render <avatar-id> --title <title> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | — |
+| `--title` | `string` | yes | — | — | Video title |
+| `--script` | `string` | no | — | — | Spoken script text |
+| `--script-file` | `string` | no | — | — | Path to UTF-8 text file containing the script |
+| `--voice` | `string` | no | — | — | Override voice id |
+| `--voice-consent` | `string` | no | — | — | Voice consent attestation (required for voicebox: voices) |
+| `--speed` | `number` | no | `1.0` | — | Narration speed (0.7-1.3) |
+| `--provider` | `string` | no | `native_self_lipsync` | — | Commercial lip-sync provider |
+| `--width` | `integer` | no | `1080` | — | Output width (default: 1080) |
+| `--height` | `integer` | no | `1920` | — | Output height (default: 1920) |
+| `--fps` | `integer` | no | `30` | `24`, `25`, `30`, `60` | Frames per second |
+| `--bg` | `string` | no | `#111827` | — | Background hex color (#RRGGBB) |
+| `--caption-style` | `string` | no | `clean` | `clean`, `bold`, `minimal`, `highlight` | Burned-in caption style |
+| `--watermark` | `string` | no | — | — | Override AI disclosure watermark text |
+| `-o`, `--out` | `string` | no | — | — | Optional path to download output.mp4 immediately |
+| `--yes` | `boolean` | no | `false` | — | Overwrite -o without prompting |
+
+### `video-studio self-avatars render-delete`
+
+Delete one self-avatar render and its artifacts
+
+```bash
+video-studio self-avatars render-delete <avatar-id> <render-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | — |
+| `render_id` | `string` | yes | — | — | — |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio self-avatars render-show`
+
+Show one self-avatar render
+
+```bash
+video-studio self-avatars render-show <avatar-id> <render-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | — |
+| `render_id` | `string` | yes | — | — | — |
+
+### `video-studio self-avatars renders`
+
+List renders produced by one custom self-avatar
+
+```bash
+video-studio self-avatars renders <avatar-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | — |
+| `--limit` | `integer` | no | `50` | — | Maximum rows (1-100) |
+
+### `video-studio self-avatars show`
+
+Show one custom self-avatar
+
+```bash
+video-studio self-avatars show <avatar-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | — |
+
+### `video-studio self-avatars update`
+
+Update mutable defaults on a custom self-avatar
+
+```bash
+video-studio self-avatars update <avatar-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `avatar_id` | `string` | yes | — | — | — |
+| `--name` | `string` | no | — | — | New display name |
+| `--description` | `string` | no | — | — | New description |
+| `--voice` | `string` | no | — | — | New default voice id |
+| `--voice-consent` | `string` | no | — | — | Voice consent attestation (required for voicebox: voices) |
+| `--style` | `string` | no | — | `studio_clean`, `editorial_warm`, `minimal_dark`, `broadcast_frame` | New framing preset |
+| `--watermark` | `string` | no | — | — | New AI disclosure watermark text |
 
 
 ## serve

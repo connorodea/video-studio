@@ -201,6 +201,7 @@ uv run video-studio dlq list                              # dead-letter quaranti
 uv run video-studio exports create <id> --preset portrait45 --fps 60 --gif --greenscreen-captions --json  # multi-format exports: create | files (4:5, 30/60 fps, VTT, GIF, green-screen)
 uv run video-studio motion-graphics templates --json        # animated text/diagram motion-graphics scenes: templates | validate | create | list | show | update | delete | preview | render | download
 uv run video-studio intel trends suggest "woodworking tips" --json  # official-API trend/topic research & outliers: trends | outliers | reference | quota | youtube-key (docs/INTEL.md)
+uv run video-studio self-avatars consent-template --json      # custom avatar of yourself (recorded video + recorded consent, deletion on request): consent-template | create | list | show | update | delete | consent | media | render | renders | render-show | provenance | download | render-delete
 uv run video-studio commissioning list                   # video concepts to review and approve (Spectanda)
 uv run video-studio styles                                # video types and AI models; styles show | make-like
 uv run video-studio visual-styles list --json             # per-job visual style presets & fal.ai model tiers: list | tiers | show | create | update | delete

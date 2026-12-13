@@ -4172,6 +4172,173 @@ def build_server(
         """Inspect this tenant's daily YouTube Data API quota usage and key source (GET /v1/intel/quota)."""
         return make_client().intel_quota()
 
+    # ---------- Custom avatar of yourself (VS-10-005) ----------
+
+    @server.tool()
+    def get_self_avatar_consent_template() -> dict:
+        """Get consent template and recording rules for a self-avatar (GET /v1/self-avatars/consent-template)."""
+        return make_client().self_avatar_consent_template()
+
+    @server.tool()
+    def create_self_avatar(
+        name: Annotated[str, Field(min_length=1, max_length=120)],
+        account_holder_name: Annotated[str, Field(min_length=2, max_length=120)],
+        spoken_statement: Annotated[str, Field(min_length=10, max_length=1000)],
+        rights_confirmation: Annotated[str, Field(min_length=10, max_length=500)],
+        recorded_at: Annotated[str, Field(min_length=10, max_length=64)],
+        account_holder_confirmed: bool = True,
+        consent_method: str = "recorded_audio_statement",
+        source_video_upload_id: str | None = None,
+        source_video_base64: str | None = None,
+        source_video_filename: str | None = None,
+        consent_recording_upload_id: str | None = None,
+        consent_recording_base64: str | None = None,
+        consent_recording_filename: str | None = None,
+        description: str = "",
+        default_voice: str = "af_bella",
+        voice_consent_attestation: str | None = None,
+        style_preset: str = "studio_clean",
+        watermark_text: str = "AI-GENERATED SELF-AVATAR",
+    ) -> dict:
+        """Enroll a self-avatar from recorded video and recorded consent statement (POST /v1/self-avatars)."""
+        if source_video_upload_id is not None:
+            source_video_upload_id = _validate_uuid(source_video_upload_id, "source_video_upload_id")
+        if consent_recording_upload_id is not None:
+            consent_recording_upload_id = _validate_uuid(consent_recording_upload_id, "consent_recording_upload_id")
+        _validate_choice(
+            consent_method,
+            ("recorded_audio_statement", "recorded_video_statement"),
+            "consent_method",
+        )
+        return make_client().create_self_avatar(
+            name=name,
+            description=description,
+            source_video_upload_id=source_video_upload_id,
+            source_video_base64=source_video_base64,
+            source_video_filename=source_video_filename,
+            consent_recording_upload_id=consent_recording_upload_id,
+            consent_recording_base64=consent_recording_base64,
+            consent_recording_filename=consent_recording_filename,
+            consent_attestation={
+                "account_holder_name": account_holder_name,
+                "account_holder_confirmed": account_holder_confirmed,
+                "spoken_statement": spoken_statement,
+                "recorded_at": recorded_at,
+                "rights_confirmation": rights_confirmation,
+                "consent_method": consent_method,
+            },
+            default_voice=default_voice,
+            voice_consent_attestation=voice_consent_attestation,
+            style_preset=style_preset,
+            watermark_text=watermark_text,
+        )
+
+    @server.tool()
+    def list_self_avatars(limit: Annotated[int, Field(ge=1, le=100)] = 50) -> list[dict]:
+        """List this tenant's custom self-avatars (GET /v1/self-avatars)."""
+        return make_client().list_self_avatars(limit=limit)
+
+    @server.tool()
+    def get_self_avatar(avatar_id: str) -> dict:
+        """Inspect one custom self-avatar (GET /v1/self-avatars/{avatar_id})."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        return make_client().get_self_avatar(aid)
+
+    @server.tool()
+    def update_self_avatar(
+        avatar_id: str,
+        name: str | None = None,
+        description: str | None = None,
+        default_voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        style_preset: str | None = None,
+        watermark_text: str | None = None,
+    ) -> dict:
+        """Update mutable defaults on one custom self-avatar (PATCH /v1/self-avatars/{avatar_id})."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        return make_client().update_self_avatar(
+            aid,
+            name=name,
+            description=description,
+            default_voice=default_voice,
+            voice_consent_attestation=voice_consent_attestation,
+            style_preset=style_preset,
+            watermark_text=watermark_text,
+        )
+
+    @server.tool()
+    def delete_self_avatar(avatar_id: str) -> dict:
+        """Permanently delete a self-avatar, recordings, and all renders (DELETE /v1/self-avatars/{id})."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        return make_client().delete_self_avatar(aid)
+
+    @server.tool()
+    def get_self_avatar_consent(avatar_id: str) -> dict:
+        """Inspect recorded consent attestation and hashes (GET /v1/self-avatars/{avatar_id}/consent)."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        return make_client().get_self_avatar_consent(aid)
+
+    @server.tool()
+    def render_self_avatar(
+        avatar_id: str,
+        title: Annotated[str, Field(min_length=2, max_length=200)],
+        script: Annotated[str, Field(min_length=5, max_length=4000)],
+        voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        speed: Annotated[float, Field(ge=0.7, le=1.3)] = 1.0,
+        lipsync_provider: str = "native_self_lipsync",
+        width: Annotated[int, Field(ge=360, le=2160)] = 1080,
+        height: Annotated[int, Field(ge=360, le=3840)] = 1920,
+        fps: Annotated[int, Field(ge=24, le=60)] = 30,
+        background_color: str = "#111827",
+        caption_style: str = "clean",
+        watermark_text: str | None = None,
+    ) -> dict:
+        """Render a talking-head MP4 with AI disclosure and provenance (POST /v1/self-avatars/{id}/renders)."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        return make_client().render_self_avatar(
+            aid,
+            title=title,
+            script=script,
+            voice=voice,
+            voice_consent_attestation=voice_consent_attestation,
+            speed=speed,
+            lipsync_provider=lipsync_provider,
+            width=width,
+            height=height,
+            fps=fps,
+            background_color=background_color,
+            caption_style=caption_style,
+            watermark_text=watermark_text,
+        )
+
+    @server.tool()
+    def list_self_avatar_renders(avatar_id: str, limit: Annotated[int, Field(ge=1, le=100)] = 50) -> list[dict]:
+        """List renders for one custom self-avatar (GET /v1/self-avatars/{avatar_id}/renders)."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        return make_client().list_self_avatar_renders(aid, limit=limit)
+
+    @server.tool()
+    def get_self_avatar_render(avatar_id: str, render_id: str) -> dict:
+        """Inspect one self-avatar render (GET /v1/self-avatars/{avatar_id}/renders/{render_id})."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        rid = _validate_uuid(render_id, "render_id")
+        return make_client().get_self_avatar_render(aid, rid)
+
+    @server.tool()
+    def get_self_avatar_render_provenance(avatar_id: str, render_id: str) -> dict:
+        """Inspect AI disclosure and provenance for one render (GET /v1/self-avatars/{id}/renders/{rid}/provenance)."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        rid = _validate_uuid(render_id, "render_id")
+        return make_client().get_self_avatar_render_provenance(aid, rid)
+
+    @server.tool()
+    def delete_self_avatar_render(avatar_id: str, render_id: str) -> dict:
+        """Delete one self-avatar render and its artifacts (DELETE /v1/self-avatars/{id}/renders/{rid})."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        rid = _validate_uuid(render_id, "render_id")
+        return make_client().delete_self_avatar_render(aid, rid)
+
     return server
 
 

@@ -1603,6 +1603,79 @@ class ResearchSource(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class SelfAvatar(Base):
+    """Account holder's own custom avatar enrolled from recorded video + recorded consent statement (VS-10-005)."""
+
+    __tablename__ = "self_avatars"
+    __table_args__ = (Index("ix_self_avatars_tenant_created", "tenant_id", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    account_holder_name: Mapped[str] = mapped_column(String(120))
+    source_video_path: Mapped[str] = mapped_column(String(500))
+    source_video_sha256: Mapped[str] = mapped_column(String(64))
+    source_video_duration_ms: Mapped[int] = mapped_column(Integer)
+    source_video_width: Mapped[int] = mapped_column(Integer)
+    source_video_height: Mapped[int] = mapped_column(Integer)
+    portrait_path: Mapped[str] = mapped_column(String(500))
+    portrait_sha256: Mapped[str] = mapped_column(String(64))
+    consent_recording_path: Mapped[str] = mapped_column(String(500))
+    consent_recording_sha256: Mapped[str] = mapped_column(String(64))
+    consent_recording_duration_ms: Mapped[int] = mapped_column(Integer)
+    consent_method: Mapped[str] = mapped_column(String(32))
+    consent_attestation: Mapped[dict] = mapped_column(JSON)
+    default_voice: Mapped[str] = mapped_column(String(80), default="af_bella", server_default="af_bella")
+    voice_consent_attestation: Mapped[str | None] = mapped_column(String(500))
+    style_preset: Mapped[str] = mapped_column(String(32), default="studio_clean", server_default="studio_clean")
+    watermark_text: Mapped[str] = mapped_column(
+        String(80), default="AI-GENERATED SELF-AVATAR", server_default="AI-GENERATED SELF-AVATAR"
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SelfAvatarRender(Base):
+    """One rendered talking-head MP4 generated from a tenant's custom self-avatar (VS-10-005)."""
+
+    __tablename__ = "self_avatar_renders"
+    __table_args__ = (
+        Index("ix_self_avatar_renders_tenant_created", "tenant_id", "created_at"),
+        Index("ix_self_avatar_renders_avatar_created", "avatar_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    avatar_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("self_avatars.id", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(String(200))
+    script: Mapped[str] = mapped_column(Text)
+    voice: Mapped[str] = mapped_column(String(80), default="af_bella", server_default="af_bella")
+    voice_consent_attestation: Mapped[str | None] = mapped_column(String(500))
+    speed: Mapped[float] = mapped_column(Float, default=1.0, server_default="1.0")
+    lipsync_provider: Mapped[str] = mapped_column(
+        String(32), default="native_self_lipsync", server_default="native_self_lipsync"
+    )
+    lipsync_license: Mapped[str] = mapped_column(String(120), default="Apache-2.0", server_default="Apache-2.0")
+    width: Mapped[int] = mapped_column(Integer, default=1080, server_default="1080")
+    height: Mapped[int] = mapped_column(Integer, default=1920, server_default="1920")
+    fps: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    background_color: Mapped[str] = mapped_column(String(16), default="#111827", server_default="#111827")
+    caption_style: Mapped[str] = mapped_column(String(32), default="clean", server_default="clean")
+    watermark_text: Mapped[str] = mapped_column(
+        String(80), default="AI-GENERATED SELF-AVATAR", server_default="AI-GENERATED SELF-AVATAR"
+    )
+    status: Mapped[str] = mapped_column(String(24), default="succeeded", server_default="succeeded")
+    output_path: Mapped[str | None] = mapped_column(String(500))
+    output_sha256: Mapped[str | None] = mapped_column(String(64))
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    disclosure: Mapped[dict] = mapped_column(JSON)
+    provenance: Mapped[dict] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

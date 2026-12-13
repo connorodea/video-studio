@@ -465,6 +465,8 @@ type Mutation {
   deleteTrendReport(id: UUID!): Boolean!
   discoverOutliers(queries: [String!]!, perQuery: Int! = 25, minViews: Int! = 100000, shorts: String! = "include"): OutlierReport!
   deleteOutlierReport(id: UUID!): Boolean!
+  deleteSelfAvatar(id: UUID!): SelfAvatarDeletionReceipt!
+  deleteSelfAvatarRender(avatarId: UUID!, renderId: UUID!): SelfAvatarRenderDeletionReceipt!
 }
 
 type OidcConfig {
@@ -723,6 +725,12 @@ type Query {
   outlierReport(id: UUID!): OutlierReport!
   referenceVideo(url: String!): ReferenceMetadata!
   researchQuota: ResearchQuota!
+  selfAvatarConsentTemplate: SelfAvatarConsentTemplate!
+  selfAvatars(limit: Int! = 50): [SelfAvatarItem!]!
+  selfAvatar(id: UUID!): SelfAvatarItem!
+  selfAvatarConsent(avatarId: UUID!): SelfAvatarConsent!
+  selfAvatarRenders(avatarId: UUID!, limit: Int! = 50): [SelfAvatarRenderItem!]!
+  selfAvatarRender(avatarId: UUID!, renderId: UUID!): SelfAvatarRenderItem!
 }
 
 type ReferenceMetadata {
@@ -794,6 +802,98 @@ input SceneEditOpInput {
   uploadId: String = null
   prompt: String = null
   motion: String = null
+}
+
+type SelfAvatarConsent {
+  avatarId: UUID!
+  accountHolderName: String!
+  consentMethod: String!
+  consentRecordingSha256: String!
+  consentRecordingDurationMs: Int!
+  consentAttestationJson: String!
+  sourceVideoSha256: String!
+  voiceConsentRecorded: Boolean!
+  createdAt: DateTime!
+}
+
+type SelfAvatarConsentTemplate {
+  templateStatement: String!
+  selfOnly: Boolean!
+  requiresRecordedVideo: Boolean!
+  requiresRecordedConsentStatement: Boolean!
+  deletionOnRequest: Boolean!
+  sourceVideoRequirementsJson: String!
+  consentRecordingRequirementsJson: String!
+  commercialLipsyncProvidersJson: String!
+  prohibitedNonCommercialProviders: [String!]!
+  voiceConsentReuseJson: String!
+}
+
+type SelfAvatarDeletionReceipt {
+  deleted: Boolean!
+  avatarId: UUID!
+  deletedAt: DateTime!
+  rendersRemoved: Int!
+  filesRemoved: Int!
+  sourceVideoPurged: Boolean!
+  consentRecordingPurged: Boolean!
+}
+
+type SelfAvatarItem {
+  id: UUID!
+  name: String!
+  description: String!
+  accountHolderName: String!
+  sourceVideoSha256: String!
+  sourceVideoDurationMs: Int!
+  sourceVideoWidth: Int!
+  sourceVideoHeight: Int!
+  portraitSha256: String!
+  consentRecordingSha256: String!
+  consentRecordingDurationMs: Int!
+  consentMethod: String!
+  consentRecorded: Boolean!
+  defaultVoice: String!
+  voiceConsentRecorded: Boolean!
+  stylePreset: String!
+  watermarkText: String!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type SelfAvatarRenderDeletionReceipt {
+  deleted: Boolean!
+  avatarId: UUID!
+  renderId: UUID!
+  deletedAt: DateTime!
+  filesRemoved: Int!
+}
+
+type SelfAvatarRenderItem {
+  id: UUID!
+  avatarId: UUID!
+  title: String!
+  script: String!
+  voice: String!
+  voiceConsentRecorded: Boolean!
+  speed: Float!
+  lipsyncProvider: String!
+  lipsyncLicense: String!
+  width: Int!
+  height: Int!
+  fps: Int!
+  backgroundColor: String!
+  captionStyle: String!
+  watermarkText: String!
+  status: String!
+  outputSha256: String
+  durationMs: Int
+  disclosureJson: String!
+  provenanceJson: String!
+  artifactsJson: String!
+  error: String
+  createdAt: DateTime!
+  updatedAt: DateTime!
 }
 
 type TeamInvite {

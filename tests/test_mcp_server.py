@@ -287,6 +287,20 @@ INTEL_TOOLS = {
     "inspect_reference_video",
     "get_research_quota",
 }
+SELF_AVATAR_TOOLS = {
+    "get_self_avatar_consent_template",
+    "create_self_avatar",
+    "list_self_avatars",
+    "get_self_avatar",
+    "update_self_avatar",
+    "delete_self_avatar",
+    "get_self_avatar_consent",
+    "render_self_avatar",
+    "list_self_avatar_renders",
+    "get_self_avatar_render",
+    "get_self_avatar_render_provenance",
+    "delete_self_avatar_render",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -318,6 +332,7 @@ TOOLS = (
     | GALLERY_TOOLS
     | INTEGRATION_TOOLS
     | INTEL_TOOLS
+    | SELF_AVATAR_TOOLS
 )
 
 

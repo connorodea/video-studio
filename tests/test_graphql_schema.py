@@ -34,6 +34,7 @@ def test_every_slice_is_mounted_on_the_root_types():
         "dialogues",
         "motion_graphics",
         "intel",
+        "self_avatars",
     )
     sdl = str(build_schema())
     queries = _root_fields(sdl, "Query")
@@ -60,6 +61,12 @@ def test_every_slice_is_mounted_on_the_root_types():
         "outlierReport",
         "referenceVideo",
         "researchQuota",
+        "selfAvatarConsentTemplate",
+        "selfAvatars",
+        "selfAvatar",
+        "selfAvatarConsent",
+        "selfAvatarRenders",
+        "selfAvatarRender",
     } <= queries
     mutations = _root_fields(sdl, "Mutation")
     assert {
@@ -82,6 +89,8 @@ def test_every_slice_is_mounted_on_the_root_types():
         "deleteTrendReport",
         "discoverOutliers",
         "deleteOutlierReport",
+        "deleteSelfAvatar",
+        "deleteSelfAvatarRender",
     } <= mutations
 
 
