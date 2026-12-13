@@ -797,6 +797,17 @@ def _attempt_conditions(job: Job):
     )
 
 
+def _write_scorecard(job: Job, settings: Settings) -> None:
+    """Score a finished video against its template's reference profile (VS-15-007). A failure is logged and leaves no
+    scorecard, which keeps the publish gate closed; it never fails the job."""
+    from video_studio import scorecard
+
+    try:
+        scorecard.compute_for_job(settings.data_dir, job.tenant_id, job.id, reference_profile_id=job.template)
+    except Exception:
+        log.warning("job %s scorecard failed", job.id, exc_info=True)
+
+
 def _set_attempt(job: Job, **values: object) -> None:
     if not _EVENT_KEYS.intersection(values):
         with session_scope() as db:
@@ -1191,6 +1202,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     summary["metadata"] = write_bundle(directory, settings)
                 except Exception:  # the video is done; a missing title/cover must not fail the job
                     log.warning("job %s metadata bundle failed", job_id, exc_info=True)
+                _write_scorecard(job, settings)
     except Cancelled:
         _set(job_id, status=JobStatus.CANCELLED, finished_at=utcnow())
         return JobStatus.CANCELLED

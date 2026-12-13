@@ -81,6 +81,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "render": "RENDER",
     "renders": "RENDER",
     "dlq": "RENDER",
+    "scorecard": "RENDER",
     # STUDIO
     "studio": "STUDIO",
     "descript": "STUDIO",

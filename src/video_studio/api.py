@@ -2726,6 +2726,7 @@ from video_studio.model3d_api import router as _model3d_router  # noqa: E402
 from video_studio.preset_api import router as _preset_router  # noqa: E402
 from video_studio.publication_api import router as _publication_router  # noqa: E402
 from video_studio.render_spec_api import router as _render_spec_router  # noqa: E402
+from video_studio.scorecard_api import router as _scorecard_router  # noqa: E402
 from video_studio.studio.drive_put import router as _drive_put_router  # noqa: E402
 from video_studio.studio_api import router as _studio_router  # noqa: E402
 from video_studio.studio_workflow_api import router as _studio_workflow_router  # noqa: E402
@@ -2747,6 +2748,7 @@ app.include_router(_channel_router)
 app.include_router(_commissioning_router)
 app.include_router(_preset_router)
 app.include_router(_publication_router)
+app.include_router(_scorecard_router)
 app.include_router(_direct_upload_router)
 app.include_router(_draft_router)
 app.include_router(_film_router)

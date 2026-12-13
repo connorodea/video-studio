@@ -35,8 +35,9 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from video_studio import youtube
+from video_studio import scorecard, youtube
 from video_studio.channels import WEEKDAYS, ChannelConfig, ChannelError, current_version, open_credential
+from video_studio.config import get_settings
 from video_studio.db import ChannelProfile, Publication, utcnow
 from video_studio.db import PublicationState as S
 from video_studio.tenant_secrets import SecretError
@@ -275,7 +276,9 @@ def edit(
 
 
 def approve(pub: Publication, metadata_version: int, artifact_sha256: str) -> None:
-    """Approve exactly what the reviewer saw. A stale version or checksum is refused, not upgraded."""
+    """Approve exactly what the reviewer saw. A stale version or checksum is refused, not upgraded.
+
+    Approval also needs an open quality gate: a passing scorecard for this exact file (VS-15-007)."""
     _require(pub, {S.AWAITING_REVIEW}, "approve")
     if metadata_version != pub.metadata_version:
         raise PublicationError(
@@ -283,6 +286,9 @@ def approve(pub: Publication, metadata_version: int, artifact_sha256: str) -> No
         )
     if artifact_sha256 != pub.artifact_sha256:
         raise PublicationError("the video file is not the one that was reviewed")
+    blocked = scorecard.publication_block(get_settings().data_dir, pub.tenant_id, pub.job_id, pub.artifact_sha256)
+    if blocked:
+        raise PublicationError(blocked)
     _check_schedule(metadata_of(pub), pub.publish_at, utcnow())
     pub.approved_metadata_version = metadata_version
     pub.approved_artifact_sha256 = artifact_sha256
@@ -396,6 +402,10 @@ def run_upload(
             refusal = ("artifact_changed", "the video file changed or disappeared after approval")
         elif profile.youtube_channel_id != pub.meta.get("destination_channel_id"):
             refusal = ("destination_changed", "the channel profile now points at a different YouTube channel")
+        elif blocked := scorecard.publication_block(
+            get_settings().data_dir, pub.tenant_id, pub.job_id, pub.approved_artifact_sha256 or ""
+        ):
+            refusal = ("needs_review", blocked[:500])
         if refusal:
             pub.state = S.AWAITING_REVIEW
             pub.approved_metadata_version = pub.approved_artifact_sha256 = pub.approved_at = None
