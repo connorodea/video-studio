@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **219 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **222 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -109,6 +109,9 @@ The server registers **219 tools** (expanded from the original 46). Every REST r
 | `POST /v1/experiments/{experiment_id}/observations` | `record_experiment_observation` | Covered |
 | `GET /v1/recommendations` | `get_recommendation` | Covered |
 | `POST /v1/clips/suggest` | `suggest_clips` | Covered |
+| `POST /v1/clips` | `create_magic_clips` | Covered |
+| `GET /v1/clips` | `list_magic_clips` | Covered |
+| `GET /v1/clips/{batch_id}` | `get_magic_clips_batch` | Covered |
 
 ### Drafts
 

@@ -797,7 +797,7 @@
       "id": "VS-07-003",
       "phase": "P6",
       "title": "Long video to shorts in the API and dashboard (Magic Clips parity)",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P1",
       "owner": "",
       "dependencies": [
@@ -806,7 +806,7 @@
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWcccj9x97Q3C",
-      "evidence": "",
+      "evidence": "2026-12-13 branch feat/p1-vs-07-003: ported PR #256 magic_clips.py (replaced preexec_fn with video_studio.proc.run_bounded); wired POST /v1/clips (202, N child jobs), GET /v1/clips (score-sorted), GET /v1/clips/{batch_id}, worker execution (kind=magic_clip), clip-seconds quota reservations/billing (60-min free-plan 429 gate), Client methods, video-studio magic-clips create|list|show CLI (Whop-style help, --json/--format jsonl), 3 MCP tools (create_magic_clips, list_magic_clips, get_magic_clips_batch), docs/API.md, docs/CLI.md, docs/MCP.md, README.md, llms.py. Real 75s 1920x1080 MP4 -> 2 vertical 1080x1920@30fps H.264+AAC captioned Shorts verified via ffprobe, volumedetect, burned-in caption pixels, clip-only account usage, and strict 404 tenant isolation in tests/test_clips_api.py + tests/test_magic_clips.py + tests/test_cli_magic_clips.py. Alembic single head + alembic check clean; ruff check/format clean. Supersedes open PR #256 (web dashboard remains outside backend+CLI lane).",
       "acceptance": [
         "POST /v1/clips takes an uploaded long video and returns N child jobs, one vertical captioned short each",
         "Each clip carries its score and reason from clips.py; the dashboard lists clips sorted by score",

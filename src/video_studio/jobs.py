@@ -18,7 +18,7 @@ from video_studio.providers.base import ProviderError
 from video_studio.providers.budget import ReconcileOutcome, Reservation
 from video_studio.render import RenderError
 from video_studio.storage import DOWNLOADABLE, available_downloads, job_dir
-from video_studio.usage import CREATIVE_RENDER_KIND, TIMELINE_RENDER_KIND
+from video_studio.usage import CREATIVE_RENDER_KIND, MAGIC_CLIP_KIND, TIMELINE_RENDER_KIND
 
 log = logging.getLogger(__name__)
 
@@ -741,6 +741,52 @@ def _run_dub_job(job: Job, settings: Settings, directory: Path, on_progress) -> 
     return result.to_summary()
 
 
+def _run_magic_clip_job(job: Job, settings: Settings, directory: Path, on_progress) -> dict:
+    """Render one vertical captioned Short child job created by POST /v1/clips."""
+    from video_studio.db import Upload, UploadStatus
+    from video_studio.ingest import source_path
+    from video_studio.magic_clips import (
+        MagicClipsError,
+        MagicClipsValidationError,
+        render_magic_clip_job,
+    )
+
+    spec = (job.options or {}).get("magic_clip")
+    if not isinstance(spec, dict) or job.source_upload_id is None or job.batch_id is None:
+        raise RenderError("magic clip job metadata is missing")
+    with session_scope() as db:
+        upload = db.get(Upload, job.source_upload_id)
+        if (
+            upload is None
+            or upload.tenant_id != job.tenant_id
+            or upload.deleted_at is not None
+            or upload.status != UploadStatus.READY
+        ):
+            raise RenderError("the uploaded video is no longer available")
+    source = source_path(settings.data_dir, job.tenant_id, job.source_upload_id)
+    if not source.exists() and settings.storage_backend == "s3":
+        from video_studio.objectstore import from_settings, upload_key
+
+        from_settings(settings).get_file(upload_key(job.tenant_id, job.source_upload_id), source)
+    if not source.exists():
+        raise RenderError("the uploaded video file is missing")
+    try:
+        return render_magic_clip_job(
+            storage_root=settings.data_dir,
+            tenant_id=job.tenant_id,
+            job_id=job.id,
+            upload_id=job.source_upload_id,
+            batch_id=job.batch_id,
+            spec=spec,
+            timeout_s=settings.render_timeout_s,
+            on_stage=lambda s: _set(job.id, stage=s),
+            is_cancelled=lambda: _cancel_requested(job.id),
+            on_progress=on_progress,
+        )
+    except (MagicClipsError, MagicClipsValidationError, KeyError, ValueError) as exc:
+        raise RenderError(str(exc)) from exc
+
+
 def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dict:
     """Caption an uploaded video. The source is read from local storage, or fetched from S3 when missing."""
     from video_studio.asset_library import library_dir
@@ -1232,18 +1278,19 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
         with _Heartbeat(job_id):
             directory = job_dir(settings.data_dir, job.tenant_id, job.id)
             dub = job.kind == "dub"
-            uploaded = (not dub) and job.source_upload_id is not None
-            studio = job.kind not in ("video", "dub")
+            magic_clip = job.kind == MAGIC_CLIP_KIND
+            uploaded = (not dub) and (not magic_clip) and job.source_upload_id is not None
+            studio = job.kind not in ("video", "dub", MAGIC_CLIP_KIND)
             voiceover = None
-            if not uploaded and not studio and not dub:
+            if not uploaded and not studio and not dub and not magic_clip:
                 template = get_template(job.template)
                 opts = job.options or {}
                 look = Look(transition=opts.get("transition", "auto"), effects=opts.get("effects", True))
                 providers = providers or _job_providers(settings, template, job.tenant_id, opts, job_id=job.id)
                 if opts.get("script"):
                     providers = _with_custom_script(providers, job.options["script"])
-            captions = None if uploaded or studio or dub else _caption_choice(job, settings)
-            library_media = None if uploaded or studio or dub else _library_media_options(job)
+            captions = None if uploaded or studio or dub or magic_clip else _caption_choice(job, settings)
+            library_media = None if uploaded or studio or dub or magic_clip else _library_media_options(job)
             if (
                 (captions is not None or library_media is not None)
                 and providers is not None
@@ -1253,10 +1300,12 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 from dataclasses import replace
 
                 providers = replace(providers, director=None)
-            if not uploaded and not studio and not dub:
+            if not uploaded and not studio and not dub and not magic_clip:
                 voiceover = _voiceover(job, settings)
             if dub:
                 summary = _run_dub_job(job, settings, directory, on_progress)
+            elif magic_clip:
+                summary = _run_magic_clip_job(job, settings, directory, on_progress)
             elif studio:
                 summary = _run_studio_job(job, settings, directory, on_progress)
             elif uploaded:
@@ -1299,12 +1348,12 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     library_media=library_media,
                     **({"captions": captions} if captions is not None else {}),
                 )
-            if not uploaded and not studio and not dub:
+            if not uploaded and not studio and not dub and not magic_clip:
                 _render_optional_exports(job, directory, summary, settings)
                 _record_visuals(summary, job, settings)
             if (job.options or {}).get("caption_language"):
                 summary["caption_language"] = job.options["caption_language"]
-            if not studio and not dub:
+            if not studio and not dub and not magic_clip:
                 from video_studio.metadata import write_bundle
 
                 try:
