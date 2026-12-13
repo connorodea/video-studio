@@ -922,6 +922,10 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("revoke_team_invite", {}, "invite_id"),
         ("list_auth_sessions", {}, "user_id"),
         ("revoke_auth_session", {}, "session_id"),
+        # General research sources & originality (VS-12-005)
+        ("fetch_research_sources", {"url": "https://reuters.com/article"}, "channel_id"),
+        ("list_research_sources", {}, "channel_id"),
+        ("check_research_originality", {"title": "Fresh", "script_body": "Original script."}, "channel_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.
