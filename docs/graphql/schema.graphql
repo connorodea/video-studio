@@ -466,6 +466,10 @@ type Mutation {
   deleteTrendReport(id: UUID!): Boolean!
   discoverOutliers(queries: [String!]!, perQuery: Int! = 25, minViews: Int! = 100000, shorts: String! = "include"): OutlierReport!
   deleteOutlierReport(id: UUID!): Boolean!
+  upsertRetentionFormatSpec(formatKey: String!, hookWindowS: Float!, openingSegmentWindowS: Float = null, description: String! = "", specMetadata: JSON = null): RetentionFormatSpecRecord!
+  deleteRetentionFormatSpec(formatKey: String!): Boolean!
+  mapRetentionTimeline(input: JSON!): RetentionTimelineSnapshot!
+  deleteRetentionTimelineSnapshot(snapshotId: UUID!): Boolean!
 }
 
 type OidcConfig {
@@ -729,6 +733,12 @@ type Query {
   outlierReport(id: UUID!): OutlierReport!
   referenceVideo(url: String!): ReferenceMetadata!
   researchQuota: ResearchQuota!
+  retentionTimelineDefinitions: RetentionTimelineDefinitionsResult!
+  retentionFormatSpecs: RetentionFormatSpecListResult!
+  retentionFormatSpec(formatKey: String!): RetentionFormatSpecRecord!
+  retentionTimelineSnapshots(jobId: UUID = null, publicationId: UUID = null, formatKey: String = null, retentionStatus: String = null, externalVideoId: String = null, limit: Int! = 100): RetentionTimelineListResult!
+  retentionTimelineSnapshot(snapshotId: UUID!): RetentionTimelineSnapshot!
+  retentionTimelineJobSnapshots(jobId: UUID!): RetentionTimelineJobResult!
 }
 
 type ReferenceMetadata {
@@ -791,6 +801,140 @@ type ResearchSourceDetail {
   publishedAt: String
   bodyLength: Int!
   createdAt: DateTime!
+}
+
+type RetentionEventSummary {
+  eventId: String!
+  eventKind: String!
+  startMs: Int!
+  endMs: Int!
+  startS: Float!
+  endS: Float!
+  label: String
+  assetId: String
+  beatId: String
+  inHookWindow: Boolean!
+  inOpeningSegment: Boolean!
+  retentionStatus: String!
+  pointCount: Int!
+  startWatchRatio: Float
+  endWatchRatio: Float
+  meanWatchRatio: Float
+  minWatchRatio: Float
+  dropOffRatio: Float
+}
+
+type RetentionFormatSpecListResult {
+  count: Int!
+  formatSpecs: [RetentionFormatSpecRecord!]!
+  specVersion: String!
+}
+
+type RetentionFormatSpecRecord {
+  id: String!
+  tenantId: String!
+  formatKey: String!
+  hookWindowS: Float!
+  openingSegmentWindowS: Float
+  description: String!
+  specMetadata: JSON!
+  specVersion: String!
+  createdAt: String!
+  updatedAt: String!
+}
+
+type RetentionMappedPoint {
+  timeMs: Int!
+  timeS: Float!
+  elapsedRatio: Float!
+  audienceWatchRatio: Float!
+  relativeRetentionPerformance: Float
+  timelineEventId: String
+  timelineEventKind: String
+  inHookWindow: Boolean!
+  inOpeningSegment: Boolean!
+  retrievedAt: String!
+  metricDefinition: JSON!
+}
+
+type RetentionTimelineDefinitionsResult {
+  schemaVersion: String!
+  formatSpecSchemaVersion: String!
+  metricDefinitions: JSON!
+}
+
+type RetentionTimelineEvent {
+  eventId: String!
+  eventKind: String!
+  startMs: Int!
+  endMs: Int!
+  startS: Float!
+  endS: Float!
+  label: String
+  assetId: String
+  beatId: String
+}
+
+type RetentionTimelineJobResult {
+  jobId: String!
+  count: Int!
+  snapshots: [RetentionTimelineSnapshot!]!
+  schemaVersion: String!
+  metricDefinitions: JSON!
+}
+
+type RetentionTimelineListResult {
+  count: Int!
+  snapshots: [RetentionTimelineSnapshot!]!
+  schemaVersion: String!
+  metricDefinitions: JSON!
+}
+
+type RetentionTimelineSnapshot {
+  snapshotId: String!
+  tenantId: String!
+  externalVideoId: String!
+  publicationId: String
+  jobId: String
+  youtubeAnalyticsRecordId: String
+  formatKey: String!
+  formatSpec: JSON!
+  videoDurationMs: Int!
+  videoDurationS: Float!
+  configuredHookWindowS: Float!
+  effectiveHookWindowS: Float!
+  openingSegmentWindowS: Float!
+  retentionStatus: String!
+  retentionAvailable: Boolean!
+  source: String!
+  retrievedAt: String!
+  periodStart: String
+  periodEnd: String
+  pointCount: Int!
+  hookRetentionRatio: Float
+  openingSegmentRetentionRatio: Float
+  hookSummary: RetentionWindowSummary
+  openingSegmentSummary: RetentionWindowSummary
+  timelineEvents: [RetentionTimelineEvent!]!
+  eventSummaries: [RetentionEventSummary!]!
+  mappedPoints: [RetentionMappedPoint!]!
+  schemaVersion: String!
+  metricDefinitions: JSON!
+}
+
+type RetentionWindowSummary {
+  status: String!
+  windowStartS: Float!
+  windowEndS: Float!
+  configuredWindowS: Float
+  derivedFromTimeline: Boolean!
+  pointCount: Int!
+  startWatchRatio: Float
+  endWatchRatio: Float
+  meanWatchRatio: Float
+  minWatchRatio: Float
+  dropOffRatio: Float
+  coveredEventIds: [String!]!
 }
 
 input SceneEditOpInput {

@@ -1664,6 +1664,128 @@ class YouTubeVideoAnalytics(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class RetentionFormatSpecRow(Base):
+    """Per-format retention window configuration owned by a tenant (VS-15-011; never a hardcoded constant)."""
+
+    __tablename__ = "retention_format_specs"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "format_key", name="uq_retention_format_specs_tenant_key"),
+        CheckConstraint("hook_window_s > 0", name="hook_window_positive"),
+        CheckConstraint(
+            "opening_segment_window_s IS NULL OR opening_segment_window_s >= hook_window_s",
+            name="opening_window_ge_hook",
+        ),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    format_key: Mapped[str] = mapped_column(String(64))
+    hook_window_s: Mapped[float] = mapped_column(Float)
+    opening_segment_window_s: Mapped[float | None] = mapped_column(Float)
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    spec_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RetentionTimelineSnapshotRow(Base):
+    """Published-video retention curve deterministically mapped to timeline events (VS-15-011)."""
+
+    __tablename__ = "retention_timeline_snapshots"
+    __table_args__ = (
+        CheckConstraint("retention_status IN ('available', 'unavailable')", name="retention_status_valid"),
+        CheckConstraint("video_duration_ms > 0", name="video_duration_positive"),
+        CheckConstraint("configured_hook_window_s > 0", name="configured_hook_positive"),
+        CheckConstraint("effective_hook_window_s > 0", name="effective_hook_positive"),
+        CheckConstraint("opening_segment_window_s > 0", name="opening_segment_positive"),
+        CheckConstraint("point_count >= 0", name="point_count_nonneg"),
+        CheckConstraint(
+            "(retention_status = 'unavailable' AND point_count = 0 AND "
+            "hook_retention_ratio IS NULL AND opening_segment_retention_ratio IS NULL) OR "
+            "(retention_status = 'available' AND point_count > 0)",
+            name="unavailable_never_zero",
+        ),
+        Index("ix_ret_tl_snap_tenant_job", "tenant_id", "job_id"),
+        Index("ix_ret_tl_snap_tenant_pub", "tenant_id", "publication_id"),
+        Index("ix_ret_tl_snap_tenant_fmt", "tenant_id", "format_key"),
+        Index("ix_ret_tl_snap_tenant_yt_fmt", "tenant_id", "youtube_analytics_record_id", "format_key"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    external_video_id: Mapped[str] = mapped_column(String(128))
+    publication_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("publications.id", ondelete="SET NULL"), index=True
+    )
+    job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
+    youtube_analytics_record_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("youtube_video_analytics.id", ondelete="SET NULL"), index=True
+    )
+    format_key: Mapped[str] = mapped_column(String(64))
+    configured_hook_window_s: Mapped[float] = mapped_column(Float)
+    effective_hook_window_s: Mapped[float] = mapped_column(Float)
+    opening_segment_window_s: Mapped[float] = mapped_column(Float)
+    video_duration_ms: Mapped[int] = mapped_column(Integer)
+    retention_status: Mapped[str] = mapped_column(String(16))
+    source: Mapped[str] = mapped_column(String(64))
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    period_start: Mapped[date | None] = mapped_column(Date)
+    period_end: Mapped[date | None] = mapped_column(Date)
+    point_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    hook_retention_ratio: Mapped[float | None] = mapped_column(Float)
+    opening_segment_retention_ratio: Mapped[float | None] = mapped_column(Float)
+    format_spec: Mapped[dict] = mapped_column(JSON)
+    timeline_events: Mapped[list] = mapped_column(JSON)
+    mapped_points: Mapped[list] = mapped_column(JSON)
+    hook_summary: Mapped[dict | None] = mapped_column(JSON)
+    opening_segment_summary: Mapped[dict | None] = mapped_column(JSON)
+    event_summaries: Mapped[list] = mapped_column(JSON)
+    schema_version: Mapped[str] = mapped_column(String(64))
+    metric_definitions: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RetentionTimelinePointRow(Base):
+    """One authorized retention point stored with its time, mapped timeline event, retrieval time, and definition."""
+
+    __tablename__ = "retention_timeline_points"
+    __table_args__ = (
+        UniqueConstraint("snapshot_id", "point_index", name="uq_ret_tl_points_snap_idx"),
+        CheckConstraint("point_index >= 0", name="point_index_nonneg"),
+        CheckConstraint("time_ms >= 0", name="time_ms_nonneg"),
+        CheckConstraint("time_s >= 0", name="time_s_nonneg"),
+        CheckConstraint("elapsed_ratio >= 0.0 AND elapsed_ratio <= 1.0", name="elapsed_ratio_range"),
+        CheckConstraint("audience_watch_ratio >= 0.0", name="watch_ratio_nonneg"),
+        CheckConstraint(
+            "relative_retention_performance IS NULL OR "
+            "(relative_retention_performance >= 0.0 AND relative_retention_performance <= 1.0)",
+            name="rel_perf_range",
+        ),
+        CheckConstraint(
+            "timeline_event_kind IS NULL OR timeline_event_kind IN ('scene', 'shot')",
+            name="event_kind_valid",
+        ),
+        Index("ix_ret_tl_points_tenant_snap", "tenant_id", "snapshot_id"),
+        Index("ix_ret_tl_points_snap_event", "snapshot_id", "timeline_event_id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("retention_timeline_snapshots.id", ondelete="CASCADE"), index=True
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    point_index: Mapped[int] = mapped_column(Integer)
+    time_ms: Mapped[int] = mapped_column(Integer)
+    time_s: Mapped[float] = mapped_column(Float)
+    elapsed_ratio: Mapped[float] = mapped_column(Float)
+    audience_watch_ratio: Mapped[float] = mapped_column(Float)
+    relative_retention_performance: Mapped[float | None] = mapped_column(Float)
+    timeline_event_id: Mapped[str | None] = mapped_column(String(128))
+    timeline_event_kind: Mapped[str | None] = mapped_column(String(16))
+    in_hook_window: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    in_opening_segment: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    metric_definition: Mapped[dict] = mapped_column(JSON)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

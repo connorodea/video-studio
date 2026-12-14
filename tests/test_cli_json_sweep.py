@@ -577,6 +577,131 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
                 "metric_definitions": {},
             },
         )
+    if path == "/v1/analytics/retention/definitions":
+        return httpx.Response(
+            200,
+            json={
+                "schema_version": "retention_timeline.v1",
+                "format_spec_schema_version": "retention_format_spec.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path == "/v1/analytics/retention/format-specs":
+        return httpx.Response(
+            200,
+            json={"count": 0, "format_specs": [], "spec_version": "retention_format_spec.v1"},
+        )
+    if path.startswith("/v1/analytics/retention/format-specs/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={
+                "id": "55555555-5555-4555-8555-555555555555",
+                "tenant_id": "99999999-9999-4999-8999-999999999999",
+                "format_key": path.rsplit("/", 1)[-1],
+                "hook_window_s": 3.0,
+                "opening_segment_window_s": 10.0,
+                "description": "",
+                "spec_metadata": {},
+                "spec_version": "retention_format_spec.v1",
+                "created_at": "2026-12-13T18:00:00+00:00",
+                "updated_at": "2026-12-13T18:00:00+00:00",
+            },
+        )
+    if path == "/v1/analytics/retention/timeline/map":
+        return httpx.Response(
+            200,
+            json={
+                "snapshot_id": "44444444-4444-4444-8444-444444444444",
+                "tenant_id": "99999999-9999-4999-8999-999999999999",
+                "external_video_id": "yt_short_01",
+                "publication_id": None,
+                "job_id": "11111111-1111-4111-8111-111111111111",
+                "youtube_analytics_record_id": None,
+                "format_key": "short",
+                "format_spec": {"format_key": "short", "hook_window_s": 3.0},
+                "video_duration_ms": 30_000,
+                "video_duration_s": 30.0,
+                "configured_hook_window_s": 3.0,
+                "effective_hook_window_s": 3.0,
+                "opening_segment_window_s": 10.0,
+                "retention_status": "unavailable",
+                "retention_available": False,
+                "source": "authorized_fixture",
+                "retrieved_at": "2026-12-13T18:00:00+00:00",
+                "period_start": None,
+                "period_end": None,
+                "point_count": 0,
+                "hook_retention_ratio": None,
+                "opening_segment_retention_ratio": None,
+                "hook_summary": None,
+                "opening_segment_summary": None,
+                "timeline_events": [],
+                "event_summaries": [],
+                "mapped_points": [],
+                "schema_version": "retention_timeline.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path.startswith("/v1/analytics/retention/timeline/jobs/"):
+        return httpx.Response(
+            200,
+            json={
+                "job_id": path.rsplit("/", 1)[-1],
+                "count": 0,
+                "snapshots": [],
+                "schema_version": "retention_timeline.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path.startswith("/v1/analytics/retention/timeline/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={
+                "snapshot_id": path.rsplit("/", 1)[-1],
+                "tenant_id": "99999999-9999-4999-8999-999999999999",
+                "external_video_id": "yt_short_01",
+                "publication_id": None,
+                "job_id": None,
+                "youtube_analytics_record_id": None,
+                "format_key": "short",
+                "format_spec": {"format_key": "short", "hook_window_s": 3.0},
+                "video_duration_ms": 30_000,
+                "video_duration_s": 30.0,
+                "configured_hook_window_s": 3.0,
+                "effective_hook_window_s": 3.0,
+                "opening_segment_window_s": 10.0,
+                "retention_status": "unavailable",
+                "retention_available": False,
+                "source": "authorized_fixture",
+                "retrieved_at": "2026-12-13T18:00:00+00:00",
+                "period_start": None,
+                "period_end": None,
+                "point_count": 0,
+                "hook_retention_ratio": None,
+                "opening_segment_retention_ratio": None,
+                "hook_summary": None,
+                "opening_segment_summary": None,
+                "timeline_events": [],
+                "event_summaries": [],
+                "mapped_points": [],
+                "schema_version": "retention_timeline.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path == "/v1/analytics/retention/timeline":
+        return httpx.Response(
+            200,
+            json={
+                "count": 0,
+                "snapshots": [],
+                "schema_version": "retention_timeline.v1",
+                "metric_definitions": {},
+            },
+        )
     if path == "/v1/analytics/posts/sync":
         return httpx.Response(
             200,
@@ -2571,6 +2696,46 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ),
     ("youtube-analytics ingest", lambda f: ["youtube-analytics", "ingest", "--dry-run", "--json"]),
     ("youtube-analytics definitions", lambda f: ["youtube-analytics", "definitions", "--json"]),
+    ("retention-timeline definitions", lambda f: ["retention-timeline", "definitions", "--json"]),
+    ("retention-timeline format-specs list", lambda f: ["retention-timeline", "format-specs", "list", "--json"]),
+    (
+        "retention-timeline format-specs show",
+        lambda f: ["retention-timeline", "format-specs", "show", "short", "--json"],
+    ),
+    (
+        "retention-timeline format-specs set",
+        lambda f: ["retention-timeline", "format-specs", "set", "short", "--hook-window-s", "3.0", "--json"],
+    ),
+    (
+        "retention-timeline format-specs delete",
+        lambda f: ["retention-timeline", "format-specs", "delete", "short", "--yes", "--json"],
+    ),
+    (
+        "retention-timeline map",
+        lambda f: [
+            "retention-timeline",
+            "map",
+            "--external-video-id",
+            "yt_short_01",
+            "--format-key",
+            "short",
+            "--retention-unavailable",
+            "--json",
+        ],
+    ),
+    ("retention-timeline list", lambda f: ["retention-timeline", "list", "--json"]),
+    (
+        "retention-timeline show",
+        lambda f: ["retention-timeline", "show", "44444444-4444-4444-8444-444444444444", "--json"],
+    ),
+    (
+        "retention-timeline job",
+        lambda f: ["retention-timeline", "job", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "retention-timeline delete",
+        lambda f: ["retention-timeline", "delete", "44444444-4444-4444-8444-444444444444", "--yes", "--json"],
+    ),
     ("watch", lambda f: ["watch", "j1", "--json"]),
     ("show", lambda f: ["show", "j1", "--out", str(f["out"]), "--json"]),
     ("jobs list", lambda f: ["jobs", "list", "--json"]),

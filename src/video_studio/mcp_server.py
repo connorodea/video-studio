@@ -2953,11 +2953,12 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
-    from video_studio import mcp_post_analytics, mcp_social, mcp_youtube_analytics
+    from video_studio import mcp_post_analytics, mcp_retention_timeline, mcp_social, mcp_youtube_analytics
 
     mcp_social.register(server, make_client, _validate_uuid)
     mcp_post_analytics.register(server, make_client, _validate_uuid)
     mcp_youtube_analytics.register(server, make_client, _validate_uuid)
+    mcp_retention_timeline.register(server, make_client, _validate_uuid)
 
     # ---------- Audio polish (VS-08-010) ----------
 

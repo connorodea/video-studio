@@ -235,6 +235,7 @@ uv run video-studio publications list                     # YouTube publications
 uv run video-studio social accounts list --channel <id>   # TikTok & Instagram Reels publishing: accounts | post (docs/PUBLICATIONS.md)
 uv run video-studio post-analytics stats --json           # post analytics sync (YouTube/TikTok/Instagram) into experiments & stats: stats | show | sync | bind | list-experiment | sync-experiment
 uv run video-studio youtube-analytics summary --json      # job-linked YouTube Analytics v2 ingestion, retention curves & Shorts vs long-form rollups: list | summary | job | show | ingest | definitions
+uv run video-studio retention-timeline list --json        # retention at timeline events with per-format hook windows: definitions | format-specs | map | list | show | job | delete
 uv run video-studio scorecard show <job_id> --json        # quality scorecard & publish gate: show | run | verdict
 uv run video-studio sources list --json                   # approved web/feed research sources, claim verification & originality checks: fetch | list | show | delete | verify-claims | check-originality
 uv run video-studio illustrated styles --json             # 16:9 illustrated explainers: styles | style | plan | validate | character-check | contact-sheet | render | list | show

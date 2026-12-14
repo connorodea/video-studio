@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **548** `video-studio` commands.
+Auto-generated reference for all **558** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -124,6 +124,7 @@ Global flags work both before and after any subcommand.
 | [`renders`](#renders) | 8 | Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame, benchmark |
 | [`repurpose`](#repurpose) | 1 | Cut the best vertical clips out of a long video (needs the asr extra) |
 | [`research`](#research) | 1 | Research a video topic or medical subject via POST /v1/research |
+| [`retention-timeline`](#retention-timeline) | 10 | Map authorized retention curves to timeline events with per-format hook windows |
 | [`revoke-key`](#revoke-key) | 1 | [server] Revoke an API key by id (a leaked or lost key) |
 | [`scene-editor`](#scene-editor) | 6 | Edit scenes of a finished job: list, reorder, replace, regenerate, edit, versions |
 | [`scenes`](#scenes) | 1 | List the scenes (shots) of a video file |
@@ -6255,6 +6256,152 @@ video-studio research "How ocean tides work" --json
 |---|---|---|---|---|---|
 | `topic` | `string` | yes | — | — | Topic to research (3-500 characters) |
 | `--mode` | `string` | no | `auto` | `auto`, `general`, `medical` | Research mode |
+
+
+## retention-timeline
+
+Map authorized retention curves to timeline events with per-format hook windows
+
+### `video-studio retention-timeline definitions`
+
+Show canonical retention timeline metric definitions and schema version
+
+```bash
+video-studio retention-timeline definitions --json
+```
+
+No command-specific arguments.
+
+### `video-studio retention-timeline delete`
+
+Delete one stored retention timeline snapshot (requires --yes)
+
+```bash
+video-studio retention-timeline delete <snapshot-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `snapshot_id` | `string` | yes | — | — | retention timeline snapshot UUID |
+| `--yes` | `boolean` | no | `false` | — | confirm deletion without prompting |
+
+### `video-studio retention-timeline format-specs delete`
+
+Delete one per-format retention window spec (requires --yes)
+
+```bash
+video-studio retention-timeline format-specs delete <format-key> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `format_key` | `string` | yes | — | — | format key slug |
+| `--yes` | `boolean` | no | `false` | — | confirm deletion without prompting |
+
+### `video-studio retention-timeline format-specs list`
+
+List configured per-format retention window specs
+
+```bash
+video-studio retention-timeline format-specs list --json
+```
+
+No command-specific arguments.
+
+### `video-studio retention-timeline format-specs set`
+
+Create or update a per-format retention window spec
+
+```bash
+video-studio retention-timeline format-specs set <format-key> --hook-window-s 1.0 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `format_key` | `string` | yes | — | — | format key slug (e.g. short, long_form) |
+| `--hook-window-s` | `number` | yes | — | — | per-format hook window in seconds (> 0) |
+| `--opening-window-s` | `number` | no | — | — | optional opening-segment window in seconds (>= hook-window-s) |
+| `--description` | `string` | no | — | — | optional format description |
+
+### `video-studio retention-timeline format-specs show`
+
+Show one per-format retention window spec
+
+```bash
+video-studio retention-timeline format-specs show <format-key> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `format_key` | `string` | yes | — | — | format key slug (e.g. short, long_form) |
+
+### `video-studio retention-timeline job`
+
+Show retention timeline snapshots tied to one production job
+
+```bash
+video-studio retention-timeline job <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | production job UUID |
+
+### `video-studio retention-timeline list`
+
+List stored retention-at-timeline-events snapshots
+
+```bash
+video-studio retention-timeline list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--job-id` | `string` | no | — | — | filter to one production job UUID |
+| `--publication-id` | `string` | no | — | — | filter to one publication UUID |
+| `--format-key` | `string` | no | — | — | filter to one format key |
+| `--retention-status` | `string` | no | — | `available`, `unavailable` | filter by available or unavailable |
+| `--external-video-id` | `string` | no | — | — | filter to one external video ID |
+| `--limit` | `integer` | no | `100` | — | maximum snapshots to return (1-500) |
+
+### `video-studio retention-timeline map`
+
+Map authorized retention points onto timeline events and store snapshot + points
+
+```bash
+video-studio retention-timeline map --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--record-id` | `string` | no | — | — | stored VS-12-007 YouTube Analytics record UUID |
+| `--job-id` | `string` | no | — | — | production job UUID (loads timeline.json/shots when timeline file omitted) |
+| `--publication-id` | `string` | no | — | — | publication UUID |
+| `--external-video-id` | `string` | no | — | — | published platform video ID |
+| `--format-key` | `string` | no | — | — | saved per-format retention spec key |
+| `--format-spec-file` | `string` | no | — | — | path to JSON format spec (direct or intel.format_spec shape) |
+| `--intel-format-spec-id` | `string` | no | — | — | saved tenant intel format spec video ID |
+| `--timeline-file` | `string` | no | — | — | path to canonical Timeline JSON file |
+| `--events-file` | `string` | no | — | — | path to JSON array of timeline scene/shot events |
+| `--retention-file` | `string` | no | — | — | path to JSON array of authorized retention points |
+| `--retention-unavailable` | `boolean` | no | `false` | — | explicitly record a missing retention curve as unavailable (never zero) |
+| `--duration-ms` | `integer` | no | — | — | video duration in milliseconds |
+| `--retrieved-at` | `string` | no | — | — | timezone-aware ISO-8601 retrieval timestamp |
+| `--start-date` | `string` | no | — | — | inclusive UTC analytics period start (YYYY-MM-DD) |
+| `--end-date` | `string` | no | — | — | inclusive UTC analytics period end (YYYY-MM-DD) |
+| `--source` | `string` | no | — | — | authorized analytics source identifier |
+
+### `video-studio retention-timeline show`
+
+Show one stored retention timeline snapshot and its mapped points
+
+```bash
+video-studio retention-timeline show <snapshot-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `snapshot_id` | `string` | yes | — | — | retention timeline snapshot UUID |
 
 
 ## revoke-key

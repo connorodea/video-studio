@@ -458,3 +458,13 @@ the model to send that caption's present words.
 | `GET /v1/intel/reference` | none | Inspecting a YouTube reference video's metadata and chapters is exposed via the CLI (`intel reference`) and MCP (`inspect_reference_video`). |
 | `GET /v1/intel/quota` | none | Reading daily YouTube Data API quota usage and key source is exposed via the CLI (`intel quota`) and MCP (`get_research_quota`). |
 | `PUT /v1/intel/youtube-key` | none | Storing or clearing a sealed tenant YouTube Data API key is credential management kept on the CLI (`intel youtube-key set` and `intel youtube-key clear`) and dashboard. |
+| `GET /v1/analytics/retention/definitions` | `get_retention_timeline_definitions` | |
+| `GET /v1/analytics/retention/format-specs` | `list_retention_format_specs` | |
+| `GET /v1/analytics/retention/format-specs/{format_key}` | `get_retention_format_spec` | |
+| `PUT /v1/analytics/retention/format-specs/{format_key}` | none | Configuring per-format hook and opening-segment window specs is driven via the CLI (`retention-timeline format-specs set`), GraphQL, and MCP (`upsert_retention_format_spec`). |
+| `DELETE /v1/analytics/retention/format-specs/{format_key}` | none | Deleting a per-format retention window spec is driven via the CLI (`retention-timeline format-specs delete --yes`), GraphQL, and MCP (`delete_retention_format_spec`). |
+| `POST /v1/analytics/retention/timeline/map` | none | Writing mapped retention-at-timeline-events snapshots is driven via the CLI (`retention-timeline map`), GraphQL, and MCP (`map_retention_timeline`). |
+| `GET /v1/analytics/retention/timeline` | `list_retention_timeline_snapshots` | |
+| `GET /v1/analytics/retention/timeline/{snapshot_id}` | `get_retention_timeline_snapshot` | |
+| `GET /v1/analytics/retention/timeline/jobs/{job_id}` | `get_job_retention_timeline` | |
+| `DELETE /v1/analytics/retention/timeline/{snapshot_id}` | none | Deleting a stored retention timeline snapshot is driven via the CLI (`retention-timeline delete --yes`), GraphQL, and MCP (`delete_retention_timeline_snapshot`). |

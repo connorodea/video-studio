@@ -138,6 +138,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "stats": "PUBLISH",
     "post-analytics": "PUBLISH",
     "youtube-analytics": "PUBLISH",
+    "retention-timeline": "PUBLISH",
     # ACCOUNT
     "signup": "ACCOUNT",
     "logout": "ACCOUNT",

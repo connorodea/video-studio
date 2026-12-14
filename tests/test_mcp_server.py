@@ -222,6 +222,18 @@ YOUTUBE_ANALYTICS_TOOLS = {
     "get_youtube_analytics_definitions",
     "ingest_youtube_analytics",
 }
+RETENTION_TIMELINE_TOOLS = {
+    "get_retention_timeline_definitions",
+    "list_retention_format_specs",
+    "get_retention_format_spec",
+    "upsert_retention_format_spec",
+    "delete_retention_format_spec",
+    "map_retention_timeline",
+    "list_retention_timeline_snapshots",
+    "get_retention_timeline_snapshot",
+    "get_job_retention_timeline",
+    "delete_retention_timeline_snapshot",
+}
 DEMO_CAPTURE_TOOLS = {
     "demo_capture_fixture",
     "demo_capture_script",
@@ -320,6 +332,7 @@ TOOLS = (
     | TEAM_TOOLS
     | POST_ANALYTICS_TOOLS
     | YOUTUBE_ANALYTICS_TOOLS
+    | RETENTION_TIMELINE_TOOLS
     | DEMO_CAPTURE_TOOLS
     | RESEARCH_SOURCE_TOOLS
     | DIALOGUE_TOOLS
@@ -1250,3 +1263,56 @@ def test_integration_connectors_and_subscriptions_mcp_tools():
 
     bad = _call(server, "get_webhook_subscription", subscription_id="../escape")
     assert bad.isError
+
+
+def test_retention_timeline_mcp_tools_delegate_to_client():
+    sid = "44444444-4444-4444-8444-444444444444"
+    jid = "11111111-1111-4111-8111-111111111111"
+    api = mock.Mock()
+    api.retention_timeline_definitions.return_value = {
+        "schema_version": "retention_timeline.v1",
+        "format_spec_schema_version": "retention_format_spec.v1",
+        "metric_definitions": {},
+    }
+    api.list_retention_format_specs.return_value = {"count": 1, "format_specs": [{"format_key": "short"}]}
+    api.get_retention_format_spec.return_value = {"format_key": "short", "hook_window_s": 3.0}
+    api.upsert_retention_format_spec.return_value = {"format_key": "short", "hook_window_s": 3.0}
+    api.delete_retention_format_spec.return_value = None
+    api.map_retention_timeline.return_value = {"snapshot_id": sid, "retention_status": "available", "point_count": 2}
+    api.list_retention_timeline_snapshots.return_value = {"count": 1, "snapshots": [{"snapshot_id": sid}]}
+    api.get_retention_timeline_snapshot.return_value = {"snapshot_id": sid, "retention_status": "available"}
+    api.get_job_retention_timeline.return_value = {"job_id": jid, "count": 1, "snapshots": [{"snapshot_id": sid}]}
+    api.delete_retention_timeline_snapshot.return_value = None
+
+    server = build_server(lambda: api)
+    assert _json(_call(server, "get_retention_timeline_definitions"))["schema_version"] == "retention_timeline.v1"
+    assert _json(_call(server, "list_retention_format_specs"))["count"] == 1
+    assert _json(_call(server, "get_retention_format_spec", format_key="short"))["hook_window_s"] == 3.0
+    assert (
+        _json(_call(server, "upsert_retention_format_spec", format_key="short", hook_window_s=3.0))["format_key"]
+        == "short"
+    )
+    assert _json(_call(server, "delete_retention_format_spec", format_key="short")) == {
+        "deleted": True,
+        "format_key": "short",
+    }
+    assert (
+        _json(
+            _call(
+                server,
+                "map_retention_timeline",
+                external_video_id="yt_1",
+                format_key="short",
+                include_retention_curve_null=True,
+            )
+        )["snapshot_id"]
+        == sid
+    )
+    assert _json(_call(server, "list_retention_timeline_snapshots", format_key="short"))["count"] == 1
+    assert _json(_call(server, "get_retention_timeline_snapshot", snapshot_id=sid))["snapshot_id"] == sid
+    assert _json(_call(server, "get_job_retention_timeline", job_id=jid))["count"] == 1
+    assert _json(_call(server, "delete_retention_timeline_snapshot", snapshot_id=sid)) == {
+        "deleted": True,
+        "snapshot_id": sid,
+    }
+    assert _call(server, "get_retention_timeline_snapshot", snapshot_id="bad-uuid").isError

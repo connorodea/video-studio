@@ -759,6 +759,104 @@ Responses: `200` — ingestion counts, `targets` (dry-run) or `outcomes` + `reco
 configured (when `partial_ok: false`); `502`/`503` — upstream YouTube Analytics error (when `partial_ok: false`, OAuth
 tokens scrubbed).
 
+### `GET /v1/analytics/retention/definitions`
+
+Canonical metric definitions (`audience_watch_ratio`, `relative_retention_performance`, `hook_retention`,
+`opening_segment_retention`, `timeline_event_retention`) and schema versions (`retention_timeline.v1`,
+`retention_format_spec.v1`).
+
+Parameters: `Authorization` header.
+
+Responses: `200` — `schema_version`, `format_spec_schema_version`, and `metric_definitions`.
+
+### `GET /v1/analytics/retention/format-specs`
+
+List this tenant's configured per-format retention window specifications (`format_key`, `hook_window_s`,
+optional `opening_segment_window_s`, `description`, `spec_metadata`). Hook windows are always per-format settings
+in the format spec, never hardcoded constants.
+
+Parameters: `Authorization` header.
+
+Responses: `200` — `count`, `format_specs`, `spec_version`.
+
+### `PUT /v1/analytics/retention/format-specs/{format_key}`
+
+Create or update a tenant-owned per-format retention window spec.
+
+Parameters: `Authorization` header; path `format_key` (`^[a-z0-9][a-z0-9_-]{0,63}$`).
+Body: `{"hook_window_s": 3.0, "opening_segment_window_s": 10.0, "description": "...", "spec_metadata": {}}`.
+
+Responses: `200` — stored format spec; `422` — invalid `format_key`, `hook_window_s <= 0`, or `opening_segment_window_s < hook_window_s`.
+
+### `GET /v1/analytics/retention/format-specs/{format_key}`
+
+Inspect one tenant-owned per-format retention window spec. Another tenant's or unknown `format_key` returns `404`.
+
+Parameters: `Authorization` header; path `format_key`.
+
+Responses: `200` — stored format spec; `404` — format spec not found.
+
+### `DELETE /v1/analytics/retention/format-specs/{format_key}`
+
+Delete one tenant-owned per-format retention window spec. Another tenant's or unknown `format_key` returns `404`.
+
+Parameters: `Authorization` header; path `format_key`.
+
+Responses: `204` — deleted; `404` — format spec not found.
+
+### `POST /v1/analytics/retention/timeline/map`
+
+Deterministically map authorized retention points (from a stored VS-12-007 `youtube_analytics_record_id` or an
+authorized offline payload) onto timeline events (from a tenant-owned `job_id`'s `director/09_timing.json` shots or
+`timeline.json` scenes, an inline `timeline`, or explicit `timeline_events`) using a per-format `hook_window_s`
+resolved from `format_spec`, saved `format_key`, or tenant-scoped `intel_format_spec_id`. Points with negative time
+or time beyond `video_duration_ms` are rejected (`422`). A missing or empty retention curve is stored explicitly as
+`retention_status: "unavailable"` with `null` ratios and zero stored point rows — never zero-filled — while still
+persisting UTC `retrieved_at` and `metric_definitions`.
+
+Parameters: `Authorization` header.
+Body: `{"youtube_analytics_record_id": "<uuid>", "job_id": "<uuid>", "publication_id": "<uuid>", "external_video_id": "<id>", "format_key": "short", "format_spec": {...}, "intel_format_spec_id": "<id>", "timeline": {...}, "timeline_events": [...], "video_duration_ms": 30000, "retention_curve": [...]|null, "retrieved_at": "<iso8601>", "period_start": "YYYY-MM-DD", "period_end": "YYYY-MM-DD", "source": "youtube_analytics_v2"}`.
+
+Responses: `200` — stored mapped snapshot with `hook_summary`, `opening_segment_summary`, `event_summaries`,
+`mapped_points`, `retrieved_at`, and `metric_definitions`; `404` — unknown or cross-tenant resource; `422` — missing
+format spec `hook_window_s`, invalid timeline, or retention point beyond video duration.
+
+### `GET /v1/analytics/retention/timeline`
+
+List stored retention-at-timeline-events snapshots for the authenticated tenant.
+
+Parameters: `Authorization` header; optional query `job_id`, `publication_id`, `format_key`,
+`retention_status` (`available` or `unavailable`), `external_video_id`, `limit` (`1..500`, default `100`).
+
+Responses: `200` — `count`, `snapshots`, `schema_version`, `metric_definitions`.
+
+### `GET /v1/analytics/retention/timeline/jobs/{job_id}`
+
+List retention-at-timeline-events snapshots linked to one tenant-owned production `Job`. Another tenant's or unknown
+`job_id` returns `404`.
+
+Parameters: `Authorization` header; path `job_id` (UUID).
+
+Responses: `200` — `job_id`, `count`, `snapshots`, `schema_version`, `metric_definitions`; `404` — job not found.
+
+### `GET /v1/analytics/retention/timeline/{snapshot_id}`
+
+Inspect one tenant-owned retention timeline snapshot with its normalized stored points, retrieval time, per-format
+spec, event summaries, and metric definitions. Another tenant's or unknown `snapshot_id` returns `404`.
+
+Parameters: `Authorization` header; path `snapshot_id` (UUID).
+
+Responses: `200` — stored snapshot; `404` — snapshot not found.
+
+### `DELETE /v1/analytics/retention/timeline/{snapshot_id}`
+
+Delete one tenant-owned retention timeline snapshot and cascade-delete its stored points. Another tenant's or unknown
+`snapshot_id` returns `404`.
+
+Parameters: `Authorization` header; path `snapshot_id` (UUID).
+
+Responses: `204` — deleted; `404` — snapshot not found.
+
 ### `GET /v1/account`
 
 The caller's tenant, plan limits and usage in the current billing period (the CLI dashboard shows it as quota
