@@ -4,6 +4,7 @@ devices, and monospace labels that run along the arrows. Pure Python -> SVG (ren
 Usage: python3 isodiagram.py out_dir
 """
 
+# ruff: noqa: E501  (SVG markup strings read better on one line)
 from __future__ import annotations
 
 import math
@@ -32,10 +33,12 @@ class Svg:
         if isinstance(lines, str):
             lines = [lines]
         tspans = "".join(
-            f'<tspan x="{x}" dy="{0 if i == 0 else size * 1.25}">{esc(l)}</tspan>' for i, l in enumerate(lines)
+            f'<tspan x="{x}" dy="{0 if i == 0 else size * 1.25}">{esc(line)}</tspan>' for i, line in enumerate(lines)
         )
         rot = f' transform="rotate({rotate:.2f} {x} {y})"' if rotate else ""
-        self.add(f'<text x="{x}" y="{y}" text-anchor="{anchor}" {FONT} font-size="{size}" fill="{color}"{rot}>{tspans}</text>')
+        self.add(
+            f'<text x="{x}" y="{y}" text-anchor="{anchor}" {FONT} font-size="{size}" fill="{color}"{rot}>{tspans}</text>'
+        )
 
     def save(self, path: Path) -> None:
         path.write_text(
@@ -70,14 +73,17 @@ def poly(pts, fill, stroke="#2b2b2b", sw=1.4):
 def shade(hex_color: str, f: float) -> str:
     h = hex_color.lstrip("#")
     r, g, b = (int(h[i : i + 2], 16) for i in (0, 2, 4))
-    return "#%02x%02x%02x" % tuple(max(0, min(255, int(c * f))) for c in (r, g, b))
+    r2, g2, b2 = (max(0, min(255, int(c * f))) for c in (r, g, b))
+    return f"#{r2:02x}{g2:02x}{b2:02x}"
 
 
 def box(svg: Svg, cx, cy, w, d, h, color, stripes=False):
     """Iso box whose bottom-front corner is near (cx, cy). Returns top-center screen point."""
+
     def P(x, y, z):
         sx, sy = iso(x, y, z)
         return (cx + sx, cy + sy)
+
     top = [P(0, 0, h), P(w, 0, h), P(w, d, h), P(0, d, h)]
     left = [P(0, d, 0), P(0, d, h), P(w, d, h), P(w, d, 0)]
     right = [P(w, 0, 0), P(w, 0, h), P(w, d, h), P(w, d, 0)]
@@ -87,14 +93,18 @@ def box(svg: Svg, cx, cy, w, d, h, color, stripes=False):
     if stripes:  # the "package" tape look from the reference
         for t in (0.42, 0.58):
             a, b = P(w * t, 0, h), P(w * t, d, h)
-            svg.add(f'<line x1="{a[0]:.1f}" y1="{a[1]:.1f}" x2="{b[0]:.1f}" y2="{b[1]:.1f}" stroke="{shade(color, 1.35)}" stroke-width="5" opacity="0.8"/>')
+            svg.add(
+                f'<line x1="{a[0]:.1f}" y1="{a[1]:.1f}" x2="{b[0]:.1f}" y2="{b[1]:.1f}" stroke="{shade(color, 1.35)}" stroke-width="5" opacity="0.8"/>'
+            )
             c, e = P(w * t, d, h), P(w * t, d, h * 0.25)
-            svg.add(f'<line x1="{c[0]:.1f}" y1="{c[1]:.1f}" x2="{e[0]:.1f}" y2="{e[1]:.1f}" stroke="{shade(color, 1.2)}" stroke-width="5" opacity="0.7"/>')
+            svg.add(
+                f'<line x1="{c[0]:.1f}" y1="{c[1]:.1f}" x2="{e[0]:.1f}" y2="{e[1]:.1f}" stroke="{shade(color, 1.2)}" stroke-width="5" opacity="0.7"/>'
+            )
     return P(w / 2, d / 2, h)
 
 
 def cube(svg, x, y, size, color, label=None, label_dy=-1):
-    top = box(svg, x - size * COS, y, size, size, size * 0.9, color, stripes=True)
+    box(svg, x - size * COS, y, size, size, size * 0.9, color, stripes=True)
     if label:
         svg.text(x - size * 0.05, y - size * 1.55 + (label_dy if label_dy != -1 else 0), label)
     return (x - size * 0.05, y - size * 0.55)
@@ -104,22 +114,27 @@ def server(svg, x, y, scale=1.0, label=None, glyph=True):
     w, d, h = 46 * scale, 120 * scale, 150 * scale
     ox = x - w * COS
     box(svg, ox, y, w, d, h, "#bdbdbd")
+
     # front panel details (left face)
     def P(px, py, pz):
         sx, sy = iso(px, py, pz)
         return (ox + sx, y + sy)
-    for i, z in enumerate((0.86, 0.78, 0.30, 0.22, 0.14)):
-        a, b = P(w * 0.15, d, h * z), P(w * 0.15 + 0, d * 0.45, h * z)
+
+    for z in (0.86, 0.78, 0.30, 0.22, 0.14):
         a2 = P(0, d * 0.88, h * z)
         b2 = P(0, d * 0.55, h * z)
-        svg.add(f'<line x1="{a2[0]:.1f}" y1="{a2[1]:.1f}" x2="{b2[0]:.1f}" y2="{b2[1]:.1f}" stroke="#ffffff" stroke-width="{5 * scale:.1f}"/>')
+        svg.add(
+            f'<line x1="{a2[0]:.1f}" y1="{a2[1]:.1f}" x2="{b2[0]:.1f}" y2="{b2[1]:.1f}" stroke="#ffffff" stroke-width="{5 * scale:.1f}"/>'
+        )
     if glyph:  # cloud-gear mark on the right face
         c = P(w, d * 0.45, h * 0.5)
         r = 22 * scale
-        svg.add(f'<g transform="translate({c[0]:.1f},{c[1]:.1f}) skewY(30)">'
-                f'<circle cx="0" cy="0" r="{r:.1f}" fill="#0bb5f0"/><circle cx="{-r * 0.8:.1f}" cy="{r * 0.2:.1f}" r="{r * 0.7:.1f}" fill="#0bb5f0"/>'
-                f'<circle cx="{r * 0.8:.1f}" cy="{r * 0.25:.1f}" r="{r * 0.65:.1f}" fill="#0bb5f0"/>'
-                f'<circle cx="0" cy="0" r="{r * 0.35:.1f}" fill="none" stroke="#9adff7" stroke-width="{3 * scale:.1f}"/></g>')
+        svg.add(
+            f'<g transform="translate({c[0]:.1f},{c[1]:.1f}) skewY(30)">'
+            f'<circle cx="0" cy="0" r="{r:.1f}" fill="#0bb5f0"/><circle cx="{-r * 0.8:.1f}" cy="{r * 0.2:.1f}" r="{r * 0.7:.1f}" fill="#0bb5f0"/>'
+            f'<circle cx="{r * 0.8:.1f}" cy="{r * 0.25:.1f}" r="{r * 0.65:.1f}" fill="#0bb5f0"/>'
+            f'<circle cx="0" cy="0" r="{r * 0.35:.1f}" fill="none" stroke="#9adff7" stroke-width="{3 * scale:.1f}"/></g>'
+        )
     if label:
         svg.text(x + 40 * scale, y - h - 30 * scale, label, anchor="start")
     return (x, y - h * 0.5)
@@ -128,11 +143,17 @@ def server(svg, x, y, scale=1.0, label=None, glyph=True):
 def cylinder(svg, x, y, r=34, h=60, color="#b8bec4", label=None, bands=3):
     rx, ry = r, r * 0.42
     track((x - rx, y - h - ry), (x + rx, y + ry))
-    svg.add(f'<path d="M{x - rx},{y - h} L{x - rx},{y} A{rx},{ry} 0 0 0 {x + rx},{y} L{x + rx},{y - h} Z" fill="{shade(color, 0.9)}" stroke="#555" stroke-width="1.2"/>')
+    svg.add(
+        f'<path d="M{x - rx},{y - h} L{x - rx},{y} A{rx},{ry} 0 0 0 {x + rx},{y} L{x + rx},{y - h} Z" fill="{shade(color, 0.9)}" stroke="#555" stroke-width="1.2"/>'
+    )
     for i in range(1, bands):
         yy = y - h * i / bands
-        svg.add(f'<path d="M{x - rx},{yy} A{rx},{ry} 0 0 0 {x + rx},{yy}" fill="none" stroke="#ffffff" stroke-width="3"/>')
-    svg.add(f'<ellipse cx="{x}" cy="{y - h}" rx="{rx}" ry="{ry}" fill="{shade(color, 1.1)}" stroke="#555" stroke-width="1.2"/>')
+        svg.add(
+            f'<path d="M{x - rx},{yy} A{rx},{ry} 0 0 0 {x + rx},{yy}" fill="none" stroke="#ffffff" stroke-width="3"/>'
+        )
+    svg.add(
+        f'<ellipse cx="{x}" cy="{y - h}" rx="{rx}" ry="{ry}" fill="{shade(color, 1.1)}" stroke="#555" stroke-width="1.2"/>'
+    )
     if label:
         svg.text(x, y - h - ry - 14, label)
     return (x, y - h / 2)
@@ -142,9 +163,11 @@ def monitor(svg, x, y, scale=1.0, label=None, label_below=True, screen_color="#f
     w, d, h = 10 * scale, 110 * scale, 90 * scale
     ox = x - w * COS
     box(svg, ox, y - 30 * scale, w, d, h, "#c9c9c9")
+
     def P(px, py, pz):
         sx, sy = iso(px, py, pz)
         return (ox + sx, y - 30 * scale + sy)
+
     scr = [P(0, d * 0.94, h * 0.92), P(0, d * 0.06, h * 0.92), P(0, d * 0.06, h * 0.10), P(0, d * 0.94, h * 0.10)]
     svg.add(poly(scr, screen_color, "#777", 1))
     box(svg, x - 8 * scale, y + 6 * scale, 26 * scale, 40 * scale, 4 * scale, "#bdbdbd")  # stand base
@@ -156,13 +179,25 @@ def monitor(svg, x, y, scale=1.0, label=None, label_below=True, screen_color="#f
 
 def laptop(svg, x, y, scale=1.0, label=None):
     box(svg, x - 70 * scale, y, 90 * scale, 120 * scale, 6 * scale, "#c4c4c4")  # base
+
     def P(px, py, pz):
         sx, sy = iso(px, py, pz)
         return (x - 70 * scale + sx, y + sy)
+
     # screen hinged at back edge (x=90), leaning up
-    s = [P(90 * scale, 120 * scale, 6 * scale), P(90 * scale, 0, 6 * scale), P(110 * scale, 0, 86 * scale), P(110 * scale, 120 * scale, 86 * scale)]
+    s = [
+        P(90 * scale, 120 * scale, 6 * scale),
+        P(90 * scale, 0, 6 * scale),
+        P(110 * scale, 0, 86 * scale),
+        P(110 * scale, 120 * scale, 86 * scale),
+    ]
     svg.add(poly(s, "#9e9e9e"))
-    inner = [P(91 * scale, 110 * scale, 14 * scale), P(91 * scale, 10 * scale, 14 * scale), P(107 * scale, 10 * scale, 78 * scale), P(107 * scale, 110 * scale, 78 * scale)]
+    inner = [
+        P(91 * scale, 110 * scale, 14 * scale),
+        P(91 * scale, 10 * scale, 14 * scale),
+        P(107 * scale, 10 * scale, 78 * scale),
+        P(107 * scale, 110 * scale, 78 * scale),
+    ]
     svg.add(poly(inner, "#f4f6f8", "#777", 1))
     if label:
         svg.text(x, y + 70 * scale, label)
@@ -172,9 +207,11 @@ def laptop(svg, x, y, scale=1.0, label=None):
 def slab(svg, x, y, w, d, h, color="#3a3a3a", screen="#e9edf0"):
     ox = x - w * COS
     box(svg, ox, y, w, d, h, color)
+
     def P(px, py, pz):
         sx, sy = iso(px, py, pz)
         return (ox + sx, y + sy)
+
     scr = [P(0, d * 0.88, h * 0.9), P(0, d * 0.12, h * 0.9), P(0, d * 0.12, h * 0.12), P(0, d * 0.88, h * 0.12)]
     svg.add(poly(scr, screen, "#666", 1))
 
@@ -185,7 +222,6 @@ def doc(svg, x, y, label=None):
     svg.add(poly([(x + 24, y - 14), (x + 34, y - 20), (x + 34, y - 4)], "#e8eef5", "#2f5f8f", 1.5))
     if label:
         svg.text(x + 17, y + 82, label)
-
 
 
 class Node:
@@ -207,7 +243,7 @@ def place(svg, fn, *args, label=None, where="below", size=12, **kw):
     n = Node(min(xs), min(ys), max(xs), max(ys))
     if label:
         lines = label if isinstance(label, list) else [label]
-        tw = max(len(l) for l in lines) * size * 0.6
+        tw = max(len(line) for line in lines) * size * 0.6
         th = len(lines) * size * 1.25
         cx = n.c[0]
         if where == "below":
@@ -274,7 +310,13 @@ def production_flow(out: Path):
     db = place(s, cylinder, 470, 1200, 46, 80, label="Postgres + Redis")
     st = place(s, cylinder, 760, 1230, 40, 60, label=["Object storage", "(MP4, captions)"])
     fin = place(s, doc, 1420, 1080, label=["Final MP4 + captions", "+ thumbnail"])
-    dev = place(s, phones, 1640, 1110, label=["Published to YouTube, TikTok, Instagram,", "X and LinkedIn: watched on any device"])
+    dev = place(
+        s,
+        phones,
+        1640,
+        1110,
+        label=["Published to YouTube, TikTok, Instagram,", "X and LinkedIn: watched on any device"],
+    )
 
     edge(s, agent, api, "Same API, MCP tools,\nJSON output", side=1)
     edge(s, you, api, "Brief, style URL or\nuploaded footage", side=-1)
@@ -287,7 +329,12 @@ def production_flow(out: Path):
     edge(s, srv, st, "Outputs", side=1)
     edge(s, srv, fin, "Human approval gate", side=-1)
     edge(s, fin, dev, "Publish", side=-1)
-    s.text(1000, 1420, "Every capability is reachable by API, CLI and MCP with the same tenant isolation and spend caps.", size=13)
+    s.text(
+        1000,
+        1420,
+        "Every capability is reachable by API, CLI and MCP with the same tenant isolation and spend caps.",
+        size=13,
+    )
     s.save(out / "aividio-production-flow.svg")
 
 
@@ -306,7 +353,12 @@ def purchase_flow(out: Path):
     edge(s, hook, db, "Provision access", side=1)
     edge(s, hook, mail, "Send link", side=-1)
     edge(s, mail, studio, "No password, ever", side=1)
-    s.text(950, 870, "Prices come from Polar's product API (never hard-coded). Sandbox until the owner approves live mode.", size=13)
+    s.text(
+        950,
+        870,
+        "Prices come from Polar's product API (never hard-coded). Sandbox until the owner approves live mode.",
+        size=13,
+    )
     s.save(out / "aividio-purchase-flow.svg")
 
 
