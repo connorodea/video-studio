@@ -811,18 +811,32 @@ def render(
         progress(SEGMENT_SHARE * i / len(visuals), f"scene {i + 1}/{len(visuals)}")
         if not _is_cached_segment_valid(seg, seg_meta, seg_fp):
             seg_tmp = work_dir / f"seg_{i:03d}.partial.mp4"
-            if is_strict:
-                _render_strict_video_segment(
-                    tl, clip, sources[i], asset.kind, seg_frames, seg_tmp, demuxers[i], timeout_s
-                )
-            else:
-                _run(
-                    _segment_cmd(
-                        tl, clip, sources[i], asset.kind, seg_frames, seg_tmp, demuxers[i], deterministic=deterministic
-                    ),
-                    timeout_s,
-                )
-            os.replace(seg_tmp, seg)
+            seg_tmp.unlink(missing_ok=True)
+            try:
+                if is_strict:
+                    _render_strict_video_segment(
+                        tl, clip, sources[i], asset.kind, seg_frames, seg_tmp, demuxers[i], timeout_s
+                    )
+                else:
+                    _run(
+                        _segment_cmd(
+                            tl,
+                            clip,
+                            sources[i],
+                            asset.kind,
+                            seg_frames,
+                            seg_tmp,
+                            demuxers[i],
+                            deterministic=deterministic,
+                        ),
+                        timeout_s,
+                    )
+                if not seg_tmp.is_file():
+                    raise RenderError(f"ffmpeg did not produce scene segment {i + 1}/{len(visuals)}: {seg_tmp.name}")
+                os.replace(seg_tmp, seg)
+            except BaseException:
+                seg_tmp.unlink(missing_ok=True)
+                raise
             _write_segment_meta(seg_meta, seg_fp, _file_sha256(seg))
         segments.append(seg)
         lengths.append(heads[i] + frames + tails[i])
@@ -964,6 +978,7 @@ def render(
     filter_file.write_text(";\n".join(filters))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_out = out_path.with_suffix(".partial.mp4")
+    tmp_out.unlink(missing_ok=True)
     det_final = [*_BITEXACT_AV, "-x264-params", _X264_DETERMINISTIC] if deterministic else []
     high_resolution = max(tl.width, tl.height) > 1920
     # UHD (1440p/2160p) encodes use veryfast + zerolatency (when non-deterministic) so x264 avoids deep
@@ -992,57 +1007,62 @@ def render(
                     ]
                 )
             break
-    _run_with_progress(
-        [
-            _ffmpeg(),
-            "-hide_banner",
-            "-y",
-            *inputs,
-            "-/filter_complex",
-            str(filter_file),
-            *maps,
-            *_threads(deterministic=deterministic),
-            "-c:v",
-            "libx264",
-            "-preset",
-            v_preset,
-            *uhd_tune,
-            "-crf",
-            "20",
-            "-pix_fmt",
-            "yuv420p",
-            *det_final,
-            "-r",
-            str(fps),
-            "-c:a",
-            "aac",
-            "-b:a",
-            "160k",
-            "-ar",
-            str(audio_sample_rate),
-            "-ac",
-            str(audio_channels),
-            "-t",
-            f"{total_s:.3f}",
-            "-movflags",
-            movflags,
-            *ai_meta,
-            str(tmp_out),
-        ],
-        timeout_s,
-        total_s,
-        lambda f: progress(SEGMENT_SHARE + (1 - SEGMENT_SHARE) * f, f"encoding {f:.0%}"),
-        is_cancelled=is_cancelled,
-    )
-    if creative_inputs:
-        from video_studio.graphics.video_clock import FrameClockError, verify_video_cadence
+    try:
+        _run_with_progress(
+            [
+                _ffmpeg(),
+                "-hide_banner",
+                "-y",
+                *inputs,
+                "-/filter_complex",
+                str(filter_file),
+                *maps,
+                *_threads(deterministic=deterministic),
+                "-c:v",
+                "libx264",
+                "-preset",
+                v_preset,
+                *uhd_tune,
+                "-crf",
+                "20",
+                "-pix_fmt",
+                "yuv420p",
+                *det_final,
+                "-r",
+                str(fps),
+                "-c:a",
+                "aac",
+                "-b:a",
+                "160k",
+                "-ar",
+                str(audio_sample_rate),
+                "-ac",
+                str(audio_channels),
+                "-t",
+                f"{total_s:.3f}",
+                "-movflags",
+                movflags,
+                *ai_meta,
+                str(tmp_out),
+            ],
+            timeout_s,
+            total_s,
+            lambda f: progress(SEGMENT_SHARE + (1 - SEGMENT_SHARE) * f, f"encoding {f:.0%}"),
+            is_cancelled=is_cancelled,
+        )
+        if not tmp_out.is_file():
+            raise RenderError(f"ffmpeg did not produce output file: {tmp_out.name}")
+        if creative_inputs:
+            from video_studio.graphics.video_clock import FrameClockError, verify_video_cadence
 
-        try:
-            verify_video_cadence(tmp_out, _frame(tl.duration_ms, fps), fps, timeout_s=timeout_s)
-        except FrameClockError as exc:
-            tmp_out.unlink(missing_ok=True)
-            raise RenderError("creative composition output frame clock mismatch") from exc
-    tmp_out.replace(out_path)
+            try:
+                verify_video_cadence(tmp_out, _frame(tl.duration_ms, fps), fps, timeout_s=timeout_s)
+            except FrameClockError as exc:
+                raise RenderError("creative composition output frame clock mismatch") from exc
+        tmp_out.replace(out_path)
+    except BaseException:
+        tmp_out.unlink(missing_ok=True)
+        raise
     progress(1.0, "encoded")
     return out_path
 
