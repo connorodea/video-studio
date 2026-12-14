@@ -2300,8 +2300,9 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                             version=ch_meta.get("version"),
                         ) or load_active_bible(db, job.tenant_id)
                 eff_max_ms = _max_duration_ms(job.tenant_id)
-                if template.max_duration_s is not None:
-                    eff_max_ms = min(eff_max_ms, template.max_duration_s * 1000)
+                max_duration_s = getattr(template, "max_duration_s", None)
+                if max_duration_s is not None:
+                    eff_max_ms = min(eff_max_ms, max_duration_s * 1000)
                 opts_map = job.options or {}
                 researched_run = opts_map.get("researched_script_run")
                 if isinstance(researched_run, dict):
