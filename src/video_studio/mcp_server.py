@@ -5472,6 +5472,129 @@ def build_server(
         rid = _validate_uuid(render_id, "render_id")
         return make_client().delete_self_avatar_render(aid, rid)
 
+    # ---------- AI music generation (/v1/music/*, VS-10-007) ----------
+
+    @server.tool()
+    def list_music_models() -> dict:
+        """List verified commercial-use AI music models, licenses, and tenant quota (GET /v1/music/models)."""
+        return make_client().music_models()
+
+    @server.tool()
+    def estimate_music(
+        prompt: Annotated[str, Field(min_length=3, max_length=600, description="Original instrumental music prompt.")],
+        model_id: str = "procedural-music-v1",
+        duration_s: Annotated[int, Field(ge=5, le=300)] = 15,
+        mood: Literal["upbeat", "calm", "cinematic", "energetic", "dark", "ambient", "corporate", "lofi"] = "upbeat",
+        genre: Literal[
+            "electronic", "ambient", "cinematic", "lofi", "acoustic", "pop", "synthwave", "corporate"
+        ] = "electronic",
+        bpm: Annotated[int | None, Field(ge=60, le=200)] = None,
+    ) -> dict:
+        """Validate prompt/model license and estimate AI music cost and quota (POST /v1/music/estimate)."""
+        return make_client().estimate_music(
+            prompt,
+            model_id=model_id,
+            duration_s=duration_s,
+            mood=mood,
+            genre=genre,
+            bpm=bpm,
+        )
+
+    @server.tool()
+    def generate_music_track(
+        prompt: Annotated[str, Field(min_length=3, max_length=600, description="Original instrumental music prompt.")],
+        title: Annotated[str | None, Field(max_length=200)] = None,
+        model_id: str = "procedural-music-v1",
+        duration_s: Annotated[int, Field(ge=5, le=300)] = 15,
+        mood: Literal["upbeat", "calm", "cinematic", "energetic", "dark", "ambient", "corporate", "lofi"] = "upbeat",
+        genre: Literal[
+            "electronic", "ambient", "cinematic", "lofi", "acoustic", "pop", "synthwave", "corporate"
+        ] = "electronic",
+        bpm: Annotated[int | None, Field(ge=60, le=200)] = None,
+        seed: Annotated[int | None, Field(ge=0, le=2147483647)] = None,
+        approve_paid: bool = False,
+        save_to_library: bool = True,
+        idempotency_key: Annotated[str | None, Field(max_length=128)] = None,
+    ) -> dict:
+        """Generate a commercial-licensed original instrumental AI music track (POST /v1/music/tracks)."""
+        return make_client().generate_music_track(
+            prompt,
+            title=title,
+            model_id=model_id,
+            duration_s=duration_s,
+            mood=mood,
+            genre=genre,
+            bpm=bpm,
+            seed=seed,
+            approve_paid=approve_paid,
+            save_to_library=save_to_library,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def list_music_tracks(
+        model_id: str | None = None,
+        mood: Literal["upbeat", "calm", "cinematic", "energetic", "dark", "ambient", "corporate", "lofi"] | None = None,
+        genre: Literal["electronic", "ambient", "cinematic", "lofi", "acoustic", "pop", "synthwave", "corporate"]
+        | None = None,
+        q: str | None = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> list[dict]:
+        """List generated AI music tracks belonging to the authenticated tenant (GET /v1/music/tracks)."""
+        return make_client().music_tracks(model_id=model_id, mood=mood, genre=genre, q=q, limit=limit, offset=offset)
+
+    @server.tool()
+    def get_music_track(track_id: Annotated[str, Field(description="Music track UUID.")]) -> dict:
+        """Inspect metadata, commercial license, and provenance of one AI music track (GET /v1/music/tracks/{id})."""
+        return make_client().music_track(_validate_uuid(track_id, "track_id"))
+
+    @server.tool()
+    def download_music_track(
+        track_id: Annotated[str, Field(description="Music track UUID.")],
+        dest_path: Annotated[str, Field(description="Local file path where the verified WAV should be written.")],
+    ) -> dict:
+        """Download the verified WAV audio bytes of an owned AI music track (GET /v1/music/tracks/{id}/audio)."""
+        tid = _validate_uuid(track_id, "track_id")
+        target = Path(dest_path).expanduser()
+        saved = make_client().download_music_track(tid, target)
+        return {"track_id": tid, "path": str(saved), "size_bytes": saved.stat().st_size}
+
+    @server.tool()
+    def save_music_track_to_library(track_id: Annotated[str, Field(description="Music track UUID.")]) -> dict:
+        """Register an owned AI music track in the Tenant Media Library (POST /v1/music/tracks/{id}/save-to-library)."""
+        return make_client().save_music_track_to_library(_validate_uuid(track_id, "track_id"))
+
+    @server.tool()
+    def render_video_with_music_track(
+        track_id: Annotated[str, Field(description="Music track UUID.")],
+        topic: Annotated[str, Field(min_length=3, max_length=500, description="Video topic.")],
+        template: str | None = None,
+        script: str | None = None,
+        voice: str | None = None,
+        visuals: str | None = None,
+        music_gain_db: Annotated[float, Field(ge=-48.0, le=0.0)] = -18.0,
+        music_duck: bool = True,
+        idempotency_key: Annotated[str | None, Field(max_length=128)] = None,
+    ) -> dict:
+        """Queue a 9:16 render job with this AI music track as music bed (POST /v1/music/tracks/{id}/render)."""
+        return make_client().render_music_track(
+            _validate_uuid(track_id, "track_id"),
+            topic,
+            template=template,
+            script=script,
+            voice=voice,
+            visuals=visuals,
+            music_gain_db=music_gain_db,
+            music_duck=music_duck,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def delete_music_track(track_id: Annotated[str, Field(description="Music track UUID.")]) -> dict:
+        """Delete an owned AI music track and its stored bytes (DELETE /v1/music/tracks/{id})."""
+        return make_client().delete_music_track(_validate_uuid(track_id, "track_id"))
+
     return server
 
 

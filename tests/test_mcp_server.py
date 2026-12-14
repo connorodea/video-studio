@@ -386,6 +386,17 @@ SELF_AVATAR_TOOLS = {
     "get_self_avatar_render_provenance",
     "delete_self_avatar_render",
 }
+MUSIC_GEN_TOOLS = {
+    "list_music_models",
+    "estimate_music",
+    "generate_music_track",
+    "list_music_tracks",
+    "get_music_track",
+    "download_music_track",
+    "save_music_track_to_library",
+    "render_video_with_music_track",
+    "delete_music_track",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -425,6 +436,7 @@ TOOLS = (
     | AVATAR_TOOLS
     | VOICE_STUDIO_TOOLS
     | SELF_AVATAR_TOOLS
+    | MUSIC_GEN_TOOLS
 )
 
 

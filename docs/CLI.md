@@ -2271,3 +2271,23 @@ video-studio self-avatars delete <avatar_id> --yes --json
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error (`4` for `404`, `7` for `422`, `3` for `401`).
 - Self-only consent enforcement: `create` requires both a recorded video (video+audio) and a distinct audible consent recording plus `--confirm-self` and a first-person `--spoken-statement`; public figures, third parties, and non-commercial lip-sync models (`wav2lip`, `sadtalker`, `roop`) are rejected with HTTP `422`. Custom `voicebox:` voices reuse the VS-10-011 `--voice-consent` attestation check.
 - `delete` permanently removes the avatar record, all render records, source video, consent recording, portrait, and rendered MP4s on disk and returns a JSON deletion receipt. Another tenant's ID always returns `404` (exit code `4`).
+
+## AI music generation (`video-studio music`)
+
+Generate commercial-licensed original instrumental AI music tracks (`/v1/music/*`), inspect commercial model licenses and quotas, estimate spend, download verified WAV audio, save tracks to the Tenant Media Library, and render 9:16 videos with a generated track mixed as the ducked background soundtrack:
+
+```bash
+video-studio music models [--json]
+video-studio music estimate "uplifting electronic pulse for a tech explainer" [--model procedural-music-v1] [--duration-s 15] [--mood upbeat] [--genre electronic] [--bpm 122] [--json]
+video-studio music generate "uplifting electronic pulse for a tech explainer" [--title "Tech Pulse"] [--model procedural-music-v1] [--duration-s 15] [--mood upbeat] [--genre electronic] [--bpm 122] [--seed 42] [--approve-paid] [--no-save-to-library] [--idempotency-key KEY] [-o track.wav] [--json]
+video-studio music list [--model MODEL] [--mood MOOD] [--genre GENRE] [--q TEXT] [--limit 50] [--offset 0] [--json]
+video-studio music show <track_id> [--json]
+video-studio music download <track_id> -o track.wav [--json]
+video-studio music save-to-library <track_id> [--json]
+video-studio music render <track_id> "How ocean tides work" [--template bold] [--script TEXT|--script-file FILE] [--music-gain-db -18] [--no-music-duck] [--wait] [-o ./out] [--json]
+video-studio music delete <track_id> [--yes] [--json]
+```
+
+- Only commercial-use models listed in `docs/licenses/AI_MUSIC_MODELS.md` are accepted (non-commercial weights such as Meta MusicGen CC-BY-NC-4.0 are rejected with `422`).
+- Paid hosted models require `--approve-paid`, server provider credentials, and operator-configured per-second pricing (`VS_MUSIC_*_USD_PER_SECOND`), and reserve/settle through the shared `agent_ledger`.
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.

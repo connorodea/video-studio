@@ -692,6 +692,20 @@ The server registers **439 tools** (expanded from the original 46). Every REST r
 | `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/provenance` | `get_self_avatar_render_provenance` | Covered |
 | `DELETE /v1/self-avatars/{avatar_id}/renders/{render_id}` | `delete_self_avatar_render` | Covered |
 
+### AI Music Generation (Commercial-Licensed)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/music/models` | `list_music_models` | Covered |
+| `POST /v1/music/estimate` | `estimate_music` | Covered |
+| `POST /v1/music/tracks` | `generate_music_track` | Covered |
+| `GET /v1/music/tracks` | `list_music_tracks` | Covered |
+| `GET /v1/music/tracks/{track_id}` | `get_music_track` | Covered |
+| `GET /v1/music/tracks/{track_id}/audio` | `download_music_track` | Covered |
+| `POST /v1/music/tracks/{track_id}/save-to-library` | `save_music_track_to_library` | Covered |
+| `POST /v1/music/tracks/{track_id}/render` | `render_video_with_music_track` | Covered |
+| `DELETE /v1/music/tracks/{track_id}` | `delete_music_track` | Covered |
+
 ### Intentionally Excluded Routes
 
 | Route family | Reason excluded from MCP |

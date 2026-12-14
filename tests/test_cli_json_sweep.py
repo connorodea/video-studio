@@ -1608,6 +1608,131 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
                 "updated_at": "2026-12-10T00:00:00Z",
             },
         )
+    if path == "/v1/music/models":
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "id": "procedural-music-v1",
+                        "name": "Procedural Synth v1",
+                        "provider": "procedural",
+                        "upstream_model": "video-studio/procedural-music-v1",
+                        "commercial_use_permitted": True,
+                        "license_id": "video-studio-original-commercial-royalty-free",
+                        "license_summary": "Original commercial synth",
+                        "license_doc": "docs/licenses/AI_MUSIC_MODELS.md",
+                        "paid": False,
+                        "unit": "free",
+                        "unit_price_usd": 0.0,
+                        "price_env_var": None,
+                        "price_reason": None,
+                        "configured": True,
+                        "config_reason": None,
+                        "min_duration_s": 5,
+                        "max_duration_s": 300,
+                        "instrumental_only": True,
+                        "supports_seed": True,
+                        "supports_bpm": True,
+                        "description": "Deterministic synth",
+                    }
+                ],
+                "blocked_non_commercial_models": ["facebook/musicgen"],
+                "license_doc": "docs/licenses/AI_MUSIC_MODELS.md",
+                "copyright_policy": "original-only-no-copyrighted-lyrics",
+                "plan": "free",
+                "max_duration_s": 30,
+                "monthly_tracks_used": 0,
+                "monthly_tracks_limit": 10,
+                "remaining_tracks": 10,
+            },
+        )
+    if path == "/v1/music/estimate":
+        return httpx.Response(
+            200,
+            json={
+                "model_id": "procedural-music-v1",
+                "provider": "procedural",
+                "upstream_model": "video-studio/procedural-music-v1",
+                "commercial_use_permitted": True,
+                "license_id": "video-studio-original-commercial-royalty-free",
+                "license_summary": "Original commercial synth",
+                "license_doc": "docs/licenses/AI_MUSIC_MODELS.md",
+                "prompt": "uplifting synthwave",
+                "mood": "upbeat",
+                "genre": "electronic",
+                "bpm": 122,
+                "duration_s": 15,
+                "instrumental": True,
+                "paid": False,
+                "requires_approval": False,
+                "configured": True,
+                "config_reason": None,
+                "unit_price_usd": 0.0,
+                "estimated_usd": 0.0,
+                "price_reason": None,
+                "max_usd_per_track": 0.5,
+                "plan": "free",
+                "monthly_tracks_used": 0,
+                "monthly_tracks_limit": 10,
+                "remaining_tracks": 10,
+            },
+        )
+    _music_track = {
+        "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "tenant_id": "11111111-1111-4111-8111-111111111111",
+        "title": "Synth Pulse",
+        "prompt": "uplifting synthwave",
+        "model_id": "procedural-music-v1",
+        "provider": "procedural",
+        "upstream_model": "video-studio/procedural-music-v1",
+        "mood": "upbeat",
+        "genre": "electronic",
+        "bpm": 122,
+        "seed": 42,
+        "instrumental": True,
+        "duration_ms": 15000,
+        "sample_rate": 44100,
+        "channels": 2,
+        "audio_codec": "pcm_s16le",
+        "content_type": "audio/wav",
+        "size_bytes": 128,
+        "sha256": "a" * 64,
+        "object_key": (
+            "tenants/11111111-1111-4111-8111-111111111111/music/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/track.wav"
+        ),
+        "commercial_use_permitted": True,
+        "license_id": "video-studio-original-commercial-royalty-free",
+        "license_summary": "Original commercial synth",
+        "provenance": {"commercial_use_permitted": True},
+        "cost_usd": 0.0,
+        "reservation_id": None,
+        "media_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "created_at": "2026-12-13T00:00:00+00:00",
+    }
+    if path == "/v1/music/tracks":
+        return httpx.Response(200 if method == "GET" else 201, json=[_music_track] if method == "GET" else _music_track)
+    if path.startswith("/v1/music/tracks/"):
+        if path.endswith("/audio"):
+            return httpx.Response(200, content=b"RIFF\x00\x00\x00\x00WAVEfmt ", headers={"Content-Type": "audio/wav"})
+        if path.endswith("/save-to-library"):
+            return httpx.Response(
+                200,
+                json={"track": _music_track, "media_item": {"media_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc"}},
+            )
+        if path.endswith("/render"):
+            return httpx.Response(
+                202,
+                json={
+                    "id": "11111111-1111-4111-8111-111111111111",
+                    "topic": "Ocean tides",
+                    "template": "bold",
+                    "status": "queued",
+                },
+            )
+        if method == "DELETE":
+            return httpx.Response(200, json={"deleted": True, "track_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"})
+        return httpx.Response(200, json=_music_track)
 
     # Public tools (VS-09-005)
     if path == "/v1/public-tools":
@@ -4922,6 +5047,27 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
             "--yes",
             "--json",
         ],
+    ),
+    ("music models", lambda f: ["music", "models", "--json"]),
+    ("music estimate", lambda f: ["music", "estimate", "uplifting synthwave", "--json"]),
+    ("music generate", lambda f: ["music", "generate", "uplifting synthwave", "--json"]),
+    ("music list", lambda f: ["music", "list", "--json"]),
+    ("music show", lambda f: ["music", "show", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "--json"]),
+    (
+        "music download",
+        lambda f: ["music", "download", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "-o", str(f["dl"]), "--json"],
+    ),
+    (
+        "music save-to-library",
+        lambda f: ["music", "save-to-library", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "--json"],
+    ),
+    (
+        "music render",
+        lambda f: ["music", "render", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "Ocean tides", "--json"],
+    ),
+    (
+        "music delete",
+        lambda f: ["music", "delete", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "--yes", "--json"],
     ),
 ]
 

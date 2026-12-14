@@ -5081,3 +5081,57 @@ Responses: `200` — file download; `401` — unauthorized; `404` — unknown or
 Permanently delete one self-avatar render record and its artifact directory on disk.
 
 Responses: `200` — `SelfAvatarRenderDeletionReceiptOut`; `401` — unauthorized; `404` — unknown or cross-tenant.
+
+### `GET /v1/music/models`
+
+List verified commercial-use AI music models (`commercial_use_permitted: true`), their license identifiers and summaries (backed by `docs/licenses/AI_MUSIC_MODELS.md`), operator-configured per-second pricing (or `null` with `price_reason` when unconfigured), server availability, the explicitly blocked non-commercial model list (e.g., Meta MusicGen CC-BY-NC-4.0), and the authenticated tenant's plan duration cap and monthly track quota usage.
+
+Responses: `200` — `MusicModelsResponseOut`.
+
+### `POST /v1/music/estimate`
+
+Dry-run validation and cost/quota estimate for an AI music generation request (`prompt`, `model_id`, `duration_s`, `mood`, `genre`, optional `bpm`, `instrumental`). Rejects non-commercial or unknown models, copyrighted lyrics/cover requests, or out-of-plan durations with `422`.
+
+Responses: `200` — `MusicEstimateOut`; `422` — non-commercial/unknown model, copyrighted content request, or invalid duration/mood/genre.
+
+### `POST /v1/music/tracks`
+
+Generate a commercial-licensed original instrumental AI music track (`prompt`, optional `title`, `model_id` default `procedural-music-v1`, `duration_s`, `mood`, `genre`, optional `bpm`, optional `seed`, `instrumental: true`, `approve_paid`, `save_to_library`). Supports `Idempotency-Key` (replays return the existing track; mismatched parameters return `409`). Paid hosted models (`fal`, `replicate`, `elevenlabs`) require `approve_paid: true`, configured credentials, and operator-configured per-second pricing, and reserve/settle spend in the shared `agent_ledger` via `providers/budget.py` (`CostBudget`) plus unified `spend.py` caps.
+
+Responses: `201` — `MusicTrackOut`; `409` — idempotency conflict; `422` — non-commercial/unknown model, missing `approve_paid`, unconfigured paid unit price, or invalid input; `429` — monthly track quota or spend budget cap exceeded (`Retry-After`); `503` — paid provider unconfigured or unavailable.
+
+### `GET /v1/music/tracks`
+
+List generated AI music tracks owned by the authenticated tenant. Optional query filters: `model_id`, `mood`, `genre`, `q` (title/prompt substring), `limit` (`1..200`), `offset`.
+
+Responses: `200` — array of `MusicTrackOut`.
+
+### `GET /v1/music/tracks/{track_id}`
+
+Inspect metadata, commercial license fields, and provenance for one owned AI music track.
+
+Responses: `200` — `MusicTrackOut`; `404` — unknown or cross-tenant track id.
+
+### `GET /v1/music/tracks/{track_id}/audio`
+
+Download the SHA-256 verified WAV audio bytes of an owned AI music track (`audio/wav`, with `X-Music-SHA256` and `X-Music-License` response headers).
+
+Responses: `200` — `audio/wav` binary stream; `404` — unknown, tampered, or cross-tenant track id.
+
+### `POST /v1/music/tracks/{track_id}/save-to-library`
+
+Register an owned AI music track in the Tenant Media Library (`category=music`, `license_basis=cleared-commercial-license`) so it can be reused via `music_media_id` in `POST /v1/jobs`. Idempotent when already linked.
+
+Responses: `200` — `MusicLibraryLinkOut` (`track` + `media_item`); `404` — unknown or cross-tenant track id.
+
+### `POST /v1/music/tracks/{track_id}/render`
+
+Queue a 9:16 video render job (`POST /v1/jobs` semantics, supports `Idempotency-Key`) using this commercial-licensed AI music track as its ducked background music bed (`topic`, optional `template`, `script`, `voice`, `visuals`, `music_gain_db`, `music_duck`).
+
+Responses: `202` — `JobOut`; `404` — unknown or cross-tenant track id; `409` — idempotency conflict; `429` — job concurrency or render quota exceeded.
+
+### `DELETE /v1/music/tracks/{track_id}`
+
+Delete an owned AI music track from the database, local cache, and configured object store.
+
+Responses: `200` — `{"deleted": true, "track_id": "<uuid>"}`; `404` — unknown or cross-tenant track id.
