@@ -17,6 +17,7 @@ import base64
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import struct
 import subprocess
@@ -267,24 +268,24 @@ def _fake_sculta_script(tmp_path, body: str) -> Path:
 
 def test_eval_caps_stdout_from_runaway_child(monkeypatch, tmp_path):
     """Regression (P1): a child that floods stdout is killed at the byte cap instead of buffering in the API."""
-    monkeypatch.setenv(sculta.SCULTA_BIN_ENV, str(_fake_sculta_script(tmp_path, "head -c 8000000 /dev/zero; sleep 30")))
+    marker = tmp_path / "stdout-survived"
+    body = f"head -c 8000000 /dev/zero; : > {shlex.quote(str(marker))}; sleep 300"
+    monkeypatch.setenv(sculta.SCULTA_BIN_ENV, str(_fake_sculta_script(tmp_path, body)))
     monkeypatch.delenv(sculta.SCULTA_SERVER_ENV, raising=False)
-    started = time.monotonic()
     with pytest.raises(sculta.ScultaError, match="stdout exceeded"):
-        sculta.eval("a = box(1, 1, 1)", outputs=(), timeout=20.0)
-    assert time.monotonic() - started < 15.0
+        sculta.eval("a = box(1, 1, 1)", outputs=(), timeout=180.0)
+    assert not marker.exists()
 
 
 def test_eval_caps_stderr_from_runaway_child(monkeypatch, tmp_path):
     """Regression (P1): stderr is capped too, not only stdout."""
-    monkeypatch.setenv(
-        sculta.SCULTA_BIN_ENV, str(_fake_sculta_script(tmp_path, "head -c 2000000 /dev/zero >&2; sleep 30"))
-    )
+    marker = tmp_path / "stderr-survived"
+    body = f"head -c 2000000 /dev/zero >&2; : > {shlex.quote(str(marker))}; sleep 300"
+    monkeypatch.setenv(sculta.SCULTA_BIN_ENV, str(_fake_sculta_script(tmp_path, body)))
     monkeypatch.delenv(sculta.SCULTA_SERVER_ENV, raising=False)
-    started = time.monotonic()
     with pytest.raises(sculta.ScultaError, match="stderr exceeded"):
-        sculta.eval("a = box(1, 1, 1)", outputs=(), timeout=20.0)
-    assert time.monotonic() - started < 15.0
+        sculta.eval("a = box(1, 1, 1)", outputs=(), timeout=180.0)
+    assert not marker.exists()
 
 
 def test_eval_times_out_and_kills_silent_child(monkeypatch, tmp_path):
@@ -310,8 +311,8 @@ def test_eval_applies_rlimits_through_launcher_without_preexec(monkeypatch, tmp_
     script.chmod(0o755)
     monkeypatch.setenv(sculta.SCULTA_BIN_ENV, str(script))
     monkeypatch.delenv(sculta.SCULTA_SERVER_ENV, raising=False)
-    res = sculta.eval("a = box(1, 1, 1)", outputs=(), timeout=7.5)
-    assert res.raw["cpu"][0] == 8
+    res = sculta.eval("a = box(1, 1, 1)", outputs=(), timeout=179.5)
+    assert res.raw["cpu"][0] == 180
     assert res.raw["fsize"][0] == sculta.MAX_OUTPUT_FILE_BYTES
 
 
