@@ -4257,6 +4257,91 @@ def build_server(
             language=language,
         )
 
+    # ---------- Style from URL ----------
+
+    @server.tool()
+    def create_template_from_url(
+        url: Annotated[str, Field(min_length=8, max_length=2048)],
+        name: str | None = None,
+        render_sample: bool = True,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Analyze a public video URL into a reusable custom template draft (POST /v1/templates/from-url)."""
+        return make_client().create_template_from_url(
+            url,
+            name=name,
+            render_sample=render_sample,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def list_templates_from_url(limit: Annotated[int, Field(ge=1, le=100)] = 20) -> list[dict]:
+        """List Style-from-URL analysis jobs for this tenant (GET /v1/templates/from-url)."""
+        return make_client().list_templates_from_url(limit=limit)
+
+    @server.tool()
+    def get_template_from_url(
+        style_job_id: str,
+        wait_s: Annotated[int, Field(ge=0, le=30)] = 0,
+    ) -> dict:
+        """Inspect status, stages, draft template, and preview links for a Style-from-URL job."""
+        return make_client().get_template_from_url(_validate_uuid(style_job_id, "style_job_id"), wait_s=wait_s)
+
+    @server.tool()
+    def get_template_from_url_events(style_job_id: str) -> dict:
+        """Fetch ordered stage and agent progress events for a Style-from-URL job."""
+        return make_client().template_from_url_events(_validate_uuid(style_job_id, "style_job_id"))
+
+    @server.tool()
+    def get_template_from_url_report(style_job_id: str) -> dict:
+        """Fetch measured profile, field citations, storyboard skeleton, and human-readable style report."""
+        return make_client().template_from_url_report(_validate_uuid(style_job_id, "style_job_id"))
+
+    @server.tool()
+    def update_template_from_url(
+        style_job_id: str,
+        updates: dict[str, Any],
+    ) -> dict:
+        """Edit or rename any field on a Style-from-URL template draft or storyboard skeleton."""
+        return make_client().update_template_from_url(_validate_uuid(style_job_id, "style_job_id"), updates)
+
+    @server.tool()
+    def save_template_from_url(
+        style_job_id: str,
+        template_id: str | None = None,
+        name: str | None = None,
+        description: str | None = None,
+        overwrite: bool = False,
+    ) -> dict:
+        """Save a reviewed Style-from-URL draft as a tenant VS-08-008 custom template."""
+        clean_slug = _validate_slug_id(template_id, "template_id") if template_id is not None else None
+        return make_client().save_template_from_url(
+            _validate_uuid(style_job_id, "style_job_id"),
+            template_id=clean_slug,
+            name=name,
+            description=description,
+            overwrite=overwrite,
+        )
+
+    @server.tool()
+    def rerun_template_from_url(
+        style_job_id: str,
+        from_stage: Literal["fetch", "analyze", "synthesize", "preview"] = "fetch",
+        render_sample: bool = True,
+    ) -> dict:
+        """Re-run a Style-from-URL job from a resumable stage (fetch, analyze, synthesize, or preview)."""
+        stage = _validate_choice(from_stage, frozenset({"fetch", "analyze", "synthesize", "preview"}), "from_stage")
+        return make_client().rerun_template_from_url(
+            _validate_uuid(style_job_id, "style_job_id"),
+            from_stage=stage,
+            render_sample=render_sample,
+        )
+
+    @server.tool()
+    def delete_template_from_url(style_job_id: str) -> dict:
+        """Delete a Style-from-URL job and purge its cached scratch/preview artifacts."""
+        return make_client().delete_template_from_url(_validate_uuid(style_job_id, "style_job_id"))
+
     return server
 
 

@@ -4396,3 +4396,81 @@ Expand and rank long-tail topic candidates for a niche via the opt-in paid intel
 Request body (`application/json`, required): `niche`, optional `seeds` (up to 4), `forbidden_topics` (up to 10), `language` (default `en`).
 
 Responses: `200` — array of `NicheCandidate`; `401` — unauthorized; `422` — validation error; `503` — paid intel provider off, budget exhausted, or upstream unavailable.
+
+### `POST /v1/templates/from-url`
+
+Queue a resumable Style-from-URL analysis job (`fetch -> analyze -> synthesize -> preview`) that inspects a public YouTube, TikTok, Instagram, or direct HTTPS video URL (analysis-only provenance with TTL scratch deletion) and produces an editable VS-08-008 custom template draft, storyboard skeleton, measurement-cited style report, PNG preview frame, and 10–15 s placeholder sample MP4 (see `docs/STYLE_FROM_URL.md`).
+
+Parameters: optional `Idempotency-Key` header (max 128 chars). Request body (`application/json`, required): `url` (public HTTP/HTTPS platform URL or SSRF-checked HTTPS media URL), optional `name` (1–64 chars), optional `render_sample` (default `true`).
+
+Responses: `202` — `StyleFromUrlJob` payload; `401` — unauthorized; `409` — idempotency key conflict; `422` — invalid or SSRF-blocked URL; `429` — daily draft-tier analysis quota or concurrency limit reached (`Retry-After` set); `503` — storage or signing secret unavailable.
+
+### `GET /v1/templates/from-url`
+
+List Style-from-URL analysis jobs owned by the authenticated tenant, newest first.
+
+Parameters: query `limit` (`1..100`, default `20`).
+
+Responses: `200` — array of Style-from-URL job summaries; `401` — unauthorized.
+
+### `GET /v1/templates/from-url/{style_job_id}`
+
+Inspect stage status, progress, completeness (`full` or `partial`), editable template draft, field citations, storyboard skeleton, and preview links for a tenant-owned Style-from-URL job.
+
+Parameters: query `wait_s` (`0..30`, default `0`) for server-side long-polling.
+
+Responses: `200` — Style-from-URL job object; `401` — unauthorized; `404` — unknown or cross-tenant job.
+
+### `GET /v1/templates/from-url/{style_job_id}/events`
+
+Return ordered stage and parallel-agent progress events for a tenant-owned Style-from-URL job.
+
+Responses: `200` — `{id, job_id, status, current_stage, progress, stages, events}`; `401` — unauthorized; `404` — unknown or cross-tenant job.
+
+### `GET /v1/templates/from-url/{style_job_id}/report`
+
+Return the measured video profile, `field_citations`, `unmeasured_defaults`, `storyboard_skeleton`, `format_profile`, and human-readable `report_markdown` for a completed Style-from-URL job.
+
+Responses: `200` — Style-from-URL report object; `401` — unauthorized; `404` — unknown or cross-tenant job; `409` — report not ready yet.
+
+### `PATCH /v1/templates/from-url/{style_job_id}`
+
+Edit or rename any field on the synthesized template draft or storyboard skeleton and immediately regenerate the deterministic preview PNG.
+
+Request body (`application/json`, required): one or more of `id`, `name`, `description`, `caption_style`, `motion_pattern`, `words_per_caption`, `tts_words_per_minute`, `tail_ms`, `transition`, `voice`, `effects`, `storyboard_skeleton`.
+
+Responses: `200` — updated Style-from-URL job object; `401` — unauthorized; `404` — unknown or cross-tenant job; `409` — draft not ready; `422` — validation error or built-in template id collision.
+
+### `POST /v1/templates/from-url/{style_job_id}/save`
+
+Save the reviewed/edited draft into the tenant's VS-08-008 custom template catalog (`GET /v1/templates`).
+
+Request body (`application/json`, optional): optional `id`, `name`, `description`, `overwrite` (default `false`).
+
+Responses: `201` — `{style_job_id, saved_template_id, template}`; `401` — unauthorized; `404` — unknown or cross-tenant job; `409` — draft not ready or template id conflict when `overwrite` is false; `422` — validation error.
+
+### `POST /v1/templates/from-url/{style_job_id}/rerun`
+
+Re-run analysis from any resumable stage (`fetch`, `analyze`, `synthesize`, or `preview`), reusing cached stage artifacts for earlier stages when available.
+
+Request body (`application/json`, optional): `from_stage` (default `"fetch"`), `render_sample` (default `true`).
+
+Responses: `202` — re-queued Style-from-URL job object; `401` — unauthorized; `404` — unknown or cross-tenant job; `409` — job already queued or running; `429` — daily quota or concurrency limit reached; `503` — storage or signing secret unavailable.
+
+### `GET /v1/templates/from-url/{style_job_id}/preview.png`
+
+Download the deterministic 540×960 PNG preview frame rendered for the synthesized template draft.
+
+Responses: `200` — `image/png`; `401` — unauthorized; `404` — unknown job, cross-tenant job, or preview not generated yet.
+
+### `GET /v1/templates/from-url/{style_job_id}/sample.mp4`
+
+Download the playable 10–15 s 1080×1920 placeholder sample MP4 rendered from the synthesized template and storyboard skeleton (uses original procedural placeholder cards and synthesized audio only; never reference footage).
+
+Responses: `200` — `video/mp4`; `401` — unauthorized; `404` — unknown job, cross-tenant job, or sample not generated yet.
+
+### `DELETE /v1/templates/from-url/{style_job_id}`
+
+Delete a Style-from-URL job and purge its cached stage, preview, and scratch artifacts.
+
+Responses: `200` — deleted Style-from-URL job summary; `401` — unauthorized; `404` — unknown or cross-tenant job.

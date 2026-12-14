@@ -933,6 +933,15 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("get_gallery_remix", {}, "remix_id"),
         ("update_gallery_remix", {"title": "Updated"}, "remix_id"),
         ("delete_gallery_remix", {}, "remix_id"),
+        # Style from URL
+        ("get_template_from_url", {}, "style_job_id"),
+        ("get_template_from_url_events", {}, "style_job_id"),
+        ("get_template_from_url_report", {}, "style_job_id"),
+        ("update_template_from_url", {"updates": {"name": "Updated"}}, "style_job_id"),
+        ("save_template_from_url", {}, "style_job_id"),
+        ("save_template_from_url", {"style_job_id": valid_uuid}, "template_id"),
+        ("rerun_template_from_url", {}, "style_job_id"),
+        ("delete_template_from_url", {}, "style_job_id"),
         ("render_gallery_remix", {}, "remix_id"),
         ("get_gallery_remix_verify", {}, "remix_id"),
         # Trend & idea research (Intel)
@@ -941,6 +950,11 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("delete_trend_report", {}, "report_id"),
         ("get_outlier_report", {}, "report_id"),
         ("delete_outlier_report", {}, "report_id"),
+        ("profile_reference", {}, "upload_id"),
+        ("get_reference_profile", {}, "profile_id"),
+        ("delete_reference_profile", {}, "profile_id"),
+        ("analyze_reference_format", {}, "reference_profile_id"),
+        ("get_format_profile", {}, "profile_id"),
         # Multi-speaker dialogues (VS-10-011)
         ("get_dialogue", {}, "dialogue_id"),
         ("update_dialogue", {"title": "Updated"}, "dialogue_id"),

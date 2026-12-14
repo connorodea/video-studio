@@ -4369,3 +4369,98 @@ class Client:
             "language": language,
         }
         return self._check(self.http.post("/v1/intel/niche", json=body))
+
+    def create_template_from_url(
+        self,
+        url: str,
+        *,
+        name: str | None = None,
+        render_sample: bool = True,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a staged Style-from-URL job (POST /v1/templates/from-url)."""
+        body: dict[str, object] = {"url": url, "render_sample": render_sample}
+        if name is not None:
+            body["name"] = name
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/templates/from-url", json=body, headers=headers))
+
+    def list_templates_from_url(self, limit: int = 20) -> list[dict]:
+        """List Style-from-URL jobs for this tenant (GET /v1/templates/from-url)."""
+        return self._check(self._get("/v1/templates/from-url", params={"limit": limit}))
+
+    def get_template_from_url(self, style_job_id: str, *, wait_s: int = 0) -> dict:
+        """Inspect a Style-from-URL job status, stages, and draft template (GET /v1/templates/from-url/{id})."""
+        params = {"wait_s": wait_s} if wait_s > 0 else None
+        timeout = max(35.0, float(wait_s) + 10.0) if wait_s > 0 else None
+        kwargs = {"params": params}
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        return self._check(self._get(f"/v1/templates/from-url/{quote(str(style_job_id), safe='')}", **kwargs))
+
+    def template_from_url_events(self, style_job_id: str) -> dict:
+        """Fetch stage progress events for a Style-from-URL job (GET /v1/templates/from-url/{id}/events)."""
+        return self._check(self._get(f"/v1/templates/from-url/{quote(str(style_job_id), safe='')}/events"))
+
+    def template_from_url_report(self, style_job_id: str) -> dict:
+        """Fetch measured profile, citations, storyboard, and report (GET /v1/templates/from-url/{id}/report)."""
+        return self._check(self._get(f"/v1/templates/from-url/{quote(str(style_job_id), safe='')}/report"))
+
+    def update_template_from_url(self, style_job_id: str, payload: dict[str, object]) -> dict:
+        """Edit or rename fields on a Style-from-URL template draft (PATCH /v1/templates/from-url/{id})."""
+        return self._check(self.http.patch(f"/v1/templates/from-url/{quote(str(style_job_id), safe='')}", json=payload))
+
+    def save_template_from_url(
+        self,
+        style_job_id: str,
+        *,
+        template_id: str | None = None,
+        name: str | None = None,
+        description: str | None = None,
+        overwrite: bool = False,
+    ) -> dict:
+        """Save a Style-from-URL draft as a tenant VS-08-008 custom template (POST /v1/templates/from-url/{id}/save)."""
+        body: dict[str, object] = {"overwrite": overwrite}
+        if template_id is not None:
+            body["id"] = template_id
+        if name is not None:
+            body["name"] = name
+        if description is not None:
+            body["description"] = description
+        return self._check(
+            self.http.post(f"/v1/templates/from-url/{quote(str(style_job_id), safe='')}/save", json=body)
+        )
+
+    def rerun_template_from_url(
+        self,
+        style_job_id: str,
+        *,
+        from_stage: str = "fetch",
+        render_sample: bool = True,
+    ) -> dict:
+        """Re-run a Style-from-URL job from a resumable stage (POST /v1/templates/from-url/{id}/rerun)."""
+        return self._check(
+            self.http.post(
+                f"/v1/templates/from-url/{quote(str(style_job_id), safe='')}/rerun",
+                json={"from_stage": from_stage, "render_sample": render_sample},
+            )
+        )
+
+    def delete_template_from_url(self, style_job_id: str) -> dict:
+        """Delete a Style-from-URL job and its cached scratch artifacts (DELETE /v1/templates/from-url/{id})."""
+        return self._check(self.http.delete(f"/v1/templates/from-url/{quote(str(style_job_id), safe='')}"))
+
+    def download_template_from_url_preview(self, style_job_id: str, dest: Path, *, sample: bool = False) -> Path:
+        """Download the PNG preview frame or 10-15s sample MP4 for a Style-from-URL draft."""
+        suffix = "sample.mp4" if sample else "preview.png"
+        path = f"/v1/templates/from-url/{quote(str(style_job_id), safe='')}/{suffix}"
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with self.http.stream("GET", path) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            with dest.open("wb") as fh:
+                for chunk in r.iter_bytes():
+                    fh.write(chunk)
+        return dest

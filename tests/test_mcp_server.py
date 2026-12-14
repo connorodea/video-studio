@@ -296,6 +296,17 @@ INTEL_TOOLS = {
     "measure_topic_demand",
     "research_niche",
 }
+STYLE_FROM_URL_TOOLS = {
+    "create_template_from_url",
+    "list_templates_from_url",
+    "get_template_from_url",
+    "get_template_from_url_events",
+    "get_template_from_url_report",
+    "update_template_from_url",
+    "save_template_from_url",
+    "rerun_template_from_url",
+    "delete_template_from_url",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -327,6 +338,7 @@ TOOLS = (
     | GALLERY_TOOLS
     | INTEGRATION_TOOLS
     | INTEL_TOOLS
+    | STYLE_FROM_URL_TOOLS
 )
 
 

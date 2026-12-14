@@ -2035,3 +2035,21 @@ video-studio intel youtube-key clear --yes --json
 - Every suggested topic includes explicit `source` attribution (`provider`, `license_type`, `video_id`, `video_url`, `channel_title`, `views`, `outlier_score`, `views_per_sub`).
 - `video-studio intel profile <url|file>` uploads local files via `/v1/uploads` or submits remote URLs to `POST /v1/intel/reference-profiles`, waits for the `reference_profile` job to complete (unless `--no-wait`), fetches the measured profile via `GET /v1/intel/reference-profiles/{id}`, and writes `profile.json` (`--out` changes the path; `--no-write` skips writing).
 - Reference profiles, format profiles, trend reports, and outlier reports are strictly tenant-isolated (another tenant's key receives `404` / exit code `4`).
+
+## Style from URL (`video-studio templates from-url*`)
+
+Extract a reusable VS-08-008 custom template, storyboard skeleton, measurement-cited style report, and 10–15 s placeholder sample from any public video URL (see `docs/STYLE_FROM_URL.md`). Bare `video-studio templates [--json]` continues to list built-in and tenant custom templates.
+
+```bash
+video-studio templates from-url "https://www.youtube.com/watch?v=dQw4w9WgXcQ" --name "Explainer Look" --wait --json
+video-studio templates from-url-list [--limit 20] --json
+video-studio templates from-url-status <style_job_id> [--events] [--wait-s 20] --json
+video-studio templates from-url-report <style_job_id> [--markdown] --json
+video-studio templates from-url-edit <style_job_id> --name "Renamed Look" --text-color "#FFE600" --wpm 170 --json
+video-studio templates from-url-save <style_job_id> [--id my-look] [--name "My Look"] [--overwrite] --json
+video-studio templates from-url-rerun <style_job_id> --from-stage synthesize --wait --json
+video-studio templates from-url-preview <style_job_id> [--sample] [--out preview.png] --json
+video-studio templates from-url-delete <style_job_id> --yes --json
+```
+
+- Staged resumable pipeline (`fetch` -> `analyze` -> `synthesize` -> `preview`), draft-tier quota with zero paid model calls, analysis-only temporary downloads deleted after TTL, and strict `404` tenant isolation.

@@ -1603,6 +1603,49 @@ class ResearchSource(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class StyleFromUrlJob(Base):
+    """Tenant-owned Style-from-URL analysis job, resumable stage state, report, and custom template draft."""
+
+    __tablename__ = "style_from_url_jobs"
+    __table_args__ = (
+        Index("ix_style_from_url_jobs_tenant_created", "tenant_id", "created_at"),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')",
+            name="valid_status",
+        ),
+        CheckConstraint(
+            "completeness IN ('full', 'partial')",
+            name="valid_completeness",
+        ),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
+    source_url: Mapped[str] = mapped_column(Text)
+    platform: Mapped[str] = mapped_column(String(32), default="direct", server_default="direct")
+    requested_name: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(24), default="queued", server_default="queued")
+    completeness: Mapped[str] = mapped_column(String(16), default="full", server_default="full")
+    current_stage: Mapped[str | None] = mapped_column(String(32))
+    progress: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    fallback_reason: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    stage_states: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=dict)
+    events: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=list)
+    measured_profile: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    style_report: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    template_draft: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    storyboard_skeleton: Mapped[list | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    field_citations: Mapped[list | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    preview_meta: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    saved_template_id: Mapped[str | None] = mapped_column(String(96))
+    paid_model_calls: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    media_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

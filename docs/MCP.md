@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **347 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **356 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -559,6 +559,20 @@ The server registers **347 tools** (expanded from the original 46). Every REST r
 | `GET /v1/intel/format-profiles/{profile_id}` | `get_format_profile` | Covered |
 | `POST /v1/intel/topic-demand` | `measure_topic_demand` | Covered |
 | `POST /v1/intel/niche` | `research_niche` | Covered |
+
+### Style from URL (Custom Templates from Reference Video URLs)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `POST /v1/templates/from-url` | `create_template_from_url` | Covered |
+| `GET /v1/templates/from-url` | `list_templates_from_url` | Covered |
+| `GET /v1/templates/from-url/{style_job_id}` | `get_template_from_url` | Covered |
+| `GET /v1/templates/from-url/{style_job_id}/events` | `get_template_from_url_events` | Covered |
+| `GET /v1/templates/from-url/{style_job_id}/report` | `get_template_from_url_report` | Covered |
+| `PATCH /v1/templates/from-url/{style_job_id}` | `update_template_from_url` | Covered |
+| `POST /v1/templates/from-url/{style_job_id}/save` | `save_template_from_url` | Covered |
+| `POST /v1/templates/from-url/{style_job_id}/rerun` | `rerun_template_from_url` | Covered |
+| `DELETE /v1/templates/from-url/{style_job_id}` | `delete_template_from_url` | Covered |
 
 ### Intentionally Excluded Routes
 

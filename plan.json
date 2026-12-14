@@ -3228,6 +3228,44 @@
         "Tenant isolation: another tenant's key gets 404 for every new resource; unit and integration tests, positive and negative"
       ],
       "notes": "Implements spec section 6 (cost per completed video and per usable minute, revenue when authenticated analytics exist). Blocks the P1 feedback-loop slice in docs/agent/AIVIDIO_NATIVE_PRODUCTION_PROMPT.md section 7. Live metrics stay behind VS-12-007 authorization."
+    },
+    {
+      "priority": "P1",
+      "effort": "L",
+      "points": 8,
+      "id": "VS-15-014",
+      "title": "Style from URL: coordinated multi-agent video analysis into editable VS-08-008 custom templates",
+      "phase": "P12",
+      "status": "In Review",
+      "dependencies": [
+        "VS-15-001",
+        "VS-08-008"
+      ],
+      "todoist_id": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence": [
+        "src/video_studio/style_from_url.py",
+        "src/video_studio/style_from_url_analyzer.py",
+        "src/video_studio/style_from_url_synthesizer.py",
+        "src/video_studio/style_from_url_service.py",
+        "src/video_studio/style_from_url_api.py",
+        "src/video_studio/cli_style_from_url.py",
+        "migrations/versions/style_from_url_01.py",
+        "web/app/(app)/templates/from-url/page.tsx",
+        "web/app/components/StyleFromUrlFlow.tsx",
+        "tests/test_style_from_url.py",
+        "tests/test_style_from_url_api.py",
+        "tests/test_cli_style_from_url.py",
+        "docs/STYLE_FROM_URL.md"
+      ],
+      "acceptance": [
+        "POST /v1/templates/from-url queues a resumable four-stage job (fetch -> analyze -> synthesize -> preview) with ordered progress events; fetch reuses VS-15-001 yt-dlp with JS runtime support, retries/backoff on 429/403, enforces SSRF netguard, deletes downloaded analysis-only scratch media after analysis/TTL, and falls back to metadata + captions + thumbnails marked partial when download fails (tests)",
+        "Parallel analysis agents measure cut rate, shot length distribution, geometry/fps, hook structure (first 3s/10s), narration WPM (captions/ASR), OCR caption style, on-screen overlay types (banner/callout/stat/CTA), color palette + grade, camera motion, transitions (cut/whip/fade), music BPM/energy/ducking, SFX density, B-roll vs talking-head ratio, structure timings, and CTA placement; verified within tolerance on a local fixture MP4 (tests)",
+        "Synthesis maps measurements to a validated VS-08-008 custom template draft, storyboard skeleton, and human-readable Markdown report where every field cites its source measurement and unmeasured fields stay at canonical defaults and are explicitly flagged; preview renders a deterministic PNG frame and a 10-15s playable 9:16 placeholder sample MP4 verified with ffprobe (tests)",
+        "Users can review, edit any field, rename, save as a VS-08-008 custom template, and re-run from any resumable stage across REST, CLI (`video-studio templates from-url*` with `--json`), 9 MCP tools, and the `/templates/from-url` web flow; per-tenant draft-tier daily quota (0 paid model calls) returns 429 with Retry-After and cross-tenant access returns 404 on every route (tests)"
+      ],
+      "notes": "Owner request (Connor, 2026-12-13). Reuses VS-15-001 (YtDlpReferenceMediaProvider, profile, format_profile), VS-08-008 (custom_presets/Template catalog + preview), beats.py, faster-whisper ASR, and providers/netguard.py SSRF guard without duplicating subsystems."
     }
   ],
   "integration": {

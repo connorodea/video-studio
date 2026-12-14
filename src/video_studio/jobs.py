@@ -1259,6 +1259,49 @@ def _run_reference_job(job: Job, settings: Settings, on_progress) -> JobStatus:
         return row.status
 
 
+def _run_style_from_url_job(job: Job, settings: Settings, on_progress) -> JobStatus:
+    from video_studio import style_from_url_service
+
+    def checkpoint() -> None:
+        with session_scope() as db:
+            state = db.execute(
+                select(Job.status, Job.attempts, Job.cancel_requested).where(Job.id == job.id)
+            ).one_or_none()
+        if state != (JobStatus.RUNNING, job.attempts, False):
+            raise Cancelled("style from url")
+
+    def stage_cb(name: str, fraction: float, detail: str) -> None:
+        checkpoint()
+        _set(job.id, stage=name)
+        on_progress(fraction, detail)
+
+    try:
+        result = style_from_url_service.execute_style_job(
+            job,
+            settings,
+            stage_cb=stage_cb,
+            checkpoint=checkpoint,
+        )
+    except Cancelled:
+        result = None
+
+    with session_scope() as db:
+        row = db.scalar(select(Job).where(Job.id == job.id).with_for_update())
+        if row is None:
+            return JobStatus.CANCELLED
+        if row.status != JobStatus.RUNNING or row.attempts != job.attempts:
+            return row.status
+        if row.cancel_requested or result is None:
+            row.status = JobStatus.CANCELLED
+        else:
+            row.result = result
+            row.status = JobStatus.SUCCEEDED
+            row.stage, row.progress, row.detail = None, 1.0, "done"
+        row.options = {"_request_fingerprint": (job.options or {}).get("_request_fingerprint")}
+        row.finished_at = utcnow()
+        return row.status
+
+
 def _run_studio_job(job: Job, settings: Settings, directory, on_progress, *, attempt_fenced: bool = False) -> dict:
     """A job of the agent video-editing API (video_studio.studio.jobs): transcribe, render, clips and so on."""
     from video_studio.studio.jobs import Context, run
@@ -1775,10 +1818,12 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
 
     try:
         with _Heartbeat(job_id):
-            from video_studio import reference_service
+            from video_studio import reference_service, style_from_url_service
 
             if job.kind == reference_service.KIND:
                 return _run_reference_job(job, settings, on_progress)
+            if job.kind == style_from_url_service.KIND:
+                return _run_style_from_url_job(job, settings, on_progress)
             directory = job_dir(settings.data_dir, job.tenant_id, job.id)
             dub = job.kind == "dub"
             magic_clip = job.kind == MAGIC_CLIP_KIND

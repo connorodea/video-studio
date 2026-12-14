@@ -111,6 +111,10 @@ class Settings(BaseSettings):
     reference_max_seconds: int = Field(default=3600, ge=1)
     reference_daily_downloads: int = Field(default=20, ge=0)
     reference_max_bytes: int = Field(default=250 * 1024 * 1024, ge=1)
+    style_from_url_daily_quota_free: int = Field(default=5, ge=0)
+    style_from_url_daily_quota_pro: int = Field(default=30, ge=0)
+    style_from_url_daily_quota_business: int = Field(default=100, ge=0)
+    style_from_url_media_ttl_s: int = Field(default=1800, ge=60, le=86400)
     intel_provider: Literal["off", "http"] = "off"
     intel_api_base_url: str = ""
     intel_api_key: str = Field(default="", repr=False)

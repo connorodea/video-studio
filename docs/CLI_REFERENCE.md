@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **542** `video-studio` commands.
+Auto-generated reference for all **560** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -96,7 +96,7 @@ Global flags work both before and after any subcommand.
 | [`illustrated`](#illustrated) | 9 | 16:9 illustrated-explainer template: plan, validate, check, render |
 | [`ingest`](#ingest) | 1 | Ingest media transforms: transcode uploads or HTTPS sources into CFR proxies, WAV audio, and sprites |
 | [`integrations`](#integrations) | 10 | Zapier, Make, and n8n automation connectors and REST Hook subscriptions |
-| [`intel`](#intel) | 12 | Trend and idea research from official APIs: trends, outliers, reference, quota, youtube-key |
+| [`intel`](#intel) | 21 | Reference profiles, format analysis, and official-API trend research: profile, profiles, format-profiles, trends, outliers, reference, quota, youtube-key |
 | [`jobs`](#jobs) | 6 | List recent jobs, edit/translate captions, or stream live events (`jobs events ID`) |
 | [`keys`](#keys) | 4 | List, create, revoke or rotate this tenant's API keys |
 | [`login`](#login) | 1 | Save API URL and key, or sign in with --email |
@@ -141,7 +141,7 @@ Global flags work both before and after any subcommand.
 | [`styles`](#styles) | 3 | Video types and AI models in plain words; make-like writes a prompt to start from |
 | [`subtitles`](#subtitles) | 3 | Validate, optimize, and export subtitles (SRT/VTT/ASS) |
 | [`team`](#team) | 19 | Team workspaces: members, roles, invites, sessions, and OIDC SSO |
-| [`templates`](#templates) | 1 | List video templates |
+| [`templates`](#templates) | 10 | List video templates |
 | [`tools`](#tools) | 3 | Single-purpose media tools: list, show, run |
 | [`transcript-cuts`](#transcript-cuts) | 4 | Remove filler words/retakes or delete transcript words to cut uploaded videos |
 | [`transitions`](#transitions) | 1 | List scene transitions for `make --transition` |
@@ -4108,7 +4108,61 @@ video-studio integrations verify-webhook --signature <signature> --json
 
 ## intel
 
-Trend and idea research from official APIs: trends, outliers, reference, quota, youtube-key
+Reference profiles, format analysis, and official-API trend research: profile, profiles, format-profiles, trends, outliers, reference, quota, youtube-key
+
+### `video-studio intel format-profiles analyze`
+
+Extract a FormatProfile (POST /v1/intel/format-profiles)
+
+```bash
+video-studio intel format-profiles analyze --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--reference-profile-id` | `string` | no | — | — | completed reference profile UUID |
+| `--transcript` | `string` | no | — | — | inline reference transcript |
+| `--transcript-file` | `string` | no | — | — | read reference transcript from a file |
+| `--url-or-id` | `string` | no | — | — | optional YouTube video URL/ID for chapter metadata |
+
+### `video-studio intel format-profiles list`
+
+List saved format profiles (GET /v1/intel/format-profiles)
+
+```bash
+video-studio intel format-profiles list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `20` | — | maximum format profiles to return (1-50, default 20) |
+
+### `video-studio intel format-profiles show`
+
+Inspect one saved format profile (GET /v1/intel/format-profiles/{id})
+
+```bash
+video-studio intel format-profiles show <profile-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `PROFILE_ID` | `string` | yes | — | — | format profile UUID |
+
+### `video-studio intel niche`
+
+Expand and rank niche topics via paid intel provider (POST /v1/intel/niche)
+
+```bash
+video-studio intel niche <niche> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `NICHE` | `string` | yes | — | — | channel niche description |
+| `--seed` | `string` | no | `[]` | — | topic theme seed (repeatable, up to 4) |
+| `--forbid` | `string` | no | `[]` | — | forbidden topic phrase (repeatable, up to 10) |
+| `--language` | `string` | no | `en` | — | language code (default en) |
 
 ### `video-studio intel outliers delete`
 
@@ -4160,6 +4214,66 @@ video-studio intel outliers show <report-id> --json
 |---|---|---|---|---|---|
 | `REPORT_ID` | `string` | yes | — | — | outlier report UUID |
 
+### `video-studio intel profile`
+
+Measure a reference video URL or file and write profile.json (POST /v1/intel/reference-profiles)
+
+```bash
+video-studio intel profile --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `URL_OR_FILE` | `string` | no | — | — | reference video HTTP(S) URL or local file path |
+| `--upload-id` | `string` | no | — | — | use an existing ready upload UUID instead of URL/file |
+| `--captions-file` | `string` | no | — | — | captions/transcript file (txt/vtt/srt) for WPM |
+| `--transcript` | `string` | no | — | — | inline transcript text for measured WPM |
+| `--chapters-file` | `string` | no | — | — | JSON array of chapters for chapter counts and lengths |
+| `--scene-threshold` | `number` | no | — | — | ffmpeg hard-cut scene threshold in (0, 1] (default 0.30) |
+| `--out` | `string` | no | `profile.json` | — | output JSON file path (default profile.json) |
+| `--no-write` | `boolean` | no | `false` | — | do not write profile.json to disk |
+| `--wait`, `--no-wait` | `boolean` | no | `true` | — | wait for profiling job completion (default: --wait) |
+| `--timeout-s` | `number` | no | `300.0` | — | max seconds to wait for job completion |
+| `--idempotency-key` | `string` | no | — | — | idempotency key for safe retries |
+
+### `video-studio intel profiles delete`
+
+Delete one saved reference profile (DELETE /v1/intel/reference-profiles/{id})
+
+```bash
+video-studio intel profiles delete <profile-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `PROFILE_ID` | `string` | yes | — | — | reference profile UUID |
+| `--yes` | `boolean` | no | `false` | — | skip interactive confirmation |
+
+### `video-studio intel profiles list`
+
+List completed reference profiles (GET /v1/intel/reference-profiles)
+
+```bash
+video-studio intel profiles list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `20` | — | maximum profiles to return (1-50, default 20) |
+
+### `video-studio intel profiles show`
+
+Inspect one saved reference profile (GET /v1/intel/reference-profiles/{id})
+
+```bash
+video-studio intel profiles show <profile-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `PROFILE_ID` | `string` | yes | — | — | reference profile UUID |
+| `--out` | `string` | no | — | — | optionally write measured profile JSON to this file |
+
 ### `video-studio intel quota`
 
 Show this tenant's daily YouTube Data API quota usage
@@ -4181,6 +4295,20 @@ video-studio intel reference <url-or-id> --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `URL_OR_ID` | `string` | yes | — | — | YouTube watch/youtu.be/Shorts URL or 11-character video ID |
+
+### `video-studio intel topic-demand`
+
+Measure search demand via paid intel provider (POST /v1/intel/topic-demand)
+
+```bash
+video-studio intel topic-demand "How ocean tides work" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `TOPIC` | `string` | yes | — | — | 1-5 topics to measure |
+| `--geo` | `string` | no | `` | — | optional 2-letter uppercase region code (default global) |
+| `--timeframe` | `string` | no | `today_3m` | — | trend timeframe key (default today_3m) |
 
 ### `video-studio intel trends delete`
 
@@ -8122,6 +8250,150 @@ video-studio templates --json
 ```
 
 No command-specific arguments.
+
+### `video-studio templates from-url`
+
+Analyze a video URL into a reusable custom template draft
+
+```bash
+video-studio templates from-url https://example.com/media.mp4 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `url` | `string` | yes | — | — | Public YouTube/TikTok/Instagram or HTTPS video URL |
+| `--name` | `string` | no | — | — | Optional display name for the synthesized template |
+| `--no-sample` | `boolean` | no | `false` | — | Skip 10-15s placeholder sample MP4 render during preview |
+| `--wait` | `boolean` | no | `false` | — | Wait until the staged job completes |
+| `--wait-timeout` | `number` | no | `300.0` | — | Seconds to wait when --wait is set (default: 300) |
+
+### `video-studio templates from-url-delete`
+
+Delete a Style-from-URL job and its cached scratch artifacts
+
+```bash
+video-studio templates from-url-delete <style-job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `style_job_id` | `string` | yes | — | — | Style-from-URL job UUID |
+| `--yes`, `-y` | `boolean` | no | `false` | — | delete without prompting |
+
+### `video-studio templates from-url-edit`
+
+Edit or rename fields on a Style-from-URL template draft
+
+```bash
+video-studio templates from-url-edit <style-job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `style_job_id` | `string` | yes | — | — | Style-from-URL job UUID |
+| `--id` | `string` | no | — | — | Updated lowercase hyphenated template slug id |
+| `--spec` | `string` | no | — | — | JSON object or @FILE with custom template fields |
+| `--name` | `string` | no | — | — | display name (1-64 chars) |
+| `--description` | `string` | no | — | — | short description (1-280 chars) |
+| `--font-size` | `integer` | no | — | — | caption font size in px |
+| `--text-color` | `string` | no | — | — | caption text hex color (e.g. #FFD166) |
+| `--stroke-color` | `string` | no | — | — | caption outline hex color (e.g. #000000) |
+| `--stroke-width` | `integer` | no | — | — | caption outline width in px |
+| `--box-color` | `string` | no | — | — | caption box hex/hexa color (e.g. #1D1E4EE0) |
+| `--no-box` | `boolean` | no | `false` | — | disable caption background box |
+| `--y-ratio` | `number` | no | — | — | vertical caption center ratio (0.1-0.95) |
+| `--motion` | `string` | no | — | — | comma-separated motion pattern (e.g. zoom_in,zoom_out) |
+| `--words-per-caption` | `integer` | no | — | — | words per caption cue (2-6) |
+| `--wpm` | `integer` | no | — | — | narration pacing words per minute (130-200) |
+| `--tail-ms` | `integer` | no | — | — | closing hold per caption in ms (300-1500) |
+| `--transition` | `string` | no | — | — | plain xfade transition name (e.g. fade, wipeleft) |
+| `--voice` | `string` | no | — | — | default Kokoro voice id (e.g. af_heart) |
+| `--effects-spec` | `string` | no | — | — | JSON object or @FILE with EffectsSpec |
+
+### `video-studio templates from-url-list`
+
+List your Style-from-URL jobs
+
+```bash
+video-studio templates from-url-list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `20` | — | Maximum jobs to return (1-100) |
+
+### `video-studio templates from-url-preview`
+
+Download a Style-from-URL preview PNG or 10-15s sample MP4
+
+```bash
+video-studio templates from-url-preview <style-job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `style_job_id` | `string` | yes | — | — | Style-from-URL job UUID |
+| `--sample` | `boolean` | no | `false` | — | Download the 10-15s sample MP4 instead of PNG preview |
+| `--out` | `string` | no | — | — | Destination file path |
+
+### `video-studio templates from-url-report`
+
+Show the measured style profile, citations, storyboard, and report
+
+```bash
+video-studio templates from-url-report <style-job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `style_job_id` | `string` | yes | — | — | Style-from-URL job UUID |
+| `--markdown` | `boolean` | no | `false` | — | Print the human-readable Markdown style report |
+
+### `video-studio templates from-url-rerun`
+
+Re-run Style-from-URL analysis from a resumable stage
+
+```bash
+video-studio templates from-url-rerun <style-job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `style_job_id` | `string` | yes | — | — | Style-from-URL job UUID |
+| `--from-stage` | `string` | no | `fetch` | `fetch`, `analyze`, `synthesize`, `preview` | Stage to resume/re-run from (default: fetch) |
+| `--no-sample` | `boolean` | no | `false` | — | Skip 10-15s placeholder sample MP4 render |
+| `--wait` | `boolean` | no | `false` | — | Wait until the re-run reaches terminal status |
+| `--wait-timeout` | `number` | no | `300.0` | — | Seconds to wait when --wait is set |
+
+### `video-studio templates from-url-save`
+
+Save a reviewed Style-from-URL draft as your custom template
+
+```bash
+video-studio templates from-url-save <style-job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `style_job_id` | `string` | yes | — | — | Style-from-URL job UUID |
+| `--id` | `string` | no | — | — | Custom template slug id override |
+| `--name` | `string` | no | — | — | Custom template display name override |
+| `--description` | `string` | no | — | — | Custom template description override |
+| `--overwrite` | `boolean` | no | `false` | — | Update existing custom template if id already exists |
+
+### `video-studio templates from-url-status`
+
+Show status, stages, or progress events for a Style-from-URL job
+
+```bash
+video-studio templates from-url-status <style-job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `style_job_id` | `string` | yes | — | — | Style-from-URL job UUID |
+| `--events` | `boolean` | no | `false` | — | Return stage/agent progress events |
+| `--wait-s` | `integer` | no | `0` | — | Long-poll up to 30 seconds for terminal status |
 
 
 ## tools
