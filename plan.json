@@ -1717,14 +1717,14 @@
       "id": "VS-10-002",
       "phase": "P9",
       "title": "Pricing and billing v2: annual prices, top-up packs, live mode",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P1",
       "owner": "",
       "dependencies": [],
       "points": 2,
       "linear_id": "",
       "todoist_id": "6hqcWmJ6rJ3hPjxj",
-      "evidence": "",
+      "evidence": "branch feat/billing-plans-v2 (VS-10-002): approved cost-derived catalog (Free, Creator, Pro, Business monthly+annual, Top-Up S/M/L, Self-Hosted BYOK license) driven by VS_POLAR_PRODUCT_IDS + Polar Products API cache (no hard-coded retail prices); billing_credit_ledger migration billing_plans_v2_01 (single head, alembic check clean on fresh PG :55432); idempotent Polar Standard Webhooks top-up grant/refund clawback keyed on Polar order_id; 402 + upgrade_url/topup_url entitlement & quota enforcement at POST /v1/jobs and POST /v1/director/runs; GET /v1/billing/plans, GET /v1/billing/usage, POST /v1/billing/topup; Whop-style CLI `video-studio billing plans|usage|topup` (cli_billing.py); read-only MCP tools `list_billing_plans`, `get_billing_status`, `get_billing_usage`; tests: 269 passed (billing/MCP/security/route-auth/migrations/env-example/docs/quota/spend/director/paywall) + 1825 passed (all tests/test_cli*.py), 0 failed, ruff clean.",
       "acceptance": [
         "Stripe annual prices and one-time top-up packs under new lookup keys; webhook handles both",
         "Tested in Stripe test mode end to end with scripts/stripe_setup.sh guards",
@@ -1737,9 +1737,9 @@
         "F-127"
       ],
       "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route (the route-docs test enforces it)",
-      "needs_decision": true,
+      "needs_decision": false,
       "decision_question": "Approve the cost-derived pricing proposal in docs/audits/2026-12-13-cost-and-pricing-proposal.md (Free $0 / Creator $29 [60m + $4.50 AI cap] / Pro $79 [200m + $13.00 AI cap] / Business $199 [600m + $32.00 AI cap], annual -20%, top-up packs $19/$49/$129, $299/yr self-hosted; all >=70% worst-case gross margin after Polar 4%+$0.40 fees), replacing the un-modeled POSITIONING.md prices, and confirm Polar vs Stripe before creating live products.",
-      "notes": "2026-12-13 cost-derived pricing proposal written at docs/audits/2026-12-13-cost-and-pricing-proposal.md (grounded in VS-13-006 live ledger measurements and Hetzner CAX21 render benchmarks). Do NOT create products/prices in Polar or Stripe until Connor approves."
+      "notes": "2026-12-13 owner APPROVED proposal in docs/audits/2026-12-13-cost-and-pricing-proposal.md as proposed with Polar (VS-05-006, sandbox org videostudio). Implemented Pricing & Billing v2 on feat/billing-plans-v2 (sandbox-only, mocked Polar in tests; web /pricing already reads live plans from GET /v1/billing/plans with zero hard-coded prices). Pending only owner-gated live production Polar product creation & VS_POLAR_ENV=production cutover at launch."
     },
     {
       "id": "VS-10-003",
