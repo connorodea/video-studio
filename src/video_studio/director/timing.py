@@ -308,8 +308,14 @@ def run_timing(ctx: Ctx, feedback: str) -> Timing:
     if not generated_images.required(ctx):
         from video_studio.templates import is_short_form
 
-        max_hold = SHORT_SPLIT_MS if is_short_form(ctx.template) else SPLIT_MS
-        folded = split_long(folded, [s.id for s in shots.shots if s.id in usable], starts, clip, max_hold_ms=max_hold)
+        target_ms = SHORT_SPLIT_MS if is_short_form(ctx.template) else SPLIT_MS
+        folded = split_long(
+            folded,
+            [s.id for s in shots.shots if s.id in usable],
+            starts,
+            clip,
+            target_hold_ms=target_ms,
+        )
     drift = None
     if method == "whisper" and words:
         drift = max((min((abs(c.start_ms - s) for s in starts), default=0) for c in captions), default=0)
@@ -323,10 +329,12 @@ def split_long(
     clip: dict[str, str] | None = None,
     *,
     max_hold_ms: int = SPLIT_MS,
+    target_hold_ms: int | None = None,
 ) -> list[TimedShot]:
-    """A hold longer than `max_hold_ms` is cut into parts that alternate with the nearest usable shot showing
-    a different clip, so the picture still changes; cuts land on word starts."""
+    """A hold longer than `max_hold_ms` is cut into parts of at most `target_hold_ms` (default `max_hold_ms`)
+    that alternate with the nearest usable shot showing a different clip; cuts land on word starts."""
     clip = clip or {}
+    part_ms = target_hold_ms or max_hold_ms
     out: list[TimedShot] = []
     for t in timed:
         if t.duration_ms <= max_hold_ms or len(order) < 2:
@@ -339,7 +347,7 @@ def split_long(
             out.append(t)
             continue
         other = order[different[0]]
-        parts = -(-t.duration_ms // max_hold_ms)
+        parts = -(-t.duration_ms // part_ms)
         bounds = [t.start_ms]
         for k in range(1, parts):
             bounds.append(

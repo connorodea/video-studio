@@ -194,6 +194,8 @@ def build_timeline(ctx: Ctx, gain_db: float, caption_box: bool, dropped: list[st
         spec, _ = resolve_look(ctx.template, ctx.look)
     cuts_ms = [t.start_ms for t in timing.shots[1:]]
     if spec is not None:
+        if ctx.settings.director_music == "off" and (ctx.look is None or ctx.look.music is None):
+            spec = spec.model_copy(update={"music": []})
         if ctx.settings.effects_dir is not None:
             effects = plan_effects(
                 spec,

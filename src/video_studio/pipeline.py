@@ -1023,6 +1023,8 @@ def plan_job_effects(
     spans: list[tuple[int, int]],
     script: Script | None = None,
     look: Look | None = None,
+    *,
+    cuts_ms: list[int] | None = None,
 ) -> Effects | None:
     """The template's effects (adjusted by the job's `look`) for this job.
 
@@ -1036,7 +1038,7 @@ def plan_job_effects(
         return None
     script = script or Script(title="", sentences=[""] * len(spans))
     duration = narration_end_ms(script, spans) + template.tail_ms
-    cuts = [spans[i][0] for i in scene_starts(script)[1:]]
+    cuts = list(cuts_ms) if cuts_ms is not None else [spans[i][0] for i in scene_starts(script)[1:]]
     if settings.effects_dir is None:
         log.warning("effects: VS_EFFECTS_DIR is not set; rendering %s with plain transitions", template.id)
         return plan_bundled_audio_effects(spec, seed, cuts, duration)
@@ -1093,8 +1095,10 @@ def _aligned_cues(
         words = [Word(**w) for w in json.loads(words_path.read_text())]
     else:
         aligner = _ALIGNERS.setdefault(settings.whisper_model, WhisperAligner(model_size=settings.whisper_model))
-        prompt = " ".join(script.sentences)[:400] if force_reference else None
-        words = aligner.words(narration, initial_prompt=prompt)
+        if force_reference and isinstance(aligner, WhisperAligner):
+            words = aligner.words(narration, initial_prompt=" ".join(script.sentences)[:400])
+        else:
+            words = aligner.words(narration)
         _write_json(words_path, [w.__dict__ for w in words])
     bounds = [(start, start + dur) for start, dur in spans]
     max_words = (template or get_template(DEFAULT_TEMPLATE)).words_per_caption
@@ -1671,14 +1675,6 @@ def run_pipeline(
                 template,
                 force_reference=narr.get("engine") != "voiceover",
             )
-        effects = plan_job_effects(template, settings, seed or job_dir.name, spans, script, look)
-        if warning := pack_warning(template, look, effects):
-            warnings.append(warning)
-        if library_media and tenant_id is not None:
-            canvas = (template or get_template(DEFAULT_TEMPLATE)).canvas
-            effects = _merge_library_effects(
-                effects, settings, tenant_id, job_dir, canvas, seed or job_dir.name, library_media
-            )
         tl = plan_timeline(
             script,
             media,
@@ -1687,9 +1683,24 @@ def run_pipeline(
             spans,
             template=template,
             cues=cues,
-            effects=effects,
-            cuts=plan_cuts(template, look, effects, [spans[i][0] for i in scene_starts(script)[1:]]),
+            effects=None,
+            cuts=None,
             narrator={k: narr[k] for k in NARRATOR_KEYS if k in narr},
+        )
+        visual_cuts = [v.start_ms for v in tl.visuals()[1:]]
+        effects = plan_job_effects(template, settings, seed or job_dir.name, spans, script, look, cuts_ms=visual_cuts)
+        if warning := pack_warning(template, look, effects):
+            warnings.append(warning)
+        if library_media and tenant_id is not None:
+            canvas = (template or get_template(DEFAULT_TEMPLATE)).canvas
+            effects = _merge_library_effects(
+                effects, settings, tenant_id, job_dir, canvas, seed or job_dir.name, library_media
+            )
+        tl = tl.model_copy(
+            update={
+                "effects": effects,
+                "cuts": plan_cuts(template, look, effects, visual_cuts),
+            }
         )
         if sheet is not None:
             tl = _with_research_cards(tl, job_dir, sheet, script.title, raw.get("claims", [])[: len(script.sentences)])
