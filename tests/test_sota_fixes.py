@@ -739,3 +739,58 @@ def test_gap8_measured_short_narration_wpm_in_150_to_165_range(tmp_path):
     words = sum(len(s.split()) for s in sentences)
     measured_wpm = words / (total_ms / 60_000.0)
     assert 150.0 <= measured_wpm <= 165.0, f"measured_wpm={measured_wpm:.1f} outside 150-165"
+
+
+def test_user_authored_structure_is_preserved_over_sota_pacing_and_script_override(tmp_path):
+    """Owner rule: marked scripts, uploaded voiceovers, and edited captions are never re-split or overwritten."""
+    from video_studio.script_text import CustomScriptProvider
+    from video_studio.voiceover import script_from_words
+
+    # 1. Marked custom script with long scenes keeps exact 1-visual-per-scene boundaries.
+    marked = CustomScriptProvider("[ocean] Line one.\n\n[beach] Line two. <break 1s> Line three.").generate("Tides")
+    marked_media = [
+        {"path": f"media/{i}.png", "kind": "image", "sha256": "0" * 64, "provenance": {"source": "t", "license": "t"}}
+        for i in range(2)
+    ]
+    tl_marked = plan_timeline(marked, marked_media, "audio/n.wav", "0" * 64, [(0, 4200), (4450, 2000), (7700, 2000)])
+    assert [(v.start_ms, v.start_ms + v.duration_ms) for v in tl_marked.visuals()] == [(0, 4450), (4450, 10200)]
+
+    # 2. Uploaded voiceover keeps exact voiceover sentence scene boundaries even when a scene runs > 3.5 s.
+    vo_words = [
+        Word("First", 0, 1500),
+        Word("scene.", 1500, 3000),
+        Word("Second", 3100, 4500),
+        Word("scene.", 4500, 5400),
+    ]
+    vo_script, vo_spans = script_from_words("Tides", vo_words, 7000)
+    tl_vo = plan_timeline(
+        vo_script,
+        marked_media,
+        "audio/n.wav",
+        "0" * 64,
+        vo_spans,
+        narrator={"engine": "voiceover"},
+    )
+    assert [v.start_ms for v in tl_vo.visuals()] == [0, 3100]
+
+    # 3. Edited child job with reused script.json + narration.json + metadata.json keeps edited captions for tags.
+    (tmp_path / "script.json").write_text(
+        json.dumps({"title": "Why cats purr", "sentences": ["Cats purr softly."], "search_terms": ["cats"]})
+    )
+    (tmp_path / "narration.json").write_text(json.dumps({"engine": "espeak", "spans": [[0, 2000]]}))
+    (tmp_path / "metadata.json").write_text(json.dumps({"title": "Why cats purr", "tags": ["cats", "purr"]}))
+    edited_tl = Timeline(
+        duration_ms=2500,
+        assets=[
+            Asset(id="v0", kind="image", path="v0.png", sha256="0", provenance=Provenance(source="t", license="t"))
+        ],
+        items=[
+            VisualClip(asset_id="v0", start_ms=0, duration_ms=2500),
+            Caption(text="Kittens vibrate", start_ms=0, duration_ms=2000),
+        ],
+    )
+    edited_src = source_for(tmp_path, edited_tl)
+    assert [t for _, _, t in edited_src.segments] == ["Kittens vibrate"]
+    # Also preserved via explicit preserve_captions=True even if metadata.json is absent.
+    (tmp_path / "metadata.json").unlink()
+    assert [t for _, _, t in source_for(tmp_path, edited_tl, preserve_captions=True).segments] == ["Kittens vibrate"]

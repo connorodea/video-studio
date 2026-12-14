@@ -2436,7 +2436,9 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 from video_studio.metadata import write_bundle
 
                 try:
-                    summary["metadata"] = write_bundle(directory, settings)
+                    summary["metadata"] = write_bundle(
+                        directory, settings, preserve_captions=job.source_job_id is not None
+                    )
                 except Exception:  # the video is done; a missing title/cover must not fail the job
                     log.warning("job %s metadata bundle failed", job_id, exc_info=True)
                 _write_scorecard(job, settings)

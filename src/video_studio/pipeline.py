@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from video_studio.audio import concat_wavs, wav_duration_ms
+from video_studio.audio import GAP_MS, concat_wavs, wav_duration_ms
 from video_studio.captions import Cue, cues_for_sentence, merge_short, to_srt
 from video_studio.config import Settings
 from video_studio.effects import (
@@ -883,6 +883,19 @@ def _split_scene_for_shorts(
     return clips
 
 
+def _preserves_authored_scenes(script: Script, narrator: dict | None = None) -> bool:
+    """True when the user authored scene boundaries, markup notes/breaks, or uploaded a voiceover.
+
+    SOTA short-form pacing (sub-shot splitting and brisk inter-sentence gaps) applies only where the
+    pipeline chooses visuals and pacing itself, never re-splitting user-authored structure.
+    """
+    if script.user_authored:
+        return True
+    if narrator and narrator.get("engine") == "voiceover":
+        return True
+    return script.notes is not None or script.pauses_ms is not None or script.lead_ms > 0
+
+
 def plan_timeline(
     script: Script,
     media: list[dict],
@@ -897,15 +910,20 @@ def plan_timeline(
     cuts: list[CutFx] | None = None,
     narrator: dict | None = None,
 ) -> Timeline:
-    """Pure function: one visual per scene (split into 2-3.5 s sub-shots on 9:16 shorts when a scene runs long),
-    visuals tile the timeline and cut where a scene starts speaking, captions follow speech (none during a <break>)."""
+    """Pure function: one visual per scene (auto-generated 9:16 shorts split long scenes into 2-3.5 s sub-shots,
+    while user-authored scripts and uploaded voiceovers keep exact scene boundaries), visuals tile the timeline
+    and cut where a scene starts speaking, captions follow speech (none during a <break>)."""
     firsts = scene_starts(script)
     if len(spans) != len(script.sentences) or len(media) != len(firsts):
         raise ValueError("script, media and narration spans must align")
     template = template or get_template(DEFAULT_TEMPLATE)
     tl_width = template.canvas[0] if width is None else width
     tl_height = template.canvas[1] if height is None else height
-    short_form = tl_height > tl_width and template.director_max_narration_s is None
+    short_form = (
+        tl_height > tl_width
+        and template.director_max_narration_s is None
+        and not _preserves_authored_scenes(script, narrator)
+    )
     narration_ms = narration_end_ms(script, spans)
     duration = narration_ms + template.tail_ms
     assets = [
@@ -1593,6 +1611,7 @@ def run_pipeline(
         dialogue_mode=raw.get("dialogue_mode"),
         description=raw.get("description"),
         show_speaker_labels=bool(raw.get("show_speaker_labels", True)),
+        user_authored=bool(raw.get("user_authored") or raw.get("provider") in {"custom", "voiceover"}),
     )
 
     checkpoint("media")
@@ -1663,7 +1682,7 @@ def run_pipeline(
             )
         parts: list[Path] = []
         pauses = script.pauses()
-        line_gap_ms = narration_gap_ms(template)
+        line_gap_ms = GAP_MS if _preserves_authored_scenes(script) else narration_gap_ms(template)
         total = script.lead_ms
         speaker_tts_cache: dict[tuple[str, float], TTSProvider] = {}
         used_speakers: dict[str, dict] = {}
