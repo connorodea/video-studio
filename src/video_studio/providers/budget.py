@@ -1733,8 +1733,8 @@ class FallbackMediaProvider:
                 self._secondary.name,
             )
             result = attempt(self._secondary)
-            prov = result.provenance
-            if prov.fallback_from is None:
+            prov = getattr(result, "provenance", None)
+            if prov is not None and prov.fallback_from is None:
                 from dataclasses import replace as _dc_replace
 
                 result = _dc_replace(
