@@ -1838,26 +1838,28 @@ def _library_media_options(job: Job) -> dict | None:
     return picked or None
 
 
-def _record_visuals(summary: dict, job: Job, settings: Settings) -> None:
-    """The job's visuals choice (asked for and used) in its result, with a warning when "ai" fell back to stock."""
-    from video_studio.pipeline import resolve_visuals
+def _record_visuals(summary: dict, job: Job, settings: Settings, directory: Path | None = None) -> None:
+    """The job's visuals choice (asked for and actually used) in its result, derived from media.json provenance."""
+    from video_studio.pipeline import resolve_visuals, summarize_visuals_provenance
     from video_studio.visual_styles import resolve_quality_tier
 
     opts = job.options or {}
     choice = resolve_visuals(settings, opts.get("visuals"))
-    prov = choice.provenance()
+    prov, warning = summarize_visuals_provenance(directory, choice)
     if opts.get("visual_style") is not None:
         prov["visual_style"] = opts["visual_style"]
     if opts.get("quality_tier") is not None:
         prov["quality_tier"] = opts["quality_tier"]
-        if choice.used == "ai" and settings.fal_api_key:
+        if prov.get("used") in {"ai", "hybrid"} and settings.fal_api_key:
             tier_spec = resolve_quality_tier(settings, opts["quality_tier"])
             prov["fal_image_model"] = tier_spec.image_model
             prov["fal_video_model"] = tier_spec.video_model
     summary["visuals"] = prov
-    if choice.warning:
-        summary["warnings"] = [*summary.get("warnings", []), choice.warning]
-        log.warning("job %s: %s", job.id, choice.warning)
+    if warning:
+        existing_warnings = list(summary.get("warnings", []))
+        if warning not in existing_warnings:
+            summary["warnings"] = [*existing_warnings, warning]
+        log.warning("job %s: %s", job.id, warning)
 
 
 def _render_optional_exports(job: Job, directory: Path, summary: dict, settings: Settings) -> None:
@@ -2283,21 +2285,6 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
             )
             character_identity_hash = char_meta.get("identity_hash") if character_id is not None else None
             if (
-                (
-                    captions is not None
-                    or library_media is not None
-                    or brand_kit_id is not None
-                    or character_id is not None
-                )
-                and providers is not None
-                and providers.director is not None
-            ):
-                # Director renders its own captions/visuals/timeline; caption look, library media, or brand kit runs
-                # the one-shot pipeline so those overlays, media, and bumpers apply cleanly.
-                from dataclasses import replace
-
-                providers = replace(providers, director=None)
-            if (
                 not uploaded
                 and not studio
                 and not dub
@@ -2435,7 +2422,7 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 and not sourced
             ):
                 _render_optional_exports(job, directory, summary, settings)
-                _record_visuals(summary, job, settings)
+                _record_visuals(summary, job, settings, directory)
             if (job.options or {}).get("caption_language"):
                 summary["caption_language"] = job.options["caption_language"]
             if (job.options or {}).get("scene_edit"):
