@@ -1413,7 +1413,13 @@ def render_self_avatar_video(
                     break
                 if idx == mid_frame:
                     Image.frombytes("RGB", (width, height), frame_bytes).save(preview_path, format="PNG")
-            proc.stdin.close()
+            try:
+                proc.stdin.close()
+            except (BrokenPipeError, ValueError):
+                pass
+            # communicate() would flush the already-closed stdin and raise "flush of closed file",
+            # hiding ffmpeg's real error; detach it so stderr and the exit code are reported instead.
+            proc.stdin = None
             _, stderr_bytes = proc.communicate(timeout=180.0)
         except Exception:
             try:
