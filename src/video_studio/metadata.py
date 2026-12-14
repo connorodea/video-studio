@@ -541,7 +541,29 @@ def source_for(job_dir: Path, tl: Timeline) -> Source:
         # Drop its first line: description() / news description repeats the title there.
         research_description = description_txt.read_text(encoding="utf-8").split("\n", 1)[-1].strip() or None
     # The timed words of the finished video: chapters and tags are computed from these.
+    # When script.json + narration.json spans are present on a scripted job with captions, prefer ground-truth
+    # script spelling over raw ASR text so chapter titles never carry ASR typos (e.g. "Open Trust").
     segments = tuple((c.start_ms, c.start_ms + c.duration_ms, c.text) for c in tl.captions())
+    narration_path = job_dir / "narration.json"
+    if script_path.is_file() and segments and narration_path.is_file():
+        try:
+            narr_raw = json.loads(narration_path.read_text())
+            narr_spans = narr_raw.get("spans")
+            if (
+                narr_raw.get("engine") != "voiceover"
+                and isinstance(narr_spans, list)
+                and len(narr_spans) == len(sentences)
+                and all(isinstance(s, list) and len(s) == 2 for s in narr_spans)
+            ):
+                script_segments = tuple(
+                    (int(start), int(start) + int(dur), text)
+                    for (start, dur), text in zip(narr_spans, sentences, strict=True)
+                    if str(text).strip() and int(dur) > 0
+                )
+                if script_segments:
+                    segments = script_segments
+        except (OSError, ValueError, TypeError):
+            pass
     medical = researched or bool(unresearched_medical([title, *sentences, *terms, *(t for _, _, t in segments)]))
     return Source(title, sentences, list(terms), medical, research_description, segments, tl.duration_ms)
 

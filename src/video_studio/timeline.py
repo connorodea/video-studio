@@ -35,6 +35,11 @@ class Provenance(BaseModel):
     # Per-job visual style preset and fal.ai quality tier provenance (VS-08-012).
     visual_style: str | None = None
     quality_tier: str | None = None
+    # Fallback & stock Vision QA provenance (additive, optional for v1 timelines).
+    fallback_from: str | None = None
+    fallback_reason: str | None = None
+    qa_score: float | None = None
+    qa_method: str | None = None
 
 
 class Asset(BaseModel):
