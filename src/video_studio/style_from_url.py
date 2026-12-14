@@ -576,3 +576,65 @@ class _StyleYtDlpProvider(reference_download.YtDlpReferenceMediaProvider):
                 return super()._fetch(url, work_dir)
             finally:
                 reference_download._run = orig_run  # type: ignore[assignment]
+
+
+def skeleton_to_storyboard(
+    title: str,
+    slots: list[StoryboardSlot] | list[dict[str, Any]],
+    *,
+    canvas: tuple[int, int] = (1080, 1920),
+    fps: int = 30,
+) -> Any:
+    """Convert a Style-from-URL ``storyboard_skeleton`` into the canonical ``video_studio.storyboard.Storyboard``."""
+    from video_studio.storyboard import (
+        AssetRef,
+        DialogueLine,
+        MotionSpec,
+        OverlaySpec,
+        Scene,
+        Storyboard,
+        StoryboardProvenance,
+        TransitionOut,
+        VisualSpec,
+        normalize_overlay_type,
+    )
+
+    scenes: list[Scene] = []
+    cursor_ms = 0
+    for idx, raw_slot in enumerate(slots, start=1):
+        slot = raw_slot if isinstance(raw_slot, StoryboardSlot) else StoryboardSlot.model_validate(raw_slot)
+        dur_ms = max(500, int(round(slot.duration_s * 1000)))
+        start_ms = cursor_ms
+        end_ms = cursor_ms + dur_ms
+        cursor_ms = end_ms
+        motion_type = (
+            slot.motion if slot.motion in ("none", "zoom_in", "zoom_out", "pan_left", "pan_right") else "zoom_in"
+        )
+        overlays: list[OverlaySpec] = []
+        for ov_type_raw in slot.overlay_types[:4]:
+            otype = normalize_overlay_type(ov_type_raw) or "callout"
+            overlays.append(OverlaySpec(type=otype, text=slot.label[:72], position="top"))
+        scenes.append(
+            Scene(
+                scene_id=f"SC-{idx:02d}",
+                start_ms=start_ms,
+                end_ms=end_ms,
+                dialogue=[DialogueLine(speaker="Narrator", text=(slot.notes or slot.label)[:500])],
+                visual=VisualSpec(
+                    asset_ref=AssetRef(generate_prompt=f"{slot.role}: {slot.label}"[:1000]),
+                    motion=MotionSpec(type=motion_type),  # type: ignore[arg-type]
+                ),
+                overlays=overlays,
+                transition_out=TransitionOut(type="hard_cut", duration_ms=0),
+            )
+        )
+    if not scenes:
+        raise ValueError("storyboard_skeleton must contain at least one slot")
+    return Storyboard(
+        title=title.strip()[:200] or "Style Template Storyboard",
+        canvas=canvas,
+        fps=fps,
+        target_duration_ms=cursor_ms,
+        scenes=scenes,
+        provenance=StoryboardProvenance(source="style_from_url", generator="skeleton_to_storyboard"),
+    )

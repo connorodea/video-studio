@@ -402,6 +402,10 @@ class AssetRef(_StrictModel):
 
     upload_id: uuid.UUID | None = None
     media_id: uuid.UUID | None = None
+    sourced_clip_id: uuid.UUID | None = Field(
+        default=None,
+        description="Optional SourcedClip ID when this visual references an internet-sourced clip.",
+    )
     asset_name: str | None = Field(default=None, min_length=1, max_length=128)
     generate_prompt: str | None = Field(default=None, min_length=1, max_length=1000)
     solid_color: Color | None = None

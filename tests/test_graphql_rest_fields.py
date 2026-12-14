@@ -27,9 +27,9 @@ from video_studio import (
     link_import,
     link_import_api,
     motion_graphics_api,
+    music_api,
     music_video,
     music_video_api,
-    music_api,
     publication_api,
     reference_service,
     research_api,
@@ -64,6 +64,7 @@ from video_studio.gql.link_imports import (
     LinkImportRecord,
 )
 from video_studio.gql.motion_graphics import MotionGraphicsScene, MotionGraphicsTemplate
+from video_studio.gql.music import MusicDeleteResult, MusicEstimate, MusicModel, MusicModelsCatalog, MusicTrack
 from video_studio.gql.music_videos import MusicVideoProject, MusicVideoQuery
 from video_studio.gql.research import ClaimAudit, OriginalityReport, ResearchSource, ResearchSourceDetail
 from video_studio.gql.retention_timeline import (
@@ -112,8 +113,6 @@ from video_studio.gql.voice_cloning import (
     VoiceModelsCatalog,
     VoiceSynthesizeResult,
 )
-from video_studio.gql.music import MusicDeleteResult, MusicEstimate, MusicModel, MusicModelsCatalog, MusicTrack
-from video_studio.gql.usage import Account, AgentCosts, AgentNote, UsageQuery
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 

@@ -1906,6 +1906,123 @@ def build_storyboard_draft_from_clips(
     }
 
 
+def clip_draft_to_storyboard(draft: Mapping[str, Any]) -> Any:
+    """Convert a clip-sourcing draft into the canonical ``video_studio.storyboard.Storyboard`` model."""
+    from video_studio.storyboard import (
+        AssetRef,
+        DialogueLine,
+        MotionSpec,
+        OverlaySpec,
+        Scene,
+        Storyboard,
+        StoryboardProvenance,
+        TransitionOut,
+        VisualSpec,
+        normalize_overlay_type,
+        normalize_transition_name,
+    )
+    from video_studio.timeline import Provenance
+
+    raw_canvas = draft.get("canvas") if isinstance(draft.get("canvas"), Mapping) else {}
+    width = int(raw_canvas.get("width") or VERTICAL_CANVAS[0])
+    height = int(raw_canvas.get("height") or VERTICAL_CANVAS[1])
+    fps = int(raw_canvas.get("fps") or 30)
+
+    scenes: list[Scene] = []
+    for idx, raw in enumerate(draft.get("scenes") or [], start=1):
+        if not isinstance(raw, Mapping):
+            continue
+        start_ms = int(raw.get("start_ms") or 0)
+        end_ms = int(raw.get("end_ms") or (start_ms + int(raw.get("duration_ms") or 2000)))
+        visual = raw.get("visual") if isinstance(raw.get("visual"), Mapping) else {}
+        clip_ref = visual.get("clip_ref") if isinstance(visual.get("clip_ref"), Mapping) else {}
+        sourced_id_raw = visual.get("sourced_clip_id") or raw.get("sourced_clip_id") or clip_ref.get("sourced_clip_id")
+        sourced_uuid = uuid.UUID(str(sourced_id_raw)) if sourced_id_raw else None
+        media_id_raw = visual.get("media_id") or clip_ref.get("media_id")
+        upload_id_raw = visual.get("upload_id") or clip_ref.get("upload_id")
+        prov = None
+        if clip_ref:
+            prov = Provenance(
+                source=str(clip_ref.get("platform") or "sourced_clip")[:120],
+                license=str(clip_ref.get("license_detected") or "fair_use_excerpt")[:160],
+                author=str(clip_ref.get("channel_owner") or "")[:160] or None,
+                url=str(clip_ref.get("source_url") or "")[:512] or None,
+            )
+        if media_id_raw:
+            asset_ref = AssetRef(
+                media_id=uuid.UUID(str(media_id_raw)),
+                sourced_clip_id=sourced_uuid,
+                kind="video",
+                sha256=clip_ref.get("sha256"),
+                provenance=prov,
+            )
+        elif upload_id_raw:
+            asset_ref = AssetRef(
+                upload_id=uuid.UUID(str(upload_id_raw)),
+                sourced_clip_id=sourced_uuid,
+                kind="video",
+                sha256=clip_ref.get("sha256"),
+                provenance=prov,
+            )
+        else:
+            asset_ref = AssetRef(
+                generate_prompt=str(visual.get("prompt") or raw.get("narration") or "Editorial commentary visual")[
+                    :1000
+                ],
+                sourced_clip_id=sourced_uuid,
+                provenance=prov,
+            )
+        motion_raw = str(visual.get("motion") or "none")
+        motion_type = motion_raw if motion_raw in ("none", "zoom_in", "zoom_out", "pan_left", "pan_right") else "none"
+        overlays: list[OverlaySpec] = []
+        for ov in raw.get("overlays") or []:
+            if not isinstance(ov, Mapping):
+                continue
+            otype = normalize_overlay_type(str(ov.get("type") or "callout")) or "callout"
+            txt = str(ov.get("text") or "").strip()[:200]
+            if not txt:
+                continue
+            pos = str(ov.get("position") or "top")
+            if pos not in (
+                "top",
+                "top_left",
+                "top_center",
+                "top_right",
+                "center",
+                "middle",
+                "bottom",
+                "bottom_left",
+                "bottom_center",
+                "bottom_right",
+                "lower_third",
+            ):
+                pos = "top"
+            overlays.append(OverlaySpec(type=otype, text=txt, position=pos))  # type: ignore[arg-type]
+        narration = str(raw.get("narration") or "").strip()
+        dialogue = [DialogueLine(speaker="Narrator", text=narration[:500])] if narration else []
+        tr = normalize_transition_name(str(raw.get("transition") or "hard_cut")) or "hard_cut"
+        scenes.append(
+            Scene(
+                scene_id=f"SC-{idx:02d}",
+                start_ms=start_ms,
+                end_ms=end_ms,
+                dialogue=dialogue,
+                visual=VisualSpec(asset_ref=asset_ref, motion=MotionSpec(type=motion_type)),  # type: ignore[arg-type]
+                overlays=overlays,
+                transition_out=TransitionOut(type=tr, duration_ms=0 if tr == "hard_cut" else 250),  # type: ignore[arg-type]
+            )
+        )
+    target_ms = int(draft.get("duration_ms") or (scenes[-1].end_ms if scenes else 1000))
+    return Storyboard(
+        title=str(draft.get("title") or "Clip Commentary Storyboard")[:200],
+        canvas=(width, height),
+        fps=fps,
+        target_duration_ms=target_ms,
+        scenes=scenes,
+        provenance=StoryboardProvenance(source="clip_sourcing", generator="clip_draft_to_storyboard"),
+    )
+
+
 def create_clip_storyboard_plan(
     db: Session,
     tenant_id: uuid.UUID,

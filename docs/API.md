@@ -5860,3 +5860,121 @@ Responses: `200` — `OpportunityReportOut`; `401` — unauthorized; `404` — r
 Delete one saved opportunity ranking report belonging to the authenticated tenant.
 
 Responses: `204` — deleted; `401` — unauthorized; `404` — report not found or belongs to another tenant; `422` — invalid UUID.
+
+## Internet clip sourcing & fair-use guardrails
+
+Search official APIs (YouTube CC/standard, Wikimedia Commons, NASA/gov public domain, Internet Archive, stock libraries) and SSRF-guarded web video pages, fetch bounded segments under DRM/blocked-source checks into the tenant media library with full provenance, enforce tenant-configurable transformative-commentary guardrails, process takedowns, and build approval-gated commentary storyboard plans (see `docs/CLIP_SOURCING.md`). Cross-tenant lookups always return `404`.
+
+### `POST /v1/clips/sources/search`
+
+Search configured official APIs first (then optional web video fallback) and return ranked candidate internet video clips with license detection and blocked-source filtering.
+
+Responses: `200` — search results with ranked candidates; `401` — unauthorized; `422` — validation error.
+
+### `POST /v1/clips/sources/fetch`
+
+Fetch a bounded video segment (`start_s`, `end_s`) under SSRF, DRM, and blocked-source checks and register it in the tenant media library with full provenance and SHA-256.
+
+Responses: `201` — `SourcedClipOut`; `401` — unauthorized; `403`/`422` — blocked source, DRM-protected, SSRF violation, or invalid segment bounds.
+
+### `GET /v1/clips/sources`
+
+List sourced internet clips owned by the authenticated tenant (optionally filtered by `platform`, `use_mode`, or `include_taken_down`).
+
+Responses: `200` — list of `SourcedClipOut`; `401` — unauthorized.
+
+### `GET /v1/clips/sources/{clip_id}`
+
+Inspect one tenant-owned sourced clip and its stored provenance metadata.
+
+Responses: `200` — `SourcedClipOut`; `401` — unauthorized; `404` — unknown or cross-tenant clip.
+
+### `POST /v1/clips/sources/takedown`
+
+Record a takedown for a clip ID, URL, domain, or channel/owner, optionally block future sourcing, disable matching sourced clips, and flag affected jobs and publications.
+
+Responses: `201` — `ClipTakedownOut`; `401` — unauthorized; `404` — unknown or cross-tenant clip ID; `422` — validation error.
+
+### `GET /v1/clips/takedowns`
+
+List per-tenant clip takedown records.
+
+Responses: `200` — list of `ClipTakedownOut`; `401` — unauthorized.
+
+### `GET /v1/clips/blocked-sources`
+
+List per-tenant blocked URLs, domains, and channels/owners.
+
+Responses: `200` — list of `ClipBlockedSourceOut`; `401` — unauthorized.
+
+### `POST /v1/clips/blocked-sources`
+
+Add a URL, domain, or channel/owner to the tenant's blocked-sources list.
+
+Responses: `201` — `ClipBlockedSourceOut`; `401` — unauthorized; `422` — validation error.
+
+### `DELETE /v1/clips/blocked-sources/{block_id}`
+
+Remove one blocked-source entry owned by the authenticated tenant.
+
+Responses: `200` — `{"deleted": true, "block_id": "<uuid>"}`; `401` — unauthorized; `404` — unknown or cross-tenant block ID.
+
+### `GET /v1/clips/policy`
+
+Return the authenticated tenant's effective fair-use guardrail policy (`max_excerpt_seconds`, `max_unlicensed_ratio`, `max_source_coverage_ratio`, commentary/attribution requirements, repost/music blocks).
+
+Responses: `200` — `ClipPolicyOut`; `401` — unauthorized.
+
+### `PUT /v1/clips/policy`
+
+Update the authenticated tenant's fair-use guardrail policy and append an immutable audit record (`changed_by`, `reason`, `before`, `after`).
+
+Responses: `200` — updated `ClipPolicyOut`; `401` — unauthorized; `422` — validation error.
+
+### `GET /v1/clips/policy/audit`
+
+List the immutable audit trail of guardrail policy changes for the authenticated tenant.
+
+Responses: `200` — list of `ClipPolicyAuditOut`; `401` — unauthorized.
+
+### `POST /v1/clips/validate`
+
+Dry-run validate a storyboard draft or `RenderSpec v1` payload against the tenant's fair-use guardrails, takedowns, blocked sources, and real-person likeness/voice consent rules, returning RFC 6901 JSON-pointer violations.
+
+Responses: `200` — `ClipGuardrailValidationOut`; `401` — unauthorized; `422` — validation error.
+
+### `POST /v1/clips/plans`
+
+Create an approval-gated clip-sourced commentary storyboard draft (`status: "awaiting_approval"`) from a topic/brief and sourced clips, validated against tenant fair-use guardrails.
+
+Responses: `201` — `ClipPlanOut`; `401` — unauthorized; `422` — validation error.
+
+### `POST /v1/clips/plans/realtime`
+
+Trigger a real-time trend-driven clip-sourced commentary storyboard draft from a saved trend report (`trend_report_id`) or breaking topic.
+
+Responses: `201` — `ClipPlanOut`; `401` — unauthorized; `404` — unknown or cross-tenant trend report; `422` — validation error.
+
+### `GET /v1/clips/plans`
+
+List clip-sourced storyboard drafts owned by the authenticated tenant.
+
+Responses: `200` — list of `ClipPlanOut`; `401` — unauthorized.
+
+### `GET /v1/clips/plans/{plan_id}`
+
+Inspect one clip-sourced storyboard draft, its scenes, validation outcome, and approval status.
+
+Responses: `200` — `ClipPlanOut`; `401` — unauthorized; `404` — unknown or cross-tenant plan.
+
+### `POST /v1/clips/plans/{plan_id}/approve`
+
+Approve a clip-sourced storyboard draft bound to its current `content_hash` (refuses stale hash or guardrail violations with `409`/`422`).
+
+Responses: `200` — approved `ClipPlanOut`; `401` — unauthorized; `404` — unknown or cross-tenant plan; `409` — hash mismatch or already decided.
+
+### `POST /v1/clips/plans/{plan_id}/reject`
+
+Reject a clip-sourced storyboard draft at the human review gate with reviewer notes.
+
+Responses: `200` — rejected `ClipPlanOut`; `401` — unauthorized; `404` — unknown or cross-tenant plan; `409` — already decided.

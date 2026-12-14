@@ -2575,3 +2575,69 @@ def decode_base64_image(raw_b64: str, *, max_bytes: int = 12 * 1024 * 1024) -> b
     if not data or len(data) > max_bytes:
         raise ChannelStudioError(f"image must be between 1 byte and {max_bytes} bytes")
     return data
+
+
+def episode_to_storyboard(
+    episode: ChannelStudioEpisode | dict[str, Any],
+    *,
+    canvas: tuple[int, int] | None = None,
+    fps: int = 30,
+) -> Any:
+    """Convert a Channel Studio episode's beats/scenes into the canonical ``video_studio.storyboard.Storyboard``."""
+    from video_studio.storyboard import (
+        AssetRef,
+        DialogueLine,
+        MotionSpec,
+        OverlaySpec,
+        Scene,
+        Storyboard,
+        StoryboardProvenance,
+        TransitionOut,
+        VisualSpec,
+    )
+
+    ep = episode if isinstance(episode, dict) else episode_to_dict(episode)
+    brain = ep.get("brain_snapshot") if isinstance(ep.get("brain_snapshot"), dict) else {}
+    aspect = str(brain.get("aspect") or "9:16")
+    resolved_canvas = canvas or ((1920, 1080) if aspect == "16:9" else (1080, 1920))
+    narrator = str(brain.get("narrator_voice") or "Narrator")[:120]
+
+    raw_scenes = ep.get("scenes") if isinstance(ep.get("scenes"), list) and ep.get("scenes") else ep.get("script") or []
+    scenes: list[Scene] = []
+    cursor_ms = 0
+    for idx, item in enumerate(raw_scenes, start=1):
+        if not isinstance(item, dict):
+            continue
+        dur_ms = int(item.get("duration_ms") or round(float(item.get("duration_s") or 3.0) * 1000))
+        dur_ms = max(500, dur_ms)
+        start_ms = cursor_ms
+        end_ms = cursor_ms + dur_ms
+        cursor_ms = end_ms
+        narration = str(item.get("narration") or item.get("text") or item.get("beat") or f"Scene {idx}").strip()[:500]
+        prompt = str(item.get("visual_prompt") or item.get("prompt") or narration).strip()[:1000]
+        beat_label = str(item.get("beat") or item.get("beat_name") or "").strip()[:72]
+        overlays = [OverlaySpec(type="accent_tag", text=beat_label, position="top")] if beat_label else []
+        scenes.append(
+            Scene(
+                scene_id=f"SC-{idx:02d}",
+                start_ms=start_ms,
+                end_ms=end_ms,
+                dialogue=[DialogueLine(speaker=narrator, text=narration)],
+                visual=VisualSpec(
+                    asset_ref=AssetRef(generate_prompt=prompt),
+                    motion=MotionSpec(type="zoom_in"),
+                ),
+                overlays=overlays,
+                transition_out=TransitionOut(type="cross_fade", duration_ms=250),
+            )
+        )
+    if not scenes:
+        raise ChannelStudioError("episode has no scenes or script beats to convert to a storyboard")
+    return Storyboard(
+        title=str(ep.get("title") or ep.get("topic") or "Channel Studio Episode")[:200],
+        canvas=resolved_canvas,
+        fps=fps,
+        target_duration_ms=cursor_ms,
+        scenes=scenes,
+        provenance=StoryboardProvenance(source="channel_studio", generator="episode_to_storyboard"),
+    )

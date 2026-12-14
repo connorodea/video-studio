@@ -412,13 +412,15 @@ def _is_full_repost(excerpt_ms: int, source_duration_ms: int | None, policy: Gua
 
 
 def validate_storyboard_clip_guardrails(
-    storyboard: Mapping[str, Any],
+    storyboard: Mapping[str, Any] | Any,
     *,
     policy: GuardrailPolicy,
     clips_by_id: Mapping[str, SourcedClipInfo],
     blocked_sources: Sequence[BlockedSourceRule] = (),
 ) -> GuardrailValidationResult:
-    """Validate a storyboard draft referencing sourced clips against fair-use, takedown, and likeness rules."""
+    """Validate a canonical Storyboard v1 or clip-sourcing draft against fair-use, takedown, and likeness rules."""
+    if hasattr(storyboard, "model_dump"):
+        storyboard = storyboard.model_dump(mode="json")
     errors: list[GuardrailIssue] = []
     warnings: list[str] = []
 
@@ -452,14 +454,16 @@ def validate_storyboard_clip_guardrails(
         total_runtime_ms += dur_ms
 
         visual = scene.get("visual") if isinstance(scene.get("visual"), Mapping) else {}
+        asset_ref = visual.get("asset_ref") if isinstance(visual.get("asset_ref"), Mapping) else {}
         clip_ref = (
             visual.get("sourced_clip_id")
+            or asset_ref.get("sourced_clip_id")
             or scene.get("sourced_clip_id")
             or (visual.get("clip_ref") or {}).get("sourced_clip_id")
             if isinstance(visual.get("clip_ref"), Mapping)
-            else visual.get("sourced_clip_id") or scene.get("sourced_clip_id")
+            else visual.get("sourced_clip_id") or asset_ref.get("sourced_clip_id") or scene.get("sourced_clip_id")
         )
-        media_ref = visual.get("media_id")
+        media_ref = visual.get("media_id") or asset_ref.get("media_id")
         clip: SourcedClipInfo | None = None
         if clip_ref and str(clip_ref) in clips_by_id:
             clip = clips_by_id[str(clip_ref)]
@@ -597,6 +601,10 @@ def validate_storyboard_clip_guardrails(
             )
 
         narration = str(scene.get("narration") or "").strip()
+        if not narration and isinstance(scene.get("dialogue"), list):
+            narration = " ".join(
+                str(d.get("text") or "").strip() for d in scene["dialogue"] if isinstance(d, Mapping)
+            ).strip()
         captions = scene.get("captions")
         has_captions = bool(captions) if isinstance(captions, (list, str)) else False
         commentary_overlays = [

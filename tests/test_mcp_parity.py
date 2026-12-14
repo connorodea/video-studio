@@ -1125,6 +1125,12 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("get_researched_script", {}, "run_id"),
         ("delete_researched_script", {}, "run_id"),
         ("render_researched_script", {}, "run_id"),
+        # AI music generation (VS-10-007)
+        ("get_music_track", {}, "track_id"),
+        ("download_music_track", {"dest_path": str(tmp_path / "music.wav")}, "track_id"),
+        ("save_music_track_to_library", {}, "track_id"),
+        ("render_video_with_music_track", {"topic": "Ocean tides"}, "track_id"),
+        ("delete_music_track", {}, "track_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

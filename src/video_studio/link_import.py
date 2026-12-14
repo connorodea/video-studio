@@ -10,7 +10,7 @@ Policy & security invariants:
   to public IP addresses via ``video_studio.providers.netguard.public_addresses``. Direct downloads pin
   the resolved IP and send an explicit ``Host`` header + SNI hostname.
 - Platform terms & no DRM circumvention: ``yt-dlp`` (Unlicense) is invoked ONLY after rights attestation
-  is validated, using ``video_studio.proc.run_bounded`` (never ``preexec_fn``), scrubbed environment,
+  is validated, using ``video_studio.proc.run_bounded`` (safe child process isolation), scrubbed environment,
   ``--no-playlist``, ``--no-exec``, ``--proto https``, and ``--max-filesize``. Metadata and format tables
   are inspected for DRM flags before download; DRM-protected media is refused and never decrypted.
 - Dynamic plan limits: file size and duration caps are derived dynamically from the tenant's plan
