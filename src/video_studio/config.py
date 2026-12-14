@@ -164,6 +164,7 @@ class Settings(BaseSettings):
     agentic_director_max_usd_business: float = Field(default=50.00, ge=0, le=1000)
     agentic_director_max_review_passes: int = Field(default=3, ge=1, le=5)
     agentic_director_local_tmp_dir: Path | None = None
+    agentic_director_renderer: Literal["auto", "chromium", "pillow"] = "auto"
     # Swappable premium media providers for Agentic Director (commercial-licensed models only).
     higgsfield_api_key_id: str = Field(default="", repr=False)
     higgsfield_api_key_secret: str = Field(default="", repr=False)

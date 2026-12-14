@@ -3,7 +3,13 @@ sandboxed code-drawn motion graphics (no Remotion), per-scene audio QC, pixel vi
 and publish-grade master kit.
 """
 
-from video_studio.agentic_director.engine import director_scenes_to_storyboard
+from video_studio.agentic_director.brain import (
+    BrainError,
+    BrainParseError,
+    OpenRouterDirectorBrain,
+    parse_and_repair_json,
+)
+from video_studio.agentic_director.engine import AgenticDirectorEngine, FakeDirectorBrain, director_scenes_to_storyboard
 from video_studio.agentic_director.models import (
     AudioQCReport,
     BeatItem,
@@ -25,14 +31,19 @@ from video_studio.agentic_director.models import (
 )
 
 __all__ = [
+    "AgenticDirectorEngine",
     "AudioQCReport",
     "BeatItem",
+    "BrainError",
+    "BrainParseError",
     "CostLogEntry",
     "DirectorFormat",
     "DirectorRunSpec",
     "FactCheckClaim",
     "FactCheckReport",
+    "FakeDirectorBrain",
     "FrameCritique",
+    "OpenRouterDirectorBrain",
     "ProductionLog",
     "PublishKit",
     "SceneKind",
@@ -43,4 +54,5 @@ __all__ = [
     "VisionReviewPass",
     "WholeVideoReview",
     "director_scenes_to_storyboard",
+    "parse_and_repair_json",
 ]

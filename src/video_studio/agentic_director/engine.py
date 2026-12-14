@@ -5,6 +5,7 @@ publish-grade master kit, and human approval gate.
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import uuid
@@ -14,15 +15,20 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
 
-import httpx
-
 from video_studio.agentic_director.audio_qc import (
     mix_master_audio,
     normalize_scene_audio,
     synthesize_deterministic_speech_wav,
 )
+from video_studio.agentic_director.brain import (
+    BrainError,
+    BrainParseError,
+    OpenRouterDirectorBrain,
+    parse_and_repair_json,
+)
 from video_studio.agentic_director.models import (
     BeatItem,
+    CostLogEntry,
     DirectorRunSpec,
     FactCheckClaim,
     FactCheckReport,
@@ -35,6 +41,7 @@ from video_studio.agentic_director.models import (
     utc_iso,
 )
 from video_studio.agentic_director.motion_sandbox import (
+    ChromiumCaptureFn,
     render_motion_scene,
     validate_motion_code,
 )
@@ -211,17 +218,115 @@ class DirectorBrain(Protocol):
 
 
 DEFAULT_CANVAS_MOTION_CODE = """
-function renderScene(ctx, t, frameIdx, params) {
-  const w = ctx.canvas.width;
-  const h = ctx.canvas.height;
-  ctx.fillStyle = "#0B1120";
-  ctx.fillRect(0, 0, w, h);
-  const p = Math.min(1, t / 2.5);
-  ctx.fillStyle = "#F59E0B";
-  ctx.fillRect(64, Math.floor(h * 0.48), Math.floor((w - 128) * p), 24);
-  ctx.fillStyle = "#F8FAFC";
-  ctx.font = "bold 44px sans-serif";
-  ctx.fillText(String((params && params.title) || "Data Beat"), 64, 110);
+function frame(t, api) {
+  const { ctx, width, height, palette, params, ramp, io, fmt, hemi, cueAt } = api;
+  const bg = palette.bg || "#0B1120";
+  const panel = palette.panel || "#1E293B";
+  const accent = palette.accent || "#F59E0B";
+  const accent2 = palette.accent2 || "#38BDF8";
+  const ink = palette.ink || "#F8FAFC";
+  const muted = palette.muted || "#94A3B8";
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle editorial grid background (Fable 5.2 style)
+  ctx.save();
+  ctx.strokeStyle = "rgba(248,250,252,0.06)";
+  ctx.lineWidth = 1;
+  const step = 96;
+  const offsetY = (t * 6) % step;
+  for (let x = 0; x < width; x += step) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
+  }
+  for (let y = offsetY; y < height; y += step) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+  }
+  ctx.restore();
+
+  const padX = Math.max(56, Math.round(width * 0.055));
+  const padY = Math.max(48, Math.round(height * 0.06));
+  const titleSize = Math.max(30, Math.round(Math.min(width, height) * 0.052));
+  const headAlpha = ramp(t, 0.05, 0.45);
+  ctx.save();
+  ctx.globalAlpha = headAlpha;
+  ctx.fillStyle = ink;
+  ctx.font = `800 ${titleSize}px Georgia, "Times New Roman", serif`;
+  ctx.fillText(String(params.title || "Data Beat").slice(0, 48), padX, padY + titleSize);
+  ctx.fillStyle = accent;
+  ctx.fillRect(padX, padY + titleSize + 14, Math.round(width * 0.22 * headAlpha), 6);
+  ctx.restore();
+
+  const data = params.data || {};
+  const chartType = String(data.chart_type || "counter");
+  const contentTop = padY + titleSize + 54;
+  const contentBottom = height - 96;
+  const contentH = Math.max(160, contentBottom - contentTop);
+  const cueT = cueAt(data.cue_word, 0.2);
+
+  if (chartType === "bar" && Array.isArray(data.items) && data.items.length > 0) {
+    const items = data.items.slice(0, 6);
+    const maxVal = Math.max(1, ...items.map((it) => Number(it.value) || 0));
+    const rowH = Math.max(54, Math.floor(contentH / (items.length + 0.5)));
+    const barLeft = padX + Math.round(width * 0.22);
+    const barMaxW = Math.max(160, width - barLeft - padX - 180);
+    items.forEach((item, idx) => {
+      const startAt = Math.max(0.15, cueT * 0.5 + idx * 0.22);
+      const p = io(t, startAt, startAt + 0.75);
+      const ry = contentTop + idx * rowH + 12;
+      const val = Number(item.value) || 0;
+      ctx.fillStyle = ink;
+      ctx.font = `700 ${Math.max(20, Math.round(rowH * 0.38))}px -apple-system, BlinkMacSystemFont, sans-serif`;
+      ctx.fillText(String(item.label || "").slice(0, 18), padX, ry + Math.round(rowH * 0.48));
+      ctx.fillStyle = panel;
+      ctx.fillRect(barLeft, ry + 4, barMaxW, rowH - 22);
+      ctx.fillStyle = idx === items.length - 1 ? accent : accent2;
+      ctx.fillRect(barLeft, ry + 4, Math.max(6, Math.round(barMaxW * (val / maxVal) * p)), rowH - 22);
+      ctx.fillStyle = ink;
+      const barEnd = barLeft + Math.round(barMaxW * (val / maxVal) * p);
+      ctx.fillText(String(item.display || fmt(val * p)), barEnd + 16, ry + Math.round(rowH * 0.48));
+    });
+  } else if (chartType === "map_dots" || chartType === "hemicycle") {
+    const total = Math.max(8, Math.min(500, Number(data.total_dots) || 40));
+    const hi = Math.max(0, Number(data.highlight_dots) || Math.round(total * 0.35));
+    const pts = hemi(total, Math.min(11, Math.max(4, Math.round(Math.sqrt(total) * 0.7))));
+    const R = Math.min(width * 0.34, contentH * 0.78);
+    const cx = width * 0.5;
+    const cy = contentTop + R + 24;
+    const reveal = io(t, Math.max(0.1, cueT * 0.4), Math.max(1.0, cueT + 0.9)) * pts.length;
+    const dotR = Math.max(4, Math.min(14, Math.round((R * 0.55) / Math.sqrt(total))));
+    pts.forEach((pt, idx) => {
+      if (idx > reveal) return;
+      ctx.beginPath();
+      ctx.arc(cx + pt.x * R, cy + pt.y * R, dotR, 0, Math.PI * 2);
+      ctx.fillStyle = idx < hi ? accent : accent2;
+      ctx.fill();
+    });
+    if (data.legend) {
+      ctx.fillStyle = muted;
+      ctx.font = "600 24px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText(String(data.legend).slice(0, 72), padX, contentBottom - 16);
+    }
+  } else {
+    const targetNum = Number(data.target_number || 435);
+    const p = io(t, Math.max(0.1, cueT * 0.35), Math.max(0.9, cueT + 0.8));
+    const cur = fmt(targetNum * p);
+    const prefix = String(data.prefix || "");
+    const suffix = String(data.suffix || "");
+    ctx.fillStyle = panel;
+    ctx.fillRect(padX, contentTop + 16, width - 2 * padX, contentH - 36);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(padX, contentTop + 16, width - 2 * padX, contentH - 36);
+    const bigSize = Math.max(64, Math.round(Math.min(width, height) * 0.14));
+    ctx.fillStyle = accent;
+    ctx.font = `900 ${bigSize}px Georgia, "Times New Roman", serif`;
+    ctx.fillText(`${prefix}${cur}${suffix}`, padX + 44, contentTop + bigSize + 44);
+    const subtitle = String(data.subtitle || params.narration || "").slice(0, 96);
+    ctx.fillStyle = ink;
+    ctx.font = "600 28px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(subtitle, padX + 44, contentTop + bigSize + 104);
+  }
 }
 """.strip()
 
@@ -354,7 +459,15 @@ class FakeDirectorBrain:
     def write_motion_code(self, scene: StoryboardScene, style_frame: StyleFrame) -> str:
         return DEFAULT_CANVAS_MOTION_CODE
 
-    def refine_scene(self, scene: StoryboardScene, defects: list[str], fix_notes: str) -> StoryboardScene:
+    def refine_scene(
+        self,
+        scene: StoryboardScene,
+        defects: list[str],
+        fix_notes: str,
+        *,
+        style_frame: StyleFrame | None = None,
+    ) -> StoryboardScene:
+        del style_frame
         scene.revision += 1
         if scene.kind == "code_graphics":
             # Tighten title length / layout metadata to fix wrapped headlines or clipped labels
@@ -374,78 +487,22 @@ class FakeDirectorBrain:
         return scene
 
 
-class OpenRouterDirectorBrain(FakeDirectorBrain):
-    """Live frontier director brain using `VS_OPENROUTER_MODEL` / `anthropic/claude-opus-5.5` via OpenRouter."""
-
-    API_URL = "https://openrouter.ai/api/v1/chat/completions"
-
-    def __init__(
-        self,
-        api_key: str,
-        *,
-        model_name: str = "anthropic/claude-opus-5.5",
-        http_client: httpx.Client | None = None,
-    ) -> None:
-        super().__init__(model_name=model_name)
-        self.api_key = api_key
-        self._http = http_client
-
-    def _ask_json(self, system: str, user: str) -> dict[str, Any]:
-        client = self._http or httpx.Client(timeout=120.0)
-        close_after = self._http is None
-        try:
-            resp = client.post(
-                self.API_URL,
-                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
-                json={
-                    "model": self.model_name,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
-                },
-            )
-            resp.raise_for_status()
-            return json.loads(resp.json()["choices"][0]["message"]["content"])
-        finally:
-            if close_after:
-                client.close()
-
-    def write_beat_sheet(self, spec: DirectorRunSpec, style_frame: StyleFrame) -> tuple[str, list[BeatItem]]:
-        if not self.api_key:
-            return super().write_beat_sheet(spec, style_frame)
-        system = (
-            "You are an award-winning documentary director. Return JSON {title, beats: [{beat_id, act_index, "
-            "act_mood, title, narration, scene_kind ('code_graphics'|'ai_illustration'|'licensed_archive'), "
-            "visual_intent, source_line, data_spec, depicts_real_person, licensed_media_source, reveal_cue_word}]}. "
-            "Code-drawn data graphics are the backbone; AI illustrations only for generic scenes without real people."
-        )
-        parsed = self._ask_json(
-            system, json.dumps({"brief": spec.brief, "format": spec.format, "duration_s": spec.target_duration_s})
-        )
-        title = str(parsed.get("title") or spec.brief[:56])
-        beats: list[BeatItem] = []
-        for idx, raw in enumerate(parsed.get("beats") or [], 1):
-            beats.append(
-                BeatItem(
-                    beat_id=str(raw.get("beat_id") or f"B{idx:02d}"),
-                    act_index=int(raw.get("act_index") or 1),
-                    act_mood=str(raw.get("act_mood") or "analytical"),
-                    title=str(raw.get("title") or f"Scene {idx}"),
-                    narration=str(raw.get("narration") or spec.brief),
-                    scene_kind=raw.get("scene_kind") or "code_graphics",
-                    visual_intent=str(raw.get("visual_intent") or ""),
-                    source_line=raw.get("source_line"),
-                    data_spec=raw.get("data_spec") if isinstance(raw.get("data_spec"), dict) else None,
-                    depicts_real_person=bool(raw.get("depicts_real_person", False)),
-                    licensed_media_source=raw.get("licensed_media_source"),
-                    reveal_cue_word=raw.get("reveal_cue_word"),
-                )
-            )
-        if not beats:
-            return super().write_beat_sheet(spec, style_frame)
-        return title, beats
+__all__ = [
+    "AgenticDirectorEngine",
+    "BrainError",
+    "BrainParseError",
+    "DEFAULT_CANVAS_MOTION_CODE",
+    "DirectorBrain",
+    "DirectorRunResult",
+    "FakeDirectorBrain",
+    "IndependentFactChecker",
+    "OpenRouterDirectorBrain",
+    "RealPersonVisualPolicyError",
+    "TopicGateError",
+    "director_scenes_to_storyboard",
+    "evaluate_topic_gate",
+    "parse_and_repair_json",
+]
 
 
 @dataclass
@@ -539,6 +596,14 @@ def director_scenes_to_storyboard(
     )
 
 
+def _supports_kwarg(fn: Callable[..., Any], kwarg: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return kwarg in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+
+
 class AgenticDirectorEngine:
     """Executes the full open Agentic Director production loop with live event callbacks and budget ledger."""
 
@@ -550,25 +615,67 @@ class AgenticDirectorEngine:
         fact_checker: FactCheckerProtocol | None = None,
         media_provider: PremiumGenerator | None = None,
         vision_critic: VisionCriticProtocol | None = None,
+        chromium_capture_fn: ChromiumCaptureFn | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.brain = brain
         self.fact_checker = fact_checker or IndependentFactChecker()
         self.media_provider = media_provider
         self.vision_critic = vision_critic
+        self.chromium_capture_fn = chromium_capture_fn
 
-    def _resolve_brain(self, spec: DirectorRunSpec) -> DirectorBrain:
+    def _resolve_brain(
+        self,
+        spec: DirectorRunSpec,
+        *,
+        budget: CostBudget,
+        cost_log: list[CostLogEntry],
+        run_id: str,
+    ) -> DirectorBrain:
         if self.brain is not None:
+            bind = getattr(self.brain, "bind_run_context", None)
+            if callable(bind):
+                bind(
+                    budget=budget if getattr(self.brain, "_budget", None) is None else None,
+                    cost_log=cost_log if getattr(self.brain, "_cost_log", None) is None else None,
+                    run_id=run_id,
+                )
             return self.brain
         if not spec.offline_fixture and self.settings.openrouter_api_key.strip():
-            return OpenRouterDirectorBrain(self.settings.openrouter_api_key.strip(), model_name=spec.model)
+            return OpenRouterDirectorBrain(
+                self.settings.openrouter_api_key.strip(),
+                model_name=spec.model,
+                budget=budget,
+                cost_log=cost_log,
+                run_id=run_id,
+            )
         return FakeDirectorBrain(model_name=spec.model)
 
-    def _resolve_vision_critic(self, spec: DirectorRunSpec) -> VisionCriticProtocol:
+    def _resolve_vision_critic(
+        self,
+        spec: DirectorRunSpec,
+        *,
+        budget: CostBudget,
+        cost_log: list[CostLogEntry],
+        run_id: str,
+    ) -> VisionCriticProtocol:
         if self.vision_critic is not None:
+            bind = getattr(self.vision_critic, "bind_run_context", None)
+            if callable(bind):
+                bind(
+                    budget=budget if getattr(self.vision_critic, "_budget", None) is None else None,
+                    cost_log=cost_log if getattr(self.vision_critic, "_cost_log", None) is None else None,
+                    run_id=run_id,
+                )
             return self.vision_critic
         if not spec.offline_fixture and self.settings.openrouter_api_key.strip():
-            return OpenRouterVisionCritic(self.settings.openrouter_api_key.strip(), model=spec.vision_model)
+            return OpenRouterVisionCritic(
+                self.settings.openrouter_api_key.strip(),
+                model=spec.vision_model,
+                budget=budget,
+                cost_log=cost_log,
+                run_id=run_id,
+            )
         return DeterministicVisionCritic()
 
     def run(
@@ -591,8 +698,13 @@ class AgenticDirectorEngine:
             if emit_event is not None:
                 emit_event(event_type, stage, payload)
 
-        brain = self._resolve_brain(spec)
-        critic = self._resolve_vision_critic(spec)
+        # Enforce Fable (e) & (j) voice policy up front before any paid work runs
+        voice_policy = VoicePolicyValidator(spec.voice_model, spec.voice_id)
+        log = ProductionLog(run_id=rid, model=spec.model)
+
+        brain = self._resolve_brain(spec, budget=cost_budget, cost_log=log.cost_log, run_id=rid)
+        critic = self._resolve_vision_critic(spec, budget=cost_budget, cost_log=log.cost_log, run_id=rid)
+        log.model = brain.model_name
         media = self.media_provider or resolve_media_provider(
             self.settings,
             preferences=spec.provider_preferences,
@@ -600,10 +712,6 @@ class AgenticDirectorEngine:
             allow_colab=spec.allow_colab,
             offline_fixture=spec.offline_fixture,
         )
-
-        # Enforce Fable (e) & (j) voice policy up front before any paid work runs
-        voice_policy = VoicePolicyValidator(spec.voice_model, spec.voice_id)
-        log = ProductionLog(run_id=rid, model=brain.model_name)
         log.ops_notes.append(
             f"Voice model locked to {voice_policy.voice_model} / stock voice '{voice_policy.voice_id}' "
             "(avoids free-tier 10/day quota and blocks marketplace voice clones)."
@@ -802,6 +910,7 @@ class AgenticDirectorEngine:
         _start_task("motion_graphics")
         scene_clips: dict[str, Path] = {}
         used_ssd_staging = False
+        renderers_used: set[str] = set()
         for scene in scenes:
             if scene.kind == "code_graphics":
                 code = brain.write_motion_code(scene, style_frame)
@@ -815,7 +924,11 @@ class AgenticDirectorEngine:
                 height=height,
                 fps=spec.fps,
                 local_tmp_dir=self.settings.agentic_director_local_tmp_dir,
+                renderer=self.settings.agentic_director_renderer,
+                offline_fixture=spec.offline_fixture,
+                chromium_capture_fn=self.chromium_capture_fn,
             )
+            renderers_used.add(art.renderer_kind)
             used_ssd_staging = used_ssd_staging or art.used_local_ssd_staging
             scene.review_frame_paths = [str(p) for p in art.review_frames]
             scene_clips[scene.scene_id] = art.clip_path
@@ -823,12 +936,18 @@ class AgenticDirectorEngine:
             log.ops_notes.append(
                 "External volume detected; staged temporary render files on local SSD (Fable ops lesson j)."
             )
+        if renderers_used:
+            log.ops_notes.append(f"Motion renderer(s) used: {', '.join(sorted(renderers_used))}.")
         _finish_task(
-            "motion_graphics", "render_sandboxed_motion_scenes", f"Rendered {len(scenes)} scenes without Remotion."
+            "motion_graphics",
+            "render_sandboxed_motion_scenes",
+            f"Rendered {len(scenes)} scenes without Remotion ({', '.join(sorted(renderers_used))}).",
         )
 
         # 8. Pixel Taste Checks & Bounded Regeneration / Re-Edit Loop (Item 3, Fable g)
         _start_task("pixel_review")
+        critic_takes_sheet = _supports_kwarg(critic.critique_scene, "contact_sheet_path")
+        brain_refine_takes_sf = _supports_kwarg(brain.refine_scene, "style_frame")
         for pass_num in range(1, max(1, spec.max_review_passes) + 1):
             all_review_frames: list[Path] = []
             labels: list[str] = []
@@ -844,14 +963,29 @@ class AgenticDirectorEngine:
             review_pass = VisionReviewPass(pass_number=pass_num, contact_sheet_path=str(sheet_path))
             for scene in scenes:
                 frame_paths = [Path(p) for p in scene.review_frame_paths]
-                critique = critic.critique_scene(
-                    scene=scene,
-                    pass_number=pass_num,
-                    brief=spec.brief,
-                    style_frame=style_frame,
-                    benchmark_profile=spec.benchmark_profile,
-                    frame_paths=frame_paths,
-                )
+                try:
+                    critique_kwargs: dict[str, Any] = {
+                        "scene": scene,
+                        "pass_number": pass_num,
+                        "brief": spec.brief,
+                        "style_frame": style_frame,
+                        "benchmark_profile": spec.benchmark_profile,
+                        "frame_paths": frame_paths,
+                    }
+                    if critic_takes_sheet:
+                        critique_kwargs["contact_sheet_path"] = sheet_path
+                    critique = critic.critique_scene(**critique_kwargs)
+                except BudgetCapExceeded:
+                    review_pass.budget_halted = True
+                    log.decisions.append(
+                        {
+                            "stage": "pixel_review",
+                            "pass": pass_num,
+                            "scene_id": scene.scene_id,
+                            "action": "budget_halted_critique",
+                        }
+                    )
+                    break
                 review_pass.critiques.append(critique)
                 _emit(
                     "vision.critique",
@@ -866,7 +1000,22 @@ class AgenticDirectorEngine:
                     },
                 )
                 if not critique.passed and pass_num < spec.max_review_passes:
-                    brain.refine_scene(scene, critique.defects, critique.fix_notes)
+                    try:
+                        if brain_refine_takes_sf:
+                            brain.refine_scene(scene, critique.defects, critique.fix_notes, style_frame=style_frame)
+                        else:
+                            brain.refine_scene(scene, critique.defects, critique.fix_notes)
+                    except BudgetCapExceeded:
+                        review_pass.budget_halted = True
+                        log.decisions.append(
+                            {
+                                "stage": "pixel_review",
+                                "pass": pass_num,
+                                "scene_id": scene.scene_id,
+                                "action": "budget_halted_refine",
+                            }
+                        )
+                        break
                     log.decisions.append(
                         {
                             "stage": "pixel_review",
@@ -916,6 +1065,9 @@ class AgenticDirectorEngine:
                         height=height,
                         fps=spec.fps,
                         local_tmp_dir=self.settings.agentic_director_local_tmp_dir,
+                        renderer=self.settings.agentic_director_renderer,
+                        offline_fixture=spec.offline_fixture,
+                        chromium_capture_fn=self.chromium_capture_fn,
                     )
                     scene.review_frame_paths = [str(p) for p in art.review_frames]
                     scene_clips[scene.scene_id] = art.clip_path
@@ -979,15 +1131,29 @@ class AgenticDirectorEngine:
             "color_range": master_probe["color_range"],
             "color_primaries": master_probe["color_primaries"],
         }
-        whole_review = critic.review_whole_video(
-            overview_sheet=overview_path,
-            sampled_frame_count=sampled_count,
-            transcript=full_transcript,
-            brief=spec.brief,
-            style_frame=style_frame,
-            benchmark_profile=spec.benchmark_profile,
-            probe_metrics=probe_metrics,
-        )
+        whole_review_budget_fallback = False
+        try:
+            whole_review = critic.review_whole_video(
+                overview_sheet=overview_path,
+                sampled_frame_count=sampled_count,
+                transcript=full_transcript,
+                brief=spec.brief,
+                style_frame=style_frame,
+                benchmark_profile=spec.benchmark_profile,
+                probe_metrics=probe_metrics,
+            )
+        except BudgetCapExceeded:
+            whole_review_budget_fallback = True
+            whole_review = DeterministicVisionCritic().review_whole_video(
+                overview_sheet=overview_path,
+                sampled_frame_count=sampled_count,
+                transcript=full_transcript,
+                brief=spec.brief,
+                style_frame=style_frame,
+                benchmark_profile=spec.benchmark_profile,
+                probe_metrics=probe_metrics,
+            )
+            log.decisions.append({"stage": "final_review", "action": "budget_halted_whole_video_vision"})
         log.whole_video_review = whole_review
         _emit("vision.whole_video_review", "final_review", whole_review.to_dict())
         _finish_task(
@@ -1015,6 +1181,11 @@ class AgenticDirectorEngine:
             "Provider invoice reconciliation: settled costs reflect API/list estimates "
             "until provider billing invoices close.",
         ]
+        if whole_review_budget_fallback:
+            log.not_verified.append(
+                "Final 60-frame overview multimodal LLM review was skipped due to budget cap; "
+                "numeric/probe checks ran deterministically."
+            )
         if any(c.paywalled_note for c in factcheck.claims):
             log.not_verified.append(
                 "One or more cited academic papers were paywalled and verified via secondary summaries."

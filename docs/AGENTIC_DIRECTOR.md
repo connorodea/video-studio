@@ -32,16 +32,17 @@ Brief + Format (16:9 | 9:16) + Channel/Style + Budget Cap
    │    • Gemini (`GEMINI_API_KEY` / `VS_GEMINI_API_KEY`): Gemini image models
    │    • Owner-only Colab GPU (`VS_COLAB_ENABLED` + `VS_COLAB_OWNER_TENANT_IDS`, commercial open models only, auto-disconnect)
    │    • Every paid call reserved/settled via `providers/budget.py` (`CostBudget`) with `provider_request_id` + commercial-license check
-   ├─ Sandboxed Motion Graphics (src/video_studio/agentic_director/motion_sandbox.py):
-   │    • NEVER Remotion (owner policy: build our own HTML5 Canvas / SVG / graphics renderer; Remotion imports hard-blocked)
-   │    • Zero network (`connect-src 'none'`, static sanitizer rejects fetch/XHR/WebSocket/URLs/eval/fs/child_process)
+   ├─ Sandboxed Motion Graphics (src/video_studio/agentic_director/motion_sandbox.py + _chromium_capture.py):
+   │    • NEVER Remotion (owner policy: build our own HTML5 Canvas / SVG + JS `frame(t, api)` runtime with word-cue timestamps; Remotion imports hard-blocked)
+   │    • Real frame-by-frame headless Chromium execution over CDP `--remote-debugging-pipe` -> PNG frames -> ffmpeg (`VS_AGENTIC_DIRECTOR_RENDERER=chromium|pillow|auto`, defaults to `chromium` when Playwright/Chromium is installed; Pillow remains the offline/test fallback)
+   │    • Zero network (`connect-src 'none'`, Chromium `--host-resolver-rules=MAP * ~NOTFOUND`, static sanitizer rejects fetch/XHR/WebSocket/URLs/eval/fs/child_process/`</script`)
    │    • Bounded CPU & wall timeout via `proc.run_bounded`
-   │    • Local SSD staging when workspace resides on external USB volume (`/Volumes/...`) to prevent headless Chrome hangs (Fable j)
+   │    • Local SSD staging when workspace or Playwright Chromium resides on an external USB volume (`/Volumes/...`) to prevent headless Chrome hangs (Fable j)
    ├─ Pixel Taste Checks & Bounded Retries (src/video_studio/agentic_director/vision_critic.py, Fable g):
-   │    • Half-res review frames -> labeled contact sheet -> multimodal vision critic
+   │    • Half-res review frames -> labeled contact sheet -> real `OpenRouterVisionCritic` (contact sheet + scene keyframes)
    │    • Scores: relevance, composition, legibility, consistency, pacing, hook_strength
    │    • Detects defects (overlaps, clipped_labels, wrapped_headlines, unreadable_text_on_bright_art)
-   │    • Triggers bounded regeneration / motion-code re-edit (up to 3 passes, budget-aware)
+   │    • Triggers bounded `refine_scene` -> `write_motion_code` / prompt rewrite + re-render (up to 3 passes, budget-aware)
    ├─ Multi-Act Audio Mix & Publish Master (Fable f, h):
    │    • VO chain (HPF + compression + presence EQ) + distinct music bed per story act + side-chain ducking + `apad`
    │    • Procedural zero-license SFX (sub boom on reveals, ticks, whooshes) + loudnorm -14.0 LUFS / -1.2 dBTP
@@ -108,6 +109,17 @@ Registered on `video-studio-mcp`:
 | `VS_AGENTIC_DIRECTOR_MAX_USD_BUSINESS` | `50.00` | Per-run USD cap on `business` plan |
 | `VS_AGENTIC_DIRECTOR_MAX_REVIEW_PASSES` | `3` | Maximum vision-critic fix passes |
 | `VS_AGENTIC_DIRECTOR_LOCAL_TMP_DIR` | *(auto local SSD)* | Local SSD staging dir for Chromium & temp render files |
+| `VS_AGENTIC_DIRECTOR_RENDERER` | `auto` | Motion renderer backend: `chromium` (headless Chromium frame-by-frame), `pillow` (offline/test fallback), or `auto` (`chromium` when Playwright/Chromium is installed; `pillow` for offline fixtures) |
+
+## Standalone In-Process Live Runner
+
+Run the engine directly against real providers without starting the HTTP server:
+
+```bash
+uv run python scripts/director_live_run.py \
+  --brief "Why the U.S. House has been frozen at 435 seats since 1929" \
+  --format 16:9 --duration 180 --budget 15 --out-dir ./var/director-live-run
+```
 | `VS_HIGGSFIELD_API_KEY_ID` / `HIGGSFIELD_API_KEY_ID` | `""` | Higgsfield API key ID (Nano Banana, Seedance) |
 | `VS_HIGGSFIELD_API_KEY_SECRET` / `HIGGSFIELD_API_KEY_SECRET` | `""` | Higgsfield API secret |
 | `VS_FAL_API_KEY` / `FAL_KEY` | `""` | fal.ai API key (preferred default for TTS/Whisper/Music/Images) |

@@ -402,19 +402,24 @@ def _reserve_and_settle(
         request_id, actual_usd, out_path = execute()
     except ProviderError as exc:
         if reservation is not None and budget is not None:
+            target = reservation if hasattr(reservation, "idempotency_key") else str(reservation.request_id)
             if exc.retryable:
-                budget.mark_uncertain(reservation, reason=str(exc))
+                budget.mark_uncertain(target, reason=str(exc))
             else:
-                budget.release(reservation, reason=str(exc))
+                budget.release(target, reason=str(exc))
         raise
     except Exception as exc:
         if reservation is not None and budget is not None:
-            budget.release(reservation, reason=str(exc))
+            target = reservation if hasattr(reservation, "idempotency_key") else str(reservation.request_id)
+            budget.release(target, reason=str(exc))
         raise
 
     if reservation is not None and budget is not None:
-        budget.record_request(reservation, provider_request_id=request_id, provider_meta=license_meta)
-        budget.settle(reservation, actual_usd, provider_request_id=request_id, provider_meta=license_meta)
+        if hasattr(reservation, "idempotency_key"):
+            budget.record_request(reservation, provider_request_id=request_id, provider_meta=license_meta)
+            budget.settle(reservation, actual_usd, provider_request_id=request_id, provider_meta=license_meta)
+        else:
+            budget.settle(str(reservation.request_id), actual_usd, provider_request_id=request_id)
 
     cost_log.append(
         CostLogEntry(

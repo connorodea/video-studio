@@ -2518,4 +2518,7 @@ video-studio director download <run_id> output.mp4 -o ./final.mp4 [--json]
 ```
 
 - Supports both 16:9 long-form (`1920x1080`, up to 720 s) and 9:16 shorts (`1080x1920`, up to 90 s).
+- Live `OpenRouterDirectorBrain` implements all `DirectorBrain` methods (`plan_tasks`, `design_style_frame`, `write_beat_sheet`, `write_motion_code`, `refine_scene`) with strict JSON schemas, error-guided retries, per-call `CostBudget` reservation, and sandboxed headless Chromium execution (`VS_AGENTIC_DIRECTOR_RENDERER=chromium|pillow|auto`; defaults to `chromium` when Playwright Chromium is installed, with Pillow as the offline/test fallback).
+- For standalone in-process live runs without starting the HTTP server:
+  `uv run python scripts/director_live_run.py --brief "..." --format 16:9 --duration 180 --budget 15 --out-dir ./var/director-live-run [--json]`
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error. Details: `docs/AGENTIC_DIRECTOR.md`.
