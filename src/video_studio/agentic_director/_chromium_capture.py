@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import fcntl
 import json
 import os
 import select
@@ -127,28 +128,20 @@ def capture_frames(cfg: dict[str, Any]) -> int:
     argv.append(f"--user-data-dir={user_data_dir}")
     argv.append("about:blank")
 
-    r_in, w_in = os.pipe()
-    r_out, w_out = os.pipe()
-
-    def _setup_child_fds() -> None:
-        # Single-threaded helper process: move pipes to FD 3 (read) and FD 4 (write) safely.
-        hi_in = os.dup(r_in)
-        hi_out = os.dup(w_out)
-        for fd in (r_in, w_in, r_out, w_out):
-            with contextlib.suppress(OSError):
-                os.close(fd)
-        os.dup2(hi_in, 3)
-        os.dup2(hi_out, 4)
-        os.set_inheritable(3, True)
-        os.set_inheritable(4, True)
-        os.close(hi_in)
-        os.close(hi_out)
-        os.setsid()
-
+    r_in0, w_in = os.pipe()
+    r_out, w_out0 = os.pipe()
+    # Keep the child's pipe ends above FD 4 so the shell redirect below cannot clobber them.
+    r_in = fcntl.fcntl(r_in0, fcntl.F_DUPFD, 10)
+    w_out = fcntl.fcntl(w_out0, fcntl.F_DUPFD, 10)
+    os.close(r_in0)
+    os.close(w_out0)
+    # Chromium's --remote-debugging-pipe reads FD 3 and writes FD 4. A shell redirect places them there,
+    # so no pre-exec hook is needed; start_new_session replaces setsid().
+    wrapped = ["/bin/sh", "-c", f'exec "$@" 3<&{r_in} 4>&{w_out} {r_in}<&- {w_out}>&-', "sh", *argv]
     proc = subprocess.Popen(
-        argv,
-        close_fds=False,
-        preexec_fn=_setup_child_fds,
+        wrapped,
+        pass_fds=(r_in, w_out),
+        start_new_session=True,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
