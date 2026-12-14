@@ -435,6 +435,17 @@ CLIP_SOURCING_TOOLS = {
     "clip_plan_realtime",
     "clip_plan_approve",
 }
+STYLE_FROM_URL_TOOLS = {
+    "create_template_from_url",
+    "list_templates_from_url",
+    "get_template_from_url",
+    "get_template_from_url_events",
+    "get_template_from_url_report",
+    "update_template_from_url",
+    "save_template_from_url",
+    "rerun_template_from_url",
+    "delete_template_from_url",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -478,6 +489,7 @@ TOOLS = (
     | LINK_IMPORT_TOOLS
     | STORYBOARD_TOOLS
     | CLIP_SOURCING_TOOLS
+    | STYLE_FROM_URL_TOOLS
 )
 
 

@@ -3601,6 +3601,7 @@ from video_studio.storyboard_api import router as _storyboard_router  # noqa: E4
 from video_studio.studio.drive_put import router as _drive_put_router  # noqa: E402
 from video_studio.studio_api import router as _studio_router  # noqa: E402
 from video_studio.studio_workflow_api import router as _studio_workflow_router  # noqa: E402
+from video_studio.style_from_url_api import router as _style_from_url_router  # noqa: E402
 from video_studio.team_api import router as _team_router  # noqa: E402
 from video_studio.tools_api import router as _tools_router  # noqa: E402
 from video_studio.transcript_cuts_api import build_router as _transcript_cuts_router  # noqa: E402
@@ -3627,6 +3628,7 @@ app.include_router(_characters_router)
 app.include_router(_creative_element_router)
 app.include_router(_creative_batch_router)
 app.include_router(_creative_render_router)
+app.include_router(_style_from_url_router)
 app.include_router(_custom_templates_router)
 app.include_router(_render_spec_router)
 app.include_router(_render_template_router)

@@ -753,6 +753,20 @@ The server registers **439 tools** (expanded from the original 46). Every REST r
 | `POST /v1/clips/plans/realtime` | `clip_plan_realtime` | Covered |
 | `POST /v1/clips/plans/{plan_id}/approve` | `clip_plan_approve` | Covered |
 
+### Style from URL (Custom Templates from Reference Video URLs)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `POST /v1/templates/from-url` | `create_template_from_url` | Covered |
+| `GET /v1/templates/from-url` | `list_templates_from_url` | Covered |
+| `GET /v1/templates/from-url/{style_job_id}` | `get_template_from_url` | Covered |
+| `GET /v1/templates/from-url/{style_job_id}/events` | `get_template_from_url_events` | Covered |
+| `GET /v1/templates/from-url/{style_job_id}/report` | `get_template_from_url_report` | Covered |
+| `PATCH /v1/templates/from-url/{style_job_id}` | `update_template_from_url` | Covered |
+| `POST /v1/templates/from-url/{style_job_id}/save` | `save_template_from_url` | Covered |
+| `POST /v1/templates/from-url/{style_job_id}/rerun` | `rerun_template_from_url` | Covered |
+| `DELETE /v1/templates/from-url/{style_job_id}` | `delete_template_from_url` | Covered |
+
 ### Intentionally Excluded Routes
 
 | Route family | Reason excluded from MCP |

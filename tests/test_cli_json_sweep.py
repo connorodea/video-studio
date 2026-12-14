@@ -548,6 +548,60 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             200,
             json={"template": "bold", "confidence": "high", "reason": "wins", "scores": {}},
         )
+    if path == "/v1/templates/from-url":
+        style_row = {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "job_id": "22222222-2222-4222-8222-222222222222",
+            "source_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "platform": "youtube",
+            "status": "succeeded",
+            "completeness": "full",
+            "current_stage": "preview",
+            "progress": 1.0,
+            "stages": {},
+            "template_draft": {"id": "from-url-draft", "name": "From URL Draft"},
+            "saved_template_id": None,
+        }
+        return httpx.Response(200 if method == "GET" else 202, json=[style_row] if method == "GET" else style_row)
+    if path.startswith("/v1/templates/from-url/"):
+        if path.endswith("/preview.png"):
+            return httpx.Response(200, content=b"\x89PNG\r\n\x1a\n", headers={"content-type": "image/png"})
+        if path.endswith("/sample.mp4"):
+            return httpx.Response(200, content=b"\x00\x00\x00\x18ftypmp42", headers={"content-type": "video/mp4"})
+        if path.endswith("/events"):
+            return httpx.Response(
+                200,
+                json={"id": "11111111-1111-4111-8111-111111111111", "status": "succeeded", "events": []},
+            )
+        if path.endswith("/report"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": "11111111-1111-4111-8111-111111111111",
+                    "completeness": "full",
+                    "report_markdown": "# Style Report\n",
+                    "field_citations": [],
+                },
+            )
+        if path.endswith("/save"):
+            return httpx.Response(
+                201,
+                json={
+                    "style_job_id": "11111111-1111-4111-8111-111111111111",
+                    "saved_template_id": "my-look",
+                    "template": {"id": "my-look"},
+                },
+            )
+        return httpx.Response(
+            202 if path.endswith("/rerun") else 200,
+            json={
+                "id": "11111111-1111-4111-8111-111111111111",
+                "job_id": "22222222-2222-4222-8222-222222222222",
+                "status": "succeeded",
+                "completeness": "full",
+                "template_draft": {"id": "from-url-draft", "name": "From URL Draft"},
+            },
+        )
     if path == "/v1/templates":
         tpl = {
             "id": "bold",
@@ -3609,6 +3663,46 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     ("stats", lambda f: ["stats", "--json"]),
     ("recommend", lambda f: ["recommend", "--json"]),
     ("templates", lambda f: ["templates", "--json"]),
+    (
+        "templates from-url",
+        lambda f: ["templates", "from-url", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "--json"],
+    ),
+    ("templates from-url-list", lambda f: ["templates", "from-url-list", "--json"]),
+    (
+        "templates from-url-status",
+        lambda f: ["templates", "from-url-status", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "templates from-url-report",
+        lambda f: ["templates", "from-url-report", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "templates from-url-edit",
+        lambda f: ["templates", "from-url-edit", "11111111-1111-4111-8111-111111111111", "--name", "New", "--json"],
+    ),
+    (
+        "templates from-url-save",
+        lambda f: ["templates", "from-url-save", "11111111-1111-4111-8111-111111111111", "--id", "my-look", "--json"],
+    ),
+    (
+        "templates from-url-rerun",
+        lambda f: ["templates", "from-url-rerun", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "templates from-url-preview",
+        lambda f: [
+            "templates",
+            "from-url-preview",
+            "11111111-1111-4111-8111-111111111111",
+            "--out",
+            str(f["out"] / "style-preview.png"),
+            "--json",
+        ],
+    ),
+    (
+        "templates from-url-delete",
+        lambda f: ["templates", "from-url-delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
     ("custom-templates list", lambda f: ["custom-templates", "list", "--json"]),
     ("custom-templates show", lambda f: ["custom-templates", "show", "solaris", "--json"]),
     (
