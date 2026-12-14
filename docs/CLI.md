@@ -1123,10 +1123,14 @@ video-studio voicebox delete --yes [--json]
 
 ### Billing (`billing`)
 
-Create Stripe checkout and customer portal URLs (`/v1/billing/checkout`, `/v1/billing/portal`). Prints the URL and never opens a browser when `--no-input`, `--json`, or non-TTY (pass `--open` in an interactive TTY to open in your browser):
+Inspect the live plan/top-up/license catalog, monitor render minutes and AI credit usage, buy one-time credit top-up packs, or create Polar/Stripe checkout and customer portal URLs (`/v1/billing/plans`, `/v1/billing/usage`, `/v1/billing/status`, `/v1/billing/topup`, `/v1/billing/checkout`, `/v1/billing/portal`). All subcommands support `--json` and `--format table|json|jsonl` (Whop style) and never prompt or open a browser when `--yes`, `--no-input`, `--json`, or non-TTY (pass `--open` in an interactive TTY to open in your browser):
 
 ```bash
-video-studio billing checkout --plan pro [--open] [--no-input] [--json]
+video-studio billing plans [--kind subscription|topup|license] [--interval month|year|one_time] [--url URL] [--json]
+video-studio billing usage [--month YYYY-MM] [--ledger-limit 20] [--json]
+video-studio billing topup topup_s [--open] [--yes] [--no-input] [--json]
+video-studio billing status [--json]
+video-studio billing checkout --plan creator [--interval year] [--open] [--no-input] [--json]
 video-studio billing portal [--open] [--no-input] [--json]
 ```
 
