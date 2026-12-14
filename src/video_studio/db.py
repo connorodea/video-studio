@@ -1928,6 +1928,34 @@ class LinkImport(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class StoryboardRecord(Base):
+    """Tenant-scoped Storyboard / Production Timeline planning document with approval gate."""
+
+    __tablename__ = "storyboards"
+    __table_args__ = (Index("ix_storyboards_tenant_updated", "tenant_id", "updated_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    schema_version: Mapped[str] = mapped_column(String(16), default="1", server_default="1")
+    status: Mapped[str] = mapped_column(String(32), default="awaiting_approval", server_default="awaiting_approval")
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    content_hash: Mapped[str] = mapped_column(String(64))
+    spec: Mapped[dict] = mapped_column(JSON, default=dict)
+    compiled_render_spec: Mapped[dict | None] = mapped_column(JSON)
+    approved_content_hash: Mapped[str | None] = mapped_column(String(64))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by: Mapped[str | None] = mapped_column(String(200))
+    approval_notes: Mapped[str | None] = mapped_column(Text)
+    commission_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("commissions.id", ondelete="SET NULL", name="fk_storyboards_commission_id")
+    )
+    latest_render_job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="SET NULL", name="fk_storyboards_render_job_id")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

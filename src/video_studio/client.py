@@ -5982,3 +5982,148 @@ class Client:
         r = self.http.delete(f"/v1/link-imports/{quote(str(import_id), safe='')}")
         if r.is_error:
             self._check(r)
+
+    # ---------- Storyboard / Production Timeline ----------
+
+    def storyboard_schema(self) -> dict:
+        """Fetch the published Draft 2020-12 JSON Schema for Storyboard v1 (GET /v1/schemas/storyboard/1)."""
+        return self._check(self._get("/v1/schemas/storyboard/1"))
+
+    def storyboard_validate_payload(self, spec: dict) -> dict:
+        """Validate an arbitrary storyboard payload with JSON-pointer errors (POST /v1/storyboards/validate)."""
+        return self._check(self.http.post("/v1/storyboards/validate", json=spec))
+
+    def storyboard_create(self, spec: dict) -> dict:
+        """Create a stored storyboard (POST /v1/storyboards)."""
+        return self._check(self.http.post("/v1/storyboards", json=spec))
+
+    def storyboard_draft(
+        self,
+        *,
+        title: str,
+        brief: str | None = None,
+        script: str | None = None,
+        canvas: tuple[int, int] | list[int] | None = None,
+        fps: int = 30,
+        target_duration_ms: int | None = None,
+        speaker: str = "Narrator",
+        caption_style: str = "bounce",
+        music_bpm: float = 116.0,
+        duck_to_pct: float = 25.0,
+    ) -> dict:
+        """Draft a storyboard from a brief or script (POST /v1/storyboards/draft)."""
+        body: dict[str, object] = {
+            "title": title,
+            "fps": fps,
+            "speaker": speaker,
+            "caption_style": caption_style,
+            "music_bpm": music_bpm,
+            "duck_to_pct": duck_to_pct,
+        }
+        if brief is not None:
+            body["brief"] = brief
+        if script is not None:
+            body["script"] = script
+        if canvas is not None:
+            body["canvas"] = list(canvas)
+        if target_duration_ms is not None:
+            body["target_duration_ms"] = target_duration_ms
+        return self._check(self.http.post("/v1/storyboards/draft", json=body))
+
+    def storyboard_import(
+        self,
+        content: str,
+        *,
+        fmt: str = "md",
+        title: str | None = None,
+        canvas: tuple[int, int] | list[int] | None = None,
+        fps: int = 30,
+        dry_run: bool = False,
+    ) -> dict:
+        """Import a 7-column Markdown or CSV production table into a storyboard (POST /v1/storyboards/import)."""
+        body: dict[str, object] = {
+            "format": fmt,
+            "content": content,
+            "fps": fps,
+            "dry_run": dry_run,
+        }
+        if title is not None:
+            body["title"] = title
+        if canvas is not None:
+            body["canvas"] = list(canvas)
+        return self._check(self.http.post("/v1/storyboards/import", json=body))
+
+    def storyboard_list(self, *, limit: int = 50) -> list[dict]:
+        """List this tenant's storyboards (GET /v1/storyboards)."""
+        return self._check(self._get("/v1/storyboards", params={"limit": limit}))
+
+    def storyboard_get(self, storyboard_id: str) -> dict:
+        """Fetch one storyboard by ID (GET /v1/storyboards/{storyboard_id})."""
+        return self._check(self._get(f"/v1/storyboards/{quote(str(storyboard_id), safe='')}"))
+
+    def storyboard_update(self, storyboard_id: str, patch: dict) -> dict:
+        """Update an owned storyboard (PATCH /v1/storyboards/{storyboard_id})."""
+        return self._check(self.http.patch(f"/v1/storyboards/{quote(str(storyboard_id), safe='')}", json=patch))
+
+    def storyboard_delete(self, storyboard_id: str) -> None:
+        """Delete an owned storyboard (DELETE /v1/storyboards/{storyboard_id})."""
+        r = self.http.delete(f"/v1/storyboards/{quote(str(storyboard_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def storyboard_validate(self, storyboard_id: str) -> dict:
+        """Validate a stored storyboard (POST /v1/storyboards/{storyboard_id}/validate)."""
+        return self._check(self.http.post(f"/v1/storyboards/{quote(str(storyboard_id), safe='')}/validate"))
+
+    def storyboard_approve(
+        self,
+        storyboard_id: str,
+        *,
+        notes: str = "",
+        content_hash: str | None = None,
+        approver: str | None = None,
+    ) -> dict:
+        """Approve a storyboard revision (POST /v1/storyboards/{storyboard_id}/approve)."""
+        body: dict[str, object] = {"notes": notes}
+        if content_hash is not None:
+            body["content_hash"] = content_hash
+        if approver is not None:
+            body["approver"] = approver
+        return self._check(self.http.post(f"/v1/storyboards/{quote(str(storyboard_id), safe='')}/approve", json=body))
+
+    def storyboard_compile(
+        self,
+        storyboard_id: str,
+        *,
+        seed: int = 0,
+        narration_mode: str = "espeak",
+    ) -> dict:
+        """Compile an approved storyboard into RenderSpec v1 (POST /v1/storyboards/{storyboard_id}/compile)."""
+        body = {"seed": seed, "narration_mode": narration_mode}
+        return self._check(self.http.post(f"/v1/storyboards/{quote(str(storyboard_id), safe='')}/compile", json=body))
+
+    def storyboard_render(
+        self,
+        storyboard_id: str,
+        *,
+        seed: int = 0,
+        narration_mode: str = "espeak",
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Compile an approved storyboard and queue a RenderSpec v1 job (POST /v1/storyboards/{id}/render)."""
+        body = {"seed": seed, "narration_mode": narration_mode}
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        return self._check(
+            self.http.post(
+                f"/v1/storyboards/{quote(str(storyboard_id), safe='')}/render",
+                json=body,
+                headers=headers,
+            )
+        )
+
+    def storyboard_export(self, storyboard_id: str, *, fmt: str = "md") -> str:
+        """Export a storyboard as Markdown, CSV, or JSON text (GET /v1/storyboards/{storyboard_id}/export)."""
+        r = self._get(f"/v1/storyboards/{quote(str(storyboard_id), safe='')}/export", params={"format": fmt})
+        if r.is_error:
+            self._check(r)
+        return r.text

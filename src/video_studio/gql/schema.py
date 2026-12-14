@@ -29,6 +29,7 @@ SLICES = (
     "self_avatars",
     "music",
     "link_imports",
+    "storyboards",
 )
 
 

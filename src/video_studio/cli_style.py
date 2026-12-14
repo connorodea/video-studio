@@ -72,6 +72,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "self-avatars": "CREATE",
     "longform": "CREATE",
     "music": "CREATE",
+    "storyboard": "CREATE",
     # EDIT
     "caption": "EDIT",
     "broll": "EDIT",

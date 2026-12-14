@@ -407,6 +407,21 @@ LINK_IMPORT_TOOLS = {
     "caption_link_import",
     "delete_link_import",
 }
+STORYBOARD_TOOLS = {
+    "get_storyboard_schema",
+    "create_storyboard",
+    "draft_storyboard",
+    "import_storyboard",
+    "list_storyboards",
+    "get_storyboard",
+    "update_storyboard",
+    "delete_storyboard",
+    "validate_storyboard",
+    "approve_storyboard",
+    "compile_storyboard",
+    "render_storyboard",
+    "export_storyboard",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -448,6 +463,7 @@ TOOLS = (
     | SELF_AVATAR_TOOLS
     | MUSIC_GEN_TOOLS
     | LINK_IMPORT_TOOLS
+    | STORYBOARD_TOOLS
 )
 
 

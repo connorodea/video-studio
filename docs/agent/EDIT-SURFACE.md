@@ -569,3 +569,17 @@ the model to send that caption's present words.
 | `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/provenance` | none | Reading AI-generated disclosure and provenance metadata for a self-avatar render is exposed via the CLI (`self-avatars provenance`) and MCP (`get_self_avatar_render_provenance`). |
 | `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/artifacts/{filename}` | none | Binary artifact download for a custom self-avatar render stays on the CLI (`self-avatars download`) and HTTP API. |
 | `DELETE /v1/self-avatars/{avatar_id}/renders/{render_id}` | none | Deleting one custom self-avatar render and its artifacts is driven via the CLI (`self-avatars render-delete`) and MCP (`delete_self_avatar_render`). |
+| `GET /v1/schemas/storyboard/1` | none | Published JSON Schema for Storyboard v1; exposed via CLI (`storyboard schema`) and MCP (`get_storyboard_schema`). |
+| `POST /v1/storyboards/validate` | none | Stateless storyboard validation is exposed via CLI (`storyboard validate --file`) and MCP (`validate_storyboard`). |
+| `POST /v1/storyboards/draft` | `draft_storyboard` | |
+| `POST /v1/storyboards/import` | none | Importing a 7-column Markdown or CSV table is exposed via CLI (`storyboard import`) and MCP (`import_storyboard`). |
+| `POST /v1/storyboards` | none | Direct raw storyboard JSON creation is exposed via CLI (`storyboard create`) and MCP (`create_storyboard`); conversational agents use `draft_storyboard`. |
+| `GET /v1/storyboards` | `list_storyboards` | |
+| `GET /v1/storyboards/{storyboard_id}` | `get_storyboard` | |
+| `PATCH /v1/storyboards/{storyboard_id}` | none | Editing raw storyboard specs is exposed via CLI and MCP (`update_storyboard`). |
+| `DELETE /v1/storyboards/{storyboard_id}` | none | Deleting a storyboard stays on the CLI (`storyboard delete`) and MCP (`delete_storyboard`). |
+| `POST /v1/storyboards/{storyboard_id}/validate` | `validate_storyboard` | |
+| `POST /v1/storyboards/{storyboard_id}/approve` | none | Human editorial approval stays with the user via CLI (`storyboard approve`) or API so agents cannot self-approve storyboards. |
+| `POST /v1/storyboards/{storyboard_id}/compile` | `compile_storyboard` | |
+| `POST /v1/storyboards/{storyboard_id}/render` | `render_storyboard` | |
+| `GET /v1/storyboards/{storyboard_id}/export` | none | Exporting 7-column Markdown/CSV/JSON tables is exposed via CLI (`storyboard export`) and MCP (`export_storyboard`). |

@@ -3237,6 +3237,69 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             return httpx.Response(204)
         return httpx.Response(200, json=li_item)
 
+    if path == "/v1/schemas/storyboard/1":
+        return httpx.Response(
+            200, json={"$schema": "https://json-schema.org/draft/2020-12/schema", "schema_version": "1"}
+        )
+
+    if path == "/v1/storyboards" or path.startswith("/v1/storyboards/"):
+        sb_id = "11111111-1111-4111-8111-111111111111"
+        sb_obj = {
+            "id": sb_id,
+            "title": "Solis Mini Launch",
+            "schema_version": "1",
+            "status": "approved",
+            "revision": 1,
+            "content_hash": "a" * 64,
+            "approved": True,
+            "approved_content_hash": "a" * 64,
+            "approved_at": "2026-12-13T00:00:00Z",
+            "approved_by": "tenant",
+            "approval_notes": "ok",
+            "latest_render_job_id": None,
+            "storyboard": {
+                "schema_version": "1",
+                "title": "Solis Mini Launch",
+                "canvas": [1080, 1920],
+                "fps": 30,
+                "target_duration_ms": 4000,
+                "scenes": [],
+            },
+            "compiled_render_spec": None,
+            "created_at": "2026-12-13T00:00:00Z",
+            "updated_at": "2026-12-13T00:00:00Z",
+        }
+        if path == "/v1/storyboards":
+            return httpx.Response(201 if method == "POST" else 200, json=sb_obj if method == "POST" else [sb_obj])
+        if path in ("/v1/storyboards/draft", "/v1/storyboards/import"):
+            return httpx.Response(201, json=sb_obj)
+        if path == "/v1/storyboards/validate" or path.endswith("/validate"):
+            return httpx.Response(200, json={"valid": True, "schema_version": "1", "errors": [], "warnings": []})
+        if path.endswith("/approve"):
+            return httpx.Response(200, json=sb_obj)
+        if path.endswith("/compile"):
+            return httpx.Response(
+                200,
+                json={
+                    "storyboard_id": sb_id,
+                    "revision": 1,
+                    "content_hash": "a" * 64,
+                    "render_spec": {"schema_version": "1", "tracks": []},
+                    "render_spec_valid": True,
+                    "warnings": [],
+                },
+            )
+        if path.endswith("/render"):
+            return httpx.Response(
+                202,
+                json={"storyboard_id": sb_id, "revision": 1, "content_hash": "a" * 64, "render_job": job_obj},
+            )
+        if path.endswith("/export"):
+            return httpx.Response(200, text="# Solis Mini Launch\n\n| Scene ID | Timecode |\n| --- | --- |\n")
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json=sb_obj)
+
     # Fallback for any other JSON route
     # Voice Studio (VS-10-006)
     vs_voice = {
@@ -5214,6 +5277,38 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         "link-imports delete",
         lambda _f: ["link-imports", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
     ),
+    ("storyboard create", lambda f: ["storyboard", "create", str(f["json_obj"]), "--json"]),
+    (
+        "storyboard draft",
+        lambda _f: [
+            "storyboard",
+            "draft",
+            "--title",
+            "Solis Mini",
+            "--brief",
+            "Compact solar lantern launch.",
+            "--json",
+        ],
+    ),
+    ("storyboard import", lambda f: ["storyboard", "import", str(f["topics"]), "--json"]),
+    ("storyboard list", lambda _f: ["storyboard", "list", "--json"]),
+    ("storyboard show", lambda _f: ["storyboard", "show", "11111111-1111-4111-8111-111111111111", "--json"]),
+    ("storyboard validate", lambda _f: ["storyboard", "validate", "11111111-1111-4111-8111-111111111111", "--json"]),
+    (
+        "storyboard approve",
+        lambda _f: ["storyboard", "approve", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    ("storyboard compile", lambda _f: ["storyboard", "compile", "11111111-1111-4111-8111-111111111111", "--json"]),
+    (
+        "storyboard render",
+        lambda _f: ["storyboard", "render", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    ("storyboard export", lambda _f: ["storyboard", "export", "11111111-1111-4111-8111-111111111111", "--json"]),
+    (
+        "storyboard delete",
+        lambda _f: ["storyboard", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    ("storyboard schema", lambda _f: ["storyboard", "schema", "--json"]),
 ]
 
 

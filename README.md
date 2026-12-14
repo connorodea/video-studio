@@ -208,6 +208,7 @@ uv run video-studio motion-graphics templates --json        # animated text/diag
 uv run video-studio intel trends suggest "woodworking tips" --json  # official-API trend/topic research & outliers: trends | outliers | reference | quota | youtube-key (docs/INTEL.md)
 uv run video-studio longform policy --json                          # long-form 16:9 jobs (orientation & plan limits per docs/DECISIONS.md): policy | templates | validate | create | list | show | cancel | verify | download
 uv run video-studio self-avatars consent-template --json      # custom avatar of yourself (recorded video + recorded consent, deletion on request): consent-template | create | list | show | update | delete | consent | media | render | renders | render-show | provenance | download | render-delete
+uv run video-studio storyboard draft --title "Launch" --brief "Pocket lantern." --json  # storyboard / production timeline: create | draft | import | list | show | validate | approve | compile | render | export | delete | schema (docs/STORYBOARD.md)
 uv run video-studio commissioning list                   # video concepts to review and approve (Spectanda)
 uv run video-studio styles                                # video types and AI models; styles show | make-like
 uv run video-studio visual-styles list --json             # per-job visual style presets & fal.ai model tiers: list | tiers | show | create | update | delete

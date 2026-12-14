@@ -42,6 +42,7 @@ def test_every_slice_is_mounted_on_the_root_types():
         "self_avatars",
         "music",
         "link_imports",
+        "storyboards",
     )
     sdl = str(build_schema())
     queries = _root_fields(sdl, "Query")
@@ -99,6 +100,8 @@ def test_every_slice_is_mounted_on_the_root_types():
         "linkImports",
         "linkImport",
         "linkImportProvenance",
+        "storyboard",
+        "storyboards",
     } <= queries
     mutations = _root_fields(sdl, "Mutation")
     assert {
@@ -148,6 +151,10 @@ def test_every_slice_is_mounted_on_the_root_types():
         "createLinkImport",
         "captionLinkImport",
         "deleteLinkImport",
+        "draftStoryboard",
+        "approveStoryboard",
+        "compileStoryboard",
+        "deleteStoryboard",
     } <= mutations
 
 

@@ -50,6 +50,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "catalog",
     "renders",
     "render_templates",
+    "storyboard",
     "budget",
     "auth",
     "team",

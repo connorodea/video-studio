@@ -719,6 +719,24 @@ The server registers **439 tools** (expanded from the original 46). Every REST r
 | `POST /v1/link-imports/{import_id}/caption` | `caption_link_import` | Covered |
 | `DELETE /v1/link-imports/{import_id}` | `delete_link_import` | Covered |
 
+### Storyboard / Production Timeline
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/schemas/storyboard/1` | `get_storyboard_schema` | Covered |
+| `POST /v1/storyboards` | `create_storyboard` | Covered |
+| `POST /v1/storyboards/draft` | `draft_storyboard` | Covered |
+| `POST /v1/storyboards/import` | `import_storyboard` | Covered |
+| `GET /v1/storyboards` | `list_storyboards` | Covered |
+| `GET /v1/storyboards/{storyboard_id}` | `get_storyboard` | Covered |
+| `PATCH /v1/storyboards/{storyboard_id}` | `update_storyboard` | Covered |
+| `DELETE /v1/storyboards/{storyboard_id}` | `delete_storyboard` | Covered |
+| `POST /v1/storyboards/validate`, `POST /v1/storyboards/{storyboard_id}/validate` | `validate_storyboard` | Covered |
+| `POST /v1/storyboards/{storyboard_id}/approve` | `approve_storyboard` | Covered |
+| `POST /v1/storyboards/{storyboard_id}/compile` | `compile_storyboard` | Covered |
+| `POST /v1/storyboards/{storyboard_id}/render` | `render_storyboard` | Covered |
+| `GET /v1/storyboards/{storyboard_id}/export` | `export_storyboard` | Covered |
+
 ### Intentionally Excluded Routes
 
 | Route family | Reason excluded from MCP |
