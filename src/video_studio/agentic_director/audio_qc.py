@@ -13,7 +13,6 @@ Implements Fable 5.2 learnings (d), (e), and (f):
 
 from __future__ import annotations
 
-import json
 import math
 import re
 import struct
@@ -22,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from video_studio import proc
+from video_studio import audio_polish, proc
 from video_studio.agentic_director.models import AudioQCReport, SceneAudioQC, StoryboardScene
 
 TARGET_WPM_MIN = 132.0
@@ -30,7 +29,7 @@ TARGET_WPM_MAX = 158.0
 TARGET_WPM_MID = 145.0
 MAX_STRETCH_DELTA = 0.13  # max +-13% pitch-preserving time-stretch
 SCENE_TARGET_LUFS = -17.0
-MASTER_TARGET_LUFS = -14.0
+MASTER_TARGET_LUFS = audio_polish.DEFAULT_TARGET_LUFS
 MASTER_TARGET_DBTP = -1.2
 SAMPLE_RATE = 48000
 
@@ -276,31 +275,20 @@ def synthesize_act_music_bed(
 
 
 def measure_loudness(audio_path: Path, *, timeout_s: float = 60.0) -> tuple[float | None, float | None]:
-    """Measure integrated LUFS and true peak (dBTP) using ffmpeg loudnorm print_format=json."""
-    cmd = [
-        "ffmpeg",
-        "-hide_banner",
-        "-i",
-        str(audio_path),
-        "-af",
-        "loudnorm=I=-14:TP=-1.2:LRA=11:print_format=json",
-        "-f",
-        "null",
-        "-",
-    ]
-    res = proc.run_bounded(cmd, timeout=timeout_s, cpu_limit=True, text=True)
-    match = re.search(r"\{\s*\"input_i\".*?\}", res.stderr, re.DOTALL)
-    if not match:
-        return None, None
+    """Measure integrated LUFS and true peak (dBTP) via the shared ``video_studio.audio_polish`` engine."""
     try:
-        payload = json.loads(match.group(0))
-        lufs = float(payload["input_i"])
-        peak = float(payload["input_tp"])
-        if math.isfinite(lufs) and math.isfinite(peak):
-            return round(lufs, 2), round(peak, 2)
-    except (ValueError, KeyError, TypeError):
+        measured = audio_polish.measure_loudness(
+            audio_path,
+            target_i=MASTER_TARGET_LUFS,
+            target_tp=MASTER_TARGET_DBTP,
+            target_lra=audio_polish.DEFAULT_TARGET_LRA,
+            timeout_s=max(1, int(math.ceil(timeout_s))),
+        )
+    except audio_polish.AudioPolishError:
         return None, None
-    return None, None
+    if measured.is_silent:
+        return None, None
+    return round(measured.input_i, 2), round(measured.input_tp, 2)
 
 
 def normalize_scene_audio(
@@ -327,13 +315,12 @@ def normalize_scene_audio(
     new_duration = round(raw_duration_s / stretch, 4)
 
     out_wav.parent.mkdir(parents=True, exist_ok=True)
+    paced_wav = out_wav.with_name(f"{out_wav.stem}.paced{out_wav.suffix}")
     filters = [
         "silenceremove=start_periods=1:start_silence=0.05:start_threshold=-55dB",
     ]
     if abs(stretch - 1.0) > 1e-4:
         filters.append(f"atempo={stretch:.4f}")
-    filters.append(f"loudnorm=I={SCENE_TARGET_LUFS}:TP=-1.5:LRA=7")
-    filters.append("alimiter=limit=0.95")
 
     cmd = [
         "ffmpeg",
@@ -348,13 +335,26 @@ def normalize_scene_audio(
         "1",
         "-c:a",
         "pcm_s16le",
-        str(out_wav),
+        str(paced_wav),
     ]
     res = proc.run_bounded(cmd, timeout=timeout_s, cpu_limit=True, text=True)
-    if res.returncode != 0 or not out_wav.is_file():
+    if res.returncode != 0 or not paced_wav.is_file():
         raise RuntimeError(f"Scene audio QC ffmpeg failed for {scene.scene_id}: {res.stderr[-300:]}")
 
-    measured_lufs, _ = measure_loudness(out_wav, timeout_s=timeout_s)
+    try:
+        norm_result = audio_polish.normalize_loudness(
+            paced_wav,
+            out_wav,
+            target_i=SCENE_TARGET_LUFS,
+            target_tp=-1.5,
+            target_lra=7.0,
+            sample_rate=SAMPLE_RATE,
+            timeout_s=max(1, int(math.ceil(timeout_s))),
+        )
+    finally:
+        paced_wav.unlink(missing_ok=True)
+
+    measured_lufs = None if norm_result.after.is_silent else round(norm_result.after.input_i, 2)
     qc = SceneAudioQC(
         scene_id=scene.scene_id,
         raw_wpm=round(raw_wpm, 2),
@@ -483,9 +483,11 @@ def mix_master_audio(
     if res.returncode != 0:
         raise RuntimeError(f"Music concat failed: {res.stderr[-300:]}")
 
-    # 3. Synthesize one procedural SFX accent and mix VO bus + side-chain ducked music (with apad!) + SFX + loudnorm
+    # 3. Synthesize one procedural SFX accent and mix VO bus + side-chain ducked music (with apad!) + SFX,
+    # then run final EBU R128 loudness normalization via the shared ``video_studio.audio_polish`` engine.
     sfx_boom = synthesize_procedural_sfx("sub_boom", work_dir / "sfx_boom.wav")
     first_delay_ms = int(round((sfx_cues[0]["at_s"] if sfx_cues else 0.1) * 1000))
+    pre_norm_wav = work_dir / "master_pre_norm.wav"
 
     # VO chain (HPF 80Hz, 2.5:1 comp, presence EQ) + apad so sidechaincompress NEVER terminates music early!
     filter_complex = (
@@ -495,7 +497,6 @@ def mix_master_audio(
         f"[mus_bed][vo_sc]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=250[mus_duck];"
         f"[2:a]aformat=channel_layouts=stereo,adelay={first_delay_ms}|{first_delay_ms},volume=-10dB[sfx_in];"
         f"[vo_mix][mus_duck][sfx_in]amix=inputs=3:duration=first:normalize=0,"
-        f"loudnorm=I={MASTER_TARGET_LUFS}:TP={MASTER_TARGET_DBTP}:LRA=7,"
         f"atrim=duration={total_dur:.3f}[outa]"
     )
     res = proc.run_bounded(
@@ -518,16 +519,26 @@ def mix_master_audio(
             "2",
             "-c:a",
             "pcm_s16le",
-            str(out_master_wav),
+            str(pre_norm_wav),
         ],
         timeout=timeout_s,
         cpu_limit=True,
         text=True,
     )
-    if res.returncode != 0 or not out_master_wav.is_file():
+    if res.returncode != 0 or not pre_norm_wav.is_file():
         raise RuntimeError(f"Master audio mix failed: {res.stderr[-400:]}")
 
-    master_lufs, master_peak = measure_loudness(out_master_wav, timeout_s=timeout_s)
+    norm_result = audio_polish.normalize_loudness(
+        pre_norm_wav,
+        out_master_wav,
+        target_i=MASTER_TARGET_LUFS,
+        target_tp=MASTER_TARGET_DBTP,
+        target_lra=7.0,
+        sample_rate=SAMPLE_RATE,
+        timeout_s=max(1, int(math.ceil(timeout_s))),
+    )
+    master_lufs = None if norm_result.after.is_silent else round(norm_result.after.input_i, 2)
+    master_peak = None if norm_result.after.is_silent else round(norm_result.after.input_tp, 2)
     report = AudioQCReport(
         voice_model=voice_model,
         voice_id=voice_id,

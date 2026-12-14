@@ -123,3 +123,42 @@ def test_channel_studio_episode_converts_to_canonical_storyboard():
     assert len(sb.scenes) == 2
     _, res = validate_storyboard_payload(sb.model_dump(mode="json"))
     assert res.valid, res.errors
+
+
+def test_agentic_director_scenes_convert_to_canonical_storyboard():
+    from video_studio.agentic_director import StoryboardScene, director_scenes_to_storyboard
+
+    scenes = [
+        StoryboardScene(
+            scene_id="S01",
+            beat_id="B01",
+            act_index=1,
+            act_mood="curious",
+            kind="code_graphics",
+            title="The 435 Seat Freeze",
+            narration_text="In 1929 Congress capped the House of Representatives at 435 seats.",
+            target_duration_s=4.5,
+            visual_prompt="Animated chart showing House seat count flatlining at 435",
+        ),
+        StoryboardScene(
+            scene_id="S02",
+            beat_id="B02",
+            act_index=2,
+            act_mood="analytical",
+            kind="ai_illustration",
+            title="Population Surge",
+            narration_text="Since then the U.S. population nearly tripled while seats stood still.",
+            target_duration_s=5.5,
+            ai_generated=True,
+            ai_badge_text="ILLUSTRATION · AI-GENERATED",
+            visual_prompt="Editorial engraving of crowded capitol chamber",
+        ),
+    ]
+    sb = director_scenes_to_storyboard(scenes, title="Why 435 Seats", format="16:9", narrator="Charon")
+    assert isinstance(sb, Storyboard)
+    assert sb.canvas == (1920, 1080)
+    assert sb.target_duration_ms == 10_000
+    assert len(sb.scenes) == 2
+    assert sb.provenance.source == "agentic_director"
+    _, res = validate_storyboard_payload(sb.model_dump(mode="json"))
+    assert res.valid, res.errors

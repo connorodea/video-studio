@@ -359,6 +359,7 @@ class ProductionLog:
     factcheck: FactCheckReport | None = None
     style_frame: StyleFrame | None = None
     scenes: list[StoryboardScene] = field(default_factory=list)
+    canonical_storyboard: dict[str, Any] | None = None
     audio_qc: AudioQCReport | None = None
     vision_passes: list[VisionReviewPass] = field(default_factory=list)
     whole_video_review: WholeVideoReview | None = None
@@ -380,6 +381,7 @@ class ProductionLog:
             "factcheck": self.factcheck.to_dict() if self.factcheck else None,
             "style_frame": self.style_frame.to_dict() if self.style_frame else None,
             "scenes": [s.to_dict() for s in self.scenes],
+            "canonical_storyboard": self.canonical_storyboard,
             "audio_qc": self.audio_qc.to_dict() if self.audio_qc else None,
             "vision_passes": [p.to_dict() for p in self.vision_passes],
             "whole_video_review": self.whole_video_review.to_dict() if self.whole_video_review else None,

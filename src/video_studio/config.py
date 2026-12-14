@@ -168,10 +168,6 @@ class Settings(BaseSettings):
     higgsfield_api_key_id: str = Field(default="", repr=False)
     higgsfield_api_key_secret: str = Field(default="", repr=False)
     gemini_api_key: str = Field(default="", repr=False)
-    # Owner-only Google Colab GPU backend (hard-gated OFF by default; never multi-tenant serving).
-    colab_enabled: bool = False
-    colab_owner_tenant_ids: frozenset[UUID] = Field(default_factory=frozenset)
-    colab_endpoint_url: str = ""
     # Unset selects private headless Resolve for full-length composed masters.
     resolve_enabled: bool | None = Field(default=None, validation_alias=AliasChoices("VS_RESOLVE", "vs_resolve"))
     # Conversational agent (docs/AGENT.md). Off unless VS_AGENT_ENABLED=true and a key is set; both are the operator's
@@ -410,6 +406,7 @@ class Settings(BaseSettings):
     # Owner/internal-only Google Colab GPU compute backend (NEVER a multi-tenant serving backend for paying customers).
     colab_enabled: bool = False
     colab_owner_tenant_ids: frozenset[UUID] = Field(default_factory=frozenset)
+    colab_endpoint_url: str = ""
     colab_mcp_url: str = ""
     colab_default_gpu: Literal["T4", "L4", "A100", "H100"] = "L4"
     colab_max_compute_units_per_job: float = Field(default=50.0, gt=0, le=1000.0)

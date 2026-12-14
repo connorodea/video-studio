@@ -5978,3 +5978,49 @@ Responses: `200` — approved `ClipPlanOut`; `401` — unauthorized; `404` — u
 Reject a clip-sourced storyboard draft at the human review gate with reviewer notes.
 
 Responses: `200` — rejected `ClipPlanOut`; `401` — unauthorized; `404` — unknown or cross-tenant plan; `409` — already decided.
+
+## Agentic Director
+
+Open-loop frontier-model production mode (`docs/AGENTIC_DIRECTOR.md`) supporting 16:9 long-form (up to 720 s) and 9:16 shorts (up to 90 s) with topic/cutoff gate, pre-narration independent fact-check, canonical storyboard generation, sandboxed HTML5 Canvas motion graphics (never Remotion), swappable commercial-licensed providers, shared EBU R128 loudness & multi-act ducked mix, pixel vision critic, TV-range `yuv420p` `bt709` publish kit, and human approval gate.
+
+### `POST /v1/director/runs`
+
+Start an Agentic Director production run under the tenant's plan USD spend cap and pause at `awaiting_approval` for human review.
+
+Responses: `201` — `DirectorRunOut`; `401` — unauthorized; `402`/`422` — budget or validation error.
+
+### `GET /v1/director/runs`
+
+List Agentic Director production runs owned by the authenticated tenant (optional `status` and `limit` query filters).
+
+Responses: `200` — list of `DirectorRunOut`; `401` — unauthorized.
+
+### `GET /v1/director/runs/{run_id}`
+
+Inspect one Agentic Director run's status, dynamic task list, style frame, spend, and publish-kit artifact manifest.
+
+Responses: `200` — `DirectorRunOut`; `401` — unauthorized; `404` — unknown or cross-tenant run.
+
+### `GET /v1/director/runs/{run_id}/events`
+
+Read append-only live production events for a run as JSON (`?after=<seq>&limit=<n>`) or Server-Sent Events (`?stream=true`).
+
+Responses: `200` — event list or `text/event-stream`; `401` — unauthorized; `404` — unknown or cross-tenant run.
+
+### `GET /v1/director/runs/{run_id}/log`
+
+Fetch the full structured production log (`topic_gate`, `factcheck`, `canonical_storyboard`, `audio_qc`, `vision_passes`, `publish_kit`, `cost_log`, `not_verified`).
+
+Responses: `200` — JSON production log object; `401` — unauthorized; `404` — unknown or cross-tenant run.
+
+### `POST /v1/director/runs/{run_id}/approve`
+
+Record a human review decision (`approve`, `reject`, or `revise` with optional `note` and `revision_instructions`) for a run paused at `awaiting_approval`.
+
+Responses: `200` — updated `DirectorRunOut`; `401` — unauthorized; `404` — unknown or cross-tenant run; `409` — invalid status transition; `422` — validation error.
+
+### `GET /v1/director/runs/{run_id}/files/{filename}`
+
+Download a single publish-kit artifact (`output.mp4`, `thumbnail.png`, `captions.srt`, `SOURCES.md`, `storyboard.json`, etc.) for a tenant-owned run.
+
+Responses: `200` — binary file stream; `401` — unauthorized; `404` — unknown run, cross-tenant run, or missing artifact.

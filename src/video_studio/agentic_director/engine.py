@@ -476,6 +476,69 @@ def _enforce_real_person_media_policy(scene: StoryboardScene) -> None:
             )
 
 
+def director_scenes_to_storyboard(
+    scenes: list[StoryboardScene],
+    *,
+    title: str,
+    format: str = "16:9",
+    fps: int = 30,
+    narrator: str = "Narrator",
+) -> Any:
+    """Convert Agentic Director scenes into the ONE canonical ``video_studio.storyboard.Storyboard`` model."""
+    from video_studio.storyboard import (
+        AssetRef,
+        DialogueLine,
+        MotionSpec,
+        OverlaySpec,
+        Scene,
+        Storyboard,
+        StoryboardProvenance,
+        TransitionOut,
+        VisualSpec,
+    )
+
+    if not scenes:
+        raise ValueError("director run produced no scenes to convert into a storyboard")
+
+    canvas = (1080, 1920) if format == "9:16" else (1920, 1080)
+    canonical_scenes: list[Scene] = []
+    cursor_ms = 0
+    for idx, sc in enumerate(scenes, start=1):
+        dur_ms = max(500, int(round(float(sc.target_duration_s) * 1000)))
+        start_ms = cursor_ms
+        end_ms = cursor_ms + dur_ms
+        cursor_ms = end_ms
+        prompt = (sc.visual_prompt or sc.title or sc.narration_text or f"Scene {idx}").strip()[:1000]
+        narration = (sc.narration_text or sc.title or f"Scene {idx}").strip()[:500]
+        overlays: list[OverlaySpec] = []
+        if sc.title:
+            overlays.append(OverlaySpec(type="accent_tag", text=sc.title.strip()[:72], position="top"))
+        if sc.ai_badge_text:
+            overlays.append(OverlaySpec(type="callout", text=sc.ai_badge_text.strip()[:72], position="top"))
+        canonical_scenes.append(
+            Scene(
+                scene_id=f"SC-{idx:02d}",
+                start_ms=start_ms,
+                end_ms=end_ms,
+                dialogue=[DialogueLine(speaker=(narrator or "Narrator")[:120], text=narration)],
+                visual=VisualSpec(
+                    asset_ref=AssetRef(generate_prompt=prompt),
+                    motion=MotionSpec(type="zoom_in" if sc.kind != "code_graphics" else "none"),
+                ),
+                overlays=overlays,
+                transition_out=TransitionOut(type="cross_fade", duration_ms=250),
+            )
+        )
+    return Storyboard(
+        title=(title or "Agentic Director Storyboard").strip()[:200],
+        canvas=canvas,
+        fps=fps,
+        target_duration_ms=cursor_ms,
+        scenes=canonical_scenes,
+        provenance=StoryboardProvenance(source="agentic_director", generator="director_scenes_to_storyboard"),
+    )
+
+
 class AgenticDirectorEngine:
     """Executes the full open Agentic Director production loop with live event callbacks and budget ledger."""
 
@@ -652,6 +715,15 @@ class AgenticDirectorEngine:
             _enforce_real_person_media_policy(scene)
             scenes.append(scene)
         log.scenes = scenes
+        canonical_sb = director_scenes_to_storyboard(
+            scenes,
+            title=title or spec.brief[:120],
+            format=spec.format,
+            narrator=spec.voice_id or "Narrator",
+        )
+        canonical_sb_dict = canonical_sb.model_dump(mode="json")
+        log.canonical_storyboard = canonical_sb_dict
+        (output_dir / "storyboard.json").write_text(json.dumps(canonical_sb_dict, indent=2), encoding="utf-8")
         _finish_task("storyboard", "build_storyboard", f"Built {len(scenes)} scenes ({width}x{height} {spec.format}).")
 
         # 6. Per-Scene Narration, Whisper Word Timestamps & Audio QC (Fable d, e, f)

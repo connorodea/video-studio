@@ -251,6 +251,7 @@ uv run video-studio scorecard show <job_id> --json        # quality scorecard & 
 uv run video-studio sources list --json                   # approved web/feed research sources, claim verification & originality checks: fetch | list | show | delete | verify-claims | check-originality
 uv run video-studio researched-scripts list --json        # cited researched scripts for general science/psychology topics: generate | rubric | list | show | render | delete
 uv run video-studio illustrated styles --json             # 16:9 illustrated explainers: styles | style | plan | validate | character-check | contact-sheet | render | list | show
+uv run video-studio director list --json                  # Agentic Director open-loop production mode: run | list | status | log | approve | download (docs/AGENTIC_DIRECTOR.md)
 uv run video-studio gallery list --json                   # first-party example gallery & tenant remixes: list | show | poster | video | use | remix
 uv run video-studio style-bible list                      # versioned style bibles: create | list | show | edit | use | delete
 uv run video-studio film styles                           # no-voiceover animated films: styles | style-test | ideas | plan | approve | render | export (docs/FILM_WORKFLOW.md)

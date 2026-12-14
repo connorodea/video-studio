@@ -3,6 +3,7 @@ sandboxed code-drawn motion graphics (no Remotion), per-scene audio QC, pixel vi
 and publish-grade master kit.
 """
 
+from video_studio.agentic_director.engine import director_scenes_to_storyboard
 from video_studio.agentic_director.models import (
     AudioQCReport,
     BeatItem,
@@ -41,4 +42,5 @@ __all__ = [
     "TopicGateResult",
     "VisionReviewPass",
     "WholeVideoReview",
+    "director_scenes_to_storyboard",
 ]

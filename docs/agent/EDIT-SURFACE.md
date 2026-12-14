@@ -699,3 +699,10 @@ the model to send that caption's present words.
 | `POST /v1/colab/jobs/comfyui-video` | none | Running a ComfyUI video job on owner-only Colab GPU compute is exposed via the CLI (`colab comfyui-video`). |
 | `POST /v1/colab/jobs/blender-render` | none | Running a Blender render job on owner-only Colab GPU compute is exposed via the CLI (`colab blender-render`). |
 | `POST /v1/colab/sessions/{session_id}/disconnect` | none | Disconnecting and deleting a Colab GPU session is exposed via the CLI (`colab disconnect`) and MCP (`colab_disconnect_session`). |
+| `POST /v1/director/runs` | none | Starting an Agentic Director production run with per-plan spend cap is exposed via the CLI (`director run`) and MCP (`director_run`). |
+| `GET /v1/director/runs` | none | Listing tenant Agentic Director runs is exposed via the CLI (`director list`) and MCP (`list_director_runs`). |
+| `GET /v1/director/runs/{run_id}` | none | Inspecting one Agentic Director run's status, task list, and budget is exposed via the CLI (`director status`) and MCP (`director_status`). |
+| `GET /v1/director/runs/{run_id}/events` | none | Streaming or cursor-polling Agentic Director run events is exposed via the CLI (`director status --events`) and MCP (`director_events`). |
+| `GET /v1/director/runs/{run_id}/log` | none | Inspecting one Agentic Director run's full production log (factcheck, critiques, costs, not_verified) is exposed via the CLI (`director log`) and MCP (`director_log`). |
+| `POST /v1/director/runs/{run_id}/approve` | none | Human editorial approval, rejection, or revision of an Agentic Director run stays with the user via the CLI (`director approve`) and MCP (`director_approve`). |
+| `GET /v1/director/runs/{run_id}/files/{filename}` | none | Binary publish-kit artifact download stays on the CLI (`director download`) and HTTP API. |
