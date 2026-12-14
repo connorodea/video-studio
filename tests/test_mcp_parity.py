@@ -955,6 +955,24 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("delete_reference_profile", {}, "profile_id"),
         ("analyze_reference_format", {}, "reference_profile_id"),
         ("get_format_profile", {}, "profile_id"),
+        (
+            "rank_opportunities",
+            {
+                "candidates": [
+                    {
+                        "topic": "x",
+                        "original_angle": "y",
+                        "format": "f",
+                        "views": 1,
+                        "age_days": 1,
+                        "channel_subscribers": 100,
+                    }
+                ]
+            },
+            "channel_id",
+        ),
+        ("get_opportunity_report", {}, "report_id"),
+        ("delete_opportunity_report", {}, "report_id"),
         # Multi-speaker dialogues (VS-10-011)
         ("get_dialogue", {}, "dialogue_id"),
         ("update_dialogue", {"title": "Updated"}, "dialogue_id"),
@@ -1104,6 +1122,9 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("generate_channel_studio_packaging", {}, "episode_id"),
         ("edit_channel_studio_thumbnail_region", {"instruction": "brighten leg"}, "episode_id"),
         ("colab_disconnect_session", {}, "session_id"),
+        ("get_researched_script", {}, "run_id"),
+        ("delete_researched_script", {}, "run_id"),
+        ("render_researched_script", {}, "run_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

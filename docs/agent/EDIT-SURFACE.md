@@ -381,6 +381,12 @@ the model to send that caption's present words.
 | `GET /v1/analytics/posts` | none | Per-post analytics across YouTube, TikTok, and Instagram are exposed via the CLI (`post-analytics stats`) and MCP (`get_post_analytics`). |
 | `GET /v1/analytics/posts/{publication_id}` | none | Single-publication analytics breakdown is exposed via the CLI (`post-analytics show`) and MCP (`get_publication_analytics`). |
 | `POST /v1/analytics/posts/sync` | none | Approval-gated live platform analytics sync is driven via the CLI (`post-analytics sync`) and MCP (`sync_post_analytics`). |
+| `GET /v1/analytics/youtube` | `list_youtube_analytics` | |
+| `GET /v1/analytics/youtube/summary` | `get_youtube_analytics_summary` | |
+| `GET /v1/analytics/youtube/definitions` | `get_youtube_analytics_definitions` | |
+| `GET /v1/analytics/youtube/jobs/{job_id}` | `get_youtube_job_analytics` | |
+| `GET /v1/analytics/youtube/records/{record_id}` | `get_youtube_analytics_record` | |
+| `POST /v1/analytics/youtube/ingest` | none | Approval-gated live YouTube Analytics API v2 ingestion is driven via the CLI (`youtube-analytics ingest`) and MCP (`ingest_youtube_analytics`). |
 | `GET /v1/experiments/{experiment_id}/publications` | none | Listing publications bound to an A/B experiment is exposed via the CLI (`post-analytics list-experiment`) and MCP (`list_experiment_publications`). |
 | `POST /v1/experiments/{experiment_id}/publications` | none | Binding a published post to an experiment variant is driven via the CLI (`post-analytics bind`) and MCP (`bind_experiment_publication`). |
 | `POST /v1/experiments/{experiment_id}/sync-analytics` | none | Syncing experiment variant metrics is approval-gated and driven via the CLI (`post-analytics sync-experiment`) and MCP (`sync_experiment_analytics`). |
@@ -399,6 +405,12 @@ the model to send that caption's present words.
 | `DELETE /v1/research/sources/{source_ref}` | none | Deleting a stored research source is exposed via the CLI (`sources delete`) and MCP (`delete_research_source`). |
 | `POST /v1/research/claims/verify` | none | Verifying claim-to-source links with excerpts and checksums is exposed via the CLI (`sources verify-claims`) and MCP (`verify_research_claims`). |
 | `POST /v1/research/originality/check` | none | Running channel-history repetition and verbatim source-copy originality checks is exposed via the CLI (`sources check-originality`) and MCP (`check_research_originality`). |
+| `POST /v1/researched-scripts/generate` | none | Generating cited researched scripts with scholarly sources, strict verification, and structure rubrics is exposed via the CLI (`researched-scripts generate`) and MCP (`generate_researched_script`). |
+| `POST /v1/researched-scripts/rubric` | none | Evaluating a researched script against a reference outline structure rubric is exposed via the CLI (`researched-scripts rubric`) and MCP (`evaluate_researched_script_rubric`). |
+| `GET /v1/researched-scripts` | none | Listing tenant researched script runs is exposed via the CLI (`researched-scripts list`) and MCP (`list_researched_scripts`). |
+| `GET /v1/researched-scripts/{run_id}` | none | Inspecting a tenant researched script run, its citations, and rubric is exposed via the CLI (`researched-scripts show`) and MCP (`get_researched_script`). |
+| `DELETE /v1/researched-scripts/{run_id}` | none | Deleting a tenant researched script run is exposed via the CLI (`researched-scripts delete`) and MCP (`delete_researched_script`). |
+| `POST /v1/researched-scripts/{run_id}/render` | none | Rendering a verified researched script run into a video job is exposed via the CLI (`researched-scripts render`) and MCP (`render_researched_script`). |
 | `GET /v1/dialogues/voices` | none | Listing valid speaker voices and presets for multi-speaker dialogue/news scripts is exposed via the CLI (`dialogues voices`) and MCP (`list_dialogue_voices`). |
 | `POST /v1/dialogues` | none | Creating a multi-speaker dialogue or source-cited AI news script is driven via the CLI (`dialogues create`) and MCP (`create_dialogue`). |
 | `GET /v1/dialogues` | none | Listing tenant dialogue and AI news scripts is exposed via the CLI (`dialogues list`) and MCP (`list_dialogues`). |
@@ -583,3 +595,26 @@ the model to send that caption's present words.
 | `POST /v1/storyboards/{storyboard_id}/compile` | `compile_storyboard` | |
 | `POST /v1/storyboards/{storyboard_id}/render` | `render_storyboard` | |
 | `GET /v1/storyboards/{storyboard_id}/export` | none | Exporting 7-column Markdown/CSV/JSON tables is exposed via CLI (`storyboard export`) and MCP (`export_storyboard`). |
+| `GET /v1/analytics/retention/definitions` | `get_retention_timeline_definitions` | |
+| `GET /v1/analytics/retention/format-specs` | `list_retention_format_specs` | |
+| `GET /v1/analytics/retention/format-specs/{format_key}` | `get_retention_format_spec` | |
+| `PUT /v1/analytics/retention/format-specs/{format_key}` | none | Configuring per-format hook and opening-segment window specs is driven via the CLI (`retention-timeline format-specs set`), GraphQL, and MCP (`upsert_retention_format_spec`). |
+| `DELETE /v1/analytics/retention/format-specs/{format_key}` | none | Deleting a per-format retention window spec is driven via the CLI (`retention-timeline format-specs delete --yes`), GraphQL, and MCP (`delete_retention_format_spec`). |
+| `POST /v1/analytics/retention/timeline/map` | none | Writing mapped retention-at-timeline-events snapshots is driven via the CLI (`retention-timeline map`), GraphQL, and MCP (`map_retention_timeline`). |
+| `GET /v1/analytics/retention/timeline` | `list_retention_timeline_snapshots` | |
+| `GET /v1/analytics/retention/timeline/{snapshot_id}` | `get_retention_timeline_snapshot` | |
+| `GET /v1/analytics/retention/timeline/jobs/{job_id}` | `get_job_retention_timeline` | |
+| `DELETE /v1/analytics/retention/timeline/{snapshot_id}` | none | Deleting a stored retention timeline snapshot is driven via the CLI (`retention-timeline delete --yes`), GraphQL, and MCP (`delete_retention_timeline_snapshot`). |
+| `POST /v1/auth/magic-link/request` | none | Self-serve passwordless email login request belongs to the web auth flow, never an editing agent tool. |
+| `POST /v1/auth/magic-link/verify` | none | Redeeming a single-use magic-link login token sets a browser session cookie and belongs to the web auth flow. |
+| `POST /v1/auth/welcome/exchange` | none | Exchanging a completed Polar checkout session for a first-run browser session belongs to the web onboarding funnel. |
+| `POST /v1/billing/public-checkout` | none | Starting a public Polar checkout session belongs to the web pricing funnel, never an editing agent tool. |
+| `POST /v1/billing/polar/webhook` | none | Inbound signed Polar Standard Webhook endpoint called by Polar, never an agent tool. |
+| `PUT /v1/intel/format-envelopes/{format_name}` | none | Configuring format cost envelopes for opportunity ranking is driven via the CLI (`opportunities envelopes set`), GraphQL, and MCP (`upsert_format_envelope`). |
+| `GET /v1/intel/format-envelopes` | none | Listing tenant format cost envelopes is exposed via the CLI (`opportunities envelopes list`), GraphQL, and MCP (`list_format_envelopes`). |
+| `GET /v1/intel/format-envelopes/{format_name}` | none | Inspecting one format cost envelope is exposed via the CLI (`opportunities envelopes show`), GraphQL, and MCP (`get_format_envelope`). |
+| `DELETE /v1/intel/format-envelopes/{format_name}` | none | Deleting a format cost envelope is driven via the CLI (`opportunities envelopes delete --yes`), GraphQL, and MCP (`delete_format_envelope`). |
+| `POST /v1/intel/opportunities/rank` | none | Running the opportunity ranker is driven via the CLI (`opportunities rank`), GraphQL, and MCP (`rank_opportunities`). |
+| `GET /v1/intel/opportunities` | none | Listing saved opportunity ranking reports is exposed via the CLI (`opportunities list`), GraphQL, and MCP (`list_opportunity_reports`). |
+| `GET /v1/intel/opportunities/{report_id}` | none | Inspecting one opportunity ranking report is exposed via the CLI (`opportunities show`), GraphQL, and MCP (`get_opportunity_report`). |
+| `DELETE /v1/intel/opportunities/{report_id}` | none | Deleting a saved opportunity ranking report is driven via the CLI (`opportunities delete --yes`), GraphQL, and MCP (`delete_opportunity_report`). |

@@ -2961,10 +2961,12 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
-    from video_studio import mcp_post_analytics, mcp_social
+    from video_studio import mcp_post_analytics, mcp_retention_timeline, mcp_social, mcp_youtube_analytics
 
     mcp_social.register(server, make_client, _validate_uuid)
     mcp_post_analytics.register(server, make_client, _validate_uuid)
+    mcp_youtube_analytics.register(server, make_client, _validate_uuid)
+    mcp_retention_timeline.register(server, make_client, _validate_uuid)
 
     # ---------- Audio polish (VS-08-010) ----------
 
@@ -6133,6 +6135,183 @@ def build_server(
     def colab_disconnect_session(session_id: str) -> dict:
         """Disconnect and delete a Colab GPU runtime session (POST /v1/colab/sessions/{id}/disconnect)."""
         return make_client().colab_disconnect_session(_validate_identifier(session_id, "session_id"))
+
+    # ---------- Researched script mode (VS-15-004) ----------
+
+    @server.tool()
+    def generate_researched_script(
+        topic: Annotated[str, Field(min_length=3, max_length=500)],
+        domain: Literal["general", "medical", "auto"] = "general",
+        outline: dict | None = None,
+        format_profile: dict | None = None,
+        study_chapters: list[int] | None = None,
+        source_ids: list[str] | None = None,
+        inline_sources: list[dict] | None = None,
+        fact_sheet: dict | None = None,
+        rubric_threshold: float = 7.0,
+        min_coverage: float | None = None,
+        run_rubric_judge: bool = True,
+        strict: bool = False,
+    ) -> dict:
+        """Generate and verify a cited researched script (POST /v1/researched-scripts/generate)."""
+        return make_client().generate_researched_script(
+            topic,
+            domain=domain,
+            outline=outline,
+            format_profile=format_profile,
+            study_chapters=study_chapters,
+            source_ids=source_ids,
+            inline_sources=inline_sources,
+            fact_sheet=fact_sheet,
+            rubric_threshold=rubric_threshold,
+            min_coverage=min_coverage,
+            run_rubric_judge=run_rubric_judge,
+            strict=strict,
+        )
+
+    @server.tool()
+    def evaluate_researched_script_rubric(
+        run_id: str | None = None,
+        topic: str | None = None,
+        script: dict | None = None,
+        outline: dict | None = None,
+        format_profile: dict | None = None,
+        study_chapters: list[int] | None = None,
+        fact_sheet: dict | None = None,
+        threshold: float = 7.0,
+        use_judge: bool = False,
+        strict: bool = False,
+    ) -> dict:
+        """Evaluate a researched script against a reference outline rubric (POST /v1/researched-scripts/rubric)."""
+        return make_client().evaluate_researched_script_rubric(
+            run_id=run_id,
+            topic=topic,
+            script=script,
+            outline=outline,
+            format_profile=format_profile,
+            study_chapters=study_chapters,
+            fact_sheet=fact_sheet,
+            threshold=threshold,
+            use_judge=use_judge,
+            strict=strict,
+        )
+
+    @server.tool()
+    def list_researched_scripts(
+        status: Literal["passed", "failed"] | None = None,
+        domain: Literal["general", "medical"] | None = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> list[dict]:
+        """List stored researched script runs for this tenant (GET /v1/researched-scripts)."""
+        return make_client().list_researched_scripts(status=status, domain=domain, limit=limit, offset=offset)
+
+    @server.tool()
+    def get_researched_script(run_id: Annotated[str, Field(min_length=1, max_length=64)]) -> dict:
+        """Inspect one researched script run with citations and rubric (GET /v1/researched-scripts/{run_id})."""
+        return make_client().get_researched_script(_validate_identifier(run_id, "run_id"))
+
+    @server.tool()
+    def delete_researched_script(run_id: Annotated[str, Field(min_length=1, max_length=64)]) -> dict:
+        """Delete a researched script run (DELETE /v1/researched-scripts/{run_id})."""
+        return make_client().delete_researched_script(_validate_identifier(run_id, "run_id"))
+
+    @server.tool()
+    def render_researched_script(
+        run_id: Annotated[str, Field(min_length=1, max_length=64)],
+        template: str = "bold",
+        voice: str | None = None,
+        speed: float | None = None,
+        visuals: Literal["ai", "stock"] | None = None,
+        caption_style: str | None = None,
+        channel_id: str | None = None,
+        preset_id: str | None = None,
+        brand_kit_id: str | None = None,
+    ) -> dict:
+        """Queue a render job from a verified researched script run (POST /v1/researched-scripts/{run_id}/render)."""
+        return make_client().render_researched_script(
+            _validate_identifier(run_id, "run_id"),
+            template=template,
+            voice=voice,
+            speed=speed,
+            visuals=visuals,
+            caption_style=caption_style,
+            channel_id=channel_id,
+            preset_id=preset_id,
+            brand_kit_id=brand_kit_id,
+        )
+
+    @server.tool()
+    def upsert_format_envelope(
+        format_name: Annotated[str, Field(min_length=1, max_length=120)],
+        programmatic_min_usd: Annotated[float, Field(ge=0.0)],
+        programmatic_max_usd: Annotated[float, Field(ge=0.0)],
+        generative_min_usd: Annotated[float, Field(ge=0.0)],
+        generative_max_usd: Annotated[float, Field(ge=0.0)],
+        preferred_mode: Literal["programmatic", "generative", "hybrid"] | None = None,
+        max_budget_usd: Annotated[float, Field(gt=0.0)] | None = None,
+    ) -> dict:
+        """Declare or update a format cost envelope (PUT /v1/intel/format-envelopes/{format})."""
+        return make_client().intel_format_envelope_upsert(
+            format_name,
+            programmatic_min_usd=programmatic_min_usd,
+            programmatic_max_usd=programmatic_max_usd,
+            generative_min_usd=generative_min_usd,
+            generative_max_usd=generative_max_usd,
+            preferred_mode=preferred_mode,
+            max_budget_usd=max_budget_usd,
+        )
+
+    @server.tool()
+    def list_format_envelopes() -> list[dict]:
+        """List declared format cost envelopes for this tenant (GET /v1/intel/format-envelopes)."""
+        return make_client().intel_format_envelopes_list()
+
+    @server.tool()
+    def get_format_envelope(format_name: Annotated[str, Field(min_length=1, max_length=120)]) -> dict:
+        """Inspect one declared format cost envelope (GET /v1/intel/format-envelopes/{format})."""
+        return make_client().intel_format_envelope_get(format_name)
+
+    @server.tool()
+    def delete_format_envelope(format_name: Annotated[str, Field(min_length=1, max_length=120)]) -> dict:
+        """Delete one declared format cost envelope (DELETE /v1/intel/format-envelopes/{format})."""
+        make_client().intel_format_envelope_delete(format_name)
+        return {"deleted": True, "format": format_name}
+
+    @server.tool()
+    def rank_opportunities(
+        candidates: Annotated[list[dict], Field(min_length=1, max_length=100)],
+        comparable_videos: list[dict] | None = None,
+        format_envelopes: list[dict] | None = None,
+        channel_id: str | None = None,
+        use_offline_provider: bool = False,
+    ) -> dict:
+        """Rank candidate video opportunities by outlier score, competition, seasonality, and format suitability."""
+        cid = _validate_uuid(channel_id, "channel_id") if channel_id is not None else None
+        return make_client().intel_opportunities_rank(
+            candidates,
+            comparable_videos=comparable_videos,
+            format_envelopes=format_envelopes,
+            channel_id=cid,
+            use_offline_provider=use_offline_provider,
+        )
+
+    @server.tool()
+    def list_opportunity_reports() -> list[dict]:
+        """List saved opportunity ranking reports for this tenant (GET /v1/intel/opportunities)."""
+        return make_client().intel_opportunities_list()
+
+    @server.tool()
+    def get_opportunity_report(report_id: str) -> dict:
+        """Inspect one saved opportunity ranking report (GET /v1/intel/opportunities/{id})."""
+        return make_client().intel_opportunities_get(_validate_uuid(report_id, "report_id"))
+
+    @server.tool()
+    def delete_opportunity_report(report_id: str) -> dict:
+        """Delete one saved opportunity ranking report (DELETE /v1/intel/opportunities/{id})."""
+        rid = _validate_uuid(report_id, "report_id")
+        make_client().intel_opportunities_delete(rid)
+        return {"deleted": True, "report_id": rid}
 
     return server
 

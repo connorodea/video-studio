@@ -188,6 +188,11 @@ AUTH_LIMITS: dict[str, Limit] = {
     "invite_accept_ip": Limit(15, 15 / 300.0),
     "oidc_start_ip": Limit(30, 30 / 300.0),
     "oidc_callback_ip": Limit(20, 20 / 300.0),
+    "magic_request_ip": Limit(10, 10 / 600.0),
+    "magic_request_email": Limit(4, 4 / 600.0),
+    "magic_verify_ip": Limit(15, 15 / 300.0),
+    "welcome_exchange_ip": Limit(20, 20 / 300.0),
+    "public_checkout_ip": Limit(20, 20 / 300.0),
 }
 
 _EXPORT_PATHS = (

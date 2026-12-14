@@ -85,6 +85,8 @@ class Tenant(Base):
     # only if created later (or in the same second once the tenant is already on `free`).
     stripe_subscription_created: Mapped[int | None] = mapped_column(BigInteger)
     plan_event_created: Mapped[int | None] = mapped_column(BigInteger)
+    polar_customer_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    polar_subscription_id: Mapped[str | None] = mapped_column(String(255))
     youtube_data_api_key_sealed: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -2130,6 +2132,234 @@ class ColabComputeJob(Base):
     disconnected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class BillingWebhookEvent(Base):
+    """Provider-neutral billing webhook event ids already handled (idempotent replay guard)."""
+
+    __tablename__ = "billing_webhook_events"
+    provider: Mapped[str] = mapped_column(String(24), primary_key=True)
+    event_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PolarSubscription(Base):
+    """Per-tenant Polar subscription ordering and terminal-cancellation state."""
+
+    __tablename__ = "polar_subscriptions"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    last_event_at: Mapped[int] = mapped_column(BigInteger)
+    terminal: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+
+class ResearchedScriptRun(Base):
+    """Tenant-scoped researched script run with fact sheet, verification, citations, and rubric (VS-15-004)."""
+
+    __tablename__ = "researched_script_runs"
+    __table_args__ = (
+        Index("ix_researched_script_runs_tenant_created", "tenant_id", "created_at"),
+        Index("ix_researched_script_runs_tenant_status", "tenant_id", "status"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    topic: Mapped[str] = mapped_column(String(500))
+    domain: Mapped[str] = mapped_column(String(24), default="general")
+    status: Mapped[str] = mapped_column(String(24))  # "passed" | "failed"
+    title: Mapped[str | None] = mapped_column(String(200))
+    error: Mapped[str | None] = mapped_column(Text)
+    outline: Mapped[dict | None] = mapped_column(JSON)
+    fact_sheet: Mapped[dict] = mapped_column(JSON)
+    script: Mapped[dict | None] = mapped_column(JSON)
+    verification: Mapped[dict] = mapped_column(JSON)
+    rubric_score: Mapped[float | None] = mapped_column(Float)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class YouTubeVideoAnalytics(Base):
+    """Idempotent job-linked YouTube Analytics v2 snapshots per (tenant, video, period) (VS-12-007)."""
+
+    __tablename__ = "youtube_video_analytics"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "external_video_id",
+            "period_start",
+            "period_end",
+            name="uq_yt_video_analytics_tenant_video_period",
+        ),
+        CheckConstraint("video_format IN ('short', 'long_form')", name="video_format_valid"),
+        CheckConstraint("period_start <= period_end", name="period_order"),
+        CheckConstraint("views >= 0", name="views_nonneg"),
+        CheckConstraint("watch_time_minutes >= 0", name="watch_time_nonneg"),
+        CheckConstraint("avg_view_duration_seconds >= 0", name="avg_view_duration_nonneg"),
+        CheckConstraint("subscribers_gained >= 0", name="subscribers_gained_nonneg"),
+        CheckConstraint("subscribers_lost >= 0", name="subscribers_lost_nonneg"),
+        CheckConstraint("impressions IS NULL OR impressions >= 0", name="impressions_nonneg"),
+        CheckConstraint(
+            "impressions_ctr IS NULL OR "
+            "(video_format = 'long_form' AND impressions > 0 AND impressions_ctr >= 0.0 AND impressions_ctr <= 100.0)",
+            name="no_fake_ctr",
+        ),
+        Index("ix_yt_video_analytics_tenant_job", "tenant_id", "job_id"),
+        Index("ix_yt_video_analytics_tenant_format", "tenant_id", "video_format"),
+        Index("ix_yt_video_analytics_tenant_pub", "tenant_id", "publication_id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    external_video_id: Mapped[str] = mapped_column(String(128))
+    publication_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("publications.id", ondelete="SET NULL"), index=True
+    )
+    job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
+    channel_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("channel_profiles.id", ondelete="SET NULL"), index=True
+    )
+    video_format: Mapped[str] = mapped_column(String(16))
+    period_start: Mapped[date] = mapped_column(Date)
+    period_end: Mapped[date] = mapped_column(Date)
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    views: Mapped[int] = mapped_column(Integer)
+    watch_time_minutes: Mapped[float] = mapped_column(Float)
+    avg_view_duration_seconds: Mapped[float] = mapped_column(Float)
+    avg_view_percentage: Mapped[float | None] = mapped_column(Float)
+    subscribers_gained: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    subscribers_lost: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    likes: Mapped[int | None] = mapped_column(Integer)
+    comments: Mapped[int | None] = mapped_column(Integer)
+    shares: Mapped[int | None] = mapped_column(Integer)
+    impressions: Mapped[int | None] = mapped_column(Integer)
+    impressions_ctr: Mapped[float | None] = mapped_column(Float)
+    retention_curve: Mapped[list | None] = mapped_column(JSON)
+    schema_version: Mapped[str] = mapped_column(String(64))
+    metric_definitions: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RetentionFormatSpecRow(Base):
+    """Per-format retention window configuration owned by a tenant (VS-15-011; never a hardcoded constant)."""
+
+    __tablename__ = "retention_format_specs"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "format_key", name="uq_retention_format_specs_tenant_key"),
+        CheckConstraint("hook_window_s > 0", name="hook_window_positive"),
+        CheckConstraint(
+            "opening_segment_window_s IS NULL OR opening_segment_window_s >= hook_window_s",
+            name="opening_window_ge_hook",
+        ),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    format_key: Mapped[str] = mapped_column(String(64))
+    hook_window_s: Mapped[float] = mapped_column(Float)
+    opening_segment_window_s: Mapped[float | None] = mapped_column(Float)
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    spec_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RetentionTimelineSnapshotRow(Base):
+    """Published-video retention curve deterministically mapped to timeline events (VS-15-011)."""
+
+    __tablename__ = "retention_timeline_snapshots"
+    __table_args__ = (
+        CheckConstraint("retention_status IN ('available', 'unavailable')", name="retention_status_valid"),
+        CheckConstraint("video_duration_ms > 0", name="video_duration_positive"),
+        CheckConstraint("configured_hook_window_s > 0", name="configured_hook_positive"),
+        CheckConstraint("effective_hook_window_s > 0", name="effective_hook_positive"),
+        CheckConstraint("opening_segment_window_s > 0", name="opening_segment_positive"),
+        CheckConstraint("point_count >= 0", name="point_count_nonneg"),
+        CheckConstraint(
+            "(retention_status = 'unavailable' AND point_count = 0 AND "
+            "hook_retention_ratio IS NULL AND opening_segment_retention_ratio IS NULL) OR "
+            "(retention_status = 'available' AND point_count > 0)",
+            name="unavailable_never_zero",
+        ),
+        Index("ix_ret_tl_snap_tenant_job", "tenant_id", "job_id"),
+        Index("ix_ret_tl_snap_tenant_pub", "tenant_id", "publication_id"),
+        Index("ix_ret_tl_snap_tenant_fmt", "tenant_id", "format_key"),
+        Index("ix_ret_tl_snap_tenant_yt_fmt", "tenant_id", "youtube_analytics_record_id", "format_key"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    external_video_id: Mapped[str] = mapped_column(String(128))
+    publication_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("publications.id", ondelete="SET NULL"), index=True
+    )
+    job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
+    youtube_analytics_record_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("youtube_video_analytics.id", ondelete="SET NULL"), index=True
+    )
+    format_key: Mapped[str] = mapped_column(String(64))
+    configured_hook_window_s: Mapped[float] = mapped_column(Float)
+    effective_hook_window_s: Mapped[float] = mapped_column(Float)
+    opening_segment_window_s: Mapped[float] = mapped_column(Float)
+    video_duration_ms: Mapped[int] = mapped_column(Integer)
+    retention_status: Mapped[str] = mapped_column(String(16))
+    source: Mapped[str] = mapped_column(String(64))
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    period_start: Mapped[date | None] = mapped_column(Date)
+    period_end: Mapped[date | None] = mapped_column(Date)
+    point_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    hook_retention_ratio: Mapped[float | None] = mapped_column(Float)
+    opening_segment_retention_ratio: Mapped[float | None] = mapped_column(Float)
+    format_spec: Mapped[dict] = mapped_column(JSON)
+    timeline_events: Mapped[list] = mapped_column(JSON)
+    mapped_points: Mapped[list] = mapped_column(JSON)
+    hook_summary: Mapped[dict | None] = mapped_column(JSON)
+    opening_segment_summary: Mapped[dict | None] = mapped_column(JSON)
+    event_summaries: Mapped[list] = mapped_column(JSON)
+    schema_version: Mapped[str] = mapped_column(String(64))
+    metric_definitions: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RetentionTimelinePointRow(Base):
+    """One authorized retention point stored with its time, mapped timeline event, retrieval time, and definition."""
+
+    __tablename__ = "retention_timeline_points"
+    __table_args__ = (
+        UniqueConstraint("snapshot_id", "point_index", name="uq_ret_tl_points_snap_idx"),
+        CheckConstraint("point_index >= 0", name="point_index_nonneg"),
+        CheckConstraint("time_ms >= 0", name="time_ms_nonneg"),
+        CheckConstraint("time_s >= 0", name="time_s_nonneg"),
+        CheckConstraint("elapsed_ratio >= 0.0 AND elapsed_ratio <= 1.0", name="elapsed_ratio_range"),
+        CheckConstraint("audience_watch_ratio >= 0.0", name="watch_ratio_nonneg"),
+        CheckConstraint(
+            "relative_retention_performance IS NULL OR "
+            "(relative_retention_performance >= 0.0 AND relative_retention_performance <= 1.0)",
+            name="rel_perf_range",
+        ),
+        CheckConstraint(
+            "timeline_event_kind IS NULL OR timeline_event_kind IN ('scene', 'shot')",
+            name="event_kind_valid",
+        ),
+        Index("ix_ret_tl_points_tenant_snap", "tenant_id", "snapshot_id"),
+        Index("ix_ret_tl_points_snap_event", "snapshot_id", "timeline_event_id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("retention_timeline_snapshots.id", ondelete="CASCADE"), index=True
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    point_index: Mapped[int] = mapped_column(Integer)
+    time_ms: Mapped[int] = mapped_column(Integer)
+    time_s: Mapped[float] = mapped_column(Float)
+    elapsed_ratio: Mapped[float] = mapped_column(Float)
+    audience_watch_ratio: Mapped[float] = mapped_column(Float)
+    relative_retention_performance: Mapped[float | None] = mapped_column(Float)
+    timeline_event_id: Mapped[str | None] = mapped_column(String(128))
+    timeline_event_kind: Mapped[str | None] = mapped_column(String(16))
+    in_hook_window: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    in_opening_segment: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    metric_definition: Mapped[dict] = mapped_column(JSON)
 
 
 @lru_cache

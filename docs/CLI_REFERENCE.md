@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **659** `video-studio` commands.
+Auto-generated reference for all **689** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -112,6 +112,7 @@ Global flags work both before and after any subcommand.
 | [`model3d`](#model3d) | 3 | 3D modeling with Sculta (eval) and Three.js camera shots (shot) |
 | [`motion-graphics`](#motion-graphics) | 11 | Create, preview, and render animated text & diagram motion-graphics scenes |
 | [`music-videos`](#music-videos) | 11 | Music videos with librosa beat-synced cuts and ASR-timed lyric captions |
+| [`opportunities`](#opportunities) | 8 | Rank video opportunities by outlier score, competition, seasonality, and format cost envelopes |
 | [`photo-effects`](#photo-effects) | 6 | Render photo-to-effect MP4 clips from a single image or character |
 | [`pilot`](#pilot) | 1 | [server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md) |
 | [`pilot-register`](#pilot-register) | 1 | [server] Register a verified pilot package as a job and a publication awaiting review |
@@ -131,6 +132,8 @@ Global flags work both before and after any subcommand.
 | [`renders`](#renders) | 8 | Declarative multi-track timeline renders: init, schema, validate, estimate, create, show, frame, benchmark |
 | [`repurpose`](#repurpose) | 1 | Cut the best vertical clips out of a long video (needs the asr extra) |
 | [`research`](#research) | 1 | Research a video topic or medical subject via POST /v1/research |
+| [`researched-scripts`](#researched-scripts) | 6 | Cited researched script generation, verification, rubric checks, and rendering |
+| [`retention-timeline`](#retention-timeline) | 10 | Map authorized retention curves to timeline events with per-format hook windows |
 | [`revoke-key`](#revoke-key) | 1 | [server] Revoke an API key by id (a leaked or lost key) |
 | [`scene-editor`](#scene-editor) | 6 | Edit scenes of a finished job: list, reorder, replace, regenerate, edit, versions |
 | [`scenes`](#scenes) | 1 | List the scenes (shots) of a video file |
@@ -164,6 +167,7 @@ Global flags work both before and after any subcommand.
 | [`watch`](#watch) | 1 | Live progress for a job |
 | [`webhooks`](#webhooks) | 3 | Webhook signing secret and per-job delivery state |
 | [`youtube`](#youtube) | 1 | YouTube account commands |
+| [`youtube-analytics`](#youtube-analytics) | 6 | Job-linked YouTube Analytics v2 ingestion, retention curves, and Shorts vs long-form summaries |
 
 ## account
 
@@ -5963,6 +5967,114 @@ video-studio music-videos update <id> --json
 | `--max-duration-s` | `number` | no | — | — | Max duration in seconds |
 
 
+## opportunities
+
+Rank video opportunities by outlier score, competition, seasonality, and format cost envelopes
+
+### `video-studio opportunities delete`
+
+Delete one saved opportunity ranking report (DELETE /v1/intel/opportunities/{id})
+
+```bash
+video-studio opportunities delete <report-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `REPORT_ID` | `string` | yes | — | — | opportunity report UUID |
+| `--yes` | `boolean` | no | `false` | — | skip interactive confirmation |
+
+### `video-studio opportunities envelopes delete`
+
+Delete one format cost envelope (DELETE /v1/intel/format-envelopes/{format})
+
+```bash
+video-studio opportunities envelopes delete <format> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `FORMAT` | `string` | yes | — | — | format identifier |
+| `--yes` | `boolean` | no | `false` | — | skip interactive confirmation |
+
+### `video-studio opportunities envelopes list`
+
+List declared format cost envelopes (GET /v1/intel/format-envelopes)
+
+```bash
+video-studio opportunities envelopes list --json
+```
+
+No command-specific arguments.
+
+### `video-studio opportunities envelopes set`
+
+Declare or update a format cost envelope (PUT /v1/intel/format-envelopes/{format})
+
+```bash
+video-studio opportunities envelopes set <format> --prog-min 1.0 --prog-max 1.0 --gen-min 1.0 --gen-max 1.0 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `FORMAT` | `string` | yes | — | — | format identifier (e.g. illustrated-explainer) |
+| `--prog-min` | `number` | yes | — | — | minimum programmatic cost (USD) |
+| `--prog-max` | `number` | yes | — | — | maximum programmatic cost (USD) |
+| `--gen-min` | `number` | yes | — | — | minimum generative cost (USD) |
+| `--gen-max` | `number` | yes | — | — | maximum generative cost (USD) |
+| `--preferred-mode` | `string` | no | — | `programmatic`, `generative`, `hybrid` | optional preferred production mode |
+| `--max-budget` | `number` | no | — | — | optional per-video budget ceiling |
+
+### `video-studio opportunities envelopes show`
+
+Inspect one format cost envelope (GET /v1/intel/format-envelopes/{format})
+
+```bash
+video-studio opportunities envelopes show <format> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `FORMAT` | `string` | yes | — | — | format identifier |
+
+### `video-studio opportunities list`
+
+List saved opportunity ranking reports (GET /v1/intel/opportunities)
+
+```bash
+video-studio opportunities list --json
+```
+
+No command-specific arguments.
+
+### `video-studio opportunities rank`
+
+Score and rank candidates from a JSON payload (POST /v1/intel/opportunities/rank)
+
+```bash
+video-studio opportunities rank --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--input` | `string` | no | — | — | path to JSON ranking payload file |
+| `--input-stdin` | `boolean` | no | `false` | — | read JSON ranking payload from stdin |
+| `--channel-id` | `string` | no | — | — | optional tenant channel profile UUID for default audience |
+| `--use-offline-provider` | `boolean` | no | `false` | — | fill missing demand series / comparable videos with the deterministic offline hash provider |
+
+### `video-studio opportunities show`
+
+Inspect one saved opportunity ranking report (GET /v1/intel/opportunities/{id})
+
+```bash
+video-studio opportunities show <report-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `REPORT_ID` | `string` | yes | — | — | opportunity report UUID |
+
+
 ## photo-effects
 
 Render photo-to-effect MP4 clips from a single image or character
@@ -7591,6 +7703,263 @@ video-studio research "How ocean tides work" --json
 |---|---|---|---|---|---|
 | `topic` | `string` | yes | — | — | Topic to research (3-500 characters) |
 | `--mode` | `string` | no | `auto` | `auto`, `general`, `medical` | Research mode |
+
+
+## researched-scripts
+
+Cited researched script generation, verification, rubric checks, and rendering
+
+### `video-studio researched-scripts delete`
+
+Delete a researched script run
+
+```bash
+video-studio researched-scripts delete <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `RUN_ID` | `string` | yes | — | — | Researched script run UUID |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio researched-scripts generate`
+
+Generate and verify a cited researched script for any science/psychology topic
+
+```bash
+video-studio researched-scripts generate "How ocean tides work" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `topic` | `string` | yes | — | — | Video topic (e.g. 'Why loss aversion shapes everyday choices') |
+| `--domain` | `string` | no | `general` | `general`, `medical`, `auto` | Research domain |
+| `--outline-file` | `string` | no | — | — | ReferenceOutline JSON file with chapter structure |
+| `--format-profile` | `string` | no | — | — | FormatProfile JSON converted into a reference outline |
+| `--study-chapter` | `integer` | no | `[]` | — | 0-based chapter index requiring a named effect or study (with --format-profile) |
+| `--source-id` | `string` | no | `[]` | — | Tenant-stored VS-12-005 research source_id to include in the fact sheet |
+| `--sources-file` | `string` | no | — | — | Optional JSON array of inline scholarly sources |
+| `--fact-sheet` | `string` | no | — | — | Optional pre-built FactSheet JSON file |
+| `--rubric-threshold` | `number` | no | `7.0` | — | Minimum structure rubric score (0..10) |
+| `--min-coverage` | `number` | no | — | — | Optional override for verified sentence coverage (0..1) |
+| `--no-rubric-judge` | `boolean` | no | `false` | — | Use deterministic chapter/attribution rubric only |
+| `--strict` | `boolean` | no | `false` | — | Exit non-zero (HTTP 422) if verification fails after rewrite |
+
+### `video-studio researched-scripts list`
+
+List this tenant's researched script runs
+
+```bash
+video-studio researched-scripts list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--status` | `string` | no | — | `passed`, `failed` | Filter by verification status |
+| `--domain` | `string` | no | — | `general`, `medical` | Filter by research domain |
+| `--limit` | `integer` | no | `50` | — | Maximum runs to return (1..200) |
+| `--offset` | `integer` | no | `0` | — | Pagination offset |
+
+### `video-studio researched-scripts render`
+
+Queue a video render job from a verified researched script run
+
+```bash
+video-studio researched-scripts render <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `RUN_ID` | `string` | yes | — | — | Passed researched script run UUID |
+| `--template` | `string` | no | `bold` | — | Template name (default: bold) |
+| `--voice` | `string` | no | — | — | Voice id from `video-studio voices` |
+| `--speed` | `number` | no | — | — | Narration speed (0.7..1.3) |
+| `--visuals` | `string` | no | — | `ai`, `stock` | Visuals mode |
+| `--caption-style` | `string` | no | — | — | Caption style id |
+| `--channel` | `string` | no | — | — | Channel profile UUID |
+| `--preset` | `string` | no | — | — | Preset UUID |
+| `--brand-kit` | `string` | no | — | — | Brand kit UUID |
+| `--wait` | `boolean` | no | `false` | — | Wait for render job to finish |
+| `--wait-timeout` | `integer` | no | `300` | — | Max wait seconds (default: 300) |
+
+### `video-studio researched-scripts rubric`
+
+Evaluate a script against a reference outline rubric (never word counts)
+
+```bash
+video-studio researched-scripts rubric --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--run-id` | `string` | no | — | — | Stored researched script run UUID to evaluate |
+| `--topic` | `string` | no | — | — | Optional topic label when evaluating inline JSON files |
+| `--script-file` | `string` | no | — | — | GroundedScript JSON file (or - for stdin) |
+| `--outline-file` | `string` | no | — | — | ReferenceOutline JSON file |
+| `--format-profile` | `string` | no | — | — | FormatProfile JSON file |
+| `--study-chapter` | `integer` | no | `[]` | — | 0-based chapter index requiring a named effect or study (with --format-profile) |
+| `--fact-sheet` | `string` | no | — | — | FactSheet JSON file |
+| `--threshold` | `number` | no | `7.0` | — | Minimum passing rubric score (0..10) |
+| `--use-judge` | `boolean` | no | `false` | — | Also run the temperature-0 LLM rubric judge |
+| `--strict` | `boolean` | no | `false` | — | Exit non-zero (HTTP 422) when rubric fails |
+
+### `video-studio researched-scripts show`
+
+Inspect one researched script run with fact sheet, citations, and rubric
+
+```bash
+video-studio researched-scripts show <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `RUN_ID` | `string` | yes | — | — | Researched script run UUID |
+
+
+## retention-timeline
+
+Map authorized retention curves to timeline events with per-format hook windows
+
+### `video-studio retention-timeline definitions`
+
+Show canonical retention timeline metric definitions and schema version
+
+```bash
+video-studio retention-timeline definitions --json
+```
+
+No command-specific arguments.
+
+### `video-studio retention-timeline delete`
+
+Delete one stored retention timeline snapshot (requires --yes)
+
+```bash
+video-studio retention-timeline delete <snapshot-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `snapshot_id` | `string` | yes | — | — | retention timeline snapshot UUID |
+| `--yes` | `boolean` | no | `false` | — | confirm deletion without prompting |
+
+### `video-studio retention-timeline format-specs delete`
+
+Delete one per-format retention window spec (requires --yes)
+
+```bash
+video-studio retention-timeline format-specs delete <format-key> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `format_key` | `string` | yes | — | — | format key slug |
+| `--yes` | `boolean` | no | `false` | — | confirm deletion without prompting |
+
+### `video-studio retention-timeline format-specs list`
+
+List configured per-format retention window specs
+
+```bash
+video-studio retention-timeline format-specs list --json
+```
+
+No command-specific arguments.
+
+### `video-studio retention-timeline format-specs set`
+
+Create or update a per-format retention window spec
+
+```bash
+video-studio retention-timeline format-specs set <format-key> --hook-window-s 1.0 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `format_key` | `string` | yes | — | — | format key slug (e.g. short, long_form) |
+| `--hook-window-s` | `number` | yes | — | — | per-format hook window in seconds (> 0) |
+| `--opening-window-s` | `number` | no | — | — | optional opening-segment window in seconds (>= hook-window-s) |
+| `--description` | `string` | no | — | — | optional format description |
+
+### `video-studio retention-timeline format-specs show`
+
+Show one per-format retention window spec
+
+```bash
+video-studio retention-timeline format-specs show <format-key> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `format_key` | `string` | yes | — | — | format key slug (e.g. short, long_form) |
+
+### `video-studio retention-timeline job`
+
+Show retention timeline snapshots tied to one production job
+
+```bash
+video-studio retention-timeline job <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | production job UUID |
+
+### `video-studio retention-timeline list`
+
+List stored retention-at-timeline-events snapshots
+
+```bash
+video-studio retention-timeline list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--job-id` | `string` | no | — | — | filter to one production job UUID |
+| `--publication-id` | `string` | no | — | — | filter to one publication UUID |
+| `--format-key` | `string` | no | — | — | filter to one format key |
+| `--retention-status` | `string` | no | — | `available`, `unavailable` | filter by available or unavailable |
+| `--external-video-id` | `string` | no | — | — | filter to one external video ID |
+| `--limit` | `integer` | no | `100` | — | maximum snapshots to return (1-500) |
+
+### `video-studio retention-timeline map`
+
+Map authorized retention points onto timeline events and store snapshot + points
+
+```bash
+video-studio retention-timeline map --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--record-id` | `string` | no | — | — | stored VS-12-007 YouTube Analytics record UUID |
+| `--job-id` | `string` | no | — | — | production job UUID (loads timeline.json/shots when timeline file omitted) |
+| `--publication-id` | `string` | no | — | — | publication UUID |
+| `--external-video-id` | `string` | no | — | — | published platform video ID |
+| `--format-key` | `string` | no | — | — | saved per-format retention spec key |
+| `--format-spec-file` | `string` | no | — | — | path to JSON format spec (direct or intel.format_spec shape) |
+| `--intel-format-spec-id` | `string` | no | — | — | saved tenant intel format spec video ID |
+| `--timeline-file` | `string` | no | — | — | path to canonical Timeline JSON file |
+| `--events-file` | `string` | no | — | — | path to JSON array of timeline scene/shot events |
+| `--retention-file` | `string` | no | — | — | path to JSON array of authorized retention points |
+| `--retention-unavailable` | `boolean` | no | `false` | — | explicitly record a missing retention curve as unavailable (never zero) |
+| `--duration-ms` | `integer` | no | — | — | video duration in milliseconds |
+| `--retrieved-at` | `string` | no | — | — | timezone-aware ISO-8601 retrieval timestamp |
+| `--start-date` | `string` | no | — | — | inclusive UTC analytics period start (YYYY-MM-DD) |
+| `--end-date` | `string` | no | — | — | inclusive UTC analytics period end (YYYY-MM-DD) |
+| `--source` | `string` | no | — | — | authorized analytics source identifier |
+
+### `video-studio retention-timeline show`
+
+Show one stored retention timeline snapshot and its mapped points
+
+```bash
+video-studio retention-timeline show <snapshot-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `snapshot_id` | `string` | yes | — | — | retention timeline snapshot UUID |
 
 
 ## revoke-key
@@ -10500,3 +10869,95 @@ video-studio youtube login --json
 |---|---|---|---|---|---|
 | `--client-secrets` | `string` | no | `~/.config/gcloud/video-studio-youtube-client.json` | — | — |
 | `--no-browser` | `boolean` | no | `false` | — | — |
+
+
+## youtube-analytics
+
+Job-linked YouTube Analytics v2 ingestion, retention curves, and Shorts vs long-form summaries
+
+### `video-studio youtube-analytics definitions`
+
+Show canonical YouTube Analytics metric definitions and schema version
+
+```bash
+video-studio youtube-analytics definitions --json
+```
+
+No command-specific arguments.
+
+### `video-studio youtube-analytics ingest`
+
+Idempotently ingest YouTube Analytics v2 metrics and retention curves (requires --yes or --dry-run)
+
+```bash
+video-studio youtube-analytics ingest --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--days` | `integer` | no | `28` | — | lookback window in days when --start-date is omitted (1-365) |
+| `--start-date` | `string` | no | — | — | inclusive UTC period start date (YYYY-MM-DD) |
+| `--end-date` | `string` | no | — | — | inclusive UTC period end date (YYYY-MM-DD) |
+| `--publication-id` | `string` | no | — | — | only ingest one YouTube publication UUID |
+| `--job-id` | `string` | no | — | — | only ingest publications tied to one production job UUID |
+| `--channel-id` | `string` | no | — | — | only ingest publications for one channel profile UUID |
+| `--no-retention` | `boolean` | no | `false` | — | skip elapsedVideoTimeRatio retention curve fetch |
+| `--dry-run` | `boolean` | no | `false` | — | preview targets without calling YouTube Analytics API v2 |
+| `--yes` | `boolean` | no | `false` | — | approve live calls to YouTube Analytics API v2 |
+| `--fail-fast` | `boolean` | no | `false` | — | abort immediately on the first target failure |
+
+### `video-studio youtube-analytics job`
+
+Show YouTube Analytics snapshots tied to one production job
+
+```bash
+video-studio youtube-analytics job <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | production job UUID |
+
+### `video-studio youtube-analytics list`
+
+List stored YouTube Analytics records and separated Shorts/long-form summary
+
+```bash
+video-studio youtube-analytics list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--video-format` | `string` | no | — | `short`, `long_form` | filter to short or long_form videos |
+| `--job-id` | `string` | no | — | — | filter to one production job UUID |
+| `--publication-id` | `string` | no | — | — | filter to one publication UUID |
+| `--channel-id` | `string` | no | — | — | filter to one channel profile UUID |
+| `--start-date` | `string` | no | — | — | inclusive UTC period start filter (YYYY-MM-DD) |
+| `--end-date` | `string` | no | — | — | inclusive UTC period end filter (YYYY-MM-DD) |
+| `--limit` | `integer` | no | `100` | — | maximum records to return (1-500) |
+
+### `video-studio youtube-analytics show`
+
+Show one stored YouTube Analytics record and its retention curve
+
+```bash
+video-studio youtube-analytics show <record-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `record_id` | `string` | yes | — | — | YouTube Analytics record UUID |
+
+### `video-studio youtube-analytics summary`
+
+Show strictly separated Shorts vs long-form YouTube Analytics rollups
+
+```bash
+video-studio youtube-analytics summary --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--channel-id` | `string` | no | — | — | filter to one channel profile UUID |
+| `--start-date` | `string` | no | — | — | inclusive UTC period start filter (YYYY-MM-DD) |
+| `--end-date` | `string` | no | — | — | inclusive UTC period end filter (YYYY-MM-DD) |

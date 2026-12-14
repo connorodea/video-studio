@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **439 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **469 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -277,6 +277,22 @@ The server registers **439 tools** (expanded from the original 46). Every REST r
 | `GET /v1/analytics/posts` | `get_post_analytics` | Covered |
 | `GET /v1/analytics/posts/{publication_id}` | `get_publication_analytics` | Covered |
 | `POST /v1/analytics/posts/sync` | `sync_post_analytics` | Covered |
+| `GET /v1/analytics/youtube` | `list_youtube_analytics` | Covered |
+| `GET /v1/analytics/youtube/summary` | `get_youtube_analytics_summary` | Covered |
+| `GET /v1/analytics/youtube/definitions` | `get_youtube_analytics_definitions` | Covered |
+| `GET /v1/analytics/youtube/jobs/{job_id}` | `get_youtube_job_analytics` | Covered |
+| `GET /v1/analytics/youtube/records/{record_id}` | `get_youtube_analytics_record` | Covered |
+| `POST /v1/analytics/youtube/ingest` | `ingest_youtube_analytics` | Covered |
+| `GET /v1/analytics/retention/definitions` | `get_retention_timeline_definitions` | Covered |
+| `GET /v1/analytics/retention/format-specs` | `list_retention_format_specs` | Covered |
+| `PUT /v1/analytics/retention/format-specs/{format_key}` | `upsert_retention_format_spec` | Covered |
+| `GET /v1/analytics/retention/format-specs/{format_key}` | `get_retention_format_spec` | Covered |
+| `DELETE /v1/analytics/retention/format-specs/{format_key}` | `delete_retention_format_spec` | Covered |
+| `POST /v1/analytics/retention/timeline/map` | `map_retention_timeline` | Covered |
+| `GET /v1/analytics/retention/timeline` | `list_retention_timeline_snapshots` | Covered |
+| `GET /v1/analytics/retention/timeline/jobs/{job_id}` | `get_job_retention_timeline` | Covered |
+| `GET /v1/analytics/retention/timeline/{snapshot_id}` | `get_retention_timeline_snapshot` | Covered |
+| `DELETE /v1/analytics/retention/timeline/{snapshot_id}` | `delete_retention_timeline_snapshot` | Covered |
 | `GET /v1/experiments/{experiment_id}/publications` | `list_experiment_publications` | Covered |
 | `POST /v1/experiments/{experiment_id}/publications` | `bind_experiment_publication` | Covered |
 | `POST /v1/experiments/{experiment_id}/sync-analytics` | `sync_experiment_analytics` | Covered |
@@ -479,6 +495,12 @@ The server registers **439 tools** (expanded from the original 46). Every REST r
 | `DELETE /v1/research/sources/{source_ref}` | `delete_research_source` | Covered |
 | `POST /v1/research/claims/verify` | `verify_research_claims` | Covered |
 | `POST /v1/research/originality/check` | `check_research_originality` | Covered |
+| `POST /v1/researched-scripts/generate` | `generate_researched_script` | Covered |
+| `POST /v1/researched-scripts/rubric` | `evaluate_researched_script_rubric` | Covered |
+| `GET /v1/researched-scripts` | `list_researched_scripts` | Covered |
+| `GET /v1/researched-scripts/{run_id}` | `get_researched_script` | Covered |
+| `DELETE /v1/researched-scripts/{run_id}` | `delete_researched_script` | Covered |
+| `POST /v1/researched-scripts/{run_id}/render` | `render_researched_script` | Covered |
 
 ### Multi-Speaker Dialogues & AI News Scripts
 
@@ -691,6 +713,14 @@ The server registers **439 tools** (expanded from the original 46). Every REST r
 | `GET /v1/self-avatars/{avatar_id}/renders/{render_id}` | `get_self_avatar_render` | Covered |
 | `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/provenance` | `get_self_avatar_render_provenance` | Covered |
 | `DELETE /v1/self-avatars/{avatar_id}/renders/{render_id}` | `delete_self_avatar_render` | Covered |
+| `PUT /v1/intel/format-envelopes/{format_name}` | `upsert_format_envelope` | Covered |
+| `GET /v1/intel/format-envelopes` | `list_format_envelopes` | Covered |
+| `GET /v1/intel/format-envelopes/{format_name}` | `get_format_envelope` | Covered |
+| `DELETE /v1/intel/format-envelopes/{format_name}` | `delete_format_envelope` | Covered |
+| `POST /v1/intel/opportunities/rank` | `rank_opportunities` | Covered |
+| `GET /v1/intel/opportunities` | `list_opportunity_reports` | Covered |
+| `GET /v1/intel/opportunities/{report_id}` | `get_opportunity_report` | Covered |
+| `DELETE /v1/intel/opportunities/{report_id}` | `delete_opportunity_report` | Covered |
 
 ### AI Music Generation (Commercial-Licensed)
 

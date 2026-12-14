@@ -98,6 +98,8 @@ def test_readme_env_vars_and_cli_commands_exist_in_the_repo():
         "brand_kits": ("brand-kits",),
         "scene_editor": ("scene-editor",),
         "post_analytics": ("post-analytics",),
+        "youtube_analytics": ("youtube-analytics",),
+        "retention_timeline": ("retention-timeline",),
         "demo_capture": ("demo-capture",),
         "motion_graphics": ("motion-graphics",),
         "public_tools": ("public-tools",),
@@ -107,6 +109,7 @@ def test_readme_env_vars_and_cli_commands_exist_in_the_repo():
         "self_avatars": ("self-avatars",),
         "link_imports": ("link-imports",),
         "channel_studio": ("channel-studio",),
+        "researched_scripts": ("researched-scripts",),
     }
     missing_groups = sorted(cmd for g in GROUP_MODULES for cmd in group_commands.get(g, (g,)) if cmd not in subcommands)
     assert missing_groups == [], f"README CLI section omits command groups: {missing_groups}"

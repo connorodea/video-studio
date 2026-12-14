@@ -20,7 +20,7 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException
@@ -40,8 +40,10 @@ from video_studio import (
     intel_service,
     reference_service,
     storyboard_api,
+    retention_timeline_api,
     studio_api,
     upload_api,
+    youtube_analytics_api,
 )
 from video_studio.agent import costs
 from video_studio.agent.grader import Brief
@@ -120,6 +122,10 @@ class CreateJob(_Params):
     logo_corner: Literal["top-left", "top-right", "bottom-left", "bottom-right"] = "top-right"
     music_gain_db: float | None = Field(default=None, ge=-48.0, le=0.0, allow_inf_nan=False)
     music_duck: bool | None = None
+    research_mode: Literal["auto", "researched"] | None = Field(
+        default=None,
+        description="'researched' runs fact-sheet citation and claim verification on any non-medical topic",
+    )
 
 
 class Nothing(_Params):
@@ -329,6 +335,43 @@ class FontRef(_Params):
 
 class Analytics(_Params):
     days: int = Field(default=30, ge=1, le=365)
+
+
+class ListYouTubeAnalytics(_Params):
+    video_format: Literal["short", "long_form"] | None = None
+    job_id: uuid.UUID | None = None
+    publication_id: uuid.UUID | None = None
+    channel_profile_id: uuid.UUID | None = None
+    period_start: date | None = None
+    period_end: date | None = None
+    limit: int = Field(default=50, ge=1, le=500)
+
+
+class YouTubeAnalyticsSummaryQuery(_Params):
+    channel_profile_id: uuid.UUID | None = None
+    period_start: date | None = None
+    period_end: date | None = None
+
+
+class YouTubeAnalyticsRecordRef(_Params):
+    record_id: uuid.UUID
+
+
+class RetentionFormatSpecRef(_Params):
+    format_key: str = Field(min_length=1, max_length=64)
+
+
+class ListRetentionTimelineSnapshots(_Params):
+    job_id: uuid.UUID | None = None
+    publication_id: uuid.UUID | None = None
+    format_key: str | None = Field(default=None, min_length=1, max_length=64)
+    retention_status: Literal["available", "unavailable"] | None = None
+    external_video_id: str | None = Field(default=None, min_length=1, max_length=128)
+    limit: int = Field(default=50, ge=1, le=500)
+
+
+class RetentionTimelineSnapshotRef(_Params):
+    snapshot_id: uuid.UUID
 
 
 class Remember(_Params):
@@ -747,6 +790,75 @@ def _get_costs(c: Context, _p: Nothing) -> dict:
 
 def _get_analytics(c: Context, p: Analytics) -> dict:
     return api.analytics(c.tenant_id, c.db, days=p.days)
+
+
+def _list_youtube_analytics(c: Context, p: ListYouTubeAnalytics) -> dict:
+    return youtube_analytics_api.list_youtube_analytics(
+        c.tenant_id,
+        c.db,
+        video_format=p.video_format,
+        job_id=p.job_id,
+        publication_id=p.publication_id,
+        channel_profile_id=p.channel_profile_id,
+        period_start=p.period_start,
+        period_end=p.period_end,
+        limit=p.limit,
+    )
+
+
+def _get_youtube_analytics_summary(c: Context, p: YouTubeAnalyticsSummaryQuery) -> dict:
+    return youtube_analytics_api.get_youtube_analytics_summary(
+        c.tenant_id,
+        c.db,
+        channel_profile_id=p.channel_profile_id,
+        period_start=p.period_start,
+        period_end=p.period_end,
+    )
+
+
+def _get_youtube_job_analytics(c: Context, p: JobRef) -> dict:
+    return youtube_analytics_api.get_youtube_job_analytics(p.job_id, c.tenant_id, c.db)
+
+
+def _get_youtube_analytics_record(c: Context, p: YouTubeAnalyticsRecordRef) -> dict:
+    return youtube_analytics_api.get_youtube_analytics_record(p.record_id, c.tenant_id, c.db)
+
+
+def _get_youtube_analytics_definitions(c: Context, _p: Nothing) -> dict:
+    return youtube_analytics_api.get_youtube_analytics_definitions(c.tenant_id)
+
+
+def _list_retention_format_specs(c: Context, _p: Nothing) -> dict:
+    return retention_timeline_api.list_retention_format_specs(c.tenant_id, c.db)
+
+
+def _get_retention_format_spec(c: Context, p: RetentionFormatSpecRef) -> dict:
+    return retention_timeline_api.get_retention_format_spec(p.format_key, c.tenant_id, c.db)
+
+
+def _list_retention_timeline_snapshots(c: Context, p: ListRetentionTimelineSnapshots) -> dict:
+    return retention_timeline_api.list_retention_timeline_snapshots(
+        c.tenant_id,
+        c.db,
+        job_id=p.job_id,
+        publication_id=p.publication_id,
+        format_key=p.format_key,
+        retention_status=p.retention_status,
+        external_video_id=p.external_video_id,
+        limit=p.limit,
+    )
+
+
+def _get_retention_timeline_snapshot(c: Context, p: RetentionTimelineSnapshotRef) -> dict:
+    return retention_timeline_api.get_retention_timeline_snapshot(p.snapshot_id, c.tenant_id, c.db)
+
+
+def _get_job_retention_timeline(c: Context, p: JobRef) -> dict:
+    return retention_timeline_api.get_job_retention_timeline(p.job_id, c.tenant_id, c.db)
+
+
+def _get_retention_timeline_definitions(c: Context, _p: Nothing) -> dict:
+    return retention_timeline_api.get_retention_timeline_definitions(c.tenant_id)
 
 
 def _get_account(c: Context, _p: Nothing) -> dict:
@@ -1360,6 +1472,72 @@ _TOOLS = (
         _get_experiment,
     ),
     Tool("get_analytics", "Job counts, render times and failures over a number of days.", Analytics, _get_analytics),
+    Tool(
+        "list_youtube_analytics",
+        "Stored YouTube Analytics v2 records tied to production jobs, with separated Shorts and long-form summaries.",
+        ListYouTubeAnalytics,
+        _list_youtube_analytics,
+    ),
+    Tool(
+        "get_youtube_analytics_summary",
+        "Strictly separated Shorts vs long-form YouTube Analytics rollups without fabricated CTR.",
+        YouTubeAnalyticsSummaryQuery,
+        _get_youtube_analytics_summary,
+    ),
+    Tool(
+        "get_youtube_job_analytics",
+        "YouTube Analytics metrics and retention curves tied to one production job.",
+        JobRef,
+        _get_youtube_job_analytics,
+    ),
+    Tool(
+        "get_youtube_analytics_record",
+        "One stored YouTube Analytics record with period, retrieval time, retention curve, and definitions.",
+        YouTubeAnalyticsRecordRef,
+        _get_youtube_analytics_record,
+    ),
+    Tool(
+        "get_youtube_analytics_definitions",
+        "Canonical metric definitions and schema version for stored YouTube Analytics records.",
+        Nothing,
+        _get_youtube_analytics_definitions,
+    ),
+    Tool(
+        "list_retention_format_specs",
+        "Per-format hook and opening-segment retention window specs configured for this account.",
+        Nothing,
+        _list_retention_format_specs,
+    ),
+    Tool(
+        "get_retention_format_spec",
+        "One configured per-format retention window spec by format key.",
+        RetentionFormatSpecRef,
+        _get_retention_format_spec,
+    ),
+    Tool(
+        "list_retention_timeline_snapshots",
+        "Stored retention-at-timeline-events snapshots with hook, opening-segment, and per-event summaries.",
+        ListRetentionTimelineSnapshots,
+        _list_retention_timeline_snapshots,
+    ),
+    Tool(
+        "get_retention_timeline_snapshot",
+        "One stored retention-at-timeline-events snapshot including mapped points, retrieval time, and definitions.",
+        RetentionTimelineSnapshotRef,
+        _get_retention_timeline_snapshot,
+    ),
+    Tool(
+        "get_job_retention_timeline",
+        "Retention-at-timeline-events snapshots linked to one production job.",
+        JobRef,
+        _get_job_retention_timeline,
+    ),
+    Tool(
+        "get_retention_timeline_definitions",
+        "Canonical metric definitions and schema version for retention-at-timeline-events snapshots.",
+        Nothing,
+        _get_retention_timeline_definitions,
+    ),
     Tool("get_costs", "This month's Claude and video provider spending on this account.", Nothing, _get_costs),
     Tool("get_account", "This account's plan, limits and usage this period.", Nothing, _get_account),
     Tool("get_recommendation", "The template this account's experiments favour.", Nothing, _get_recommendation),

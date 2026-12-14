@@ -328,6 +328,7 @@ Request body (`application/json`, required) — `JobCreate`:
 | `logo_corner` | string | no | Watermark corner: `top-left`, `top-right` (default), `bottom-left`, or `bottom-right`; non-default values require `logo_media_id` (`422` without) |
 | `visual_style` | string | no | Alias: `style`. Built-in visual style slug (`photorealistic`, `anime`, `watercolor`, `claymation`, `cinematic`, `comic`, `3d-render`, `oil-painting`, `minimalist`, `retro-pixel`) or a tenant-owned custom visual style UUID/slug from `POST /v1/visual-styles` (another tenant's custom style UUID is `404`; unknown slug is `422`). Mapped into fal.ai image and video prompts; recorded in `JobOut.options.visual_style` and timeline asset `provenance.visual_style`. Topic jobs only (`422` with `source_upload_id`) |
 | `quality_tier` | string | no | Alias: `model_tier`. fal.ai model quality tier: `"standard"` (default), `"high"`, or `"ultra"` (see `GET /v1/visual-styles`). Maps to configurable fal.ai image/video models (`VS_FAL_*_MODEL`); per-job fal cost cap (`VS_FAL_MAX_USD_PER_JOB`) always applies. Operators may restrict tiers per plan via `VS_FAL_PLAN_TIERS_<PLAN>` (`403` when disallowed). Recorded in `JobOut.options.quality_tier` and timeline asset `provenance.quality_tier`. Topic jobs only (`422` with `source_upload_id`) |
+| `research_mode` | string | no | `"auto"` or `"researched"`. `"researched"` forces fact-sheet gathering, claim-only scripting with study/author/year attribution, and strict verification (at most one rewrite before failing the job with a user-facing reason) on any non-medical science or psychology topic. Topic jobs only (`422` with `source_upload_id`, `script`, `source`, or `voiceover_upload_id`) |
 
 Caption options are echoed in `JobOut.options` (`caption_style`, `caption_font`, `caption_emoji`) and recorded in
 the job's `timeline.json` (`caption_preset`, and `caption_font` with the font copied into the job directory, so a
@@ -687,6 +688,175 @@ Body: `{"days": 30, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "platf
 Responses: `200` — sync summary and per-publication `outcomes`; `404` — publication not found (including cross-tenant);
 `422` — missing approval or invalid date window; `501` — platform credentials not configured (when `partial_ok: false`);
 `502` — upstream platform error (when `partial_ok: false`, secrets scrubbed).
+
+### `GET /v1/analytics/youtube`
+
+List stored job-linked YouTube Analytics v2 snapshots for the authenticated tenant alongside strictly separated
+`shorts` and `long_form` rollups, `schema_version`, and canonical `metric_definitions`.
+
+Parameters: `Authorization` header; optional query `video_format` (`short` or `long_form`), `job_id` (UUID),
+`publication_id` (UUID), `channel_profile_id` (UUID), `period_start` (`YYYY-MM-DD`), `period_end` (`YYYY-MM-DD`),
+`limit` (1–500, default 100).
+
+Responses: `200` — `count`, `records`, separated `summary` (`shorts` and `long_form`), `schema_version`,
+`metric_definitions`; `422` — invalid filter or date range.
+
+### `GET /v1/analytics/youtube/summary`
+
+Strictly separated Shorts vs long-form YouTube Analytics rollups for the authenticated tenant. Shorts never carry
+thumbnail impressions or CTR (`null`); long-form reports impression-weighted CTR only across genuine positive-impression
+records reported directly by YouTube.
+
+Parameters: `Authorization` header; optional query `channel_profile_id` (UUID), `period_start` (`YYYY-MM-DD`),
+`period_end` (`YYYY-MM-DD`).
+
+Responses: `200` — `tenant_id`, `shorts`, `long_form`, `schema_version`, `metric_definitions`; `422` — invalid date range.
+
+### `GET /v1/analytics/youtube/definitions`
+
+Canonical metric definitions (`views`, `watch_time_minutes`, `avg_view_duration_seconds`, `avg_view_percentage`,
+`subscribers_gained`, `subscribers_lost`, `likes`, `comments`, `shares`, `impressions`, `impressions_ctr`,
+`audience_watch_ratio`, `relative_retention_performance`) and `schema_version` (`youtube_analytics.v1`).
+
+Parameters: `Authorization` header.
+
+Responses: `200` — `schema_version` and `metric_definitions`.
+
+### `GET /v1/analytics/youtube/jobs/{job_id}`
+
+All stored YouTube Analytics snapshots tied to one tenant-owned production `Job`, with retention curves (where
+available), period, retrieval timestamp, metric definitions, and separated `summary`. Another tenant's or unknown
+`job_id` returns `404`.
+
+Parameters: `Authorization` header; path `job_id` (UUID).
+
+Responses: `200` — `job_id`, `count`, `records`, `summary`, `schema_version`, `metric_definitions`; `404` — job not found.
+
+### `GET /v1/analytics/youtube/records/{record_id}`
+
+Single stored YouTube Analytics snapshot owned by the authenticated tenant, including full `retention_curve`
+(`elapsed_ratio`, `audience_watch_ratio`, `relative_retention_performance`) when available, `period_start`, `period_end`,
+UTC `retrieved_at`, `schema_version`, and `metric_definitions`. Another tenant's or unknown `record_id` returns `404`.
+
+Parameters: `Authorization` header; path `record_id` (UUID).
+
+Responses: `200` — stored record; `404` — record not found.
+
+### `POST /v1/analytics/youtube/ingest`
+
+Idempotently ingest per-video YouTube Analytics v2 metrics (`views`, `estimatedMinutesWatched`, `averageViewDuration`,
+`averageViewPercentage`, `subscribersGained`, `subscribersLost`, `likes`, `comments`, `shares`, plus long-form-only
+`videoThumbnailImpressions` / `videoThumbnailImpressionsClickRate`) and optional `elapsedVideoTimeRatio` retention
+curves tied to tenant-owned YouTube `Publication` and `Job` records. Re-ingesting the same
+`(tenant_id, external_video_id, period_start, period_end)` window updates metrics and `retrieved_at` in-place while
+preserving `record_id`. Requires `approve_live_pull: true` before calling YouTube Analytics API v2, or `dry_run: true`
+to preview resolved targets and format classification without external network calls.
+
+Body: `{"days": 28, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "publication_id": "<uuid>", "job_id": "<uuid>", "channel_profile_id": "<uuid>", "include_retention": true, "approve_live_pull": true, "dry_run": false, "partial_ok": true}`.
+
+Responses: `200` — ingestion counts, `targets` (dry-run) or `outcomes` + `records` + separated `summary`,
+`schema_version`, and `metric_definitions`; `404` — unknown or cross-tenant `publication_id`/`job_id`/`channel_profile_id`;
+`422` — missing approval, non-YouTube publication, or invalid date range; `501` — channel OAuth credential not
+configured (when `partial_ok: false`); `502`/`503` — upstream YouTube Analytics error (when `partial_ok: false`, OAuth
+tokens scrubbed).
+
+### `GET /v1/analytics/retention/definitions`
+
+Canonical metric definitions (`audience_watch_ratio`, `relative_retention_performance`, `hook_retention`,
+`opening_segment_retention`, `timeline_event_retention`) and schema versions (`retention_timeline.v1`,
+`retention_format_spec.v1`).
+
+Parameters: `Authorization` header.
+
+Responses: `200` — `schema_version`, `format_spec_schema_version`, and `metric_definitions`.
+
+### `GET /v1/analytics/retention/format-specs`
+
+List this tenant's configured per-format retention window specifications (`format_key`, `hook_window_s`,
+optional `opening_segment_window_s`, `description`, `spec_metadata`). Hook windows are always per-format settings
+in the format spec, never hardcoded constants.
+
+Parameters: `Authorization` header.
+
+Responses: `200` — `count`, `format_specs`, `spec_version`.
+
+### `PUT /v1/analytics/retention/format-specs/{format_key}`
+
+Create or update a tenant-owned per-format retention window spec.
+
+Parameters: `Authorization` header; path `format_key` (`^[a-z0-9][a-z0-9_-]{0,63}$`).
+Body: `{"hook_window_s": 3.0, "opening_segment_window_s": 10.0, "description": "...", "spec_metadata": {}}`.
+
+Responses: `200` — stored format spec; `422` — invalid `format_key`, `hook_window_s <= 0`, or `opening_segment_window_s < hook_window_s`.
+
+### `GET /v1/analytics/retention/format-specs/{format_key}`
+
+Inspect one tenant-owned per-format retention window spec. Another tenant's or unknown `format_key` returns `404`.
+
+Parameters: `Authorization` header; path `format_key`.
+
+Responses: `200` — stored format spec; `404` — format spec not found.
+
+### `DELETE /v1/analytics/retention/format-specs/{format_key}`
+
+Delete one tenant-owned per-format retention window spec. Another tenant's or unknown `format_key` returns `404`.
+
+Parameters: `Authorization` header; path `format_key`.
+
+Responses: `204` — deleted; `404` — format spec not found.
+
+### `POST /v1/analytics/retention/timeline/map`
+
+Deterministically map authorized retention points (from a stored VS-12-007 `youtube_analytics_record_id` or an
+authorized offline payload) onto timeline events (from a tenant-owned `job_id`'s `director/09_timing.json` shots or
+`timeline.json` scenes, an inline `timeline`, or explicit `timeline_events`) using a per-format `hook_window_s`
+resolved from `format_spec`, saved `format_key`, or tenant-scoped `intel_format_spec_id`. Points with negative time
+or time beyond `video_duration_ms` are rejected (`422`). A missing or empty retention curve is stored explicitly as
+`retention_status: "unavailable"` with `null` ratios and zero stored point rows — never zero-filled — while still
+persisting UTC `retrieved_at` and `metric_definitions`.
+
+Parameters: `Authorization` header.
+Body: `{"youtube_analytics_record_id": "<uuid>", "job_id": "<uuid>", "publication_id": "<uuid>", "external_video_id": "<id>", "format_key": "short", "format_spec": {...}, "intel_format_spec_id": "<id>", "timeline": {...}, "timeline_events": [...], "video_duration_ms": 30000, "retention_curve": [...]|null, "retrieved_at": "<iso8601>", "period_start": "YYYY-MM-DD", "period_end": "YYYY-MM-DD", "source": "youtube_analytics_v2"}`.
+
+Responses: `200` — stored mapped snapshot with `hook_summary`, `opening_segment_summary`, `event_summaries`,
+`mapped_points`, `retrieved_at`, and `metric_definitions`; `404` — unknown or cross-tenant resource; `422` — missing
+format spec `hook_window_s`, invalid timeline, or retention point beyond video duration.
+
+### `GET /v1/analytics/retention/timeline`
+
+List stored retention-at-timeline-events snapshots for the authenticated tenant.
+
+Parameters: `Authorization` header; optional query `job_id`, `publication_id`, `format_key`,
+`retention_status` (`available` or `unavailable`), `external_video_id`, `limit` (`1..500`, default `100`).
+
+Responses: `200` — `count`, `snapshots`, `schema_version`, `metric_definitions`.
+
+### `GET /v1/analytics/retention/timeline/jobs/{job_id}`
+
+List retention-at-timeline-events snapshots linked to one tenant-owned production `Job`. Another tenant's or unknown
+`job_id` returns `404`.
+
+Parameters: `Authorization` header; path `job_id` (UUID).
+
+Responses: `200` — `job_id`, `count`, `snapshots`, `schema_version`, `metric_definitions`; `404` — job not found.
+
+### `GET /v1/analytics/retention/timeline/{snapshot_id}`
+
+Inspect one tenant-owned retention timeline snapshot with its normalized stored points, retrieval time, per-format
+spec, event summaries, and metric definitions. Another tenant's or unknown `snapshot_id` returns `404`.
+
+Parameters: `Authorization` header; path `snapshot_id` (UUID).
+
+Responses: `200` — stored snapshot; `404` — snapshot not found.
+
+### `DELETE /v1/analytics/retention/timeline/{snapshot_id}`
+
+Delete one tenant-owned retention timeline snapshot and cascade-delete its stored points. Another tenant's or unknown
+`snapshot_id` returns `404`.
+
+Parameters: `Authorization` header; path `snapshot_id` (UUID).
+
+Responses: `204` — deleted; `404` — snapshot not found.
 
 ### `GET /v1/account`
 
@@ -2616,19 +2786,36 @@ curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/jobs/$JOB_ID/files"
 
 ### `POST /v1/billing/checkout`
 
-Start a Stripe Checkout for a paid plan. Body: `{"plan": "pro" | "business"}`. Creates the tenant's Stripe customer
-once, resolves the price by lookup key (`vs_pro_monthly`, `vs_business_monthly`) and returns `{"url": ...}` to
-redirect the user to. `422` for other plans, `503` when billing is not configured, `502/503` for Stripe errors.
+Start a Polar (default, `VS_PAYMENTS_PROVIDER=polar`) or Stripe (`VS_PAYMENTS_PROVIDER=stripe`) checkout session for a
+paid plan (`{"plan": "pro" | "business"}`). Polar returns a hosted checkout URL whose `success_url` routes to
+`/welcome?checkout_id={CHECKOUT_ID}`. Stripe creates the tenant's Stripe customer once and resolves the configured price
+or lookup key. `422` for other plans, `503` when billing is not configured, `502/503` for provider errors.
+
+### `POST /v1/billing/public-checkout`
+
+Start a Polar hosted checkout without requiring an account form beforehand (`{"plan": "pro" | "business"}`, optional
+`customer_email` and relative `success_path`). IP rate-limited. Returns `{"url", "checkout_id", "provider": "polar"}`.
+Requires `VS_PAYMENTS_PROVIDER=polar`; returns `503` when Polar is unconfigured.
 
 ### `POST /v1/billing/portal`
 
-Returns `{"url": ...}` for the Stripe customer portal (manage or cancel). `409` before the first checkout.
+Returns `{"url": ...}` for the active provider's customer portal (Polar customer session or Stripe billing portal) to
+manage or cancel a subscription. `409` before the first checkout.
 
 ### `POST /v1/billing/webhook`
 
 Stripe webhook endpoint (no API key; authenticated by the `Stripe-Signature` header, 5-minute tolerance).
 Subscription created/updated (active, trialing) set the tenant's plan from the price lookup key; deleted, canceled,
 unpaid or incomplete_expired set it back to `free`; past_due keeps the current plan. `400` on a bad signature.
+
+### `POST /v1/billing/polar/webhook`
+
+Polar Standard Webhooks endpoint (no API key; authenticated by `webhook-id`, `webhook-timestamp`, and
+`webhook-signature` HMAC-SHA256 verified against `VS_POLAR_WEBHOOK_SECRET` / `POLAR_WEBHOOK_SECRET`). Deduplicates
+every delivery atomically in `billing_webhook_events`. Handles `order.paid`,
+`subscription.created|updated|active|canceled|revoked`, and `order.refunded` / `refund.created` to provision or update
+the tenant, plan entitlements, quotas, and `polar_customer_id`. Returns `401` on missing/bad signature, `200` with
+`replayed: true` on duplicate deliveries, and `404` on explicit cross-tenant mismatch.
 
 ### `POST /v1/experiments`
 
@@ -3461,9 +3648,27 @@ Consume a single-use password reset token (`{"token": "...", "new_password": "..
 
 Return the currently authenticated workspace, user profile, plan, and `billing_status` (exempt from `402` payment gating).
 
+### `POST /v1/auth/magic-link/request`
+
+Request a single-use passwordless magic sign-in link (`{"email": "..."}`). Always returns `202 Accepted` with a generic
+response to prevent account enumeration; IP and email rate-limited.
+
+### `POST /v1/auth/magic-link/verify`
+
+Consume a single-use magic sign-in token atomically (`{"token": "..."}`, optional `mint_api_key`), set an `HttpOnly`
+`vs_session` cookie, and return account + entitlement status. Returns `400` on invalid, expired, or replayed tokens.
+
+### `POST /v1/auth/welcome/exchange`
+
+Server-verify a completed Polar `checkout_id` (`{"checkout_id": "..."}`) with Polar's Checkouts API, provision or
+activate the tenant and passwordless owner user, set an `HttpOnly` `vs_session` cookie for instant access, and queue a
+magic sign-in link email via Resend. Returns `402` if payment is still open, `404` if checkout is missing or belongs to
+another tenant.
+
 ### `GET /v1/billing/plans`
 
-Return the public catalog of subscription plans, limits, and configured Stripe lookup keys (no authentication required).
+Return the public catalog of subscription plans, limits, active payments provider (`polar` or `stripe`), and live cached
+Polar display prices (never hard-coded; no authentication required).
 
 ### `GET /v1/billing/status`
 
@@ -4064,6 +4269,43 @@ Responses: `200` — `ClaimAuditOut`; `422` — validation error or unsupported 
 Check a candidate script's title, opening hook, script body, and factual claims for repetition against a tenant-owned channel's job history (`channel_id`), optional inline `history`, and verbatim source-copy containment against tenant-owned `source_ids` and/or inline `sources`. When `strict: true`, rejects repetitive or copied scripts with HTTP `422`.
 
 Responses: `200` — `OriginalityCheckOut`; `404` — unknown or cross-tenant `channel_id` or `source_id`; `422` — validation error or originality failure under `strict: true`.
+
+### `POST /v1/researched-scripts/generate`
+
+Run researched script mode (VS-15-004) for any non-medical science/psychology (or medical) topic: reuses the research agent, claim sheet (`FactSheet` with study, author, and year whenever the source gives them, combining scholarly OpenAlex/Crossref/PubMed sources and any tenant-owned VS-12-005 `source_ids`), verifier (at most one rewrite before failing with a user-facing reason if an unsupported claim remains), and optional reference-outline structure rubric (from `outline` or a PR `#335` `format_profile`; evaluated by rubric, never word counts). Paid calls count against the tenant LLM budget ledger. Persists a tenant-owned `ResearchedScriptRun`.
+
+Responses: `201` — `ResearchedScriptRunDetailOut` (`status`: `"passed"` or `"failed"`, with user-facing `error`, `citations`, `fact_sheet`, `verification`, and `rubric`); `404` — unknown or cross-tenant `source_id`; `422` — invalid input or failed verification under `strict: true`; `429` — monthly LLM budget exceeded; `503` — OpenRouter API key not configured.
+
+### `POST /v1/researched-scripts/rubric`
+
+Evaluate a candidate researched script (by stored `run_id` or inline `script` + `fact_sheet`) against a reference chapter `outline` or `format_profile` using deterministic named-effect/study placement and author/year attribution checks plus an optional temperature-0 rubric judge (`use_judge: true`). Never evaluates structure by counting words.
+
+Responses: `200` — `StructureRubricOut`; `404` — unknown or cross-tenant `run_id`; `422` — validation error or rubric failure under `strict: true`.
+
+### `GET /v1/researched-scripts`
+
+List researched script runs owned by the authenticated tenant (optional `status`: `passed|failed`, `domain`: `general|medical`, `limit`, `offset`).
+
+Responses: `200` — `ResearchedScriptRunOut[]`.
+
+### `GET /v1/researched-scripts/{run_id}`
+
+Inspect one tenant-owned researched script run including its `fact_sheet`, `script`, `verification`, `citations`, `outline`, `rubric`, and any user-facing failure `error`.
+
+Responses: `200` — `ResearchedScriptRunDetailOut`; `404` — missing or cross-tenant run.
+
+### `DELETE /v1/researched-scripts/{run_id}`
+
+Delete a tenant-owned researched script run.
+
+Responses: `204` — deleted; `404` — missing or cross-tenant run.
+
+### `POST /v1/researched-scripts/{run_id}/render`
+
+Queue a real video render job from a verified (`status: "passed"`) researched script run, staging its verified `research.json`, `verification.json`, and cited `script.json` so the rendered video includes cited source cards and `description.txt`. Refuses runs that failed verification (`422` with the user-facing reason).
+
+Responses: `202` — `JobOut`; `404` — missing or cross-tenant run; `422` — run did not pass verification or invalid render option; `429` — quota or concurrency limit.
+
 ### `GET /v1/dialogues/voices`
 
 List valid speaker voices and default speaker presets for multi-speaker podcast/dialogue and AI news scripts on this server's active TTS provider. Reports `consent_required_prefixes` (`["voicebox:"]`).
@@ -5570,3 +5812,51 @@ Responses: `201` — completed job record; `403` — non-owner tenant; `422` —
 Manually disconnect and delete a Colab GPU runtime session and mark matching jobs cleaned.
 
 Responses: `200` — disconnect confirmation; `403` — non-owner tenant; `422` — invalid session id; `503` — `VS_COLAB_ENABLED` is off.
+
+### `PUT /v1/intel/format-envelopes/{format_name}`
+
+Declare or update the programmatic and generative cost envelope for one production format (`programmatic_min_usd`, `programmatic_max_usd`, `generative_min_usd`, `generative_max_usd`, optional `preferred_mode`, optional `max_budget_usd`), scoped strictly to the authenticated tenant.
+
+Responses: `200` — `FormatCostEnvelope`; `401` — unauthorized; `422` — invalid format name or inverted cost bounds.
+
+### `GET /v1/intel/format-envelopes`
+
+List all declared format cost envelopes belonging to the authenticated tenant.
+
+Responses: `200` — array of `FormatCostEnvelope`; `401` — unauthorized.
+
+### `GET /v1/intel/format-envelopes/{format_name}`
+
+Inspect one declared format cost envelope belonging to the authenticated tenant.
+
+Responses: `200` — `FormatCostEnvelope`; `401` — unauthorized; `404` — envelope not found or belongs to another tenant; `422` — invalid format name.
+
+### `DELETE /v1/intel/format-envelopes/{format_name}`
+
+Delete one declared format cost envelope belonging to the authenticated tenant.
+
+Responses: `204` — deleted; `401` — unauthorized; `404` — envelope not found or belongs to another tenant; `422` — invalid format name.
+
+### `POST /v1/intel/opportunities/rank`
+
+Score and rank candidate video opportunities using comparable outlier score (`views / median(comparable views)` matched by format, age bucket, and channel scale), competition and seasonality from stored demand series and comparable counts (or the deterministic hash-keyed offline provider when `use_offline_provider: true`), and production suitability against the format's declared cost envelope. Candidates whose format declares no cost envelope are left unranked rather than defaulted. Persists the report under the authenticated tenant for 30 days.
+
+Responses: `201` — `OpportunityReportOut`; `401` — unauthorized; `404` — `channel_id` not found or belongs to another tenant; `422` — invalid request body.
+
+### `GET /v1/intel/opportunities`
+
+List saved opportunity ranking reports for the authenticated tenant (newest first, 30-day retention).
+
+Responses: `200` — array of `OpportunityReportSummary`; `401` — unauthorized.
+
+### `GET /v1/intel/opportunities/{report_id}`
+
+Inspect one saved opportunity ranking report belonging to the authenticated tenant.
+
+Responses: `200` — `OpportunityReportOut`; `401` — unauthorized; `404` — report not found, expired, or belongs to another tenant; `422` — invalid UUID.
+
+### `DELETE /v1/intel/opportunities/{report_id}`
+
+Delete one saved opportunity ranking report belonging to the authenticated tenant.
+
+Responses: `204` — deleted; `401` — unauthorized; `404` — report not found or belongs to another tenant; `422` — invalid UUID.

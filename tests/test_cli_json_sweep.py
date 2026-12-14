@@ -460,6 +460,248 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
         )
     if path == "/v1/experiments" or path.startswith("/v1/experiments/"):
         return httpx.Response(200, json=exp_obj)
+    if path == "/v1/analytics/youtube/ingest":
+        return httpx.Response(
+            200,
+            json={
+                "dry_run": True,
+                "period_start": "2026-11-15",
+                "period_end": "2026-12-13",
+                "retrieved_at": "2026-12-13T12:00:00+00:00",
+                "targeted_count": 0,
+                "ingested_count": 0,
+                "failed_count": 0,
+                "targets": [],
+                "outcomes": [],
+                "records": [],
+                "summary": {
+                    "tenant_id": "11111111-1111-4111-8111-111111111111",
+                    "shorts": {
+                        "video_format": "short",
+                        "video_count": 0,
+                        "total_views": 0,
+                        "total_watch_time_minutes": 0.0,
+                        "weighted_avg_view_duration_seconds": 0.0,
+                        "total_subscribers_gained": 0,
+                        "total_subscribers_lost": 0,
+                        "net_subscribers_gained": 0,
+                        "videos_with_retention": 0,
+                        "total_impressions": None,
+                        "weighted_impressions_ctr": None,
+                    },
+                    "long_form": {
+                        "video_format": "long_form",
+                        "video_count": 0,
+                        "total_views": 0,
+                        "total_watch_time_minutes": 0.0,
+                        "weighted_avg_view_duration_seconds": 0.0,
+                        "total_subscribers_gained": 0,
+                        "total_subscribers_lost": 0,
+                        "net_subscribers_gained": 0,
+                        "videos_with_retention": 0,
+                        "total_impressions": None,
+                        "weighted_impressions_ctr": None,
+                    },
+                    "schema_version": "youtube_analytics.v1",
+                    "metric_definitions": {},
+                },
+                "schema_version": "youtube_analytics.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path == "/v1/analytics/youtube/definitions":
+        return httpx.Response(200, json={"schema_version": "youtube_analytics.v1", "metric_definitions": {}})
+    if path == "/v1/analytics/youtube/summary":
+        return httpx.Response(
+            200,
+            json={
+                "tenant_id": "11111111-1111-4111-8111-111111111111",
+                "shorts": {"video_format": "short", "video_count": 0, "total_views": 0},
+                "long_form": {"video_format": "long_form", "video_count": 0, "total_views": 0},
+                "schema_version": "youtube_analytics.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path.startswith("/v1/analytics/youtube/jobs/"):
+        return httpx.Response(
+            200,
+            json={
+                "job_id": "11111111-1111-4111-8111-111111111111",
+                "count": 0,
+                "records": [],
+                "summary": {"shorts": {}, "long_form": {}},
+                "schema_version": "youtube_analytics.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path.startswith("/v1/analytics/youtube/records/"):
+        return httpx.Response(
+            200,
+            json={
+                "record_id": "33333333-3333-4333-8333-333333333333",
+                "tenant_id": "11111111-1111-4111-8111-111111111111",
+                "external_video_id": "yt_abc123",
+                "publication_id": None,
+                "job_id": job_obj["id"],
+                "channel_profile_id": None,
+                "video_format": "long_form",
+                "period_start": "2026-11-15",
+                "period_end": "2026-12-13",
+                "retrieved_at": "2026-12-13T12:00:00+00:00",
+                "views": 100,
+                "watch_time_minutes": 25.0,
+                "avg_view_duration_seconds": 15.0,
+                "avg_view_percentage": 50.0,
+                "subscribers_gained": 3,
+                "subscribers_lost": 0,
+                "net_subscribers_gained": 3,
+                "likes": 10,
+                "comments": 2,
+                "shares": 1,
+                "impressions": 500,
+                "impressions_ctr": 6.0,
+                "retention_available": False,
+                "retention_curve": None,
+                "schema_version": "youtube_analytics.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path == "/v1/analytics/youtube":
+        return httpx.Response(
+            200,
+            json={
+                "count": 0,
+                "records": [],
+                "summary": {"shorts": {}, "long_form": {}},
+                "schema_version": "youtube_analytics.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path == "/v1/analytics/retention/definitions":
+        return httpx.Response(
+            200,
+            json={
+                "schema_version": "retention_timeline.v1",
+                "format_spec_schema_version": "retention_format_spec.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path == "/v1/analytics/retention/format-specs":
+        return httpx.Response(
+            200,
+            json={"count": 0, "format_specs": [], "spec_version": "retention_format_spec.v1"},
+        )
+    if path.startswith("/v1/analytics/retention/format-specs/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={
+                "id": "55555555-5555-4555-8555-555555555555",
+                "tenant_id": "99999999-9999-4999-8999-999999999999",
+                "format_key": path.rsplit("/", 1)[-1],
+                "hook_window_s": 3.0,
+                "opening_segment_window_s": 10.0,
+                "description": "",
+                "spec_metadata": {},
+                "spec_version": "retention_format_spec.v1",
+                "created_at": "2026-12-13T18:00:00+00:00",
+                "updated_at": "2026-12-13T18:00:00+00:00",
+            },
+        )
+    if path == "/v1/analytics/retention/timeline/map":
+        return httpx.Response(
+            200,
+            json={
+                "snapshot_id": "44444444-4444-4444-8444-444444444444",
+                "tenant_id": "99999999-9999-4999-8999-999999999999",
+                "external_video_id": "yt_short_01",
+                "publication_id": None,
+                "job_id": "11111111-1111-4111-8111-111111111111",
+                "youtube_analytics_record_id": None,
+                "format_key": "short",
+                "format_spec": {"format_key": "short", "hook_window_s": 3.0},
+                "video_duration_ms": 30_000,
+                "video_duration_s": 30.0,
+                "configured_hook_window_s": 3.0,
+                "effective_hook_window_s": 3.0,
+                "opening_segment_window_s": 10.0,
+                "retention_status": "unavailable",
+                "retention_available": False,
+                "source": "authorized_fixture",
+                "retrieved_at": "2026-12-13T18:00:00+00:00",
+                "period_start": None,
+                "period_end": None,
+                "point_count": 0,
+                "hook_retention_ratio": None,
+                "opening_segment_retention_ratio": None,
+                "hook_summary": None,
+                "opening_segment_summary": None,
+                "timeline_events": [],
+                "event_summaries": [],
+                "mapped_points": [],
+                "schema_version": "retention_timeline.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path.startswith("/v1/analytics/retention/timeline/jobs/"):
+        return httpx.Response(
+            200,
+            json={
+                "job_id": path.rsplit("/", 1)[-1],
+                "count": 0,
+                "snapshots": [],
+                "schema_version": "retention_timeline.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path.startswith("/v1/analytics/retention/timeline/"):
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={
+                "snapshot_id": path.rsplit("/", 1)[-1],
+                "tenant_id": "99999999-9999-4999-8999-999999999999",
+                "external_video_id": "yt_short_01",
+                "publication_id": None,
+                "job_id": None,
+                "youtube_analytics_record_id": None,
+                "format_key": "short",
+                "format_spec": {"format_key": "short", "hook_window_s": 3.0},
+                "video_duration_ms": 30_000,
+                "video_duration_s": 30.0,
+                "configured_hook_window_s": 3.0,
+                "effective_hook_window_s": 3.0,
+                "opening_segment_window_s": 10.0,
+                "retention_status": "unavailable",
+                "retention_available": False,
+                "source": "authorized_fixture",
+                "retrieved_at": "2026-12-13T18:00:00+00:00",
+                "period_start": None,
+                "period_end": None,
+                "point_count": 0,
+                "hook_retention_ratio": None,
+                "opening_segment_retention_ratio": None,
+                "hook_summary": None,
+                "opening_segment_summary": None,
+                "timeline_events": [],
+                "event_summaries": [],
+                "mapped_points": [],
+                "schema_version": "retention_timeline.v1",
+                "metric_definitions": {},
+            },
+        )
+    if path == "/v1/analytics/retention/timeline":
+        return httpx.Response(
+            200,
+            json={
+                "count": 0,
+                "snapshots": [],
+                "schema_version": "retention_timeline.v1",
+                "metric_definitions": {},
+            },
+        )
     if path == "/v1/analytics/posts/sync":
         return httpx.Response(
             200,
@@ -3444,6 +3686,89 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             return httpx.Response(204)
         return httpx.Response(200, json=sb_obj)
 
+    # Researched script mode (VS-15-004)
+    if path.startswith("/v1/researched-scripts"):
+        run_id = "11111111-1111-4111-8111-111111111111"
+        run_item = {
+            "id": run_id,
+            "topic": "Why loss aversion shapes choices",
+            "domain": "general",
+            "status": "passed",
+            "title": "Loss Aversion Explained",
+            "error": None,
+            "claims_count": 3,
+            "sources_count": 2,
+            "rubric_score": 9.2,
+            "job_id": None,
+            "created_at": "2026-12-13T00:00:00Z",
+            "updated_at": "2026-12-13T00:00:00Z",
+            "outline": None,
+            "fact_sheet": {"domain": "general", "claims": [], "sources": {}},
+            "script": {"title": "Loss Aversion Explained", "sentences": []},
+            "verification": {"passed": True},
+            "citations": [],
+            "rubric": {
+                "passed": True,
+                "overall_score": 9.2,
+                "threshold": 7.0,
+                "dimensions": {"named_study_placement": 9.5},
+                "chapters": [],
+                "problems": [],
+                "feedback": "",
+                "judge_used": False,
+            },
+        }
+        if path == "/v1/researched-scripts/generate":
+            return httpx.Response(201, json=run_item)
+        if path == "/v1/researched-scripts/rubric":
+            return httpx.Response(200, json=run_item["rubric"])
+        if path == "/v1/researched-scripts" and method == "GET":
+            return httpx.Response(200, json=[run_item])
+        if path.endswith("/render") and method == "POST":
+            return httpx.Response(202, json={"id": job_obj["id"], "status": "queued", "template": "bold"})
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json=run_item)
+        envelope = {
+            "format": "illustrated-explainer",
+            "programmatic_min_usd": 5.0,
+            "programmatic_max_usd": 25.0,
+            "generative_min_usd": 40.0,
+            "generative_max_usd": 120.0,
+            "preferred_mode": "programmatic",
+            "max_budget_usd": 100.0,
+            "updated_at": "2026-11-11T00:00:00Z",
+        }
+        opp_report = {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "created_at": "2026-11-11T00:00:00Z",
+            "generated_at": "2026-11-11T00:00:00Z",
+            "channel_id": None,
+            "provider": "offline",
+            "input_hash": "a" * 64,
+            "ranked": [],
+            "unranked": [],
+        }
+        opp_summary = {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "created_at": "2026-11-11T00:00:00Z",
+            "channel_id": None,
+            "provider": "offline",
+            "input_hash": "a" * 64,
+            "ranked_count": 0,
+            "unranked_count": 0,
+        }
+        if path == "/v1/intel/format-envelopes":
+            return httpx.Response(200, json=[envelope])
+        if path.startswith("/v1/intel/format-envelopes/"):
+            return httpx.Response(204) if method == "DELETE" else httpx.Response(200, json=envelope)
+        if path == "/v1/intel/opportunities/rank":
+            return httpx.Response(201, json=opp_report)
+        if path == "/v1/intel/opportunities":
+            return httpx.Response(200, json=[opp_summary])
+        if path.startswith("/v1/intel/opportunities/"):
+            return httpx.Response(204) if method == "DELETE" else httpx.Response(200, json=opp_report)
+
     # Fallback for any other JSON route
     # Voice Studio (VS-10-006)
     vs_voice = {
@@ -3890,6 +4215,58 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     (
         "post-analytics sync-experiment",
         lambda f: ["post-analytics", "sync-experiment", "44444444-4444-4444-8444-444444444444", "--dry-run", "--json"],
+    ),
+    ("youtube-analytics list", lambda f: ["youtube-analytics", "list", "--json"]),
+    ("youtube-analytics summary", lambda f: ["youtube-analytics", "summary", "--json"]),
+    (
+        "youtube-analytics job",
+        lambda f: ["youtube-analytics", "job", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "youtube-analytics show",
+        lambda f: ["youtube-analytics", "show", "33333333-3333-4333-8333-333333333333", "--json"],
+    ),
+    ("youtube-analytics ingest", lambda f: ["youtube-analytics", "ingest", "--dry-run", "--json"]),
+    ("youtube-analytics definitions", lambda f: ["youtube-analytics", "definitions", "--json"]),
+    ("retention-timeline definitions", lambda f: ["retention-timeline", "definitions", "--json"]),
+    ("retention-timeline format-specs list", lambda f: ["retention-timeline", "format-specs", "list", "--json"]),
+    (
+        "retention-timeline format-specs show",
+        lambda f: ["retention-timeline", "format-specs", "show", "short", "--json"],
+    ),
+    (
+        "retention-timeline format-specs set",
+        lambda f: ["retention-timeline", "format-specs", "set", "short", "--hook-window-s", "3.0", "--json"],
+    ),
+    (
+        "retention-timeline format-specs delete",
+        lambda f: ["retention-timeline", "format-specs", "delete", "short", "--yes", "--json"],
+    ),
+    (
+        "retention-timeline map",
+        lambda f: [
+            "retention-timeline",
+            "map",
+            "--external-video-id",
+            "yt_short_01",
+            "--format-key",
+            "short",
+            "--retention-unavailable",
+            "--json",
+        ],
+    ),
+    ("retention-timeline list", lambda f: ["retention-timeline", "list", "--json"]),
+    (
+        "retention-timeline show",
+        lambda f: ["retention-timeline", "show", "44444444-4444-4444-8444-444444444444", "--json"],
+    ),
+    (
+        "retention-timeline job",
+        lambda f: ["retention-timeline", "job", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "retention-timeline delete",
+        lambda f: ["retention-timeline", "delete", "44444444-4444-4444-8444-444444444444", "--yes", "--json"],
     ),
     ("watch", lambda f: ["watch", "j1", "--json"]),
     ("show", lambda f: ["show", "j1", "--out", str(f["out"]), "--json"]),
@@ -5642,6 +6019,69 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         lambda f: ["colab", "blender-render", "--script", str(f["pipe"]), "--json"],
     ),
     ("colab disconnect", lambda f: ["colab", "disconnect", "colab-l4-abc123", "--json"]),
+    # Researched script mode (VS-15-004)
+    (
+        "researched-scripts generate",
+        lambda _f: ["researched-scripts", "generate", "Why loss aversion shapes choices", "--json"],
+    ),
+    (
+        "researched-scripts rubric",
+        lambda _f: ["researched-scripts", "rubric", "--run-id", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    ("researched-scripts list", lambda _f: ["researched-scripts", "list", "--json"]),
+    (
+        "researched-scripts show",
+        lambda _f: ["researched-scripts", "show", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "researched-scripts render",
+        lambda _f: ["researched-scripts", "render", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "researched-scripts delete",
+        lambda _f: ["researched-scripts", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    # Opportunity ranker & format cost envelopes (VS-15-008)
+    (
+        "opportunities envelopes set",
+        lambda _f: [
+            "opportunities",
+            "envelopes",
+            "set",
+            "illustrated-explainer",
+            "--prog-min",
+            "5",
+            "--prog-max",
+            "25",
+            "--gen-min",
+            "40",
+            "--gen-max",
+            "120",
+            "--json",
+        ],
+    ),
+    ("opportunities envelopes list", lambda _f: ["opportunities", "envelopes", "list", "--json"]),
+    (
+        "opportunities envelopes show",
+        lambda _f: ["opportunities", "envelopes", "show", "illustrated-explainer", "--json"],
+    ),
+    (
+        "opportunities envelopes delete",
+        lambda _f: ["opportunities", "envelopes", "delete", "illustrated-explainer", "--yes", "--json"],
+    ),
+    (
+        "opportunities rank",
+        lambda f: ["opportunities", "rank", "--input", str(f["opportunity_input"]), "--use-offline-provider", "--json"],
+    ),
+    ("opportunities list", lambda _f: ["opportunities", "list", "--json"]),
+    (
+        "opportunities show",
+        lambda _f: ["opportunities", "show", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "opportunities delete",
+        lambda _f: ["opportunities", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
 ]
 
 
@@ -5710,6 +6150,25 @@ def sweep_env(monkeypatch, tmp_path):
     svg_file.write_text('<svg viewBox="0 0 100 100"/>', encoding="utf-8")
     demo_boxes = tmp_path / "demo-boxes.json"
     demo_boxes.write_text(json.dumps([{"x": 100, "y": 100, "width": 200, "height": 48}]), encoding="utf-8")
+    opportunity_input = tmp_path / "opportunity-input.json"
+    opportunity_input.write_text(
+        json.dumps(
+            {
+                "candidates": [
+                    {
+                        "topic": "Canal lock physics",
+                        "audience": "STEM learners",
+                        "original_angle": "Cutaway animation",
+                        "format": "illustrated-explainer",
+                        "views": 250000,
+                        "age_days": 14,
+                        "channel_subscribers": 200000,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     return {
@@ -5735,6 +6194,7 @@ def sweep_env(monkeypatch, tmp_path):
         "dl": tmp_path / "downloaded.bin",
         "token": token,
         "demo_boxes": demo_boxes,
+        "opportunity_input": opportunity_input,
     }
 
 

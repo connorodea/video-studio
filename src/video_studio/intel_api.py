@@ -39,6 +39,12 @@ from video_studio import format_service, intel_service, reference_service
 from video_studio.api import DbSession, JobOut, TenantId, _enqueue_all, _out, _require_storage
 from video_studio.config import get_settings
 from video_studio.db import Job, utcnow
+from video_studio.intel.opportunities import (
+    FormatCostEnvelope,
+    OpportunityProviderKind,
+    RankedOpportunityRecord,
+    UnrankedOpportunityCandidate,
+)
 from video_studio.intel.outliers import OutlierCandidate
 from video_studio.intel.reference_download import ReferenceDownloadError
 from video_studio.intel.trends import SourceLicense, SourceProvider, TopicSuggestion
@@ -73,6 +79,19 @@ class TrendReportOut(BaseModel):
     quota_units_used: int
 
 
+class OpportunityReportOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    created_at: datetime
+    generated_at: str
+    channel_id: uuid.UUID | None
+    provider: OpportunityProviderKind
+    input_hash: str
+    ranked: tuple[RankedOpportunityRecord, ...]
+    unranked: tuple[UnrankedOpportunityCandidate, ...]
+
+
 class YouTubeKeySettings(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
@@ -98,6 +117,8 @@ def _research_errors() -> Iterator[None]:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc), headers=headers) from None
     except intel_service.ResearchNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+    except intel_service.ResearchInvalid as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     except intel_service.ResearchUnavailable as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from None
     except reference_service.ProfileConflict as exc:
@@ -284,3 +305,72 @@ def research_niche(
 ) -> list[intel_service.NicheCandidate]:
     with _research_errors():
         return intel_service.research_niche(db, get_settings(), tenant_id, body)
+
+
+@router.put("/v1/intel/format-envelopes/{format_name}", response_model=FormatCostEnvelope)
+def put_format_envelope(
+    format_name: str,
+    body: intel_service.FormatEnvelopeUpsertRequest,
+    tenant_id: TenantId,
+) -> FormatCostEnvelope:
+    with _research_errors():
+        envelope = intel_service.upsert_format_envelope(get_settings(), tenant_id, format_name, body)
+    audit("intel.format_envelope.upsert", format=envelope.format)
+    return envelope
+
+
+@router.get("/v1/intel/format-envelopes", response_model=list[FormatCostEnvelope])
+def list_format_envelopes(tenant_id: TenantId) -> list[FormatCostEnvelope]:
+    with _research_errors():
+        return intel_service.list_format_envelopes(get_settings(), tenant_id)
+
+
+@router.get("/v1/intel/format-envelopes/{format_name}", response_model=FormatCostEnvelope)
+def get_format_envelope(format_name: str, tenant_id: TenantId) -> FormatCostEnvelope:
+    with _research_errors():
+        return intel_service.get_format_envelope(get_settings(), tenant_id, format_name)
+
+
+@router.delete("/v1/intel/format-envelopes/{format_name}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_format_envelope(format_name: str, tenant_id: TenantId) -> None:
+    with _research_errors():
+        intel_service.remove_format_envelope(get_settings(), tenant_id, format_name)
+    audit("intel.format_envelope.delete", format=format_name)
+
+
+@router.post("/v1/intel/opportunities/rank", status_code=status.HTTP_201_CREATED, response_model=OpportunityReportOut)
+def rank_opportunities_route(
+    body: intel_service.RankOpportunitiesRequest,
+    tenant_id: TenantId,
+    db: DbSession,
+) -> OpportunityReportOut:
+    with _research_errors():
+        report = intel_service.run_opportunity_ranking(db, get_settings(), tenant_id, body)
+    audit(
+        "intel.opportunities.rank",
+        report_id=str(report.id),
+        ranked=len(report.ranked),
+        unranked=len(report.unranked),
+    )
+    return OpportunityReportOut.model_validate(report)
+
+
+@router.get("/v1/intel/opportunities", response_model=list[intel_service.OpportunityReportSummary])
+def list_opportunity_reports(tenant_id: TenantId) -> list[intel_service.OpportunityReportSummary]:
+    with _research_errors():
+        return intel_service.list_opportunity_reports(get_settings(), tenant_id)
+
+
+@router.get("/v1/intel/opportunities/{report_id}", response_model=OpportunityReportOut)
+def get_opportunity_report(report_id: uuid.UUID, tenant_id: TenantId) -> OpportunityReportOut:
+    with _research_errors():
+        return OpportunityReportOut.model_validate(
+            intel_service.get_opportunity_report(get_settings(), tenant_id, report_id)
+        )
+
+
+@router.delete("/v1/intel/opportunities/{report_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_opportunity_report(report_id: uuid.UUID, tenant_id: TenantId) -> None:
+    with _research_errors():
+        intel_service.remove_opportunity_report(get_settings(), tenant_id, report_id)
+    audit("intel.opportunities.delete", report_id=str(report_id))

@@ -13,6 +13,7 @@ const NAV: { href: string; label: string; icon: IconName }[] = [
   { href: "/templates/from-url", label: "Style URL", icon: "spark" },
   { href: "/agent", label: "Agent", icon: "spark" },
   { href: "/library", label: "Library", icon: "library" },
+  { href: "/clips", label: "Clips", icon: "film" },
   { href: "/stats", label: "Stats", icon: "stats" },
   { href: "/settings", label: "Settings", icon: "settings" },
 ];

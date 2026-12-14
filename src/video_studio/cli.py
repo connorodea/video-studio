@@ -69,6 +69,8 @@ GROUP_MODULES: tuple[str, ...] = (
     "broll",
     "scene_editor",
     "post_analytics",
+    "youtube_analytics",
+    "retention_timeline",
     "demo_capture",
     "dialogues",
     "motion_graphics",
@@ -87,6 +89,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "link_imports",
     "channel_studio",
     "colab",
+    "researched_scripts",
 )
 # fmt: on
 
@@ -2375,6 +2378,7 @@ def _register_groups(sub: argparse._SubParsersAction) -> None:
     importlib.import_module("video_studio.cli_style_from_url").register(sub)
     importlib.import_module("video_studio.cli_job_events").register(sub)
     importlib.import_module("video_studio.cli_chunk_bench").register(sub)
+    importlib.import_module("video_studio.cli_opportunities").register(sub)
 
 
 _COMMAND_ALIASES: dict[str, str] = {

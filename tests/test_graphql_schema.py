@@ -43,6 +43,7 @@ def test_every_slice_is_mounted_on_the_root_types():
         "music",
         "link_imports",
         "storyboards",
+        "retention_timeline",
     )
     sdl = str(build_schema())
     queries = _root_fields(sdl, "Query")
@@ -102,6 +103,16 @@ def test_every_slice_is_mounted_on_the_root_types():
         "linkImportProvenance",
         "storyboard",
         "storyboards",
+        "retentionTimelineDefinitions",
+        "retentionFormatSpecs",
+        "retentionFormatSpec",
+        "retentionTimelineSnapshots",
+        "retentionTimelineSnapshot",
+        "retentionTimelineJobSnapshots",
+        "formatEnvelopes",
+        "formatEnvelope",
+        "opportunityReports",
+        "opportunityReport",
     } <= queries
     mutations = _root_fields(sdl, "Mutation")
     assert {
@@ -155,6 +166,14 @@ def test_every_slice_is_mounted_on_the_root_types():
         "approveStoryboard",
         "compileStoryboard",
         "deleteStoryboard",
+        "upsertRetentionFormatSpec",
+        "deleteRetentionFormatSpec",
+        "mapRetentionTimeline",
+        "deleteRetentionTimelineSnapshot",
+        "upsertFormatEnvelope",
+        "deleteFormatEnvelope",
+        "rankOpportunities",
+        "deleteOpportunityReport",
     } <= mutations
 
 

@@ -6689,3 +6689,337 @@ class Client:
     def colab_disconnect_session(self, session_id: str) -> dict:
         """Disconnect and delete a Colab GPU runtime session (session hygiene)."""
         return self._check(self.http.post(f"/v1/colab/sessions/{quote(str(session_id), safe='')}/disconnect"))
+
+    # ---------- Researched script mode (VS-15-004) ----------
+
+    def generate_researched_script(
+        self,
+        topic: str,
+        *,
+        domain: str = "general",
+        outline: dict | None = None,
+        format_profile: dict | None = None,
+        study_chapters: list[int] | None = None,
+        source_ids: list[str] | None = None,
+        inline_sources: list[dict] | None = None,
+        fact_sheet: dict | None = None,
+        rubric_threshold: float = 7.0,
+        min_coverage: float | None = None,
+        run_rubric_judge: bool = True,
+        strict: bool = False,
+    ) -> dict:
+        """Generate and verify a cited researched script (POST /v1/researched-scripts/generate)."""
+        body: dict[str, object] = {
+            "topic": topic,
+            "domain": domain,
+            "rubric_threshold": rubric_threshold,
+            "run_rubric_judge": run_rubric_judge,
+            "strict": strict,
+        }
+        if outline is not None:
+            body["outline"] = outline
+        if format_profile is not None:
+            body["format_profile"] = format_profile
+        if study_chapters is not None:
+            body["study_chapters"] = list(study_chapters)
+        if source_ids:
+            body["source_ids"] = list(source_ids)
+        if inline_sources:
+            body["inline_sources"] = list(inline_sources)
+        if fact_sheet is not None:
+            body["fact_sheet"] = fact_sheet
+        if min_coverage is not None:
+            body["min_coverage"] = min_coverage
+        return self._check(self.http.post("/v1/researched-scripts/generate", json=body, timeout=180))
+
+    def evaluate_researched_script_rubric(
+        self,
+        *,
+        run_id: str | None = None,
+        topic: str | None = None,
+        script: dict | None = None,
+        outline: dict | None = None,
+        format_profile: dict | None = None,
+        study_chapters: list[int] | None = None,
+        fact_sheet: dict | None = None,
+        threshold: float = 7.0,
+        use_judge: bool = False,
+        strict: bool = False,
+    ) -> dict:
+        """Evaluate a researched script against a reference outline rubric (POST /v1/researched-scripts/rubric)."""
+        body: dict[str, object] = {"threshold": threshold, "use_judge": use_judge, "strict": strict}
+        if run_id is not None:
+            body["run_id"] = str(run_id)
+        if topic is not None:
+            body["topic"] = topic
+        if script is not None:
+            body["script"] = script
+        if outline is not None:
+            body["outline"] = outline
+        if format_profile is not None:
+            body["format_profile"] = format_profile
+        if study_chapters is not None:
+            body["study_chapters"] = list(study_chapters)
+        if fact_sheet is not None:
+            body["fact_sheet"] = fact_sheet
+        return self._check(self.http.post("/v1/researched-scripts/rubric", json=body, timeout=120))
+
+    def list_researched_scripts(
+        self,
+        *,
+        status: str | None = None,
+        domain: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict]:
+        """List stored researched script runs for this tenant (GET /v1/researched-scripts)."""
+        params: dict[str, object] = {"limit": limit, "offset": offset}
+        if status is not None:
+            params["status"] = status
+        if domain is not None:
+            params["domain"] = domain
+        return self._check(self._get("/v1/researched-scripts", params=params))
+
+    def get_researched_script(self, run_id: str) -> dict:
+        """Inspect one researched script run with citations and rubric (GET /v1/researched-scripts/{run_id})."""
+        return self._check(self._get(f"/v1/researched-scripts/{quote(str(run_id), safe='')}"))
+
+    def delete_researched_script(self, run_id: str) -> dict:
+        """Delete a researched script run (DELETE /v1/researched-scripts/{run_id})."""
+        r = self.http.delete(f"/v1/researched-scripts/{quote(str(run_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+        return {"deleted": True, "id": str(run_id)}
+
+    def render_researched_script(
+        self,
+        run_id: str,
+        *,
+        template: str = "bold",
+        voice: str | None = None,
+        speed: float | None = None,
+        visuals: str | None = None,
+        caption_style: str | None = None,
+        channel_id: str | None = None,
+        preset_id: str | None = None,
+        brand_kit_id: str | None = None,
+    ) -> dict:
+        """Queue a render job from a verified researched script run (POST /v1/researched-scripts/{run_id}/render)."""
+        body: dict[str, object] = {"template": template}
+        if voice is not None:
+            body["voice"] = voice
+        if speed is not None:
+            body["speed"] = speed
+        if visuals is not None:
+            body["visuals"] = visuals
+        if caption_style is not None:
+            body["caption_style"] = caption_style
+        if channel_id is not None:
+            body["channel_id"] = str(channel_id)
+        if preset_id is not None:
+            body["preset_id"] = str(preset_id)
+        if brand_kit_id is not None:
+            body["brand_kit_id"] = str(brand_kit_id)
+        return self._check(self.http.post(f"/v1/researched-scripts/{quote(str(run_id), safe='')}/render", json=body))
+
+    # ---------- Job-linked YouTube Analytics v2 ingestion (VS-12-007) ----------
+
+    def youtube_analytics(
+        self,
+        *,
+        video_format: str | None = None,
+        job_id: str | None = None,
+        publication_id: str | None = None,
+        channel_profile_id: str | None = None,
+        period_start: str | None = None,
+        period_end: str | None = None,
+        limit: int = 100,
+    ) -> dict:
+        """List stored YouTube Analytics records tied to production jobs (GET /v1/analytics/youtube)."""
+        params: dict[str, object] = {"limit": limit}
+        if video_format:
+            params["video_format"] = video_format
+        if job_id:
+            params["job_id"] = job_id
+        if publication_id:
+            params["publication_id"] = publication_id
+        if channel_profile_id:
+            params["channel_profile_id"] = channel_profile_id
+        if period_start:
+            params["period_start"] = period_start
+        if period_end:
+            params["period_end"] = period_end
+        return self._check(self._get("/v1/analytics/youtube", params=params))
+
+    def youtube_analytics_summary(
+        self,
+        *,
+        channel_profile_id: str | None = None,
+        period_start: str | None = None,
+        period_end: str | None = None,
+    ) -> dict:
+        """Return separated Shorts vs long-form YouTube Analytics rollups (GET /v1/analytics/youtube/summary)."""
+        params: dict[str, object] = {}
+        if channel_profile_id:
+            params["channel_profile_id"] = channel_profile_id
+        if period_start:
+            params["period_start"] = period_start
+        if period_end:
+            params["period_end"] = period_end
+        return self._check(self._get("/v1/analytics/youtube/summary", params=params or None))
+
+    def youtube_job_analytics(self, job_id: str) -> dict:
+        """Return YouTube Analytics snapshots tied to one production job (GET /v1/analytics/youtube/jobs/{job_id})."""
+        return self._check(self._get(f"/v1/analytics/youtube/jobs/{quote(str(job_id), safe='')}"))
+
+    def youtube_analytics_record(self, record_id: str) -> dict:
+        """Return one stored YouTube Analytics record with retention curve (GET /v1/analytics/youtube/records/{id})."""
+        return self._check(self._get(f"/v1/analytics/youtube/records/{quote(str(record_id), safe='')}"))
+
+    def youtube_analytics_definitions(self) -> dict:
+        """Return canonical YouTube Analytics metric definitions (GET /v1/analytics/youtube/definitions)."""
+        return self._check(self._get("/v1/analytics/youtube/definitions"))
+
+    def ingest_youtube_analytics(self, body: dict) -> dict:
+        """Trigger idempotent YouTube Analytics v2 ingestion (POST /v1/analytics/youtube/ingest)."""
+        return self._check(self.http.post("/v1/analytics/youtube/ingest", json=body, timeout=120))
+
+    # ---------- Retention at timeline events (VS-15-011) ----------
+
+    def retention_timeline_definitions(self) -> dict:
+        """Return retention-at-timeline-events metric definitions (GET /v1/analytics/retention/definitions)."""
+        return self._check(self._get("/v1/analytics/retention/definitions"))
+
+    def list_retention_format_specs(self) -> dict:
+        """List this tenant's per-format retention window specs (GET /v1/analytics/retention/format-specs)."""
+        return self._check(self._get("/v1/analytics/retention/format-specs"))
+
+    def get_retention_format_spec(self, format_key: str) -> dict:
+        """Inspect one per-format retention spec (GET /v1/analytics/retention/format-specs/{format_key})."""
+        return self._check(self._get(f"/v1/analytics/retention/format-specs/{quote(str(format_key), safe='')}"))
+
+    def upsert_retention_format_spec(self, format_key: str, body: dict) -> dict:
+        """Upsert one per-format retention spec (PUT /v1/analytics/retention/format-specs/{format_key})."""
+        return self._check(
+            self.http.put(f"/v1/analytics/retention/format-specs/{quote(str(format_key), safe='')}", json=body)
+        )
+
+    def delete_retention_format_spec(self, format_key: str) -> None:
+        """Delete one per-format retention spec (DELETE /v1/analytics/retention/format-specs/{format_key})."""
+        r = self.http.delete(f"/v1/analytics/retention/format-specs/{quote(str(format_key), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def map_retention_timeline(self, body: dict) -> dict:
+        """Map authorized retention points onto timeline events (POST /v1/analytics/retention/timeline/map)."""
+        return self._check(self.http.post("/v1/analytics/retention/timeline/map", json=body))
+
+    def list_retention_timeline_snapshots(
+        self,
+        *,
+        job_id: str | None = None,
+        publication_id: str | None = None,
+        format_key: str | None = None,
+        retention_status: str | None = None,
+        external_video_id: str | None = None,
+        limit: int = 100,
+    ) -> dict:
+        """List stored retention-at-timeline-events snapshots (GET /v1/analytics/retention/timeline)."""
+        params: dict[str, object] = {"limit": limit}
+        if job_id:
+            params["job_id"] = job_id
+        if publication_id:
+            params["publication_id"] = publication_id
+        if format_key:
+            params["format_key"] = format_key
+        if retention_status:
+            params["retention_status"] = retention_status
+        if external_video_id:
+            params["external_video_id"] = external_video_id
+        return self._check(self._get("/v1/analytics/retention/timeline", params=params))
+
+    def get_retention_timeline_snapshot(self, snapshot_id: str) -> dict:
+        """Inspect one retention timeline snapshot (GET /v1/analytics/retention/timeline/{snapshot_id})."""
+        return self._check(self._get(f"/v1/analytics/retention/timeline/{quote(str(snapshot_id), safe='')}"))
+
+    def get_job_retention_timeline(self, job_id: str) -> dict:
+        """List retention timeline snapshots for one job (GET /v1/analytics/retention/timeline/jobs/{job_id})."""
+        return self._check(self._get(f"/v1/analytics/retention/timeline/jobs/{quote(str(job_id), safe='')}"))
+
+    def delete_retention_timeline_snapshot(self, snapshot_id: str) -> None:
+        """Delete one retention timeline snapshot (DELETE /v1/analytics/retention/timeline/{snapshot_id})."""
+        r = self.http.delete(f"/v1/analytics/retention/timeline/{quote(str(snapshot_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def intel_format_envelope_upsert(
+        self,
+        format_name: str,
+        *,
+        programmatic_min_usd: float,
+        programmatic_max_usd: float,
+        generative_min_usd: float,
+        generative_max_usd: float,
+        preferred_mode: str | None = None,
+        max_budget_usd: float | None = None,
+    ) -> dict:
+        """Create or update a format cost envelope (PUT /v1/intel/format-envelopes/{format_name})."""
+        body: dict[str, object] = {
+            "programmatic_min_usd": programmatic_min_usd,
+            "programmatic_max_usd": programmatic_max_usd,
+            "generative_min_usd": generative_min_usd,
+            "generative_max_usd": generative_max_usd,
+        }
+        if preferred_mode is not None:
+            body["preferred_mode"] = preferred_mode
+        if max_budget_usd is not None:
+            body["max_budget_usd"] = max_budget_usd
+        return self._check(self.http.put(f"/v1/intel/format-envelopes/{quote(str(format_name), safe='')}", json=body))
+
+    def intel_format_envelopes_list(self) -> list[dict]:
+        """List declared format cost envelopes for this tenant (GET /v1/intel/format-envelopes)."""
+        return self._check(self._get("/v1/intel/format-envelopes"))
+
+    def intel_format_envelope_get(self, format_name: str) -> dict:
+        """Inspect one format cost envelope (GET /v1/intel/format-envelopes/{format_name})."""
+        return self._check(self._get(f"/v1/intel/format-envelopes/{quote(str(format_name), safe='')}"))
+
+    def intel_format_envelope_delete(self, format_name: str) -> None:
+        """Delete one format cost envelope (DELETE /v1/intel/format-envelopes/{format_name})."""
+        r = self.http.delete(f"/v1/intel/format-envelopes/{quote(str(format_name), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def intel_opportunities_rank(
+        self,
+        candidates: list[dict],
+        *,
+        comparable_videos: list[dict] | None = None,
+        format_envelopes: list[dict] | None = None,
+        channel_id: str | None = None,
+        use_offline_provider: bool = False,
+    ) -> dict:
+        """Rank opportunity candidates against comparable videos, demand, and format envelopes."""
+        body: dict[str, object] = {
+            "candidates": list(candidates),
+            "comparable_videos": list(comparable_videos or []),
+            "format_envelopes": list(format_envelopes or []),
+            "use_offline_provider": bool(use_offline_provider),
+        }
+        if channel_id is not None:
+            body["channel_id"] = str(channel_id)
+        return self._check(self.http.post("/v1/intel/opportunities/rank", json=body))
+
+    def intel_opportunities_list(self) -> list[dict]:
+        """List saved opportunity ranking reports for this tenant (GET /v1/intel/opportunities)."""
+        return self._check(self._get("/v1/intel/opportunities"))
+
+    def intel_opportunities_get(self, report_id: str) -> dict:
+        """Inspect one saved opportunity ranking report (GET /v1/intel/opportunities/{report_id})."""
+        return self._check(self._get(f"/v1/intel/opportunities/{quote(str(report_id), safe='')}"))
+
+    def intel_opportunities_delete(self, report_id: str) -> None:
+        """Delete one saved opportunity ranking report (DELETE /v1/intel/opportunities/{report_id})."""
+        r = self.http.delete(f"/v1/intel/opportunities/{quote(str(report_id), safe='')}")
+        if r.is_error:
+            self._check(r)

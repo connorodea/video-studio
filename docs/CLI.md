@@ -1904,6 +1904,49 @@ video-studio post-analytics sync-experiment <experiment_id> --yes [--days 30] [-
 - Honest CTR: `ctr` is computed strictly from real impression-backed platform rows and is `null` (`n/a`) whenever a platform omits impressions.
 - Another tenant's experiment or publication ID always returns HTTP `404` (exit code `4`).
 
+## YouTube Analytics (`video-studio youtube-analytics`)
+
+Ingest and inspect job-linked YouTube Analytics API v2 metrics (views, watch time, average view duration, subscribers gained/lost, and `elapsedVideoTimeRatio` retention curves where available) with strictly separated Shorts vs long-form rollups over `/v1/analytics/youtube*`:
+
+```bash
+video-studio youtube-analytics list [--video-format short|long_form] [--job-id <id>] [--publication-id <id>] [--channel-id <id>] [--start-date YYYY-MM-DD] [--end-date YYYY-MM-DD] [--limit 100] [--json]
+video-studio youtube-analytics summary [--channel-id <id>] [--start-date YYYY-MM-DD] [--end-date YYYY-MM-DD] [--json]
+video-studio youtube-analytics job <job_id> [--json]
+video-studio youtube-analytics show <record_id> [--json]
+video-studio youtube-analytics ingest --dry-run [--days 28] [--job-id <id>] [--channel-id <id>] [--json]
+video-studio youtube-analytics ingest --yes [--start-date 2026-12-01 --end-date 2026-12-13] [--publication-id <id>] [--job-id <id>] [--no-retention] [--fail-fast] [--json]
+video-studio youtube-analytics definitions [--json]
+```
+
+- Live ingestion (`ingest`) requires explicit `--yes` to authorize calls to YouTube Analytics API v2 (or `--dry-run` to preview targets and format classification without external network calls). Missing both exits with code `2` without prompting.
+- Re-ingesting the same `(tenant, external_video_id, period_start, period_end)` window updates metrics, retention curve, retrieval time, and metric definitions in-place while preserving `record_id` (idempotent).
+- Shorts vs long-form stay strictly separated in `summary.shorts` and `summary.long_form`; Shorts always keep `impressions: null` and `impressions_ctr: null`, and long-form never synthesizes CTR from `views / impressions` or defaults missing CTR to `0.0`.
+- Another tenant's `job_id`, `publication_id`, `channel_id`, or `record_id` always returns HTTP `404` (exit code `4`).
+
+## Retention at timeline events (`video-studio retention-timeline`)
+
+Configure per-format hook/opening retention window specs (never hardcoded constants) and deterministically map authorized retention curves onto production timeline scenes or shots over `/v1/analytics/retention/*`:
+
+```bash
+video-studio retention-timeline definitions [--json]
+video-studio retention-timeline format-specs list [--json]
+video-studio retention-timeline format-specs show <format_key> [--json]
+video-studio retention-timeline format-specs set <format_key> --hook-window-s 3.0 [--opening-window-s 10.0] [--description "..."] [--json]
+video-studio retention-timeline format-specs delete <format_key> --yes [--json]
+video-studio retention-timeline map --record-id <record_id> --format-key short [--json]
+video-studio retention-timeline map --external-video-id <id> --format-spec-file spec.json --events-file events.json --retention-file ret.json --duration-ms 30000 --retrieved-at 2026-12-13T18:00:00+00:00 [--json]
+video-studio retention-timeline map --record-id <record_id> --format-key short --retention-unavailable [--json]
+video-studio retention-timeline list [--job-id <id>] [--publication-id <id>] [--format-key <key>] [--retention-status available|unavailable] [--external-video-id <id>] [--limit 100] [--json]
+video-studio retention-timeline show <snapshot_id> [--json]
+video-studio retention-timeline job <job_id> [--json]
+video-studio retention-timeline delete <snapshot_id> --yes [--json]
+```
+
+- Hook windows are strictly per-format settings from a saved `format_key`, an inline `--format-spec-file` (supporting both direct format specs and `intel.format_spec` JSON), or a tenant `--intel-format-spec-id`.
+- Points beyond `video_duration_ms` or with negative time are rejected with HTTP `422` (exit code `7`).
+- Missing retention curves are stored explicitly as `retention_status: "unavailable"` with `null` ratios (never `0.0`), while preserving `retrieved_at` and `metric_definitions`.
+- Destructive deletes require `--yes` (exiting `2` without prompting otherwise); cross-tenant lookups return `404` (exit code `4`).
+
 ## Repeatable Playwright demo capture (`video-studio demo-capture`)
 
 Capture scripted product workflows against deterministic synthetic fixtures (`@synthetic.invalid` / `@example.test`, zero live credentials), fail visibly with high-contrast red-bannered `diagnostic_frame.png` + `failure_report.json` on broken assertions, keep target controls 100% inside the `1080x1920` vertical frame, sync narration & captions, and record canonical `Timeline` `Asset` `Provenance` over `/v1/demo-captures/*`:
@@ -2420,3 +2463,43 @@ video-studio colab comfyui-video --model wan-2.2-ti2v-5b --prompt "slow orbit ar
 video-studio colab blender-render --script scene.py --gpu L4 --samples 144 [--json]
 video-studio colab disconnect <session_id> [--json]
 ```
+
+## Researched scripts (`video-studio researched-scripts`)
+
+Generate, verify, rubric-check, inspect, delete, and render cited researched scripts for general science/psychology (or medical) topics over the HTTP API (`/v1/researched-scripts/*`):
+
+```bash
+video-studio researched-scripts generate "Why loss aversion shapes everyday choices" --domain general --outline-file outline.json --strict --json
+video-studio researched-scripts generate "How the Zeigarnik effect affects memory" --format-profile format.json --study-chapter 1 --source-id web-1 --json
+video-studio researched-scripts rubric --run-id <run_id> --strict --json
+video-studio researched-scripts rubric --script-file script.json --outline-file outline.json --fact-sheet research.json --json
+video-studio researched-scripts list [--status passed|failed] [--domain general|medical] --json
+video-studio researched-scripts show <run_id> --json
+video-studio researched-scripts render <run_id> --template bold --visuals stock --wait --json
+video-studio researched-scripts delete <run_id> --yes --json
+```
+
+- Every subcommand calls the live HTTP API via `Client` (no local DB shortcuts), supports `--json` (one valid JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits non-zero on error.
+- Scripts may use only claims in the fact sheet, citing study, author, and year whenever the source gives them. Any script that still contains an unsupported claim after one rewrite fails with a clear user-facing reason and cannot be rendered.
+- Structure is evaluated against the reference outline (or converted `FormatProfile`) by a structured rubric checking named effect/study placement in the chapters where the reference uses them — never by counting words.
+
+## Opportunity ranker & format cost envelopes (`video-studio opportunities`)
+
+Rank candidate video opportunities against comparable videos (same format, age bucket, and channel scale), stored search-demand series (competition and seasonality), and declared programmatic/generative format cost envelopes over `/v1/intel/format-envelopes` and `/v1/intel/opportunities`:
+
+```bash
+video-studio opportunities envelopes set illustrated-explainer --prog-min 5 --prog-max 25 --gen-min 40 --gen-max 120 --preferred-mode programmatic --max-budget 100 --json
+video-studio opportunities envelopes list --json
+video-studio opportunities envelopes show illustrated-explainer --json
+video-studio opportunities envelopes delete illustrated-explainer --yes --json
+
+video-studio opportunities rank --input ./candidates.json [--channel-id <uuid>] [--use-offline-provider] --json
+cat ./candidates.json | video-studio opportunities rank --input-stdin --json
+video-studio opportunities list --json
+video-studio opportunities show <report_id> --json
+video-studio opportunities delete <report_id> --yes --json
+```
+
+- Every command calls the live HTTP API via `Client` (no local DB shortcuts), supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits non-zero on error.
+- Candidates whose format declares no cost envelope are returned under `unranked` with `reason: "format declares no cost envelope"`, never defaulted.
+- All format envelopes and opportunity ranking reports are strictly tenant-isolated (`404` / exit code `4` across tenants).
