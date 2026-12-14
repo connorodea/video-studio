@@ -16,8 +16,10 @@ BODY = {"name": "Series", "prompt": "Make the next video", "mode": "continuous",
 
 
 @pytest.fixture(autouse=True)
-def _no_due_schedule_left_behind():
+def _no_due_schedule_left_behind(request):
     """Dispatch reads every tenant's schedules, and a continuous schedule is due as soon as it exists."""
+    if "client" in request.fixturenames:
+        request.getfixturevalue("only_own_schedules")
     yield
     with session_scope() as db:
         db.execute(update(AgentSchedule).values(status="cancelled", next_run_at=None))

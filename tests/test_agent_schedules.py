@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from tests.test_agent import agent_on, model, text, tool_use  # noqa: F401
 from video_studio.agent import schedules
@@ -18,6 +18,13 @@ DAILY = {"name": "Daily", "prompt": "Make a video about tides", "cron": "0 9 * *
 
 def _utc(*parts) -> datetime:
     return datetime(*parts, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _only_own_schedules(request):
+    """Dispatch and recover read every tenant's rows; tests that make schedules start with no one else's in reach."""
+    if "client" in request.fixturenames:
+        request.getfixturevalue("only_own_schedules")
 
 
 def _create(client, h, **changes) -> dict:
@@ -69,11 +76,18 @@ def _dispatch(schedule_id) -> list[uuid.UUID]:
     return _own(schedule_id, sent)
 
 
+def _all_lost() -> int:
+    with session_scope() as db:
+        return db.scalar(select(func.count()).select_from(AgentOccurrence).where(AgentOccurrence.status == "lost"))
+
+
 def _recover(schedule_id, now: datetime | None = None) -> tuple[int, list[uuid.UUID]]:
-    """This schedule's occurrences closed as lost, and its occurrences sent again, by one recover() pass."""
-    lost_before = sum(o.status == "lost" for o in _occurrences(schedule_id))
+    """This schedule's occurrences closed as lost, and its occurrences sent again, by one recover() pass. The pass's own
+    return value must equal every occurrence it closed, whoever owns them."""
+    lost_before, all_before = sum(o.status == "lost" for o in _occurrences(schedule_id)), _all_lost()
     sent: list[uuid.UUID] = []
-    schedules.recover(get_settings(), sent.append, now)
+    closed = schedules.recover(get_settings(), sent.append, now)
+    assert closed == _all_lost() - all_before
     lost = sum(o.status == "lost" for o in _occurrences(schedule_id)) - lost_before
     return lost, _own(schedule_id, sent)
 

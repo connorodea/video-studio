@@ -380,6 +380,7 @@ def test_oversize_direct_upload_rejected_before_reserving(make_tenant, client, m
     assert client.post(POST, headers=auth | RIGHTS, json=body).status_code == 429
 
 
+@pytest.mark.usefixtures("only_own_webhooks")
 def test_signed_callback_on_cancel_matches_status_and_replays(client, setup, monkeypatch):
     import json
 

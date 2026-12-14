@@ -265,7 +265,7 @@ def test_serve_retention_expiry_sweep_removes_expired_assets(serve_env):
     assert len(client.get("/v1/serve/assets?include_expired=true").json()) == 1
 
     with SessionLocal() as db:
-        removed = expire_serve_assets(db, settings, t1_id)  # this tenant only: the shard database is shared
+        removed = expire_serve_assets(db, settings)
         db.commit()
     assert removed == 1
     assert not serve_asset_dir(settings.data_dir, t1_id, aid).exists()

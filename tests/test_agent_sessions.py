@@ -328,6 +328,7 @@ def test_interrupt_twice_on_a_running_run_is_one_request(client, make_tenant, du
     assert _kinds(client, h, conversation).count("interrupt_requested") == 1
 
 
+@pytest.mark.usefixtures("only_own_schedules")
 def test_a_person_stopping_a_schedule_run_does_not_count_as_a_failure(client, make_tenant, during):
     tenant, h = make_tenant()
     schedule = _create(client, h)
