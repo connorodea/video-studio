@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **383 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **389 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -615,6 +615,17 @@ The server registers **383 tools** (expanded from the original 46). Every REST r
 | `GET /v1/photo-effects` | `list_photo_effects` | Covered |
 | `GET /v1/photo-effects/{clip_id}` | `get_photo_effect` | Covered |
 | `DELETE /v1/photo-effects/{clip_id}` | `delete_photo_effect` | Covered |
+
+### Agentic Director
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `POST /v1/director/runs` | `director_run` | Covered |
+| `GET /v1/director/runs` | `list_director_runs` | Covered |
+| `GET /v1/director/runs/{run_id}` | `director_status` | Covered |
+| `GET /v1/director/runs/{run_id}/events` | `director_events` | Covered |
+| `GET /v1/director/runs/{run_id}/log` | `director_log` | Covered |
+| `POST /v1/director/runs/{run_id}/approve` | `director_approve` | Covered |
 
 ### Intentionally Excluded Routes
 

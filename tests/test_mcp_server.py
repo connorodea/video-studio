@@ -322,6 +322,14 @@ CHARACTER_TOOLS = {
     "list_photo_effect_presets", "create_photo_effect", "list_photo_effects", "get_photo_effect",
     "delete_photo_effect",
 }  # fmt: skip
+DIRECTOR_TOOLS = {
+    "director_run",
+    "list_director_runs",
+    "director_status",
+    "director_events",
+    "director_log",
+    "director_approve",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -357,6 +365,7 @@ TOOLS = (
     | MUSIC_VIDEO_TOOLS
     | GDRIVE_TOOLS
     | CHARACTER_TOOLS
+    | DIRECTOR_TOOLS
 )
 
 

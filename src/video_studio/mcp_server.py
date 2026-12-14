@@ -4806,6 +4806,78 @@ def build_server(
         """Soft-delete a tenant-owned photo-to-effect clip (DELETE /v1/photo-effects/{id})."""
         return make_client().delete_photo_effect(_validate_uuid(clip_id, "clip_id"))
 
+    # ---------- Agentic Director (/v1/director/runs) ----------
+
+    @server.tool()
+    def director_run(
+        brief: Annotated[str, Field(description="Creative brief / topic for the Agentic Director production run.")],
+        format: Annotated[str, Field(description="Video format: '16:9' (long-form) or '9:16' (shorts).")] = "16:9",
+        duration_s: Annotated[
+            int, Field(description="Target duration in seconds (16:9 up to 720s, 9:16 up to 90s).")
+        ] = 300,
+        channel_id: Annotated[str | None, Field(description="Optional channel profile UUID.")] = None,
+        style: Annotated[str | None, Field(description="Optional visual style frame name.")] = None,
+        budget_usd: Annotated[float | None, Field(description="Optional USD budget cap for this run.")] = None,
+        voice_id: Annotated[str, Field(description="Stock synthetic voice id (no marketplace clones).")] = "Charon",
+        offline_fixture: Annotated[bool, Field(description="Run deterministic offline fixture mode.")] = False,
+    ) -> dict:
+        """Start an Agentic Director production run (POST /v1/director/runs) and pause at human approval."""
+        body: dict = {
+            "brief": brief,
+            "format": _validate_choice(format, ("16:9", "9:16"), "format"),
+            "duration_s": duration_s,
+            "voice_id": voice_id,
+            "offline_fixture": offline_fixture,
+        }
+        if channel_id:
+            body["channel_id"] = _validate_uuid(channel_id, "channel_id")
+        if style:
+            body["style"] = style
+        if budget_usd is not None:
+            body["budget_usd"] = budget_usd
+        return make_client().director_run_create(body)
+
+    @server.tool()
+    def list_director_runs(
+        status: Annotated[str | None, Field(description="Optional status filter (e.g. awaiting_approval).")] = None,
+        limit: Annotated[int, Field(description="Maximum runs to return (1-100).")] = 50,
+    ) -> list:
+        """List this tenant's Agentic Director runs (GET /v1/director/runs)."""
+        return make_client().director_runs(status=status, limit=limit)
+
+    @server.tool()
+    def director_status(run_id: Annotated[str, Field(description="Director run UUID.")]) -> dict:
+        """Inspect one Agentic Director run's status, tasks, budget, and artifacts (GET /v1/director/runs/{id})."""
+        return make_client().director_run_status(_validate_uuid(run_id, "run_id"))
+
+    @server.tool()
+    def director_events(
+        run_id: Annotated[str, Field(description="Director run UUID.")],
+        after: Annotated[int, Field(description="Return events after this sequence id.")] = 0,
+    ) -> list:
+        """Read live production events for an Agentic Director run (GET /v1/director/runs/{id}/events)."""
+        return make_client().director_run_events(_validate_uuid(run_id, "run_id"), after=after)
+
+    @server.tool()
+    def director_log(run_id: Annotated[str, Field(description="Director run UUID.")]) -> dict:
+        """Read full production log (factcheck, critiques, costs, not_verified) (GET /v1/director/runs/{id}/log)."""
+        return make_client().director_run_log(_validate_uuid(run_id, "run_id"))
+
+    @server.tool()
+    def director_approve(
+        run_id: Annotated[str, Field(description="Director run UUID.")],
+        decision: Annotated[str, Field(description="Approval decision: 'approve', 'reject', or 'revise'.")] = "approve",
+        note: Annotated[str, Field(description="Human review note.")] = "",
+        revision_instructions: Annotated[str | None, Field(description="Instructions when decision='revise'.")] = None,
+    ) -> dict:
+        """Approve, reject, or request revision on an Agentic Director run (POST /v1/director/runs/{id}/approve)."""
+        return make_client().director_run_approve(
+            _validate_uuid(run_id, "run_id"),
+            decision=_validate_choice(decision, ("approve", "reject", "revise"), "decision"),
+            note=note,
+            revision_instructions=revision_instructions,
+        )
+
     return server
 
 

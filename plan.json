@@ -3225,6 +3225,46 @@
         "Tenant isolation: another tenant's key gets 404 for every new resource; unit and integration tests, positive and negative"
       ],
       "notes": "Implements spec section 6 (cost per completed video and per usable minute, revenue when authenticated analytics exist). Blocks the P1 feedback-loop slice in docs/agent/AIVIDIO_NATIVE_PRODUCTION_PROMPT.md section 7. Live metrics stay behind VS-12-007 authorization."
+    },
+    {
+      "priority": "P0",
+      "effort": "L",
+      "points": 8,
+      "id": "VS-16-008",
+      "title": "Agentic Director production mode: open agentic loop, swappable premium generators, sandboxed code-drawn motion graphics, pixel vision critic, and Fable 5.2 quality bar",
+      "phase": "P13",
+      "status": "In Review",
+      "dependencies": [
+        "VS-12-005",
+        "VS-15-003",
+        "VS-16-007"
+      ],
+      "todoist_id": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence": [
+        "docs/AGENTIC_DIRECTOR.md",
+        "src/video_studio/agentic_director/engine.py",
+        "src/video_studio/agentic_director/providers.py",
+        "src/video_studio/agentic_director/motion_sandbox.py",
+        "src/video_studio/agentic_director/audio_qc.py",
+        "src/video_studio/agentic_director/vision_critic.py",
+        "src/video_studio/agentic_director/publish_kit.py",
+        "src/video_studio/director_api.py",
+        "src/video_studio/cli_director.py",
+        "migrations/versions/agentic_director_01.py",
+        "tests/test_agentic_director.py",
+        "tests/test_director_api.py",
+        "tests/test_cli_director.py"
+      ],
+      "acceptance": [
+        "Open agentic loop on frontier model (default anthropic/claude-opus-5.5 via OpenRouter) writes and executes its own dynamic task list supporting 16:9 long-form (up to 720s) and 9:16 shorts (up to 90s)",
+        "Sandboxed HTML5 Canvas/SVG code-drawn data graphics renderer with zero network, proc.run_bounded time/CPU limits, local-SSD staging off USB drives, and explicit hard rejection of Remotion",
+        "Swappable commercial-licensed premium generators (Higgsfield Nano Banana/Seedance, fal.ai, Gemini images, owner-only Colab GPU hard-gated by VS_COLAB_ENABLED + VS_COLAB_OWNER_TENANT_IDS) all reserved/settled in CostBudget with provider request IDs",
+        "Fable 5.2 learnings a-j implemented and tested: topic/cutoff gate, independent pre-narration fact-check with URL+excerpt & script rewrites, AI-GENERATED tagging & real-person archival-only rule, single stock synthetic voice with transcript-vs-script diff, pace normalize (+-13% to 132-158 wpm) & multi-act ducked mix (-14 LUFS/-1.2 dBTP + apad), vision critic up to 3 bounded budget-aware passes + 60-frame overview, TV-range yuv420p bt709 faststart publish master rejecting yuvj420p, publish kit (1280x720 clipping-checked thumbnail, SRT, <=5000 char metadata, SOURCES.md), cost log + honest not_verified list",
+        "REST API (/v1/director/runs, events JSON/SSE, log, approve, files), CLI (`video-studio director run|list|status|log|approve|download --json`), and 6 MCP tools with strict 404 tenant isolation, per-plan spend caps, and single linear Alembic head"
+      ],
+      "notes": "Built on origin/main (d6b49fb) incorporating all Fable 5.2 experiment learnings (fable-experiment/PROCESS.md + REPORT.md). Human approval gate pauses runs at awaiting_approval and never publishes automatically."
     }
   ],
   "integration": {
