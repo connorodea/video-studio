@@ -85,7 +85,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--repair-model",
         dest="repair_model",
         default=None,
-        help="OpenRouter repair/refine model after first Opus draft (default: VS_AGENTIC_DIRECTOR_REPAIR_MODEL or anthropic/claude-sonnet-5.5)",
+        help=(
+            "OpenRouter repair/refine model after the first Opus draft "
+            "(default: VS_AGENTIC_DIRECTOR_REPAIR_MODEL or anthropic/claude-sonnet-5.5)"
+        ),
     )
     p.add_argument(
         "--vision-model",
