@@ -952,6 +952,15 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("delete_motion_graphics_scene", {}, "scene_id"),
         ("preview_motion_graphics_scene", {}, "scene_id"),
         ("render_motion_graphics_scene", {}, "scene_id"),
+        # Storyboard / Production Timeline (VS-13-015)
+        ("get_storyboard", {}, "storyboard_id"),
+        ("update_storyboard", {"patch": {"title": "Updated"}}, "storyboard_id"),
+        ("delete_storyboard", {}, "storyboard_id"),
+        ("validate_storyboard", {}, "storyboard_id"),
+        ("approve_storyboard", {"notes": "ok"}, "storyboard_id"),
+        ("compile_storyboard", {}, "storyboard_id"),
+        ("render_storyboard", {}, "storyboard_id"),
+        ("export_storyboard", {"fmt": "md"}, "storyboard_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

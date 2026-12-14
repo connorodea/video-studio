@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **542** `video-studio` commands.
+Auto-generated reference for all **554** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -136,6 +136,7 @@ Global flags work both before and after any subcommand.
 | [`social`](#social) | 11 | TikTok, Instagram Reels, X and LinkedIn: accounts per channel, posts, approval, schedule |
 | [`sources`](#sources) | 10 | Multimodal source-to-video jobs, research sources, claim verification & originality |
 | [`stats`](#stats) | 1 | Usage analytics for your account |
+| [`storyboard`](#storyboard) | 12 | Storyboard / Production Timeline: plan, import/export tables, validate, approve, compile, render |
 | [`studio`](#studio) | 46 | Studio editing API: projects, media, transcripts, word edits, renders, clips, cleanup, workflow |
 | [`style-bible`](#style-bible) | 6 | Per-tenant versioned style bibles (create, list, show, edit, use) |
 | [`styles`](#styles) | 3 | Video types and AI models in plain words; make-like writes a prompt to start from |
@@ -6938,6 +6939,184 @@ video-studio stats --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `--days` | `integer` | no | `30` | — | — |
+
+
+## storyboard
+
+Storyboard / Production Timeline: plan, import/export tables, validate, approve, compile, render
+
+### `video-studio storyboard approve`
+
+Approve the current storyboard revision so compile and render are unlocked
+
+```bash
+video-studio storyboard approve <storyboard-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `storyboard_id` | `string` | yes | — | — | Storyboard UUID |
+| `--hash` | `string` | no | — | — | Expected content_hash (from `show`) |
+| `--notes` | `string` | no | `` | — | Optional approval notes |
+| `--approver` | `string` | no | — | — | Optional approver label |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio storyboard compile`
+
+Compile an approved storyboard deterministically into RenderSpec v1
+
+```bash
+video-studio storyboard compile <storyboard-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `storyboard_id` | `string` | yes | — | — | Storyboard UUID (must be approved) |
+| `--seed` | `integer` | no | `0` | — | Deterministic render seed |
+| `--narration-mode` | `string` | no | `espeak` | `espeak`, `tone`, `silent` | Offline narration synthesis mode (default: espeak) |
+| `-o`, `--out` | `string` | no | — | — | Optional path to write the compiled RenderSpec v1 JSON |
+
+### `video-studio storyboard create`
+
+Create a storyboard from a JSON spec file (or `-` for stdin)
+
+```bash
+video-studio storyboard create <spec> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `spec` | `string` | yes | — | — | Path to a Storyboard v1 JSON file, or `-` for stdin |
+
+### `video-studio storyboard delete`
+
+Delete a storyboard
+
+```bash
+video-studio storyboard delete <storyboard-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `storyboard_id` | `string` | yes | — | — | Storyboard UUID |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio storyboard draft`
+
+Draft a storyboard from a brief or script (draft tier, awaits approval)
+
+```bash
+video-studio storyboard draft --title <title> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--title` | `string` | yes | — | — | Storyboard title |
+| `--brief` | `string` | no | — | — | Short production brief to split into scenes |
+| `--script` | `string` | no | — | — | Exact narration script (blank lines split scenes; [notes] steer visuals) |
+| `--script-file` | `string` | no | — | — | Read script text from a file or `-` |
+| `--canvas` | `string` | no | `vertical` | — | Canvas preset (vertical\|landscape\|square) or WxH |
+| `--fps` | `integer` | no | `30` | — | Frames per second (12..60) |
+| `--duration-ms` | `integer` | no | — | — | Target total duration in milliseconds |
+| `--speaker` | `string` | no | `Narrator` | — | Default speaker name |
+| `--caption-style` | `string` | no | `bounce` | — | Caption style id (default: bounce) |
+| `--music-bpm` | `number` | no | `116.0` | — | Music bed BPM (default: 116) |
+| `--duck-to-pct` | `number` | no | `25.0` | — | Duck music % under speech |
+
+### `video-studio storyboard export`
+
+Export a storyboard as the 7-column Markdown table, CSV, or JSON
+
+```bash
+video-studio storyboard export <storyboard-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `storyboard_id` | `string` | yes | — | — | Storyboard UUID |
+| `-f`, `--export-format` | `string` | no | `md` | `md`, `csv`, `json` | Export format (default: md) |
+| `-o`, `--out` | `string` | no | — | — | Write exported output to a file instead of stdout |
+
+### `video-studio storyboard import`
+
+Import a 7-column Markdown or CSV production table into a storyboard
+
+```bash
+video-studio storyboard import input.mp4 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `file` | `string` | yes | — | — | Path to a Markdown (.md) or CSV (.csv) storyboard table, or `-` for stdin |
+| `-f`, `--import-format` | `string` | no | `auto` | `auto`, `md`, `csv` | Input table format (default: auto by extension) |
+| `--title` | `string` | no | — | — | Optional title override |
+| `--canvas` | `string` | no | `vertical` | — | Canvas preset (vertical\|landscape\|square) or WxH |
+| `--fps` | `integer` | no | `30` | — | Frames per second (12..60) |
+| `--dry-run` | `boolean` | no | `false` | — | Parse and validate without saving |
+
+### `video-studio storyboard list`
+
+List saved storyboards for this tenant
+
+```bash
+video-studio storyboard list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `50` | — | Maximum storyboards to return (1..100) |
+
+### `video-studio storyboard render`
+
+Compile an approved storyboard and enqueue a RenderSpec v1 job
+
+```bash
+video-studio storyboard render <storyboard-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `storyboard_id` | `string` | yes | — | — | Storyboard UUID (must be approved) |
+| `--seed` | `integer` | no | `0` | — | Deterministic render seed |
+| `--narration-mode` | `string` | no | `espeak` | `espeak`, `tone`, `silent` | Offline narration synthesis mode (default: espeak) |
+| `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio storyboard schema`
+
+Fetch the published Draft 2020-12 JSON Schema for Storyboard v1
+
+```bash
+video-studio storyboard schema --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `-o`, `--out` | `string` | no | — | — | Optional path to write the JSON Schema file |
+
+### `video-studio storyboard show`
+
+Show one storyboard, its approval state, and scenes
+
+```bash
+video-studio storyboard show <storyboard-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `storyboard_id` | `string` | yes | — | — | Storyboard UUID |
+
+### `video-studio storyboard validate`
+
+Validate a stored storyboard or local JSON file (exits 7 if invalid)
+
+```bash
+video-studio storyboard validate --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `storyboard_id` | `string` | no | — | — | Stored storyboard UUID (omit when using --file) |
+| `--file` | `string` | no | — | — | Validate a local Storyboard JSON file (or `-` for stdin) statelessly |
 
 
 ## studio

@@ -465,6 +465,10 @@ type Mutation {
   deleteTrendReport(id: UUID!): Boolean!
   discoverOutliers(queries: [String!]!, perQuery: Int! = 25, minViews: Int! = 100000, shorts: String! = "include"): OutlierReport!
   deleteOutlierReport(id: UUID!): Boolean!
+  draftStoryboard(title: String!, brief: String = null, script: String = null, captionStyle: String! = "bounce"): StoryboardGql!
+  approveStoryboard(id: UUID!, notes: String! = "", contentHash: String = null): StoryboardGql!
+  compileStoryboard(id: UUID!, seed: Int! = 0): StoryboardCompileGql!
+  deleteStoryboard(id: UUID!): Boolean!
 }
 
 type OidcConfig {
@@ -723,6 +727,8 @@ type Query {
   outlierReport(id: UUID!): OutlierReport!
   referenceVideo(url: String!): ReferenceMetadata!
   researchQuota: ResearchQuota!
+  storyboard(id: UUID!): StoryboardGql!
+  storyboards(limit: Int! = 50): [StoryboardGql!]!
 }
 
 type ReferenceMetadata {
@@ -794,6 +800,34 @@ input SceneEditOpInput {
   uploadId: String = null
   prompt: String = null
   motion: String = null
+}
+
+type StoryboardCompileGql {
+  storyboardId: UUID!
+  revision: Int!
+  contentHash: String!
+  renderSpec: JSON!
+  renderSpecValid: Boolean!
+  warnings: [String!]!
+}
+
+type StoryboardGql {
+  id: UUID!
+  title: String!
+  schemaVersion: String!
+  status: String!
+  revision: Int!
+  contentHash: String!
+  approved: Boolean!
+  approvedContentHash: String
+  approvedAt: DateTime
+  approvedBy: String
+  approvalNotes: String
+  latestRenderJobId: UUID
+  storyboard: JSON!
+  compiledRenderSpec: JSON
+  createdAt: DateTime!
+  updatedAt: DateTime!
 }
 
 type TeamInvite {

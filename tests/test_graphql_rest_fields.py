@@ -837,3 +837,49 @@ def test_intel_graphql_types_ignore_extra_rest_fields():
         )
     )
     assert quota.units_left == 290
+
+
+def test_storyboard_graphql_types_ignore_extra_rest_fields() -> None:
+    from video_studio import storyboard_api
+    from video_studio.gql.storyboards import StoryboardCompileGql, StoryboardGql
+
+    class FutureStoryboardOut(storyboard_api.StoryboardOut):
+        future_field: str = "added later"
+
+    class FutureStoryboardCompileOut(storyboard_api.StoryboardCompileOut):
+        future_field: str = "added later"
+
+    sid = uuid.uuid4()
+    sb = StoryboardGql.of(
+        FutureStoryboardOut(
+            id=sid,
+            title="Solis Mini Launch",
+            schema_version="1",
+            status="approved",
+            revision=1,
+            content_hash="a" * 64,
+            approved=True,
+            approved_content_hash="a" * 64,
+            approved_at=NOW,
+            approved_by="owner",
+            approval_notes="LGTM",
+            latest_render_job_id=None,
+            storyboard={"schema_version": "1", "title": "Solis Mini Launch"},
+            compiled_render_spec=None,
+            created_at=NOW,
+            updated_at=NOW,
+        )
+    )
+    assert sb.id == sid and sb.approved is True
+
+    comp = StoryboardCompileGql.of(
+        FutureStoryboardCompileOut(
+            storyboard_id=sid,
+            revision=1,
+            content_hash="a" * 64,
+            render_spec={"schema_version": "1", "tracks": []},
+            render_spec_valid=True,
+            warnings=[],
+        )
+    )
+    assert comp.storyboard_id == sid and comp.render_spec_valid is True
