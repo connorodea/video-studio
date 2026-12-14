@@ -2801,6 +2801,53 @@ class CheckoutRequest(BaseModel):
         return v
 
 
+class PublicCheckoutRequest(BaseModel):
+    plan: str = "pro"
+    success_path: str | None = Field(default=None, max_length=200)
+    customer_email: str | None = Field(default=None, max_length=320)
+
+    @field_validator("plan")
+    @classmethod
+    def _paid_plan(cls, v: str) -> str:
+        if v not in ("pro", "business"):
+            raise ValueError("plan must be pro or business")
+        return v
+
+    @field_validator("success_path")
+    @classmethod
+    def _relative_path(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if not v.startswith("/") or v.startswith("//") or any(ch in v for ch in ("\r", "\n", "\\", " ")):
+            raise ValueError("return path must be a relative path starting with /")
+        return v
+
+
+def _polar():
+    from video_studio.billing import PolarClient, polar_api_base
+
+    settings = get_settings()
+    token = settings.polar_access_token.strip()
+    if not token:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Polar billing is not configured")
+    if settings.polar_env == "production" and settings.vs_env != "production":
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Polar production environment is not allowed outside production"
+        )
+    return PolarClient(token, base=polar_api_base(settings.polar_env))
+
+
+def _polar_success_url(settings, success_path: str | None) -> str:
+    """Build a Polar checkout success URL that always includes `{CHECKOUT_ID}` for /welcome verification."""
+    if success_path:
+        base = f"{settings.web_origin}{success_path}"
+        if "{CHECKOUT_ID}" in base:
+            return base
+        sep = "&" if "?" in base else "?"
+        return f"{base}{sep}checkout_id={{CHECKOUT_ID}}"
+    return f"{settings.web_origin}/welcome?checkout_id={{CHECKOUT_ID}}"
+
+
 def _stripe():
     from video_studio.billing import StripeClient, stripe_key_is_live
 
@@ -2822,10 +2869,17 @@ def _customer_id(db: Session, tenant: Tenant, stripe) -> str:
 
 @app.get("/v1/billing/plans")
 def billing_plans() -> list[dict]:
-    """Configured subscription plans and their quota limits (no hard-coded dollar amounts)."""
+    """Configured subscription plans and their quota limits (live cached Polar prices, never hard-coded)."""
     from video_studio.billing import billing_plans_catalog
 
-    return billing_plans_catalog(get_settings())
+    s = get_settings()
+    polar_client = None
+    if s.payments_provider == "polar" and s.polar_access_token.strip():
+        try:
+            polar_client = _polar()
+        except HTTPException:
+            polar_client = None
+    return billing_plans_catalog(s, polar_client=polar_client)
 
 
 @app.get("/v1/billing/status")
@@ -2841,10 +2895,12 @@ def billing_status(tenant_id: TenantId, db: DbSession) -> dict:
         "tenant_id": str(tenant.id),
         "name": tenant.name,
         "plan": plan.name,
+        "provider": s.payments_provider,
+        "polar_env": s.polar_env if s.payments_provider == "polar" else None,
         "status": tenant.billing_status,
         "billing_status": tenant.billing_status,
         "active": tenant.billing_status == "active",
-        "has_billing_account": bool(tenant.stripe_customer_id),
+        "has_billing_account": bool(tenant.polar_customer_id or tenant.stripe_customer_id),
         "pricing_url": f"{s.web_origin}/pricing",
         "limits": {
             "monthly_render_seconds": plan.monthly_render_seconds,
@@ -2865,15 +2921,92 @@ def billing_status(tenant_id: TenantId, db: DbSession) -> dict:
     }
 
 
+@app.post("/v1/billing/public-checkout")
+def billing_public_checkout(body: PublicCheckoutRequest, request: Request) -> dict:
+    """Start a Polar hosted checkout without requiring an account form beforehand (IP rate-limited)."""
+    from video_studio.auth import normalize_email
+    from video_studio.auth_api import _enforce_auth_rate_limit
+    from video_studio.billing import BillingError, parse_polar_product_ids
+
+    _enforce_auth_rate_limit(request, "public_checkout")
+    s = get_settings()
+    if s.payments_provider != "polar":
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "public checkout requires VS_PAYMENTS_PROVIDER=polar; sign in first for Stripe checkout",
+        )
+    polar = _polar()
+    products = parse_polar_product_ids(s.polar_product_ids)
+    product_id = products.get(body.plan)
+    if not product_id:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, f"Polar product ID for plan {body.plan!r} is not configured"
+        )
+    customer_email: str | None = None
+    if body.customer_email:
+        try:
+            customer_email = normalize_email(body.customer_email)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    success_url = _polar_success_url(s, body.success_path)
+    return_url = f"{s.web_origin}/pricing"
+    try:
+        checkout = polar.create_checkout(
+            product_id,
+            success_url,
+            customer_email=customer_email,
+            metadata={"plan": body.plan},
+            return_url=return_url,
+        )
+    except BillingError as exc:
+        log.warning("polar public checkout refused (HTTP %s): %s", exc.status, exc)
+        raise HTTPException(exc.status, BILLING_REFUSED) from exc
+    url = checkout.get("url")
+    if not isinstance(url, str) or not url:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, BILLING_REFUSED)
+    audit("billing.public_checkout_started", provider="polar", plan=body.plan)
+    return {"url": url, "checkout_id": checkout.get("id"), "provider": "polar"}
+
+
 @app.post("/v1/billing/checkout")
 def billing_checkout(body: CheckoutRequest, tenant_id: TenantId, request: Request, db: DbSession) -> dict:
-    from video_studio.billing import BillingError, resolve_plan_price_id
+    from video_studio.billing import BillingError, parse_polar_product_ids, resolve_plan_price_id
+    from video_studio.db import User
 
     _require_owner_role(request)
 
-    stripe = _stripe()
     tenant = db.get(Tenant, tenant_id)
     s = get_settings()
+    if s.payments_provider == "polar":
+        polar = _polar()
+        products = parse_polar_product_ids(s.polar_product_ids)
+        product_id = products.get(body.plan)
+        if not product_id:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, f"Polar product ID for plan {body.plan!r} is not configured"
+            )
+        owner = db.execute(select(User).where(User.tenant_id == tenant_id).limit(1)).scalar_one_or_none()
+        success_url = _polar_success_url(s, body.success_path)
+        return_url = f"{s.web_origin}{body.cancel_path}" if body.cancel_path else f"{s.web_origin}/pricing"
+        try:
+            checkout = polar.create_checkout(
+                product_id,
+                success_url,
+                customer_email=owner.email if owner is not None else None,
+                metadata={"tenant_id": str(tenant_id), "plan": body.plan},
+                external_customer_id=str(tenant_id),
+                return_url=return_url,
+            )
+        except BillingError as exc:
+            log.warning("polar checkout refused (HTTP %s): %s", exc.status, exc)
+            raise HTTPException(exc.status, BILLING_REFUSED) from exc
+        url = checkout.get("url")
+        if not isinstance(url, str) or not url:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, BILLING_REFUSED)
+        audit("billing.checkout_started", provider="polar", plan=body.plan)
+        return {"url": url, "checkout_id": checkout.get("id"), "provider": "polar"}
+
+    stripe = _stripe()
     success_url = f"{s.web_origin}{body.success_path}" if body.success_path else s.billing_success_url
     cancel_url = f"{s.web_origin}{body.cancel_path}" if body.cancel_path else s.billing_cancel_url
     try:
@@ -2891,7 +3024,7 @@ def billing_checkout(body: CheckoutRequest, tenant_id: TenantId, request: Reques
     except BillingError as exc:
         log.warning("billing checkout refused (HTTP %s): %s", exc.status, exc)  # Stripe's text can repeat the name sent
         raise HTTPException(exc.status, BILLING_REFUSED) from exc
-    audit("billing.checkout_started", plan=body.plan)
+    audit("billing.checkout_started", provider="stripe", plan=body.plan)
     return {"url": url}
 
 
@@ -2901,12 +3034,30 @@ def billing_portal(tenant_id: TenantId, request: Request, db: DbSession) -> dict
 
     _require_owner_role(request)
 
-    stripe = _stripe()
+    s = get_settings()
     tenant = db.get(Tenant, tenant_id)
+    use_polar = s.payments_provider == "polar" or (
+        bool(tenant.polar_customer_id) and not bool(tenant.stripe_customer_id)
+    )
+    if use_polar:
+        polar = _polar()
+        if not tenant.polar_customer_id:
+            raise HTTPException(status.HTTP_409_CONFLICT, "no billing account yet; start a checkout first")
+        try:
+            url = polar.create_customer_portal_session(
+                tenant.polar_customer_id,
+                return_url=f"{s.web_origin}/pricing",
+            )
+            return {"url": url, "provider": "polar"}
+        except BillingError as exc:
+            log.warning("polar portal refused (HTTP %s): %s", exc.status, exc)
+            raise HTTPException(exc.status, BILLING_REFUSED) from exc
+
+    stripe = _stripe()
     if not tenant.stripe_customer_id:
         raise HTTPException(status.HTTP_409_CONFLICT, "no billing account yet; start a checkout first")
     try:
-        return {"url": stripe.create_portal_session(tenant.stripe_customer_id, get_settings().billing_success_url)}
+        return {"url": stripe.create_portal_session(tenant.stripe_customer_id, s.billing_success_url)}
     except BillingError as exc:
         log.warning("billing portal refused (HTTP %s): %s", exc.status, exc)
         raise HTTPException(exc.status, BILLING_REFUSED) from exc
@@ -3166,6 +3317,212 @@ async def billing_webhook(request: Request) -> dict:
     elif livemode is True and settings.vs_env != "production":
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "live Stripe webhooks are refused outside production")
     return await run_in_threadpool(_apply_stripe_event, event)
+
+
+def _apply_polar_event(event: dict, webhook_id: str) -> dict:
+    """Apply one verified Polar webhook event atomically and idempotently.
+
+    Handles `order.paid`, `subscription.created|updated|active|canceled|revoked`, and
+    `order.refunded` / `refund.created`. Deduplicates by `(provider='polar', event_id)`
+    in `billing_webhook_events` and raises HTTP 404 on explicit cross-tenant mismatch.
+    """
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from video_studio.auth import provision_polar_account
+    from video_studio.billing import extract_polar_event_info
+    from video_studio.db import BillingWebhookEvent, PolarSubscription, User, session_scope
+
+    settings = get_settings()
+    info = extract_polar_event_info(event, settings=settings)
+    event_type = info["type"]
+    if not webhook_id or not event_type:
+        return {"received": True, "applied": False}
+
+    with session_scope() as db:
+        first = db.execute(
+            pg_insert(BillingWebhookEvent)
+            .values(provider="polar", event_id=webhook_id, event_type=event_type, received_at=utcnow())
+            .on_conflict_do_nothing(index_elements=["provider", "event_id"])
+            .returning(BillingWebhookEvent.event_id)
+        ).scalar_one_or_none()
+        if first is None:
+            return {"received": True, "applied": False, "replayed": True}
+
+        def _resolve_existing_tenant() -> Tenant | None:
+            if info["tenant_id"]:
+                try:
+                    tid = uuid.UUID(info["tenant_id"])
+                except ValueError as exc:
+                    raise HTTPException(status.HTTP_404_NOT_FOUND, "tenant not found") from exc
+                t = db.execute(select(Tenant).where(Tenant.id == tid).with_for_update()).scalar_one_or_none()
+                if t is None:
+                    raise HTTPException(status.HTTP_404_NOT_FOUND, "tenant not found")
+                if info["customer_id"] and t.polar_customer_id and t.polar_customer_id != info["customer_id"]:
+                    raise HTTPException(status.HTTP_404_NOT_FOUND, "tenant not found")
+                return t
+            if info["customer_id"]:
+                t = db.execute(
+                    select(Tenant).where(Tenant.polar_customer_id == info["customer_id"]).with_for_update()
+                ).scalar_one_or_none()
+                if t is not None:
+                    return t
+            if info["customer_email"]:
+                u = db.execute(select(User).where(User.email == info["customer_email"])).scalar_one_or_none()
+                if u is not None:
+                    return db.execute(
+                        select(Tenant).where(Tenant.id == u.tenant_id).with_for_update()
+                    ).scalar_one_or_none()
+            return None
+
+        if event_type == "order.paid":
+            try:
+                tenant, _ = provision_polar_account(
+                    db,
+                    email=info["customer_email"],
+                    name=info["customer_name"],
+                    plan=info["plan"],
+                    polar_customer_id=info["customer_id"],
+                    polar_subscription_id=info["subscription_id"],
+                    tenant_id_hint=info["tenant_id"],
+                    activate=True,
+                )
+            except LookupError as exc:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "tenant not found") from exc
+            if info["subscription_id"]:
+                sub_row = db.get(PolarSubscription, (tenant.id, info["subscription_id"]))
+                if sub_row is None:
+                    db.add(
+                        PolarSubscription(
+                            tenant_id=tenant.id,
+                            id=info["subscription_id"],
+                            last_event_at=info["event_ts"],
+                            terminal=False,
+                        )
+                    )
+                elif not sub_row.terminal:
+                    sub_row.last_event_at = max(sub_row.last_event_at, info["event_ts"])
+            applied_tid, applied_plan = str(tenant.id), tenant.plan
+            audit("billing.polar_order_paid", tenant=applied_tid, plan=applied_plan)
+            return {"received": True, "applied": True, "status": "active", "plan": applied_plan}
+
+        if event_type in ("order.refunded", "refund.created"):
+            tenant = _resolve_existing_tenant()
+            if tenant is None:
+                return {"received": True, "applied": False}
+            if not info["refund_full"]:
+                return {"received": True, "applied": False}
+            tenant.billing_status = "cancelled"
+            tenant.plan = "free"
+            if tenant.polar_subscription_id:
+                sub_row = db.get(PolarSubscription, (tenant.id, tenant.polar_subscription_id))
+                if sub_row is not None:
+                    sub_row.terminal = True
+                    sub_row.last_event_at = max(sub_row.last_event_at, info["event_ts"])
+            refunded_tid = str(tenant.id)
+            audit("billing.polar_refunded", tenant=refunded_tid, event_type=event_type)
+            return {"received": True, "applied": True, "status": "cancelled", "plan": "free"}
+
+        if event_type in (
+            "subscription.created",
+            "subscription.updated",
+            "subscription.active",
+            "subscription.canceled",
+            "subscription.revoked",
+        ):
+            polar_status = info["status"]
+            if event_type == "subscription.active":
+                polar_status = "active"
+            elif event_type in ("subscription.canceled", "subscription.revoked"):
+                polar_status = "canceled"
+
+            is_active = polar_status in ("active", "trialing")
+            is_terminal = polar_status in ("canceled", "revoked", "incomplete_expired")
+            is_past_due = polar_status in ("past_due", "unpaid", "incomplete")
+
+            if is_active:
+                try:
+                    tenant, _ = provision_polar_account(
+                        db,
+                        email=info["customer_email"],
+                        name=info["customer_name"],
+                        plan=info["plan"],
+                        polar_customer_id=info["customer_id"],
+                        polar_subscription_id=info["subscription_id"],
+                        tenant_id_hint=info["tenant_id"],
+                        activate=False,
+                    )
+                except LookupError as exc:
+                    raise HTTPException(status.HTTP_404_NOT_FOUND, "tenant not found") from exc
+            else:
+                tenant = _resolve_existing_tenant()
+                if tenant is None:
+                    return {"received": True, "applied": False}
+
+            sub_id = info["subscription_id"]
+            if sub_id:
+                sub_row = db.get(PolarSubscription, (tenant.id, sub_id))
+                if sub_row is not None:
+                    if sub_row.terminal and not is_terminal:
+                        return {"received": True, "applied": False}
+                    if info["event_ts"] < sub_row.last_event_at:
+                        return {"received": True, "applied": False}
+                    sub_row.last_event_at = max(sub_row.last_event_at, info["event_ts"])
+                    sub_row.terminal = sub_row.terminal or is_terminal
+                else:
+                    db.add(
+                        PolarSubscription(
+                            tenant_id=tenant.id,
+                            id=sub_id,
+                            last_event_at=info["event_ts"],
+                            terminal=is_terminal,
+                        )
+                    )
+
+            if is_active:
+                tenant.billing_status = "active"
+                if info["plan"]:
+                    tenant.plan = info["plan"]
+                if info["customer_id"] and not tenant.polar_customer_id:
+                    tenant.polar_customer_id = info["customer_id"]
+                if sub_id:
+                    tenant.polar_subscription_id = sub_id
+            elif is_past_due:
+                tenant.billing_status = "past_due"
+                if polar_status == "unpaid":
+                    tenant.plan = "free"
+            elif is_terminal:
+                tenant.billing_status = "cancelled"
+                tenant.plan = "free"
+            else:
+                return {"received": True, "applied": False}
+
+            out_status, out_plan, out_tid = tenant.billing_status, tenant.plan, str(tenant.id)
+            audit("billing.polar_subscription", tenant=out_tid, event_type=event_type, status=out_status, plan=out_plan)
+            return {"received": True, "applied": True, "status": out_status, "plan": out_plan}
+
+        return {"received": True, "applied": False}
+
+
+@app.post("/v1/billing/polar/webhook")
+async def billing_polar_webhook(request: Request) -> dict:
+    """Polar Standard Webhooks receiver: verifies HMAC-SHA256 signature and updates tenant entitlements."""
+    from fastapi.concurrency import run_in_threadpool
+
+    from video_studio.billing import BillingError, verify_polar_webhook
+
+    settings = get_settings()
+    secret = settings.polar_webhook_secret.strip()
+    if not secret:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Polar webhook is not configured")
+    payload = await request.body()
+    webhook_id = request.headers.get("webhook-id", "")
+    webhook_ts = request.headers.get("webhook-timestamp", "")
+    webhook_sig = request.headers.get("webhook-signature", "")
+    try:
+        event = verify_polar_webhook(payload, webhook_id, webhook_ts, webhook_sig, secret)
+    except BillingError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    return await run_in_threadpool(_apply_polar_event, event, webhook_id.strip())
 
 
 class ExperimentCreate(BaseModel):

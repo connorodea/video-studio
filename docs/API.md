@@ -2616,19 +2616,36 @@ curl -s -H "Authorization: Bearer $KEY" "$BASE/v1/jobs/$JOB_ID/files"
 
 ### `POST /v1/billing/checkout`
 
-Start a Stripe Checkout for a paid plan. Body: `{"plan": "pro" | "business"}`. Creates the tenant's Stripe customer
-once, resolves the price by lookup key (`vs_pro_monthly`, `vs_business_monthly`) and returns `{"url": ...}` to
-redirect the user to. `422` for other plans, `503` when billing is not configured, `502/503` for Stripe errors.
+Start a Polar (default, `VS_PAYMENTS_PROVIDER=polar`) or Stripe (`VS_PAYMENTS_PROVIDER=stripe`) checkout session for a
+paid plan (`{"plan": "pro" | "business"}`). Polar returns a hosted checkout URL whose `success_url` routes to
+`/welcome?checkout_id={CHECKOUT_ID}`. Stripe creates the tenant's Stripe customer once and resolves the configured price
+or lookup key. `422` for other plans, `503` when billing is not configured, `502/503` for provider errors.
+
+### `POST /v1/billing/public-checkout`
+
+Start a Polar hosted checkout without requiring an account form beforehand (`{"plan": "pro" | "business"}`, optional
+`customer_email` and relative `success_path`). IP rate-limited. Returns `{"url", "checkout_id", "provider": "polar"}`.
+Requires `VS_PAYMENTS_PROVIDER=polar`; returns `503` when Polar is unconfigured.
 
 ### `POST /v1/billing/portal`
 
-Returns `{"url": ...}` for the Stripe customer portal (manage or cancel). `409` before the first checkout.
+Returns `{"url": ...}` for the active provider's customer portal (Polar customer session or Stripe billing portal) to
+manage or cancel a subscription. `409` before the first checkout.
 
 ### `POST /v1/billing/webhook`
 
 Stripe webhook endpoint (no API key; authenticated by the `Stripe-Signature` header, 5-minute tolerance).
 Subscription created/updated (active, trialing) set the tenant's plan from the price lookup key; deleted, canceled,
 unpaid or incomplete_expired set it back to `free`; past_due keeps the current plan. `400` on a bad signature.
+
+### `POST /v1/billing/polar/webhook`
+
+Polar Standard Webhooks endpoint (no API key; authenticated by `webhook-id`, `webhook-timestamp`, and
+`webhook-signature` HMAC-SHA256 verified against `VS_POLAR_WEBHOOK_SECRET` / `POLAR_WEBHOOK_SECRET`). Deduplicates
+every delivery atomically in `billing_webhook_events`. Handles `order.paid`,
+`subscription.created|updated|active|canceled|revoked`, and `order.refunded` / `refund.created` to provision or update
+the tenant, plan entitlements, quotas, and `polar_customer_id`. Returns `401` on missing/bad signature, `200` with
+`replayed: true` on duplicate deliveries, and `404` on explicit cross-tenant mismatch.
 
 ### `POST /v1/experiments`
 
@@ -3461,9 +3478,27 @@ Consume a single-use password reset token (`{"token": "...", "new_password": "..
 
 Return the currently authenticated workspace, user profile, plan, and `billing_status` (exempt from `402` payment gating).
 
+### `POST /v1/auth/magic-link/request`
+
+Request a single-use passwordless magic sign-in link (`{"email": "..."}`). Always returns `202 Accepted` with a generic
+response to prevent account enumeration; IP and email rate-limited.
+
+### `POST /v1/auth/magic-link/verify`
+
+Consume a single-use magic sign-in token atomically (`{"token": "..."}`, optional `mint_api_key`), set an `HttpOnly`
+`vs_session` cookie, and return account + entitlement status. Returns `400` on invalid, expired, or replayed tokens.
+
+### `POST /v1/auth/welcome/exchange`
+
+Server-verify a completed Polar `checkout_id` (`{"checkout_id": "..."}`) with Polar's Checkouts API, provision or
+activate the tenant and passwordless owner user, set an `HttpOnly` `vs_session` cookie for instant access, and queue a
+magic sign-in link email via Resend. Returns `402` if payment is still open, `404` if checkout is missing or belongs to
+another tenant.
+
 ### `GET /v1/billing/plans`
 
-Return the public catalog of subscription plans, limits, and configured Stripe lookup keys (no authentication required).
+Return the public catalog of subscription plans, limits, active payments provider (`polar` or `stripe`), and live cached
+Polar display prices (never hard-coded; no authentication required).
 
 ### `GET /v1/billing/status`
 
