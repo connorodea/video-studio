@@ -1738,7 +1738,8 @@
       ],
       "evidence_required": "scripts/gate.sh green on the PR head; docs/API.md updated for every new route (the route-docs test enforces it)",
       "needs_decision": true,
-      "decision_question": "Approve the pricing in docs/competitive/POSITIONING.md (Free / Creator $15 / Pro $29 / Business $99 hosted, annual -20%, top-up packs, $299/yr self-hosted commercial license) and say when Stripe goes live."
+      "decision_question": "Approve the cost-derived pricing proposal in docs/audits/2026-12-13-cost-and-pricing-proposal.md (Free $0 / Creator $29 [60m + $4.50 AI cap] / Pro $79 [200m + $13.00 AI cap] / Business $199 [600m + $32.00 AI cap], annual -20%, top-up packs $19/$49/$129, $299/yr self-hosted; all >=70% worst-case gross margin after Polar 4%+$0.40 fees), replacing the un-modeled POSITIONING.md prices, and confirm Polar vs Stripe before creating live products.",
+      "notes": "2026-12-13 cost-derived pricing proposal written at docs/audits/2026-12-13-cost-and-pricing-proposal.md (grounded in VS-13-006 live ledger measurements and Hetzner CAX21 render benchmarks). Do NOT create products/prices in Polar or Stripe until Connor approves."
     },
     {
       "id": "VS-10-003",
@@ -2382,7 +2383,7 @@
     {
       "id": "VS-13-006",
       "title": "Agent cost view, docs and acceptance evidence",
-      "status": "In Review",
+      "status": "Done",
       "priority": "P1",
       "dependencies": [
         "VS-13-005"
@@ -2390,7 +2391,7 @@
       "points": 5,
       "effort": "M",
       "todoist_id": "6hv59xHFFH4W4VcC",
-      "evidence": "API, dashboard, CLI reconcile, traces, tests/test_agent_costs.py; Chrome e2e with scripted model, agent-runs/loop-12h/evidence/iter22/. Live Anthropic call and invoice compare BLOCKED: no key in production. Script model call not recorded per job.",
+      "evidence": "API, dashboard, CLI reconcile, traces, tests/test_agent_costs.py; Chrome e2e with scripted model (agent-runs/loop-12h/evidence/iter22/). 2026-12-14 live real-key run (branch chore/live-agent-sota, owner approval Connor 2026-12-13, no spend cap): conversation dfbb0b4d-63b7-41b9-ac2a-d45532252bd8 (5 turns, 5 jobs; 3 Director Haiku 5.5 attempts failed quality gates, Job dbc823fb rendered playable 1080x1920 30fps 52.233s H.264/AAC -14.18 LUFS MP4, Job 2dc3c420 exported 1440x2560 2K MP4). Ledger vs provider usage APIs: 16 agent calls (OpenRouter /api/v1/messages, anthropic/claude-haiku-5.5) $0.112679 reserved -> $0.039866 reconciled; 43 Director OpenRouter calls $1.710 reserved -> $0.041674 settled vs $0.041653 /api/v1/generation sum (-0.05%); 14 Replicate reservations ($0.525) cleanly released to $0.000 (0 uncertain; HTTP 402 zero credit, verified 0 new predictions); OpenRouter /api/v1/key total delta $0.093577 (+$0.011677 / +14.3% vs ledger+metadata due to /api/v1/messages reasoning/cache billing); Fish Audio drama-3 wallet delta $0.009840 (unledgered, $0.01130/min); Job 4 metadata LLM $0.000360 (unledgered). Total true live spend: $0.103417. Evidence, MP4, ffprobe, and VS-15-007 scorecard (6/6 numeric & technical passed, needs_review due to missing template profile) saved under docs/evidence/vs-13-006/ (README.md, output-1080p.mp4, ffprobe-1080p.json, ffprobe-1440p.json, scorecard.json, live-run-evidence.json); SOTA gap report in docs/audits/2026-12-13-sota-video-gap.md.",
       "acceptance": [
         "Estimate vs reconciled, Claude vs provider, reconciliation of uncertain charges",
         "Live evidence on a real key, or BLOCKED in QUESTIONS.md"
