@@ -3225,6 +3225,40 @@
         "Tenant isolation: another tenant's key gets 404 for every new resource; unit and integration tests, positive and negative"
       ],
       "notes": "Implements spec section 6 (cost per completed video and per usable minute, revenue when authenticated analytics exist). Blocks the P1 feedback-loop slice in docs/agent/AIVIDIO_NATIVE_PRODUCTION_PROMPT.md section 7. Live metrics stay behind VS-12-007 authorization."
+    },
+    {
+      "id": "VS-09-012",
+      "phase": "P8",
+      "title": "Internet clip sourcing agent with transformative fair-use guardrails, provenance, takedowns, and real-time trend trigger",
+      "status": "In Review",
+      "priority": "P1",
+      "effort": "L",
+      "points": 8,
+      "dependencies": [
+        "VS-08-006",
+        "VS-09-008",
+        "VS-12-005"
+      ],
+      "todoist_id": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "acceptance": [
+        "ClipSourcer searches official APIs first (YouTube Data API incl. Creative Commons filter, Wikimedia Commons, NASA/government public-domain feeds, Internet Archive, tenant stock libraries when keys exist) then SSRF-guarded web video pages, ranks by relevance/recency/quality/license, fetches only the needed segment (yt-dlp --download-sections / ffmpeg trim; SSRF guard; no DRM circumvention), and registers each clip in the tenant media library with full provenance (source URL, platform, channel/owner, title, license detected, fetched_at, segment in/out, SHA-256)",
+        "Use-mode classification separates licensed (CC/public domain/licensed stock) from unlicensed fair_use_excerpt with tenant-configurable defaults (excerpt <= 10s, total unlicensed <= 30% runtime, original narration/commentary required, on-screen attribution required, no full-length reposts, no music-only clips); validation rejects violations on storyboards and RenderSpec v1 with RFC 6901 JSON pointers naming the rule and setting; policy changes are logged in an immutable audit trail",
+        "Per-tenant takedown log and endpoint disables taken-down sources for all future renders, updates blocked-source list, and flags existing jobs and published videos that used the source; real-person likeness in news/commentary is allowed while deepfake/face-swap/voice-clone from sourced clips requires verified ConsentAttestation",
+        "Agent flow supports brief -> research (VS-12-005) -> clip search -> storyboard draft -> human approval gate -> render, plus real-time mode triggered from trend research (VS-09-008)",
+        "REST (/v1/clips/sources, /v1/clips/policy, /v1/clips/takedowns, /v1/clips/blocked-sources, /v1/clips/validate, /v1/clips/plans), CLI (video-studio clips search|fetch|list|takedown|policy|plan --json), MCP tools (11 tools in tests/test_mcp_server.py + docs/MCP.md), and agent tools enforce strict 404 cross-tenant isolation",
+        "All network calls mocked in tests; integration test fetches a local fixture via the same code path and renders a verified 9:16 (1080x1920) MP4 with ffprobe + visible attribution overlay frame check; docs/CLIP_SOURCING.md includes plain risk note"
+      ],
+      "evidence": [
+        "src/video_studio/clip_sourcing_models.py + migrations/versions/clip_sourcing_01.py (single Alembic head, alembic check clean)",
+        "src/video_studio/clip_sourcing_guardrails.py + src/video_studio/render_spec.py (fair-use guardrails, JSON-pointer validation, policy audit trail, likeness safety)",
+        "src/video_studio/clip_sourcing.py + src/video_studio/clip_sourcing_api.py + src/video_studio/agent/tools.py",
+        "src/video_studio/client.py + src/video_studio/cli_clip_sourcing.py + src/video_studio/mcp_clip_sourcing.py",
+        "tests/test_clip_sourcing.py (mocked adapters, SSRF/DRM, guardrails, local fixture fetch -> 9:16 MP4 render verified by ffprobe + frame pixel check)",
+        "tests/test_clip_sourcing_api.py + tests/test_cli_clip_sourcing.py + docs/CLIP_SOURCING.md + docs/CLI.md + docs/MCP.md + src/video_studio/llms.py"
+      ],
+      "notes": "Implements Connor's 2026-12-13 owner ruling for transformative commentary internet clip sourcing with configurable guardrails, provenance, takedowns, and real-time trend workflow."
     }
   ],
   "integration": {

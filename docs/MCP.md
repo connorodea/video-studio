@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **338 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **349 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -550,6 +550,22 @@ The server registers **338 tools** (expanded from the original 46). Every REST r
 | `DELETE /v1/intel/outliers/{report_id}` | `delete_outlier_report` | Covered |
 | `GET /v1/intel/reference` | `inspect_reference_video` | Covered |
 | `GET /v1/intel/quota` | `get_research_quota` | Covered |
+
+### Internet Clip Sourcing & Fair-Use Guardrails
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `POST /v1/clips/sources/search` | `clip_sources_search` | Covered |
+| `POST /v1/clips/sources/fetch` | `clip_sources_fetch` | Covered |
+| `GET /v1/clips/sources` | `clip_sources_list` | Covered |
+| `GET /v1/clips/sources/{clip_id}` | `clip_source_get` | Covered |
+| `POST /v1/clips/sources/takedown` | `clip_sources_takedown` | Covered |
+| `GET /v1/clips/policy` | `clip_policy_get` | Covered |
+| `PUT /v1/clips/policy` | `clip_policy_update` | Covered |
+| `POST /v1/clips/validate` | `clip_guardrails_validate` | Covered |
+| `POST /v1/clips/plans` | `clip_plan_create` | Covered |
+| `POST /v1/clips/plans/realtime` | `clip_plan_realtime` | Covered |
+| `POST /v1/clips/plans/{plan_id}/approve` | `clip_plan_approve` | Covered |
 
 ### Intentionally Excluded Routes
 

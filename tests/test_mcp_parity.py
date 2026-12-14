@@ -952,6 +952,11 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("delete_motion_graphics_scene", {}, "scene_id"),
         ("preview_motion_graphics_scene", {}, "scene_id"),
         ("render_motion_graphics_scene", {}, "scene_id"),
+        # Internet clip sourcing & fair-use guardrails
+        ("clip_source_get", {}, "clip_id"),
+        ("clip_sources_takedown", {"reason": "Rights request"}, "clip_id"),
+        ("clip_plan_realtime", {}, "trend_report_id"),
+        ("clip_plan_approve", {"content_hash": valid_sha}, "plan_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

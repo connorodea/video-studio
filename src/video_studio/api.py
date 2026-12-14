@@ -3429,6 +3429,7 @@ from video_studio.budget_api import router as _budget_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.catalog_api import router as _catalog_router  # noqa: E402
 from video_studio.channel_api import router as _channel_router  # noqa: E402
+from video_studio.clip_sourcing_api import router as _clip_sourcing_router  # noqa: E402
 from video_studio.clips_api import router as _clips_router  # noqa: E402
 from video_studio.commissioning_api import router as _commissioning_router  # noqa: E402
 from video_studio.creative_batch_api import router as _creative_batch_router  # noqa: E402
@@ -3492,6 +3493,7 @@ app.include_router(_upload_router)
 app.include_router(_post_analytics_router)
 app.include_router(_agent_memory_router)
 app.include_router(_caption_router)
+app.include_router(_clip_sourcing_router)
 app.include_router(_clips_router)
 app.include_router(_asset_router)
 app.include_router(_media_library_router)

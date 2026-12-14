@@ -4088,9 +4088,10 @@ def build_server(
         """Return verification & provenance report for an owned rendered remix (GET /v1/gallery/remixes/{id}/verify)."""
         return make_client().gallery_remix_verify(_validate_identifier(remix_id, "remix_id"))
 
-    from video_studio import mcp_integrations
+    from video_studio import mcp_clip_sourcing, mcp_integrations
 
     mcp_integrations.register(server, make_client)
+    mcp_clip_sourcing.register(server, make_client, _validate_uuid)
     # ---------- Trend & idea research / Intel (VS-09-008) ----------
 
     @server.tool()

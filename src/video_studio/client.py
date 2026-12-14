@@ -4277,3 +4277,232 @@ class Client:
         r = self.http.put("/v1/intel/youtube-key", json={"api_key": api_key})
         if r.is_error:
             self._check(r)
+
+    # ---------- Clip Sourcing & Fair-Use Guardrails ----------
+
+    def clip_sources_search(
+        self,
+        query: str,
+        *,
+        sources: list[str] | None = None,
+        web_urls: list[str] | None = None,
+        cc_only: bool = False,
+        limit: int = 15,
+        include_blocked: bool = False,
+    ) -> dict:
+        """Search official APIs and web sources for ranked clip candidates (POST /v1/clips/sources/search)."""
+        body: dict[str, object] = {
+            "query": query,
+            "cc_only": cc_only,
+            "limit": limit,
+            "include_blocked": include_blocked,
+        }
+        if sources is not None:
+            body["sources"] = list(sources)
+        if web_urls:
+            body["web_urls"] = list(web_urls)
+        return self._check(self.http.post("/v1/clips/sources/search", json=body))
+
+    def clip_sources_fetch(
+        self,
+        source_url: str,
+        *,
+        segment_in_ms: int = 0,
+        segment_out_ms: int = 8000,
+        platform: str | None = None,
+        channel_owner: str | None = None,
+        title: str | None = None,
+        license_detected: str | None = None,
+        source_duration_ms: int | None = None,
+        is_music_only: bool = False,
+        has_real_person: bool = False,
+    ) -> dict:
+        """Fetch a bounded clip segment under SSRF/DRM/fair-use guardrails (POST /v1/clips/sources/fetch)."""
+        body: dict[str, object] = {
+            "source_url": source_url,
+            "segment_in_ms": segment_in_ms,
+            "segment_out_ms": segment_out_ms,
+            "is_music_only": is_music_only,
+            "has_real_person": has_real_person,
+        }
+        if platform is not None:
+            body["platform"] = platform
+        if channel_owner is not None:
+            body["channel_owner"] = channel_owner
+        if title is not None:
+            body["title"] = title
+        if license_detected is not None:
+            body["license_detected"] = license_detected
+        if source_duration_ms is not None:
+            body["source_duration_ms"] = source_duration_ms
+        return self._check(self.http.post("/v1/clips/sources/fetch", json=body))
+
+    def clip_sources_list(
+        self,
+        *,
+        use_mode: str | None = None,
+        platform: str | None = None,
+        include_taken_down: bool = False,
+        limit: int = 50,
+    ) -> dict:
+        """List tenant sourced internet clips with provenance (GET /v1/clips/sources)."""
+        params: dict[str, object] = {"limit": limit, "include_taken_down": include_taken_down}
+        if use_mode:
+            params["use_mode"] = use_mode
+        if platform:
+            params["platform"] = platform
+        return self._check(self._get("/v1/clips/sources", params=params))
+
+    def clip_source_get(self, clip_id: str) -> dict:
+        """Inspect one sourced clip with provenance (GET /v1/clips/sources/{clip_id})."""
+        return self._check(self._get(f"/v1/clips/sources/{quote(str(clip_id), safe='')}"))
+
+    def clip_sources_takedown(
+        self,
+        *,
+        reason: str,
+        clip_id: str | None = None,
+        source_url: str | None = None,
+        domain: str | None = None,
+        channel_owner: str | None = None,
+        claimant: str | None = None,
+        block_future: bool = True,
+    ) -> dict:
+        """Record a takedown, block source, and flag affected jobs/publications (POST /v1/clips/sources/takedown)."""
+        body: dict[str, object] = {"reason": reason, "block_future": block_future}
+        if clip_id is not None:
+            body["clip_id"] = clip_id
+        if source_url is not None:
+            body["source_url"] = source_url
+        if domain is not None:
+            body["domain"] = domain
+        if channel_owner is not None:
+            body["channel_owner"] = channel_owner
+        if claimant is not None:
+            body["claimant"] = claimant
+        return self._check(self.http.post("/v1/clips/sources/takedown", json=body))
+
+    def clip_takedowns_list(self, *, limit: int = 50) -> dict:
+        """List tenant takedown records (GET /v1/clips/takedowns)."""
+        return self._check(self._get("/v1/clips/takedowns", params={"limit": limit}))
+
+    def clip_blocked_sources_list(self) -> dict:
+        """List tenant blocked clip sources (GET /v1/clips/blocked-sources)."""
+        return self._check(self._get("/v1/clips/blocked-sources"))
+
+    def clip_blocked_sources_add(self, *, match_kind: str, value: str, reason: str = "") -> dict:
+        """Add a blocked clip source rule (POST /v1/clips/blocked-sources)."""
+        return self._check(
+            self.http.post(
+                "/v1/clips/blocked-sources",
+                json={"match_kind": match_kind, "value": value, "reason": reason},
+            )
+        )
+
+    def clip_blocked_sources_delete(self, block_id: str) -> dict:
+        """Remove a blocked clip source rule (DELETE /v1/clips/blocked-sources/{block_id})."""
+        return self._check(self.http.delete(f"/v1/clips/blocked-sources/{quote(str(block_id), safe='')}"))
+
+    def clip_policy_get(self) -> dict:
+        """Read tenant clip-sourcing fair-use guardrail policy (GET /v1/clips/policy)."""
+        return self._check(self._get("/v1/clips/policy"))
+
+    def clip_policy_update(self, patch: dict[str, object]) -> dict:
+        """Update tenant clip-sourcing guardrail policy with audit log (PUT /v1/clips/policy)."""
+        return self._check(self.http.put("/v1/clips/policy", json=patch))
+
+    def clip_policy_audit(self, *, limit: int = 50) -> dict:
+        """Read tenant clip-sourcing policy audit trail (GET /v1/clips/policy/audit)."""
+        return self._check(self._get("/v1/clips/policy/audit", params={"limit": limit}))
+
+    def clip_validate(
+        self,
+        *,
+        storyboard: dict | None = None,
+        render_spec: dict | None = None,
+    ) -> dict:
+        """Validate a storyboard or RenderSpec against clip-sourcing guardrails (POST /v1/clips/validate)."""
+        body: dict[str, object] = {}
+        if storyboard is not None:
+            body["storyboard"] = storyboard
+        if render_spec is not None:
+            body["render_spec"] = render_spec
+        return self._check(self.http.post("/v1/clips/validate", json=body))
+
+    def clip_plan_create(
+        self,
+        *,
+        topic: str,
+        brief: str,
+        clip_ids: list[str] | None = None,
+        search_sources: list[str] | None = None,
+        research_source_ids: list[str] | None = None,
+        target_duration_ms: int = 30_000,
+    ) -> dict:
+        """Build a clip-sourced storyboard draft awaiting human approval (POST /v1/clips/plans)."""
+        body: dict[str, object] = {
+            "topic": topic,
+            "brief": brief,
+            "target_duration_ms": target_duration_ms,
+        }
+        if clip_ids:
+            body["clip_ids"] = list(clip_ids)
+        if search_sources is not None:
+            body["search_sources"] = list(search_sources)
+        if research_source_ids:
+            body["research_source_ids"] = list(research_source_ids)
+        return self._check(self.http.post("/v1/clips/plans", json=body))
+
+    def clip_plan_realtime(
+        self,
+        *,
+        trend_report_id: str | None = None,
+        breaking_topic: str | None = None,
+        suggestion_index: int = 0,
+        clip_ids: list[str] | None = None,
+        search_sources: list[str] | None = None,
+    ) -> dict:
+        """Trigger a real-time trend clip-sourcing storyboard draft (POST /v1/clips/plans/realtime)."""
+        body: dict[str, object] = {"suggestion_index": suggestion_index}
+        if trend_report_id is not None:
+            body["trend_report_id"] = trend_report_id
+        if breaking_topic is not None:
+            body["breaking_topic"] = breaking_topic
+        if clip_ids:
+            body["clip_ids"] = list(clip_ids)
+        if search_sources is not None:
+            body["search_sources"] = list(search_sources)
+        return self._check(self.http.post("/v1/clips/plans/realtime", json=body))
+
+    def clip_plans_list(self, *, limit: int = 50) -> dict:
+        """List clip-sourcing storyboard plans (GET /v1/clips/plans)."""
+        return self._check(self._get("/v1/clips/plans", params={"limit": limit}))
+
+    def clip_plan_get(self, plan_id: str) -> dict:
+        """Inspect one clip-sourcing storyboard plan (GET /v1/clips/plans/{plan_id})."""
+        return self._check(self._get(f"/v1/clips/plans/{quote(str(plan_id), safe='')}"))
+
+    def clip_plan_approve(
+        self,
+        plan_id: str,
+        *,
+        content_hash: str,
+        notes: str = "",
+        queue_render: bool = False,
+    ) -> dict:
+        """Approve a storyboard draft at the human gate (POST /v1/clips/plans/{plan_id}/approve)."""
+        return self._check(
+            self.http.post(
+                f"/v1/clips/plans/{quote(str(plan_id), safe='')}/approve",
+                json={"content_hash": content_hash, "notes": notes, "queue_render": queue_render},
+            )
+        )
+
+    def clip_plan_reject(self, plan_id: str, *, notes: str = "") -> dict:
+        """Reject a storyboard draft at the human gate (POST /v1/clips/plans/{plan_id}/reject)."""
+        return self._check(
+            self.http.post(
+                f"/v1/clips/plans/{quote(str(plan_id), safe='')}/reject",
+                json={"notes": notes},
+            )
+        )
