@@ -241,9 +241,11 @@ def test_eval_never_uses_shell_and_strips_parent_secrets(monkeypatch, tmp_path):
 
     monkeypatch.setattr(subprocess, "Popen", FakeProc)
     payload = "a = box(1, 1, 1) ; $(touch /tmp/never-runs)"
-    res = sculta.eval(payload, outputs=["glb", "png", "svg"], strict=True, timeout=12.0, out_dir=tmp_path / "out")
+    res = sculta.eval(payload, outputs=["glb", "png", "svg"], strict=True, timeout=7.5, out_dir=tmp_path / "out")
 
     assert res.ok is True
+    # The launcher gets ceil(timeout) CPU seconds: a fractional request below the 30 s default stays 8, not 30.
+    assert captured["argv"][4] == "8"
     assert captured["kwargs"]["shell"] is False
     assert captured["kwargs"]["start_new_session"] is True
     assert "preexec_fn" not in captured["kwargs"]
