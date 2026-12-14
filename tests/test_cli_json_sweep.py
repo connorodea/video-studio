@@ -3088,6 +3088,166 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
         if method == "DELETE":
             return httpx.Response(204)
         return httpx.Response(200, json=vs_change)
+    # Long-form 16:9 jobs (VS-15-003)
+    lf_job = {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "topic": "Distributed worker queues explained",
+        "template": "landscape-explainer",
+        "kind": "longform",
+        "status": "succeeded",
+        "stage": None,
+        "progress": 1.0,
+        "detail": None,
+        "attempts": 1,
+        "error": None,
+        "result": None,
+        "orientation": "landscape",
+        "aspect_ratio": "16:9",
+        "canvas": [1920, 1080],
+        "mode": "pipeline",
+        "effective_max_duration_s": 600,
+        "target_duration_s": 240,
+        "decision_ref": "docs/DECISIONS.md",
+    }
+    if path == "/v1/longform/policy":
+        return httpx.Response(
+            200,
+            json={
+                "plan": "pro",
+                "longform_allowed": True,
+                "max_video_seconds": 600,
+                "shorts_max_seconds": 180,
+                "monthly_render_seconds": 6000,
+                "render_seconds_used": 120,
+                "render_seconds_remaining": 5880,
+                "max_concurrent_jobs": 3,
+                "jobs_running": 0,
+                "supported_orientations": ["9:16", "16:9"],
+                "decision_ref": "docs/DECISIONS.md",
+            },
+        )
+    if path == "/v1/longform/templates":
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": "landscape-explainer",
+                    "name": "Landscape Explainer (16:9)",
+                    "origin": "longform_builtin",
+                    "aspect_ratio": "16:9",
+                    "canvas": [1920, 1080],
+                    "effective_max_duration_s": 600,
+                    "allowed_on_plan": True,
+                }
+            ],
+        )
+    if path == "/v1/longform/validate":
+        return httpx.Response(
+            200,
+            json={
+                "valid": True,
+                "allowed": True,
+                "template": "landscape-explainer",
+                "orientation": "landscape",
+                "aspect_ratio": "16:9",
+                "canvas": [1920, 1080],
+                "effective_max_duration_s": 600,
+                "estimated_duration_s": 240,
+                "quota": {"allowed": True},
+                "errors": [],
+            },
+        )
+    if path == "/v1/longform/jobs":
+        return httpx.Response(202 if method == "POST" else 200, json=lf_job if method == "POST" else [lf_job])
+    if path.startswith("/v1/longform/jobs/"):
+        if path.endswith("/cancel"):
+            return httpx.Response(200, json={**lf_job, "status": "cancelled"})
+        if path.endswith("/verify"):
+            return httpx.Response(
+                200,
+                json={"ok": True, "width": 1920, "height": 1080, "orientation": "landscape", "aspect_ratio": "16:9"},
+            )
+        if "/files/" in path:
+            return httpx.Response(200, content=b"FAKE_MP4_BYTES", headers={"content-type": "video/mp4"})
+        return httpx.Response(200, json=lf_job)
+    # Custom self-avatars (VS-10-005)
+    sa_obj = {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Alex Studio Self",
+        "description": "Account holder avatar",
+        "account_holder_name": "Alex Rivera",
+        "source_video_sha256": "a" * 64,
+        "source_video_duration_ms": 3200,
+        "source_video_width": 640,
+        "source_video_height": 640,
+        "portrait_sha256": "b" * 64,
+        "consent_recording_sha256": "c" * 64,
+        "consent_recording_duration_ms": 2400,
+        "consent_method": "recorded_audio_statement",
+        "consent_recorded": True,
+        "default_voice": "af_bella",
+        "voice_consent_recorded": False,
+        "style_preset": "studio_clean",
+        "watermark_text": "AI-GENERATED SELF-AVATAR",
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+    }
+    sa_render = {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "avatar_id": sa_obj["id"],
+        "title": "Weekly Update",
+        "script": "Hello from my custom self avatar.",
+        "voice": "af_bella",
+        "voice_consent_recorded": False,
+        "speed": 1.0,
+        "lipsync_provider": "native_self_lipsync",
+        "lipsync_license": "Apache-2.0",
+        "width": 1080,
+        "height": 1920,
+        "fps": 30,
+        "background_color": "#111827",
+        "caption_style": "clean",
+        "watermark_text": "AI-GENERATED SELF-AVATAR",
+        "status": "succeeded",
+        "output_sha256": "d" * 64,
+        "duration_ms": 2500,
+        "disclosure": {"ai_generated": True},
+        "provenance": {"schema_version": "1.0", "lipsync_license": "Apache-2.0"},
+        "artifacts": {
+            "output.mp4": (
+                f"/v1/self-avatars/{sa_obj['id']}/renders/22222222-2222-4222-8222-222222222222/artifacts/output.mp4"
+            ),
+        },
+        "error": None,
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+    }
+    if path == "/v1/self-avatars/consent-template":
+        return httpx.Response(200, json={"self_only": True, "deletion_on_request": True})
+    if path == "/v1/self-avatars":
+        return httpx.Response(201 if method == "POST" else 200, json=sa_obj if method == "POST" else [sa_obj])
+    if path.startswith("/v1/self-avatars/"):
+        if path.endswith("/consent"):
+            return httpx.Response(200, json={"avatar_id": sa_obj["id"], "consent_method": "recorded_audio_statement"})
+        if "/media/" in path:
+            return httpx.Response(200, content=b"\x89PNG\r\n\x1a\nfake", headers={"content-type": "image/png"})
+        if "/artifacts/" in path:
+            return httpx.Response(200, content=b"FAKE_MP4_BYTES", headers={"content-type": "video/mp4"})
+        if path.endswith("/provenance"):
+            return httpx.Response(
+                200, json={"render_id": sa_render["id"], "avatar_id": sa_obj["id"], "ai_generated": True}
+            )
+        if path.endswith("/renders"):
+            return httpx.Response(201 if method == "POST" else 200, json=sa_render if method == "POST" else [sa_render])
+        if "/renders/" in path:
+            if method == "DELETE":
+                return httpx.Response(
+                    200, json={"deleted": True, "avatar_id": sa_obj["id"], "render_id": sa_render["id"]}
+                )
+            return httpx.Response(200, json=sa_render)
+        if method == "DELETE":
+            return httpx.Response(200, json={"deleted": True, "avatar_id": sa_obj["id"]})
+        return httpx.Response(200, json=sa_obj)
     return httpx.Response(200, json={"ok": True, "path": path})
 
 
@@ -4606,6 +4766,162 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     (
         "voice-studio change-delete",
         lambda f: ["voice-studio", "change-delete", "44444444-4444-4444-8444-444444444444", "--yes", "--json"],
+    ),
+    # Long-form 16:9 jobs (VS-15-003)
+    ("longform policy", lambda _f: ["longform", "policy", "--json"]),
+    ("longform templates", lambda _f: ["longform", "templates", "--json"]),
+    (
+        "longform validate",
+        lambda _f: [
+            "longform",
+            "validate",
+            "--template",
+            "landscape-explainer",
+            "--orientation",
+            "16:9",
+            "--duration",
+            "240",
+            "--json",
+        ],
+    ),
+    (
+        "longform create",
+        lambda _f: [
+            "longform",
+            "create",
+            "--template",
+            "landscape-explainer",
+            "--topic",
+            "Distributed queues",
+            "--duration",
+            "240",
+            "--json",
+        ],
+    ),
+    ("longform list", lambda _f: ["longform", "list", "--json"]),
+    ("longform show", lambda _f: ["longform", "show", "11111111-1111-4111-8111-111111111111", "--json"]),
+    ("longform cancel", lambda _f: ["longform", "cancel", "11111111-1111-4111-8111-111111111111", "--yes", "--json"]),
+    ("longform verify", lambda _f: ["longform", "verify", "11111111-1111-4111-8111-111111111111", "--json"]),
+    (
+        "longform download",
+        lambda f: [
+            "longform",
+            "download",
+            "11111111-1111-4111-8111-111111111111",
+            "--file",
+            "output.mp4",
+            "-o",
+            str(f["dl"]),
+            "--yes",
+            "--json",
+        ],
+    ),
+    # Custom self-avatars (VS-10-005)
+    ("self-avatars consent-template", lambda _f: ["self-avatars", "consent-template", "--json"]),
+    (
+        "self-avatars create",
+        lambda f: [
+            "self-avatars",
+            "create",
+            "--name",
+            "Alex Studio Self",
+            "--account-holder",
+            "Alex Rivera",
+            "--video",
+            str(f["mp4"]),
+            "--consent-recording",
+            str(f["wav"]),
+            "--confirm-self",
+            "--spoken-statement",
+            "I, Alex Rivera, consent to creating an AI avatar of myself.",
+            "--rights-confirmation",
+            "I own this recording and my likeness.",
+            "--json",
+        ],
+    ),
+    ("self-avatars list", lambda _f: ["self-avatars", "list", "--json"]),
+    ("self-avatars show", lambda _f: ["self-avatars", "show", "11111111-1111-4111-8111-111111111111", "--json"]),
+    (
+        "self-avatars update",
+        lambda _f: ["self-avatars", "update", "11111111-1111-4111-8111-111111111111", "--name", "Renamed", "--json"],
+    ),
+    (
+        "self-avatars delete",
+        lambda _f: ["self-avatars", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    ("self-avatars consent", lambda _f: ["self-avatars", "consent", "11111111-1111-4111-8111-111111111111", "--json"]),
+    (
+        "self-avatars media",
+        lambda f: [
+            "self-avatars",
+            "media",
+            "11111111-1111-4111-8111-111111111111",
+            "portrait.png",
+            "-o",
+            str(f["preview"]),
+            "--yes",
+            "--json",
+        ],
+    ),
+    (
+        "self-avatars render",
+        lambda _f: [
+            "self-avatars",
+            "render",
+            "11111111-1111-4111-8111-111111111111",
+            "--title",
+            "Weekly Update",
+            "--script",
+            "Hello from my custom self avatar.",
+            "--yes",
+            "--json",
+        ],
+    ),
+    ("self-avatars renders", lambda _f: ["self-avatars", "renders", "11111111-1111-4111-8111-111111111111", "--json"]),
+    (
+        "self-avatars render-show",
+        lambda _f: [
+            "self-avatars",
+            "render-show",
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+            "--json",
+        ],
+    ),
+    (
+        "self-avatars provenance",
+        lambda _f: [
+            "self-avatars",
+            "provenance",
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+            "--json",
+        ],
+    ),
+    (
+        "self-avatars download",
+        lambda f: [
+            "self-avatars",
+            "download",
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+            "output.mp4",
+            "-o",
+            str(f["dl"]),
+            "--yes",
+            "--json",
+        ],
+    ),
+    (
+        "self-avatars render-delete",
+        lambda _f: [
+            "self-avatars",
+            "render-delete",
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+            "--yes",
+            "--json",
+        ],
     ),
 ]
 

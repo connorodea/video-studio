@@ -40,20 +40,21 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from PIL import Image, ImageDraw, ImageFont, ImageOps
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from video_studio import voicebox
 from video_studio.config import Settings
 from video_studio.db import AvatarProviderConnection, AvatarScene, CustomAvatar
+from video_studio.dialogue import MIN_CONSENT_CHARS, validate_voicebox_consent
+from video_studio.dubbing import ConsentAttestation
 from video_studio.proc import run_bounded
 from video_studio.providers import netguard
 from video_studio.tenant_secrets import open_, seal
 
 # ---------- Constants & Validation ----------
 
-MIN_CONSENT_CHARS = 10
 DEFAULT_WATERMARK_TEXT = "AI-GENERATED PRESENTER"
 AI_DISCLOSURE_LABEL = "AI-generated talking avatar presenter"
 AI_DISCLOSURE_STATEMENT = (
@@ -64,7 +65,6 @@ ALLOWED_ARTIFACT_NAMES = frozenset({"output.mp4", "preview.png", "metadata.json"
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _KOKORO_VOICE_RE = re.compile(r"^[a-z][fm]_[a-z0-9]{1,40}$")
-_VOICEBOX_VOICE_RE = re.compile(r"^voicebox:[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _STOCK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,63}$")
 _DISCLOSURE_REQUIRED_TOKENS = ("ai", "synthetic", "virtual", "generated", "avatar")
 
@@ -446,6 +446,21 @@ class AvatarConsentAttestation(BaseModel):
             raise ValueError("consent_attestation.confirmed must be true")
         return True
 
+    @model_validator(mode="after")
+    def _validate_canonical_consent(self) -> AvatarConsentAttestation:
+        self.to_consent_attestation()
+        return self
+
+    def to_consent_attestation(self) -> ConsentAttestation:
+        """Project onto the canonical shared `video_studio.dubbing.ConsentAttestation` model."""
+        return ConsentAttestation(
+            attested=self.confirmed,
+            speaker_name=self.subject_name,
+            rights_holder=self.attested_by,
+            statement=self.scope,
+            scope="custom-avatar-likeness",
+        )
+
     def canonical_dict(self) -> dict[str, Any]:
         payload = {
             "subject_name": self.subject_name,
@@ -503,13 +518,14 @@ def validate_voice_and_consent(
     cleaned_consent = " ".join(voice_consent_attestation.split()).strip() if voice_consent_attestation else None
     if cleaned_voice.startswith(voicebox.PREFIX):
         pid = voicebox.profile_id_of(cleaned_voice)
-        if pid is None or not _VOICEBOX_VOICE_RE.match(cleaned_voice):
+        if pid is None:
             raise AvatarValidationError("invalid voicebox voice id; expected 'voicebox:<profile_id>'")
-        if not cleaned_consent or len(cleaned_consent) < MIN_CONSENT_CHARS:
-            raise AvatarValidationError(
-                "custom or cloned voicebox voices require voice_consent_attestation "
-                f"(at least {MIN_CONSENT_CHARS} characters confirming the voice owner's permission)"
+        try:
+            cleaned_voice, cleaned_consent = validate_voicebox_consent(
+                cleaned_voice, cleaned_consent, field_name="voice_consent_attestation"
             )
+        except ValueError as exc:
+            raise AvatarValidationError(str(exc)) from exc
         if verify_voicebox_live and settings is not None and db is not None and tenant_id is not None:
             problem = voicebox.check_choice(settings, db, tenant_id, cleaned_voice)
             if problem:

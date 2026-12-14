@@ -514,3 +514,58 @@ the model to send that caption's present words.
 | `GET /v1/intel/format-profiles/{profile_id}` | `get_format_profile` | |
 | `POST /v1/intel/topic-demand` | `topic_demand` | |
 | `POST /v1/intel/niche` | `research_niche` | |
+| `GET /v1/longform/policy` | none | Reading plan long-form 16:9 policy and duration caps is exposed via the CLI (`longform policy`) and MCP (`get_longform_policy`). |
+| `GET /v1/longform/templates` | none | Listing 16:9 long-form templates (built-in and tenant custom) is exposed via the CLI (`longform templates`) and MCP (`list_longform_templates`). |
+| `POST /v1/longform/validate` | none | Dry-run validating long-form orientation, template, and plan quotas is exposed via the CLI (`longform validate`) and MCP (`validate_longform_job`). |
+| `POST /v1/longform/jobs` | none | Queueing a multi-minute 16:9 long-form job is driven via the CLI (`longform create`) and MCP (`create_longform_job`). |
+| `GET /v1/longform/jobs` | none | Listing tenant long-form 16:9 jobs is exposed via the CLI (`longform list`) and MCP (`list_longform_jobs`). |
+| `GET /v1/longform/jobs/{job_id}` | none | Inspecting one tenant long-form 16:9 job is exposed via the CLI (`longform show`) and MCP (`get_longform_job`). |
+| `POST /v1/longform/jobs/{job_id}/cancel` | none | Cancelling a queued or running long-form 16:9 job is driven via the CLI (`longform cancel`) and MCP (`cancel_longform_job`). |
+| `GET /v1/longform/jobs/{job_id}/verify` | none | Reading `verify.json` for a succeeded long-form 16:9 job is exposed via the CLI (`longform verify`) and MCP (`get_longform_verify`). |
+| `GET /v1/longform/jobs/{job_id}/files/{filename}` | none | Binary MP4/subtitle/report download for a long-form job stays on the CLI (`longform download`) and HTTP API. |
+| `GET /v1/avatars/stock` | none | Listing commercially licensed stock AI avatar presenters is exposed via the CLI (`avatars stock`) and MCP (`list_stock_avatars`). |
+| `GET /v1/avatars/stock/{avatar_id}` | none | Inspecting one stock AI avatar presenter is exposed via the CLI (`avatars stock-show`) and MCP (`get_stock_avatar`). |
+| `GET /v1/avatars/providers` | none | Listing commercial lip-sync providers and tenant configuration status is exposed via the CLI (`avatars providers`) and MCP (`list_avatar_providers`). |
+| `PUT /v1/avatars/providers/{provider}` | none | Storing an encrypted tenant lip-sync provider credential is credential management kept on the CLI (`avatars provider-set`) and dashboard. |
+| `DELETE /v1/avatars/providers/{provider}` | none | Removing a tenant lip-sync provider credential is credential management kept on the CLI (`avatars provider-delete`) and dashboard. |
+| `POST /v1/avatars/custom` | none | Creating a consented tenant-private custom avatar presenter is driven via the CLI (`avatars custom-create`) and MCP (`create_custom_avatar`). |
+| `GET /v1/avatars/custom` | none | Listing tenant-private custom avatar presenters is exposed via the CLI (`avatars custom-list`) and MCP (`list_custom_avatars`). |
+| `GET /v1/avatars/custom/{avatar_id}` | none | Inspecting one tenant-private custom avatar presenter is exposed via the CLI (`avatars custom-show`) and MCP (`get_custom_avatar`). |
+| `DELETE /v1/avatars/custom/{avatar_id}` | none | Deleting a tenant-private custom avatar presenter is driven via the CLI (`avatars custom-delete`) and MCP (`delete_custom_avatar`). |
+| `POST /v1/avatars/scenes` | none | Creating a talking AI avatar presenter scene is driven via the CLI (`avatars create`) and MCP (`create_avatar_scene`). |
+| `GET /v1/avatars/scenes` | none | Listing tenant talking avatar presenter scenes is exposed via the CLI (`avatars list`) and MCP (`list_avatar_scenes`). |
+| `GET /v1/avatars/scenes/{scene_id}` | none | Inspecting one talking avatar presenter scene is exposed via the CLI (`avatars show`) and MCP (`get_avatar_scene`). |
+| `PATCH /v1/avatars/scenes/{scene_id}` | none | Updating a talking avatar presenter scene is driven via the CLI (`avatars update`) and MCP (`update_avatar_scene`). |
+| `DELETE /v1/avatars/scenes/{scene_id}` | none | Deleting a talking avatar presenter scene is driven via the CLI (`avatars delete`) and MCP (`delete_avatar_scene`). |
+| `POST /v1/avatars/scenes/{scene_id}/render` | none | Rendering a talking avatar presenter scene with AI-generated disclosure is driven via the CLI (`avatars render`) and MCP (`render_avatar_scene`). |
+| `GET /v1/avatars/scenes/{scene_id}/disclosure` | none | Reading AI-generated disclosure and provenance metadata for an avatar scene is exposed via the CLI (`avatars disclosure`) and MCP (`get_avatar_scene_disclosure`). |
+| `GET /v1/avatars/scenes/{scene_id}/artifacts/{filename}` | none | Binary avatar scene artifact download stays on the CLI (`avatars download`) and HTTP API. |
+| `GET /v1/voice-studio/models` | none | Listing commercial-licensed voice cloning/design/changer models is exposed via the CLI (`voice-studio models`) and MCP (`list_voice_studio_models`). |
+| `GET /v1/voice-studio/consent-phrase` | none | Issuing a signed self-only voice cloning consent phrase is exposed via the CLI (`voice-studio consent-phrase`) and MCP (`get_voice_consent_phrase`). |
+| `GET /v1/voice-studio/voices` | none | Listing tenant-private cloned and designed voices is exposed via the CLI (`voice-studio list`) and MCP (`list_custom_voices`). |
+| `GET /v1/voice-studio/voices/{voice_id}` | none | Inspecting one tenant-private custom voice is exposed via the CLI (`voice-studio show`) and MCP (`get_custom_voice`). |
+| `POST /v1/voice-studio/voices/clone` | none | Cloning the account holder's own voice with recorded consent is driven via the CLI (`voice-studio clone`) and MCP (`clone_voice`). |
+| `POST /v1/voice-studio/voices/design` | none | Creating a synthetic commercial-licensed designed voice is driven via the CLI (`voice-studio design`) and MCP (`design_voice`). |
+| `PATCH /v1/voice-studio/voices/{voice_id}` | none | Updating metadata on a tenant-private custom voice is driven via the CLI (`voice-studio update`) and MCP (`update_custom_voice`). |
+| `DELETE /v1/voice-studio/voices/{voice_id}` | none | Permanently deleting a custom voice and scrubbing its files is driven via the CLI (`voice-studio delete`) and MCP (`delete_custom_voice`). |
+| `GET /v1/voice-studio/voices/{voice_id}/preview` | none | Binary WAV preview download for a custom voice stays on the CLI (`voice-studio preview`) and HTTP API. |
+| `POST /v1/voice-studio/voices/{voice_id}/synthesize` | none | Synthesizing watermarked speech from a custom voice is driven via the CLI (`voice-studio synthesize`) and MCP (`synthesize_custom_voice`). |
+| `POST /v1/voice-studio/change` | none | Running a consented voice-changer conversion on uploaded media is driven via the CLI (`voice-studio change`) and MCP (`change_voice`). |
+| `GET /v1/voice-studio/changes` | none | Listing tenant voice-changer conversion runs is exposed via the CLI (`voice-studio changes`) and MCP (`list_voice_changes`). |
+| `GET /v1/voice-studio/changes/{run_id}` | none | Inspecting one voice-changer conversion run is exposed via the CLI (`voice-studio change-show`) and MCP (`get_voice_change`). |
+| `GET /v1/voice-studio/changes/{run_id}/output` | none | Binary WAV/MP4 download for a voice-changer run stays on the CLI (`voice-studio change-download`) and HTTP API. |
+| `DELETE /v1/voice-studio/changes/{run_id}` | none | Deleting a voice-changer run and scrubbing its output is driven via the CLI (`voice-studio change-delete`) and MCP (`delete_voice_change`). |
+| `GET /v1/self-avatars/consent-template` | none | Reading the self-only custom avatar consent template and recording policy is exposed via the CLI (`self-avatars consent-template`) and MCP (`get_self_avatar_consent_template`). |
+| `POST /v1/self-avatars` | none | Enrolling an account holder's own custom avatar with recorded consent is driven via the CLI (`self-avatars create`) and MCP (`create_self_avatar`). |
+| `GET /v1/self-avatars` | none | Listing tenant custom self-avatars is exposed via the CLI (`self-avatars list`) and MCP (`list_self_avatars`). |
+| `GET /v1/self-avatars/{avatar_id}` | none | Inspecting one custom self-avatar is exposed via the CLI (`self-avatars show`) and MCP (`get_self_avatar`). |
+| `PATCH /v1/self-avatars/{avatar_id}` | none | Updating metadata on a custom self-avatar is driven via the CLI (`self-avatars update`) and MCP (`update_self_avatar`). |
+| `DELETE /v1/self-avatars/{avatar_id}` | none | Purging a custom self-avatar, recordings, and all renders on request is driven via the CLI (`self-avatars delete`) and MCP (`delete_self_avatar`). |
+| `GET /v1/self-avatars/{avatar_id}/consent` | none | Inspecting the recorded consent attestation for a custom self-avatar is exposed via the CLI (`self-avatars consent`) and MCP (`get_self_avatar_consent`). |
+| `GET /v1/self-avatars/{avatar_id}/media/{kind}` | none | Binary source-video/portrait/consent-recording download stays on the CLI (`self-avatars media`) and HTTP API. |
+| `POST /v1/self-avatars/{avatar_id}/renders` | none | Rendering a talking-head MP4 from a custom self-avatar is driven via the CLI (`self-avatars render`) and MCP (`render_self_avatar`). |
+| `GET /v1/self-avatars/{avatar_id}/renders` | none | Listing rendered videos for a custom self-avatar is exposed via the CLI (`self-avatars renders`) and MCP (`list_self_avatar_renders`). |
+| `GET /v1/self-avatars/{avatar_id}/renders/{render_id}` | none | Inspecting one custom self-avatar render is exposed via the CLI (`self-avatars render-show`) and MCP (`get_self_avatar_render`). |
+| `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/provenance` | none | Reading AI-generated disclosure and provenance metadata for a self-avatar render is exposed via the CLI (`self-avatars provenance`) and MCP (`get_self_avatar_render_provenance`). |
+| `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/artifacts/{filename}` | none | Binary artifact download for a custom self-avatar render stays on the CLI (`self-avatars download`) and HTTP API. |
+| `DELETE /v1/self-avatars/{avatar_id}/renders/{render_id}` | none | Deleting one custom self-avatar render and its artifacts is driven via the CLI (`self-avatars render-delete`) and MCP (`delete_self_avatar_render`). |

@@ -36,6 +36,7 @@ def test_every_slice_is_mounted_on_the_root_types():
         "intel",
         "music_videos",
         "characters",
+        "longform",
         "avatars",
         "voice_cloning",
         "self_avatars",

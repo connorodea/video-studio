@@ -1,7 +1,7 @@
 """Opt-in, analysis-only downloads from public video pages.
 
 Uses ``video_studio.proc.run_bounded`` (process-group isolation, bounded stdout/stderr pipes,
-Linux CPU caps via ``prlimit``/launcher, zero ``preexec_fn``) and strict host allow-lists,
+Linux CPU caps via ``prlimit``/launcher, thread-safe process isolation) and strict host allow-lists,
 duration/size/480p caps, atomic daily tenant quotas, takedown blocklist, and audit logging.
 """
 

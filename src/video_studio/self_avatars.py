@@ -40,14 +40,15 @@ from pathlib import Path
 from typing import Any, Literal
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from video_studio import ingest, voicebox
 from video_studio.config import Settings
 from video_studio.db import SelfAvatar, SelfAvatarRender, Upload, UploadStatus
-from video_studio.dialogue import MIN_CONSENT_CHARS
+from video_studio.dialogue import MIN_CONSENT_CHARS, validate_voicebox_consent
+from video_studio.dubbing import ConsentAttestation
 from video_studio.observability import audit
 from video_studio.proc import run_bounded, wrap_cpu_limit
 
@@ -86,7 +87,6 @@ _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _KOKORO_VOICE_RE = re.compile(r"^[a-z][fm]_[a-z0-9]{1,40}$")
 _ESPEAK_VOICE_RE = re.compile(r"^[a-z]{2}(?:-[a-z]{2})?(?:\+[a-z0-9]{1,8})?$", re.IGNORECASE)
-_VOICEBOX_VOICE_RE = re.compile(r"^voicebox:[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 _DISCLOSURE_TOKEN_RE = re.compile(r"\b(?:ai|synthetic|virtual|generated|avatar)\b", re.IGNORECASE)
 _SELF_PRONOUN_RE = re.compile(r"\b(?:i|my|myself|me|own)\b", re.IGNORECASE)
@@ -288,13 +288,14 @@ def validate_voice_choice(
         else None
     )
     if cleaned_voice.startswith(voicebox.PREFIX):
-        if not _VOICEBOX_VOICE_RE.match(cleaned_voice) or voicebox.profile_id_of(cleaned_voice) is None:
+        if voicebox.profile_id_of(cleaned_voice) is None:
             raise SelfAvatarValidationError("invalid voicebox voice id")
-        if not cleaned_consent or len(cleaned_consent) < MIN_CONSENT_CHARS:
-            raise SelfAvatarValidationError(
-                f"custom or cloned voicebox voices require voice_consent_attestation "
-                f"(at least {MIN_CONSENT_CHARS} characters confirming the voice owner's permission)"
+        try:
+            cleaned_voice, cleaned_consent = validate_voicebox_consent(
+                cleaned_voice, cleaned_consent, field_name="voice_consent_attestation"
             )
+        except ValueError as exc:
+            raise SelfAvatarValidationError(str(exc)) from exc
         check_impersonation_and_self_only(cleaned_consent, field="voice_consent_attestation")
         if voicebox.get_connection(db, tenant_id) is None:
             raise SelfAvatarValidationError(
@@ -361,6 +362,21 @@ class SelfAvatarConsentAttestation(BaseModel):
         if v.astimezone(UTC) > now + timedelta(minutes=5):
             raise ValueError("recorded_at cannot be in the future")
         return v.astimezone(UTC)
+
+    @model_validator(mode="after")
+    def _validate_canonical_consent(self) -> SelfAvatarConsentAttestation:
+        self.to_consent_attestation()
+        return self
+
+    def to_consent_attestation(self) -> ConsentAttestation:
+        """Project onto the canonical shared `video_studio.dubbing.ConsentAttestation` model."""
+        return ConsentAttestation(
+            attested=self.account_holder_confirmed,
+            speaker_name=self.account_holder_name,
+            rights_holder=self.account_holder_name,
+            statement=self.spoken_statement,
+            scope="self-avatar-enrollment",
+        )
 
 
 def consent_template_payload() -> dict[str, Any]:

@@ -1027,6 +1027,35 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("get_self_avatar_render_provenance", {"avatar_id": valid_uuid}, "render_id"),
         ("delete_self_avatar_render", {"render_id": valid_uuid}, "avatar_id"),
         ("delete_self_avatar_render", {"avatar_id": valid_uuid}, "render_id"),
+        # Long-form 16:9 jobs (VS-15-003)
+        ("get_longform_job", {}, "job_id"),
+        ("cancel_longform_job", {}, "job_id"),
+        ("get_longform_verify", {}, "job_id"),
+        # Intel reference & format profiles (VS-15-001)
+        ("profile_reference", {}, "upload_id"),
+        ("get_reference_profile", {}, "profile_id"),
+        ("delete_reference_profile", {}, "profile_id"),
+        ("analyze_reference_format", {}, "reference_profile_id"),
+        ("get_format_profile", {}, "profile_id"),
+        # Voice Studio cloning & voice changer (VS-10-006)
+        (
+            "clone_voice",
+            {
+                "name": "My Voice",
+                "consent_attestation": {"attested": True, "is_account_holder": True},
+            },
+            "sample_upload_id",
+        ),
+        (
+            "change_voice",
+            {
+                "target_voice_id": "af_bella",
+                "consent_attestation": {"attested": True},
+            },
+            "source_upload_id",
+        ),
+        ("get_voice_change", {}, "run_id"),
+        ("delete_voice_change", {}, "run_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

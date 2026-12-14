@@ -14,7 +14,8 @@ Design principles:
 - **Watermarking & provenance**: every generated preview, narration, and converted media artifact carries embedded
   container AI-disclosure metadata, an inaudible deterministic spectral watermark signature (`vs-audio-wm-v1`), and a
   canonical provenance record.
-- **Subprocess safety**: all FFmpeg/ffprobe/eSpeak calls execute via `video_studio.proc.run_bounded` (no `preexec_fn`).
+- **Subprocess safety**: all FFmpeg/ffprobe/eSpeak calls execute via `video_studio.proc.run_bounded` with thread-safe
+  process isolation.
 """
 
 from __future__ import annotations

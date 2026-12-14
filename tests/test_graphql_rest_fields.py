@@ -30,8 +30,8 @@ from video_studio import (
     publication_api,
     reference_service,
     research_api,
-    voice_cloning_api,
     self_avatars_api,
+    voice_cloning_api,
 )
 from video_studio.db import JobStatus, PublicationState
 from video_studio.gql.agent_runs import AgentConversation, AgentQuery, AgentRun, AgentTurn
