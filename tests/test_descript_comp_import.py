@@ -6,7 +6,7 @@ from uuid import UUID
 
 import httpx
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, or_, select, update
 
 from tests.test_source_composition import _picture, _sound, _source, needs_ffmpeg
 from video_studio import worker
@@ -520,6 +520,8 @@ def test_mixed_cancel_retries_file_cleanup_before_releasing_storage(client, owne
 def _only_this_import_reclaimable(job_id) -> None:
     """expire_waiting_uploads reclaims 25 terminal imports of every tenant per pass, and the shard database is shared:
     retire earlier tests' reclaimable imports (only those the sweep could pick) so this job stays inside the batch."""
+    from video_studio.db import UploadStatus
+
     with session_scope() as db:
         db.execute(
             update(Job)
@@ -528,6 +530,15 @@ def _only_this_import_reclaimable(job_id) -> None:
                 Job.status.in_((JobStatus.CANCELLED, JobStatus.FAILED)),
                 Job.options["_composition_digest"].as_string().is_not(None),
                 Job.options["_direct_artifact"].as_string().is_not(None),
+                # The same condition as direct_upload.expire_waiting_uploads: a retry marker or a pending upload.
+                or_(
+                    Job.options["_direct_cleanup_pending"].as_string().is_not(None),
+                    exists().where(
+                        Upload.id == Job.source_upload_id,
+                        Upload.tenant_id == Job.tenant_id,
+                        Upload.status == UploadStatus.PENDING,
+                    ),
+                ),
                 Job.id != job_id,
             )
             .values(status=JobStatus.SUCCEEDED)

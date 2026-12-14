@@ -65,10 +65,14 @@ def _jobs(client, h) -> list:
 
 def _own(schedule_id, ids) -> list[uuid.UUID]:
     """Only this schedule's occurrences: dispatch_due and recover sweep every tenant, and the shard DB is shared. Every
-    id sent must still name a real occurrence, whoever owns it."""
+    id sent, whoever owns it, must name an occurrence that is still queued (dispatch and resend only send those)."""
     with session_scope() as db:
-        known = set(db.scalars(select(AgentOccurrence.id).where(AgentOccurrence.id.in_(ids))))
-    assert set(ids) <= known, f"sent ids that are not occurrences: {set(ids) - known}"
+        queued = set(
+            db.scalars(
+                select(AgentOccurrence.id).where(AgentOccurrence.id.in_(ids), AgentOccurrence.status == "queued")
+            )
+        )
+    assert set(ids) <= queued, f"sent ids that are not queued occurrences: {set(ids) - queued}"
     own = {o.id for o in _occurrences(schedule_id)}
     return [i for i in ids if i in own]
 

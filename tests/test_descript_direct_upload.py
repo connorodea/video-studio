@@ -168,7 +168,14 @@ def test_cancellation_and_three_hour_expiration_release_native_capacity(client, 
                 # make earlier tests' waiting jobs too young to be picked, so this job stays inside the batch.
                 db.execute(
                     update(Job)
-                    .where(Job.kind == "studio_import", Job.stage.in_(direct.WAIT_STAGES), Job.id != jid)
+                    .where(
+                        Job.kind == "studio_import",
+                        Job.status == JobStatus.QUEUED,
+                        Job.stage.in_(direct.WAIT_STAGES),
+                        Job.created_at <= created,
+                        Job.options["_direct_artifact"].as_string().is_not(None),
+                        Job.id != jid,
+                    )
                     .values(created_at=created + timedelta(hours=1))
                 )
             assert jid not in requeue_lost(-1)

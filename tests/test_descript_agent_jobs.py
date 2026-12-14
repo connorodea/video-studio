@@ -7,7 +7,7 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 
 from tests.test_agent import agent_on, model, text, tool_use  # noqa: F401
 from video_studio import worker
@@ -359,12 +359,27 @@ def test_recovered_delivery_cancels_only_after_live_run_confirms(client, make_te
         from video_studio.db import TERMINAL
         from video_studio.studio import agent_job
 
-        eligible = select(Job.agent_run_id).where(Job.kind == agent_job.KIND, Job.status.in_(TERMINAL))
-        db.execute(
-            update(AgentRun)
-            .where(AgentRun.id.in_(eligible), AgentRun.id != run_id, AgentRun.status.in_(("queued", "running")))
-            .values(status="failed")
+        # The same condition as recover_deliveries: a terminal edit job of the run's own tenant, and a run that is
+        # queued or running past the cutoff.
+        cutoff = utcnow() - timedelta(seconds=2 * get_settings().agent_max_run_seconds)
+        eligible = (
+            select(AgentRun.id)
+            .join(Job, Job.agent_run_id == AgentRun.id)
+            .where(
+                Job.kind == agent_job.KIND,
+                Job.status.in_(TERMINAL),
+                AgentRun.tenant_id == Job.tenant_id,
+                AgentRun.id != run_id,
+                or_(
+                    AgentRun.status == "queued",
+                    and_(
+                        AgentRun.status == "running",
+                        func.coalesce(AgentRun.resumed_at, AgentRun.started_at) < cutoff,
+                    ),
+                ),
+            )
         )
+        db.execute(update(AgentRun).where(AgentRun.id.in_(eligible)).values(status="failed"))
     from video_studio.studio.agent_job import recover_deliveries
 
     recover_deliveries(get_settings())

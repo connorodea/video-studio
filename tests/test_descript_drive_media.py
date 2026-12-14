@@ -15,6 +15,7 @@ from tests.upload_fixtures import needs_ffmpeg
 from video_studio import worker
 from video_studio.config import get_settings
 from video_studio.db import Job, JobStatus, StudioProject, StudioUsage, session_scope, utcnow
+from video_studio.direct_upload import TTL
 from video_studio.jobs import RetryableJobError, claim, execute, requeue_lost
 from video_studio.providers import netguard
 from video_studio.studio import drive_import, jobs
@@ -279,7 +280,13 @@ def test_mixed_signed_put_integrity_and_expiry(client, setup, monkeypatch):
         # earlier tests' waiting jobs too young to be picked, so this job stays inside the batch.
         db.execute(
             update(Job)
-            .where(Job.kind == drive_import.KIND, Job.stage == drive_import.WAIT, Job.id != jid)
+            .where(
+                Job.kind == drive_import.KIND,
+                Job.status == JobStatus.QUEUED,
+                Job.stage == drive_import.WAIT,
+                Job.created_at <= utcnow() - TTL,
+                Job.id != jid,
+            )
             .values(created_at=utcnow())
         )
     assert jid in requeue_lost(lost_after_s=0)
