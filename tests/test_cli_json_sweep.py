@@ -1944,6 +1944,55 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json={"session_id": "colab-l4-abc123", "disconnected": True})
         return httpx.Response(201 if method == "POST" else 200, json=cjob)
 
+    if path == "/v1/director/runs" or path.startswith("/v1/director/runs/"):
+        run_id = "11111111-1111-4111-8111-111111111111"
+        run = {
+            "id": run_id,
+            "brief": "Why the U.S. House has been frozen at 435 seats since 1929",
+            "format": "16:9",
+            "target_duration_s": 300,
+            "channel_id": None,
+            "model": "anthropic/claude-opus-5.5",
+            "budget_usd": 10.0,
+            "spent_usd": 0.15,
+            "status": "awaiting_approval",
+            "stage": "approval",
+            "progress": 0.95,
+            "task_list": [],
+            "style_frame": {"name": "Editorial Engraving"},
+            "artifact_manifest": {"SOURCES.md": f"/v1/director/runs/{run_id}/files/SOURCES.md"},
+            "approval_note": None,
+            "approved_at": None,
+            "error": None,
+            "created_at": "2026-12-13T00:00:00Z",
+            "started_at": "2026-12-13T00:00:01Z",
+            "finished_at": None,
+            "updated_at": "2026-12-13T00:05:00Z",
+        }
+        if path == "/v1/director/runs":
+            return httpx.Response(200 if method == "GET" else 201, json=[run] if method == "GET" else run)
+        if path.endswith("/events"):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": 1,
+                        "run_id": run_id,
+                        "event_type": "director.started",
+                        "stage": "plan",
+                        "payload": {},
+                        "created_at": "2026-12-13T00:00:01Z",
+                    }
+                ],
+            )
+        if path.endswith("/log"):
+            return httpx.Response(200, json={"run_id": run_id, "cost_log": [], "not_verified": []})
+        if path.endswith("/approve"):
+            return httpx.Response(200, json={**run, "status": "approved"})
+        if "/files/" in path:
+            return httpx.Response(200, content=b"# Sources\n", headers={"content-type": "text/markdown"})
+        return httpx.Response(200, json=run)
+
     if path == "/v1/brand-kits":
         bk = {
             "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -6081,6 +6130,35 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     (
         "opportunities delete",
         lambda _f: ["opportunities", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    (
+        "director run",
+        lambda f: ["director", "run", "Why the House is frozen at 435 seats", "--format", "16:9", "--json"],
+    ),
+    ("director list", lambda f: ["director", "list", "--json"]),
+    (
+        "director status",
+        lambda f: ["director", "status", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "director log",
+        lambda f: ["director", "log", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "director approve",
+        lambda f: ["director", "approve", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    (
+        "director download",
+        lambda f: [
+            "director",
+            "download",
+            "11111111-1111-4111-8111-111111111111",
+            "SOURCES.md",
+            "-o",
+            str(f["dl"]),
+            "--json",
+        ],
     ),
 ]
 

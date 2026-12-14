@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **757** `video-studio` commands.
+Auto-generated reference for all **763** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -84,6 +84,7 @@ Global flags work both before and after any subcommand.
 | [`desktop`](#desktop) | 1 | Run a private media task on a trusted desktop |
 | [`destinations`](#destinations) | 8 | Tenant-owned delivery destinations (S3, R2, GCS, Azure, Mux, Vimeo, HTTP push) and delivery receipts |
 | [`dialogues`](#dialogues) | 7 | Multi-speaker podcast/dialogue videos and source-cited AI news scripts |
+| [`director`](#director) | 6 | Agentic Director: open loop production, vision critiques, cost log, approval |
 | [`dlq`](#dlq) | 3 | Dead-letter queue for quarantined poison-pill jobs: list, show, requeue |
 | [`doctor`](#doctor) | 1 | Check the API, its dependencies and local tools; exit 1 if any fails |
 | [`drafts`](#drafts) | 6 | Script drafts: write or store a script, edit it, then render it |
@@ -3599,6 +3600,106 @@ video-studio dialogues voices --json
 ```
 
 No command-specific arguments.
+
+
+## director
+
+Agentic Director: open loop production, vision critiques, cost log, approval
+
+### `video-studio director approve`
+
+Approve, reject, or request revision on a run awaiting approval
+
+```bash
+video-studio director approve <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `run_id` | `string` | yes | — | — | — |
+| `--decision` | `string` | no | `approve` | `approve`, `reject`, `revise` | — |
+| `--note` | `string` | no | `` | — | Approval or rejection note |
+| `--instructions` | `string` | no | — | — | Revision instructions when --decision revise |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Confirm without prompting |
+
+### `video-studio director download`
+
+Download a publish-kit artifact (output.mp4, thumbnail.jpg, captions_en.srt, SOURCES.md)
+
+```bash
+video-studio director download <run-id> <filename> --output <output> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `run_id` | `string` | yes | — | — | — |
+| `filename` | `string` | yes | — | — | — |
+| `-o`, `--output` | `string` | yes | — | — | Destination file path |
+
+### `video-studio director list`
+
+List Agentic Director runs
+
+```bash
+video-studio director list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--status` | `string` | no | — | — | Filter by status (e.g. awaiting_approval, approved, failed) |
+| `--limit` | `integer` | no | `50` | — | — |
+
+### `video-studio director log`
+
+Inspect the full production log (factcheck, vision critiques, costs, audio, not_verified)
+
+```bash
+video-studio director log <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `run_id` | `string` | yes | — | — | — |
+| `--section` | `string` | no | `all` | `all`, `topic_gate`, `factcheck`, `critiques`, `costs`, `audio`, `publish`, `not_verified` | — |
+
+### `video-studio director run`
+
+Start an Agentic Director production run
+
+```bash
+video-studio director run <brief> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `brief` | `string` | yes | — | — | Video topic/creative brief |
+| `--format` | `string` | no | `16:9` | `16:9`, `9:16` | Aspect format: 16:9 (long-form) or 9:16 (shorts) |
+| `--duration` | `integer` | no | `300` | — | Target duration in seconds (16:9 up to 720s, 9:16 up to 90s) |
+| `--channel` | `string` | no | — | — | Optional channel profile UUID |
+| `--style` | `string` | no | — | — | Visual style frame name |
+| `--budget` | `number` | no | — | — | USD budget cap for this run |
+| `--model` | `string` | no | — | — | Override frontier director model (default anthropic/claude-opus-5.5) |
+| `--provider` | `string` | no | — | — | Preferred media provider (fal, higgsfield, gemini, colab); repeatable |
+| `--voice-model` | `string` | no | `fal-ai/gemini-tts:gemini-2.5-pro-tts` | — | — |
+| `--voice` | `string` | no | `Charon` | — | Stock synthetic voice id (no marketplace clones) |
+| `--max-review-passes` | `integer` | no | `3` | — | — |
+| `--research-confirmed` | `boolean` | no | `false` | — | — |
+| `--allow-colab` | `boolean` | no | `false` | — | Owner-only Colab GPU backend |
+| `--offline-fixture` | `boolean` | no | `false` | — | Run deterministic offline fixture |
+
+### `video-studio director status`
+
+Inspect one Agentic Director run (and optionally live events)
+
+```bash
+video-studio director status <run-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `run_id` | `string` | yes | — | — | — |
+| `--events` | `boolean` | no | `false` | — | Include live events stream |
+| `--after` | `integer` | no | `0` | — | Return events after this event id |
 
 
 ## dlq

@@ -489,6 +489,14 @@ CHANNEL_STUDIO_TOOLS = {
 COLAB_TOOLS = {
     "colab_status", "list_colab_models", "run_colab_comfyui_image", "colab_usage", "colab_disconnect_session",
 }  # fmt: skip
+DIRECTOR_TOOLS = {
+    "director_run",
+    "list_director_runs",
+    "director_status",
+    "director_events",
+    "director_log",
+    "director_approve",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -537,6 +545,7 @@ TOOLS = (
     | STYLE_FROM_URL_TOOLS
     | CHANNEL_STUDIO_TOOLS
     | COLAB_TOOLS
+    | DIRECTOR_TOOLS
 )
 
 

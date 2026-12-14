@@ -3934,6 +3934,7 @@ from video_studio.descript_search import router as _descript_search_router  # no
 from video_studio.destinations_api import router as _destinations_router  # noqa: E402
 from video_studio.dialogue_api import router as _dialogue_router  # noqa: E402
 from video_studio.direct_upload import router as _direct_upload_router  # noqa: E402
+from video_studio.director_api import router as _director_router  # noqa: E402
 from video_studio.draft_api import router as _draft_router  # noqa: E402
 from video_studio.film_api import router as _film_router  # noqa: E402
 from video_studio.fish_agent_api import router as _fish_agent_router  # noqa: E402
@@ -4022,6 +4023,7 @@ app.include_router(_researched_scripts_router)
 app.include_router(_scorecard_router)
 app.include_router(_social_router)
 app.include_router(_direct_upload_router)
+app.include_router(_director_router)
 app.include_router(_dialogue_router)
 app.include_router(_draft_router)
 app.include_router(_film_router)

@@ -1131,6 +1131,12 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("save_music_track_to_library", {}, "track_id"),
         ("render_video_with_music_track", {"topic": "Ocean tides"}, "track_id"),
         ("delete_music_track", {}, "track_id"),
+        # Agentic Director (VS-16-008)
+        ("director_run", {"brief": "Why the U.S. House has 435 seats"}, "channel_id"),
+        ("director_status", {}, "run_id"),
+        ("director_events", {}, "run_id"),
+        ("director_log", {}, "run_id"),
+        ("director_approve", {"decision": "approve"}, "run_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.
@@ -1286,3 +1292,26 @@ def test_model3d_eval_out_dir_saves_only_fixed_artifact_names(tmp_path):
     body = _json(_call(server, "model3d_eval", pipe_source="a = box(1,1,1)", out_dir=str(out_dir)))
     assert body["saved"] == {"glb": str(out_dir.resolve() / "model.glb")}
     assert (out_dir / "model.glb").read_bytes() == b"glTF"
+
+
+def test_agentic_director_mcp_tools_parity():
+    rid = "11111111-1111-4111-8111-111111111111"
+    api = mock.Mock()
+    api.director_run_create.return_value = {"id": rid, "status": "awaiting_approval"}
+    api.director_runs.return_value = [{"id": rid, "status": "awaiting_approval"}]
+    api.director_run_status.return_value = {"id": rid, "status": "awaiting_approval"}
+    api.director_run_events.return_value = [{"id": 1, "event_type": "director.started"}]
+    api.director_run_log.return_value = {"run_id": rid, "total_cost_usd": 0.1}
+    api.director_run_approve.return_value = {"id": rid, "status": "approved"}
+
+    server = build_server(lambda: api)
+    assert (
+        _json(_call(server, "director_run", brief="Why the House is frozen at 435 seats", format="16:9"))["id"] == rid
+    )
+    assert _json_list(_call(server, "list_director_runs"))[0]["id"] == rid
+    assert _json(_call(server, "director_status", run_id=rid))["status"] == "awaiting_approval"
+    assert _json_list(_call(server, "director_events", run_id=rid))[0]["event_type"] == "director.started"
+    assert _json(_call(server, "director_log", run_id=rid))["total_cost_usd"] == 0.1
+    assert _json(_call(server, "director_approve", run_id=rid, decision="approve", note="Ship"))["status"] == "approved"
+    # Invalid format rejected before HTTP
+    assert _err(_call(server, "director_run", brief="Test brief", format="4:3"))["code"] == "invalid_input"

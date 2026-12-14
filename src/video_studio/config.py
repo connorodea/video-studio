@@ -154,6 +154,24 @@ class Settings(BaseSettings):
     director_max_retries: int = Field(default=2, ge=0, le=4)
     director_music: Literal["auto", "off"] = "auto"  # auto: a ducked music bed when the template has none
     director_align: Literal["auto", "off"] = "auto"  # auto: Whisper word timing when the asr extra is installed
+    # Agentic Director production mode (docs/AGENTIC_DIRECTOR.md): open agentic loop on a frontier model
+    # (defaults to anthropic/claude-opus-5.5 via OpenRouter), swappable premium generators, pixel vision critic,
+    # and human approval gate.
+    agentic_director_model: str = "anthropic/claude-opus-5.5"
+    agentic_director_vision_model: str = "anthropic/claude-opus-5.5"
+    agentic_director_max_usd_free: float = Field(default=1.00, ge=0, le=50)
+    agentic_director_max_usd_pro: float = Field(default=15.00, ge=0, le=200)
+    agentic_director_max_usd_business: float = Field(default=50.00, ge=0, le=1000)
+    agentic_director_max_review_passes: int = Field(default=3, ge=1, le=5)
+    agentic_director_local_tmp_dir: Path | None = None
+    # Swappable premium media providers for Agentic Director (commercial-licensed models only).
+    higgsfield_api_key_id: str = Field(default="", repr=False)
+    higgsfield_api_key_secret: str = Field(default="", repr=False)
+    gemini_api_key: str = Field(default="", repr=False)
+    # Owner-only Google Colab GPU backend (hard-gated OFF by default; never multi-tenant serving).
+    colab_enabled: bool = False
+    colab_owner_tenant_ids: frozenset[UUID] = Field(default_factory=frozenset)
+    colab_endpoint_url: str = ""
     # Unset selects private headless Resolve for full-length composed masters.
     resolve_enabled: bool | None = Field(default=None, validation_alias=AliasChoices("VS_RESOLVE", "vs_resolve"))
     # Conversational agent (docs/AGENT.md). Off unless VS_AGENT_ENABLED=true and a key is set; both are the operator's
@@ -404,6 +422,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "effects_dir",
+        "agentic_director_local_tmp_dir",
         "agent_tenant_monthly_budget_usd",
         "provider_monthly_budget_usd",
         "provider_tenant_monthly_budget_usd",

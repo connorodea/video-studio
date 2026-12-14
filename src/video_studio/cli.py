@@ -90,6 +90,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "channel_studio",
     "colab",
     "researched_scripts",
+    "director",
 )
 # fmt: on
 

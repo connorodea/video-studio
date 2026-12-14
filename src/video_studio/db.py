@@ -2362,6 +2362,65 @@ class RetentionTimelinePointRow(Base):
     metric_definition: Mapped[dict] = mapped_column(JSON)
 
 
+DIRECTOR_RUN_STATUSES = frozenset(
+    {"queued", "running", "awaiting_approval", "approved", "rejected", "failed", "cancelled"}
+)
+
+
+class DirectorRun(Base):
+    """Agentic Director production run with open task loop, pixel critiques, cost log, and approval gate."""
+
+    __tablename__ = "director_runs"
+    __table_args__ = (
+        Index("ix_director_runs_tenant_created", "tenant_id", "created_at"),
+        Index("ix_director_runs_tenant_status", "tenant_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    brief: Mapped[str] = mapped_column(Text)
+    format: Mapped[str] = mapped_column(String(16), default="16:9", server_default="16:9")
+    target_duration_s: Mapped[int] = mapped_column(Integer, default=300, server_default="300")
+    channel_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("channel_profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    style_profile: Mapped[dict] = mapped_column(JSON, default=dict)
+    benchmark_profile: Mapped[dict] = mapped_column(JSON, default=dict)
+    model: Mapped[str] = mapped_column(String(160), default="anthropic/claude-opus-5.5")
+    budget_usd: Mapped[float] = mapped_column(Float, default=10.0, server_default="10.0")
+    spent_usd: Mapped[float] = mapped_column(Float, default=0.0, server_default="0.0")
+    status: Mapped[str] = mapped_column(String(32), default="queued", server_default="queued")
+    stage: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    progress: Mapped[float] = mapped_column(Float, default=0.0, server_default="0.0")
+    task_list: Mapped[list] = mapped_column(JSON, default=list)
+    style_frame: Mapped[dict] = mapped_column(JSON, default=dict)
+    production_log: Mapped[dict] = mapped_column(JSON, default=dict)
+    output_dir: Mapped[str | None] = mapped_column(Text, nullable=True)
+    artifact_manifest: Mapped[dict] = mapped_column(JSON, default=dict)
+    approval_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DirectorRunEvent(Base):
+    """Append-only live event stream for an Agentic Director run (supports cursor polling and SSE)."""
+
+    __tablename__ = "director_run_events"
+    __table_args__ = (Index("ix_director_run_events_run_id", "run_id", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("director_runs.id", ondelete="CASCADE"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    event_type: Mapped[str] = mapped_column(String(64))
+    stage: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

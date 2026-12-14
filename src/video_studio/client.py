@@ -7023,3 +7023,60 @@ class Client:
         r = self.http.delete(f"/v1/intel/opportunities/{quote(str(report_id), safe='')}")
         if r.is_error:
             self._check(r)
+
+    # ---------- Agentic Director (/v1/director/runs) ----------
+
+    def director_run_create(self, body: dict) -> dict:
+        """Start an Agentic Director production run via POST /v1/director/runs."""
+        return self._check(self.http.post("/v1/director/runs", json=body, timeout=600))
+
+    def director_runs(self, *, status: str | None = None, limit: int = 50) -> list[dict]:
+        """List this tenant's Agentic Director runs via GET /v1/director/runs."""
+        params: dict[str, object] = {"limit": limit}
+        if status:
+            params["status"] = status
+        return self._check(self.http.get("/v1/director/runs", params=params))
+
+    def director_run_status(self, run_id: str) -> dict:
+        """Fetch one Agentic Director run's status, tasks, budget, and artifacts via GET /v1/director/runs/{id}."""
+        return self._check(self.http.get(f"/v1/director/runs/{quote(str(run_id), safe='')}"))
+
+    def director_run_events(self, run_id: str, *, after: int = 0, limit: int = 200) -> list[dict]:
+        """Fetch live events for an Agentic Director run via GET /v1/director/runs/{id}/events."""
+        return self._check(
+            self.http.get(
+                f"/v1/director/runs/{quote(str(run_id), safe='')}/events",
+                params={"after": after, "limit": limit},
+            )
+        )
+
+    def director_run_log(self, run_id: str) -> dict:
+        """Fetch the full production log for an Agentic Director run via GET /v1/director/runs/{id}/log."""
+        return self._check(self.http.get(f"/v1/director/runs/{quote(str(run_id), safe='')}/log"))
+
+    def director_run_approve(
+        self,
+        run_id: str,
+        *,
+        decision: str = "approve",
+        note: str = "",
+        revision_instructions: str | None = None,
+    ) -> dict:
+        """Approve, reject, or request revision for an Agentic Director run via POST /v1/director/runs/{id}/approve."""
+        body: dict[str, object] = {"decision": decision, "note": note}
+        if revision_instructions is not None:
+            body["revision_instructions"] = revision_instructions
+        return self._check(self.http.post(f"/v1/director/runs/{quote(str(run_id), safe='')}/approve", json=body))
+
+    def director_run_download(self, run_id: str, filename: str, dest: Path) -> Path:
+        """Download a publish-kit artifact via GET /v1/director/runs/{id}/files/{filename}."""
+        resp = self.http.get(
+            f"/v1/director/runs/{quote(str(run_id), safe='')}/files/{quote(filename, safe='')}",
+            timeout=300,
+        )
+        if resp.is_error:
+            self._check(resp)
+        out = Path(dest)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(resp.content)
+        return out

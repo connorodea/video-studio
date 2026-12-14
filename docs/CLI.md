@@ -2503,3 +2503,19 @@ video-studio opportunities delete <report_id> --yes --json
 - Every command calls the live HTTP API via `Client` (no local DB shortcuts), supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits non-zero on error.
 - Candidates whose format declares no cost envelope are returned under `unranked` with `reason: "format declares no cost envelope"`, never defaulted.
 - All format envelopes and opportunity ranking reports are strictly tenant-isolated (`404` / exit code `4` across tenants).
+
+## Agentic Director (`video-studio director`)
+
+Run the frontier-model Agentic Director production mode (`/v1/director/runs`) with open task planning, evergreen/cutoff topic gate, pre-narration independent fact-check, code-drawn sandboxed HTML5 Canvas motion graphics (never Remotion), swappable premium generators (Higgsfield, fal.ai, Gemini, owner-only Colab GPU), per-scene audio QC + multi-act ducked mix, pixel vision critic with bounded retries, publish-grade TV-range `yuv420p` `bt709` master kit, and human approval gate:
+
+```bash
+video-studio director run "Why the U.S. House has been frozen at 435 seats since 1929" --format 16:9 --duration 300 --style "Editorial Engraving" --budget 10 [--provider fal --provider higgsfield] [--voice Charon] [--offline-fixture] [--json]
+video-studio director list [--status awaiting_approval] [--limit 50] [--json]
+video-studio director status <run_id> [--events] [--after 0] [--json]
+video-studio director log <run_id> [--section all|topic_gate|factcheck|critiques|costs|audio|publish|not_verified] [--json]
+video-studio director approve <run_id> [--decision approve|reject|revise] [--note "Verified frames & citations"] [--instructions TEXT] [--yes] [--json]
+video-studio director download <run_id> output.mp4 -o ./final.mp4 [--json]
+```
+
+- Supports both 16:9 long-form (`1920x1080`, up to 720 s) and 9:16 shorts (`1080x1920`, up to 90 s).
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error. Details: `docs/AGENTIC_DIRECTOR.md`.
