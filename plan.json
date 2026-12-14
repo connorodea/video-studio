@@ -2971,14 +2971,16 @@
       "id": "VS-15-004",
       "title": "Researched script mode: cited claims for any non-medical topic",
       "phase": "P12",
-      "status": "Backlog",
+      "status": "In Review",
       "dependencies": [
         "VS-15-002"
       ],
       "todoist_id": "",
       "linear_id": "",
       "needs_decision": false,
-      "evidence": [],
+      "evidence": [
+        "Branch feat/p1-vs-15-004: reused existing research agent, FactSheet, Researcher, and guarded_script verifier for general science/psychology topics (domain='general') alongside medical mode; ported FormatProfile from PR #335 (src/video_studio/intel/format_profile.py) and bridged VS-12-005 ResearchSource/SourceDocument records plus OpenAlex/Crossref/PubMed author+year+study+DOI parsing in src/video_studio/research/sources.py and factsheet.py; enforced zero-unsupported-claim strict failure after one rewrite with user-facing GuardrailBlocked reason in research/script.py, research/rules.py, pipeline.py, and jobs.py (including POST /v1/jobs research_mode='researched'); added reference-outline structure rubric (src/video_studio/research/rubric.py, never counting words) verifying named effect/study placement in required chapters and source author/year attribution; added tenant-isolated ResearchedScriptRun table + single-head Alembic migration researched_scripts_01 (alembic upgrade/check/downgrade/upgrade/check clean against Postgres :55432), REST API (/v1/researched-scripts/*), GraphQL parity (src/video_studio/gql/research.py + docs/graphql/schema.graphql), Client methods, Whop-style CLI (`video-studio researched-scripts generate|rubric|list|show|render|delete --json`), 6 MCP tools (344 total in docs/MCP.md + tests/test_mcp_server.py), docs/API.md, docs/CLI.md, docs/CLI_REFERENCE.md, docs/agent/EDIT-SURFACE.md, docs/research/README.md, README.md, and llms.py. Verified offline on recorded replies (tests/fixtures/research/psych_loss_aversion/, zero live model calls) with VS_GATE_REMOTE=0 VS_ENV_FILE=/dev/null: ruff check + format clean (989 files); real 1080x1920 H.264/AAC MP4 rendered and ffprobe-verified with Sources card and no medical disclaimer; pytest passed across test_researched_scripts.py + test_researched_scripts_api.py + test_research_*.py + test_migration_heads.py (187 passed), test_docs.py + test_graphql_schema.py + test_graphql_rest_fields.py + test_route_auth_coverage.py + test_mcp_server.py + test_security.py + test_agent_surface.py (94 passed), and test_cli_researched_scripts.py + test_cli_whop_style.py + test_cli_catalog.py + test_cli_json_sweep.py + test_cli_sources.py (557 passed)."
+      ],
       "acceptance": [
         "Reuse the research agent, claim sheet and verifier for general science/psychology topics: the script may use only claims in the fact sheet, each with study, author and year when the source gives them",
         "A script that still contains an unsupported claim after one rewrite fails the job with a user-facing reason",

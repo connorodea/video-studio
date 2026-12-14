@@ -328,6 +328,7 @@ Request body (`application/json`, required) — `JobCreate`:
 | `logo_corner` | string | no | Watermark corner: `top-left`, `top-right` (default), `bottom-left`, or `bottom-right`; non-default values require `logo_media_id` (`422` without) |
 | `visual_style` | string | no | Alias: `style`. Built-in visual style slug (`photorealistic`, `anime`, `watercolor`, `claymation`, `cinematic`, `comic`, `3d-render`, `oil-painting`, `minimalist`, `retro-pixel`) or a tenant-owned custom visual style UUID/slug from `POST /v1/visual-styles` (another tenant's custom style UUID is `404`; unknown slug is `422`). Mapped into fal.ai image and video prompts; recorded in `JobOut.options.visual_style` and timeline asset `provenance.visual_style`. Topic jobs only (`422` with `source_upload_id`) |
 | `quality_tier` | string | no | Alias: `model_tier`. fal.ai model quality tier: `"standard"` (default), `"high"`, or `"ultra"` (see `GET /v1/visual-styles`). Maps to configurable fal.ai image/video models (`VS_FAL_*_MODEL`); per-job fal cost cap (`VS_FAL_MAX_USD_PER_JOB`) always applies. Operators may restrict tiers per plan via `VS_FAL_PLAN_TIERS_<PLAN>` (`403` when disallowed). Recorded in `JobOut.options.quality_tier` and timeline asset `provenance.quality_tier`. Topic jobs only (`422` with `source_upload_id`) |
+| `research_mode` | string | no | `"auto"` or `"researched"`. `"researched"` forces fact-sheet gathering, claim-only scripting with study/author/year attribution, and strict verification (at most one rewrite before failing the job with a user-facing reason) on any non-medical science or psychology topic. Topic jobs only (`422` with `source_upload_id`, `script`, `source`, or `voiceover_upload_id`) |
 
 Caption options are echoed in `JobOut.options` (`caption_style`, `caption_font`, `caption_emoji`) and recorded in
 the job's `timeline.json` (`caption_preset`, and `caption_font` with the font copied into the job directory, so a
@@ -4099,6 +4100,43 @@ Responses: `200` — `ClaimAuditOut`; `422` — validation error or unsupported 
 Check a candidate script's title, opening hook, script body, and factual claims for repetition against a tenant-owned channel's job history (`channel_id`), optional inline `history`, and verbatim source-copy containment against tenant-owned `source_ids` and/or inline `sources`. When `strict: true`, rejects repetitive or copied scripts with HTTP `422`.
 
 Responses: `200` — `OriginalityCheckOut`; `404` — unknown or cross-tenant `channel_id` or `source_id`; `422` — validation error or originality failure under `strict: true`.
+
+### `POST /v1/researched-scripts/generate`
+
+Run researched script mode (VS-15-004) for any non-medical science/psychology (or medical) topic: reuses the research agent, claim sheet (`FactSheet` with study, author, and year whenever the source gives them, combining scholarly OpenAlex/Crossref/PubMed sources and any tenant-owned VS-12-005 `source_ids`), verifier (at most one rewrite before failing with a user-facing reason if an unsupported claim remains), and optional reference-outline structure rubric (from `outline` or a PR `#335` `format_profile`; evaluated by rubric, never word counts). Paid calls count against the tenant LLM budget ledger. Persists a tenant-owned `ResearchedScriptRun`.
+
+Responses: `201` — `ResearchedScriptRunDetailOut` (`status`: `"passed"` or `"failed"`, with user-facing `error`, `citations`, `fact_sheet`, `verification`, and `rubric`); `404` — unknown or cross-tenant `source_id`; `422` — invalid input or failed verification under `strict: true`; `429` — monthly LLM budget exceeded; `503` — OpenRouter API key not configured.
+
+### `POST /v1/researched-scripts/rubric`
+
+Evaluate a candidate researched script (by stored `run_id` or inline `script` + `fact_sheet`) against a reference chapter `outline` or `format_profile` using deterministic named-effect/study placement and author/year attribution checks plus an optional temperature-0 rubric judge (`use_judge: true`). Never evaluates structure by counting words.
+
+Responses: `200` — `StructureRubricOut`; `404` — unknown or cross-tenant `run_id`; `422` — validation error or rubric failure under `strict: true`.
+
+### `GET /v1/researched-scripts`
+
+List researched script runs owned by the authenticated tenant (optional `status`: `passed|failed`, `domain`: `general|medical`, `limit`, `offset`).
+
+Responses: `200` — `ResearchedScriptRunOut[]`.
+
+### `GET /v1/researched-scripts/{run_id}`
+
+Inspect one tenant-owned researched script run including its `fact_sheet`, `script`, `verification`, `citations`, `outline`, `rubric`, and any user-facing failure `error`.
+
+Responses: `200` — `ResearchedScriptRunDetailOut`; `404` — missing or cross-tenant run.
+
+### `DELETE /v1/researched-scripts/{run_id}`
+
+Delete a tenant-owned researched script run.
+
+Responses: `204` — deleted; `404` — missing or cross-tenant run.
+
+### `POST /v1/researched-scripts/{run_id}/render`
+
+Queue a real video render job from a verified (`status: "passed"`) researched script run, staging its verified `research.json`, `verification.json`, and cited `script.json` so the rendered video includes cited source cards and `description.txt`. Refuses runs that failed verification (`422` with the user-facing reason).
+
+Responses: `202` — `JobOut`; `404` — missing or cross-tenant run; `422` — run did not pass verification or invalid render option; `429` — quota or concurrency limit.
+
 ### `GET /v1/dialogues/voices`
 
 List valid speaker voices and default speaker presets for multi-speaker podcast/dialogue and AI news scripts on this server's active TTS provider. Reports `consent_required_prefixes` (`["voicebox:"]`).

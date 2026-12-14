@@ -5737,3 +5737,134 @@ class Client:
                 f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders/{quote(str(render_id), safe='')}"
             )
         )
+    # ---------- Researched script mode (VS-15-004) ----------
+
+    def generate_researched_script(
+        self,
+        topic: str,
+        *,
+        domain: str = "general",
+        outline: dict | None = None,
+        format_profile: dict | None = None,
+        study_chapters: list[int] | None = None,
+        source_ids: list[str] | None = None,
+        inline_sources: list[dict] | None = None,
+        fact_sheet: dict | None = None,
+        rubric_threshold: float = 7.0,
+        min_coverage: float | None = None,
+        run_rubric_judge: bool = True,
+        strict: bool = False,
+    ) -> dict:
+        """Generate and verify a cited researched script (POST /v1/researched-scripts/generate)."""
+        body: dict[str, object] = {
+            "topic": topic,
+            "domain": domain,
+            "rubric_threshold": rubric_threshold,
+            "run_rubric_judge": run_rubric_judge,
+            "strict": strict,
+        }
+        if outline is not None:
+            body["outline"] = outline
+        if format_profile is not None:
+            body["format_profile"] = format_profile
+        if study_chapters is not None:
+            body["study_chapters"] = list(study_chapters)
+        if source_ids:
+            body["source_ids"] = list(source_ids)
+        if inline_sources:
+            body["inline_sources"] = list(inline_sources)
+        if fact_sheet is not None:
+            body["fact_sheet"] = fact_sheet
+        if min_coverage is not None:
+            body["min_coverage"] = min_coverage
+        return self._check(self.http.post("/v1/researched-scripts/generate", json=body, timeout=180))
+
+    def evaluate_researched_script_rubric(
+        self,
+        *,
+        run_id: str | None = None,
+        topic: str | None = None,
+        script: dict | None = None,
+        outline: dict | None = None,
+        format_profile: dict | None = None,
+        study_chapters: list[int] | None = None,
+        fact_sheet: dict | None = None,
+        threshold: float = 7.0,
+        use_judge: bool = False,
+        strict: bool = False,
+    ) -> dict:
+        """Evaluate a researched script against a reference outline rubric (POST /v1/researched-scripts/rubric)."""
+        body: dict[str, object] = {"threshold": threshold, "use_judge": use_judge, "strict": strict}
+        if run_id is not None:
+            body["run_id"] = str(run_id)
+        if topic is not None:
+            body["topic"] = topic
+        if script is not None:
+            body["script"] = script
+        if outline is not None:
+            body["outline"] = outline
+        if format_profile is not None:
+            body["format_profile"] = format_profile
+        if study_chapters is not None:
+            body["study_chapters"] = list(study_chapters)
+        if fact_sheet is not None:
+            body["fact_sheet"] = fact_sheet
+        return self._check(self.http.post("/v1/researched-scripts/rubric", json=body, timeout=120))
+
+    def list_researched_scripts(
+        self,
+        *,
+        status: str | None = None,
+        domain: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict]:
+        """List stored researched script runs for this tenant (GET /v1/researched-scripts)."""
+        params: dict[str, object] = {"limit": limit, "offset": offset}
+        if status is not None:
+            params["status"] = status
+        if domain is not None:
+            params["domain"] = domain
+        return self._check(self._get("/v1/researched-scripts", params=params))
+
+    def get_researched_script(self, run_id: str) -> dict:
+        """Inspect one researched script run with citations and rubric (GET /v1/researched-scripts/{run_id})."""
+        return self._check(self._get(f"/v1/researched-scripts/{quote(str(run_id), safe='')}"))
+
+    def delete_researched_script(self, run_id: str) -> dict:
+        """Delete a researched script run (DELETE /v1/researched-scripts/{run_id})."""
+        r = self.http.delete(f"/v1/researched-scripts/{quote(str(run_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+        return {"deleted": True, "id": str(run_id)}
+
+    def render_researched_script(
+        self,
+        run_id: str,
+        *,
+        template: str = "bold",
+        voice: str | None = None,
+        speed: float | None = None,
+        visuals: str | None = None,
+        caption_style: str | None = None,
+        channel_id: str | None = None,
+        preset_id: str | None = None,
+        brand_kit_id: str | None = None,
+    ) -> dict:
+        """Queue a render job from a verified researched script run (POST /v1/researched-scripts/{run_id}/render)."""
+        body: dict[str, object] = {"template": template}
+        if voice is not None:
+            body["voice"] = voice
+        if speed is not None:
+            body["speed"] = speed
+        if visuals is not None:
+            body["visuals"] = visuals
+        if caption_style is not None:
+            body["caption_style"] = caption_style
+        if channel_id is not None:
+            body["channel_id"] = str(channel_id)
+        if preset_id is not None:
+            body["preset_id"] = str(preset_id)
+        if brand_kit_id is not None:
+            body["brand_kit_id"] = str(brand_kit_id)
+        return self._check(self.http.post(f"/v1/researched-scripts/{quote(str(run_id), safe='')}/render", json=body))

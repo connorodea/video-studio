@@ -2271,3 +2271,22 @@ video-studio self-avatars delete <avatar_id> --yes --json
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error (`4` for `404`, `7` for `422`, `3` for `401`).
 - Self-only consent enforcement: `create` requires both a recorded video (video+audio) and a distinct audible consent recording plus `--confirm-self` and a first-person `--spoken-statement`; public figures, third parties, and non-commercial lip-sync models (`wav2lip`, `sadtalker`, `roop`) are rejected with HTTP `422`. Custom `voicebox:` voices reuse the VS-10-011 `--voice-consent` attestation check.
 - `delete` permanently removes the avatar record, all render records, source video, consent recording, portrait, and rendered MP4s on disk and returns a JSON deletion receipt. Another tenant's ID always returns `404` (exit code `4`).
+## Researched scripts (`video-studio researched-scripts`)
+
+Generate, verify, rubric-check, inspect, delete, and render cited researched scripts for general science/psychology (or medical) topics over the HTTP API (`/v1/researched-scripts/*`):
+
+```bash
+video-studio researched-scripts generate "Why loss aversion shapes everyday choices" --domain general --outline-file outline.json --strict --json
+video-studio researched-scripts generate "How the Zeigarnik effect affects memory" --format-profile format.json --study-chapter 1 --source-id web-1 --json
+video-studio researched-scripts rubric --run-id <run_id> --strict --json
+video-studio researched-scripts rubric --script-file script.json --outline-file outline.json --fact-sheet research.json --json
+video-studio researched-scripts list [--status passed|failed] [--domain general|medical] --json
+video-studio researched-scripts show <run_id> --json
+video-studio researched-scripts render <run_id> --template bold --visuals stock --wait --json
+video-studio researched-scripts delete <run_id> --yes --json
+```
+
+- Every subcommand calls the live HTTP API via `Client` (no local DB shortcuts), supports `--json` (one valid JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits non-zero on error.
+- Scripts may use only claims in the fact sheet, citing study, author, and year whenever the source gives them. Any script that still contains an unsupported claim after one rewrite fails with a clear user-facing reason and cannot be rendered.
+- Structure is evaluated against the reference outline (or converted `FormatProfile`) by a structured rubric checking named effect/study placement in the chapters where the reference uses them — never by counting words.
+

@@ -1512,7 +1512,7 @@ def _job_providers(
     is_voicebox = isinstance(voice, str) and voice.startswith(PREFIX)
     is_custom = isinstance(voice, str) and voice.startswith(voice_cloning.CUSTOM_PREFIX)
     if not (is_voicebox or is_custom):
-        return build_providers(
+        providers = build_providers(
             settings,
             template,
             voice=voice,
@@ -1523,25 +1523,42 @@ def _job_providers(
             visual_style=visual_style,
             quality_tier=quality_tier,
         )
-    from dataclasses import replace
-
-    if is_custom:
-        tts = voice_cloning.tts_for_job(settings, tenant_id, voice, speed)
     else:
-        tts = tts_for_job(settings, tenant_id, voice, speed)
-    providers = build_providers(
-        settings,
-        template,
-        visuals=visuals,
-        tenant_id=tenant_id,
-        job_id=job_id,
-        visual_style=visual_style,
-        quality_tier=quality_tier,
-    )
-    director = providers.director
-    if director is not None:
-        director = replace(director, tts=lambda _voice, _speed: tts, voice=None)
-    return replace(providers, tts=tts, director=director)
+        from dataclasses import replace
+
+        if is_custom:
+            tts = voice_cloning.tts_for_job(settings, tenant_id, voice, speed)
+        else:
+            tts = tts_for_job(settings, tenant_id, voice, speed)
+        providers = build_providers(
+            settings,
+            template,
+            visuals=visuals,
+            tenant_id=tenant_id,
+            job_id=job_id,
+            visual_style=visual_style,
+            quality_tier=quality_tier,
+        )
+        director = providers.director
+        if director is not None:
+            director = replace(director, tts=lambda _voice, _speed: tts, voice=None)
+        providers = replace(providers, tts=tts, director=director)
+    if opts.get("research_mode") == "researched" or opts.get("research_outline"):
+        from dataclasses import replace
+
+        from video_studio.research import from_settings as research_from_settings
+
+        r_domain = opts.get("research_domain") or "general"
+        researcher = research_from_settings(
+            settings,
+            tenant_id=tenant_id,
+            job_id=job_id,
+            force_mode="on",
+            domain=r_domain,
+        )
+        # Chaptered researched scripts run the verified one-shot research pipeline cleanly.
+        providers = replace(providers, research=researcher, director=None)
+    return providers
 
 
 def _with_custom_script(providers: Providers, text: str, *, longform: bool = False) -> Providers:
@@ -2285,6 +2302,47 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                 eff_max_ms = _max_duration_ms(job.tenant_id)
                 if template.max_duration_s is not None:
                     eff_max_ms = min(eff_max_ms, template.max_duration_s * 1000)
+                opts_map = job.options or {}
+                researched_run = opts_map.get("researched_script_run")
+                if isinstance(researched_run, dict):
+                    import json as _rjson
+
+                    directory.mkdir(parents=True, exist_ok=True)
+                    if not (directory / "research.json").exists() and researched_run.get("fact_sheet"):
+                        (directory / "research.json").write_text(
+                            _rjson.dumps(researched_run["fact_sheet"], indent=2, sort_keys=True),
+                            encoding="utf-8",
+                        )
+                    if not (directory / "verification.json").exists() and researched_run.get("verification"):
+                        (directory / "verification.json").write_text(
+                            _rjson.dumps(researched_run["verification"], indent=2, sort_keys=True),
+                            encoding="utf-8",
+                        )
+                    if not (directory / "script.json").exists() and researched_run.get("script_payload"):
+                        (directory / "script.json").write_text(
+                            _rjson.dumps(researched_run["script_payload"], indent=2, sort_keys=True),
+                            encoding="utf-8",
+                        )
+                extra_research_sources: list = []
+                wanted_source_ids = opts_map.get("research_source_ids") or []
+                if wanted_source_ids:
+                    from video_studio.db import ResearchSource
+                    from video_studio.research.sources import source_from_general_doc
+                    from video_studio.research_api import _doc_from_row
+
+                    with session_scope() as db:
+                        rows = (
+                            db.execute(
+                                select(ResearchSource).where(
+                                    ResearchSource.tenant_id == job.tenant_id,
+                                    ResearchSource.source_id.in_(list(wanted_source_ids)),
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        for row in rows:
+                            extra_research_sources.append(source_from_general_doc(_doc_from_row(row), job.topic))
                 summary = run_pipeline(
                     job.topic,
                     directory,
@@ -2303,8 +2361,18 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     library_media=library_media,
                     brand_kit_id=brand_kit_id,
                     speaker_tts_factory=speaker_tts_factory,
+<<<<<<< HEAD
                     character_id=character_id,
                     character_identity_hash=character_identity_hash,
+=======
+                    research_outline=opts_map.get("research_outline"),
+                    extra_research_sources=tuple(extra_research_sources),
+                    research_domain=(
+                        opts_map.get("research_domain")
+                        or ("general" if opts_map.get("research_mode") == "researched" else None)
+                    ),
+                    research_rubric_threshold=opts_map.get("research_rubric_threshold"),
+>>>>>>> origin/feat/p1-vs-15-004
                     **({"captions": captions} if captions is not None else {}),
                 )
             if (

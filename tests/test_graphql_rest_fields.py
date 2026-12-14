@@ -650,6 +650,83 @@ def test_research_graphql_types_ignore_extra_rest_fields():
     )
     assert OriginalityReport.of(orig_out).passed is True
 
+    from video_studio import researched_scripts_api
+    from video_studio.gql.research import ResearchedScriptRun, ResearchedScriptRunDetail, StructureRubric
+    from video_studio.research.rubric import RubricChapterAssessment
+
+    class FutureResearchedRunOut(researched_scripts_api.ResearchedScriptRunOut):
+        future_field: str = "x"
+
+    class FutureResearchedRunDetailOut(researched_scripts_api.ResearchedScriptRunDetailOut):
+        future_field: str = "x"
+
+    class FutureRubricOut(researched_scripts_api.StructureRubricOut):
+        future_field: str = "x"
+
+    rubric_out = FutureRubricOut(
+        passed=True,
+        overall_score=9.2,
+        threshold=7.0,
+        dimensions={"named_study_placement": 9.5},
+        chapters=[
+            RubricChapterAssessment(
+                chapter_id="ch1",
+                present=True,
+                follows_outline_purpose=True,
+                expects_named_effect_or_study=True,
+                has_named_effect_or_study=True,
+                named_effects_or_studies=["Loss Aversion"],
+                attribution_complete=True,
+                score=9.5,
+                note="ok",
+            )
+        ],
+        problems=[],
+        feedback="",
+        judge_used=True,
+    )
+    assert StructureRubric.of(rubric_out).overall_score == 9.2
+
+    run_out = FutureResearchedRunOut(
+        id=uuid.uuid4(),
+        topic="Why loss aversion shapes choices",
+        domain="general",
+        status="passed",
+        title="Loss Aversion Explained",
+        error=None,
+        claims_count=4,
+        sources_count=2,
+        rubric_score=9.2,
+        job_id=None,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    assert ResearchedScriptRun.of(run_out).domain == "general"
+
+    detail_run_out = FutureResearchedRunDetailOut(
+        **{k: v for k, v in run_out.model_dump().items() if k != "future_field"},
+        outline={"chapters": []},
+        fact_sheet={"claims": [], "sources": {}},
+        script={"title": "Loss Aversion Explained", "sentences": []},
+        verification={"passed": True},
+        citations=[
+            researched_scripts_api.CitationOut(
+                claim_id="C1",
+                claim_text="Losses loom larger than gains.",
+                study="Prospect Theory",
+                author="Kahneman & Tversky",
+                year=1979,
+                effect="loss aversion",
+                evidence_level="peer_reviewed",
+                sources=[],
+            )
+        ],
+        rubric=rubric_out,
+    )
+    gql_detail = ResearchedScriptRunDetail.of(detail_run_out)
+    assert gql_detail.citations[0].author == "Kahneman & Tversky"
+    assert gql_detail.rubric is not None and gql_detail.rubric.passed is True
+
 
 def test_dialogue_graphql_tolerates_extra_rest_fields():
     from video_studio import dialogue_api

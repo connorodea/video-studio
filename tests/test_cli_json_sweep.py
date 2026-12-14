@@ -3003,6 +3003,50 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             },
         )
 
+    # Researched script mode (VS-15-004)
+    if path.startswith("/v1/researched-scripts"):
+        run_id = "11111111-1111-4111-8111-111111111111"
+        run_item = {
+            "id": run_id,
+            "topic": "Why loss aversion shapes choices",
+            "domain": "general",
+            "status": "passed",
+            "title": "Loss Aversion Explained",
+            "error": None,
+            "claims_count": 3,
+            "sources_count": 2,
+            "rubric_score": 9.2,
+            "job_id": None,
+            "created_at": "2026-12-13T00:00:00Z",
+            "updated_at": "2026-12-13T00:00:00Z",
+            "outline": None,
+            "fact_sheet": {"domain": "general", "claims": [], "sources": {}},
+            "script": {"title": "Loss Aversion Explained", "sentences": []},
+            "verification": {"passed": True},
+            "citations": [],
+            "rubric": {
+                "passed": True,
+                "overall_score": 9.2,
+                "threshold": 7.0,
+                "dimensions": {"named_study_placement": 9.5},
+                "chapters": [],
+                "problems": [],
+                "feedback": "",
+                "judge_used": False,
+            },
+        }
+        if path == "/v1/researched-scripts/generate":
+            return httpx.Response(201, json=run_item)
+        if path == "/v1/researched-scripts/rubric":
+            return httpx.Response(200, json=run_item["rubric"])
+        if path == "/v1/researched-scripts" and method == "GET":
+            return httpx.Response(200, json=[run_item])
+        if path.endswith("/render") and method == "POST":
+            return httpx.Response(202, json={"id": job_obj["id"], "status": "queued", "template": "bold"})
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json=run_item)
+
     # Fallback for any other JSON route
     # Voice Studio (VS-10-006)
     vs_voice = {
@@ -4922,6 +4966,27 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
             "--yes",
             "--json",
         ],
+    # Researched script mode (VS-15-004)
+    (
+        "researched-scripts generate",
+        lambda _f: ["researched-scripts", "generate", "Why loss aversion shapes choices", "--json"],
+    ),
+    (
+        "researched-scripts rubric",
+        lambda _f: ["researched-scripts", "rubric", "--run-id", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    ("researched-scripts list", lambda _f: ["researched-scripts", "list", "--json"]),
+    (
+        "researched-scripts show",
+        lambda _f: ["researched-scripts", "show", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "researched-scripts render",
+        lambda _f: ["researched-scripts", "render", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "researched-scripts delete",
+        lambda _f: ["researched-scripts", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
     ),
 ]
 

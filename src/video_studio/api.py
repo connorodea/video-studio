@@ -442,6 +442,8 @@ class JobCreate(BaseModel):
     logo_corner: Literal["top-left", "top-right", "bottom-left", "bottom-right"] = "top-right"
     music_gain_db: float | None = Field(default=None, ge=-48.0, le=0.0, allow_inf_nan=False)
     music_duck: bool | None = None
+    # Researched script mode (VS-15-004): "researched" forces fact-sheet + citation checks on non-medical topics.
+    research_mode: Literal["auto", "researched"] | None = None
 
     @field_validator("webhook_url")
     @classmethod
@@ -507,6 +509,13 @@ class JobCreate(BaseModel):
             raise ValueError("this transition comes from the effects pack; it needs effects on")
         if self.source_upload_id is not None and self.visuals is not None:
             raise ValueError("visuals apply only to a job made from a topic")
+        if self.research_mode is not None and (
+            self.source_upload_id is not None
+            or self.script is not None
+            or self.voiceover_upload_id is not None
+            or self.source is not None
+        ):
+            raise ValueError("research_mode applies only to a topic job without script, source, or voiceover")
         if self.source_upload_id is not None and (self.visual_style is not None or self.quality_tier is not None):
             raise ValueError("visual_style and quality_tier apply only to a job made from a topic")
         if self.source_upload_id is not None and self.caption_options():
@@ -574,6 +583,7 @@ class JobCreate(BaseModel):
             "visuals": self.visuals,
             "visual_style": self.visual_style,
             "quality_tier": self.quality_tier,
+            "research_mode": self.research_mode,
         }
         return {k: v for k, v in opts.items() if v is not None}
 
@@ -3945,6 +3955,7 @@ from video_studio.reframe_api import router as _reframe_router  # noqa: E402
 from video_studio.render_spec_api import router as _render_spec_router  # noqa: E402
 from video_studio.render_template_api import router as _render_template_router  # noqa: E402
 from video_studio.research_api import router as _research_router  # noqa: E402
+from video_studio.researched_scripts_api import router as _researched_scripts_router  # noqa: E402
 from video_studio.scene_editor_api import router as _scene_editor_router  # noqa: E402
 from video_studio.scorecard_api import router as _scorecard_router  # noqa: E402
 from video_studio.self_avatars_api import router as _self_avatars_router  # noqa: E402
@@ -3993,6 +4004,7 @@ app.include_router(_visual_styles_router)
 app.include_router(_voice_cloning_router)
 app.include_router(_publication_router)
 app.include_router(_research_router)
+app.include_router(_researched_scripts_router)
 app.include_router(_scorecard_router)
 app.include_router(_social_router)
 app.include_router(_direct_upload_router)

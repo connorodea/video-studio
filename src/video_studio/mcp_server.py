@@ -5472,6 +5472,111 @@ def build_server(
         rid = _validate_uuid(render_id, "render_id")
         return make_client().delete_self_avatar_render(aid, rid)
 
+    # ---------- Researched script mode (VS-15-004) ----------
+
+    @server.tool()
+    def generate_researched_script(
+        topic: Annotated[str, Field(min_length=3, max_length=500)],
+        domain: Literal["general", "medical", "auto"] = "general",
+        outline: dict | None = None,
+        format_profile: dict | None = None,
+        study_chapters: list[int] | None = None,
+        source_ids: list[str] | None = None,
+        inline_sources: list[dict] | None = None,
+        fact_sheet: dict | None = None,
+        rubric_threshold: float = 7.0,
+        min_coverage: float | None = None,
+        run_rubric_judge: bool = True,
+        strict: bool = False,
+    ) -> dict:
+        """Generate and verify a cited researched script (POST /v1/researched-scripts/generate)."""
+        return make_client().generate_researched_script(
+            topic,
+            domain=domain,
+            outline=outline,
+            format_profile=format_profile,
+            study_chapters=study_chapters,
+            source_ids=source_ids,
+            inline_sources=inline_sources,
+            fact_sheet=fact_sheet,
+            rubric_threshold=rubric_threshold,
+            min_coverage=min_coverage,
+            run_rubric_judge=run_rubric_judge,
+            strict=strict,
+        )
+
+    @server.tool()
+    def evaluate_researched_script_rubric(
+        run_id: str | None = None,
+        topic: str | None = None,
+        script: dict | None = None,
+        outline: dict | None = None,
+        format_profile: dict | None = None,
+        study_chapters: list[int] | None = None,
+        fact_sheet: dict | None = None,
+        threshold: float = 7.0,
+        use_judge: bool = False,
+        strict: bool = False,
+    ) -> dict:
+        """Evaluate a researched script against a reference outline rubric (POST /v1/researched-scripts/rubric)."""
+        return make_client().evaluate_researched_script_rubric(
+            run_id=run_id,
+            topic=topic,
+            script=script,
+            outline=outline,
+            format_profile=format_profile,
+            study_chapters=study_chapters,
+            fact_sheet=fact_sheet,
+            threshold=threshold,
+            use_judge=use_judge,
+            strict=strict,
+        )
+
+    @server.tool()
+    def list_researched_scripts(
+        status: Literal["passed", "failed"] | None = None,
+        domain: Literal["general", "medical"] | None = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> list[dict]:
+        """List stored researched script runs for this tenant (GET /v1/researched-scripts)."""
+        return make_client().list_researched_scripts(status=status, domain=domain, limit=limit, offset=offset)
+
+    @server.tool()
+    def get_researched_script(run_id: Annotated[str, Field(min_length=1, max_length=64)]) -> dict:
+        """Inspect one researched script run with citations and rubric (GET /v1/researched-scripts/{run_id})."""
+        return make_client().get_researched_script(_validate_identifier(run_id, "run_id"))
+
+    @server.tool()
+    def delete_researched_script(run_id: Annotated[str, Field(min_length=1, max_length=64)]) -> dict:
+        """Delete a researched script run (DELETE /v1/researched-scripts/{run_id})."""
+        return make_client().delete_researched_script(_validate_identifier(run_id, "run_id"))
+
+    @server.tool()
+    def render_researched_script(
+        run_id: Annotated[str, Field(min_length=1, max_length=64)],
+        template: str = "bold",
+        voice: str | None = None,
+        speed: float | None = None,
+        visuals: Literal["ai", "stock"] | None = None,
+        caption_style: str | None = None,
+        channel_id: str | None = None,
+        preset_id: str | None = None,
+        brand_kit_id: str | None = None,
+    ) -> dict:
+        """Queue a render job from a verified researched script run (POST /v1/researched-scripts/{run_id}/render)."""
+        return make_client().render_researched_script(
+            _validate_identifier(run_id, "run_id"),
+            template=template,
+            voice=voice,
+            speed=speed,
+            visuals=visuals,
+            caption_style=caption_style,
+            channel_id=channel_id,
+            preset_id=preset_id,
+            brand_kit_id=brand_kit_id,
+        )
+
     return server
 
 
