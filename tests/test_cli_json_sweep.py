@@ -3288,6 +3288,45 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
         if method == "DELETE":
             return httpx.Response(204)
         return httpx.Response(200, json=run_item)
+        envelope = {
+            "format": "illustrated-explainer",
+            "programmatic_min_usd": 5.0,
+            "programmatic_max_usd": 25.0,
+            "generative_min_usd": 40.0,
+            "generative_max_usd": 120.0,
+            "preferred_mode": "programmatic",
+            "max_budget_usd": 100.0,
+            "updated_at": "2026-11-11T00:00:00Z",
+        }
+        opp_report = {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "created_at": "2026-11-11T00:00:00Z",
+            "generated_at": "2026-11-11T00:00:00Z",
+            "channel_id": None,
+            "provider": "offline",
+            "input_hash": "a" * 64,
+            "ranked": [],
+            "unranked": [],
+        }
+        opp_summary = {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "created_at": "2026-11-11T00:00:00Z",
+            "channel_id": None,
+            "provider": "offline",
+            "input_hash": "a" * 64,
+            "ranked_count": 0,
+            "unranked_count": 0,
+        }
+        if path == "/v1/intel/format-envelopes":
+            return httpx.Response(200, json=[envelope])
+        if path.startswith("/v1/intel/format-envelopes/"):
+            return httpx.Response(204) if method == "DELETE" else httpx.Response(200, json=envelope)
+        if path == "/v1/intel/opportunities/rank":
+            return httpx.Response(201, json=opp_report)
+        if path == "/v1/intel/opportunities":
+            return httpx.Response(200, json=[opp_summary])
+        if path.startswith("/v1/intel/opportunities/"):
+            return httpx.Response(204) if method == "DELETE" else httpx.Response(200, json=opp_report)
 
     # Fallback for any other JSON route
     # Voice Studio (VS-10-006)
@@ -5281,6 +5320,46 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     (
         "researched-scripts delete",
         lambda _f: ["researched-scripts", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    # Opportunity ranker & format cost envelopes (VS-15-008)
+    (
+        "opportunities envelopes set",
+        lambda _f: [
+            "opportunities",
+            "envelopes",
+            "set",
+            "illustrated-explainer",
+            "--prog-min",
+            "5",
+            "--prog-max",
+            "25",
+            "--gen-min",
+            "40",
+            "--gen-max",
+            "120",
+            "--json",
+        ],
+    ),
+    ("opportunities envelopes list", lambda _f: ["opportunities", "envelopes", "list", "--json"]),
+    (
+        "opportunities envelopes show",
+        lambda _f: ["opportunities", "envelopes", "show", "illustrated-explainer", "--json"],
+    ),
+    (
+        "opportunities envelopes delete",
+        lambda _f: ["opportunities", "envelopes", "delete", "illustrated-explainer", "--yes", "--json"],
+    ),
+    (
+        "opportunities rank",
+        lambda f: ["opportunities", "rank", "--input", str(f["opportunity_input"]), "--use-offline-provider", "--json"],
+    ),
+    ("opportunities list", lambda _f: ["opportunities", "list", "--json"]),
+    (
+        "opportunities show",
+        lambda _f: ["opportunities", "show", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "opportunities delete",
+        lambda _f: ["opportunities", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
     ),
 ]
 
@@ -5350,6 +5429,25 @@ def sweep_env(monkeypatch, tmp_path):
     svg_file.write_text('<svg viewBox="0 0 100 100"/>', encoding="utf-8")
     demo_boxes = tmp_path / "demo-boxes.json"
     demo_boxes.write_text(json.dumps([{"x": 100, "y": 100, "width": 200, "height": 48}]), encoding="utf-8")
+    opportunity_input = tmp_path / "opportunity-input.json"
+    opportunity_input.write_text(
+        json.dumps(
+            {
+                "candidates": [
+                    {
+                        "topic": "Canal lock physics",
+                        "audience": "STEM learners",
+                        "original_angle": "Cutaway animation",
+                        "format": "illustrated-explainer",
+                        "views": 250000,
+                        "age_days": 14,
+                        "channel_subscribers": 200000,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     return {
@@ -5375,6 +5473,7 @@ def sweep_env(monkeypatch, tmp_path):
         "dl": tmp_path / "downloaded.bin",
         "token": token,
         "demo_boxes": demo_boxes,
+        "opportunity_input": opportunity_input,
     }
 
 

@@ -158,3 +158,68 @@ def test_mcp_intel_tools_lifecycle_and_tenant_isolation(mcp_intel_api, install_y
     assert _json_list(_call(owner, "list_format_profiles")) == []
     assert _err(_call(owner, "measure_topic_demand", topics=["joinery"]))["status"] == 503
     assert _err(_call(owner, "research_niche", niche="woodworking"))["status"] == 503
+
+
+def test_mcp_opportunity_ranker_and_format_envelopes_tenant_isolation(mcp_intel_api):
+    test_client, tenant, _engine = mcp_intel_api
+    _, owner_headers = tenant()
+    _, other_headers = tenant()
+
+    owner = _server(test_client, owner_headers)
+    other = _server(test_client, other_headers)
+
+    env = _json(
+        _call(
+            owner,
+            "upsert_format_envelope",
+            format_name="illustrated-explainer",
+            programmatic_min_usd=5.0,
+            programmatic_max_usd=25.0,
+            generative_min_usd=40.0,
+            generative_max_usd=120.0,
+            preferred_mode="programmatic",
+        )
+    )
+    assert env["format"] == "illustrated-explainer"
+    assert [e["format"] for e in _json_list(_call(owner, "list_format_envelopes"))] == ["illustrated-explainer"]
+    assert (
+        _json(_call(owner, "get_format_envelope", format_name="illustrated-explainer"))["format"]
+        == "illustrated-explainer"
+    )
+
+    # Cross-tenant 404 on format envelope
+    assert _err(_call(other, "get_format_envelope", format_name="illustrated-explainer"))["status"] == 404
+    assert _err(_call(other, "delete_format_envelope", format_name="illustrated-explainer"))["status"] == 404
+
+    report = _json(
+        _call(
+            owner,
+            "rank_opportunities",
+            use_offline_provider=True,
+            candidates=[
+                {
+                    "topic": "How canal locks work",
+                    "audience": "STEM viewers",
+                    "original_angle": "Cutaway gravity flow diagram",
+                    "format": "illustrated-explainer",
+                    "views": 300000,
+                    "age_days": 14,
+                    "channel_subscribers": 200000,
+                }
+            ],
+        )
+    )
+    rid = report["id"]
+    assert len(report["ranked"]) == 1
+    assert [r["id"] for r in _json_list(_call(owner, "list_opportunity_reports"))] == [rid]
+    assert _json(_call(owner, "get_opportunity_report", report_id=rid))["id"] == rid
+
+    # Cross-tenant 404 on opportunity report
+    assert _err(_call(other, "get_opportunity_report", report_id=rid))["status"] == 404
+    assert _err(_call(other, "delete_opportunity_report", report_id=rid))["status"] == 404
+
+    assert _json(_call(owner, "delete_opportunity_report", report_id=rid)) == {"deleted": True, "report_id": rid}
+    assert _json(_call(owner, "delete_format_envelope", format_name="illustrated-explainer")) == {
+        "deleted": True,
+        "format": "illustrated-explainer",
+    }

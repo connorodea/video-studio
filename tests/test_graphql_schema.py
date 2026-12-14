@@ -97,6 +97,10 @@ def test_every_slice_is_mounted_on_the_root_types():
         "retentionTimelineSnapshots",
         "retentionTimelineSnapshot",
         "retentionTimelineJobSnapshots",
+        "formatEnvelopes",
+        "formatEnvelope",
+        "opportunityReports",
+        "opportunityReport",
     } <= queries
     mutations = _root_fields(sdl, "Mutation")
     assert {
@@ -143,6 +147,10 @@ def test_every_slice_is_mounted_on_the_root_types():
         "deleteRetentionFormatSpec",
         "mapRetentionTimeline",
         "deleteRetentionTimelineSnapshot",
+        "upsertFormatEnvelope",
+        "deleteFormatEnvelope",
+        "rankOpportunities",
+        "deleteOpportunityReport",
     } <= mutations
 
 

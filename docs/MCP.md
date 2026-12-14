@@ -713,6 +713,14 @@ The server registers **439 tools** (expanded from the original 46). Every REST r
 | `GET /v1/self-avatars/{avatar_id}/renders/{render_id}` | `get_self_avatar_render` | Covered |
 | `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/provenance` | `get_self_avatar_render_provenance` | Covered |
 | `DELETE /v1/self-avatars/{avatar_id}/renders/{render_id}` | `delete_self_avatar_render` | Covered |
+| `PUT /v1/intel/format-envelopes/{format_name}` | `upsert_format_envelope` | Covered |
+| `GET /v1/intel/format-envelopes` | `list_format_envelopes` | Covered |
+| `GET /v1/intel/format-envelopes/{format_name}` | `get_format_envelope` | Covered |
+| `DELETE /v1/intel/format-envelopes/{format_name}` | `delete_format_envelope` | Covered |
+| `POST /v1/intel/opportunities/rank` | `rank_opportunities` | Covered |
+| `GET /v1/intel/opportunities` | `list_opportunity_reports` | Covered |
+| `GET /v1/intel/opportunities/{report_id}` | `get_opportunity_report` | Covered |
+| `DELETE /v1/intel/opportunities/{report_id}` | `delete_opportunity_report` | Covered |
 
 ### Intentionally Excluded Routes
 

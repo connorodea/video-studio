@@ -411,6 +411,14 @@ SELF_AVATAR_TOOLS = {
     "get_self_avatar_render",
     "get_self_avatar_render_provenance",
     "delete_self_avatar_render",
+    "upsert_format_envelope",
+    "list_format_envelopes",
+    "get_format_envelope",
+    "delete_format_envelope",
+    "rank_opportunities",
+    "list_opportunity_reports",
+    "get_opportunity_report",
+    "delete_opportunity_report",
 }
 TOOLS = (
     VIDEO_TOOLS

@@ -218,3 +218,123 @@ def test_graphql_reference_profiles_and_tenant_isolation(gql_api):
     off_niche = _gql(client, owner, 'mutation { researchNiche(niche: "woodworking") { topic score } }')
     assert off_niche["errors"][0]["extensions"]["status"] == 503
     assert format_service.FormatOut is not None
+
+
+def test_graphql_opportunities_and_format_envelopes_tenant_isolation(gql_api):
+    client, tenant, _engine = gql_api
+    _, owner = tenant()
+    _, other = tenant()
+
+    env = _gql(
+        client,
+        owner,
+        """
+        mutation {
+          upsertFormatEnvelope(
+            format: "illustrated-explainer"
+            programmaticMinUsd: 5.0
+            programmaticMaxUsd: 25.0
+            generativeMinUsd: 40.0
+            generativeMaxUsd: 120.0
+            preferredMode: "programmatic"
+            maxBudgetUsd: 90.0
+          ) {
+            format
+            programmaticMinUsd
+            programmaticMaxUsd
+            preferredMode
+          }
+        }
+        """,
+    )
+    assert "errors" not in env, env
+    assert env["data"]["upsertFormatEnvelope"]["format"] == "illustrated-explainer"
+
+    # Cross-tenant format envelope returns 404 NOT_FOUND
+    cross_env = _gql(client, other, 'query { formatEnvelope(format: "illustrated-explainer") { format } }')
+    assert cross_env["errors"][0]["extensions"]["code"] == "NOT_FOUND"
+    assert cross_env["errors"][0]["extensions"]["status"] == 404
+
+    listed_env = _gql(client, owner, "query { formatEnvelopes { format maxBudgetUsd } }")
+    assert [e["format"] for e in listed_env["data"]["formatEnvelopes"]] == ["illustrated-explainer"]
+
+    ranked = _gql(
+        client,
+        owner,
+        """
+        mutation {
+          rankOpportunities(
+            useOfflineProvider: true
+            candidates: [
+              {
+                topic: "Submarine cable repair"
+                audience: "Engineering viewers"
+                originalAngle: "Grapnel ship recovery diagram"
+                format: "illustrated-explainer"
+                views: 300000
+                ageDays: 14.0
+                channelSubscribers: 250000
+              }
+              {
+                topic: "Undeclared format topic"
+                audience: "Engineering viewers"
+                originalAngle: "No envelope declared"
+                format: "undeclared-format"
+                views: 900000
+                ageDays: 14.0
+                channelSubscribers: 250000
+              }
+            ]
+          ) {
+            id
+            provider
+            inputHash
+            ranked {
+              rank
+              topic
+              audience
+              originalAngle
+              comparableEvidenceIds
+              format
+              outlierScore
+              comparableMedianViews
+              comparableCount
+              competitionScore
+              seasonalityScore
+              productionSuitabilityScore
+              rationale
+              estimatedEffort { productionMode effortTier estimatedTotalCostUsd }
+              confidence { score level basis }
+            }
+            unranked {
+              topic
+              format
+              reason
+              productionSuitabilityScore
+            }
+          }
+        }
+        """,
+    )
+    assert "errors" not in ranked, ranked
+    report = ranked["data"]["rankOpportunities"]
+    rid = report["id"]
+    assert len(report["ranked"]) == 1
+    assert report["ranked"][0]["confidence"]["basis"]
+    assert len(report["unranked"]) == 1
+    assert report["unranked"][0]["reason"] == "format declares no cost envelope"
+
+    # Cross-tenant opportunity report returns 404 NOT_FOUND
+    cross_rep = _gql(client, other, "query ($id: UUID!) { opportunityReport(id: $id) { id } }", {"id": rid})
+    assert cross_rep["errors"][0]["extensions"]["code"] == "NOT_FOUND"
+    assert cross_rep["errors"][0]["extensions"]["status"] == 404
+
+    owner_list = _gql(client, owner, "query { opportunityReports { id rankedCount unrankedCount } }")
+    assert [r["id"] for r in owner_list["data"]["opportunityReports"]] == [rid]
+
+    assert _gql(client, owner, "mutation ($id: UUID!) { deleteOpportunityReport(id: $id) }", {"id": rid})["data"] == {
+        "deleteOpportunityReport": True
+    }
+    assert _gql(client, owner, 'mutation { deleteFormatEnvelope(format: "illustrated-explainer") }')["data"] == {
+        "deleteFormatEnvelope": True
+    }

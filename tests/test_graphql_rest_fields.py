@@ -39,9 +39,12 @@ from video_studio.gql.assets import Asset, BrollLayout, BrollManifest
 from video_studio.gql.channels import Channel, ChannelQuery, Publication
 from video_studio.gql.characters import Character, PhotoEffectClip
 from video_studio.gql.intel import (
+    FormatCostEnvelope,
     FormatProfile,
     FormatProfileSummary,
     NicheCandidate,
+    OpportunityReport,
+    OpportunityReportSummary,
     OutlierReport,
     ReferenceMetadata,
     ReferenceProfile,
@@ -1820,3 +1823,104 @@ def test_retention_timeline_graphql_mappers_ignore_extra_fields():
         }
     )
     assert rt_defs.schema_version == "retention_timeline.v1"
+    from video_studio.intel.opportunities import (
+        EstimatedEffort as RestEstimatedEffort,
+    )
+    from video_studio.intel.opportunities import (
+        FormatCostEnvelope as RestFormatCostEnvelope,
+    )
+    from video_studio.intel.opportunities import (
+        OpportunityConfidence as RestOpportunityConfidence,
+    )
+    from video_studio.intel.opportunities import (
+        RankedOpportunityRecord as RestRankedOpportunityRecord,
+    )
+    from video_studio.intel.opportunities import (
+        UnrankedOpportunityCandidate as RestUnrankedOpportunityCandidate,
+    )
+
+    class FutureFormatCostEnvelope(RestFormatCostEnvelope):
+        future_field: str = "added later"
+
+    class FutureOpportunityReportOut(intel_api.OpportunityReportOut):
+        future_field: str = "added later"
+
+    class FutureOpportunityReportSummary(intel_service.OpportunityReportSummary):
+        future_field: str = "added later"
+
+    env = FormatCostEnvelope.of(
+        FutureFormatCostEnvelope(
+            format="illustrated-explainer",
+            programmatic_min_usd=5.0,
+            programmatic_max_usd=25.0,
+            generative_min_usd=40.0,
+            generative_max_usd=120.0,
+            updated_at=NOW,
+        )
+    )
+    assert env.format == "illustrated-explainer"
+
+    ranked_item = RestRankedOpportunityRecord(
+        rank=1,
+        overall_score=80.0,
+        topic="Canal locks",
+        audience="Engineers",
+        original_angle="Cutaway animation",
+        comparable_evidence_ids=("c1",),
+        estimated_effort=RestEstimatedEffort(
+            production_mode="programmatic",
+            effort_tier="low",
+            estimated_programmatic_cost_usd=12.0,
+            estimated_generative_cost_usd=0.0,
+            estimated_total_cost_usd=12.0,
+            summary="programmatic",
+        ),
+        format="illustrated-explainer",
+        confidence=RestOpportunityConfidence(score=0.6, level="medium", basis="n=1 comparable video"),
+        rationale="Outlier 5x",
+        outlier_score=5.0,
+        comparable_median_views=50_000.0,
+        comparable_count=1,
+        age_bucket="7-30d",
+        channel_scale="mid",
+        competition_score=0.1,
+        competing_video_count=1,
+        demand_level=50.0,
+        seasonality_score=0.7,
+        seasonality_index=1.2,
+        production_suitability_score=0.9,
+        input_hash="a" * 64,
+    )
+    unranked_item = RestUnrankedOpportunityCandidate(
+        topic="No envelope",
+        format="undeclared",
+        original_angle="Angle",
+        reason="format declares no cost envelope",
+        input_hash="b" * 64,
+    )
+    opp = OpportunityReport.of(
+        FutureOpportunityReportOut(
+            id=uuid.uuid4(),
+            created_at=NOW,
+            generated_at=NOW.isoformat(),
+            channel_id=None,
+            provider="stored",
+            input_hash="c" * 64,
+            ranked=(ranked_item,),
+            unranked=(unranked_item,),
+        )
+    )
+    assert opp.ranked[0].topic == "Canal locks" and opp.unranked[0].format == "undeclared"
+
+    opp_sum = OpportunityReportSummary.of(
+        FutureOpportunityReportSummary(
+            id=uuid.uuid4(),
+            created_at=NOW,
+            channel_id=None,
+            provider="stored",
+            input_hash="c" * 64,
+            ranked_count=1,
+            unranked_count=1,
+        )
+    )
+    assert opp_sum.ranked_count == 1

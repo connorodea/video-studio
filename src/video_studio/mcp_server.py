@@ -5579,6 +5579,78 @@ def build_server(
             brand_kit_id=brand_kit_id,
         )
 
+    @server.tool()
+    def upsert_format_envelope(
+        format_name: Annotated[str, Field(min_length=1, max_length=120)],
+        programmatic_min_usd: Annotated[float, Field(ge=0.0)],
+        programmatic_max_usd: Annotated[float, Field(ge=0.0)],
+        generative_min_usd: Annotated[float, Field(ge=0.0)],
+        generative_max_usd: Annotated[float, Field(ge=0.0)],
+        preferred_mode: Literal["programmatic", "generative", "hybrid"] | None = None,
+        max_budget_usd: Annotated[float, Field(gt=0.0)] | None = None,
+    ) -> dict:
+        """Declare or update a format cost envelope (PUT /v1/intel/format-envelopes/{format})."""
+        return make_client().intel_format_envelope_upsert(
+            format_name,
+            programmatic_min_usd=programmatic_min_usd,
+            programmatic_max_usd=programmatic_max_usd,
+            generative_min_usd=generative_min_usd,
+            generative_max_usd=generative_max_usd,
+            preferred_mode=preferred_mode,
+            max_budget_usd=max_budget_usd,
+        )
+
+    @server.tool()
+    def list_format_envelopes() -> list[dict]:
+        """List declared format cost envelopes for this tenant (GET /v1/intel/format-envelopes)."""
+        return make_client().intel_format_envelopes_list()
+
+    @server.tool()
+    def get_format_envelope(format_name: Annotated[str, Field(min_length=1, max_length=120)]) -> dict:
+        """Inspect one declared format cost envelope (GET /v1/intel/format-envelopes/{format})."""
+        return make_client().intel_format_envelope_get(format_name)
+
+    @server.tool()
+    def delete_format_envelope(format_name: Annotated[str, Field(min_length=1, max_length=120)]) -> dict:
+        """Delete one declared format cost envelope (DELETE /v1/intel/format-envelopes/{format})."""
+        make_client().intel_format_envelope_delete(format_name)
+        return {"deleted": True, "format": format_name}
+
+    @server.tool()
+    def rank_opportunities(
+        candidates: Annotated[list[dict], Field(min_length=1, max_length=100)],
+        comparable_videos: list[dict] | None = None,
+        format_envelopes: list[dict] | None = None,
+        channel_id: str | None = None,
+        use_offline_provider: bool = False,
+    ) -> dict:
+        """Rank candidate video opportunities by outlier score, competition, seasonality, and format suitability."""
+        cid = _validate_uuid(channel_id, "channel_id") if channel_id is not None else None
+        return make_client().intel_opportunities_rank(
+            candidates,
+            comparable_videos=comparable_videos,
+            format_envelopes=format_envelopes,
+            channel_id=cid,
+            use_offline_provider=use_offline_provider,
+        )
+
+    @server.tool()
+    def list_opportunity_reports() -> list[dict]:
+        """List saved opportunity ranking reports for this tenant (GET /v1/intel/opportunities)."""
+        return make_client().intel_opportunities_list()
+
+    @server.tool()
+    def get_opportunity_report(report_id: str) -> dict:
+        """Inspect one saved opportunity ranking report (GET /v1/intel/opportunities/{id})."""
+        return make_client().intel_opportunities_get(_validate_uuid(report_id, "report_id"))
+
+    @server.tool()
+    def delete_opportunity_report(report_id: str) -> dict:
+        """Delete one saved opportunity ranking report (DELETE /v1/intel/opportunities/{id})."""
+        rid = _validate_uuid(report_id, "report_id")
+        make_client().intel_opportunities_delete(rid)
+        return {"deleted": True, "report_id": rid}
+
     return server
 
 
