@@ -1089,6 +1089,21 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("clip_sources_takedown", {"reason": "Rights request"}, "clip_id"),
         ("clip_plan_realtime", {}, "trend_report_id"),
         ("clip_plan_approve", {"content_hash": valid_sha}, "plan_id"),
+        # Channel Studio & owner-only Colab GPU compute
+        (
+            "create_channel_studio",
+            {"slug": "animal-facts", "name": "Animal Facts", "niche": "animal facts"},
+            "style_frame_id",
+        ),
+        ("get_channel_studio", {}, "channel_id"),
+        ("generate_channel_studio_art", {}, "channel_id"),
+        ("create_channel_studio_episode", {"topic": "Axolotl"}, "channel_id"),
+        ("create_channel_studio_batch", {"topics": ["Axolotl"]}, "channel_id"),
+        ("list_channel_studio_episodes", {}, "channel_id"),
+        ("approve_channel_studio_episode", {}, "episode_id"),
+        ("generate_channel_studio_packaging", {}, "episode_id"),
+        ("edit_channel_studio_thumbnail_region", {"instruction": "brighten leg"}, "episode_id"),
+        ("colab_disconnect_session", {}, "session_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.

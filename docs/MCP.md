@@ -767,6 +767,29 @@ The server registers **439 tools** (expanded from the original 46). Every REST r
 | `POST /v1/templates/from-url/{style_job_id}/rerun` | `rerun_template_from_url` | Covered |
 | `DELETE /v1/templates/from-url/{style_job_id}` | `delete_template_from_url` | Covered |
 
+### Channel Studio & Owner-Only Colab GPU Compute
+
+| API route | MCP tool | Status |
+|---|---|---|
+| `POST /v1/channel-studio/wizard/research-niches` | `channel_studio_research_niches` | Covered |
+| `POST /v1/channel-studio/wizard/style-frame` | `channel_studio_style_frame` | Covered |
+| `POST /v1/channel-studio/wizard/voice-samples` | `channel_studio_voice_samples` | Covered |
+| `GET /v1/channel-studio/channels` | `list_channel_studios` | Covered |
+| `POST /v1/channel-studio/channels` | `create_channel_studio` | Covered |
+| `GET /v1/channel-studio/channels/{channel_id}` | `get_channel_studio` | Covered |
+| `POST /v1/channel-studio/channels/{channel_id}/art` | `generate_channel_studio_art` | Covered |
+| `POST /v1/channel-studio/channels/{channel_id}/episodes` | `create_channel_studio_episode` | Covered |
+| `POST /v1/channel-studio/channels/{channel_id}/batches` | `create_channel_studio_batch` | Covered |
+| `GET /v1/channel-studio/episodes` | `list_channel_studio_episodes` | Covered |
+| `POST /v1/channel-studio/episodes/{episode_id}/approve` | `approve_channel_studio_episode` | Covered |
+| `POST /v1/channel-studio/episodes/{episode_id}/packaging` | `generate_channel_studio_packaging` | Covered |
+| `POST /v1/channel-studio/episodes/{episode_id}/packaging/edit-region` | `edit_channel_studio_thumbnail_region` | Covered |
+| `GET /v1/colab/status` | `colab_status` | Covered |
+| `GET /v1/colab/models` | `list_colab_models` | Covered |
+| `POST /v1/colab/jobs/comfyui-image` | `run_colab_comfyui_image` | Covered (owner-only `VS_COLAB_ENABLED`) |
+| `GET /v1/colab/usage` | `colab_usage` | Covered |
+| `POST /v1/colab/sessions/{session_id}/disconnect` | `colab_disconnect_session` | Covered |
+
 ### Intentionally Excluded Routes
 
 | Route family | Reason excluded from MCP |

@@ -2375,3 +2375,48 @@ video-studio templates from-url-delete <style_job_id> --yes --json
 ```
 
 - Staged resumable pipeline (`fetch` -> `analyze` -> `synthesize` -> `preview`), draft-tier quota with zero paid model calls, analysis-only temporary downloads deleted after TTL, and strict `404` tenant isolation.
+
+
+## Channel Studio (`video-studio channel-studio`)
+
+Faceless YouTube channel factory with setup wizard, persistent Channel Brain (style frame + `StyleBible`, narrator voice, 5-beat script template, consistent character), autonomous episode pipeline with style-drift QA and self-review, batch topics, phone-size thumbnail legibility checks, region-targeted edits, and channel art (`/v1/channel-studio`):
+
+```bash
+video-studio channel-studio wizard research "animal facts" "stoic philosophy" "science what ifs" [--json]
+video-studio channel-studio wizard style-frame --niche "animal facts" --look "stylized 3D animated axolotl in warm underwater light" [--aspect vertical] [--json]
+video-studio channel-studio wizard voice-samples --niche "animal facts" --styles calm,playful [--json]
+video-studio channel-studio create --slug animal-facts --name "Animal Facts" --niche "animal facts" --style-frame-id <uuid> --voice af_bella --voice-style playful [--character-id <uuid>] [--json]
+video-studio channel-studio list [--json]
+video-studio channel-studio show <channel_id> [--json]
+video-studio channel-studio update <channel_id> [--drift-threshold 0.75] [--max-retries 3] [--json]
+video-studio channel-studio delete <channel_id> [--yes] [--json]
+video-studio channel-studio art <channel_id> [--cast "Axolotl,Tardigrade,Mantis Shrimp,Wood Frog"] [--json]
+video-studio channel-studio episode create <channel_id> --topic "The axolotl can regrow its own legs and heart" [--no-render] [--json]
+video-studio channel-studio episode list [--channel-id <channel_id>] [--json]
+video-studio channel-studio episode show <episode_id> [--json]
+video-studio channel-studio episode approve <episode_id> [--notes "Ready to publish"] [--json]
+video-studio channel-studio episode reject <episode_id> [--notes "Redo intro"] [--json]
+video-studio channel-studio episode download <episode_id> output.mp4 -o episode1.mp4 [--json]
+video-studio channel-studio batch create <channel_id> --topics "Tardigrade in space" "Mantis shrimp punch" "Wood frog freezes" [--render] [--json]
+video-studio channel-studio batch list [--channel-id <channel_id>] [--json]
+video-studio channel-studio batch show <batch_id> [--json]
+video-studio channel-studio packaging generate <episode_id> [--json]
+video-studio channel-studio packaging legibility thumb.png --text "IT GREW BACK!" [--json]
+video-studio channel-studio packaging edit-region <episode_id> --thumbnail-index 1 --instruction "brighten only the glowing leg" --region bottom_right --operation brighten --strength 1.5 [--json]
+```
+
+## Colab GPU compute (`video-studio colab`)
+
+Owner/internal-only Google Colab GPU compute backend (`googlecolab/colab-mcp`) gated behind `VS_COLAB_ENABLED=true`. Consumer Colab is strictly for owner production and R&D (never for serving paying customers). Only audited commercially-licensed open models (`flux.1-schnell`, `wan-2.2-ti2v-5b`, `ltx-video-2b`, etc.) and headless Blender Cycles OptiX are allowed; runtimes auto-disconnect and delete after each job:
+
+```bash
+video-studio colab status [--json]
+video-studio colab models [--json]
+video-studio colab usage [--json]
+video-studio colab jobs list [--json]
+video-studio colab jobs show <job_id> [--json]
+video-studio colab comfyui-image --model flux.1-schnell --prompt "curious axolotl on smooth stone, warm underwater light" --gpu L4 [--json]
+video-studio colab comfyui-video --model wan-2.2-ti2v-5b --prompt "slow orbit around glowing axolotl" --gpu L4 [--json]
+video-studio colab blender-render --script scene.py --gpu L4 --samples 144 [--json]
+video-studio colab disconnect <session_id> [--json]
+```

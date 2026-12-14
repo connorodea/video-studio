@@ -85,6 +85,8 @@ GROUP_MODULES: tuple[str, ...] = (
     "self_avatars",
     "music",
     "link_imports",
+    "channel_studio",
+    "colab",
 )
 # fmt: on
 

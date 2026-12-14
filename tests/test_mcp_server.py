@@ -446,6 +446,15 @@ STYLE_FROM_URL_TOOLS = {
     "rerun_template_from_url",
     "delete_template_from_url",
 }
+CHANNEL_STUDIO_TOOLS = {
+    "channel_studio_research_niches", "channel_studio_style_frame", "channel_studio_voice_samples",
+    "list_channel_studios", "create_channel_studio", "get_channel_studio", "generate_channel_studio_art",
+    "create_channel_studio_episode", "create_channel_studio_batch", "list_channel_studio_episodes",
+    "approve_channel_studio_episode", "generate_channel_studio_packaging", "edit_channel_studio_thumbnail_region",
+}  # fmt: skip
+COLAB_TOOLS = {
+    "colab_status", "list_colab_models", "run_colab_comfyui_image", "colab_usage", "colab_disconnect_session",
+}  # fmt: skip
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -490,6 +499,8 @@ TOOLS = (
     | STORYBOARD_TOOLS
     | CLIP_SOURCING_TOOLS
     | STYLE_FROM_URL_TOOLS
+    | CHANNEL_STUDIO_TOOLS
+    | COLAB_TOOLS
 )
 
 

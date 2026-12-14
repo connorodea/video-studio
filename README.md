@@ -191,6 +191,8 @@ uv run video-studio music-videos list --json              # beat-synced & ASR ly
 uv run video-studio gdrive watches list --json            # Google Drive watched-folder automation (drive.file scope only): authorize-url | connections | watches | items
 uv run video-studio characters list --json                # consistent characters: train once and reuse across jobs (VS-14 rigs, doodle, consented photos)
 uv run video-studio photo-effects presets --json          # photo-to-effect clips from one image or character (Ken Burns, push/pull, pan, parallax, noir)
+uv run video-studio channel-studio list --json            # faceless YouTube channel factory: wizard, channel brains, drift-QA episodes, batches, packaging, art
+uv run video-studio colab status --json                   # owner-only Google Colab GPU compute (VS_COLAB_ENABLED, commercial open models + Blender Cycles OptiX)
 uv run video-studio scripts create "How tides work"       # generate a script without starting a job
 uv run video-studio public-tools catalog --json           # free public tools: script, hooks, 9:16 safe-zone, SRT/VTT converter & saved artifacts
 uv run video-studio estimate "How tides work" --json      # dry-run quota, duration and cost estimate

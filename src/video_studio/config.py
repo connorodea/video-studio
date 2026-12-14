@@ -365,6 +365,16 @@ class Settings(BaseSettings):
     studio_animation_timeout_s: int = Field(default=3600, ge=60, le=14400)
     studio_whisper_model: str = ""  # empty = upload_whisper_model; a request may choose another size
     studio_max_clips: int = Field(default=10, ge=1, le=10)
+    # Channel Studio (faceless channel factory): style-drift QA defaults.
+    channel_studio_default_drift_threshold: float = Field(default=0.72, ge=0.0, le=1.0)
+    channel_studio_max_scene_retries: int = Field(default=2, ge=0, le=5)
+    # Owner/internal-only Google Colab GPU compute backend (NEVER a multi-tenant serving backend for paying customers).
+    colab_enabled: bool = False
+    colab_owner_tenant_ids: frozenset[UUID] = Field(default_factory=frozenset)
+    colab_mcp_url: str = ""
+    colab_default_gpu: Literal["T4", "L4", "A100", "H100"] = "L4"
+    colab_max_compute_units_per_job: float = Field(default=50.0, gt=0, le=1000.0)
+    colab_auto_disconnect: bool = True
     render_timeout_s: int = 900
     render_threads: int = 2
     max_retries: int = 3

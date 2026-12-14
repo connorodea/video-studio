@@ -5357,3 +5357,216 @@ Responses: `200` — `video/mp4`; `401` — unauthorized; `404` — unknown job,
 Delete a Style-from-URL job and purge its cached stage, preview, and scratch artifacts.
 
 Responses: `200` — deleted Style-from-URL job summary; `401` — unauthorized; `404` — unknown or cross-tenant job.
+
+
+## Channel Studio (faceless channel factory)
+
+Tenant-scoped faceless YouTube channel factory extending `ChannelProfile` and `StyleBible` with a persistent Channel Brain (style frame + perceptual fingerprint, narrator voice, consistent character, 5-beat script template, packaging rules), setup wizard, autonomous episode pipeline with style-drift QA and self-review, multi-topic batches, phone-size thumbnail legibility checks, region-targeted edits, and channel art. Cross-tenant lookups always return `404`.
+
+### `POST /v1/channel-studio/wizard/research-niches`
+
+Rank 1–10 candidate faceless channel niches by outlier multiplier, search volume estimate, demand trend, and evergreen suitability, returning episode ideas for each.
+
+Responses: `200` — ranked candidate niches and `recommended_niche`; `422` — invalid input.
+
+### `POST /v1/channel-studio/wizard/style-frame`
+
+Generate a canonical PNG style frame image from a look prompt and derive its `StyleBible` and perceptual fingerprint for style-drift QA.
+
+Responses: `201` — style frame metadata (`style_frame_id`, `sha256`, `style_bible`, `style_features`, `download_url`); `422` — invalid input.
+
+### `GET /v1/channel-studio/wizard/style-frames/{frame_id}`
+
+Download a tenant-staged wizard style frame PNG.
+
+Responses: `200` — `image/png`; `404` — unknown or cross-tenant frame id.
+
+### `POST /v1/channel-studio/wizard/voice-samples`
+
+Generate 2 contrasting narrator voice samples (default `calm` and `playful`) as playable WAVs for auditioning.
+
+Responses: `201` — two sample descriptors with `sample_id`, `voice_id`, `style`, `duration_ms`, and `download_url`.
+
+### `GET /v1/channel-studio/wizard/voice-samples/{sample_id}`
+
+Download a tenant-staged wizard narrator voice sample WAV.
+
+Responses: `200` — `audio/wav`; `404` — unknown or cross-tenant sample id.
+
+### `POST /v1/channel-studio/channels`
+
+Create a tenant-scoped Channel Studio brain (and sync a versioned `ChannelProfile` + `StyleBible`). Multiple independent channels per tenant are supported.
+
+Responses: `201` — channel brain object; `404` — unknown `style_frame_id` or `character_id`; `409` — duplicate slug; `422` — invalid fields.
+
+### `GET /v1/channel-studio/channels`
+
+List this tenant's Channel Studio brains, newest first.
+
+Responses: `200` — array of channel brain objects.
+
+### `GET /v1/channel-studio/channels/{channel_id}`
+
+Fetch one tenant-owned Channel Studio brain.
+
+Responses: `200` — channel brain object; `404` — unknown or cross-tenant channel id.
+
+### `PATCH /v1/channel-studio/channels/{channel_id}`
+
+Update a Channel Studio brain's look, voice, script template, packaging rules, cadence, or drift-QA thresholds.
+
+Responses: `200` — updated channel brain; `404` — unknown or cross-tenant channel id.
+
+### `DELETE /v1/channel-studio/channels/{channel_id}`
+
+Delete a tenant-owned Channel Studio brain and its stored channel assets.
+
+Responses: `200` — `{"id": "<channel_id>", "deleted": true}`; `404` — unknown or cross-tenant channel id.
+
+### `GET /v1/channel-studio/channels/{channel_id}/style-frame`
+
+Download the channel's canonical style frame PNG.
+
+Responses: `200` — `image/png`; `404` — unknown or cross-tenant channel id.
+
+### `POST /v1/channel-studio/channels/{channel_id}/art`
+
+Generate a channel profile picture (`800x800`) and YouTube channel banner (`2560x1440` with `1546x423` safe zone) in the channel's style.
+
+Responses: `201` — profile and banner art metadata and download URLs; `404` — unknown or cross-tenant channel id.
+
+### `GET /v1/channel-studio/channels/{channel_id}/art/{kind}`
+
+Download generated channel art (`kind` = `profile` or `banner`).
+
+Responses: `200` — `image/png`; `404` — unknown channel or art not generated yet.
+
+### `POST /v1/channel-studio/channels/{channel_id}/episodes`
+
+Produce one episode inheriting the Channel Brain: writes a 9-stage agent task list, generates a beat-structured script (default 5 beats), renders scene frames, runs style-drift QA with bounded budget-ledgered regeneration, runs a self-review redo of one weakest scene, synthesizes narration + SRT/VTT captions, stitches a verified playable MP4 via `video_studio.render`, and pauses at the human approval gate (`publish_authorized=false`).
+
+Responses: `201` — episode object including `task_list`, `qa_report`, `self_review`, `budget_ledger`, and `render_verify`; `404` — unknown channel id.
+
+### `POST /v1/channel-studio/channels/{channel_id}/batches`
+
+Produce 1–25 episodes from a topic list in one request, all inheriting the channel brain.
+
+Responses: `201` — batch object with created `episodes`; `404` — unknown channel id; `422` — invalid topic count.
+
+### `GET /v1/channel-studio/episodes`
+
+List this tenant's Channel Studio episodes (optional `channel_id` filter).
+
+Responses: `200` — array of episode objects.
+
+### `GET /v1/channel-studio/episodes/{episode_id}`
+
+Fetch one tenant-owned episode with its full task list, QA report, self-review, budget ledger, and packaging.
+
+Responses: `200` — episode object; `404` — unknown or cross-tenant episode id.
+
+### `GET /v1/channel-studio/episodes/{episode_id}/files/{filename}`
+
+Download an episode artifact (`output.mp4`, `captions.srt`, `captions.vtt`, `verify.json`, `qa_report.json`, `scene_01.png`, `thumb_0.png`, etc.).
+
+Responses: `200` — artifact bytes; `404` — unknown or cross-tenant episode or file.
+
+### `POST /v1/channel-studio/episodes/{episode_id}/approve`
+
+Human approval gate before publishing: sets `approval_status="approved"` and `publish_authorized=true`.
+
+Responses: `200` — updated episode; `404` — unknown or cross-tenant episode id.
+
+### `POST /v1/channel-studio/episodes/{episode_id}/reject`
+
+Reject an episode before publishing: sets `approval_status="rejected"` and `publish_authorized=false`.
+
+Responses: `200` — updated episode; `404` — unknown or cross-tenant episode id.
+
+### `POST /v1/channel-studio/episodes/{episode_id}/packaging`
+
+Generate 3 distinct character-consistent thumbnail concepts (`1280x720`), 4 title ideas, phone-size previews (`168x94` and `320x180`), and phone-size legibility scores.
+
+Responses: `201` — packaging bundle with `recommended_thumbnail_index` and per-thumbnail `legibility` scores; `404` — unknown episode id.
+
+### `POST /v1/channel-studio/episodes/{episode_id}/packaging/edit-region`
+
+Apply a region-targeted mask/inpaint edit (`brighten`, `darken`, `saturate`, `glow`, or `inpaint`) to one episode thumbnail while leaving pixels outside the mask untouched, and re-score legibility.
+
+Responses: `200` — edit receipt (`outside_mask_max_diff`, `legibility_before`, `legibility_after`) and updated thumbnail; `404` — unknown episode id; `422` — invalid region or index.
+
+### `POST /v1/channel-studio/thumbnails/legibility`
+
+Score any base64-encoded PNG/JPEG thumbnail at phone sizes (`168x94` and `320x180`) for contrast, text size, and subject prominence.
+
+Responses: `200` — legibility score report (`overall_score`, `passed`, `at_168x94`, `at_320x180`, `issues`); `422` — invalid image payload.
+
+### `GET /v1/channel-studio/batches`
+
+List this tenant's Channel Studio batches (optional `channel_id` filter).
+
+Responses: `200` — array of batch objects.
+
+### `GET /v1/channel-studio/batches/{batch_id}`
+
+Fetch one tenant-owned Channel Studio batch.
+
+Responses: `200` — batch object; `404` — unknown or cross-tenant batch id.
+
+## Colab GPU Compute (owner/internal use only)
+
+Owner-only compute backend for heavy ComfyUI open-model generation and headless Blender Cycles OptiX 3D rendering on the owner's Google Colab GPU (`googlecolab/colab-mcp`). Hard-gated behind `VS_COLAB_ENABLED` (default `false`) and optional `VS_COLAB_OWNER_TENANT_IDS`. Consumer Colab is strictly for owner production/R&D and must never serve paying customers.
+
+### `GET /v1/colab/status`
+
+Report whether `VS_COLAB_ENABLED` is active, owner authorization status, policy notice, default GPU tier, and session hygiene defaults.
+
+Responses: `200` — Colab status object.
+
+### `GET /v1/colab/models`
+
+List verified commercially-licensed open models permitted on Colab (`flux.1-schnell`, `wan-2.1-*`, `wan-2.2-ti2v-5b`, `ltx-video-2b`, `real-esrgan-x4`, `blender-cycles-optix`) with SPDX license metadata and forbidden non-commercial examples.
+
+Responses: `200` — commercial model catalog.
+
+### `GET /v1/colab/usage`
+
+Summarize Colab GPU compute units burned, approximate USD equivalent, job counts by GPU tier, and active undisconnected session count.
+
+Responses: `200` — usage summary.
+
+### `GET /v1/colab/jobs`
+
+List this tenant's Colab GPU compute jobs, newest first.
+
+Responses: `200` — array of Colab job records.
+
+### `GET /v1/colab/jobs/{job_id}`
+
+Fetch one tenant-owned Colab GPU compute job including license receipt and session hygiene status.
+
+Responses: `200` — Colab job record; `404` — unknown or cross-tenant job id.
+
+### `POST /v1/colab/jobs/comfyui-image`
+
+Run a verified commercial open-model ComfyUI image workflow (default `flux.1-schnell`, Apache-2.0) on owner Colab GPU with automatic runtime disconnect/delete after execution.
+
+Responses: `201` — completed job record; `403` — non-owner tenant; `422` — non-commercial or unverified model/node rejected; `503` — `VS_COLAB_ENABLED` is off.
+
+### `POST /v1/colab/jobs/comfyui-video`
+
+Run a verified commercial open-model ComfyUI video workflow (default `wan-2.2-ti2v-5b`, Apache-2.0) on owner Colab GPU with automatic runtime disconnect/delete.
+
+Responses: `201` — completed job record; `403` — non-owner tenant; `422` — non-commercial or unverified model/node rejected; `503` — `VS_COLAB_ENABLED` is off.
+
+### `POST /v1/colab/jobs/blender-render`
+
+Run a reproducible headless Blender Cycles OptiX 3D scene script on owner Colab GPU with staged checkpoints and automatic runtime disconnect/delete.
+
+Responses: `201` — completed job record; `403` — non-owner tenant; `422` — invalid script; `503` — `VS_COLAB_ENABLED` is off.
+
+### `POST /v1/colab/sessions/{session_id}/disconnect`
+
+Manually disconnect and delete a Colab GPU runtime session and mark matching jobs cleaned.
+
+Responses: `200` — disconnect confirmation; `403` — non-owner tenant; `422` — invalid session id; `503` — `VS_COLAB_ENABLED` is off.

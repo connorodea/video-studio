@@ -3539,9 +3539,11 @@ from video_studio.budget_api import router as _budget_router  # noqa: E402
 from video_studio.caption_api import router as _caption_router  # noqa: E402
 from video_studio.catalog_api import router as _catalog_router  # noqa: E402
 from video_studio.channel_api import router as _channel_router  # noqa: E402
+from video_studio.channel_studio_api import router as _channel_studio_router  # noqa: E402
 from video_studio.characters_api import router as _characters_router  # noqa: E402
 from video_studio.clip_sourcing_api import router as _clip_sourcing_router  # noqa: E402
 from video_studio.clips_api import router as _clips_router  # noqa: E402
+from video_studio.colab_compute_api import router as _colab_compute_router  # noqa: E402
 from video_studio.commissioning_api import router as _commissioning_router  # noqa: E402
 from video_studio.creative_batch_api import router as _creative_batch_router  # noqa: E402
 from video_studio.creative_element_api import router as _creative_element_router  # noqa: E402
@@ -3676,6 +3678,8 @@ app.include_router(_transcript_cuts_router())
 app.include_router(_demo_capture_router)
 app.include_router(_gallery_router)
 app.include_router(_intel_router)
+app.include_router(_channel_studio_router)
+app.include_router(_colab_compute_router)
 app.include_router(_public_tools_router())
 app.include_router(_longform_router)
 app.include_router(_self_avatars_router)
