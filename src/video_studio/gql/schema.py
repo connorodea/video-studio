@@ -21,6 +21,7 @@ SLICES = (
     "dialogues",
     "motion_graphics",
     "intel",
+    "storyboards",
 )
 
 

@@ -287,6 +287,21 @@ INTEL_TOOLS = {
     "inspect_reference_video",
     "get_research_quota",
 }
+STORYBOARD_TOOLS = {
+    "get_storyboard_schema",
+    "create_storyboard",
+    "draft_storyboard",
+    "import_storyboard",
+    "list_storyboards",
+    "get_storyboard",
+    "update_storyboard",
+    "delete_storyboard",
+    "validate_storyboard",
+    "approve_storyboard",
+    "compile_storyboard",
+    "render_storyboard",
+    "export_storyboard",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -318,6 +333,7 @@ TOOLS = (
     | GALLERY_TOOLS
     | INTEGRATION_TOOLS
     | INTEL_TOOLS
+    | STORYBOARD_TOOLS
 )
 
 

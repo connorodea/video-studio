@@ -3478,6 +3478,7 @@ from video_studio.scorecard_api import router as _scorecard_router  # noqa: E402
 from video_studio.serve_api import router as _serve_router  # noqa: E402
 from video_studio.social_api import router as _social_router  # noqa: E402
 from video_studio.spend_api import router as _spend_router  # noqa: E402
+from video_studio.storyboard_api import router as _storyboard_router  # noqa: E402
 from video_studio.studio.drive_put import router as _drive_put_router  # noqa: E402
 from video_studio.studio_api import router as _studio_router  # noqa: E402
 from video_studio.studio_workflow_api import router as _studio_workflow_router  # noqa: E402
@@ -3505,6 +3506,7 @@ app.include_router(_creative_render_router)
 app.include_router(_custom_templates_router)
 app.include_router(_render_spec_router)
 app.include_router(_render_template_router)
+app.include_router(_storyboard_router)
 app.include_router(_scene_editor_router)
 app.include_router(_serve_router)
 app.include_router(_ingest_transforms_router)

@@ -35,6 +35,7 @@ from video_studio import (
     creative_element_api,
     creative_render_api,
     draft_api,
+    storyboard_api,
     studio_api,
     upload_api,
 )
@@ -116,6 +117,31 @@ class CreateJob(_Params):
 
 class Nothing(_Params):
     pass
+
+
+class DraftStoryboard(_Params):
+    title: str = Field(min_length=1, max_length=200)
+    brief: str | None = Field(default=None, min_length=3, max_length=5000)
+    script: str | None = Field(default=None, min_length=20, max_length=5000)
+    target_duration_ms: int | None = Field(default=None, ge=1000, le=1_800_000)
+    speaker: str = Field(default="Narrator", min_length=1, max_length=120)
+    caption_style: str = Field(default="bounce", min_length=1, max_length=64)
+    music_bpm: float = Field(default=116.0, ge=40.0, le=240.0)
+    duck_to_pct: float = Field(default=25.0, ge=0.0, le=100.0)
+
+
+class StoryboardRef(_Params):
+    storyboard_id: uuid.UUID
+
+
+class ListStoryboards(_Params):
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+class CompileStoryboard(_Params):
+    storyboard_id: uuid.UUID
+    seed: int = Field(default=0, ge=0, le=2**31 - 1)
+    narration_mode: Literal["espeak", "tone", "silent"] = "espeak"
 
 
 class WriteScript(_Params):
@@ -1011,6 +1037,39 @@ def _get_studio_capabilities(c: Context, _p: Nothing) -> dict:
     return studio_api.capabilities(c.tenant_id, c.db)
 
 
+def _draft_storyboard(c: Context, p: DraftStoryboard) -> dict:
+    req = storyboard_api.StoryboardDraftRequest(**p.model_dump())
+    return storyboard_api.draft_storyboard(req, c.tenant_id, c.db).model_dump(mode="json")
+
+
+def _list_storyboards(c: Context, p: ListStoryboards) -> list[dict]:
+    return [item.model_dump(mode="json") for item in storyboard_api.list_storyboards(c.tenant_id, c.db, limit=p.limit)]
+
+
+def _get_storyboard(c: Context, p: StoryboardRef) -> dict:
+    return storyboard_api.get_storyboard(p.storyboard_id, c.tenant_id, c.db).model_dump(mode="json")
+
+
+def _validate_storyboard(c: Context, p: StoryboardRef) -> dict:
+    return storyboard_api.validate_stored_storyboard(p.storyboard_id, c.tenant_id, c.db).model_dump(mode="json")
+
+
+def _compile_storyboard(c: Context, p: CompileStoryboard) -> dict:
+    req = storyboard_api.StoryboardCompileRequest(seed=p.seed, narration_mode=p.narration_mode)
+    return storyboard_api.compile_storyboard_route(p.storyboard_id, c.tenant_id, c.db, body=req).model_dump(mode="json")
+
+
+def _render_storyboard(c: Context, p: CompileStoryboard) -> dict:
+    req = storyboard_api.StoryboardCompileRequest(seed=p.seed, narration_mode=p.narration_mode)
+    return storyboard_api.render_storyboard_route(
+        p.storyboard_id,
+        c.tenant_id,
+        c.db,
+        body=req,
+        idempotency_key=c.idempotency_key,
+    ).model_dump(mode="json")
+
+
 @dataclass(frozen=True)
 class Tool:
     name: str
@@ -1336,6 +1395,46 @@ _TOOLS = (
         ProjectRef,
         _delete_project,
         needs_grant=True,
+    ),
+    Tool(
+        "draft_storyboard",
+        "Draft a scene-by-scene Storyboard / Production Timeline from a brief or script (draft tier, zero paid "
+        "model calls). Starts in awaiting_approval status so a human reviews and approves before compile/render.",
+        DraftStoryboard,
+        _draft_storyboard,
+    ),
+    Tool(
+        "list_storyboards",
+        "List this workspace's saved storyboards and their approval status.",
+        ListStoryboards,
+        _list_storyboards,
+    ),
+    Tool(
+        "get_storyboard",
+        "Inspect one saved storyboard, its scenes, approval status, and compiled RenderSpec if present.",
+        StoryboardRef,
+        _get_storyboard,
+    ),
+    Tool(
+        "validate_storyboard",
+        "Validate a saved storyboard against schema, safe zones, speaker consistency, consent, and tenant assets.",
+        StoryboardRef,
+        _validate_storyboard,
+    ),
+    Tool(
+        "compile_storyboard",
+        "Compile an approved storyboard into a deterministic RenderSpec v1. Requires explicit human approval.",
+        CompileStoryboard,
+        _compile_storyboard,
+        always_ask=True,
+    ),
+    Tool(
+        "render_storyboard",
+        "Compile an approved storyboard and enqueue a RenderSpec v1 render job. Requires explicit human approval.",
+        CompileStoryboard,
+        _render_storyboard,
+        paid=True,
+        always_ask=True,
     ),
 )
 TOOLS = tuple(sorted(_TOOLS, key=lambda t: t.name))

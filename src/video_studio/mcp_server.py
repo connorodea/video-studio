@@ -4172,6 +4172,151 @@ def build_server(
         """Inspect this tenant's daily YouTube Data API quota usage and key source (GET /v1/intel/quota)."""
         return make_client().intel_quota()
 
+    # ---------- Storyboard / Production Timeline ----------
+
+    @server.tool()
+    def get_storyboard_schema() -> dict:
+        """Return the published Draft 2020-12 JSON Schema for Storyboard v1 (GET /v1/schemas/storyboard/1)."""
+        return make_client().storyboard_schema()
+
+    @server.tool()
+    def create_storyboard(spec: dict) -> dict:
+        """Create a validated Storyboard v1 planning document (POST /v1/storyboards; starts awaiting_approval)."""
+        return make_client().storyboard_create(spec)
+
+    @server.tool()
+    def draft_storyboard(
+        title: Annotated[str, Field(min_length=1, max_length=200)],
+        brief: Annotated[str | None, Field(min_length=3, max_length=5000)] = None,
+        script: Annotated[str | None, Field(min_length=20, max_length=5000)] = None,
+        canvas: list[int] | None = None,
+        fps: Annotated[int, Field(ge=12, le=60)] = 30,
+        target_duration_ms: Annotated[int | None, Field(ge=1000, le=1_800_000)] = None,
+        speaker: Annotated[str, Field(min_length=1, max_length=120)] = "Narrator",
+        caption_style: Annotated[str, Field(min_length=1, max_length=64)] = "bounce",
+        music_bpm: Annotated[float, Field(ge=40.0, le=240.0)] = 116.0,
+        duck_to_pct: Annotated[float, Field(ge=0.0, le=100.0)] = 25.0,
+    ) -> dict:
+        """Draft a scene-by-scene Storyboard from a brief or script (POST /v1/storyboards/draft; zero paid calls)."""
+        return make_client().storyboard_draft(
+            title=title,
+            brief=brief,
+            script=script,
+            canvas=canvas,
+            fps=fps,
+            target_duration_ms=target_duration_ms,
+            speaker=speaker,
+            caption_style=caption_style,
+            music_bpm=music_bpm,
+            duck_to_pct=duck_to_pct,
+        )
+
+    @server.tool()
+    def import_storyboard(
+        content: Annotated[str, Field(min_length=10)],
+        fmt: Literal["md", "csv"] = "md",
+        title: Annotated[str | None, Field(min_length=1, max_length=200)] = None,
+        canvas: list[int] | None = None,
+        fps: Annotated[int, Field(ge=12, le=60)] = 30,
+        dry_run: bool = False,
+    ) -> dict:
+        """Import a 7-column Markdown or CSV production table into a Storyboard (POST /v1/storyboards/import)."""
+        return make_client().storyboard_import(
+            content,
+            fmt=fmt,
+            title=title,
+            canvas=canvas,
+            fps=fps,
+            dry_run=dry_run,
+        )
+
+    @server.tool()
+    def list_storyboards(limit: Annotated[int, Field(ge=1, le=100)] = 50) -> list[dict]:
+        """List saved storyboards for this tenant (GET /v1/storyboards)."""
+        return make_client().storyboard_list(limit=limit)
+
+    @server.tool()
+    def get_storyboard(storyboard_id: str) -> dict:
+        """Inspect one saved storyboard, scenes, approval state, and compiled RenderSpec (GET /v1/storyboards/{id})."""
+        return make_client().storyboard_get(_validate_uuid(storyboard_id, "storyboard_id"))
+
+    @server.tool()
+    def update_storyboard(storyboard_id: str, patch: dict) -> dict:
+        """Update an owned storyboard (PATCH /v1/storyboards/{id}; resets approval on content change)."""
+        return make_client().storyboard_update(_validate_uuid(storyboard_id, "storyboard_id"), patch)
+
+    @server.tool()
+    def delete_storyboard(storyboard_id: str) -> dict:
+        """Delete an owned storyboard (DELETE /v1/storyboards/{id})."""
+        sid = _validate_uuid(storyboard_id, "storyboard_id")
+        make_client().storyboard_delete(sid)
+        return {"deleted": True, "storyboard_id": sid}
+
+    @server.tool()
+    def validate_storyboard(
+        storyboard_id: str | None = None,
+        spec: dict | None = None,
+    ) -> dict:
+        """Validate a stored storyboard ID or inline storyboard JSON with RFC 6901 JSON-pointer errors."""
+        if storyboard_id is not None:
+            return make_client().storyboard_validate(_validate_uuid(storyboard_id, "storyboard_id"))
+        if spec is not None:
+            return make_client().storyboard_validate_payload(spec)
+        raise ValueError("provide either storyboard_id or spec")
+
+    @server.tool()
+    def approve_storyboard(
+        storyboard_id: str,
+        notes: Annotated[str, Field(max_length=2000)] = "",
+        content_hash: Annotated[str | None, Field(pattern=r"^[a-f0-9]{64}$")] = None,
+        approver: Annotated[str | None, Field(max_length=200)] = None,
+    ) -> dict:
+        """Approve a storyboard revision bound to its content_hash (POST /v1/storyboards/{id}/approve)."""
+        return make_client().storyboard_approve(
+            _validate_uuid(storyboard_id, "storyboard_id"),
+            notes=notes,
+            content_hash=content_hash,
+            approver=approver,
+        )
+
+    @server.tool()
+    def compile_storyboard(
+        storyboard_id: str,
+        seed: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0,
+        narration_mode: Literal["espeak", "tone", "silent"] = "espeak",
+    ) -> dict:
+        """Compile an approved storyboard into deterministic RenderSpec v1 (POST /v1/storyboards/{id}/compile)."""
+        return make_client().storyboard_compile(
+            _validate_uuid(storyboard_id, "storyboard_id"),
+            seed=seed,
+            narration_mode=narration_mode,
+        )
+
+    @server.tool()
+    def render_storyboard(
+        storyboard_id: str,
+        seed: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0,
+        narration_mode: Literal["espeak", "tone", "silent"] = "espeak",
+        idempotency_key: Annotated[str | None, Field(max_length=128)] = None,
+    ) -> dict:
+        """Compile an approved storyboard and enqueue a RenderSpec v1 job (POST /v1/storyboards/{id}/render)."""
+        return make_client().storyboard_render(
+            _validate_uuid(storyboard_id, "storyboard_id"),
+            seed=seed,
+            narration_mode=narration_mode,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def export_storyboard(
+        storyboard_id: str,
+        fmt: Literal["md", "csv", "json"] = "md",
+    ) -> dict:
+        """Export a storyboard as a 7-column Markdown table, CSV, or JSON (GET /v1/storyboards/{id}/export)."""
+        sid = _validate_uuid(storyboard_id, "storyboard_id")
+        content = make_client().storyboard_export(sid, fmt=fmt)
+        return {"storyboard_id": sid, "format": fmt, "content": content}
+
     return server
 
 

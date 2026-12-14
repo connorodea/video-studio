@@ -2022,3 +2022,26 @@ video-studio intel youtube-key clear --yes --json
 - Every command calls the live HTTP API via `Client` (no local DB shortcuts), supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with semantic non-zero codes on error.
 - Every suggested topic includes explicit `source` attribution (`provider`, `license_type`, `video_id`, `video_url`, `channel_title`, `views`, `outlier_score`, `views_per_sub`).
 - Saved trend and outlier reports are strictly tenant-isolated (another tenant's key receives `404` / exit code `4`) and expire after 30 days per YouTube API Services policy.
+
+## Storyboard / Production Timeline (`video-studio storyboard`)
+
+Plan every component of a video before rendering (scenes, timecodes, speaker-attributed dialogue, visual assets/layout/crop/motion, typed overlays, caption style, music bed ducking & absolute-timed SFX, and transitions), import/export the 7-column Markdown or CSV scene table, validate with RFC 6901 JSON pointers, approve revisions bound to `content_hash`, and deterministically compile or render via `RenderSpec v1` over `/v1/storyboards`:
+
+```bash
+video-studio storyboard schema [-o storyboard-schema.json] --json
+video-studio storyboard create ./storyboard.json --json
+video-studio storyboard draft --title "Solis Mini Launch" --brief "Pocket solar lantern for dark trails." --json
+video-studio storyboard import ./storyboard.md [-f md|csv] [--dry-run] --json
+video-studio storyboard list [--limit 50] --json
+video-studio storyboard show <storyboard_id> --json
+video-studio storyboard validate <storyboard_id> --json
+video-studio storyboard validate --file ./storyboard.json --json
+video-studio storyboard approve <storyboard_id> [--hash <sha256>] [--notes "LGTM"] --yes --json
+video-studio storyboard compile <storyboard_id> [--seed 0] [-o render-spec.json] --json
+video-studio storyboard render <storyboard_id> [--seed 0] --yes --json
+video-studio storyboard export <storyboard_id> [-f md|csv|json] [-o storyboard.md] --json
+video-studio storyboard delete <storyboard_id> --yes --json
+```
+
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits non-zero on error (`validate` exits `7` when invalid).
+- `compile` and `render` require prior human approval on the current `content_hash` (`409` otherwise). Cross-tenant IDs always return `404` (exit code `4`). Details: [docs/STORYBOARD.md](STORYBOARD.md).

@@ -4330,3 +4330,87 @@ Responses: `200` — `ResearchQuota`; `401` — unauthorized.
 Store a tenant-owned YouTube Data API v3 key (sealed at rest with AES-256-GCM bound to the tenant UUID), or pass `{"api_key": null}` to clear it. The key is never returned or logged.
 
 Responses: `204` — stored or cleared; `401` — unauthorized; `422` — invalid key format; `503` — key could not be sealed.
+
+### `GET /v1/schemas/storyboard/1`
+
+Return the published Draft 2020-12 JSON Schema for Storyboard v1 (`schema_version: "1"`).
+
+Responses: `200` — JSON Schema object; `401` — unauthorized.
+
+### `POST /v1/storyboards/validate`
+
+Statelessly validate an untrusted Storyboard v1 JSON payload against schema, scene continuity, target duration, safe zones, speaker consistency, real-person consent attestation, and tenant asset/rights checks, returning every error with an RFC 6901 JSON pointer.
+
+Responses: `200` — `StoryboardValidationResult`; `401` — unauthorized; `413` — payload exceeds 256 KiB.
+
+### `POST /v1/storyboards/draft`
+
+Draft a scene-by-scene Storyboard v1 from a `brief` or `script` using deterministic offline planning (zero paid model calls). Created in `awaiting_approval` status.
+
+Responses: `201` — `StoryboardOut`; `401` — unauthorized; `422` — invalid input; `429` — tenant storyboard limit reached.
+
+### `POST /v1/storyboards/import`
+
+Parse a 7-column Markdown (`md`) or CSV (`csv`) production table into a validated Storyboard v1 (supports `dry_run: true`).
+
+Responses: `201` — `StoryboardOut` (or dry-run preview); `401` — unauthorized; `422` — malformed table or validation error.
+
+### `POST /v1/storyboards`
+
+Create a validated Storyboard v1 planning document owned by the authenticated tenant (starts `awaiting_approval`).
+
+Responses: `201` — `StoryboardOut`; `401` — unauthorized; `404` — referenced upload/asset/media not found; `409` — digest mismatch; `422` — validation error; `429` — tenant storyboard limit reached.
+
+### `GET /v1/storyboards`
+
+List this tenant's saved storyboards, newest first (`limit` 1..100, default 50).
+
+Responses: `200` — array of `StoryboardOut`; `401` — unauthorized.
+
+### `GET /v1/storyboards/{storyboard_id}`
+
+Inspect one owned storyboard, its approval state, scenes, and compiled `RenderSpec v1` if present.
+
+Responses: `200` — `StoryboardOut`; `401` — unauthorized; `404` — unknown or cross-tenant storyboard.
+
+### `PATCH /v1/storyboards/{storyboard_id}`
+
+Update an owned storyboard; any content change increments `revision` and resets approval to `awaiting_approval`.
+
+Responses: `200` — `StoryboardOut`; `401` — unauthorized; `404` — unknown or cross-tenant storyboard; `422` — validation error.
+
+### `DELETE /v1/storyboards/{storyboard_id}`
+
+Delete an owned storyboard.
+
+Responses: `204` — deleted; `401` — unauthorized; `404` — unknown or cross-tenant storyboard.
+
+### `POST /v1/storyboards/{storyboard_id}/validate`
+
+Validate a stored storyboard against schema, semantics, safe zones, speaker/consent rules, and live tenant assets.
+
+Responses: `200` — `StoryboardValidationResult`; `401` — unauthorized; `404` — unknown or cross-tenant storyboard.
+
+### `POST /v1/storyboards/{storyboard_id}/approve`
+
+Approve the current storyboard revision (optionally bound to `content_hash`), unlocking compile and render.
+
+Responses: `200` — `StoryboardOut`; `401` — unauthorized; `404` — unknown or cross-tenant storyboard; `409` — `content_hash` mismatch; `422` — storyboard currently fails validation.
+
+### `POST /v1/storyboards/{storyboard_id}/compile`
+
+Deterministically compile an approved storyboard into a validated `RenderSpec v1`.
+
+Responses: `200` — `StoryboardCompileOut`; `401` — unauthorized; `404` — unknown or cross-tenant storyboard; `409` — storyboard not approved for current revision; `422` — compilation or `RenderSpec` validation error.
+
+### `POST /v1/storyboards/{storyboard_id}/render`
+
+Compile an approved storyboard into `RenderSpec v1` and enqueue a deterministic `timeline_render` job (supports `Idempotency-Key`).
+
+Responses: `202` — `StoryboardRenderOut`; `401` — unauthorized; `404` — unknown or cross-tenant storyboard; `409` — not approved or idempotency conflict; `422` — validation error; `503` — storage unavailable.
+
+### `GET /v1/storyboards/{storyboard_id}/export`
+
+Export an owned storyboard as the 7-column Markdown table (`?format=md`), CSV (`?format=csv`), or JSON (`?format=json`).
+
+Responses: `200` — `text/markdown`, `text/csv`, or `application/json`; `401` — unauthorized; `404` — unknown or cross-tenant storyboard.
