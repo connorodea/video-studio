@@ -356,7 +356,10 @@ CINEMATIC_SHORT_SPEED = 1.08
 
 def is_short_form(template: Template) -> bool:
     """True for vertical (9:16) short-form templates without an extended narration ceiling."""
-    return template.canvas[1] > template.canvas[0] and template.director_max_narration_s is None
+    canvas = getattr(template, "canvas", None)
+    if not canvas:
+        return False
+    return canvas[1] > canvas[0] and getattr(template, "director_max_narration_s", None) is None
 
 
 def narration_speed(template: Template, *, speed_override: float | None = None) -> float:
