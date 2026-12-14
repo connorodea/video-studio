@@ -58,14 +58,21 @@ COMMAND_SECTIONS: dict[str, str] = {
     "gallery": "CREATE",
     "chart": "CREATE",
     "research": "CREATE",
+    "researched-scripts": "CREATE",
     "sources": "CREATE",
     "intel": "CREATE",
+    "opportunities": "CREATE",
     "scout": "CREATE",
     "commissioning": "CREATE",
     "production": "CREATE",
     "film": "CREATE",
     "demo-capture": "CREATE",
     "motion-graphics": "CREATE",
+    "public-tools": "CREATE",
+    "music-videos": "CREATE",
+    "avatars": "CREATE",
+    "self-avatars": "CREATE",
+    "longform": "CREATE",
     # EDIT
     "caption": "EDIT",
     "broll": "EDIT",
@@ -122,14 +129,18 @@ COMMAND_SECTIONS: dict[str, str] = {
     "visual-styles": "ASSETS",
     "presets": "ASSETS",
     "brand-kits": "ASSETS",
+    "characters": "ASSETS",
+    "photo-effects": "STUDIO",
     "styles": "ASSETS",
     "style-bible": "ASSETS",
     "catalog": "ASSETS",
     "voicebox": "ASSETS",
+    "voice-studio": "ASSETS",
     # PUBLISH
     "publish": "PUBLISH",
     "publications": "PUBLISH",
     "destinations": "PUBLISH",
+    "gdrive": "PUBLISH",
     "social": "PUBLISH",
     "channels": "PUBLISH",
     "youtube": "PUBLISH",
@@ -137,6 +148,8 @@ COMMAND_SECTIONS: dict[str, str] = {
     "recommend": "PUBLISH",
     "stats": "PUBLISH",
     "post-analytics": "PUBLISH",
+    "youtube-analytics": "PUBLISH",
+    "retention-timeline": "PUBLISH",
     # ACCOUNT
     "signup": "ACCOUNT",
     "logout": "ACCOUNT",
@@ -254,6 +267,14 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
         "video-studio scene-editor list <job-id>                   # Inspect scenes, timings, and assets",
         "video-studio scene-editor list <job-id> --json            # Emit scene inventory as JSON",
     ),
+    "voice-studio design": (
+        'video-studio voice-studio design "Warm Narrator" --description "Warm calm British narrator" --json',
+    ),
+    "voice-studio clone": (
+        "video-studio voice-studio consent-phrase --speaker-name 'Alex Rivera' --json",
+        "video-studio voice-studio clone 'My Voice' --sample-upload-id <uuid> "
+        "--consent-upload-id <uuid> --consent-phrase-id <id> --account-holder --json",
+    ),
     "scene-editor reorder": (
         "video-studio scene-editor reorder <job-id> --order 2,0,1  # Reorder scenes into a new child job",
         "video-studio scene-editor reorder <job-id> --order 2,0,1 --wait --json",
@@ -281,6 +302,19 @@ _CURATED_EXAMPLES: dict[str, tuple[str, ...]] = {
     "sources verify-claims": ("video-studio sources verify-claims --claims-file claims.json --strict --json",),
     "sources check-originality": (
         'video-studio sources check-originality --title "Ocean currents" --script-file s.txt --channel <id> --json',
+    ),
+    "self-avatars create": (
+        'video-studio self-avatars create --name "My Studio Self" --account-holder "Alex Rivera" '
+        "--video me.mp4 --consent-recording consent.wav --confirm-self "
+        '--spoken-statement "I, Alex Rivera, consent to creating an AI avatar of myself from my own recording." '
+        '--rights-confirmation "I own this video recording and my likeness." --json',
+    ),
+    "self-avatars render": (
+        'video-studio self-avatars render <avatar-id> --title "Weekly Update" '
+        '--script "Welcome back to our weekly engineering recap." -o update.mp4 --yes --json',
+    ),
+    "self-avatars delete": (
+        "video-studio self-avatars delete <avatar-id> --yes --json  # Purge avatar, recordings, and all renders",
     ),
 }
 

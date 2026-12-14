@@ -381,6 +381,12 @@ the model to send that caption's present words.
 | `GET /v1/analytics/posts` | none | Per-post analytics across YouTube, TikTok, and Instagram are exposed via the CLI (`post-analytics stats`) and MCP (`get_post_analytics`). |
 | `GET /v1/analytics/posts/{publication_id}` | none | Single-publication analytics breakdown is exposed via the CLI (`post-analytics show`) and MCP (`get_publication_analytics`). |
 | `POST /v1/analytics/posts/sync` | none | Approval-gated live platform analytics sync is driven via the CLI (`post-analytics sync`) and MCP (`sync_post_analytics`). |
+| `GET /v1/analytics/youtube` | `list_youtube_analytics` | |
+| `GET /v1/analytics/youtube/summary` | `get_youtube_analytics_summary` | |
+| `GET /v1/analytics/youtube/definitions` | `get_youtube_analytics_definitions` | |
+| `GET /v1/analytics/youtube/jobs/{job_id}` | `get_youtube_job_analytics` | |
+| `GET /v1/analytics/youtube/records/{record_id}` | `get_youtube_analytics_record` | |
+| `POST /v1/analytics/youtube/ingest` | none | Approval-gated live YouTube Analytics API v2 ingestion is driven via the CLI (`youtube-analytics ingest`) and MCP (`ingest_youtube_analytics`). |
 | `GET /v1/experiments/{experiment_id}/publications` | none | Listing publications bound to an A/B experiment is exposed via the CLI (`post-analytics list-experiment`) and MCP (`list_experiment_publications`). |
 | `POST /v1/experiments/{experiment_id}/publications` | none | Binding a published post to an experiment variant is driven via the CLI (`post-analytics bind`) and MCP (`bind_experiment_publication`). |
 | `POST /v1/experiments/{experiment_id}/sync-analytics` | none | Syncing experiment variant metrics is approval-gated and driven via the CLI (`post-analytics sync-experiment`) and MCP (`sync_experiment_analytics`). |
@@ -399,6 +405,12 @@ the model to send that caption's present words.
 | `DELETE /v1/research/sources/{source_ref}` | none | Deleting a stored research source is exposed via the CLI (`sources delete`) and MCP (`delete_research_source`). |
 | `POST /v1/research/claims/verify` | none | Verifying claim-to-source links with excerpts and checksums is exposed via the CLI (`sources verify-claims`) and MCP (`verify_research_claims`). |
 | `POST /v1/research/originality/check` | none | Running channel-history repetition and verbatim source-copy originality checks is exposed via the CLI (`sources check-originality`) and MCP (`check_research_originality`). |
+| `POST /v1/researched-scripts/generate` | none | Generating cited researched scripts with scholarly sources, strict verification, and structure rubrics is exposed via the CLI (`researched-scripts generate`) and MCP (`generate_researched_script`). |
+| `POST /v1/researched-scripts/rubric` | none | Evaluating a researched script against a reference outline structure rubric is exposed via the CLI (`researched-scripts rubric`) and MCP (`evaluate_researched_script_rubric`). |
+| `GET /v1/researched-scripts` | none | Listing tenant researched script runs is exposed via the CLI (`researched-scripts list`) and MCP (`list_researched_scripts`). |
+| `GET /v1/researched-scripts/{run_id}` | none | Inspecting a tenant researched script run, its citations, and rubric is exposed via the CLI (`researched-scripts show`) and MCP (`get_researched_script`). |
+| `DELETE /v1/researched-scripts/{run_id}` | none | Deleting a tenant researched script run is exposed via the CLI (`researched-scripts delete`) and MCP (`delete_researched_script`). |
+| `POST /v1/researched-scripts/{run_id}/render` | none | Rendering a verified researched script run into a video job is exposed via the CLI (`researched-scripts render`) and MCP (`render_researched_script`). |
 | `GET /v1/dialogues/voices` | none | Listing valid speaker voices and presets for multi-speaker dialogue/news scripts is exposed via the CLI (`dialogues voices`) and MCP (`list_dialogue_voices`). |
 | `POST /v1/dialogues` | none | Creating a multi-speaker dialogue or source-cited AI news script is driven via the CLI (`dialogues create`) and MCP (`create_dialogue`). |
 | `GET /v1/dialogues` | none | Listing tenant dialogue and AI news scripts is exposed via the CLI (`dialogues list`) and MCP (`list_dialogues`). |
@@ -452,3 +464,143 @@ the model to send that caption's present words.
 | `GET /v1/intel/reference` | none | Inspecting a YouTube reference video's metadata and chapters is exposed via the CLI (`intel reference`) and MCP (`inspect_reference_video`). |
 | `GET /v1/intel/quota` | none | Reading daily YouTube Data API quota usage and key source is exposed via the CLI (`intel quota`) and MCP (`get_research_quota`). |
 | `PUT /v1/intel/youtube-key` | none | Storing or clearing a sealed tenant YouTube Data API key is credential management kept on the CLI (`intel youtube-key set` and `intel youtube-key clear`) and dashboard. |
+| `GET /v1/public-tools` | none | Listing zero-login free public tools is exposed via the CLI (`public-tools catalog`) and MCP (`list_public_tools`). |
+| `POST /v1/public-tools/script` | none | Generating a zero-login free script is exposed via the CLI (`public-tools script`) and MCP (`generate_public_script`). |
+| `POST /v1/public-tools/hooks` | none | Generating zero-login free hooks is exposed via the CLI (`public-tools hooks`) and MCP (`generate_public_hooks`). |
+| `POST /v1/public-tools/safe-zone/check` | none | Running the 9:16 safe-zone overlay checker is exposed via the CLI (`public-tools safe-zone`) and MCP (`check_public_safe_zones`). |
+| `POST /v1/public-tools/safe-zone/guide.png` | none | Binary PNG safe-zone guide download stays on the CLI (`public-tools safe-zone-guide`) and HTTP API. |
+| `POST /v1/public-tools/subtitles/convert` | none | Converting SRT/VTT/TXT subtitles is exposed via the CLI (`public-tools subtitles`) and MCP (`convert_public_subtitles`). |
+| `POST /v1/public-tools/artifacts` | none | Promoting a public-tool output into a tenant workspace artifact is exposed via the CLI (`public-tools artifacts save`) and MCP (`save_public_tool_artifact`). |
+| `GET /v1/public-tools/artifacts` | none | Listing saved tenant public-tool artifacts is exposed via the CLI (`public-tools artifacts list`) and MCP (`list_public_tool_artifacts`). |
+| `GET /v1/public-tools/artifacts/{artifact_id}` | none | Inspecting a tenant public-tool artifact is exposed via the CLI (`public-tools artifacts show`) and MCP (`get_public_tool_artifact`). |
+| `DELETE /v1/public-tools/artifacts/{artifact_id}` | none | Deleting a tenant public-tool artifact is exposed via the CLI (`public-tools artifacts delete`) and MCP (`delete_public_tool_artifact`). |
+| `GET /v1/music-videos/capabilities` | none | Inspecting librosa beat-sync and ASR lyric-sync music-video capabilities is exposed via the CLI (`music-videos capabilities`) and MCP (`music_video_capabilities`). |
+| `GET /v1/music-videos` | none | Listing tenant music-video projects is exposed via the CLI (`music-videos list`) and MCP (`list_music_videos`). |
+| `POST /v1/music-videos` | none | Creating a rights-attested beat-synced music-video project is driven via the CLI (`music-videos create`) and MCP (`create_music_video`). |
+| `GET /v1/music-videos/{music_video_id}` | none | Inspecting one tenant music-video project is exposed via the CLI (`music-videos show`) and MCP (`get_music_video`). |
+| `PATCH /v1/music-videos/{music_video_id}` | none | Updating music-video beat/caption options is driven via the CLI (`music-videos update`) and MCP (`update_music_video`). |
+| `DELETE /v1/music-videos/{music_video_id}` | none | Deleting a tenant music-video project is driven via the CLI (`music-videos delete`) and MCP (`delete_music_video`). |
+| `POST /v1/music-videos/{music_video_id}/analyze` | none | Running librosa beat detection and beat-aligned cut planning is driven via the CLI (`music-videos analyze`) and MCP (`analyze_music_video`). |
+| `POST /v1/music-videos/{music_video_id}/sync-lyrics` | none | Running ASR word-level lyric transcription is driven via the CLI (`music-videos sync-lyrics`) and MCP (`sync_music_video_lyrics`). |
+| `GET /v1/music-videos/{music_video_id}/beats` | none | Reading beat timestamps and frame-alignment metrics is exposed via the CLI (`music-videos beats`) and MCP (`get_music_video_beats`). |
+| `GET /v1/music-videos/{music_video_id}/lyrics` | none | Exporting synced lyrics in JSON/SRT/VTT is exposed via the CLI (`music-videos lyrics`) and MCP (`get_music_video_lyrics`). |
+| `POST /v1/music-videos/{music_video_id}/render` | none | Queueing a beat-synced music-video render job is driven via the CLI (`music-videos render`) and MCP (`render_music_video`). |
+| `POST /v1/gdrive/oauth/authorize-url` | none | Building a least-privilege `drive.file` Google OAuth authorize URL is credential management kept on the CLI (`gdrive authorize-url`) and dashboard. |
+| `POST /v1/gdrive/connections` | none | Storing an encrypted Google Drive OAuth connection is credential management kept on the CLI (`gdrive connections create --token-file`) and dashboard. |
+| `GET /v1/gdrive/connections` | none | Listing tenant Google Drive connections is exposed via the CLI (`gdrive connections list`) and MCP (`list_gdrive_connections`). |
+| `GET /v1/gdrive/connections/{connection_id}` | none | Inspecting one Google Drive connection (metadata only) is exposed via the CLI (`gdrive connections show`) and MCP (`get_gdrive_connection`). |
+| `PATCH /v1/gdrive/connections/{connection_id}` | none | Rotating or updating Google Drive OAuth credentials is credential management kept on the CLI (`gdrive connections update`) and dashboard. |
+| `DELETE /v1/gdrive/connections/{connection_id}` | none | Deleting a Google Drive OAuth connection stays on the CLI (`gdrive connections delete`) and dashboard. |
+| `POST /v1/gdrive/watches` | none | Creating a Google Drive watched-folder automation rule is driven via the CLI (`gdrive watches create`) and MCP (`create_gdrive_watch`). |
+| `GET /v1/gdrive/watches` | none | Listing Google Drive watched-folder rules is exposed via the CLI (`gdrive watches list`) and MCP (`list_gdrive_watches`). |
+| `GET /v1/gdrive/watches/{watch_id}` | none | Inspecting one Google Drive watched-folder rule is exposed via the CLI (`gdrive watches show`) and MCP (`get_gdrive_watch`). |
+| `PATCH /v1/gdrive/watches/{watch_id}` | none | Updating or pausing a Google Drive watch is driven via the CLI (`gdrive watches update`) and MCP (`update_gdrive_watch`). |
+| `DELETE /v1/gdrive/watches/{watch_id}` | none | Deleting a Google Drive watch is driven via the CLI (`gdrive watches delete`) and MCP (`delete_gdrive_watch`). |
+| `POST /v1/gdrive/watches/{watch_id}/sync` | none | Polling a watched Drive folder into rights-attested media and render jobs is driven via the CLI (`gdrive watches sync`) and MCP (`sync_gdrive_watch`). |
+| `GET /v1/gdrive/items` | none | Listing Google Drive synced items is exposed via the CLI (`gdrive items list`) and MCP (`list_gdrive_items`). |
+| `GET /v1/gdrive/items/{item_id}` | none | Inspecting one Google Drive synced item is exposed via the CLI (`gdrive items show`) and MCP (`get_gdrive_item`). |
+| `POST /v1/gdrive/items/{item_id}/writeback` | none | Approval-gated multipart upload of rendered outputs back to Drive is driven via the CLI (`gdrive items writeback`) and MCP (`writeback_gdrive_item`). |
+| `GET /v1/characters/rigs` | none | Listing shipped commercial-safe VS-14 SVG character rigs is exposed via the CLI (`characters rigs`) and MCP (`list_character_rigs`). |
+| `POST /v1/characters` | none | Creating a consistent character (rig, doodle, or consented photo) is driven via the CLI (`characters create`) and MCP (`create_character`). |
+| `GET /v1/characters` | none | Listing tenant consistent characters is exposed via the CLI (`characters list`) and MCP (`list_characters`). |
+| `GET /v1/characters/{character_id}` | none | Inspecting one consistent character is exposed via the CLI (`characters show`) and MCP (`get_character`). |
+| `PATCH /v1/characters/{character_id}` | none | Updating a consistent character is driven via the CLI (`characters update`) and MCP (`update_character`). |
+| `DELETE /v1/characters/{character_id}` | none | Deleting a consistent character is driven via the CLI (`characters delete`) and MCP (`delete_character`). |
+| `PUT /v1/characters/{character_id}/references` | none | Uploading a character reference image is driven via the CLI (`characters add-reference`) and MCP (`upload_character_reference`). |
+| `PUT /v1/characters/{character_id}/rig` | none | Uploading a custom SVG character rig and manifest stays on the CLI (`characters set-rig`) and HTTP API. |
+| `POST /v1/characters/{character_id}/train` | none | Training a consistent character pose sheet and identity hash is driven via the CLI (`characters train`) and MCP (`train_character`). |
+| `GET /v1/characters/{character_id}/pose-sheet` | none | Binary PNG character pose-sheet download stays on the CLI (`characters pose-sheet`) and HTTP API. |
+| `GET /v1/photo-effects/presets` | none | Listing photo-to-effect animation presets is exposed via the CLI (`photo-effects presets`) and MCP (`list_photo_effect_presets`). |
+| `POST /v1/photo-effects` | none | Rendering a photo-to-effect clip from a library media item or trained character is driven via the CLI (`photo-effects create`) and MCP (`create_photo_effect`). |
+| `POST /v1/photo-effects/upload` | none | Direct binary image upload for a photo-to-effect clip stays on the CLI (`photo-effects create --file`) and HTTP API. |
+| `GET /v1/photo-effects` | none | Listing tenant photo-to-effect clips is exposed via the CLI (`photo-effects list`) and MCP (`list_photo_effects`). |
+| `GET /v1/photo-effects/{clip_id}` | none | Inspecting one photo-to-effect clip is exposed via the CLI (`photo-effects show`) and MCP (`get_photo_effect`). |
+| `DELETE /v1/photo-effects/{clip_id}` | none | Deleting a photo-to-effect clip is driven via the CLI (`photo-effects delete`) and MCP (`delete_photo_effect`). |
+| `GET /v1/photo-effects/{clip_id}/files/{filename}` | none | Binary MP4/JSON photo-to-effect artifact download stays on the CLI (`photo-effects download`) and HTTP API. |
+| `POST /v1/intel/reference-profiles` | `profile_reference` | |
+| `GET /v1/intel/reference-profiles` | `list_reference_profiles` | |
+| `GET /v1/intel/reference-profiles/{profile_id}` | `get_reference_profile` | |
+| `DELETE /v1/intel/reference-profiles/{profile_id}` | `delete_reference_profile` | |
+| `POST /v1/intel/format-profiles` | `analyze_reference_format` | |
+| `GET /v1/intel/format-profiles` | `list_format_profiles` | |
+| `GET /v1/intel/format-profiles/{profile_id}` | `get_format_profile` | |
+| `POST /v1/intel/topic-demand` | `topic_demand` | |
+| `POST /v1/intel/niche` | `research_niche` | |
+| `GET /v1/longform/policy` | none | Reading plan long-form 16:9 policy and duration caps is exposed via the CLI (`longform policy`) and MCP (`get_longform_policy`). |
+| `GET /v1/longform/templates` | none | Listing 16:9 long-form templates (built-in and tenant custom) is exposed via the CLI (`longform templates`) and MCP (`list_longform_templates`). |
+| `POST /v1/longform/validate` | none | Dry-run validating long-form orientation, template, and plan quotas is exposed via the CLI (`longform validate`) and MCP (`validate_longform_job`). |
+| `POST /v1/longform/jobs` | none | Queueing a multi-minute 16:9 long-form job is driven via the CLI (`longform create`) and MCP (`create_longform_job`). |
+| `GET /v1/longform/jobs` | none | Listing tenant long-form 16:9 jobs is exposed via the CLI (`longform list`) and MCP (`list_longform_jobs`). |
+| `GET /v1/longform/jobs/{job_id}` | none | Inspecting one tenant long-form 16:9 job is exposed via the CLI (`longform show`) and MCP (`get_longform_job`). |
+| `POST /v1/longform/jobs/{job_id}/cancel` | none | Cancelling a queued or running long-form 16:9 job is driven via the CLI (`longform cancel`) and MCP (`cancel_longform_job`). |
+| `GET /v1/longform/jobs/{job_id}/verify` | none | Reading `verify.json` for a succeeded long-form 16:9 job is exposed via the CLI (`longform verify`) and MCP (`get_longform_verify`). |
+| `GET /v1/longform/jobs/{job_id}/files/{filename}` | none | Binary MP4/subtitle/report download for a long-form job stays on the CLI (`longform download`) and HTTP API. |
+| `GET /v1/avatars/stock` | none | Listing commercially licensed stock AI avatar presenters is exposed via the CLI (`avatars stock`) and MCP (`list_stock_avatars`). |
+| `GET /v1/avatars/stock/{avatar_id}` | none | Inspecting one stock AI avatar presenter is exposed via the CLI (`avatars stock-show`) and MCP (`get_stock_avatar`). |
+| `GET /v1/avatars/providers` | none | Listing commercial lip-sync providers and tenant configuration status is exposed via the CLI (`avatars providers`) and MCP (`list_avatar_providers`). |
+| `PUT /v1/avatars/providers/{provider}` | none | Storing an encrypted tenant lip-sync provider credential is credential management kept on the CLI (`avatars provider-set`) and dashboard. |
+| `DELETE /v1/avatars/providers/{provider}` | none | Removing a tenant lip-sync provider credential is credential management kept on the CLI (`avatars provider-delete`) and dashboard. |
+| `POST /v1/avatars/custom` | none | Creating a consented tenant-private custom avatar presenter is driven via the CLI (`avatars custom-create`) and MCP (`create_custom_avatar`). |
+| `GET /v1/avatars/custom` | none | Listing tenant-private custom avatar presenters is exposed via the CLI (`avatars custom-list`) and MCP (`list_custom_avatars`). |
+| `GET /v1/avatars/custom/{avatar_id}` | none | Inspecting one tenant-private custom avatar presenter is exposed via the CLI (`avatars custom-show`) and MCP (`get_custom_avatar`). |
+| `DELETE /v1/avatars/custom/{avatar_id}` | none | Deleting a tenant-private custom avatar presenter is driven via the CLI (`avatars custom-delete`) and MCP (`delete_custom_avatar`). |
+| `POST /v1/avatars/scenes` | none | Creating a talking AI avatar presenter scene is driven via the CLI (`avatars create`) and MCP (`create_avatar_scene`). |
+| `GET /v1/avatars/scenes` | none | Listing tenant talking avatar presenter scenes is exposed via the CLI (`avatars list`) and MCP (`list_avatar_scenes`). |
+| `GET /v1/avatars/scenes/{scene_id}` | none | Inspecting one talking avatar presenter scene is exposed via the CLI (`avatars show`) and MCP (`get_avatar_scene`). |
+| `PATCH /v1/avatars/scenes/{scene_id}` | none | Updating a talking avatar presenter scene is driven via the CLI (`avatars update`) and MCP (`update_avatar_scene`). |
+| `DELETE /v1/avatars/scenes/{scene_id}` | none | Deleting a talking avatar presenter scene is driven via the CLI (`avatars delete`) and MCP (`delete_avatar_scene`). |
+| `POST /v1/avatars/scenes/{scene_id}/render` | none | Rendering a talking avatar presenter scene with AI-generated disclosure is driven via the CLI (`avatars render`) and MCP (`render_avatar_scene`). |
+| `GET /v1/avatars/scenes/{scene_id}/disclosure` | none | Reading AI-generated disclosure and provenance metadata for an avatar scene is exposed via the CLI (`avatars disclosure`) and MCP (`get_avatar_scene_disclosure`). |
+| `GET /v1/avatars/scenes/{scene_id}/artifacts/{filename}` | none | Binary avatar scene artifact download stays on the CLI (`avatars download`) and HTTP API. |
+| `GET /v1/voice-studio/models` | none | Listing commercial-licensed voice cloning/design/changer models is exposed via the CLI (`voice-studio models`) and MCP (`list_voice_studio_models`). |
+| `GET /v1/voice-studio/consent-phrase` | none | Issuing a signed self-only voice cloning consent phrase is exposed via the CLI (`voice-studio consent-phrase`) and MCP (`get_voice_consent_phrase`). |
+| `GET /v1/voice-studio/voices` | none | Listing tenant-private cloned and designed voices is exposed via the CLI (`voice-studio list`) and MCP (`list_custom_voices`). |
+| `GET /v1/voice-studio/voices/{voice_id}` | none | Inspecting one tenant-private custom voice is exposed via the CLI (`voice-studio show`) and MCP (`get_custom_voice`). |
+| `POST /v1/voice-studio/voices/clone` | none | Cloning the account holder's own voice with recorded consent is driven via the CLI (`voice-studio clone`) and MCP (`clone_voice`). |
+| `POST /v1/voice-studio/voices/design` | none | Creating a synthetic commercial-licensed designed voice is driven via the CLI (`voice-studio design`) and MCP (`design_voice`). |
+| `PATCH /v1/voice-studio/voices/{voice_id}` | none | Updating metadata on a tenant-private custom voice is driven via the CLI (`voice-studio update`) and MCP (`update_custom_voice`). |
+| `DELETE /v1/voice-studio/voices/{voice_id}` | none | Permanently deleting a custom voice and scrubbing its files is driven via the CLI (`voice-studio delete`) and MCP (`delete_custom_voice`). |
+| `GET /v1/voice-studio/voices/{voice_id}/preview` | none | Binary WAV preview download for a custom voice stays on the CLI (`voice-studio preview`) and HTTP API. |
+| `POST /v1/voice-studio/voices/{voice_id}/synthesize` | none | Synthesizing watermarked speech from a custom voice is driven via the CLI (`voice-studio synthesize`) and MCP (`synthesize_custom_voice`). |
+| `POST /v1/voice-studio/change` | none | Running a consented voice-changer conversion on uploaded media is driven via the CLI (`voice-studio change`) and MCP (`change_voice`). |
+| `GET /v1/voice-studio/changes` | none | Listing tenant voice-changer conversion runs is exposed via the CLI (`voice-studio changes`) and MCP (`list_voice_changes`). |
+| `GET /v1/voice-studio/changes/{run_id}` | none | Inspecting one voice-changer conversion run is exposed via the CLI (`voice-studio change-show`) and MCP (`get_voice_change`). |
+| `GET /v1/voice-studio/changes/{run_id}/output` | none | Binary WAV/MP4 download for a voice-changer run stays on the CLI (`voice-studio change-download`) and HTTP API. |
+| `DELETE /v1/voice-studio/changes/{run_id}` | none | Deleting a voice-changer run and scrubbing its output is driven via the CLI (`voice-studio change-delete`) and MCP (`delete_voice_change`). |
+| `GET /v1/self-avatars/consent-template` | none | Reading the self-only custom avatar consent template and recording policy is exposed via the CLI (`self-avatars consent-template`) and MCP (`get_self_avatar_consent_template`). |
+| `POST /v1/self-avatars` | none | Enrolling an account holder's own custom avatar with recorded consent is driven via the CLI (`self-avatars create`) and MCP (`create_self_avatar`). |
+| `GET /v1/self-avatars` | none | Listing tenant custom self-avatars is exposed via the CLI (`self-avatars list`) and MCP (`list_self_avatars`). |
+| `GET /v1/self-avatars/{avatar_id}` | none | Inspecting one custom self-avatar is exposed via the CLI (`self-avatars show`) and MCP (`get_self_avatar`). |
+| `PATCH /v1/self-avatars/{avatar_id}` | none | Updating metadata on a custom self-avatar is driven via the CLI (`self-avatars update`) and MCP (`update_self_avatar`). |
+| `DELETE /v1/self-avatars/{avatar_id}` | none | Purging a custom self-avatar, recordings, and all renders on request is driven via the CLI (`self-avatars delete`) and MCP (`delete_self_avatar`). |
+| `GET /v1/self-avatars/{avatar_id}/consent` | none | Inspecting the recorded consent attestation for a custom self-avatar is exposed via the CLI (`self-avatars consent`) and MCP (`get_self_avatar_consent`). |
+| `GET /v1/self-avatars/{avatar_id}/media/{kind}` | none | Binary source-video/portrait/consent-recording download stays on the CLI (`self-avatars media`) and HTTP API. |
+| `POST /v1/self-avatars/{avatar_id}/renders` | none | Rendering a talking-head MP4 from a custom self-avatar is driven via the CLI (`self-avatars render`) and MCP (`render_self_avatar`). |
+| `GET /v1/self-avatars/{avatar_id}/renders` | none | Listing rendered videos for a custom self-avatar is exposed via the CLI (`self-avatars renders`) and MCP (`list_self_avatar_renders`). |
+| `GET /v1/self-avatars/{avatar_id}/renders/{render_id}` | none | Inspecting one custom self-avatar render is exposed via the CLI (`self-avatars render-show`) and MCP (`get_self_avatar_render`). |
+| `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/provenance` | none | Reading AI-generated disclosure and provenance metadata for a self-avatar render is exposed via the CLI (`self-avatars provenance`) and MCP (`get_self_avatar_render_provenance`). |
+| `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/artifacts/{filename}` | none | Binary artifact download for a custom self-avatar render stays on the CLI (`self-avatars download`) and HTTP API. |
+| `DELETE /v1/self-avatars/{avatar_id}/renders/{render_id}` | none | Deleting one custom self-avatar render and its artifacts is driven via the CLI (`self-avatars render-delete`) and MCP (`delete_self_avatar_render`). |
+| `GET /v1/analytics/retention/definitions` | `get_retention_timeline_definitions` | |
+| `GET /v1/analytics/retention/format-specs` | `list_retention_format_specs` | |
+| `GET /v1/analytics/retention/format-specs/{format_key}` | `get_retention_format_spec` | |
+| `PUT /v1/analytics/retention/format-specs/{format_key}` | none | Configuring per-format hook and opening-segment window specs is driven via the CLI (`retention-timeline format-specs set`), GraphQL, and MCP (`upsert_retention_format_spec`). |
+| `DELETE /v1/analytics/retention/format-specs/{format_key}` | none | Deleting a per-format retention window spec is driven via the CLI (`retention-timeline format-specs delete --yes`), GraphQL, and MCP (`delete_retention_format_spec`). |
+| `POST /v1/analytics/retention/timeline/map` | none | Writing mapped retention-at-timeline-events snapshots is driven via the CLI (`retention-timeline map`), GraphQL, and MCP (`map_retention_timeline`). |
+| `GET /v1/analytics/retention/timeline` | `list_retention_timeline_snapshots` | |
+| `GET /v1/analytics/retention/timeline/{snapshot_id}` | `get_retention_timeline_snapshot` | |
+| `GET /v1/analytics/retention/timeline/jobs/{job_id}` | `get_job_retention_timeline` | |
+| `DELETE /v1/analytics/retention/timeline/{snapshot_id}` | none | Deleting a stored retention timeline snapshot is driven via the CLI (`retention-timeline delete --yes`), GraphQL, and MCP (`delete_retention_timeline_snapshot`). |
+| `POST /v1/auth/magic-link/request` | none | Self-serve passwordless email login request belongs to the web auth flow, never an editing agent tool. |
+| `POST /v1/auth/magic-link/verify` | none | Redeeming a single-use magic-link login token sets a browser session cookie and belongs to the web auth flow. |
+| `POST /v1/auth/welcome/exchange` | none | Exchanging a completed Polar checkout session for a first-run browser session belongs to the web onboarding funnel. |
+| `POST /v1/billing/public-checkout` | none | Starting a public Polar checkout session belongs to the web pricing funnel, never an editing agent tool. |
+| `POST /v1/billing/polar/webhook` | none | Inbound signed Polar Standard Webhook endpoint called by Polar, never an agent tool. |
+| `PUT /v1/intel/format-envelopes/{format_name}` | none | Configuring format cost envelopes for opportunity ranking is driven via the CLI (`opportunities envelopes set`), GraphQL, and MCP (`upsert_format_envelope`). |
+| `GET /v1/intel/format-envelopes` | none | Listing tenant format cost envelopes is exposed via the CLI (`opportunities envelopes list`), GraphQL, and MCP (`list_format_envelopes`). |
+| `GET /v1/intel/format-envelopes/{format_name}` | none | Inspecting one format cost envelope is exposed via the CLI (`opportunities envelopes show`), GraphQL, and MCP (`get_format_envelope`). |
+| `DELETE /v1/intel/format-envelopes/{format_name}` | none | Deleting a format cost envelope is driven via the CLI (`opportunities envelopes delete --yes`), GraphQL, and MCP (`delete_format_envelope`). |
+| `POST /v1/intel/opportunities/rank` | none | Running the opportunity ranker is driven via the CLI (`opportunities rank`), GraphQL, and MCP (`rank_opportunities`). |
+| `GET /v1/intel/opportunities` | none | Listing saved opportunity ranking reports is exposed via the CLI (`opportunities list`), GraphQL, and MCP (`list_opportunity_reports`). |
+| `GET /v1/intel/opportunities/{report_id}` | none | Inspecting one opportunity ranking report is exposed via the CLI (`opportunities show`), GraphQL, and MCP (`get_opportunity_report`). |
+| `DELETE /v1/intel/opportunities/{report_id}` | none | Deleting a saved opportunity ranking report is driven via the CLI (`opportunities delete --yes`), GraphQL, and MCP (`delete_opportunity_report`). |

@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **338 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **469 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -277,6 +277,22 @@ The server registers **338 tools** (expanded from the original 46). Every REST r
 | `GET /v1/analytics/posts` | `get_post_analytics` | Covered |
 | `GET /v1/analytics/posts/{publication_id}` | `get_publication_analytics` | Covered |
 | `POST /v1/analytics/posts/sync` | `sync_post_analytics` | Covered |
+| `GET /v1/analytics/youtube` | `list_youtube_analytics` | Covered |
+| `GET /v1/analytics/youtube/summary` | `get_youtube_analytics_summary` | Covered |
+| `GET /v1/analytics/youtube/definitions` | `get_youtube_analytics_definitions` | Covered |
+| `GET /v1/analytics/youtube/jobs/{job_id}` | `get_youtube_job_analytics` | Covered |
+| `GET /v1/analytics/youtube/records/{record_id}` | `get_youtube_analytics_record` | Covered |
+| `POST /v1/analytics/youtube/ingest` | `ingest_youtube_analytics` | Covered |
+| `GET /v1/analytics/retention/definitions` | `get_retention_timeline_definitions` | Covered |
+| `GET /v1/analytics/retention/format-specs` | `list_retention_format_specs` | Covered |
+| `PUT /v1/analytics/retention/format-specs/{format_key}` | `upsert_retention_format_spec` | Covered |
+| `GET /v1/analytics/retention/format-specs/{format_key}` | `get_retention_format_spec` | Covered |
+| `DELETE /v1/analytics/retention/format-specs/{format_key}` | `delete_retention_format_spec` | Covered |
+| `POST /v1/analytics/retention/timeline/map` | `map_retention_timeline` | Covered |
+| `GET /v1/analytics/retention/timeline` | `list_retention_timeline_snapshots` | Covered |
+| `GET /v1/analytics/retention/timeline/jobs/{job_id}` | `get_job_retention_timeline` | Covered |
+| `GET /v1/analytics/retention/timeline/{snapshot_id}` | `get_retention_timeline_snapshot` | Covered |
+| `DELETE /v1/analytics/retention/timeline/{snapshot_id}` | `delete_retention_timeline_snapshot` | Covered |
 | `GET /v1/experiments/{experiment_id}/publications` | `list_experiment_publications` | Covered |
 | `POST /v1/experiments/{experiment_id}/publications` | `bind_experiment_publication` | Covered |
 | `POST /v1/experiments/{experiment_id}/sync-analytics` | `sync_experiment_analytics` | Covered |
@@ -479,6 +495,12 @@ The server registers **338 tools** (expanded from the original 46). Every REST r
 | `DELETE /v1/research/sources/{source_ref}` | `delete_research_source` | Covered |
 | `POST /v1/research/claims/verify` | `verify_research_claims` | Covered |
 | `POST /v1/research/originality/check` | `check_research_originality` | Covered |
+| `POST /v1/researched-scripts/generate` | `generate_researched_script` | Covered |
+| `POST /v1/researched-scripts/rubric` | `evaluate_researched_script_rubric` | Covered |
+| `GET /v1/researched-scripts` | `list_researched_scripts` | Covered |
+| `GET /v1/researched-scripts/{run_id}` | `get_researched_script` | Covered |
+| `DELETE /v1/researched-scripts/{run_id}` | `delete_researched_script` | Covered |
+| `POST /v1/researched-scripts/{run_id}/render` | `render_researched_script` | Covered |
 
 ### Multi-Speaker Dialogues & AI News Scripts
 
@@ -550,17 +572,167 @@ The server registers **338 tools** (expanded from the original 46). Every REST r
 | `DELETE /v1/intel/outliers/{report_id}` | `delete_outlier_report` | Covered |
 | `GET /v1/intel/reference` | `inspect_reference_video` | Covered |
 | `GET /v1/intel/quota` | `get_research_quota` | Covered |
+| `POST /v1/intel/reference-profiles` | `profile_reference` | Covered |
+| `GET /v1/intel/reference-profiles` | `list_reference_profiles` | Covered |
+| `GET /v1/intel/reference-profiles/{profile_id}` | `get_reference_profile` | Covered |
+| `DELETE /v1/intel/reference-profiles/{profile_id}` | `delete_reference_profile` | Covered |
+| `POST /v1/intel/format-profiles` | `analyze_reference_format` | Covered |
+| `GET /v1/intel/format-profiles` | `list_format_profiles` | Covered |
+| `GET /v1/intel/format-profiles/{profile_id}` | `get_format_profile` | Covered |
+| `POST /v1/intel/topic-demand` | `measure_topic_demand` | Covered |
+| `POST /v1/intel/niche` | `research_niche` | Covered |
+
+### Free Public Tools & Workspace Promotion
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/public-tools` | `list_public_tools` | Covered |
+| `POST /v1/public-tools/script` | `generate_public_script` | Covered |
+| `POST /v1/public-tools/hooks` | `generate_public_hooks` | Covered |
+| `POST /v1/public-tools/safe-zone/check` | `check_public_safe_zones` | Covered |
+| `POST /v1/public-tools/subtitles/convert` | `convert_public_subtitles` | Covered |
+| `POST /v1/public-tools/artifacts` | `save_public_tool_artifact` | Covered |
+| `GET /v1/public-tools/artifacts` | `list_public_tool_artifacts` | Covered |
+| `GET /v1/public-tools/artifacts/{artifact_id}` | `get_public_tool_artifact` | Covered |
+| `DELETE /v1/public-tools/artifacts/{artifact_id}` | `delete_public_tool_artifact` | Covered |
+
+### Music Videos (Beat & Lyric Sync)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/music-videos/capabilities` | `music_video_capabilities` | Covered |
+| `GET /v1/music-videos` | `list_music_videos` | Covered |
+| `POST /v1/music-videos` | `create_music_video` | Covered |
+| `GET /v1/music-videos/{music_video_id}` | `get_music_video` | Covered |
+| `PATCH /v1/music-videos/{music_video_id}` | `update_music_video` | Covered |
+| `DELETE /v1/music-videos/{music_video_id}` | `delete_music_video` | Covered |
+| `POST /v1/music-videos/{music_video_id}/analyze` | `analyze_music_video` | Covered |
+| `POST /v1/music-videos/{music_video_id}/sync-lyrics` | `sync_music_video_lyrics` | Covered |
+| `GET /v1/music-videos/{music_video_id}/beats` | `get_music_video_beats` | Covered |
+| `GET /v1/music-videos/{music_video_id}/lyrics` | `get_music_video_lyrics` | Covered |
+| `POST /v1/music-videos/{music_video_id}/render` | `render_music_video` | Covered |
+
+### Google Drive Folder Automation (`drive.file` scope)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/gdrive/connections` | `list_gdrive_connections` | Covered (metadata only, no tokens) |
+| `GET /v1/gdrive/connections/{connection_id}` | `get_gdrive_connection` | Covered (metadata only, no tokens) |
+| `GET /v1/gdrive/watches` | `list_gdrive_watches` | Covered |
+| `GET /v1/gdrive/watches/{watch_id}` | `get_gdrive_watch` | Covered |
+| `POST /v1/gdrive/watches` | `create_gdrive_watch` | Covered |
+| `PATCH /v1/gdrive/watches/{watch_id}` | `update_gdrive_watch` | Covered |
+| `DELETE /v1/gdrive/watches/{watch_id}` | `delete_gdrive_watch` | Covered |
+| `POST /v1/gdrive/watches/{watch_id}/sync` | `sync_gdrive_watch` | Covered |
+| `GET /v1/gdrive/items` | `list_gdrive_items` | Covered |
+| `GET /v1/gdrive/items/{item_id}` | `get_gdrive_item` | Covered |
+| `POST /v1/gdrive/items/{item_id}/writeback` | `writeback_gdrive_item` | Covered (requires `approved=true`) |
+
+### Consistent Characters & Photo-to-Effect Clips
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/characters/rigs` | `list_character_rigs` | Covered |
+| `GET /v1/characters` | `list_characters` | Covered |
+| `GET /v1/characters/{character_id}` | `get_character` | Covered |
+| `POST /v1/characters` | `create_character` | Covered |
+| `PATCH /v1/characters/{character_id}` | `update_character` | Covered |
+| `DELETE /v1/characters/{character_id}` | `delete_character` | Covered |
+| `PUT /v1/characters/{character_id}/references` | `upload_character_reference` | Covered |
+| `POST /v1/characters/{character_id}/train` | `train_character` | Covered |
+| `POST /v1/jobs` (`character_id`) | `create_character_job` | Covered |
+| `GET /v1/photo-effects/presets` | `list_photo_effect_presets` | Covered |
+| `POST /v1/photo-effects` / `POST /v1/photo-effects/upload` | `create_photo_effect` | Covered |
+| `GET /v1/photo-effects` | `list_photo_effects` | Covered |
+| `GET /v1/photo-effects/{clip_id}` | `get_photo_effect` | Covered |
+| `DELETE /v1/photo-effects/{clip_id}` | `delete_photo_effect` | Covered |
+
+### Long-Form 16:9 Jobs (Orientation & Plan Limits)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/longform/policy` | `get_longform_policy` | Covered |
+| `GET /v1/longform/templates` | `list_longform_templates` | Covered |
+| `POST /v1/longform/validate` | `validate_longform_job` | Covered |
+| `POST /v1/longform/jobs` | `create_longform_job` | Covered |
+| `GET /v1/longform/jobs` | `list_longform_jobs` | Covered |
+| `GET /v1/longform/jobs/{job_id}` | `get_longform_job` | Covered |
+| `POST /v1/longform/jobs/{job_id}/cancel` | `cancel_longform_job` | Covered |
+| `GET /v1/longform/jobs/{job_id}/verify` | `get_longform_verify` | Covered |
+
+### Talking AI Avatar Presenters
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/avatars/stock` | `list_stock_avatars` | Covered |
+| `GET /v1/avatars/stock/{avatar_id}` | `get_stock_avatar` | Covered |
+| `GET /v1/avatars/providers` | `list_avatar_providers` | Covered |
+| `POST /v1/avatars/custom` | `create_custom_avatar` | Covered |
+| `GET /v1/avatars/custom` | `list_custom_avatars` | Covered |
+| `GET /v1/avatars/custom/{avatar_id}` | `get_custom_avatar` | Covered |
+| `DELETE /v1/avatars/custom/{avatar_id}` | `delete_custom_avatar` | Covered |
+| `POST /v1/avatars/scenes` | `create_avatar_scene` | Covered |
+| `GET /v1/avatars/scenes` | `list_avatar_scenes` | Covered |
+| `GET /v1/avatars/scenes/{scene_id}` | `get_avatar_scene` | Covered |
+| `PATCH /v1/avatars/scenes/{scene_id}` | `update_avatar_scene` | Covered |
+| `DELETE /v1/avatars/scenes/{scene_id}` | `delete_avatar_scene` | Covered |
+| `POST /v1/avatars/scenes/{scene_id}/render` | `render_avatar_scene` | Covered |
+| `GET /v1/avatars/scenes/{scene_id}/disclosure` | `get_avatar_scene_disclosure` | Covered |
+
+### Voice Studio (Voice Cloning, Voice Design & Voice Changer)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/voice-studio/models` | `list_voice_studio_models` | Covered |
+| `GET /v1/voice-studio/consent-phrase` | `get_voice_consent_phrase` | Covered |
+| `GET /v1/voice-studio/voices` | `list_custom_voices` | Covered |
+| `GET /v1/voice-studio/voices/{voice_id}` | `get_custom_voice` | Covered |
+| `POST /v1/voice-studio/voices/clone` | `clone_voice` | Covered |
+| `POST /v1/voice-studio/voices/design` | `design_voice` | Covered |
+| `PATCH /v1/voice-studio/voices/{voice_id}` | `update_custom_voice` | Covered |
+| `DELETE /v1/voice-studio/voices/{voice_id}` | `delete_custom_voice` | Covered |
+| `POST /v1/voice-studio/voices/{voice_id}/synthesize` | `synthesize_custom_voice` | Covered |
+| `POST /v1/voice-studio/change` | `change_voice` | Covered |
+| `GET /v1/voice-studio/changes` | `list_voice_changes` | Covered |
+| `GET /v1/voice-studio/changes/{run_id}` | `get_voice_change` | Covered |
+| `DELETE /v1/voice-studio/changes/{run_id}` | `delete_voice_change` | Covered |
+
+### Custom Avatar of Yourself (Self-Avatars)
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/self-avatars/consent-template` | `get_self_avatar_consent_template` | Covered |
+| `POST /v1/self-avatars` | `create_self_avatar` | Covered |
+| `GET /v1/self-avatars` | `list_self_avatars` | Covered |
+| `GET /v1/self-avatars/{avatar_id}` | `get_self_avatar` | Covered |
+| `PATCH /v1/self-avatars/{avatar_id}` | `update_self_avatar` | Covered |
+| `DELETE /v1/self-avatars/{avatar_id}` | `delete_self_avatar` | Covered |
+| `GET /v1/self-avatars/{avatar_id}/consent` | `get_self_avatar_consent` | Covered |
+| `POST /v1/self-avatars/{avatar_id}/renders` | `render_self_avatar` | Covered |
+| `GET /v1/self-avatars/{avatar_id}/renders` | `list_self_avatar_renders` | Covered |
+| `GET /v1/self-avatars/{avatar_id}/renders/{render_id}` | `get_self_avatar_render` | Covered |
+| `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/provenance` | `get_self_avatar_render_provenance` | Covered |
+| `DELETE /v1/self-avatars/{avatar_id}/renders/{render_id}` | `delete_self_avatar_render` | Covered |
+| `PUT /v1/intel/format-envelopes/{format_name}` | `upsert_format_envelope` | Covered |
+| `GET /v1/intel/format-envelopes` | `list_format_envelopes` | Covered |
+| `GET /v1/intel/format-envelopes/{format_name}` | `get_format_envelope` | Covered |
+| `DELETE /v1/intel/format-envelopes/{format_name}` | `delete_format_envelope` | Covered |
+| `POST /v1/intel/opportunities/rank` | `rank_opportunities` | Covered |
+| `GET /v1/intel/opportunities` | `list_opportunity_reports` | Covered |
+| `GET /v1/intel/opportunities/{report_id}` | `get_opportunity_report` | Covered |
+| `DELETE /v1/intel/opportunities/{report_id}` | `delete_opportunity_report` | Covered |
 
 ### Intentionally Excluded Routes
 
 | Route family | Reason excluded from MCP |
 |---|---|
 | `PUT /v1/intel/youtube-key` | Storing or clearing a tenant YouTube Data API key is credential management: use `video-studio intel youtube-key set --key-file` so API keys never pass through an LLM context or argv. |
+| `POST /v1/gdrive/oauth/authorize-url`, `POST/PATCH/DELETE /v1/gdrive/connections*` | OAuth token credential management stays on the CLI (`video-studio gdrive connections create --token-file`) and dashboard so agents never handle raw OAuth tokens. |
 | `PUT/DELETE /v1/channels/{id}/platforms/{platform}` | Connecting a TikTok, Instagram, X or LinkedIn token is credential management: use `video-studio social accounts connect --token-file` (the token never goes through an agent or argv). |
 | `POST/GET /v1/keys*`, `POST /v1/webhooks/secret`, `PUT/DELETE /v1/channels/{id}/credential`, `GET/PUT/DELETE/POST /v1/integrations/voicebox*`, `POST /v1/team/invites`, `POST /v1/auth/invites/accept`, `POST /v1/auth/sessions*`, `PUT/DELETE /v1/team/sso/oidc`, `POST /v1/auth/oidc/{slug}/*` | Credential, secret, invite-token, session-cookie, and OAuth/OIDC client-secret management stays on the CLI (`video-studio keys`, `video-studio team`, `video-studio webhooks`, `video-studio youtube login`) and dashboard so agents cannot mint, rotate, or exfiltrate secrets or session tokens. |
 | `POST /v1/billing/checkout`, `POST /v1/billing/portal`, `POST /v1/billing/webhook` | Human subscription checkout and Stripe inbound webhook surface. |
-| `GET /v1/media/{token}`, `GET /v1/voices/{id}/preview`, `GET /v1/caption-styles/{id}/preview.png`, `GET /v1/gallery/samples/{id}/poster.png`, `GET /v1/gallery/samples/{id}/video`, `GET /v1/gallery/remixes/{id}/video`, `GET /v1/studio/.../previews/...`, `PUT /v1/studio/...` signed direct PUT routes | Binary media streaming and signed upload/download URLs (use `download_job_files`, `upload_media`, `upload_file`, or `video-studio gallery poster|video|remix download` instead). |
+| `GET /v1/media/{token}`, `GET /v1/voices/{id}/preview`, `GET /v1/caption-styles/{id}/preview.png`, `GET /v1/gallery/samples/{id}/poster.png`, `GET /v1/gallery/samples/{id}/video`, `GET /v1/gallery/remixes/{id}/video`, `GET /v1/self-avatars/{avatar_id}/media/{kind}`, `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/artifacts/{filename}`, `GET /v1/studio/.../previews/...`, `PUT /v1/studio/...` signed direct PUT routes | Binary media streaming and signed upload/download URLs (use `download_job_files`, `upload_media`, `upload_file`, `video-studio self-avatars media|download`, or `video-studio gallery poster|video|remix download` instead). |
 | `/v1/descript/*`, `/v1/studio/drive-media/*`, `/v1/studio/project-folders/*`, `/v1/studio/published/*`, `/v1/studio/shared/*` | Descript-compatible adapter and public share-page endpoints; MCP agents use native Studio tools directly. |
 | `/v1/fish-agent/*`, `/fish-agent/*`, `POST /v1/research` | WhatsApp/Fish adapter and preview routes. |
 | `POST /v1/commissioning/runs`, `POST .../decisions`, `POST .../submit`, `GET .../brief`, `POST .../dispatch`, `GET .../receipts/{id}` | Human editorial review/dispatch workflow; read-only inspection is exposed via `list_commissions` and `get_commission` (use `video-studio commissioning` for review decisions). |
-| `GET /health`, `GET /ready`, `GET /metrics`, `GET /llms.txt` | Operational liveness/readiness/Prometheus probes and static documentation. |
+| `GET /health`, `GET /ready`, `GET /metrics`, `GET /llms.txt`, `GET /tools`, `GET /tools/{tool_slug}`, `POST /v1/public-tools/safe-zone/guide.png` | Operational probes, static/SEO HTML pages, and binary PNG guide downloads. |

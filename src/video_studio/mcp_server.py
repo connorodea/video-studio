@@ -119,6 +119,7 @@ def format_tool_error(exc: BaseException) -> dict[str, Any]:
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _SLUG_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+_SAFE_ARTIFACT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _ASSET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:mp4|mov|webm|mkv)$", re.IGNORECASE)
 _WORKFLOW_STAGES = frozenset({"look", "motion", "qa"})
 _PUBLICATION_ACTIONS = frozenset({"submit", "approve", "cancel", "reconcile", "resolve"})
@@ -144,6 +145,13 @@ def _validate_identifier(value: str, name: str = "id") -> str:
     """Validate a creative library or design identifier."""
     if not isinstance(value, str) or not _IDENTIFIER_RE.fullmatch(value):
         raise ValueError(f"invalid {name}: expected identifier")
+    return value
+
+
+def _validate_artifact_id(value: str, name: str = "artifact_id") -> str:
+    """Validate a public-tool artifact identifier with no path traversal or query characters."""
+    if not isinstance(value, str) or ".." in value or not _SAFE_ARTIFACT_ID_RE.fullmatch(value):
+        raise ValueError(f"invalid {name}: expected safe artifact identifier")
     return value
 
 
@@ -2953,10 +2961,12 @@ def build_server(
             idempotency_key=idempotency_key,
         )
 
-    from video_studio import mcp_post_analytics, mcp_social
+    from video_studio import mcp_post_analytics, mcp_retention_timeline, mcp_social, mcp_youtube_analytics
 
     mcp_social.register(server, make_client, _validate_uuid)
     mcp_post_analytics.register(server, make_client, _validate_uuid)
+    mcp_youtube_analytics.register(server, make_client, _validate_uuid)
+    mcp_retention_timeline.register(server, make_client, _validate_uuid)
 
     # ---------- Audio polish (VS-08-010) ----------
 
@@ -4171,6 +4181,1475 @@ def build_server(
     def get_research_quota() -> dict:
         """Inspect this tenant's daily YouTube Data API quota usage and key source (GET /v1/intel/quota)."""
         return make_client().intel_quota()
+
+    # ---------- free public tools & workspace promotion (VS-09-005) ----------
+
+    @server.tool()
+    def list_public_tools() -> dict:
+        """List free public creator tools, rate limits, and media-rights policy (GET /v1/public-tools)."""
+        return make_client().public_tools_catalog()
+
+    @server.tool()
+    def generate_public_script(
+        topic: Annotated[str, Field(description="Video topic (3-300 characters; no third-party platform URLs).")],
+        target_duration_s: Annotated[int, Field(description="Target duration in seconds (15-180).")] = 45,
+        tone: Annotated[str, Field(description="Tone preset (bold, cinematic, minimal, calm, ...).")] = "bold",
+        template_id: Annotated[str | None, Field(description="Optional explicit template id.")] = None,
+        audience: Annotated[str, Field(description="Target audience description.")] = "general creators",
+    ) -> dict:
+        """Generate a structured 9:16 script with offline fallback (POST /v1/public-tools/script)."""
+        return make_client().public_tool_script(
+            topic,
+            target_duration_s=target_duration_s,
+            tone=tone,
+            template_id=template_id,
+            audience=audience,
+        )
+
+    @server.tool()
+    def generate_public_hooks(
+        topic: Annotated[str, Field(description="Video topic (3-300 characters; no third-party platform URLs).")],
+        count: Annotated[int, Field(description="Number of <=3s hooks to generate (1-10).")] = 5,
+        angles: Annotated[
+            list[str] | None,
+            Field(
+                description=(
+                    "Optional subset of angles: curiosity_gap, contrarian, quantified_proof, "
+                    "mistake_warning, story_open."
+                )
+            ),
+        ] = None,
+    ) -> dict:
+        """Generate 1-10 multi-angle 3-second viral hooks with offline fallback (POST /v1/public-tools/hooks)."""
+        return make_client().public_tool_hooks(topic, count=count, angles=angles)
+
+    @server.tool()
+    def check_public_safe_zones(
+        overlay_boxes: Annotated[
+            list[dict] | None,
+            Field(description="Candidate overlay boxes [{label, x, y, width, height}] on a 1080x1920 9:16 canvas."),
+        ] = None,
+        image_path: Annotated[
+            str | None,
+            Field(description="Optional local PNG/JPEG frame path to scan for UI-chrome edge energy."),
+        ] = None,
+        platforms: Annotated[
+            list[str] | None,
+            Field(description="Platforms to check (tiktok, youtube_shorts, instagram_reels)."),
+        ] = None,
+        pixel_danger_threshold: Annotated[
+            float,
+            Field(description="Pixel edge-energy danger threshold (0..1, default 0.025)."),
+        ] = 0.025,
+    ) -> dict:
+        """Check 9:16 overlays or frame pixels against platform chrome (POST /v1/public-tools/safe-zone/check)."""
+        path = _existing_file(image_path) if image_path is not None else None
+        return make_client().public_tool_safe_zone_check(
+            overlay_boxes=overlay_boxes,
+            image_path=path,
+            platforms=platforms,
+            pixel_danger_threshold=pixel_danger_threshold,
+        )
+
+    @server.tool()
+    def convert_public_subtitles(
+        payload: Annotated[str, Field(description="Raw SRT or WebVTT subtitle text.")],
+        target_format: Annotated[str, Field(description="Target format: 'srt' or 'vtt'.")],
+        source_format: Annotated[str, Field(description="Source format: 'auto', 'srt', or 'vtt'.")] = "auto",
+    ) -> dict:
+        """Validate and losslessly convert SRT <-> WebVTT subtitles (POST /v1/public-tools/subtitles/convert)."""
+        return make_client().public_tool_convert_subtitles(
+            payload,
+            target_format=target_format,
+            source_format=source_format,
+        )
+
+    @server.tool()
+    def save_public_tool_artifact(
+        tool_kind: Annotated[str, Field(description="Tool kind: script, hooks, safe_zone, or subtitles.")],
+        title: Annotated[str, Field(description="Artifact title (1-160 characters).")],
+        payload: Annotated[dict, Field(description="Tool output JSON object to save to this tenant's workspace.")],
+        artifact_id: Annotated[str | None, Field(description="Optional safe artifact identifier.")] = None,
+    ) -> dict:
+        """Promote a public-tool output into the authenticated tenant workspace (POST /v1/public-tools/artifacts)."""
+        aid = _validate_artifact_id(artifact_id, "artifact_id") if artifact_id is not None else None
+        return make_client().save_public_tool_artifact(
+            tool_kind=tool_kind,
+            title=title,
+            payload=payload,
+            artifact_id=aid,
+        )
+
+    @server.tool()
+    def list_public_tool_artifacts(
+        tool_kind: Annotated[str | None, Field(description="Optional tool kind filter.")] = None,
+    ) -> list[dict]:
+        """List this tenant's saved public-tool artifacts (GET /v1/public-tools/artifacts)."""
+        return make_client().list_public_tool_artifacts(tool_kind=tool_kind)
+
+    @server.tool()
+    def get_public_tool_artifact(
+        artifact_id: Annotated[str, Field(description="Artifact identifier (e.g. pta_...).")],
+    ) -> dict:
+        """Fetch one tenant-owned public-tool artifact (GET /v1/public-tools/artifacts/{id}; 404 cross-tenant)."""
+        return make_client().get_public_tool_artifact(_validate_artifact_id(artifact_id, "artifact_id"))
+
+    @server.tool()
+    def delete_public_tool_artifact(
+        artifact_id: Annotated[str, Field(description="Artifact identifier (e.g. pta_...).")],
+    ) -> dict:
+        """Delete one tenant-owned public-tool artifact (DELETE /v1/public-tools/artifacts/{id}; 404 cross-tenant)."""
+        return make_client().delete_public_tool_artifact(_validate_artifact_id(artifact_id, "artifact_id"))
+
+    # ---------- Music videos with beat & lyric sync (VS-10-010) ----------
+
+    @server.tool()
+    def music_video_capabilities() -> dict:
+        """Check librosa beat detection, ASR lyric sync, and licensed tracks (GET /v1/music-videos/capabilities)."""
+        return make_client().music_video_capabilities()
+
+    @server.tool()
+    def list_music_videos(
+        limit: Annotated[int, Field(ge=1, le=100, description="Maximum items to return.")] = 50,
+    ) -> list[dict]:
+        """List this tenant's music video projects, newest first (GET /v1/music-videos)."""
+        return make_client().list_music_videos(limit=limit)
+
+    @server.tool()
+    def create_music_video(
+        title: Annotated[str, Field(min_length=2, max_length=500, description="Music video title.")],
+        audio_media_id: Annotated[
+            str | None, Field(description="Rights-attested music item UUID from POST /v1/media.")
+        ] = None,
+        licensed_track_id: Annotated[
+            str | None, Field(description="Licensed track ID from the effects library.")
+        ] = None,
+        scene_media_ids: Annotated[
+            list[str] | None, Field(description="Optional tenant media library image/clip UUIDs.")
+        ] = None,
+        fps: Annotated[int, Field(ge=12, le=60)] = 30,
+        width: Annotated[int, Field(ge=240, le=4096)] = 1080,
+        height: Annotated[int, Field(ge=240, le=4096)] = 1920,
+        cut_every_n_beats: Annotated[int, Field(ge=1, le=32)] = 1,
+        start_beat: Annotated[int, Field(ge=0, le=1000)] = 0,
+        transition: str = "none",
+        caption_style: str = "sweep",
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        visuals: Literal["stock", "ai", "procedural"] = "stock",
+        lyrics_language: str | None = None,
+        max_duration_s: Annotated[float | None, Field(ge=1.0, le=600.0)] = None,
+        sync_lyrics: bool = False,
+    ) -> dict:
+        """Create a beat-synced music video project using librosa beat cuts (POST /v1/music-videos)."""
+        return make_client().create_music_video(
+            title,
+            audio_media_id=_validate_uuid(audio_media_id, "audio_media_id") if audio_media_id else None,
+            licensed_track_id=licensed_track_id,
+            scene_media_ids=[_validate_uuid(x, "scene_media_id") for x in scene_media_ids] if scene_media_ids else None,
+            fps=fps,
+            width=width,
+            height=height,
+            cut_every_n_beats=cut_every_n_beats,
+            start_beat=start_beat,
+            transition=transition,
+            caption_style=caption_style,
+            caption_font=_validate_uuid(caption_font, "caption_font") if caption_font else None,
+            caption_emoji=caption_emoji,
+            visuals=visuals,
+            lyrics_language=lyrics_language,
+            max_duration_s=max_duration_s,
+            sync_lyrics=sync_lyrics,
+        )
+
+    @server.tool()
+    def get_music_video(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+    ) -> dict:
+        """Fetch one music video project with beat analysis, beat cuts, and lyrics (GET /v1/music-videos/{id})."""
+        return make_client().get_music_video(_validate_uuid(music_video_id, "music_video_id"))
+
+    @server.tool()
+    def update_music_video(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+        title: str | None = None,
+        scene_media_ids: list[str] | None = None,
+        fps: Annotated[int | None, Field(ge=12, le=60)] = None,
+        cut_every_n_beats: Annotated[int | None, Field(ge=1, le=32)] = None,
+        start_beat: Annotated[int | None, Field(ge=0, le=1000)] = None,
+        transition: str | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        visuals: Literal["stock", "ai", "procedural"] | None = None,
+        lyrics_language: str | None = None,
+        max_duration_s: Annotated[float | None, Field(ge=1.0, le=600.0)] = None,
+    ) -> dict:
+        """Update music video beat cadence, caption options, or scene visuals (PATCH /v1/music-videos/{id})."""
+        return make_client().update_music_video(
+            _validate_uuid(music_video_id, "music_video_id"),
+            title=title,
+            scene_media_ids=[_validate_uuid(x, "scene_media_id") for x in scene_media_ids]
+            if scene_media_ids is not None
+            else None,
+            fps=fps,
+            cut_every_n_beats=cut_every_n_beats,
+            start_beat=start_beat,
+            transition=transition,
+            caption_style=caption_style,
+            caption_font=_validate_uuid(caption_font, "caption_font") if caption_font else None,
+            caption_emoji=caption_emoji,
+            visuals=visuals,
+            lyrics_language=lyrics_language,
+            max_duration_s=max_duration_s,
+        )
+
+    @server.tool()
+    def delete_music_video(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+    ) -> dict:
+        """Delete a music video project (DELETE /v1/music-videos/{id})."""
+        uid = _validate_uuid(music_video_id, "music_video_id")
+        make_client().delete_music_video(uid)
+        return {"deleted": True, "id": uid}
+
+    @server.tool()
+    def analyze_music_video(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+        fps: Annotated[int | None, Field(ge=12, le=60)] = None,
+        cut_every_n_beats: Annotated[int | None, Field(ge=1, le=32)] = None,
+        start_beat: Annotated[int | None, Field(ge=0, le=1000)] = None,
+        sr: Annotated[int, Field(ge=8000, le=48000)] = 22050,
+        hop_length: Annotated[int, Field(ge=64, le=4096)] = 512,
+    ) -> dict:
+        """Re-run librosa beat detection and rebuild frame-exact beat cuts (POST /v1/music-videos/{id}/analyze)."""
+        return make_client().analyze_music_video(
+            _validate_uuid(music_video_id, "music_video_id"),
+            fps=fps,
+            cut_every_n_beats=cut_every_n_beats,
+            start_beat=start_beat,
+            sr=sr,
+            hop_length=hop_length,
+        )
+
+    @server.tool()
+    def sync_music_video_lyrics(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+        language: str | None = None,
+    ) -> dict:
+        """Run ASR word-level lyric transcription on a music video (POST /v1/music-videos/{id}/sync-lyrics)."""
+        return make_client().sync_music_video_lyrics(
+            _validate_uuid(music_video_id, "music_video_id"),
+            language=language,
+        )
+
+    @server.tool()
+    def get_music_video_beats(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+    ) -> dict:
+        """Fetch librosa beat analysis, beat cuts, and frame-alignment metrics (GET /v1/music-videos/{id}/beats)."""
+        return make_client().music_video_beats(_validate_uuid(music_video_id, "music_video_id"))
+
+    @server.tool()
+    def get_music_video_lyrics(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+        export_format: Literal["json", "srt", "vtt"] = "json",
+    ) -> dict:
+        """Fetch ASR-timed lyric captions as JSON, SRT, or VTT (GET /v1/music-videos/{id}/lyrics)."""
+        uid = _validate_uuid(music_video_id, "music_video_id")
+        res = make_client().music_video_lyrics(uid, export_format=export_format)
+        if isinstance(res, dict):
+            return res
+        return {"music_video_id": uid, "format": export_format, "content": res}
+
+    @server.tool()
+    def render_music_video(
+        music_video_id: Annotated[str, Field(description="Music video UUID.")],
+        fps: Annotated[int | None, Field(ge=12, le=60)] = None,
+        cut_every_n_beats: Annotated[int | None, Field(ge=1, le=32)] = None,
+        start_beat: Annotated[int | None, Field(ge=0, le=1000)] = None,
+        transition: str | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        resync_lyrics: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a beat-synced, ASR-captioned music video render job (POST /v1/music-videos/{id}/render)."""
+        return make_client().render_music_video(
+            _validate_uuid(music_video_id, "music_video_id"),
+            fps=fps,
+            cut_every_n_beats=cut_every_n_beats,
+            start_beat=start_beat,
+            transition=transition,
+            caption_style=caption_style,
+            caption_font=_validate_uuid(caption_font, "caption_font") if caption_font else None,
+            caption_emoji=caption_emoji,
+            resync_lyrics=resync_lyrics,
+            idempotency_key=idempotency_key,
+        )
+
+    # ---------- Google Drive folder automation (VS-09-004) ----------
+
+    @server.tool()
+    def list_gdrive_connections() -> list[dict]:
+        """List this tenant's Google Drive OAuth connections (metadata only, no tokens; GET /v1/gdrive/connections)."""
+        return make_client().gdrive_connections()
+
+    @server.tool()
+    def get_gdrive_connection(
+        connection_id: Annotated[str, Field(description="Google Drive connection ID.")],
+    ) -> dict:
+        """Fetch one tenant-owned Google Drive OAuth connection (GET /v1/gdrive/connections/{id})."""
+        return make_client().gdrive_connection(_validate_identifier(connection_id, "connection_id"))
+
+    @server.tool()
+    def list_gdrive_watches() -> list[dict]:
+        """List this tenant's watched Google Drive folder pairs (GET /v1/gdrive/watches)."""
+        return make_client().gdrive_watches()
+
+    @server.tool()
+    def get_gdrive_watch(
+        watch_id: Annotated[str, Field(description="Google Drive folder watch ID.")],
+    ) -> dict:
+        """Fetch one watched Google Drive folder pair (GET /v1/gdrive/watches/{id})."""
+        return make_client().gdrive_watch(_validate_identifier(watch_id, "watch_id"))
+
+    @server.tool()
+    def create_gdrive_watch(
+        connection_id: Annotated[str, Field(description="Owned Google Drive connection ID (drive.file scope).")],
+        input_folder_id: Annotated[str, Field(description="Google Drive input folder ID.")],
+        output_folder_id: Annotated[str, Field(description="Google Drive output folder ID (must differ from input).")],
+        name: Annotated[str, Field(min_length=1, max_length=120)] = "Drive Watch",
+        template: Annotated[str, Field(min_length=1, max_length=64)] = "bold",
+        voice: Annotated[str | None, Field(description="Optional voice ID.")] = None,
+        clips_count: Annotated[int, Field(ge=1, le=10)] = 3,
+    ) -> dict:
+        """Create a watched Google Drive input/output folder pair (POST /v1/gdrive/watches)."""
+        return make_client().create_gdrive_watch(
+            connection_id=_validate_identifier(connection_id, "connection_id"),
+            input_folder_id=_validate_identifier(input_folder_id, "input_folder_id"),
+            output_folder_id=_validate_identifier(output_folder_id, "output_folder_id"),
+            name=name,
+            template=template,
+            voice=voice,
+            clips_count=clips_count,
+        )
+
+    @server.tool()
+    def update_gdrive_watch(
+        watch_id: Annotated[str, Field(description="Google Drive folder watch ID.")],
+        name: Annotated[str | None, Field(min_length=1, max_length=120)] = None,
+        template: Annotated[str | None, Field(min_length=1, max_length=64)] = None,
+        voice: Annotated[str | None, Field(description="Optional new voice ID.")] = None,
+        clear_voice: bool = False,
+        clips_count: Annotated[int | None, Field(ge=1, le=10)] = None,
+        paused: bool | None = None,
+    ) -> dict:
+        """Update settings or paused state on a Google Drive folder watch (PATCH /v1/gdrive/watches/{id})."""
+        return make_client().update_gdrive_watch(
+            _validate_identifier(watch_id, "watch_id"),
+            name=name,
+            template=template,
+            voice=voice,
+            clear_voice=clear_voice,
+            clips_count=clips_count,
+            paused=paused,
+        )
+
+    @server.tool()
+    def delete_gdrive_watch(
+        watch_id: Annotated[str, Field(description="Google Drive folder watch ID.")],
+    ) -> dict:
+        """Delete a watched Google Drive folder pair (DELETE /v1/gdrive/watches/{id})."""
+        return make_client().delete_gdrive_watch(_validate_identifier(watch_id, "watch_id"))
+
+    @server.tool()
+    def sync_gdrive_watch(
+        watch_id: Annotated[str, Field(description="Google Drive folder watch ID.")],
+        verify_remote_scopes: bool = False,
+        rights_attested: bool = True,
+        license_basis: Annotated[
+            Literal["customer-owned", "cleared-commercial-license", "public-domain"],
+            Field(description="Rights basis attested for ingested Drive videos."),
+        ] = "customer-owned",
+    ) -> dict:
+        """Poll a watched Drive input folder and queue jobs (POST /v1/gdrive/watches/{id}/sync)."""
+        return make_client().sync_gdrive_watch(
+            _validate_identifier(watch_id, "watch_id"),
+            verify_remote_scopes=verify_remote_scopes,
+            rights_attested=rights_attested,
+            license_basis=license_basis,
+        )
+
+    @server.tool()
+    def list_gdrive_items(
+        watch_id: Annotated[str | None, Field(description="Optional watch ID filter.")] = None,
+    ) -> list[dict]:
+        """List Google Drive sync items for this tenant (GET /v1/gdrive/items)."""
+        clean_watch = _validate_identifier(watch_id, "watch_id") if watch_id is not None else None
+        return make_client().gdrive_items(watch_id=clean_watch)
+
+    @server.tool()
+    def get_gdrive_item(
+        item_id: Annotated[str, Field(description="Google Drive sync item ID.")],
+    ) -> dict:
+        """Fetch one tenant-owned Google Drive sync item (GET /v1/gdrive/items/{id})."""
+        return make_client().gdrive_item(_validate_identifier(item_id, "item_id"))
+
+    @server.tool()
+    def writeback_gdrive_item(
+        item_id: Annotated[str, Field(description="Google Drive sync item ID.")],
+        approved: Annotated[
+            bool,
+            Field(description="Must be true: explicit approval required before uploading outputs to Google Drive."),
+        ] = False,
+        include_captions: bool = True,
+        include_manifest_json: bool = False,
+        verify_remote_scopes: bool = False,
+    ) -> dict:
+        """Upload succeeded job outputs to the Drive output folder (POST /v1/gdrive/items/{id}/writeback)."""
+        return make_client().writeback_gdrive_item(
+            _validate_identifier(item_id, "item_id"),
+            approved=approved,
+            include_captions=include_captions,
+            include_manifest_json=include_manifest_json,
+            verify_remote_scopes=verify_remote_scopes,
+        )
+
+    # ---------- consistent characters & photo-to-effect clips (VS-10-008) ----------
+
+    @server.tool()
+    def list_character_rigs() -> list:
+        """List shipped commercial-safe VS-14 SVG character rigs (GET /v1/characters/rigs)."""
+        return make_client().character_rigs()
+
+    @server.tool()
+    def list_characters() -> list:
+        """List this tenant's consistent characters (GET /v1/characters)."""
+        return make_client().characters()
+
+    @server.tool()
+    def get_character(character_id: Annotated[str, Field(description="Character UUID.")]) -> dict:
+        """Inspect one tenant-owned consistent character (GET /v1/characters/{id})."""
+        return make_client().character(_validate_uuid(character_id, "character_id"))
+
+    @server.tool()
+    def create_character(
+        name: Annotated[str, Field(description="Display name for the character (1..120 chars).")],
+        kind: Annotated[Literal["rig", "doodle", "photo_reference"], Field(description="Character kind.")] = "rig",
+        slug: Annotated[str | None, Field(description="Optional URL-safe slug.")] = None,
+        description: Annotated[str | None, Field(description="Character description.")] = None,
+        appearance_notes: Annotated[str | None, Field(description="Appearance / wardrobe notes.")] = None,
+        rig_id: Annotated[str | None, Field(description="Built-in rig id (bobbin, stilt, tuff) or 'custom'.")] = None,
+        default_voice: Annotated[str | None, Field(description="Default TTS voice id.")] = None,
+        depicts_real_person: Annotated[
+            bool | None, Field(description="Whether the character depicts a real person (requires consent).")
+        ] = None,
+        consent_attestation: Annotated[
+            dict | None, Field(description="Consent attestation {who, when, scope, confirmed: true}.")
+        ] = None,
+        rights_basis: Annotated[
+            Literal["original", "customer-owned", "cleared-commercial-license", "public-domain"] | None,
+            Field(description="Commercial rights basis."),
+        ] = None,
+    ) -> dict:
+        """Create a tenant-owned consistent character (POST /v1/characters)."""
+        return make_client().create_character(
+            name,
+            kind=kind,
+            slug=slug,
+            description=description,
+            appearance_notes=appearance_notes,
+            rig_id=rig_id,
+            default_voice=default_voice,
+            depicts_real_person=depicts_real_person,
+            consent_attestation=consent_attestation,
+            rights_basis=rights_basis,
+        )
+
+    @server.tool()
+    def update_character(
+        character_id: Annotated[str, Field(description="Character UUID.")],
+        name: Annotated[str | None, Field(description="New display name.")] = None,
+        description: Annotated[str | None, Field(description="Updated description.")] = None,
+        appearance_notes: Annotated[str | None, Field(description="Updated appearance notes.")] = None,
+        default_voice: Annotated[str | None, Field(description="Updated default TTS voice.")] = None,
+        consent_attestation: Annotated[
+            dict | None, Field(description="Updated consent attestation {who, when, scope, confirmed: true}.")
+        ] = None,
+    ) -> dict:
+        """Update metadata or consent attestation on a tenant-owned character (PATCH /v1/characters/{id})."""
+        return make_client().update_character(
+            _validate_uuid(character_id, "character_id"),
+            name=name,
+            description=description,
+            appearance_notes=appearance_notes,
+            default_voice=default_voice,
+            consent_attestation=consent_attestation,
+        )
+
+    @server.tool()
+    def delete_character(character_id: Annotated[str, Field(description="Character UUID.")]) -> dict:
+        """Soft-delete a tenant-owned character and unlink its files (DELETE /v1/characters/{id})."""
+        return make_client().delete_character(_validate_uuid(character_id, "character_id"))
+
+    @server.tool()
+    def upload_character_reference(
+        character_id: Annotated[str, Field(description="Character UUID.")],
+        file_path: Annotated[str, Field(description="Local path to a PNG/JPEG/WebP reference photo.")],
+        label: Annotated[str | None, Field(description="Optional label (e.g. front, profile).")] = None,
+    ) -> dict:
+        """Upload a verified PNG/JPEG/WebP reference photo for a character (PUT /v1/characters/{id}/references)."""
+        return make_client().upload_character_reference(
+            _validate_uuid(character_id, "character_id"),
+            _existing_file(file_path),
+            label=label,
+        )
+
+    @server.tool()
+    def train_character(
+        character_id: Annotated[str, Field(description="Character UUID.")],
+        force: Annotated[bool, Field(description="Re-compile even if already trained with unchanged inputs.")] = False,
+    ) -> dict:
+        """Train/compile a character once into an immutable reusable identity pack (POST /v1/characters/{id}/train)."""
+        return make_client().train_character(_validate_uuid(character_id, "character_id"), force=force)
+
+    @server.tool()
+    def create_character_job(
+        character_id: Annotated[str, Field(description="Trained character UUID.")],
+        topic: Annotated[str, Field(description="Video topic.")],
+        template: Annotated[str, Field(description="Video template name.")] = "bold",
+        script: Annotated[str | None, Field(description="Optional custom script.")] = None,
+        voice: Annotated[str | None, Field(description="Optional TTS voice override.")] = None,
+        speed: Annotated[float | None, Field(description="Optional narration speed.")] = None,
+        idempotency_key: Annotated[str | None, Field(description="Optional Idempotency-Key header.")] = None,
+    ) -> dict:
+        """Queue a video job reusing a trained consistent character (POST /v1/jobs with character_id)."""
+        return make_client().create_character_job(
+            _validate_uuid(character_id, "character_id"),
+            topic,
+            template=template,
+            script=script,
+            voice=voice,
+            speed=speed,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def list_photo_effect_presets() -> list:
+        """List supported photo-to-effect presets and canonical motions (GET /v1/photo-effects/presets)."""
+        return make_client().photo_effect_presets()
+
+    @server.tool()
+    def create_photo_effect(
+        file_path: Annotated[str | None, Field(description="Local path to a PNG/JPEG/WebP image to animate.")] = None,
+        character_id: Annotated[str | None, Field(description="Trained character UUID to animate.")] = None,
+        source_media_id: Annotated[str | None, Field(description="Tenant media library image UUID.")] = None,
+        effect: Annotated[
+            str, Field(description="Effect preset id from list_photo_effect_presets.")
+        ] = "ken_burns_zoom_in",
+        duration_s: Annotated[float, Field(description="Clip duration in seconds (2..15).")] = 4.0,
+        aspect: Annotated[
+            Literal["vertical", "portrait45", "square", "landscape"], Field(description="Output aspect ratio.")
+        ] = "vertical",
+        fps: Annotated[int, Field(description="Output framerate (24 or 30).")] = 30,
+        caption_text: Annotated[str | None, Field(description="Optional burned-in caption text.")] = None,
+        depicts_real_person: Annotated[
+            bool | None, Field(description="Whether photo depicts a real person (requires consent).")
+        ] = None,
+        consent_attestation: Annotated[
+            dict | None, Field(description="Consent attestation {who, when, scope, confirmed: true}.")
+        ] = None,
+        rights_basis: Annotated[
+            Literal["original", "customer-owned", "cleared-commercial-license", "public-domain"] | None,
+            Field(description="Commercial rights basis."),
+        ] = None,
+    ) -> dict:
+        """Render a photo-to-effect MP4 clip from one image, media item, or trained character."""
+        c = make_client()
+        if file_path is not None:
+            return c.upload_photo_effect(
+                _existing_file(file_path),
+                effect=effect,
+                duration_s=duration_s,
+                aspect=aspect,
+                fps=fps,
+                caption_text=caption_text,
+                depicts_real_person=True if depicts_real_person is None else depicts_real_person,
+                consent_attestation=consent_attestation,
+                rights_basis=rights_basis or "customer-owned",
+            )
+        return c.create_photo_effect(
+            character_id=_validate_uuid(character_id, "character_id") if character_id else None,
+            source_media_id=_validate_uuid(source_media_id, "source_media_id") if source_media_id else None,
+            effect=effect,
+            duration_s=duration_s,
+            aspect=aspect,
+            fps=fps,
+            caption_text=caption_text,
+            depicts_real_person=depicts_real_person,
+            consent_attestation=consent_attestation,
+            rights_basis=rights_basis,
+        )
+
+    @server.tool()
+    def list_photo_effects() -> list:
+        """List this tenant's rendered photo-to-effect clips (GET /v1/photo-effects)."""
+        return make_client().photo_effects()
+
+    @server.tool()
+    def get_photo_effect(clip_id: Annotated[str, Field(description="Photo-effect clip UUID.")]) -> dict:
+        """Inspect one tenant-owned photo-to-effect clip and its verification metadata (GET /v1/photo-effects/{id})."""
+        return make_client().photo_effect(_validate_uuid(clip_id, "clip_id"))
+
+    @server.tool()
+    def delete_photo_effect(clip_id: Annotated[str, Field(description="Photo-effect clip UUID.")]) -> dict:
+        """Soft-delete a tenant-owned photo-to-effect clip (DELETE /v1/photo-effects/{id})."""
+        return make_client().delete_photo_effect(_validate_uuid(clip_id, "clip_id"))
+
+    @server.tool()
+    def get_longform_policy() -> dict:
+        """Return this tenant plan's long-form 16:9 policy, max_video_seconds, and quotas (GET /v1/longform/policy)."""
+        return make_client().longform_policy()
+
+    @server.tool()
+    def list_longform_templates() -> list[dict]:
+        """List built-in 16:9 and custom long-form templates with plan duration caps (GET /v1/longform/templates)."""
+        return make_client().longform_templates()
+
+    @server.tool()
+    def validate_longform_job(
+        template: Annotated[str, Field(min_length=1, max_length=96)] = "landscape-explainer",
+        orientation: Annotated[str | None, Field(max_length=24)] = "16:9",
+        target_duration_s: Annotated[int | None, Field(ge=1, le=7200)] = None,
+        script: Annotated[str | None, Field(max_length=40000)] = None,
+    ) -> dict:
+        """Dry-run validate a 16:9 long-form request against template and plan limits (POST /v1/longform/validate)."""
+        payload: dict[str, Any] = {"template": template}
+        if orientation is not None:
+            payload["orientation"] = orientation
+        if target_duration_s is not None:
+            payload["target_duration_s"] = target_duration_s
+        if script is not None:
+            payload["script"] = script
+        return make_client().longform_validate(payload)
+
+    @server.tool()
+    def create_longform_job(
+        topic: Annotated[str, Field(min_length=3, max_length=500)],
+        template: Annotated[str, Field(min_length=1, max_length=96)] = "landscape-explainer",
+        orientation: Annotated[str | None, Field(max_length=24)] = "16:9",
+        target_duration_s: Annotated[int | None, Field(ge=1, le=7200)] = None,
+        script: Annotated[str | None, Field(max_length=40000)] = None,
+        chapters: list[dict[str, Any]] | None = None,
+        min_duration_s: Annotated[int | None, Field(ge=30, le=3600)] = None,
+        fps: Literal[24, 25, 30, 60] = 30,
+        idempotency_key: Annotated[str | None, Field(min_length=1, max_length=128)] = None,
+    ) -> dict:
+        """Queue a 16:9 long-form video job under template declarations and plan limits (POST /v1/longform/jobs)."""
+        payload: dict[str, Any] = {"topic": topic, "template": template, "fps": fps}
+        if orientation is not None:
+            payload["orientation"] = orientation
+        if target_duration_s is not None:
+            payload["target_duration_s"] = target_duration_s
+        if min_duration_s is not None:
+            payload["min_duration_s"] = min_duration_s
+        if script is not None:
+            payload["script"] = script
+        if chapters is not None:
+            payload["chapters"] = chapters
+        return make_client().longform_create_job(payload, idempotency_key=idempotency_key)
+
+    @server.tool()
+    def list_longform_jobs(
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
+        status: Literal["queued", "running", "succeeded", "failed", "cancelled"] | None = None,
+    ) -> list[dict]:
+        """List this tenant's long-form 16:9 jobs (GET /v1/longform/jobs)."""
+        return make_client().longform_list_jobs(limit=limit, status=status)
+
+    @server.tool()
+    def get_longform_job(job_id: str) -> dict:
+        """Inspect one tenant-owned long-form 16:9 job (GET /v1/longform/jobs/{job_id})."""
+        return make_client().longform_get_job(_validate_uuid(job_id, "job_id"))
+
+    @server.tool()
+    def cancel_longform_job(job_id: str) -> dict:
+        """Cancel a queued or running long-form 16:9 job (POST /v1/longform/jobs/{job_id}/cancel)."""
+        return make_client().longform_cancel_job(_validate_uuid(job_id, "job_id"))
+
+    @server.tool()
+    def get_longform_verify(job_id: str) -> dict:
+        """Read verify.json for a succeeded long-form 16:9 job (GET /v1/longform/jobs/{job_id}/verify)."""
+        return make_client().longform_job_verify(_validate_uuid(job_id, "job_id"))
+
+    @server.tool()
+    def profile_reference(
+        upload_id: str | None = None,
+        media_url: Annotated[str | None, Field(min_length=1, max_length=2048)] = None,
+        transcript: Annotated[str | None, Field(min_length=1, max_length=16_000)] = None,
+        chapters: list[dict | float | int] | None = None,
+        scene_threshold: Annotated[float | None, Field(gt=0.0, le=1.0)] = None,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a measured reference-profile job from an upload or URL (POST /v1/intel/reference-profiles)."""
+        uid = _validate_uuid(upload_id, "upload_id") if upload_id is not None else None
+        return make_client().intel_profile_create(
+            upload_id=uid,
+            media_url=media_url,
+            transcript=transcript,
+            chapters=chapters,
+            scene_threshold=scene_threshold,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool()
+    def list_reference_profiles(limit: Annotated[int, Field(ge=1, le=50)] = 20) -> list[dict]:
+        """List completed measured reference profiles for this tenant (GET /v1/intel/reference-profiles)."""
+        return make_client().intel_profiles_list(limit=limit)
+
+    @server.tool()
+    def get_reference_profile(profile_id: str) -> dict:
+        """Inspect one measured reference profile (GET /v1/intel/reference-profiles/{profile_id})."""
+        return make_client().intel_profile_get(_validate_uuid(profile_id, "profile_id"))
+
+    @server.tool()
+    def delete_reference_profile(profile_id: str) -> dict:
+        """Delete one measured reference profile (DELETE /v1/intel/reference-profiles/{profile_id})."""
+        pid = _validate_uuid(profile_id, "profile_id")
+        make_client().intel_profile_delete(pid)
+        return {"deleted": True, "profile_id": pid}
+
+    @server.tool()
+    def analyze_reference_format(
+        reference_profile_id: str | None = None,
+        transcript: Annotated[str | None, Field(min_length=1, max_length=16_000)] = None,
+        url_or_id: Annotated[str | None, Field(min_length=1, max_length=2048)] = None,
+    ) -> dict:
+        """Extract a reusable FormatProfile from a reference profile or transcript (POST /v1/intel/format-profiles)."""
+        rid = _validate_uuid(reference_profile_id, "reference_profile_id") if reference_profile_id is not None else None
+        return make_client().intel_format_profile_create(
+            reference_profile_id=rid,
+            transcript=transcript,
+            url_or_id=url_or_id,
+        )
+
+    @server.tool()
+    def list_format_profiles(limit: Annotated[int, Field(ge=1, le=50)] = 20) -> list[dict]:
+        """List saved format profiles for this tenant (GET /v1/intel/format-profiles)."""
+        return make_client().intel_format_profiles_list(limit=limit)
+
+    @server.tool()
+    def get_format_profile(profile_id: str) -> dict:
+        """Inspect one saved format profile (GET /v1/intel/format-profiles/{profile_id})."""
+        return make_client().intel_format_profile_get(_validate_uuid(profile_id, "profile_id"))
+
+    @server.tool()
+    def measure_topic_demand(
+        topics: Annotated[list[str], Field(min_length=1, max_length=5)],
+        geo: str = "",
+        timeframe: str = "today_3m",
+    ) -> list[dict]:
+        """Measure search demand and trend slope via the paid intel provider (POST /v1/intel/topic-demand)."""
+        return make_client().intel_topic_demand(topics, geo=geo, timeframe=timeframe)
+
+    @server.tool()
+    def research_niche(
+        niche: Annotated[str, Field(min_length=1, max_length=200)],
+        seeds: list[str] | None = None,
+        forbidden_topics: list[str] | None = None,
+        language: str = "en",
+    ) -> list[dict]:
+        """Expand and rank niche topic candidates via the paid intel provider (POST /v1/intel/niche)."""
+        return make_client().intel_niche_research(
+            niche,
+            seeds=seeds,
+            forbidden_topics=forbidden_topics,
+            language=language,
+        )
+
+    # ---------- Talking AI avatar presenters (VS-10-004) ----------
+
+    @server.tool()
+    def list_stock_avatars() -> list[dict]:
+        """List commercially licensed stock talking avatars (GET /v1/avatars/stock)."""
+        return make_client().list_stock_avatars()
+
+    @server.tool()
+    def get_stock_avatar(avatar_id: str) -> dict:
+        """Fetch one stock talking avatar (GET /v1/avatars/stock/{avatar_id})."""
+        return make_client().get_stock_avatar(_validate_slug_id(avatar_id, "avatar_id"))
+
+    @server.tool()
+    def list_avatar_providers() -> list[dict]:
+        """List commercial lip-sync providers and tenant connection status (GET /v1/avatars/providers)."""
+        return make_client().list_avatar_providers()
+
+    @server.tool()
+    def create_custom_avatar(
+        name: Annotated[str, Field(min_length=1, max_length=120)],
+        image_base64: Annotated[str, Field(min_length=16, max_length=15_000_000)],
+        license_attestation: Annotated[str, Field(min_length=10, max_length=500)],
+        consent_attestation: dict,
+        description: Annotated[str, Field(max_length=500)] = "",
+        voice_id: str | None = None,
+        voice_consent_attestation: str | None = None,
+        style_preset: str = "studio_neutral",
+    ) -> dict:
+        """Register a tenant-private custom avatar with recorded consent attestation (POST /v1/avatars/custom)."""
+        return make_client().create_custom_avatar(
+            name=name,
+            image_base64=image_base64,
+            license_attestation=license_attestation,
+            consent_attestation=consent_attestation,
+            description=description,
+            voice_id=voice_id,
+            voice_consent_attestation=voice_consent_attestation,
+            style_preset=style_preset,
+        )
+
+    @server.tool()
+    def list_custom_avatars(limit: Annotated[int, Field(ge=1, le=100)] = 50) -> list[dict]:
+        """List this tenant's custom consented avatars (GET /v1/avatars/custom)."""
+        return make_client().list_custom_avatars(limit=limit)
+
+    @server.tool()
+    def get_custom_avatar(avatar_id: str) -> dict:
+        """Fetch one custom avatar (GET /v1/avatars/custom/{avatar_id})."""
+        return make_client().get_custom_avatar(_validate_uuid(avatar_id, "avatar_id"))
+
+    @server.tool()
+    def delete_custom_avatar(avatar_id: str) -> dict:
+        """Delete one custom avatar (DELETE /v1/avatars/custom/{avatar_id})."""
+        return make_client().delete_custom_avatar(_validate_uuid(avatar_id, "avatar_id"))
+
+    @server.tool()
+    def create_avatar_scene(
+        avatar_id: Annotated[str, Field(min_length=1, max_length=80)],
+        title: Annotated[str, Field(min_length=1, max_length=200)],
+        script: Annotated[str, Field(min_length=3, max_length=4000)],
+        voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        speed: Annotated[float, Field(ge=0.7, le=1.3)] = 1.0,
+        lipsync_provider: str = "native_lipsync",
+        width: Annotated[int, Field(ge=240, le=2160)] = 1080,
+        height: Annotated[int, Field(ge=240, le=3840)] = 1920,
+        fps: Annotated[int, Field(ge=15, le=60)] = 30,
+        background_color: str = "#111827",
+        caption_style: str = "clean",
+        watermark_text: str = "AI-GENERATED PRESENTER",
+    ) -> dict:
+        """Create a talking AI avatar presenter scene (POST /v1/avatars/scenes)."""
+        return make_client().create_avatar_scene(
+            avatar_id=avatar_id,
+            title=title,
+            script=script,
+            voice=voice,
+            voice_consent_attestation=voice_consent_attestation,
+            speed=speed,
+            lipsync_provider=lipsync_provider,
+            width=width,
+            height=height,
+            fps=fps,
+            background_color=background_color,
+            caption_style=caption_style,
+            watermark_text=watermark_text,
+        )
+
+    @server.tool()
+    def list_avatar_scenes(
+        avatar_id: str | None = None,
+        status: str | None = None,
+        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+    ) -> list[dict]:
+        """List this tenant's talking avatar scenes (GET /v1/avatars/scenes)."""
+        return make_client().list_avatar_scenes(avatar_id=avatar_id, status=status, limit=limit)
+
+    @server.tool()
+    def get_avatar_scene(scene_id: str) -> dict:
+        """Fetch one talking avatar scene (GET /v1/avatars/scenes/{scene_id})."""
+        return make_client().get_avatar_scene(_validate_uuid(scene_id, "scene_id"))
+
+    @server.tool()
+    def update_avatar_scene(
+        scene_id: str,
+        avatar_id: str | None = None,
+        title: str | None = None,
+        script: str | None = None,
+        voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        speed: float | None = None,
+        lipsync_provider: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        fps: int | None = None,
+        background_color: str | None = None,
+        caption_style: str | None = None,
+        watermark_text: str | None = None,
+    ) -> dict:
+        """Update a talking avatar scene (PATCH /v1/avatars/scenes/{scene_id})."""
+        return make_client().update_avatar_scene(
+            _validate_uuid(scene_id, "scene_id"),
+            avatar_id=avatar_id,
+            title=title,
+            script=script,
+            voice=voice,
+            voice_consent_attestation=voice_consent_attestation,
+            speed=speed,
+            lipsync_provider=lipsync_provider,
+            width=width,
+            height=height,
+            fps=fps,
+            background_color=background_color,
+            caption_style=caption_style,
+            watermark_text=watermark_text,
+        )
+
+    @server.tool()
+    def delete_avatar_scene(scene_id: str) -> dict:
+        """Delete a talking avatar scene (DELETE /v1/avatars/scenes/{scene_id})."""
+        return make_client().delete_avatar_scene(_validate_uuid(scene_id, "scene_id"))
+
+    @server.tool()
+    def render_avatar_scene(
+        scene_id: str,
+        approve_external_provider: bool = False,
+        async_job: bool = False,
+    ) -> dict:
+        """Render an avatar scene to MP4 with AI-generated disclosure (POST /v1/avatars/scenes/{scene_id}/render)."""
+        return make_client().render_avatar_scene(
+            _validate_uuid(scene_id, "scene_id"),
+            approve_external_provider=approve_external_provider,
+            async_job=async_job,
+        )
+
+    @server.tool()
+    def get_avatar_scene_disclosure(scene_id: str) -> dict:
+        """Inspect AI-generated disclosure & provenance metadata (GET /v1/avatars/scenes/{scene_id}/disclosure)."""
+        return make_client().get_avatar_scene_disclosure(_validate_uuid(scene_id, "scene_id"))
+
+    # --- Voice Studio: cloning, design, and voice changer (VS-10-006) ---
+
+    @server.tool()
+    def list_voice_studio_models(
+        capability: Annotated[str | None, Field(description="Optional filter: clone | design | change.")] = None,
+    ) -> dict:
+        """List commercial-licensed voice cloning, design, and changer models (GET /v1/voice-studio/models)."""
+        return make_client().voice_studio_models(capability=capability)
+
+    @server.tool()
+    def get_voice_consent_phrase(
+        speaker_name: Annotated[
+            str | None, Field(description="Optional account holder name for the consent phrase.")
+        ] = None,
+    ) -> dict:
+        """Fetch the required account-holder consent phrase challenge (GET /v1/voice-studio/consent-phrase)."""
+        return make_client().voice_consent_phrase(speaker_name=speaker_name)
+
+    @server.tool()
+    def list_custom_voices(
+        kind: Annotated[str | None, Field(description="Optional filter: cloned | designed.")] = None,
+    ) -> list[dict]:
+        """List this tenant's private cloned and designed voices (GET /v1/voice-studio/voices)."""
+        return make_client().list_custom_voices(kind=kind)
+
+    @server.tool()
+    def get_custom_voice(
+        voice_id: Annotated[str, Field(description="Custom voice UUID or custom:<uuid>.")],
+    ) -> dict:
+        """Inspect one tenant-private custom voice (GET /v1/voice-studio/voices/{voice_id})."""
+        return make_client().get_custom_voice(voice_id)
+
+    @server.tool()
+    def clone_voice(
+        name: Annotated[str, Field(description="Display name for the cloned voice.")],
+        sample_upload_id: Annotated[
+            str, Field(description="Ready audio upload UUID of the account holder's voice sample.")
+        ],
+        consent_attestation: Annotated[
+            dict,
+            Field(
+                description="Account-holder consent attestation object: attested, is_account_holder, speaker_name, "
+                "rights_holder, statement, consent_phrase_id, consent_recording_upload_id, recorded_transcript."
+            ),
+        ],
+        description: Annotated[str, Field(description="Optional notes for this voice.")] = "",
+        language: Annotated[str, Field(description="Language code (default en-us).")] = "en-us",
+        model_id: Annotated[
+            str | None, Field(description="Commercial cloning model ID (default openvoice-v2).")
+        ] = None,
+        voicebox_profile_id: Annotated[str | None, Field(description="Optional Voicebox profile ID.")] = None,
+    ) -> dict:
+        """Clone the account holder's voice with a recorded consent phrase (POST /v1/voice-studio/voices/clone)."""
+        return make_client().clone_voice(
+            name=name,
+            sample_upload_id=_validate_uuid(sample_upload_id, "sample_upload_id"),
+            consent_attestation=consent_attestation,
+            description=description,
+            language=language,
+            model_id=model_id,
+            voicebox_profile_id=voicebox_profile_id,
+        )
+
+    @server.tool()
+    def design_voice(
+        name: Annotated[str, Field(description="Display name for the designed voice.")],
+        description: Annotated[str, Field(description="Text description of vocal traits (>=10 chars).")],
+        language: Annotated[str | None, Field(description="Optional language code override.")] = None,
+        model_id: Annotated[
+            str | None, Field(description="Commercial design model ID (default kokoro-design).")
+        ] = None,
+        gender: Annotated[str | None, Field(description="Optional gender trait: female | male | neutral.")] = None,
+        age_group: Annotated[
+            str | None, Field(description="Optional age group: young_adult | adult | middle_aged | mature.")
+        ] = None,
+        accent: Annotated[str | None, Field(description="Optional accent trait.")] = None,
+        tone: Annotated[str | None, Field(description="Optional tone trait.")] = None,
+        pitch_semitones: Annotated[float | None, Field(description="Pitch shift (-6.0..6.0 semitones).")] = None,
+        pace: Annotated[float | None, Field(description="Pace multiplier (0.7..1.3).")] = None,
+        warmth: Annotated[float | None, Field(description="Warmth (0.0..1.0).")] = None,
+    ) -> dict:
+        """Design a commercial synthetic voice from a text description (POST /v1/voice-studio/voices/design)."""
+        return make_client().design_voice(
+            name=name,
+            description=description,
+            language=language,
+            model_id=model_id,
+            gender=gender,
+            age_group=age_group,
+            accent=accent,
+            tone=tone,
+            pitch_semitones=pitch_semitones,
+            pace=pace,
+            warmth=warmth,
+        )
+
+    @server.tool()
+    def update_custom_voice(
+        voice_id: Annotated[str, Field(description="Custom voice UUID or custom:<uuid>.")],
+        name: Annotated[str | None, Field(description="Optional new name.")] = None,
+        description: Annotated[str | None, Field(description="Optional new description.")] = None,
+        pitch_semitones: Annotated[float | None, Field(description="Optional pitch shift (-6.0..6.0).")] = None,
+        pace: Annotated[float | None, Field(description="Optional pace (0.7..1.3).")] = None,
+        warmth: Annotated[float | None, Field(description="Optional warmth (0.0..1.0).")] = None,
+    ) -> dict:
+        """Update a tenant-private custom voice (PATCH /v1/voice-studio/voices/{voice_id})."""
+        return make_client().update_custom_voice(
+            voice_id,
+            name=name,
+            description=description,
+            pitch_semitones=pitch_semitones,
+            pace=pace,
+            warmth=warmth,
+        )
+
+    @server.tool()
+    def delete_custom_voice(
+        voice_id: Annotated[str, Field(description="Custom voice UUID or custom:<uuid> to permanently delete.")],
+    ) -> dict:
+        """Delete a tenant-private custom voice and scrub its files (DELETE /v1/voice-studio/voices/{voice_id})."""
+        return make_client().delete_custom_voice(voice_id)
+
+    @server.tool()
+    def synthesize_custom_voice(
+        voice_id: Annotated[str, Field(description="Custom voice UUID or custom:<uuid>.")],
+        text: Annotated[str, Field(description="Text to synthesize (1-2000 chars).")],
+        speed: Annotated[float | None, Field(description="Optional speed multiplier (0.7..1.3).")] = None,
+    ) -> dict:
+        """Synthesize watermarked speech with a custom voice (POST /v1/voice-studio/voices/{voice_id}/synthesize)."""
+        return make_client().synthesize_custom_voice(voice_id, text=text, speed=speed)
+
+    @server.tool()
+    def change_voice(
+        source_upload_id: Annotated[str, Field(description="Ready audio or video upload UUID.")],
+        target_voice_id: Annotated[
+            str, Field(description="Target voice ID (custom:<uuid>, voicebox:<id>, or Kokoro).")
+        ],
+        consent_attestation: Annotated[
+            dict,
+            Field(description="Mandatory consent attestation: attested=true, speaker_name, rights_holder, statement."),
+        ],
+        model_id: Annotated[
+            str | None, Field(description="Commercial voice-changer model ID (default openvoice-v2).")
+        ] = None,
+        pitch_shift_semitones: Annotated[
+            float | None, Field(description="Optional pitch shift override (-6.0..6.0).")
+        ] = None,
+    ) -> dict:
+        """Convert the voice track of an uploaded audio/video file (POST /v1/voice-studio/change)."""
+        return make_client().change_voice(
+            source_upload_id=_validate_uuid(source_upload_id, "source_upload_id"),
+            target_voice_id=target_voice_id,
+            consent_attestation=consent_attestation,
+            model_id=model_id,
+            pitch_shift_semitones=pitch_shift_semitones,
+        )
+
+    @server.tool()
+    def list_voice_changes(
+        limit: Annotated[int, Field(description="Maximum runs to return (1-200).")] = 50,
+    ) -> list[dict]:
+        """List this tenant's voice-changer conversion runs (GET /v1/voice-studio/changes)."""
+        return make_client().list_voice_changes(limit=limit)
+
+    @server.tool()
+    def get_voice_change(
+        run_id: Annotated[str, Field(description="Voice change run UUID.")],
+    ) -> dict:
+        """Inspect one voice-changer conversion run (GET /v1/voice-studio/changes/{run_id})."""
+        return make_client().get_voice_change(_validate_uuid(run_id, "run_id"))
+
+    @server.tool()
+    def delete_voice_change(
+        run_id: Annotated[str, Field(description="Voice change run UUID to delete.")],
+    ) -> dict:
+        """Delete a voice-changer conversion run and its output file (DELETE /v1/voice-studio/changes/{run_id})."""
+        return make_client().delete_voice_change(_validate_uuid(run_id, "run_id"))
+
+    # ---------- Custom avatar of yourself (VS-10-005) ----------
+
+    @server.tool()
+    def get_self_avatar_consent_template() -> dict:
+        """Get consent template and recording rules for a self-avatar (GET /v1/self-avatars/consent-template)."""
+        return make_client().self_avatar_consent_template()
+
+    @server.tool()
+    def create_self_avatar(
+        name: Annotated[str, Field(min_length=1, max_length=120)],
+        account_holder_name: Annotated[str, Field(min_length=2, max_length=120)],
+        spoken_statement: Annotated[str, Field(min_length=10, max_length=1000)],
+        rights_confirmation: Annotated[str, Field(min_length=10, max_length=500)],
+        recorded_at: Annotated[str, Field(min_length=10, max_length=64)],
+        account_holder_confirmed: bool = True,
+        consent_method: str = "recorded_audio_statement",
+        source_video_upload_id: str | None = None,
+        source_video_base64: str | None = None,
+        source_video_filename: str | None = None,
+        consent_recording_upload_id: str | None = None,
+        consent_recording_base64: str | None = None,
+        consent_recording_filename: str | None = None,
+        description: str = "",
+        default_voice: str = "af_bella",
+        voice_consent_attestation: str | None = None,
+        style_preset: str = "studio_clean",
+        watermark_text: str = "AI-GENERATED SELF-AVATAR",
+    ) -> dict:
+        """Enroll a self-avatar from recorded video and recorded consent statement (POST /v1/self-avatars)."""
+        if source_video_upload_id is not None:
+            source_video_upload_id = _validate_uuid(source_video_upload_id, "source_video_upload_id")
+        if consent_recording_upload_id is not None:
+            consent_recording_upload_id = _validate_uuid(consent_recording_upload_id, "consent_recording_upload_id")
+        _validate_choice(
+            consent_method,
+            ("recorded_audio_statement", "recorded_video_statement"),
+            "consent_method",
+        )
+        return make_client().create_self_avatar(
+            name=name,
+            description=description,
+            source_video_upload_id=source_video_upload_id,
+            source_video_base64=source_video_base64,
+            source_video_filename=source_video_filename,
+            consent_recording_upload_id=consent_recording_upload_id,
+            consent_recording_base64=consent_recording_base64,
+            consent_recording_filename=consent_recording_filename,
+            consent_attestation={
+                "account_holder_name": account_holder_name,
+                "account_holder_confirmed": account_holder_confirmed,
+                "spoken_statement": spoken_statement,
+                "recorded_at": recorded_at,
+                "rights_confirmation": rights_confirmation,
+                "consent_method": consent_method,
+            },
+            default_voice=default_voice,
+            voice_consent_attestation=voice_consent_attestation,
+            style_preset=style_preset,
+            watermark_text=watermark_text,
+        )
+
+    @server.tool()
+    def list_self_avatars(limit: Annotated[int, Field(ge=1, le=100)] = 50) -> list[dict]:
+        """List this tenant's custom self-avatars (GET /v1/self-avatars)."""
+        return make_client().list_self_avatars(limit=limit)
+
+    @server.tool()
+    def get_self_avatar(avatar_id: str) -> dict:
+        """Inspect one custom self-avatar (GET /v1/self-avatars/{avatar_id})."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        return make_client().get_self_avatar(aid)
+
+    @server.tool()
+    def update_self_avatar(
+        avatar_id: str,
+        name: str | None = None,
+        description: str | None = None,
+        default_voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        style_preset: str | None = None,
+        watermark_text: str | None = None,
+    ) -> dict:
+        """Update mutable defaults on one custom self-avatar (PATCH /v1/self-avatars/{avatar_id})."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        return make_client().update_self_avatar(
+            aid,
+            name=name,
+            description=description,
+            default_voice=default_voice,
+            voice_consent_attestation=voice_consent_attestation,
+            style_preset=style_preset,
+            watermark_text=watermark_text,
+        )
+
+    @server.tool()
+    def delete_self_avatar(avatar_id: str) -> dict:
+        """Permanently delete a self-avatar, recordings, and all renders (DELETE /v1/self-avatars/{id})."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        return make_client().delete_self_avatar(aid)
+
+    @server.tool()
+    def get_self_avatar_consent(avatar_id: str) -> dict:
+        """Inspect recorded consent attestation and hashes (GET /v1/self-avatars/{avatar_id}/consent)."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        return make_client().get_self_avatar_consent(aid)
+
+    @server.tool()
+    def render_self_avatar(
+        avatar_id: str,
+        title: Annotated[str, Field(min_length=2, max_length=200)],
+        script: Annotated[str, Field(min_length=5, max_length=4000)],
+        voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        speed: Annotated[float, Field(ge=0.7, le=1.3)] = 1.0,
+        lipsync_provider: str = "native_self_lipsync",
+        width: Annotated[int, Field(ge=360, le=2160)] = 1080,
+        height: Annotated[int, Field(ge=360, le=3840)] = 1920,
+        fps: Annotated[int, Field(ge=24, le=60)] = 30,
+        background_color: str = "#111827",
+        caption_style: str = "clean",
+        watermark_text: str | None = None,
+    ) -> dict:
+        """Render a talking-head MP4 with AI disclosure and provenance (POST /v1/self-avatars/{id}/renders)."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        return make_client().render_self_avatar(
+            aid,
+            title=title,
+            script=script,
+            voice=voice,
+            voice_consent_attestation=voice_consent_attestation,
+            speed=speed,
+            lipsync_provider=lipsync_provider,
+            width=width,
+            height=height,
+            fps=fps,
+            background_color=background_color,
+            caption_style=caption_style,
+            watermark_text=watermark_text,
+        )
+
+    @server.tool()
+    def list_self_avatar_renders(avatar_id: str, limit: Annotated[int, Field(ge=1, le=100)] = 50) -> list[dict]:
+        """List renders for one custom self-avatar (GET /v1/self-avatars/{avatar_id}/renders)."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        return make_client().list_self_avatar_renders(aid, limit=limit)
+
+    @server.tool()
+    def get_self_avatar_render(avatar_id: str, render_id: str) -> dict:
+        """Inspect one self-avatar render (GET /v1/self-avatars/{avatar_id}/renders/{render_id})."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        rid = _validate_uuid(render_id, "render_id")
+        return make_client().get_self_avatar_render(aid, rid)
+
+    @server.tool()
+    def get_self_avatar_render_provenance(avatar_id: str, render_id: str) -> dict:
+        """Inspect AI disclosure and provenance for one render (GET /v1/self-avatars/{id}/renders/{rid}/provenance)."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        rid = _validate_uuid(render_id, "render_id")
+        return make_client().get_self_avatar_render_provenance(aid, rid)
+
+    @server.tool()
+    def delete_self_avatar_render(avatar_id: str, render_id: str) -> dict:
+        """Delete one self-avatar render and its artifacts (DELETE /v1/self-avatars/{id}/renders/{rid})."""
+        aid = _validate_uuid(avatar_id, "avatar_id")
+        rid = _validate_uuid(render_id, "render_id")
+        return make_client().delete_self_avatar_render(aid, rid)
+
+    # ---------- Researched script mode (VS-15-004) ----------
+
+    @server.tool()
+    def generate_researched_script(
+        topic: Annotated[str, Field(min_length=3, max_length=500)],
+        domain: Literal["general", "medical", "auto"] = "general",
+        outline: dict | None = None,
+        format_profile: dict | None = None,
+        study_chapters: list[int] | None = None,
+        source_ids: list[str] | None = None,
+        inline_sources: list[dict] | None = None,
+        fact_sheet: dict | None = None,
+        rubric_threshold: float = 7.0,
+        min_coverage: float | None = None,
+        run_rubric_judge: bool = True,
+        strict: bool = False,
+    ) -> dict:
+        """Generate and verify a cited researched script (POST /v1/researched-scripts/generate)."""
+        return make_client().generate_researched_script(
+            topic,
+            domain=domain,
+            outline=outline,
+            format_profile=format_profile,
+            study_chapters=study_chapters,
+            source_ids=source_ids,
+            inline_sources=inline_sources,
+            fact_sheet=fact_sheet,
+            rubric_threshold=rubric_threshold,
+            min_coverage=min_coverage,
+            run_rubric_judge=run_rubric_judge,
+            strict=strict,
+        )
+
+    @server.tool()
+    def evaluate_researched_script_rubric(
+        run_id: str | None = None,
+        topic: str | None = None,
+        script: dict | None = None,
+        outline: dict | None = None,
+        format_profile: dict | None = None,
+        study_chapters: list[int] | None = None,
+        fact_sheet: dict | None = None,
+        threshold: float = 7.0,
+        use_judge: bool = False,
+        strict: bool = False,
+    ) -> dict:
+        """Evaluate a researched script against a reference outline rubric (POST /v1/researched-scripts/rubric)."""
+        return make_client().evaluate_researched_script_rubric(
+            run_id=run_id,
+            topic=topic,
+            script=script,
+            outline=outline,
+            format_profile=format_profile,
+            study_chapters=study_chapters,
+            fact_sheet=fact_sheet,
+            threshold=threshold,
+            use_judge=use_judge,
+            strict=strict,
+        )
+
+    @server.tool()
+    def list_researched_scripts(
+        status: Literal["passed", "failed"] | None = None,
+        domain: Literal["general", "medical"] | None = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> list[dict]:
+        """List stored researched script runs for this tenant (GET /v1/researched-scripts)."""
+        return make_client().list_researched_scripts(status=status, domain=domain, limit=limit, offset=offset)
+
+    @server.tool()
+    def get_researched_script(run_id: Annotated[str, Field(min_length=1, max_length=64)]) -> dict:
+        """Inspect one researched script run with citations and rubric (GET /v1/researched-scripts/{run_id})."""
+        return make_client().get_researched_script(_validate_identifier(run_id, "run_id"))
+
+    @server.tool()
+    def delete_researched_script(run_id: Annotated[str, Field(min_length=1, max_length=64)]) -> dict:
+        """Delete a researched script run (DELETE /v1/researched-scripts/{run_id})."""
+        return make_client().delete_researched_script(_validate_identifier(run_id, "run_id"))
+
+    @server.tool()
+    def render_researched_script(
+        run_id: Annotated[str, Field(min_length=1, max_length=64)],
+        template: str = "bold",
+        voice: str | None = None,
+        speed: float | None = None,
+        visuals: Literal["ai", "stock"] | None = None,
+        caption_style: str | None = None,
+        channel_id: str | None = None,
+        preset_id: str | None = None,
+        brand_kit_id: str | None = None,
+    ) -> dict:
+        """Queue a render job from a verified researched script run (POST /v1/researched-scripts/{run_id}/render)."""
+        return make_client().render_researched_script(
+            _validate_identifier(run_id, "run_id"),
+            template=template,
+            voice=voice,
+            speed=speed,
+            visuals=visuals,
+            caption_style=caption_style,
+            channel_id=channel_id,
+            preset_id=preset_id,
+            brand_kit_id=brand_kit_id,
+        )
+
+    @server.tool()
+    def upsert_format_envelope(
+        format_name: Annotated[str, Field(min_length=1, max_length=120)],
+        programmatic_min_usd: Annotated[float, Field(ge=0.0)],
+        programmatic_max_usd: Annotated[float, Field(ge=0.0)],
+        generative_min_usd: Annotated[float, Field(ge=0.0)],
+        generative_max_usd: Annotated[float, Field(ge=0.0)],
+        preferred_mode: Literal["programmatic", "generative", "hybrid"] | None = None,
+        max_budget_usd: Annotated[float, Field(gt=0.0)] | None = None,
+    ) -> dict:
+        """Declare or update a format cost envelope (PUT /v1/intel/format-envelopes/{format})."""
+        return make_client().intel_format_envelope_upsert(
+            format_name,
+            programmatic_min_usd=programmatic_min_usd,
+            programmatic_max_usd=programmatic_max_usd,
+            generative_min_usd=generative_min_usd,
+            generative_max_usd=generative_max_usd,
+            preferred_mode=preferred_mode,
+            max_budget_usd=max_budget_usd,
+        )
+
+    @server.tool()
+    def list_format_envelopes() -> list[dict]:
+        """List declared format cost envelopes for this tenant (GET /v1/intel/format-envelopes)."""
+        return make_client().intel_format_envelopes_list()
+
+    @server.tool()
+    def get_format_envelope(format_name: Annotated[str, Field(min_length=1, max_length=120)]) -> dict:
+        """Inspect one declared format cost envelope (GET /v1/intel/format-envelopes/{format})."""
+        return make_client().intel_format_envelope_get(format_name)
+
+    @server.tool()
+    def delete_format_envelope(format_name: Annotated[str, Field(min_length=1, max_length=120)]) -> dict:
+        """Delete one declared format cost envelope (DELETE /v1/intel/format-envelopes/{format})."""
+        make_client().intel_format_envelope_delete(format_name)
+        return {"deleted": True, "format": format_name}
+
+    @server.tool()
+    def rank_opportunities(
+        candidates: Annotated[list[dict], Field(min_length=1, max_length=100)],
+        comparable_videos: list[dict] | None = None,
+        format_envelopes: list[dict] | None = None,
+        channel_id: str | None = None,
+        use_offline_provider: bool = False,
+    ) -> dict:
+        """Rank candidate video opportunities by outlier score, competition, seasonality, and format suitability."""
+        cid = _validate_uuid(channel_id, "channel_id") if channel_id is not None else None
+        return make_client().intel_opportunities_rank(
+            candidates,
+            comparable_videos=comparable_videos,
+            format_envelopes=format_envelopes,
+            channel_id=cid,
+            use_offline_provider=use_offline_provider,
+        )
+
+    @server.tool()
+    def list_opportunity_reports() -> list[dict]:
+        """List saved opportunity ranking reports for this tenant (GET /v1/intel/opportunities)."""
+        return make_client().intel_opportunities_list()
+
+    @server.tool()
+    def get_opportunity_report(report_id: str) -> dict:
+        """Inspect one saved opportunity ranking report (GET /v1/intel/opportunities/{id})."""
+        return make_client().intel_opportunities_get(_validate_uuid(report_id, "report_id"))
+
+    @server.tool()
+    def delete_opportunity_report(report_id: str) -> dict:
+        """Delete one saved opportunity ranking report (DELETE /v1/intel/opportunities/{id})."""
+        rid = _validate_uuid(report_id, "report_id")
+        make_client().intel_opportunities_delete(rid)
+        return {"deleted": True, "report_id": rid}
 
     return server
 

@@ -4277,3 +4277,1797 @@ class Client:
         r = self.http.put("/v1/intel/youtube-key", json={"api_key": api_key})
         if r.is_error:
             self._check(r)
+
+    # ---------- public tools (VS-09-005) ----------
+
+    def public_tools_catalog(self) -> dict:
+        """Fetch the unauthenticated public tools catalog, rate limits, and media-rights policy."""
+        return self._check(self._get("/v1/public-tools"))
+
+    def public_tool_script(
+        self,
+        topic: str,
+        *,
+        target_duration_s: int = 45,
+        tone: str = "bold",
+        template_id: str | None = None,
+        audience: str = "general creators",
+    ) -> dict:
+        """Generate a structured 9:16 script via POST /v1/public-tools/script."""
+        body: dict = {
+            "topic": topic,
+            "target_duration_s": target_duration_s,
+            "tone": tone,
+            "audience": audience,
+        }
+        if template_id is not None:
+            body["template_id"] = template_id
+        return self._check(self.http.post("/v1/public-tools/script", json=body))
+
+    def public_tool_hooks(
+        self,
+        topic: str,
+        *,
+        count: int = 5,
+        angles: list[str] | None = None,
+    ) -> dict:
+        """Generate 1-10 multi-angle 3-second viral hooks via POST /v1/public-tools/hooks."""
+        body: dict = {"topic": topic, "count": count}
+        if angles is not None:
+            body["angles"] = list(angles)
+        return self._check(self.http.post("/v1/public-tools/hooks", json=body))
+
+    def public_tool_safe_zone_check(
+        self,
+        *,
+        overlay_boxes: list[dict] | None = None,
+        image_path: Path | None = None,
+        image_base64: str | None = None,
+        platforms: list[str] | None = None,
+        pixel_danger_threshold: float = 0.025,
+    ) -> dict:
+        """Check 9:16 overlay boxes and/or a frame image via POST /v1/public-tools/safe-zone/check."""
+        import base64
+
+        body: dict = {"pixel_danger_threshold": pixel_danger_threshold}
+        if overlay_boxes is not None:
+            body["overlay_boxes"] = list(overlay_boxes)
+        if image_path is not None:
+            body["image_base64"] = base64.b64encode(Path(image_path).read_bytes()).decode("ascii")
+        elif image_base64 is not None:
+            body["image_base64"] = image_base64
+        if platforms is not None:
+            body["platforms"] = list(platforms)
+        return self._check(self.http.post("/v1/public-tools/safe-zone/check", json=body, timeout=60))
+
+    def public_tool_safe_zone_guide(
+        self,
+        out_path: Path,
+        *,
+        overlay_boxes: list[dict] | None = None,
+        image_path: Path | None = None,
+        image_base64: str | None = None,
+        platforms: list[str] | None = None,
+    ) -> dict:
+        """Render and save a 1080x1920 annotated safe-zone guide PNG via POST /v1/public-tools/safe-zone/guide.png."""
+        import base64
+
+        body: dict = {}
+        if overlay_boxes is not None:
+            body["overlay_boxes"] = list(overlay_boxes)
+        if image_path is not None:
+            body["image_base64"] = base64.b64encode(Path(image_path).read_bytes()).decode("ascii")
+        elif image_base64 is not None:
+            body["image_base64"] = image_base64
+        if platforms is not None:
+            body["platforms"] = list(platforms)
+        resp = self.http.post("/v1/public-tools/safe-zone/guide.png", json=body, timeout=60)
+        if resp.is_error:
+            self._check(resp)
+        dest = Path(out_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(resp.content)
+        return {
+            "path": str(dest),
+            "bytes": len(resp.content),
+            "content_type": resp.headers.get("content-type", "image/png"),
+        }
+
+    def public_tool_convert_subtitles(
+        self,
+        payload: str,
+        *,
+        target_format: str,
+        source_format: str = "auto",
+    ) -> dict:
+        """Convert SRT <-> WebVTT subtitles via POST /v1/public-tools/subtitles/convert."""
+        return self._check(
+            self.http.post(
+                "/v1/public-tools/subtitles/convert",
+                json={
+                    "payload": payload,
+                    "target_format": target_format,
+                    "source_format": source_format,
+                },
+            )
+        )
+
+    def save_public_tool_artifact(
+        self,
+        *,
+        tool_kind: str,
+        title: str,
+        payload: dict,
+        artifact_id: str | None = None,
+    ) -> dict:
+        """Promote a public-tool output into this tenant's workspace via POST /v1/public-tools/artifacts."""
+        body: dict = {"tool_kind": tool_kind, "title": title, "payload": payload}
+        if artifact_id is not None:
+            body["artifact_id"] = artifact_id
+        return self._check(self.http.post("/v1/public-tools/artifacts", json=body))
+
+    def list_public_tool_artifacts(self, *, tool_kind: str | None = None) -> list[dict]:
+        """List this tenant's saved public-tool artifacts via GET /v1/public-tools/artifacts."""
+        params = {"tool_kind": tool_kind} if tool_kind else None
+        return self._check(self._get("/v1/public-tools/artifacts", params=params))
+
+    def get_public_tool_artifact(self, artifact_id: str) -> dict:
+        """Fetch one tenant-owned public-tool artifact via GET /v1/public-tools/artifacts/{id}."""
+        return self._check(self._get(f"/v1/public-tools/artifacts/{quote(str(artifact_id), safe='')}"))
+
+    def delete_public_tool_artifact(self, artifact_id: str) -> dict:
+        """Delete one tenant-owned public-tool artifact via DELETE /v1/public-tools/artifacts/{id}."""
+        return self._check(self.http.delete(f"/v1/public-tools/artifacts/{quote(str(artifact_id), safe='')}"))
+
+    # ---------- Music videos with beat & lyric sync (VS-10-010) ----------
+
+    def music_video_capabilities(self) -> dict:
+        """Inspect librosa beat detection, ASR lyric sync, and licensed track availability."""
+        return self._check(self._get("/v1/music-videos/capabilities"))
+
+    def list_music_videos(self, *, limit: int = 50) -> list[dict]:
+        """List this tenant's music video projects, newest first (GET /v1/music-videos)."""
+        return self._check(self._get("/v1/music-videos", params={"limit": limit}))
+
+    def create_music_video(
+        self,
+        title: str,
+        *,
+        audio_media_id: str | None = None,
+        licensed_track_id: str | None = None,
+        scene_media_ids: list[str] | None = None,
+        fps: int = 30,
+        width: int = 1080,
+        height: int = 1920,
+        cut_every_n_beats: int = 1,
+        start_beat: int = 0,
+        transition: str = "none",
+        caption_style: str = "sweep",
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        visuals: str = "stock",
+        lyrics_language: str | None = None,
+        max_duration_s: float | None = None,
+        sync_lyrics: bool = False,
+    ) -> dict:
+        """Create a beat-synced music video project (POST /v1/music-videos)."""
+        body: dict[str, object] = {
+            "title": title,
+            "fps": fps,
+            "width": width,
+            "height": height,
+            "cut_every_n_beats": cut_every_n_beats,
+            "start_beat": start_beat,
+            "transition": transition,
+            "caption_style": caption_style,
+            "visuals": visuals,
+            "sync_lyrics": sync_lyrics,
+        }
+        if audio_media_id is not None:
+            body["audio_media_id"] = str(audio_media_id)
+        if licensed_track_id is not None:
+            body["licensed_track_id"] = licensed_track_id
+        if scene_media_ids is not None:
+            body["scene_media_ids"] = [str(x) for x in scene_media_ids]
+        if caption_font is not None:
+            body["caption_font"] = str(caption_font)
+        if caption_emoji is not None:
+            body["caption_emoji"] = caption_emoji
+        if lyrics_language is not None:
+            body["lyrics_language"] = lyrics_language
+        if max_duration_s is not None:
+            body["max_duration_s"] = max_duration_s
+        return self._check(self.http.post("/v1/music-videos", json=body, timeout=180))
+
+    def get_music_video(self, music_video_id: str) -> dict:
+        """Fetch one music video project by UUID (GET /v1/music-videos/{id})."""
+        return self._check(self._get(f"/v1/music-videos/{quote(str(music_video_id), safe='')}"))
+
+    def update_music_video(self, music_video_id: str, **fields: object) -> dict:
+        """Update music video title, beat-cut cadence, caption style, or scene visuals."""
+        body = {k: v for k, v in fields.items() if v is not None}
+        return self._check(self.http.patch(f"/v1/music-videos/{quote(str(music_video_id), safe='')}", json=body))
+
+    def delete_music_video(self, music_video_id: str) -> None:
+        """Delete a music video project (DELETE /v1/music-videos/{id})."""
+        r = self.http.delete(f"/v1/music-videos/{quote(str(music_video_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def analyze_music_video(
+        self,
+        music_video_id: str,
+        *,
+        fps: int | None = None,
+        cut_every_n_beats: int | None = None,
+        start_beat: int | None = None,
+        sr: int = 22050,
+        hop_length: int = 512,
+    ) -> dict:
+        """Re-run librosa beat detection and rebuild frame-aligned cuts (POST /v1/music-videos/{id}/analyze)."""
+        body: dict[str, object] = {"sr": sr, "hop_length": hop_length}
+        if fps is not None:
+            body["fps"] = fps
+        if cut_every_n_beats is not None:
+            body["cut_every_n_beats"] = cut_every_n_beats
+        if start_beat is not None:
+            body["start_beat"] = start_beat
+        return self._check(
+            self.http.post(
+                f"/v1/music-videos/{quote(str(music_video_id), safe='')}/analyze",
+                json=body,
+                timeout=180,
+            )
+        )
+
+    def sync_music_video_lyrics(self, music_video_id: str, *, language: str | None = None) -> dict:
+        """Run ASR word-level lyric transcription on a music video project (POST /v1/music-videos/{id}/sync-lyrics)."""
+        body: dict[str, object] = {}
+        if language is not None:
+            body["language"] = language
+        return self._check(
+            self.http.post(
+                f"/v1/music-videos/{quote(str(music_video_id), safe='')}/sync-lyrics",
+                json=body,
+                timeout=300,
+            )
+        )
+
+    def music_video_beats(self, music_video_id: str) -> dict:
+        """Fetch librosa beat analysis, beat cuts, and frame-alignment report (GET /v1/music-videos/{id}/beats)."""
+        return self._check(self._get(f"/v1/music-videos/{quote(str(music_video_id), safe='')}/beats"))
+
+    def music_video_lyrics(self, music_video_id: str, *, export_format: str = "json") -> dict | str:
+        """Fetch ASR-timed lyrics as JSON, SRT, or VTT (GET /v1/music-videos/{id}/lyrics)."""
+        resp = self._get(
+            f"/v1/music-videos/{quote(str(music_video_id), safe='')}/lyrics",
+            params={"format": export_format},
+        )
+        if resp.is_error:
+            self._check(resp)
+        if export_format == "json":
+            return resp.json()
+        return resp.text
+
+    def render_music_video(
+        self,
+        music_video_id: str,
+        *,
+        fps: int | None = None,
+        cut_every_n_beats: int | None = None,
+        start_beat: int | None = None,
+        transition: str | None = None,
+        caption_style: str | None = None,
+        caption_font: str | None = None,
+        caption_emoji: bool | None = None,
+        resync_lyrics: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a beat-synced, ASR-captioned music video render job (POST /v1/music-videos/{id}/render)."""
+        body: dict[str, object] = {"resync_lyrics": resync_lyrics}
+        if fps is not None:
+            body["fps"] = fps
+        if cut_every_n_beats is not None:
+            body["cut_every_n_beats"] = cut_every_n_beats
+        if start_beat is not None:
+            body["start_beat"] = start_beat
+        if transition is not None:
+            body["transition"] = transition
+        if caption_style is not None:
+            body["caption_style"] = caption_style
+        if caption_font is not None:
+            body["caption_font"] = str(caption_font)
+        if caption_emoji is not None:
+            body["caption_emoji"] = caption_emoji
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(
+            self.http.post(
+                f"/v1/music-videos/{quote(str(music_video_id), safe='')}/render",
+                json=body,
+                headers=headers,
+            )
+        )
+
+    # ---------- Google Drive folder automation (VS-09-004) ----------
+
+    def gdrive_authorize_url(
+        self,
+        *,
+        client_id: str,
+        redirect_uri: str,
+        state: str,
+        code_challenge: str,
+        scopes: list[str] | None = None,
+        access_type: str = "offline",
+        prompt: str = "consent",
+    ) -> dict:
+        """Build a PKCE S256 Google OAuth authorize URL locked to drive.file."""
+        body: dict = {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "state": state,
+            "code_challenge": code_challenge,
+            "access_type": access_type,
+            "prompt": prompt,
+        }
+        if scopes is not None:
+            body["scopes"] = list(scopes)
+        return self._check(self.http.post("/v1/gdrive/oauth/authorize-url", json=body))
+
+    def gdrive_connections(self) -> list[dict]:
+        """List this tenant's Google Drive OAuth connections (no tokens)."""
+        return self._check(self.http.get("/v1/gdrive/connections"))
+
+    def gdrive_connection(self, connection_id: str) -> dict:
+        """Fetch one tenant-owned Google Drive OAuth connection."""
+        return self._check(self.http.get(f"/v1/gdrive/connections/{quote(str(connection_id), safe='')}"))
+
+    def create_gdrive_connection(
+        self,
+        *,
+        access_token: str,
+        granted_scopes: list[str] | None = None,
+        refresh_token: str | None = None,
+        account_email: str | None = None,
+        connection_id: str | None = None,
+        verify_remote_scopes: bool = False,
+    ) -> dict:
+        """Save a tenant-supplied Google Drive OAuth connection (drive.file scope only)."""
+        body: dict = {
+            "access_token": access_token,
+            "verify_remote_scopes": verify_remote_scopes,
+        }
+        if granted_scopes is not None:
+            body["granted_scopes"] = list(granted_scopes)
+        if refresh_token is not None:
+            body["refresh_token"] = refresh_token
+        if account_email is not None:
+            body["account_email"] = account_email
+        if connection_id is not None:
+            body["connection_id"] = connection_id
+        return self._check(self.http.post("/v1/gdrive/connections", json=body))
+
+    def update_gdrive_connection(
+        self,
+        connection_id: str,
+        *,
+        access_token: str,
+        granted_scopes: list[str] | None = None,
+        refresh_token: str | None = None,
+        verify_remote_scopes: bool = False,
+    ) -> dict:
+        """Rotate OAuth tokens for a tenant-owned Google Drive connection."""
+        body: dict = {
+            "access_token": access_token,
+            "verify_remote_scopes": verify_remote_scopes,
+        }
+        if granted_scopes is not None:
+            body["granted_scopes"] = list(granted_scopes)
+        if refresh_token is not None:
+            body["refresh_token"] = refresh_token
+        return self._check(self.http.patch(f"/v1/gdrive/connections/{quote(str(connection_id), safe='')}", json=body))
+
+    def delete_gdrive_connection(self, connection_id: str) -> dict:
+        """Delete a tenant-owned Google Drive connection and cascading watches."""
+        return self._check(self.http.delete(f"/v1/gdrive/connections/{quote(str(connection_id), safe='')}"))
+
+    def gdrive_watches(self) -> list[dict]:
+        """List this tenant's watched Google Drive folder pairs."""
+        return self._check(self.http.get("/v1/gdrive/watches"))
+
+    def gdrive_watch(self, watch_id: str) -> dict:
+        """Fetch one tenant-owned Google Drive folder watch."""
+        return self._check(self.http.get(f"/v1/gdrive/watches/{quote(str(watch_id), safe='')}"))
+
+    def create_gdrive_watch(
+        self,
+        *,
+        connection_id: str,
+        input_folder_id: str,
+        output_folder_id: str,
+        name: str = "Drive Watch",
+        template: str = "bold",
+        voice: str | None = None,
+        clips_count: int = 3,
+    ) -> dict:
+        """Create a watched input/output Google Drive folder pair."""
+        body: dict = {
+            "connection_id": connection_id,
+            "input_folder_id": input_folder_id,
+            "output_folder_id": output_folder_id,
+            "name": name,
+            "template": template,
+            "clips_count": clips_count,
+        }
+        if voice is not None:
+            body["voice"] = voice
+        return self._check(self.http.post("/v1/gdrive/watches", json=body))
+
+    def update_gdrive_watch(
+        self,
+        watch_id: str,
+        *,
+        name: str | None = None,
+        template: str | None = None,
+        voice: str | None = None,
+        clear_voice: bool = False,
+        clips_count: int | None = None,
+        paused: bool | None = None,
+    ) -> dict:
+        """Update settings or paused state on a watched Google Drive folder pair."""
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if template is not None:
+            body["template"] = template
+        if clear_voice:
+            body["clear_voice"] = True
+        elif voice is not None:
+            body["voice"] = voice
+        if clips_count is not None:
+            body["clips_count"] = clips_count
+        if paused is not None:
+            body["paused"] = paused
+        return self._check(self.http.patch(f"/v1/gdrive/watches/{quote(str(watch_id), safe='')}", json=body))
+
+    def delete_gdrive_watch(self, watch_id: str) -> dict:
+        """Delete a tenant-owned Google Drive folder watch."""
+        return self._check(self.http.delete(f"/v1/gdrive/watches/{quote(str(watch_id), safe='')}"))
+
+    def sync_gdrive_watch(
+        self,
+        watch_id: str,
+        *,
+        verify_remote_scopes: bool = False,
+        rights_attested: bool = True,
+        license_basis: str = "customer-owned",
+        attested_by: str | None = None,
+    ) -> dict:
+        """Poll a watched Drive input folder, validate/catalog new videos, and queue jobs."""
+        body: dict = {
+            "verify_remote_scopes": verify_remote_scopes,
+            "rights_attested": rights_attested,
+            "license_basis": license_basis,
+        }
+        if attested_by is not None:
+            body["attested_by"] = attested_by
+        return self._check(
+            self.http.post(
+                f"/v1/gdrive/watches/{quote(str(watch_id), safe='')}/sync",
+                json=body,
+                timeout=300,
+            )
+        )
+
+    def gdrive_items(self, *, watch_id: str | None = None) -> list[dict]:
+        """List Google Drive sync items for this tenant, optionally filtered by watch_id."""
+        params = {"watch_id": watch_id} if watch_id is not None else None
+        return self._check(self.http.get("/v1/gdrive/items", params=params))
+
+    def gdrive_item(self, item_id: str) -> dict:
+        """Fetch one tenant-owned Google Drive sync item."""
+        return self._check(self.http.get(f"/v1/gdrive/items/{quote(str(item_id), safe='')}"))
+
+    def writeback_gdrive_item(
+        self,
+        item_id: str,
+        *,
+        approved: bool = True,
+        include_captions: bool = True,
+        include_manifest_json: bool = False,
+        verify_remote_scopes: bool = False,
+    ) -> dict:
+        """Upload a succeeded job's rendered outputs back into the watched Drive output folder."""
+        body = {
+            "approved": approved,
+            "include_captions": include_captions,
+            "include_manifest_json": include_manifest_json,
+            "verify_remote_scopes": verify_remote_scopes,
+        }
+        return self._check(
+            self.http.post(
+                f"/v1/gdrive/items/{quote(str(item_id), safe='')}/writeback",
+                json=body,
+                timeout=300,
+            )
+        )
+
+    # ---------- consistent characters & photo-to-effect clips (VS-10-008) ----------
+
+    def character_rigs(self) -> list[dict]:
+        """List shipped commercial-safe VS-14 SVG character rigs."""
+        return self._check(self._get("/v1/characters/rigs"))
+
+    def characters(self) -> list[dict]:
+        """List this tenant's active consistent characters."""
+        return self._check(self._get("/v1/characters"))
+
+    def character(self, character_id: str) -> dict:
+        """Fetch one tenant-owned character."""
+        return self._check(self._get(f"/v1/characters/{quote(str(character_id), safe='')}"))
+
+    def create_character(
+        self,
+        name: str,
+        *,
+        kind: str = "rig",
+        slug: str | None = None,
+        description: str | None = None,
+        appearance_notes: str | None = None,
+        rig_id: str | None = None,
+        doodle_sheet: dict | None = None,
+        default_voice: str | None = None,
+        depicts_real_person: bool | None = None,
+        consent_attestation: dict | None = None,
+        rights_basis: str | None = None,
+    ) -> dict:
+        """Create a tenant-owned character definition."""
+        body: dict = {"name": name, "kind": kind}
+        for key, value in (
+            ("slug", slug),
+            ("description", description),
+            ("appearance_notes", appearance_notes),
+            ("rig_id", rig_id),
+            ("doodle_sheet", doodle_sheet),
+            ("default_voice", default_voice),
+            ("depicts_real_person", depicts_real_person),
+            ("consent_attestation", consent_attestation),
+            ("rights_basis", rights_basis),
+        ):
+            if value is not None:
+                body[key] = value
+        return self._check(self.http.post("/v1/characters", json=body))
+
+    def update_character(
+        self,
+        character_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        appearance_notes: str | None = None,
+        default_voice: str | None = None,
+        consent_attestation: dict | None = None,
+    ) -> dict:
+        """Update metadata or consent attestation on a tenant-owned character."""
+        body: dict = {}
+        for key, value in (
+            ("name", name),
+            ("description", description),
+            ("appearance_notes", appearance_notes),
+            ("default_voice", default_voice),
+            ("consent_attestation", consent_attestation),
+        ):
+            if value is not None:
+                body[key] = value
+        return self._check(self.http.patch(f"/v1/characters/{quote(str(character_id), safe='')}", json=body))
+
+    def delete_character(self, character_id: str) -> dict:
+        """Soft-delete a tenant-owned character and unlink its files."""
+        return self._check(self.http.delete(f"/v1/characters/{quote(str(character_id), safe='')}"))
+
+    def upload_character_reference(self, character_id: str, path: Path, *, label: str | None = None) -> dict:
+        """Upload a verified PNG/JPEG/WebP reference photo for a character."""
+        file_path = Path(path)
+        params: dict[str, str] = {"filename": file_path.name}
+        if label is not None:
+            params["label"] = label
+        return self._check(
+            self.http.put(
+                f"/v1/characters/{quote(str(character_id), safe='')}/references",
+                params=params,
+                content=file_path.read_bytes(),
+                timeout=120,
+            )
+        )
+
+    def upload_character_rig(self, character_id: str, svg_text: str, manifest: dict) -> dict:
+        """Upload a custom VS-14 SVG rig + RigManifest for a character."""
+        return self._check(
+            self.http.put(
+                f"/v1/characters/{quote(str(character_id), safe='')}/rig",
+                json={"svg_text": svg_text, "manifest": manifest},
+                timeout=120,
+            )
+        )
+
+    def train_character(self, character_id: str, *, force: bool = False) -> dict:
+        """Train/compile a character's identity pack once for cross-job reuse."""
+        return self._check(
+            self.http.post(
+                f"/v1/characters/{quote(str(character_id), safe='')}/train",
+                json={"force": force},
+                timeout=300,
+            )
+        )
+
+    def download_character_pose_sheet(self, character_id: str, dest: Path) -> Path:
+        """Download a trained character's pose/reference sheet PNG to `dest`."""
+        resp = self.http.get(
+            f"/v1/characters/{quote(str(character_id), safe='')}/pose-sheet",
+            timeout=120,
+        )
+        if resp.is_error:
+            self._check(resp)
+        out = Path(dest)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(resp.content)
+        return out
+
+    def create_character_job(
+        self,
+        character_id: str,
+        topic: str,
+        *,
+        template: str = "bold",
+        script: str | None = None,
+        voice: str | None = None,
+        speed: float | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a video job via POST /v1/jobs reusing a trained consistent character."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        body: dict = {"topic": topic, "template": template, "character_id": str(character_id)}
+        for key, value in (("script", script), ("voice", voice), ("speed", speed)):
+            if value is not None:
+                body[key] = value
+        return self._check(self.http.post("/v1/jobs", json=body, headers=headers))
+
+    def photo_effect_presets(self) -> list[dict]:
+        """List supported photo-to-effect presets and their underlying canonical motion moves."""
+        return self._check(self._get("/v1/photo-effects/presets"))
+
+    def photo_effects(self) -> list[dict]:
+        """List this tenant's rendered photo-to-effect clips."""
+        return self._check(self._get("/v1/photo-effects"))
+
+    def photo_effect(self, clip_id: str) -> dict:
+        """Fetch one tenant-owned photo-to-effect clip."""
+        return self._check(self._get(f"/v1/photo-effects/{quote(str(clip_id), safe='')}"))
+
+    def create_photo_effect(
+        self,
+        *,
+        character_id: str | None = None,
+        source_media_id: str | None = None,
+        image_base64: str | None = None,
+        filename: str = "photo.png",
+        effect: str = "ken_burns_zoom_in",
+        duration_s: float = 4.0,
+        aspect: str = "vertical",
+        fps: int = 30,
+        caption_text: str | None = None,
+        depicts_real_person: bool | None = None,
+        consent_attestation: dict | None = None,
+        rights_basis: str | None = None,
+    ) -> dict:
+        """Render a photo-to-effect MP4 clip via POST /v1/photo-effects."""
+        body: dict = {
+            "effect": effect,
+            "duration_s": duration_s,
+            "aspect": aspect,
+            "fps": fps,
+            "filename": filename,
+        }
+        for key, value in (
+            ("character_id", character_id),
+            ("source_media_id", source_media_id),
+            ("image_base64", image_base64),
+            ("caption_text", caption_text),
+            ("depicts_real_person", depicts_real_person),
+            ("consent_attestation", consent_attestation),
+            ("rights_basis", rights_basis),
+        ):
+            if value is not None:
+                body[key] = value
+        return self._check(self.http.post("/v1/photo-effects", json=body, timeout=300))
+
+    def upload_photo_effect(
+        self,
+        path: Path,
+        *,
+        effect: str = "ken_burns_zoom_in",
+        duration_s: float = 4.0,
+        aspect: str = "vertical",
+        fps: int = 30,
+        caption_text: str | None = None,
+        depicts_real_person: bool = True,
+        consent_attestation: dict | None = None,
+        rights_basis: str = "customer-owned",
+    ) -> dict:
+        """Render a photo-to-effect MP4 clip from a local image file via POST /v1/photo-effects/upload."""
+        file_path = Path(path)
+        form: dict[str, str] = {
+            "effect": effect,
+            "duration_s": str(duration_s),
+            "aspect": aspect,
+            "fps": str(fps),
+            "depicts_real_person": "true" if depicts_real_person else "false",
+            "rights_basis": rights_basis,
+        }
+        if caption_text is not None:
+            form["caption_text"] = caption_text
+        if consent_attestation is not None:
+            if consent_attestation.get("who"):
+                form["consent_who"] = str(consent_attestation["who"])
+            if consent_attestation.get("when"):
+                form["consent_when"] = str(consent_attestation["when"])
+            if consent_attestation.get("scope"):
+                form["consent_scope"] = str(consent_attestation["scope"])
+            if consent_attestation.get("attested_by"):
+                form["consent_attested_by"] = str(consent_attestation["attested_by"])
+        return self._check(
+            self.http.post(
+                "/v1/photo-effects/upload",
+                data=form,
+                files={"file": (file_path.name, file_path.read_bytes(), "application/octet-stream")},
+                timeout=300,
+            )
+        )
+
+    def download_photo_effect_file(self, clip_id: str, filename: str, dest: Path) -> Path:
+        """Download `output.mp4` or `verify.json` from a tenant-owned photo-to-effect clip."""
+        resp = self.http.get(
+            f"/v1/photo-effects/{quote(str(clip_id), safe='')}/files/{quote(filename, safe='')}",
+            timeout=300,
+        )
+        if resp.is_error:
+            self._check(resp)
+        out = Path(dest)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(resp.content)
+        return out
+
+    def delete_photo_effect(self, clip_id: str) -> dict:
+        """Soft-delete a tenant-owned photo-to-effect clip."""
+        return self._check(self.http.delete(f"/v1/photo-effects/{quote(str(clip_id), safe='')}"))
+
+    def longform_policy(self) -> dict:
+        """Fetch this tenant plan's long-form 16:9 policy and quota limits (GET /v1/longform/policy)."""
+        return self._check(self._get("/v1/longform/policy"))
+
+    def longform_templates(self) -> list[dict]:
+        """List built-in 16:9 and tenant custom long-form templates with plan caps (GET /v1/longform/templates)."""
+        return self._check(self._get("/v1/longform/templates"))
+
+    def longform_validate(self, payload: dict) -> dict:
+        """Dry-run validate a long-form 16:9 job spec against template and plan limits (POST /v1/longform/validate)."""
+        return self._check(self.http.post("/v1/longform/validate", json=payload))
+
+    def longform_create_job(self, payload: dict, *, idempotency_key: str | None = None) -> dict:
+        """Queue a 16:9 long-form video job (POST /v1/longform/jobs)."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/longform/jobs", json=payload, headers=headers))
+
+    def longform_list_jobs(self, *, limit: int = 20, status: str | None = None) -> list[dict]:
+        """List this tenant's long-form 16:9 jobs (GET /v1/longform/jobs)."""
+        params: dict[str, object] = {"limit": limit}
+        if status is not None:
+            params["status"] = status
+        return self._check(self._get("/v1/longform/jobs", params=params))
+
+    def longform_get_job(self, job_id: str) -> dict:
+        """Fetch one tenant-owned long-form 16:9 job (GET /v1/longform/jobs/{job_id})."""
+        return self._check(self._get(f"/v1/longform/jobs/{quote(str(job_id), safe='')}"))
+
+    def longform_cancel_job(self, job_id: str) -> dict:
+        """Cancel a queued or running long-form 16:9 job (POST /v1/longform/jobs/{job_id}/cancel)."""
+        return self._check(self.http.post(f"/v1/longform/jobs/{quote(str(job_id), safe='')}/cancel"))
+
+    def longform_job_verify(self, job_id: str) -> dict:
+        """Fetch verify.json for a succeeded long-form 16:9 job (GET /v1/longform/jobs/{job_id}/verify)."""
+        return self._check(self._get(f"/v1/longform/jobs/{quote(str(job_id), safe='')}/verify"))
+
+    def longform_download_file(self, job_id: str, filename: str, dest: Path) -> Path:
+        """Download a verified long-form artifact to `dest` (GET /v1/longform/jobs/{job_id}/files/{filename})."""
+        r = self._get(f"/v1/longform/jobs/{quote(str(job_id), safe='')}/files/{quote(str(filename), safe='')}")
+        if r.is_error:
+            self._check(r)
+        out = Path(dest)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(r.content)
+        return out
+
+    def intel_profile_create(
+        self,
+        *,
+        upload_id: str | None = None,
+        media_url: str | None = None,
+        transcript: str | None = None,
+        chapters: list | None = None,
+        scene_threshold: float | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a measured reference-profile job (POST /v1/intel/reference-profiles)."""
+        body: dict[str, object] = {}
+        if upload_id is not None:
+            body["upload_id"] = upload_id
+        if media_url is not None:
+            body["media_url"] = media_url
+        if transcript is not None:
+            body["transcript"] = transcript
+        if chapters is not None:
+            body["chapters"] = chapters
+        if scene_threshold is not None:
+            body["scene_threshold"] = scene_threshold
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/intel/reference-profiles", json=body, headers=headers))
+
+    def intel_profiles_list(self, limit: int = 20) -> list[dict]:
+        """List completed measured reference profiles for this tenant (GET /v1/intel/reference-profiles)."""
+        return self._check(self._get("/v1/intel/reference-profiles", params={"limit": limit}))
+
+    def intel_profile_get(self, profile_id: str) -> dict:
+        """Inspect one measured reference profile (GET /v1/intel/reference-profiles/{profile_id})."""
+        return self._check(self._get(f"/v1/intel/reference-profiles/{quote(str(profile_id), safe='')}"))
+
+    def intel_profile_delete(self, profile_id: str) -> None:
+        """Delete one measured reference profile (DELETE /v1/intel/reference-profiles/{profile_id})."""
+        r = self.http.delete(f"/v1/intel/reference-profiles/{quote(str(profile_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def intel_format_profile_create(
+        self,
+        *,
+        reference_profile_id: str | None = None,
+        transcript: str | None = None,
+        url_or_id: str | None = None,
+    ) -> dict:
+        """Extract a reusable FormatProfile (POST /v1/intel/format-profiles)."""
+        body: dict[str, object] = {}
+        if reference_profile_id is not None:
+            body["reference_profile_id"] = reference_profile_id
+        if transcript is not None:
+            body["transcript"] = transcript
+        if url_or_id is not None:
+            body["url_or_id"] = url_or_id
+        return self._check(self.http.post("/v1/intel/format-profiles", json=body, timeout=120))
+
+    def intel_format_profiles_list(self, limit: int = 20) -> list[dict]:
+        """List saved format profiles for this tenant (GET /v1/intel/format-profiles)."""
+        return self._check(self._get("/v1/intel/format-profiles", params={"limit": limit}))
+
+    def intel_format_profile_get(self, profile_id: str) -> dict:
+        """Inspect one saved format profile (GET /v1/intel/format-profiles/{profile_id})."""
+        return self._check(self._get(f"/v1/intel/format-profiles/{quote(str(profile_id), safe='')}"))
+
+    def intel_topic_demand(
+        self,
+        topics: list[str] | tuple[str, ...],
+        *,
+        geo: str = "",
+        timeframe: str = "today_3m",
+    ) -> list[dict]:
+        """Measure search demand and trend slope via paid intel provider (POST /v1/intel/topic-demand)."""
+        body: dict[str, object] = {"topics": list(topics), "geo": geo, "timeframe": timeframe}
+        return self._check(self.http.post("/v1/intel/topic-demand", json=body))
+
+    def intel_niche_research(
+        self,
+        niche: str,
+        *,
+        seeds: list[str] | tuple[str, ...] | None = None,
+        forbidden_topics: list[str] | tuple[str, ...] | None = None,
+        language: str = "en",
+    ) -> list[dict]:
+        """Expand and rank niche topic candidates via paid intel provider (POST /v1/intel/niche)."""
+        body: dict[str, object] = {
+            "niche": niche,
+            "seeds": list(seeds or ()),
+            "forbidden_topics": list(forbidden_topics or ()),
+            "language": language,
+        }
+        return self._check(self.http.post("/v1/intel/niche", json=body))
+
+    # ---------- Talking AI avatar presenters (VS-10-004) ----------
+
+    def list_stock_avatars(self) -> list[dict]:
+        """List first-party commercially licensed stock avatars via GET /v1/avatars/stock."""
+        return self._check(self._get("/v1/avatars/stock"))
+
+    def get_stock_avatar(self, avatar_id: str) -> dict:
+        """Fetch one stock avatar via GET /v1/avatars/stock/{avatar_id}."""
+        return self._check(self._get(f"/v1/avatars/stock/{quote(str(avatar_id), safe='')}"))
+
+    def list_avatar_providers(self) -> list[dict]:
+        """List supported commercial lip-sync providers via GET /v1/avatars/providers."""
+        return self._check(self._get("/v1/avatars/providers"))
+
+    def configure_avatar_provider(
+        self,
+        provider: str,
+        *,
+        base_url: str | None = None,
+        api_key: str | None = None,
+        clear_api_key: bool = False,
+        approved_for_live_calls: bool = False,
+        cost_per_minute_usd: float | None = None,
+    ) -> dict:
+        """Save tenant credentials and live-call approval for an external lip-sync provider."""
+        body: dict[str, object] = {
+            "clear_api_key": clear_api_key,
+            "approved_for_live_calls": approved_for_live_calls,
+        }
+        if base_url is not None:
+            body["base_url"] = base_url
+        if api_key is not None:
+            body["api_key"] = api_key
+        if cost_per_minute_usd is not None:
+            body["cost_per_minute_usd"] = cost_per_minute_usd
+        return self._check(self.http.put(f"/v1/avatars/providers/{quote(str(provider), safe='')}", json=body))
+
+    def delete_avatar_provider(self, provider: str) -> dict:
+        """Disconnect an external lip-sync provider via DELETE /v1/avatars/providers/{provider}."""
+        r = self.http.delete(f"/v1/avatars/providers/{quote(str(provider), safe='')}")
+        if r.status_code == 204:
+            return {"deleted": True, "provider": str(provider)}
+        return self._check(r)
+
+    def create_custom_avatar(
+        self,
+        *,
+        name: str,
+        image_base64: str,
+        license_attestation: str,
+        consent_attestation: dict,
+        description: str = "",
+        voice_id: str | None = None,
+        voice_consent_attestation: str | None = None,
+        style_preset: str = "studio_neutral",
+    ) -> dict:
+        """Register a tenant-private custom avatar via POST /v1/avatars/custom."""
+        body: dict[str, object] = {
+            "name": name,
+            "description": description,
+            "image_base64": image_base64,
+            "license_attestation": license_attestation,
+            "consent_attestation": dict(consent_attestation),
+            "style_preset": style_preset,
+        }
+        if voice_id is not None:
+            body["voice_id"] = voice_id
+        if voice_consent_attestation is not None:
+            body["voice_consent_attestation"] = voice_consent_attestation
+        return self._check(self.http.post("/v1/avatars/custom", json=body))
+
+    def list_custom_avatars(self, *, limit: int = 50) -> list[dict]:
+        """List this tenant's custom avatars via GET /v1/avatars/custom."""
+        return self._check(self._get("/v1/avatars/custom", params={"limit": limit}))
+
+    def get_custom_avatar(self, avatar_id: str) -> dict:
+        """Fetch one custom avatar via GET /v1/avatars/custom/{avatar_id}."""
+        return self._check(self._get(f"/v1/avatars/custom/{quote(str(avatar_id), safe='')}"))
+
+    def delete_custom_avatar(self, avatar_id: str) -> dict:
+        """Delete one custom avatar via DELETE /v1/avatars/custom/{avatar_id}."""
+        r = self.http.delete(f"/v1/avatars/custom/{quote(str(avatar_id), safe='')}")
+        if r.status_code == 204:
+            return {"deleted": True, "avatar_id": str(avatar_id)}
+        return self._check(r)
+
+    def create_avatar_scene(
+        self,
+        *,
+        avatar_id: str,
+        title: str,
+        script: str,
+        voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        speed: float = 1.0,
+        lipsync_provider: str = "native_lipsync",
+        width: int = 1080,
+        height: int = 1920,
+        fps: int = 30,
+        background_color: str = "#111827",
+        caption_style: str = "clean",
+        watermark_text: str = "AI-GENERATED PRESENTER",
+    ) -> dict:
+        """Create a talking AI avatar presenter scene via POST /v1/avatars/scenes."""
+        body: dict[str, object] = {
+            "avatar_id": avatar_id,
+            "title": title,
+            "script": script,
+            "speed": speed,
+            "lipsync_provider": lipsync_provider,
+            "width": width,
+            "height": height,
+            "fps": fps,
+            "background_color": background_color,
+            "caption_style": caption_style,
+            "watermark_text": watermark_text,
+        }
+        if voice is not None:
+            body["voice"] = voice
+        if voice_consent_attestation is not None:
+            body["voice_consent_attestation"] = voice_consent_attestation
+        return self._check(self.http.post("/v1/avatars/scenes", json=body))
+
+    def list_avatar_scenes(
+        self,
+        *,
+        avatar_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[dict]:
+        """List this tenant's avatar scenes via GET /v1/avatars/scenes."""
+        params: dict[str, object] = {"limit": limit}
+        if avatar_id is not None:
+            params["avatar_id"] = avatar_id
+        if status is not None:
+            params["status"] = status
+        return self._check(self._get("/v1/avatars/scenes", params=params))
+
+    def get_avatar_scene(self, scene_id: str) -> dict:
+        """Fetch one avatar scene via GET /v1/avatars/scenes/{scene_id}."""
+        return self._check(self._get(f"/v1/avatars/scenes/{quote(str(scene_id), safe='')}"))
+
+    def update_avatar_scene(self, scene_id: str, **changes: object) -> dict:
+        """Update an avatar scene via PATCH /v1/avatars/scenes/{scene_id}."""
+        body = {k: v for k, v in changes.items() if v is not None}
+        return self._check(self.http.patch(f"/v1/avatars/scenes/{quote(str(scene_id), safe='')}", json=body))
+
+    def delete_avatar_scene(self, scene_id: str) -> dict:
+        """Delete an avatar scene via DELETE /v1/avatars/scenes/{scene_id}."""
+        r = self.http.delete(f"/v1/avatars/scenes/{quote(str(scene_id), safe='')}")
+        if r.status_code == 204:
+            return {"deleted": True, "scene_id": str(scene_id)}
+        return self._check(r)
+
+    def render_avatar_scene(
+        self,
+        scene_id: str,
+        *,
+        approve_external_provider: bool = False,
+        async_job: bool = False,
+    ) -> dict:
+        """Render an avatar scene via POST /v1/avatars/scenes/{scene_id}/render."""
+        body = {
+            "approve_external_provider": approve_external_provider,
+            "async_job": async_job,
+        }
+        return self._check(self.http.post(f"/v1/avatars/scenes/{quote(str(scene_id), safe='')}/render", json=body))
+
+    def get_avatar_scene_disclosure(self, scene_id: str) -> dict:
+        """Inspect AI-generated disclosure & provenance metadata via GET /v1/avatars/scenes/{scene_id}/disclosure."""
+        return self._check(self._get(f"/v1/avatars/scenes/{quote(str(scene_id), safe='')}/disclosure"))
+
+    def download_avatar_scene_artifact(self, scene_id: str, filename: str, dest: Path) -> Path:
+        """Download a rendered avatar artifact via GET /v1/avatars/scenes/{scene_id}/artifacts/{filename}."""
+        path = f"/v1/avatars/scenes/{quote(str(scene_id), safe='')}/artifacts/{quote(str(filename), safe='')}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with self.http.stream("GET", path) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            with dest.open("wb") as fh:
+                for chunk in r.iter_bytes():
+                    fh.write(chunk)
+        return dest
+
+    # --- Voice Studio: cloning, design, and voice changer (VS-10-006) ---
+
+    def voice_studio_models(self, *, capability: str | None = None) -> dict:
+        """List commercial-licensed voice models via GET /v1/voice-studio/models."""
+        params: dict[str, object] = {}
+        if capability:
+            params["capability"] = capability
+        return self._check(self.http.get("/v1/voice-studio/models", params=params or None))
+
+    def voice_consent_phrase(self, *, speaker_name: str | None = None) -> dict:
+        """Fetch the account-holder consent phrase challenge via GET /v1/voice-studio/consent-phrase."""
+        params: dict[str, object] = {}
+        if speaker_name:
+            params["speaker_name"] = speaker_name
+        return self._check(self.http.get("/v1/voice-studio/consent-phrase", params=params or None))
+
+    def list_custom_voices(self, *, kind: str | None = None) -> list[dict]:
+        """List this tenant's private custom voices via GET /v1/voice-studio/voices."""
+        params: dict[str, object] = {}
+        if kind:
+            params["kind"] = kind
+        return self._check(self.http.get("/v1/voice-studio/voices", params=params or None))
+
+    def get_custom_voice(self, voice_id: str) -> dict:
+        """Inspect one tenant-private custom voice via GET /v1/voice-studio/voices/{voice_id}."""
+        return self._check(self.http.get(f"/v1/voice-studio/voices/{quote(str(voice_id), safe='')}"))
+
+    def clone_voice(
+        self,
+        *,
+        name: str,
+        sample_upload_id: str,
+        consent_attestation: dict,
+        description: str = "",
+        language: str = "en-us",
+        model_id: str | None = None,
+        voicebox_profile_id: str | None = None,
+    ) -> dict:
+        """Clone the account holder's voice with a recorded consent phrase via POST /v1/voice-studio/voices/clone."""
+        body: dict[str, object] = {
+            "name": name,
+            "sample_upload_id": str(sample_upload_id),
+            "consent_attestation": dict(consent_attestation),
+            "description": description,
+            "language": language,
+        }
+        if model_id is not None:
+            body["model_id"] = model_id
+        if voicebox_profile_id is not None:
+            body["voicebox_profile_id"] = voicebox_profile_id
+        return self._check(self.http.post("/v1/voice-studio/voices/clone", json=body))
+
+    def design_voice(
+        self,
+        *,
+        name: str,
+        description: str,
+        language: str | None = None,
+        model_id: str | None = None,
+        gender: str | None = None,
+        age_group: str | None = None,
+        accent: str | None = None,
+        tone: str | None = None,
+        pitch_semitones: float | None = None,
+        pace: float | None = None,
+        warmth: float | None = None,
+    ) -> dict:
+        """Design a reusable commercial synthetic voice via POST /v1/voice-studio/voices/design."""
+        body: dict[str, object] = {"name": name, "description": description}
+        for key, val in (
+            ("language", language),
+            ("model_id", model_id),
+            ("gender", gender),
+            ("age_group", age_group),
+            ("accent", accent),
+            ("tone", tone),
+            ("pitch_semitones", pitch_semitones),
+            ("pace", pace),
+            ("warmth", warmth),
+        ):
+            if val is not None:
+                body[key] = val
+        return self._check(self.http.post("/v1/voice-studio/voices/design", json=body))
+
+    def update_custom_voice(
+        self,
+        voice_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        pitch_semitones: float | None = None,
+        pace: float | None = None,
+        warmth: float | None = None,
+    ) -> dict:
+        """Update a tenant-private custom voice via PATCH /v1/voice-studio/voices/{voice_id}."""
+        body: dict[str, object] = {}
+        for key, val in (
+            ("name", name),
+            ("description", description),
+            ("pitch_semitones", pitch_semitones),
+            ("pace", pace),
+            ("warmth", warmth),
+        ):
+            if val is not None:
+                body[key] = val
+        return self._check(self.http.patch(f"/v1/voice-studio/voices/{quote(str(voice_id), safe='')}", json=body))
+
+    def delete_custom_voice(self, voice_id: str) -> dict:
+        """Permanently delete a tenant-private custom voice via DELETE /v1/voice-studio/voices/{voice_id}."""
+        r = self.http.delete(f"/v1/voice-studio/voices/{quote(str(voice_id), safe='')}")
+        if r.status_code == 204:
+            return {"deleted": True, "voice_id": str(voice_id)}
+        return self._check(r)
+
+    def download_custom_voice_preview(self, voice_id: str, dest: Path) -> Path:
+        """Download a tenant-private custom voice's watermarked WAV preview."""
+        r = self.http.get(f"/v1/voice-studio/voices/{quote(str(voice_id), safe='')}/preview")
+        if r.status_code >= 400:
+            self._check(r)
+        out = Path(dest)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(r.content)
+        return out
+
+    def synthesize_custom_voice(
+        self,
+        voice_id: str,
+        *,
+        text: str,
+        speed: float | None = None,
+    ) -> dict:
+        """Synthesize speech with a custom voice via POST /v1/voice-studio/voices/{voice_id}/synthesize."""
+        body: dict[str, object] = {"text": text}
+        if speed is not None:
+            body["speed"] = speed
+        return self._check(
+            self.http.post(f"/v1/voice-studio/voices/{quote(str(voice_id), safe='')}/synthesize", json=body)
+        )
+
+    def change_voice(
+        self,
+        *,
+        source_upload_id: str,
+        target_voice_id: str,
+        consent_attestation: dict,
+        model_id: str | None = None,
+        pitch_shift_semitones: float | None = None,
+    ) -> dict:
+        """Convert the voice on an uploaded audio/video file via POST /v1/voice-studio/change."""
+        body: dict[str, object] = {
+            "source_upload_id": str(source_upload_id),
+            "target_voice_id": target_voice_id,
+            "consent_attestation": dict(consent_attestation),
+        }
+        if model_id is not None:
+            body["model_id"] = model_id
+        if pitch_shift_semitones is not None:
+            body["pitch_shift_semitones"] = pitch_shift_semitones
+        return self._check(self.http.post("/v1/voice-studio/change", json=body))
+
+    def list_voice_changes(self, *, limit: int = 50) -> list[dict]:
+        """List this tenant's voice-changer conversion runs via GET /v1/voice-studio/changes."""
+        return self._check(self.http.get("/v1/voice-studio/changes", params={"limit": limit}))
+
+    def get_voice_change(self, run_id: str) -> dict:
+        """Inspect one voice-changer conversion run via GET /v1/voice-studio/changes/{run_id}."""
+        return self._check(self.http.get(f"/v1/voice-studio/changes/{quote(str(run_id), safe='')}"))
+
+    def download_voice_change_output(self, run_id: str, dest: Path) -> Path:
+        """Download a voice-changer output artifact via GET /v1/voice-studio/changes/{run_id}/output."""
+        r = self.http.get(f"/v1/voice-studio/changes/{quote(str(run_id), safe='')}/output")
+        if r.status_code >= 400:
+            self._check(r)
+        out = Path(dest)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(r.content)
+        return out
+
+    def delete_voice_change(self, run_id: str) -> dict:
+        """Delete a voice-changer conversion run via DELETE /v1/voice-studio/changes/{run_id}."""
+        r = self.http.delete(f"/v1/voice-studio/changes/{quote(str(run_id), safe='')}")
+        if r.status_code == 204:
+            return {"deleted": True, "run_id": str(run_id)}
+        return self._check(r)
+
+    # ---------- Custom avatar of yourself (VS-10-005) ----------
+
+    def self_avatar_consent_template(self) -> dict:
+        """Return canonical consent template & recording policy (GET /v1/self-avatars/consent-template)."""
+        return self._check(self._get("/v1/self-avatars/consent-template"))
+
+    def create_self_avatar(
+        self,
+        *,
+        name: str,
+        consent_attestation: dict,
+        description: str = "",
+        source_video_upload_id: str | None = None,
+        source_video_base64: str | None = None,
+        source_video_filename: str | None = None,
+        consent_recording_upload_id: str | None = None,
+        consent_recording_base64: str | None = None,
+        consent_recording_filename: str | None = None,
+        default_voice: str = "af_bella",
+        voice_consent_attestation: str | None = None,
+        style_preset: str = "studio_clean",
+        watermark_text: str = "AI-GENERATED SELF-AVATAR",
+    ) -> dict:
+        """Enroll a custom self-avatar from recorded video + recorded consent statement (POST /v1/self-avatars)."""
+        body: dict[str, object] = {
+            "name": name,
+            "description": description,
+            "consent_attestation": consent_attestation,
+            "default_voice": default_voice,
+            "style_preset": style_preset,
+            "watermark_text": watermark_text,
+        }
+        if source_video_upload_id is not None:
+            body["source_video_upload_id"] = str(source_video_upload_id)
+        if source_video_base64 is not None:
+            body["source_video_base64"] = source_video_base64
+        if source_video_filename is not None:
+            body["source_video_filename"] = source_video_filename
+        if consent_recording_upload_id is not None:
+            body["consent_recording_upload_id"] = str(consent_recording_upload_id)
+        if consent_recording_base64 is not None:
+            body["consent_recording_base64"] = consent_recording_base64
+        if consent_recording_filename is not None:
+            body["consent_recording_filename"] = consent_recording_filename
+        if voice_consent_attestation is not None:
+            body["voice_consent_attestation"] = voice_consent_attestation
+        return self._check(self.http.post("/v1/self-avatars", json=body, timeout=180))
+
+    def list_self_avatars(self, *, limit: int = 50) -> list[dict]:
+        """List this tenant's custom self-avatars (GET /v1/self-avatars)."""
+        return self._check(self._get("/v1/self-avatars", params={"limit": limit}))
+
+    def get_self_avatar(self, avatar_id: str) -> dict:
+        """Inspect one custom self-avatar (GET /v1/self-avatars/{avatar_id})."""
+        return self._check(self._get(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}"))
+
+    def update_self_avatar(
+        self,
+        avatar_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        default_voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        style_preset: str | None = None,
+        watermark_text: str | None = None,
+    ) -> dict:
+        """Update mutable defaults on a custom self-avatar (PATCH /v1/self-avatars/{avatar_id})."""
+        body: dict[str, object] = {}
+        if name is not None:
+            body["name"] = name
+        if description is not None:
+            body["description"] = description
+        if default_voice is not None:
+            body["default_voice"] = default_voice
+        if voice_consent_attestation is not None:
+            body["voice_consent_attestation"] = voice_consent_attestation
+        if style_preset is not None:
+            body["style_preset"] = style_preset
+        if watermark_text is not None:
+            body["watermark_text"] = watermark_text
+        return self._check(self.http.patch(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}", json=body))
+
+    def delete_self_avatar(self, avatar_id: str) -> dict:
+        """Permanently delete a custom self-avatar, recordings, and renders (DELETE /v1/self-avatars/{id})."""
+        return self._check(self.http.delete(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}"))
+
+    def get_self_avatar_consent(self, avatar_id: str) -> dict:
+        """Inspect recorded consent attestation and hashes (GET /v1/self-avatars/{avatar_id}/consent)."""
+        return self._check(self._get(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/consent"))
+
+    def download_self_avatar_media(self, avatar_id: str, kind: str, dest: Path) -> Path:
+        """Download portrait.png, source_video, or consent_recording (GET /v1/self-avatars/{avatar_id}/media/{kind})."""
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        path = f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/media/{quote(str(kind), safe='')}"
+        with self.http.stream("GET", path, timeout=300) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            with target.open("wb") as fh:
+                for chunk in r.iter_bytes():
+                    fh.write(chunk)
+        return target
+
+    def render_self_avatar(
+        self,
+        avatar_id: str,
+        *,
+        title: str,
+        script: str,
+        voice: str | None = None,
+        voice_consent_attestation: str | None = None,
+        speed: float = 1.0,
+        lipsync_provider: str = "native_self_lipsync",
+        width: int = 1080,
+        height: int = 1920,
+        fps: int = 30,
+        background_color: str = "#111827",
+        caption_style: str = "clean",
+        watermark_text: str | None = None,
+    ) -> dict:
+        """Render a talking-head MP4 from a self-avatar (POST /v1/self-avatars/{avatar_id}/renders)."""
+        body: dict[str, object] = {
+            "title": title,
+            "script": script,
+            "speed": speed,
+            "lipsync_provider": lipsync_provider,
+            "width": width,
+            "height": height,
+            "fps": fps,
+            "background_color": background_color,
+            "caption_style": caption_style,
+        }
+        if voice is not None:
+            body["voice"] = voice
+        if voice_consent_attestation is not None:
+            body["voice_consent_attestation"] = voice_consent_attestation
+        if watermark_text is not None:
+            body["watermark_text"] = watermark_text
+        return self._check(
+            self.http.post(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders", json=body, timeout=300)
+        )
+
+    def list_self_avatar_renders(self, avatar_id: str, *, limit: int = 50) -> list[dict]:
+        """List renders for one self-avatar (GET /v1/self-avatars/{avatar_id}/renders)."""
+        return self._check(
+            self._get(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders", params={"limit": limit})
+        )
+
+    def get_self_avatar_render(self, avatar_id: str, render_id: str) -> dict:
+        """Inspect one self-avatar render (GET /v1/self-avatars/{avatar_id}/renders/{render_id})."""
+        return self._check(
+            self._get(f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders/{quote(str(render_id), safe='')}")
+        )
+
+    def get_self_avatar_render_provenance(self, avatar_id: str, render_id: str) -> dict:
+        """Inspect AI disclosure & provenance (GET /v1/self-avatars/{avatar_id}/renders/{render_id}/provenance)."""
+        return self._check(
+            self._get(
+                f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders/{quote(str(render_id), safe='')}/provenance"
+            )
+        )
+
+    def download_self_avatar_artifact(self, avatar_id: str, render_id: str, filename: str, dest: Path) -> Path:
+        """Download output.mp4, preview.png, metadata.json, provenance.json, or captions.srt."""
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        path = (
+            f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders/"
+            f"{quote(str(render_id), safe='')}/artifacts/{quote(str(filename), safe='')}"
+        )
+        with self.http.stream("GET", path, timeout=300) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            with target.open("wb") as fh:
+                for chunk in r.iter_bytes():
+                    fh.write(chunk)
+        return target
+
+    def delete_self_avatar_render(self, avatar_id: str, render_id: str) -> dict:
+        """Delete one self-avatar render and its artifacts (DELETE /v1/self-avatars/{avatar_id}/renders/{render_id})."""
+        return self._check(
+            self.http.delete(
+                f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders/{quote(str(render_id), safe='')}"
+            )
+        )
+
+    # ---------- Researched script mode (VS-15-004) ----------
+
+    def generate_researched_script(
+        self,
+        topic: str,
+        *,
+        domain: str = "general",
+        outline: dict | None = None,
+        format_profile: dict | None = None,
+        study_chapters: list[int] | None = None,
+        source_ids: list[str] | None = None,
+        inline_sources: list[dict] | None = None,
+        fact_sheet: dict | None = None,
+        rubric_threshold: float = 7.0,
+        min_coverage: float | None = None,
+        run_rubric_judge: bool = True,
+        strict: bool = False,
+    ) -> dict:
+        """Generate and verify a cited researched script (POST /v1/researched-scripts/generate)."""
+        body: dict[str, object] = {
+            "topic": topic,
+            "domain": domain,
+            "rubric_threshold": rubric_threshold,
+            "run_rubric_judge": run_rubric_judge,
+            "strict": strict,
+        }
+        if outline is not None:
+            body["outline"] = outline
+        if format_profile is not None:
+            body["format_profile"] = format_profile
+        if study_chapters is not None:
+            body["study_chapters"] = list(study_chapters)
+        if source_ids:
+            body["source_ids"] = list(source_ids)
+        if inline_sources:
+            body["inline_sources"] = list(inline_sources)
+        if fact_sheet is not None:
+            body["fact_sheet"] = fact_sheet
+        if min_coverage is not None:
+            body["min_coverage"] = min_coverage
+        return self._check(self.http.post("/v1/researched-scripts/generate", json=body, timeout=180))
+
+    def evaluate_researched_script_rubric(
+        self,
+        *,
+        run_id: str | None = None,
+        topic: str | None = None,
+        script: dict | None = None,
+        outline: dict | None = None,
+        format_profile: dict | None = None,
+        study_chapters: list[int] | None = None,
+        fact_sheet: dict | None = None,
+        threshold: float = 7.0,
+        use_judge: bool = False,
+        strict: bool = False,
+    ) -> dict:
+        """Evaluate a researched script against a reference outline rubric (POST /v1/researched-scripts/rubric)."""
+        body: dict[str, object] = {"threshold": threshold, "use_judge": use_judge, "strict": strict}
+        if run_id is not None:
+            body["run_id"] = str(run_id)
+        if topic is not None:
+            body["topic"] = topic
+        if script is not None:
+            body["script"] = script
+        if outline is not None:
+            body["outline"] = outline
+        if format_profile is not None:
+            body["format_profile"] = format_profile
+        if study_chapters is not None:
+            body["study_chapters"] = list(study_chapters)
+        if fact_sheet is not None:
+            body["fact_sheet"] = fact_sheet
+        return self._check(self.http.post("/v1/researched-scripts/rubric", json=body, timeout=120))
+
+    def list_researched_scripts(
+        self,
+        *,
+        status: str | None = None,
+        domain: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict]:
+        """List stored researched script runs for this tenant (GET /v1/researched-scripts)."""
+        params: dict[str, object] = {"limit": limit, "offset": offset}
+        if status is not None:
+            params["status"] = status
+        if domain is not None:
+            params["domain"] = domain
+        return self._check(self._get("/v1/researched-scripts", params=params))
+
+    def get_researched_script(self, run_id: str) -> dict:
+        """Inspect one researched script run with citations and rubric (GET /v1/researched-scripts/{run_id})."""
+        return self._check(self._get(f"/v1/researched-scripts/{quote(str(run_id), safe='')}"))
+
+    def delete_researched_script(self, run_id: str) -> dict:
+        """Delete a researched script run (DELETE /v1/researched-scripts/{run_id})."""
+        r = self.http.delete(f"/v1/researched-scripts/{quote(str(run_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+        return {"deleted": True, "id": str(run_id)}
+
+    def render_researched_script(
+        self,
+        run_id: str,
+        *,
+        template: str = "bold",
+        voice: str | None = None,
+        speed: float | None = None,
+        visuals: str | None = None,
+        caption_style: str | None = None,
+        channel_id: str | None = None,
+        preset_id: str | None = None,
+        brand_kit_id: str | None = None,
+    ) -> dict:
+        """Queue a render job from a verified researched script run (POST /v1/researched-scripts/{run_id}/render)."""
+        body: dict[str, object] = {"template": template}
+        if voice is not None:
+            body["voice"] = voice
+        if speed is not None:
+            body["speed"] = speed
+        if visuals is not None:
+            body["visuals"] = visuals
+        if caption_style is not None:
+            body["caption_style"] = caption_style
+        if channel_id is not None:
+            body["channel_id"] = str(channel_id)
+        if preset_id is not None:
+            body["preset_id"] = str(preset_id)
+        if brand_kit_id is not None:
+            body["brand_kit_id"] = str(brand_kit_id)
+        return self._check(self.http.post(f"/v1/researched-scripts/{quote(str(run_id), safe='')}/render", json=body))
+
+    # ---------- Job-linked YouTube Analytics v2 ingestion (VS-12-007) ----------
+
+    def youtube_analytics(
+        self,
+        *,
+        video_format: str | None = None,
+        job_id: str | None = None,
+        publication_id: str | None = None,
+        channel_profile_id: str | None = None,
+        period_start: str | None = None,
+        period_end: str | None = None,
+        limit: int = 100,
+    ) -> dict:
+        """List stored YouTube Analytics records tied to production jobs (GET /v1/analytics/youtube)."""
+        params: dict[str, object] = {"limit": limit}
+        if video_format:
+            params["video_format"] = video_format
+        if job_id:
+            params["job_id"] = job_id
+        if publication_id:
+            params["publication_id"] = publication_id
+        if channel_profile_id:
+            params["channel_profile_id"] = channel_profile_id
+        if period_start:
+            params["period_start"] = period_start
+        if period_end:
+            params["period_end"] = period_end
+        return self._check(self._get("/v1/analytics/youtube", params=params))
+
+    def youtube_analytics_summary(
+        self,
+        *,
+        channel_profile_id: str | None = None,
+        period_start: str | None = None,
+        period_end: str | None = None,
+    ) -> dict:
+        """Return separated Shorts vs long-form YouTube Analytics rollups (GET /v1/analytics/youtube/summary)."""
+        params: dict[str, object] = {}
+        if channel_profile_id:
+            params["channel_profile_id"] = channel_profile_id
+        if period_start:
+            params["period_start"] = period_start
+        if period_end:
+            params["period_end"] = period_end
+        return self._check(self._get("/v1/analytics/youtube/summary", params=params or None))
+
+    def youtube_job_analytics(self, job_id: str) -> dict:
+        """Return YouTube Analytics snapshots tied to one production job (GET /v1/analytics/youtube/jobs/{job_id})."""
+        return self._check(self._get(f"/v1/analytics/youtube/jobs/{quote(str(job_id), safe='')}"))
+
+    def youtube_analytics_record(self, record_id: str) -> dict:
+        """Return one stored YouTube Analytics record with retention curve (GET /v1/analytics/youtube/records/{id})."""
+        return self._check(self._get(f"/v1/analytics/youtube/records/{quote(str(record_id), safe='')}"))
+
+    def youtube_analytics_definitions(self) -> dict:
+        """Return canonical YouTube Analytics metric definitions (GET /v1/analytics/youtube/definitions)."""
+        return self._check(self._get("/v1/analytics/youtube/definitions"))
+
+    def ingest_youtube_analytics(self, body: dict) -> dict:
+        """Trigger idempotent YouTube Analytics v2 ingestion (POST /v1/analytics/youtube/ingest)."""
+        return self._check(self.http.post("/v1/analytics/youtube/ingest", json=body, timeout=120))
+
+    # ---------- Retention at timeline events (VS-15-011) ----------
+
+    def retention_timeline_definitions(self) -> dict:
+        """Return retention-at-timeline-events metric definitions (GET /v1/analytics/retention/definitions)."""
+        return self._check(self._get("/v1/analytics/retention/definitions"))
+
+    def list_retention_format_specs(self) -> dict:
+        """List this tenant's per-format retention window specs (GET /v1/analytics/retention/format-specs)."""
+        return self._check(self._get("/v1/analytics/retention/format-specs"))
+
+    def get_retention_format_spec(self, format_key: str) -> dict:
+        """Inspect one per-format retention spec (GET /v1/analytics/retention/format-specs/{format_key})."""
+        return self._check(self._get(f"/v1/analytics/retention/format-specs/{quote(str(format_key), safe='')}"))
+
+    def upsert_retention_format_spec(self, format_key: str, body: dict) -> dict:
+        """Upsert one per-format retention spec (PUT /v1/analytics/retention/format-specs/{format_key})."""
+        return self._check(
+            self.http.put(f"/v1/analytics/retention/format-specs/{quote(str(format_key), safe='')}", json=body)
+        )
+
+    def delete_retention_format_spec(self, format_key: str) -> None:
+        """Delete one per-format retention spec (DELETE /v1/analytics/retention/format-specs/{format_key})."""
+        r = self.http.delete(f"/v1/analytics/retention/format-specs/{quote(str(format_key), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def map_retention_timeline(self, body: dict) -> dict:
+        """Map authorized retention points onto timeline events (POST /v1/analytics/retention/timeline/map)."""
+        return self._check(self.http.post("/v1/analytics/retention/timeline/map", json=body))
+
+    def list_retention_timeline_snapshots(
+        self,
+        *,
+        job_id: str | None = None,
+        publication_id: str | None = None,
+        format_key: str | None = None,
+        retention_status: str | None = None,
+        external_video_id: str | None = None,
+        limit: int = 100,
+    ) -> dict:
+        """List stored retention-at-timeline-events snapshots (GET /v1/analytics/retention/timeline)."""
+        params: dict[str, object] = {"limit": limit}
+        if job_id:
+            params["job_id"] = job_id
+        if publication_id:
+            params["publication_id"] = publication_id
+        if format_key:
+            params["format_key"] = format_key
+        if retention_status:
+            params["retention_status"] = retention_status
+        if external_video_id:
+            params["external_video_id"] = external_video_id
+        return self._check(self._get("/v1/analytics/retention/timeline", params=params))
+
+    def get_retention_timeline_snapshot(self, snapshot_id: str) -> dict:
+        """Inspect one retention timeline snapshot (GET /v1/analytics/retention/timeline/{snapshot_id})."""
+        return self._check(self._get(f"/v1/analytics/retention/timeline/{quote(str(snapshot_id), safe='')}"))
+
+    def get_job_retention_timeline(self, job_id: str) -> dict:
+        """List retention timeline snapshots for one job (GET /v1/analytics/retention/timeline/jobs/{job_id})."""
+        return self._check(self._get(f"/v1/analytics/retention/timeline/jobs/{quote(str(job_id), safe='')}"))
+
+    def delete_retention_timeline_snapshot(self, snapshot_id: str) -> None:
+        """Delete one retention timeline snapshot (DELETE /v1/analytics/retention/timeline/{snapshot_id})."""
+        r = self.http.delete(f"/v1/analytics/retention/timeline/{quote(str(snapshot_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def intel_format_envelope_upsert(
+        self,
+        format_name: str,
+        *,
+        programmatic_min_usd: float,
+        programmatic_max_usd: float,
+        generative_min_usd: float,
+        generative_max_usd: float,
+        preferred_mode: str | None = None,
+        max_budget_usd: float | None = None,
+    ) -> dict:
+        """Create or update a format cost envelope (PUT /v1/intel/format-envelopes/{format_name})."""
+        body: dict[str, object] = {
+            "programmatic_min_usd": programmatic_min_usd,
+            "programmatic_max_usd": programmatic_max_usd,
+            "generative_min_usd": generative_min_usd,
+            "generative_max_usd": generative_max_usd,
+        }
+        if preferred_mode is not None:
+            body["preferred_mode"] = preferred_mode
+        if max_budget_usd is not None:
+            body["max_budget_usd"] = max_budget_usd
+        return self._check(self.http.put(f"/v1/intel/format-envelopes/{quote(str(format_name), safe='')}", json=body))
+
+    def intel_format_envelopes_list(self) -> list[dict]:
+        """List declared format cost envelopes for this tenant (GET /v1/intel/format-envelopes)."""
+        return self._check(self._get("/v1/intel/format-envelopes"))
+
+    def intel_format_envelope_get(self, format_name: str) -> dict:
+        """Inspect one format cost envelope (GET /v1/intel/format-envelopes/{format_name})."""
+        return self._check(self._get(f"/v1/intel/format-envelopes/{quote(str(format_name), safe='')}"))
+
+    def intel_format_envelope_delete(self, format_name: str) -> None:
+        """Delete one format cost envelope (DELETE /v1/intel/format-envelopes/{format_name})."""
+        r = self.http.delete(f"/v1/intel/format-envelopes/{quote(str(format_name), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def intel_opportunities_rank(
+        self,
+        candidates: list[dict],
+        *,
+        comparable_videos: list[dict] | None = None,
+        format_envelopes: list[dict] | None = None,
+        channel_id: str | None = None,
+        use_offline_provider: bool = False,
+    ) -> dict:
+        """Rank opportunity candidates against comparable videos, demand, and format envelopes."""
+        body: dict[str, object] = {
+            "candidates": list(candidates),
+            "comparable_videos": list(comparable_videos or []),
+            "format_envelopes": list(format_envelopes or []),
+            "use_offline_provider": bool(use_offline_provider),
+        }
+        if channel_id is not None:
+            body["channel_id"] = str(channel_id)
+        return self._check(self.http.post("/v1/intel/opportunities/rank", json=body))
+
+    def intel_opportunities_list(self) -> list[dict]:
+        """List saved opportunity ranking reports for this tenant (GET /v1/intel/opportunities)."""
+        return self._check(self._get("/v1/intel/opportunities"))
+
+    def intel_opportunities_get(self, report_id: str) -> dict:
+        """Inspect one saved opportunity ranking report (GET /v1/intel/opportunities/{report_id})."""
+        return self._check(self._get(f"/v1/intel/opportunities/{quote(str(report_id), safe='')}"))
+
+    def intel_opportunities_delete(self, report_id: str) -> None:
+        """Delete one saved opportunity ranking report (DELETE /v1/intel/opportunities/{report_id})."""
+        r = self.http.delete(f"/v1/intel/opportunities/{quote(str(report_id), safe='')}")
+        if r.is_error:
+            self._check(r)

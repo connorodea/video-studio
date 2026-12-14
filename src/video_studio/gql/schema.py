@@ -21,6 +21,13 @@ SLICES = (
     "dialogues",
     "motion_graphics",
     "intel",
+    "music_videos",
+    "characters",
+    "longform",
+    "avatars",
+    "voice_cloning",
+    "self_avatars",
+    "retention_timeline",
 )
 
 
