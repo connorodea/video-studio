@@ -388,6 +388,8 @@ def test_chaptered_longform_cancel_and_verify_json(tmp_path: Path) -> None:
 class TestLongformApiGraphqlMcp:
     @pytest.fixture(autouse=True)
     def _no_enqueue(self, monkeypatch) -> list[uuid.UUID]:
+        import video_studio.api  # noqa: F401  (api mounts longform_api: load api first)
+
         queued: list[uuid.UUID] = []
         monkeypatch.setattr("video_studio.worker.enqueue", lambda jid: queued.append(jid))
         monkeypatch.setattr("video_studio.longform_api.enqueue", lambda jid: queued.append(jid))
