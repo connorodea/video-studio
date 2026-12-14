@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **595** `video-studio` commands.
+Auto-generated reference for all **625** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -64,11 +64,13 @@ Global flags work both before and after any subcommand.
 | [`caption`](#caption) | 1 | Caption your own talking-head video: cuts pauses, zooms, animated captions |
 | [`caption-styles`](#caption-styles) | 1 | List caption styles, or save a style's preview PNG |
 | [`catalog`](#catalog) | 4 | Style & model catalog API: models, types, show, make-like |
+| [`channel-studio`](#channel-studio) | 21 | Faceless YouTube channel factory: wizard, channel brains, drift-QA episodes, batches, packaging, art |
 | [`channels`](#channels) | 7 | Your channel profiles (docs/CHANNELS.md): list, show, create, edit, version, credential |
 | [`characters`](#characters) | 11 | Manage consistent characters trained once and reused across jobs |
 | [`chart`](#chart) | 1 | Make a bar chart video from a CSV file (a header row, then label,number rows) |
 | [`clip-suggest`](#clip-suggest) | 1 | Suggest scored highlight clips from a transcript via POST /v1/clips/suggest |
 | [`clips`](#clips) | 1 | Find the best short clips in a long video's SRT transcript |
+| [`colab`](#colab) | 9 | Owner/internal-only Google Colab GPU compute (ComfyUI commercial open models + Blender Cycles OptiX) |
 | [`commands`](#commands) | 1 | List every CLI command with arguments, global flags, exit codes, and examples (--json or --markdown) |
 | [`commissioning`](#commissioning) | 11 | Concept commissions: run, review, approve, brief, dispatch |
 | [`completion`](#completion) | 1 | Print shell completion script for bash, zsh or fish |
@@ -1593,6 +1595,318 @@ video-studio catalog types --json
 No command-specific arguments.
 
 
+## channel-studio
+
+Faceless YouTube channel factory: wizard, channel brains, drift-QA episodes, batches, packaging, art
+
+### `video-studio channel-studio art`
+
+Generate channel profile picture (800x800) and banner (2560x1440)
+
+```bash
+video-studio channel-studio art <channel-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `channel_id` | `string` | yes | — | — | — |
+| `--cast` | `string` | no | — | — | Comma-separated cast labels for the banner |
+
+### `video-studio channel-studio batch create`
+
+Create a batch of episodes from topics
+
+```bash
+video-studio channel-studio batch create <channel-id> --topics <topics> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `channel_id` | `string` | yes | — | — | — |
+| `--topics` | `string` | yes | — | — | List of episode topics |
+| `--name` | `string` | no | — | — | — |
+| `--render` | `boolean` | no | `false` | — | Also stitch MP4s for every episode in the batch |
+
+### `video-studio channel-studio batch list`
+
+List batches
+
+```bash
+video-studio channel-studio batch list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--channel-id` | `string` | no | — | — | — |
+
+### `video-studio channel-studio batch show`
+
+Show one batch
+
+```bash
+video-studio channel-studio batch show <batch-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `batch_id` | `string` | yes | — | — | — |
+
+### `video-studio channel-studio create`
+
+Create a new Channel Studio brain
+
+```bash
+video-studio channel-studio create --slug my-channel --name my-item --niche <niche> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--slug` | `string` | yes | — | — | — |
+| `--name` | `string` | yes | — | — | — |
+| `--niche` | `string` | yes | — | — | — |
+| `--audience` | `string` | no | `` | — | — |
+| `--tone` | `string` | no | `` | — | — |
+| `--look` | `string` | no | `` | — | Look prompt |
+| `--style-frame-id` | `string` | no | — | — | Style frame UUID from wizard style-frame |
+| `--character-id` | `string` | no | — | — | Optional VS-10-008 consistent character UUID |
+| `--voice` | `string` | no | `af_heart` | — | — |
+| `--voice-style` | `string` | no | `playful` | — | — |
+| `--length` | `integer` | no | `45` | — | Episode length in seconds |
+| `--aspect` | `string` | no | `vertical` | `vertical`, `landscape`, `square` | — |
+| `--drift-threshold` | `number` | no | `0.72` | — | — |
+| `--max-retries` | `integer` | no | `2` | — | — |
+
+### `video-studio channel-studio delete`
+
+Delete a Channel Studio brain
+
+```bash
+video-studio channel-studio delete <channel-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `channel_id` | `string` | yes | — | — | — |
+| `-y`, `--yes` | `boolean` | no | `false` | — | Skip confirmation prompt |
+
+### `video-studio channel-studio episode approve`
+
+Approve episode for publishing (human approval gate)
+
+```bash
+video-studio channel-studio episode approve <episode-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `episode_id` | `string` | yes | — | — | — |
+| `--notes` | `string` | no | `` | — | — |
+
+### `video-studio channel-studio episode create`
+
+Run full episode pipeline with style-drift QA and self-review
+
+```bash
+video-studio channel-studio episode create <channel-id> --topic "How ocean tides work" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `channel_id` | `string` | yes | — | — | — |
+| `--topic` | `string` | yes | — | — | — |
+| `--title` | `string` | no | — | — | — |
+| `--aspect` | `string` | no | — | `vertical`, `landscape`, `square` | — |
+| `--duration` | `integer` | no | — | — | — |
+| `--drift-threshold` | `number` | no | — | — | — |
+| `--max-retries` | `integer` | no | — | — | — |
+| `--no-render` | `boolean` | no | `false` | — | Skip MP4 render (run script + drift QA only) |
+
+### `video-studio channel-studio episode download`
+
+Download an episode artifact (output.mp4, qa_report.json, thumb_0.png)
+
+```bash
+video-studio channel-studio episode download <episode-id> <filename> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `episode_id` | `string` | yes | — | — | — |
+| `filename` | `string` | yes | — | — | — |
+| `-o`, `--output` | `string` | no | — | — | — |
+
+### `video-studio channel-studio episode list`
+
+List episodes
+
+```bash
+video-studio channel-studio episode list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--channel-id` | `string` | no | — | — | — |
+
+### `video-studio channel-studio episode reject`
+
+Reject episode before publishing
+
+```bash
+video-studio channel-studio episode reject <episode-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `episode_id` | `string` | yes | — | — | — |
+| `--notes` | `string` | no | `` | — | — |
+
+### `video-studio channel-studio episode show`
+
+Show one episode including task list, QA report, and self-review
+
+```bash
+video-studio channel-studio episode show <episode-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `episode_id` | `string` | yes | — | — | — |
+
+### `video-studio channel-studio list`
+
+List this tenant's Channel Studio brains
+
+```bash
+video-studio channel-studio list --json
+```
+
+No command-specific arguments.
+
+### `video-studio channel-studio packaging edit-region`
+
+Apply a region-targeted edit ('brighten only X') to an episode thumbnail
+
+```bash
+video-studio channel-studio packaging edit-region <episode-id> --instruction "tighten the intro" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `episode_id` | `string` | yes | — | — | — |
+| `--thumbnail-index` | `integer` | no | `0` | `0`, `1`, `2` | — |
+| `--instruction` | `string` | yes | — | — | — |
+| `--region` | `string` | no | `subject` | — | Named region (subject, center, left, right, bottom_right...) or JSON box |
+| `--operation` | `string` | no | `brighten` | `brighten`, `darken`, `saturate`, `glow`, `inpaint` | — |
+| `--strength` | `number` | no | `1.45` | — | — |
+
+### `video-studio channel-studio packaging generate`
+
+Generate 3 thumbnail concepts + titles + phone legibility scores
+
+```bash
+video-studio channel-studio packaging generate <episode-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `episode_id` | `string` | yes | — | — | — |
+| `--concept` | `string` | no | — | — | Optional concept description (up to 3) |
+
+### `video-studio channel-studio packaging legibility`
+
+Score a local thumbnail PNG at phone sizes (168x94 & 320x180)
+
+```bash
+video-studio channel-studio packaging legibility <image> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `image` | `string` | yes | — | — | Path to local PNG/JPEG thumbnail |
+| `--text` | `string` | no | `` | — | Text overlay shown on thumbnail |
+| `--text-height-ratio` | `number` | no | — | — | — |
+| `--min-score` | `number` | no | `60.0` | — | — |
+
+### `video-studio channel-studio show`
+
+Show one Channel Studio brain
+
+```bash
+video-studio channel-studio show <channel-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `channel_id` | `string` | yes | — | — | — |
+
+### `video-studio channel-studio update`
+
+Update a Channel Studio brain
+
+```bash
+video-studio channel-studio update <channel-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `channel_id` | `string` | yes | — | — | — |
+| `--name` | `string` | no | — | — | — |
+| `--niche` | `string` | no | — | — | — |
+| `--audience` | `string` | no | — | — | — |
+| `--tone` | `string` | no | — | — | — |
+| `--look` | `string` | no | — | — | — |
+| `--voice` | `string` | no | — | — | — |
+| `--voice-style` | `string` | no | — | — | — |
+| `--length` | `integer` | no | — | — | — |
+| `--aspect` | `string` | no | — | `vertical`, `landscape`, `square` | — |
+| `--drift-threshold` | `number` | no | — | — | — |
+| `--max-retries` | `integer` | no | — | — | — |
+
+### `video-studio channel-studio wizard research`
+
+Rank candidate faceless niches by outliers and search demand
+
+```bash
+video-studio channel-studio wizard research <niches> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `niches` | `string` | yes | — | — | Candidate niches (e.g. 'animal facts' 'stoic philosophy') |
+| `--live-youtube` | `boolean` | no | `false` | — | Use live YouTube Data API when key is configured |
+
+### `video-studio channel-studio wizard style-frame`
+
+Generate a canonical style frame image and StyleBible from a look prompt
+
+```bash
+video-studio channel-studio wizard style-frame --niche <niche> --look <look> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--niche` | `string` | yes | — | — | — |
+| `--look` | `string` | yes | — | — | Look prompt describing visual world and lighting |
+| `--style-id` | `string` | no | — | — | Optional animation style preset id |
+| `--palette` | `string` | no | — | — | Optional comma-separated hex palette |
+| `--aspect` | `string` | no | `vertical` | `vertical`, `landscape`, `square` | — |
+
+### `video-studio channel-studio wizard voice-samples`
+
+Generate 2 narrator voice samples to audition
+
+```bash
+video-studio channel-studio wizard voice-samples --niche <niche> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--niche` | `string` | yes | — | — | — |
+| `--text` | `string` | no | — | — | Custom sample line to narrate |
+| `--styles` | `string` | no | `calm,playful` | — | Two comma-separated voice styles |
+| `--voices` | `string` | no | — | — | Optional two comma-separated voice IDs |
+
+
 ## channels
 
 Your channel profiles (docs/CHANNELS.md): list, show, create, edit, version, credential
@@ -1920,6 +2234,135 @@ video-studio clips captions.srt --json
 | `--max` | `integer` | no | `60` | — | — |
 | `--count` | `integer` | no | `5` | — | — |
 | `--video` | `string` | no | — | — | the video itself: clip edges snap to its scene cuts |
+
+
+## colab
+
+Owner/internal-only Google Colab GPU compute (ComfyUI commercial open models + Blender Cycles OptiX)
+
+### `video-studio colab blender-render`
+
+Run a headless Blender Cycles OptiX 3D render script on Colab GPU
+
+```bash
+video-studio colab blender-render --script <script> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--script` | `string` | yes | — | — | Path to reproducible Blender Python script |
+| `--gpu` | `string` | no | — | `T4`, `L4`, `A100`, `H100` | — |
+| `--width` | `integer` | no | `1920` | — | — |
+| `--height` | `integer` | no | `1080` | — | — |
+| `--samples` | `integer` | no | `128` | — | — |
+| `--frames` | `integer` | no | `1` | — | — |
+| `--no-checkpoints` | `boolean` | no | `false` | — | — |
+| `--keep-runtime` | `boolean` | no | `false` | — | Skip auto-disconnect (owner interactive use only) |
+
+### `video-studio colab comfyui-image`
+
+Run a commercial open-model ComfyUI image job (e.g. flux.1-schnell)
+
+```bash
+video-studio colab comfyui-image --prompt "Remove filler words" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--model` | `string` | no | `flux.1-schnell` | — | — |
+| `--prompt` | `string` | yes | — | — | — |
+| `--negative-prompt` | `string` | no | `` | — | — |
+| `--gpu` | `string` | no | — | `T4`, `L4`, `A100`, `H100` | — |
+| `--width` | `integer` | no | `1024` | — | — |
+| `--height` | `integer` | no | `1024` | — | — |
+| `--steps` | `integer` | no | `4` | — | — |
+| `--seed` | `integer` | no | `42` | — | — |
+| `--keep-runtime` | `boolean` | no | `false` | — | Skip auto-disconnect (owner interactive use only) |
+
+### `video-studio colab comfyui-video`
+
+Run a commercial open-model ComfyUI video job (e.g. wan-2.2-ti2v-5b)
+
+```bash
+video-studio colab comfyui-video --prompt "Remove filler words" --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--model` | `string` | no | `wan-2.2-ti2v-5b` | — | — |
+| `--prompt` | `string` | yes | — | — | — |
+| `--negative-prompt` | `string` | no | `` | — | — |
+| `--gpu` | `string` | no | — | `T4`, `L4`, `A100`, `H100` | — |
+| `--width` | `integer` | no | `832` | — | — |
+| `--height` | `integer` | no | `480` | — | — |
+| `--frames` | `integer` | no | `49` | — | — |
+| `--steps` | `integer` | no | `20` | — | — |
+| `--seed` | `integer` | no | `42` | — | — |
+| `--keep-runtime` | `boolean` | no | `false` | — | Skip auto-disconnect (owner interactive use only) |
+
+### `video-studio colab disconnect`
+
+Disconnect and delete a Colab runtime session immediately
+
+```bash
+video-studio colab disconnect <session-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `session_id` | `string` | yes | — | — | — |
+
+### `video-studio colab jobs list`
+
+List Colab compute jobs
+
+```bash
+video-studio colab jobs list --json
+```
+
+No command-specific arguments.
+
+### `video-studio colab jobs show`
+
+Show one Colab compute job
+
+```bash
+video-studio colab jobs show <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | — |
+
+### `video-studio colab models`
+
+List verified commercially-licensed open models permitted on Colab
+
+```bash
+video-studio colab models --json
+```
+
+No command-specific arguments.
+
+### `video-studio colab status`
+
+Show Colab GPU backend status, policy notice, and defaults
+
+```bash
+video-studio colab status --json
+```
+
+No command-specific arguments.
+
+### `video-studio colab usage`
+
+Summarize Colab compute units, estimated USD, and session hygiene
+
+```bash
+video-studio colab usage --json
+```
+
+No command-specific arguments.
 
 
 ## commands

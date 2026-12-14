@@ -68,6 +68,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "motion-graphics": "CREATE",
     "public-tools": "CREATE",
     "music-videos": "CREATE",
+    "channel-studio": "CREATE",
     # EDIT
     "caption": "EDIT",
     "broll": "EDIT",
@@ -155,6 +156,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "integrations": "ACCOUNT",
     # ADVANCED
     "desktop": "ADVANCED",
+    "colab": "ADVANCED",
     "graphql": "ADVANCED",
     "pilot": "ADVANCED",
     "pilot-register": "ADVANCED",

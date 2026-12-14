@@ -1558,6 +1558,96 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json={"deleted": True, "id": clip["id"]})
         return httpx.Response(200, json=clip)
 
+    if path.startswith("/v1/channel-studio/"):
+        ch = {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "slug": "animal-facts",
+            "name": "Animal Facts",
+            "niche": "animal facts",
+            "narrator_voice": "af_bella",
+            "aspect": "vertical",
+        }
+        ep = {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "channel_id": ch["id"],
+            "episode_number": 1,
+            "topic": "Axolotl",
+            "title": "Axolotl",
+            "status": "awaiting_approval",
+            "approval_status": "pending",
+            "publish_authorized": False,
+        }
+        bat = {
+            "id": "33333333-3333-4333-8333-333333333333",
+            "channel_id": ch["id"],
+            "name": "Batch 1",
+            "topics": ["Axolotl"],
+            "episode_ids": [ep["id"]],
+            "episode_count": 1,
+            "status": "completed",
+        }
+        if path == "/v1/channel-studio/wizard/research-niches":
+            return httpx.Response(200, json={"recommended_niche": "animal facts", "candidates": []})
+        if path == "/v1/channel-studio/wizard/style-frame":
+            return httpx.Response(201, json={"style_frame_id": "44444444-4444-4444-8444-444444444444"})
+        if path == "/v1/channel-studio/wizard/voice-samples":
+            return httpx.Response(201, json={"niche": "animal facts", "samples": []})
+        if path == "/v1/channel-studio/channels":
+            return httpx.Response(200 if method == "GET" else 201, json=[ch] if method == "GET" else ch)
+        if path.endswith("/art"):
+            return httpx.Response(
+                201, json={"channel_id": ch["id"], "profile": {"width": 800}, "banner": {"width": 2560}}
+            )
+        if path.endswith("/episodes") and method == "POST":
+            return httpx.Response(201, json=ep)
+        if path == "/v1/channel-studio/episodes":
+            return httpx.Response(200, json=[ep])
+        if "/files/" in path:
+            return httpx.Response(200, content=b"\x00\x00\x00\x18ftypmp42", headers={"content-type": "video/mp4"})
+        if path.endswith("/approve") or path.endswith("/reject"):
+            return httpx.Response(200, json=ep)
+        if path.endswith("/packaging"):
+            return httpx.Response(201, json={"recommended_thumbnail_index": 0, "thumbnails": []})
+        if path.endswith("/edit-region"):
+            return httpx.Response(200, json={"episode_id": ep["id"], "edit": {"outside_untouched": True}})
+        if path == "/v1/channel-studio/thumbnails/legibility":
+            return httpx.Response(200, json={"overall_score": 82.0, "passed": True})
+        if path.endswith("/batches") and method == "POST":
+            return httpx.Response(201, json={**bat, "episodes": [ep]})
+        if path == "/v1/channel-studio/batches":
+            return httpx.Response(200, json=[bat])
+        if path.startswith("/v1/channel-studio/batches/"):
+            return httpx.Response(200, json=bat)
+        if path.startswith("/v1/channel-studio/episodes/"):
+            return httpx.Response(200, json=ep)
+        if method == "DELETE":
+            return httpx.Response(200, json={"id": ch["id"], "deleted": True})
+        return httpx.Response(200, json=ch)
+
+    if path.startswith("/v1/colab/"):
+        cjob = {
+            "id": "55555555-5555-4555-8555-555555555555",
+            "kind": "comfyui_image",
+            "model_id": "flux.1-schnell",
+            "model_license": "Apache-2.0",
+            "gpu_tier": "L4",
+            "session_id": "colab-l4-abc123",
+            "status": "succeeded",
+            "runtime_disconnected": True,
+            "compute_units_used": 0.016,
+        }
+        if path == "/v1/colab/status":
+            return httpx.Response(200, json={"enabled": True, "intended_use": "owner_internal_rd_only"})
+        if path == "/v1/colab/models":
+            return httpx.Response(200, json={"models": [{"id": "flux.1-schnell", "spdx_license": "Apache-2.0"}]})
+        if path == "/v1/colab/usage":
+            return httpx.Response(200, json={"total_jobs": 1, "total_compute_units": 0.016})
+        if path == "/v1/colab/jobs":
+            return httpx.Response(200, json=[cjob])
+        if path.endswith("/disconnect"):
+            return httpx.Response(200, json={"session_id": "colab-l4-abc123", "disconnected": True})
+        return httpx.Response(201 if method == "POST" else 200, json=cjob)
+
     if path == "/v1/brand-kits":
         bk = {
             "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -4081,6 +4171,155 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         "photo-effects delete",
         lambda f: ["photo-effects", "delete", "22222222-2222-4222-8222-222222222222", "--yes", "--json"],
     ),
+    (
+        "channel-studio wizard research",
+        lambda f: ["channel-studio", "wizard", "research", "animal facts", "--json"],
+    ),
+    (
+        "channel-studio wizard style-frame",
+        lambda f: [
+            "channel-studio",
+            "wizard",
+            "style-frame",
+            "--niche",
+            "animal facts",
+            "--look",
+            "3d animated",
+            "--json",
+        ],
+    ),
+    (
+        "channel-studio wizard voice-samples",
+        lambda f: ["channel-studio", "wizard", "voice-samples", "--niche", "animal facts", "--json"],
+    ),
+    ("channel-studio list", lambda f: ["channel-studio", "list", "--json"]),
+    (
+        "channel-studio create",
+        lambda f: [
+            "channel-studio",
+            "create",
+            "--slug",
+            "animal-facts",
+            "--name",
+            "Animal Facts",
+            "--niche",
+            "animal facts",
+            "--json",
+        ],
+    ),
+    (
+        "channel-studio show",
+        lambda f: ["channel-studio", "show", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "channel-studio update",
+        lambda f: ["channel-studio", "update", "11111111-1111-4111-8111-111111111111", "--name", "Animals", "--json"],
+    ),
+    (
+        "channel-studio delete",
+        lambda f: ["channel-studio", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
+    (
+        "channel-studio art",
+        lambda f: ["channel-studio", "art", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "channel-studio episode create",
+        lambda f: [
+            "channel-studio",
+            "episode",
+            "create",
+            "11111111-1111-4111-8111-111111111111",
+            "--topic",
+            "Axolotl",
+            "--no-render",
+            "--json",
+        ],
+    ),
+    ("channel-studio episode list", lambda f: ["channel-studio", "episode", "list", "--json"]),
+    (
+        "channel-studio episode show",
+        lambda f: ["channel-studio", "episode", "show", "22222222-2222-4222-8222-222222222222", "--json"],
+    ),
+    (
+        "channel-studio episode approve",
+        lambda f: ["channel-studio", "episode", "approve", "22222222-2222-4222-8222-222222222222", "--json"],
+    ),
+    (
+        "channel-studio episode reject",
+        lambda f: ["channel-studio", "episode", "reject", "22222222-2222-4222-8222-222222222222", "--json"],
+    ),
+    (
+        "channel-studio episode download",
+        lambda f: [
+            "channel-studio",
+            "episode",
+            "download",
+            "22222222-2222-4222-8222-222222222222",
+            "output.mp4",
+            "-o",
+            str(f["tmp"] / "cs_ep.mp4"),
+            "--json",
+        ],
+    ),
+    (
+        "channel-studio batch create",
+        lambda f: [
+            "channel-studio",
+            "batch",
+            "create",
+            "11111111-1111-4111-8111-111111111111",
+            "--topics",
+            "Axolotl",
+            "--json",
+        ],
+    ),
+    ("channel-studio batch list", lambda f: ["channel-studio", "batch", "list", "--json"]),
+    (
+        "channel-studio batch show",
+        lambda f: ["channel-studio", "batch", "show", "33333333-3333-4333-8333-333333333333", "--json"],
+    ),
+    (
+        "channel-studio packaging generate",
+        lambda f: ["channel-studio", "packaging", "generate", "22222222-2222-4222-8222-222222222222", "--json"],
+    ),
+    (
+        "channel-studio packaging legibility",
+        lambda f: ["channel-studio", "packaging", "legibility", str(f["logo_png"]), "--json"],
+    ),
+    (
+        "channel-studio packaging edit-region",
+        lambda f: [
+            "channel-studio",
+            "packaging",
+            "edit-region",
+            "22222222-2222-4222-8222-222222222222",
+            "--instruction",
+            "brighten leg",
+            "--json",
+        ],
+    ),
+    ("colab status", lambda f: ["colab", "status", "--json"]),
+    ("colab models", lambda f: ["colab", "models", "--json"]),
+    ("colab usage", lambda f: ["colab", "usage", "--json"]),
+    ("colab jobs list", lambda f: ["colab", "jobs", "list", "--json"]),
+    (
+        "colab jobs show",
+        lambda f: ["colab", "jobs", "show", "55555555-5555-4555-8555-555555555555", "--json"],
+    ),
+    (
+        "colab comfyui-image",
+        lambda f: ["colab", "comfyui-image", "--prompt", "curious axolotl", "--json"],
+    ),
+    (
+        "colab comfyui-video",
+        lambda f: ["colab", "comfyui-video", "--prompt", "orbit", "--json"],
+    ),
+    (
+        "colab blender-render",
+        lambda f: ["colab", "blender-render", "--script", str(f["pipe"]), "--json"],
+    ),
+    ("colab disconnect", lambda f: ["colab", "disconnect", "colab-l4-abc123", "--json"]),
 ]
 
 

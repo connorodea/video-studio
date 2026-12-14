@@ -4806,6 +4806,212 @@ def build_server(
         """Soft-delete a tenant-owned photo-to-effect clip (DELETE /v1/photo-effects/{id})."""
         return make_client().delete_photo_effect(_validate_uuid(clip_id, "clip_id"))
 
+    # ---------- Channel Studio (faceless channel factory) ----------
+
+    @server.tool()
+    def channel_studio_research_niches(
+        niches: Annotated[list[str], Field(description="Candidate niches to rank by outliers and search demand.")],
+        use_live_youtube: bool = False,
+    ) -> dict:
+        """Wizard step 1: rank candidate faceless channel niches (POST /v1/channel-studio/wizard/research-niches)."""
+        return make_client().channel_studio_research_niches(niches, use_live_youtube=use_live_youtube)
+
+    @server.tool()
+    def channel_studio_style_frame(
+        niche: str,
+        look_prompt: str,
+        style_id: str | None = None,
+        palette: list[str] | None = None,
+        aspect: Literal["vertical", "landscape", "square"] = "vertical",
+    ) -> dict:
+        """Wizard step 2: generate a style frame and StyleBible (POST /v1/channel-studio/wizard/style-frame)."""
+        return make_client().channel_studio_style_frame(
+            niche=niche,
+            look_prompt=look_prompt,
+            style_id=style_id,
+            palette=palette,
+            aspect=aspect,
+        )
+
+    @server.tool()
+    def channel_studio_voice_samples(
+        niche: str,
+        sample_text: str | None = None,
+        styles: list[str] | None = None,
+        voice_ids: list[str] | None = None,
+    ) -> dict:
+        """Wizard step 3: generate 2 narrator voice samples (POST /v1/channel-studio/wizard/voice-samples)."""
+        return make_client().channel_studio_voice_samples(
+            niche=niche, sample_text=sample_text, styles=styles, voice_ids=voice_ids
+        )
+
+    @server.tool()
+    def list_channel_studios() -> list:
+        """List this tenant's Channel Studio brains (GET /v1/channel-studio/channels)."""
+        return make_client().channel_studio_channels()
+
+    @server.tool()
+    def create_channel_studio(
+        slug: str,
+        name: str,
+        niche: str,
+        look_prompt: str = "",
+        audience: str = "",
+        tone: str = "",
+        style_frame_id: str | None = None,
+        character_id: str | None = None,
+        narrator_voice: str = "af_heart",
+        narrator_voice_style: str = "playful",
+        episode_length_s: int = 45,
+        aspect: Literal["vertical", "landscape", "square"] = "vertical",
+        drift_threshold: float = 0.72,
+        max_scene_retries: int = 2,
+    ) -> dict:
+        """Create a tenant-scoped Channel Studio brain (POST /v1/channel-studio/channels)."""
+        body: dict[str, Any] = {
+            "slug": slug,
+            "name": name,
+            "niche": niche,
+            "look_prompt": look_prompt,
+            "audience": audience,
+            "tone": tone,
+            "narrator_voice": narrator_voice,
+            "narrator_voice_style": narrator_voice_style,
+            "episode_length_s": episode_length_s,
+            "aspect": aspect,
+            "drift_threshold": drift_threshold,
+            "max_scene_retries": max_scene_retries,
+        }
+        if style_frame_id:
+            body["style_frame_id"] = _validate_uuid(style_frame_id, "style_frame_id")
+        if character_id:
+            body["character_id"] = _validate_uuid(character_id, "character_id")
+        return make_client().create_channel_studio(body)
+
+    @server.tool()
+    def get_channel_studio(channel_id: str) -> dict:
+        """Inspect one Channel Studio brain (GET /v1/channel-studio/channels/{id})."""
+        return make_client().channel_studio_channel(_validate_uuid(channel_id, "channel_id"))
+
+    @server.tool()
+    def generate_channel_studio_art(channel_id: str, cast_labels: list[str] | None = None) -> dict:
+        """Generate profile picture (800x800) and banner (2560x1440) in the channel style."""
+        return make_client().generate_channel_studio_art(
+            _validate_uuid(channel_id, "channel_id"), cast_labels=cast_labels
+        )
+
+    @server.tool()
+    def create_channel_studio_episode(
+        channel_id: str,
+        topic: str,
+        title: str | None = None,
+        aspect: Literal["vertical", "landscape", "square"] | None = None,
+        duration_s: int | None = None,
+        render_mp4: bool = True,
+    ) -> dict:
+        """Produce one episode through a Channel Studio brain with style-drift QA and self-review."""
+        body: dict[str, Any] = {"topic": topic, "render_mp4": render_mp4}
+        if title is not None:
+            body["title"] = title
+        if aspect is not None:
+            body["aspect"] = aspect
+        if duration_s is not None:
+            body["duration_s"] = duration_s
+        return make_client().create_channel_studio_episode(_validate_uuid(channel_id, "channel_id"), body)
+
+    @server.tool()
+    def create_channel_studio_batch(
+        channel_id: str,
+        topics: list[str],
+        name: str | None = None,
+        render_mp4: bool = False,
+    ) -> dict:
+        """Create N episodes in one request inheriting the channel brain."""
+        body: dict[str, Any] = {"topics": topics, "render_mp4": render_mp4}
+        if name is not None:
+            body["name"] = name
+        return make_client().create_channel_studio_batch(_validate_uuid(channel_id, "channel_id"), body)
+
+    @server.tool()
+    def list_channel_studio_episodes(channel_id: str | None = None) -> list:
+        """List Channel Studio episodes for this tenant (GET /v1/channel-studio/episodes)."""
+        cid = _validate_uuid(channel_id, "channel_id") if channel_id else None
+        return make_client().channel_studio_episodes(channel_id=cid)
+
+    @server.tool()
+    def approve_channel_studio_episode(episode_id: str, notes: str = "") -> dict:
+        """Human approval gate before publishing a Channel Studio episode."""
+        return make_client().approve_channel_studio_episode(_validate_uuid(episode_id, "episode_id"), notes=notes)
+
+    @server.tool()
+    def generate_channel_studio_packaging(episode_id: str, concepts: list[str] | None = None) -> dict:
+        """Generate 3 thumbnail concepts + titles + phone-size legibility check for an episode."""
+        return make_client().generate_channel_studio_packaging(
+            _validate_uuid(episode_id, "episode_id"), concepts=concepts
+        )
+
+    @server.tool()
+    def edit_channel_studio_thumbnail_region(
+        episode_id: str,
+        instruction: str,
+        thumbnail_index: int = 0,
+        region: str | dict[str, float] = "subject",
+        operation: Literal["brighten", "darken", "saturate", "glow", "inpaint"] = "brighten",
+        strength: float = 1.45,
+    ) -> dict:
+        """Apply a region-targeted edit ('brighten only X') to one episode thumbnail."""
+        return make_client().edit_channel_studio_thumbnail_region(
+            _validate_uuid(episode_id, "episode_id"),
+            thumbnail_index=thumbnail_index,
+            instruction=instruction,
+            region=region,
+            operation=operation,
+            strength=strength,
+        )
+
+    # ---------- Owner-only Colab GPU compute ----------
+
+    @server.tool()
+    def colab_status() -> dict:
+        """Inspect owner-only Colab GPU compute backend status and policy notice (GET /v1/colab/status)."""
+        return make_client().colab_status()
+
+    @server.tool()
+    def list_colab_models() -> dict:
+        """List verified commercially-licensed open models permitted on Colab GPU (GET /v1/colab/models)."""
+        return make_client().colab_models()
+
+    @server.tool()
+    def run_colab_comfyui_image(
+        prompt: str,
+        model_id: str = "flux.1-schnell",
+        gpu_tier: Literal["T4", "L4", "A100", "H100"] | None = None,
+        width: int = 1024,
+        height: int = 1024,
+        steps: int = 4,
+    ) -> dict:
+        """Run a commercial open-model ComfyUI image job on owner Colab GPU (requires VS_COLAB_ENABLED=true)."""
+        body: dict[str, Any] = {
+            "model_id": model_id,
+            "prompt": prompt,
+            "width": width,
+            "height": height,
+            "steps": steps,
+        }
+        if gpu_tier:
+            body["gpu_tier"] = gpu_tier
+        return make_client().colab_comfyui_image(body)
+
+    @server.tool()
+    def colab_usage() -> dict:
+        """Summarize owner Colab GPU compute units and session hygiene (GET /v1/colab/usage)."""
+        return make_client().colab_usage()
+
+    @server.tool()
+    def colab_disconnect_session(session_id: str) -> dict:
+        """Disconnect and delete a Colab GPU runtime session (POST /v1/colab/sessions/{id}/disconnect)."""
+        return make_client().colab_disconnect_session(_validate_identifier(session_id, "session_id"))
+
     return server
 
 

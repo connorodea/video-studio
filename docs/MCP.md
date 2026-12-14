@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **383 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **401 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -615,6 +615,29 @@ The server registers **383 tools** (expanded from the original 46). Every REST r
 | `GET /v1/photo-effects` | `list_photo_effects` | Covered |
 | `GET /v1/photo-effects/{clip_id}` | `get_photo_effect` | Covered |
 | `DELETE /v1/photo-effects/{clip_id}` | `delete_photo_effect` | Covered |
+
+### Channel Studio & Owner-Only Colab GPU Compute
+
+| API route | MCP tool | Status |
+|---|---|---|
+| `POST /v1/channel-studio/wizard/research-niches` | `channel_studio_research_niches` | Covered |
+| `POST /v1/channel-studio/wizard/style-frame` | `channel_studio_style_frame` | Covered |
+| `POST /v1/channel-studio/wizard/voice-samples` | `channel_studio_voice_samples` | Covered |
+| `GET /v1/channel-studio/channels` | `list_channel_studios` | Covered |
+| `POST /v1/channel-studio/channels` | `create_channel_studio` | Covered |
+| `GET /v1/channel-studio/channels/{channel_id}` | `get_channel_studio` | Covered |
+| `POST /v1/channel-studio/channels/{channel_id}/art` | `generate_channel_studio_art` | Covered |
+| `POST /v1/channel-studio/channels/{channel_id}/episodes` | `create_channel_studio_episode` | Covered |
+| `POST /v1/channel-studio/channels/{channel_id}/batches` | `create_channel_studio_batch` | Covered |
+| `GET /v1/channel-studio/episodes` | `list_channel_studio_episodes` | Covered |
+| `POST /v1/channel-studio/episodes/{episode_id}/approve` | `approve_channel_studio_episode` | Covered |
+| `POST /v1/channel-studio/episodes/{episode_id}/packaging` | `generate_channel_studio_packaging` | Covered |
+| `POST /v1/channel-studio/episodes/{episode_id}/packaging/edit-region` | `edit_channel_studio_thumbnail_region` | Covered |
+| `GET /v1/colab/status` | `colab_status` | Covered |
+| `GET /v1/colab/models` | `list_colab_models` | Covered |
+| `POST /v1/colab/jobs/comfyui-image` | `run_colab_comfyui_image` | Covered (owner-only `VS_COLAB_ENABLED`) |
+| `GET /v1/colab/usage` | `colab_usage` | Covered |
+| `POST /v1/colab/sessions/{session_id}/disconnect` | `colab_disconnect_session` | Covered |
 
 ### Intentionally Excluded Routes
 

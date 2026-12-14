@@ -3225,6 +3225,73 @@
         "Tenant isolation: another tenant's key gets 404 for every new resource; unit and integration tests, positive and negative"
       ],
       "notes": "Implements spec section 6 (cost per completed video and per usable minute, revenue when authenticated analytics exist). Blocks the P1 feedback-loop slice in docs/agent/AIVIDIO_NATIVE_PRODUCTION_PROMPT.md section 7. Live metrics stay behind VS-12-007 authorization."
+    },
+    {
+      "priority": "P1",
+      "effort": "L",
+      "points": 8,
+      "id": "VS-17-001",
+      "title": "Channel Studio: faceless YouTube channel factory (Channel Brain, wizard, style-drift QA, batch, packaging, channel art)",
+      "phase": "P13",
+      "status": "In Review",
+      "dependencies": [
+        "VS-10-008",
+        "VS-09-008",
+        "VS-15-007"
+      ],
+      "todoist_id": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence": [
+        "src/video_studio/channel_studio.py",
+        "src/video_studio/channel_studio_api.py",
+        "src/video_studio/cli_channel_studio.py",
+        "migrations/versions/channel_studio_01.py",
+        "docs/research/2026-12-13-faceless-and-colab.md",
+        "tests/test_channel_studio.py",
+        "tests/test_channel_studio_api.py",
+        "tests/test_cli_channel_studio.py"
+      ],
+      "acceptance": [
+        "Tenant-scoped Channel Brain extends ChannelProfile + StyleBible with style frame fingerprint, narrator voice, optional VS-10-008 character_id, default 5-beat script template (strange_hook, the_fact, how_it_works, twist, final_fact), cadence, and packaging rules; multiple independent channels per tenant supported with 404 cross-tenant isolation",
+        "Setup wizard flow covers niche research (reusing intel scoring), style frame generation, 2 narrator voice samples, and channel creation over API, CLI, and MCP",
+        "Episode pipeline writes its own agent task list, runs style-drift QA against the style frame (+ character identity check) with bounded budget-ledgered regeneration, runs self-review to polish one weakest scene, renders a verified playable MP4 via video_studio.render, and pauses at a human approval gate (publish_authorized=false until approved)",
+        "Batch endpoint turns N topics into N episodes all inheriting the Channel Brain",
+        "Packaging generates 3 character-consistent thumbnail concepts + titles, runs phone-size legibility scoring at 168x94 and 320x180, and supports region-targeted mask/inpaint edits leaving pixels outside the mask untouched",
+        "Channel art generates 800x800 profile picture and 2560x1440 YouTube banner in the channel style"
+      ],
+      "notes": "Backend + CLI + MCP implemented on branch feat/channel-studio (web flow deferred per lane rule: Do NOT touch web/, macapp/, mobile/)."
+    },
+    {
+      "priority": "P2",
+      "effort": "M",
+      "points": 5,
+      "id": "VS-17-002",
+      "title": "Owner-only Google Colab GPU compute backend (ComfyUI commercial open models + Blender Cycles OptiX)",
+      "phase": "P13",
+      "status": "In Review",
+      "dependencies": [
+        "VS-17-001"
+      ],
+      "todoist_id": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "evidence": [
+        "src/video_studio/colab_compute.py",
+        "src/video_studio/colab_compute_api.py",
+        "src/video_studio/cli_colab.py",
+        "migrations/versions/channel_studio_01.py",
+        "docs/research/2026-12-13-faceless-and-colab.md",
+        "tests/test_colab_compute.py",
+        "tests/test_cli_colab.py"
+      ],
+      "acceptance": [
+        "Hard-gated behind VS_COLAB_ENABLED (default false -> 503) and optional VS_COLAB_OWNER_TENANT_IDS (non-owner -> 403); explicitly documented as owner/internal R&D only, never a multi-tenant serving backend for paying customers",
+        "Verified commercial-only open-model allowlist (FLUX.1-schnell Apache-2.0, Wan 2.x Apache-2.0, LTX-Video Apache-2.0, Real-ESRGAN BSD-3-Clause, headless Blender Cycles OptiX) with explicit 422 refusal of FLUX.1-dev and non-commercial weights or ComfyUI paid API nodes",
+        "Colab MCP / runtime adapter enforces session hygiene (disconnect_and_delete in finally block even on execution error) and logs compute units + approximate USD equivalent per job",
+        "Full REST API, CLI (`video-studio colab`), and MCP tools covered with mocked unit/integration tests"
+      ],
+      "notes": "Leverages owner Gemini Pro/Ultra Colab compute units through googlecolab/colab-mcp with strict commercial licensing and runtime disconnect hygiene."
     }
   ],
   "integration": {

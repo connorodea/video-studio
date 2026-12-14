@@ -5040,3 +5040,239 @@ class Client:
     def delete_photo_effect(self, clip_id: str) -> dict:
         """Soft-delete a tenant-owned photo-to-effect clip."""
         return self._check(self.http.delete(f"/v1/photo-effects/{quote(str(clip_id), safe='')}"))
+
+    # ---------- Channel Studio (faceless channel factory) ----------
+
+    def channel_studio_research_niches(self, niches: list[str], *, use_live_youtube: bool = False) -> dict:
+        """Wizard step 1: evaluate candidate faceless channel niches."""
+        return self._check(
+            self.http.post(
+                "/v1/channel-studio/wizard/research-niches",
+                json={"niches": niches, "use_live_youtube": use_live_youtube},
+            )
+        )
+
+    def channel_studio_style_frame(
+        self,
+        *,
+        niche: str,
+        look_prompt: str,
+        style_id: str | None = None,
+        palette: list[str] | None = None,
+        aspect: str = "vertical",
+    ) -> dict:
+        """Wizard step 2: generate a channel style frame and derive its StyleBible."""
+        body: dict = {"niche": niche, "look_prompt": look_prompt, "aspect": aspect}
+        if style_id is not None:
+            body["style_id"] = style_id
+        if palette is not None:
+            body["palette"] = palette
+        return self._check(self.http.post("/v1/channel-studio/wizard/style-frame", json=body))
+
+    def channel_studio_voice_samples(
+        self,
+        *,
+        niche: str,
+        sample_text: str | None = None,
+        styles: list[str] | None = None,
+        voice_ids: list[str] | None = None,
+    ) -> dict:
+        """Wizard step 3: generate 2 narrator voice samples for auditioning."""
+        body: dict = {"niche": niche}
+        if sample_text is not None:
+            body["sample_text"] = sample_text
+        if styles is not None:
+            body["styles"] = styles
+        if voice_ids is not None:
+            body["voice_ids"] = voice_ids
+        return self._check(self.http.post("/v1/channel-studio/wizard/voice-samples", json=body))
+
+    def channel_studio_channels(self) -> list[dict]:
+        """List this tenant's Channel Studio brains."""
+        return self._check(self.http.get("/v1/channel-studio/channels"))
+
+    def channel_studio_channel(self, channel_id: str) -> dict:
+        """Get one Channel Studio brain."""
+        return self._check(self.http.get(f"/v1/channel-studio/channels/{quote(str(channel_id), safe='')}"))
+
+    def create_channel_studio(self, body: dict) -> dict:
+        """Create a tenant-scoped Channel Studio brain."""
+        return self._check(self.http.post("/v1/channel-studio/channels", json=body))
+
+    def update_channel_studio(self, channel_id: str, body: dict) -> dict:
+        """Update a tenant-scoped Channel Studio brain."""
+        return self._check(self.http.patch(f"/v1/channel-studio/channels/{quote(str(channel_id), safe='')}", json=body))
+
+    def delete_channel_studio(self, channel_id: str) -> dict:
+        """Delete a tenant-scoped Channel Studio brain."""
+        return self._check(self.http.delete(f"/v1/channel-studio/channels/{quote(str(channel_id), safe='')}"))
+
+    def generate_channel_studio_art(self, channel_id: str, *, cast_labels: list[str] | None = None) -> dict:
+        """Generate profile picture (800x800) and banner (2560x1440) in the channel style."""
+        body: dict = {}
+        if cast_labels is not None:
+            body["cast_labels"] = cast_labels
+        return self._check(
+            self.http.post(f"/v1/channel-studio/channels/{quote(str(channel_id), safe='')}/art", json=body)
+        )
+
+    def create_channel_studio_episode(self, channel_id: str, body: dict) -> dict:
+        """Produce one episode through a Channel Studio brain (with style-drift QA & self-review)."""
+        return self._check(
+            self.http.post(
+                f"/v1/channel-studio/channels/{quote(str(channel_id), safe='')}/episodes",
+                json=body,
+                timeout=300,
+            )
+        )
+
+    def channel_studio_episodes(self, *, channel_id: str | None = None) -> list[dict]:
+        """List Channel Studio episodes for this tenant."""
+        params = {"channel_id": str(channel_id)} if channel_id else {}
+        return self._check(self.http.get("/v1/channel-studio/episodes", params=params))
+
+    def channel_studio_episode(self, episode_id: str) -> dict:
+        """Inspect one Channel Studio episode."""
+        return self._check(self.http.get(f"/v1/channel-studio/episodes/{quote(str(episode_id), safe='')}"))
+
+    def approve_channel_studio_episode(self, episode_id: str, *, notes: str = "") -> dict:
+        """Approve a Channel Studio episode for publishing."""
+        return self._check(
+            self.http.post(
+                f"/v1/channel-studio/episodes/{quote(str(episode_id), safe='')}/approve",
+                json={"notes": notes},
+            )
+        )
+
+    def reject_channel_studio_episode(self, episode_id: str, *, notes: str = "") -> dict:
+        """Reject a Channel Studio episode."""
+        return self._check(
+            self.http.post(
+                f"/v1/channel-studio/episodes/{quote(str(episode_id), safe='')}/reject",
+                json={"notes": notes},
+            )
+        )
+
+    def download_channel_studio_episode_file(self, episode_id: str, filename: str, dest: Path) -> Path:
+        """Download an artifact from a Channel Studio episode."""
+        resp = self.http.get(
+            f"/v1/channel-studio/episodes/{quote(str(episode_id), safe='')}/files/{quote(filename, safe='')}",
+            timeout=300,
+        )
+        if resp.is_error:
+            self._check(resp)
+        out = Path(dest)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(resp.content)
+        return out
+
+    def create_channel_studio_batch(self, channel_id: str, body: dict) -> dict:
+        """Produce N episodes in one request inheriting the channel brain."""
+        return self._check(
+            self.http.post(
+                f"/v1/channel-studio/channels/{quote(str(channel_id), safe='')}/batches",
+                json=body,
+                timeout=300,
+            )
+        )
+
+    def channel_studio_batches(self, *, channel_id: str | None = None) -> list[dict]:
+        """List Channel Studio batches."""
+        params = {"channel_id": str(channel_id)} if channel_id else {}
+        return self._check(self.http.get("/v1/channel-studio/batches", params=params))
+
+    def channel_studio_batch(self, batch_id: str) -> dict:
+        """Inspect one Channel Studio batch."""
+        return self._check(self.http.get(f"/v1/channel-studio/batches/{quote(str(batch_id), safe='')}"))
+
+    def generate_channel_studio_packaging(self, episode_id: str, *, concepts: list[str] | None = None) -> dict:
+        """Generate 3 thumbnail concepts + titles + phone-size legibility check for an episode."""
+        body: dict = {}
+        if concepts is not None:
+            body["concepts"] = concepts
+        return self._check(
+            self.http.post(
+                f"/v1/channel-studio/episodes/{quote(str(episode_id), safe='')}/packaging",
+                json=body,
+            )
+        )
+
+    def edit_channel_studio_thumbnail_region(
+        self,
+        episode_id: str,
+        *,
+        thumbnail_index: int = 0,
+        instruction: str,
+        region: str | dict[str, float] = "subject",
+        operation: str = "brighten",
+        strength: float = 1.45,
+    ) -> dict:
+        """Apply a region-targeted edit ('brighten only X') to one episode thumbnail."""
+        return self._check(
+            self.http.post(
+                f"/v1/channel-studio/episodes/{quote(str(episode_id), safe='')}/packaging/edit-region",
+                json={
+                    "thumbnail_index": thumbnail_index,
+                    "instruction": instruction,
+                    "region": region,
+                    "operation": operation,
+                    "strength": strength,
+                },
+            )
+        )
+
+    def check_channel_studio_thumbnail_legibility(
+        self,
+        image_b64: str,
+        *,
+        text_overlay: str = "",
+        text_height_ratio: float | None = None,
+        min_score: float = 60.0,
+    ) -> dict:
+        """Score phone-size legibility (168x94 and 320x180) of a thumbnail image."""
+        body: dict = {
+            "image_b64": image_b64,
+            "text_overlay": text_overlay,
+            "min_score": min_score,
+        }
+        if text_height_ratio is not None:
+            body["text_height_ratio"] = text_height_ratio
+        return self._check(self.http.post("/v1/channel-studio/thumbnails/legibility", json=body))
+
+    # ---------- Colab GPU compute backend (owner/internal use only) ----------
+
+    def colab_status(self) -> dict:
+        """Check owner-only Colab GPU compute backend status."""
+        return self._check(self.http.get("/v1/colab/status"))
+
+    def colab_models(self) -> dict:
+        """List verified commercially-licensed open models allowed on Colab GPU."""
+        return self._check(self.http.get("/v1/colab/models"))
+
+    def colab_usage(self) -> dict:
+        """Get Colab GPU compute unit and approximate USD usage summary."""
+        return self._check(self.http.get("/v1/colab/usage"))
+
+    def colab_jobs(self) -> list[dict]:
+        """List Colab GPU compute jobs for this tenant."""
+        return self._check(self.http.get("/v1/colab/jobs"))
+
+    def colab_job(self, job_id: str) -> dict:
+        """Inspect one Colab GPU compute job."""
+        return self._check(self.http.get(f"/v1/colab/jobs/{quote(str(job_id), safe='')}"))
+
+    def colab_comfyui_image(self, body: dict) -> dict:
+        """Submit a verified-license ComfyUI image job on owner Colab GPU."""
+        return self._check(self.http.post("/v1/colab/jobs/comfyui-image", json=body, timeout=300))
+
+    def colab_comfyui_video(self, body: dict) -> dict:
+        """Submit a verified-license ComfyUI video job on owner Colab GPU."""
+        return self._check(self.http.post("/v1/colab/jobs/comfyui-video", json=body, timeout=300))
+
+    def colab_blender_render(self, body: dict) -> dict:
+        """Submit a headless Blender Cycles OptiX 3D render job on owner Colab GPU."""
+        return self._check(self.http.post("/v1/colab/jobs/blender-render", json=body, timeout=300))
+
+    def colab_disconnect_session(self, session_id: str) -> dict:
+        """Disconnect and delete a Colab GPU runtime session (session hygiene)."""
+        return self._check(self.http.post(f"/v1/colab/sessions/{quote(str(session_id), safe='')}/disconnect"))
