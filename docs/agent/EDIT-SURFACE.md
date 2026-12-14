@@ -381,6 +381,12 @@ the model to send that caption's present words.
 | `GET /v1/analytics/posts` | none | Per-post analytics across YouTube, TikTok, and Instagram are exposed via the CLI (`post-analytics stats`) and MCP (`get_post_analytics`). |
 | `GET /v1/analytics/posts/{publication_id}` | none | Single-publication analytics breakdown is exposed via the CLI (`post-analytics show`) and MCP (`get_publication_analytics`). |
 | `POST /v1/analytics/posts/sync` | none | Approval-gated live platform analytics sync is driven via the CLI (`post-analytics sync`) and MCP (`sync_post_analytics`). |
+| `GET /v1/analytics/youtube` | `list_youtube_analytics` | |
+| `GET /v1/analytics/youtube/summary` | `get_youtube_analytics_summary` | |
+| `GET /v1/analytics/youtube/definitions` | `get_youtube_analytics_definitions` | |
+| `GET /v1/analytics/youtube/jobs/{job_id}` | `get_youtube_job_analytics` | |
+| `GET /v1/analytics/youtube/records/{record_id}` | `get_youtube_analytics_record` | |
+| `POST /v1/analytics/youtube/ingest` | none | Approval-gated live YouTube Analytics API v2 ingestion is driven via the CLI (`youtube-analytics ingest`) and MCP (`ingest_youtube_analytics`). |
 | `GET /v1/experiments/{experiment_id}/publications` | none | Listing publications bound to an A/B experiment is exposed via the CLI (`post-analytics list-experiment`) and MCP (`list_experiment_publications`). |
 | `POST /v1/experiments/{experiment_id}/publications` | none | Binding a published post to an experiment variant is driven via the CLI (`post-analytics bind`) and MCP (`bind_experiment_publication`). |
 | `POST /v1/experiments/{experiment_id}/sync-analytics` | none | Syncing experiment variant metrics is approval-gated and driven via the CLI (`post-analytics sync-experiment`) and MCP (`sync_experiment_analytics`). |

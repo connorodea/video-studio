@@ -20,7 +20,7 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException
@@ -41,6 +41,7 @@ from video_studio import (
     reference_service,
     studio_api,
     upload_api,
+    youtube_analytics_api,
 )
 from video_studio.agent import costs
 from video_studio.agent.grader import Brief
@@ -307,6 +308,26 @@ class FontRef(_Params):
 
 class Analytics(_Params):
     days: int = Field(default=30, ge=1, le=365)
+
+
+class ListYouTubeAnalytics(_Params):
+    video_format: Literal["short", "long_form"] | None = None
+    job_id: uuid.UUID | None = None
+    publication_id: uuid.UUID | None = None
+    channel_profile_id: uuid.UUID | None = None
+    period_start: date | None = None
+    period_end: date | None = None
+    limit: int = Field(default=50, ge=1, le=500)
+
+
+class YouTubeAnalyticsSummaryQuery(_Params):
+    channel_profile_id: uuid.UUID | None = None
+    period_start: date | None = None
+    period_end: date | None = None
+
+
+class YouTubeAnalyticsRecordRef(_Params):
+    record_id: uuid.UUID
 
 
 class Remember(_Params):
@@ -725,6 +746,42 @@ def _get_costs(c: Context, _p: Nothing) -> dict:
 
 def _get_analytics(c: Context, p: Analytics) -> dict:
     return api.analytics(c.tenant_id, c.db, days=p.days)
+
+
+def _list_youtube_analytics(c: Context, p: ListYouTubeAnalytics) -> dict:
+    return youtube_analytics_api.list_youtube_analytics(
+        c.tenant_id,
+        c.db,
+        video_format=p.video_format,
+        job_id=p.job_id,
+        publication_id=p.publication_id,
+        channel_profile_id=p.channel_profile_id,
+        period_start=p.period_start,
+        period_end=p.period_end,
+        limit=p.limit,
+    )
+
+
+def _get_youtube_analytics_summary(c: Context, p: YouTubeAnalyticsSummaryQuery) -> dict:
+    return youtube_analytics_api.get_youtube_analytics_summary(
+        c.tenant_id,
+        c.db,
+        channel_profile_id=p.channel_profile_id,
+        period_start=p.period_start,
+        period_end=p.period_end,
+    )
+
+
+def _get_youtube_job_analytics(c: Context, p: JobRef) -> dict:
+    return youtube_analytics_api.get_youtube_job_analytics(p.job_id, c.tenant_id, c.db)
+
+
+def _get_youtube_analytics_record(c: Context, p: YouTubeAnalyticsRecordRef) -> dict:
+    return youtube_analytics_api.get_youtube_analytics_record(p.record_id, c.tenant_id, c.db)
+
+
+def _get_youtube_analytics_definitions(c: Context, _p: Nothing) -> dict:
+    return youtube_analytics_api.get_youtube_analytics_definitions(c.tenant_id)
 
 
 def _get_account(c: Context, _p: Nothing) -> dict:
@@ -1181,6 +1238,36 @@ _TOOLS = (
         _get_experiment,
     ),
     Tool("get_analytics", "Job counts, render times and failures over a number of days.", Analytics, _get_analytics),
+    Tool(
+        "list_youtube_analytics",
+        "Stored YouTube Analytics v2 records tied to production jobs, with separated Shorts and long-form summaries.",
+        ListYouTubeAnalytics,
+        _list_youtube_analytics,
+    ),
+    Tool(
+        "get_youtube_analytics_summary",
+        "Strictly separated Shorts vs long-form YouTube Analytics rollups without fabricated CTR.",
+        YouTubeAnalyticsSummaryQuery,
+        _get_youtube_analytics_summary,
+    ),
+    Tool(
+        "get_youtube_job_analytics",
+        "YouTube Analytics metrics and retention curves tied to one production job.",
+        JobRef,
+        _get_youtube_job_analytics,
+    ),
+    Tool(
+        "get_youtube_analytics_record",
+        "One stored YouTube Analytics record with period, retrieval time, retention curve, and definitions.",
+        YouTubeAnalyticsRecordRef,
+        _get_youtube_analytics_record,
+    ),
+    Tool(
+        "get_youtube_analytics_definitions",
+        "Canonical metric definitions and schema version for stored YouTube Analytics records.",
+        Nothing,
+        _get_youtube_analytics_definitions,
+    ),
     Tool("get_costs", "This month's Claude and video provider spending on this account.", Nothing, _get_costs),
     Tool("get_account", "This account's plan, limits and usage this period.", Nothing, _get_account),
     Tool("get_recommendation", "The template this account's experiments favour.", Nothing, _get_recommendation),

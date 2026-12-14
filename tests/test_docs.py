@@ -98,6 +98,7 @@ def test_readme_env_vars_and_cli_commands_exist_in_the_repo():
         "brand_kits": ("brand-kits",),
         "scene_editor": ("scene-editor",),
         "post_analytics": ("post-analytics",),
+        "youtube_analytics": ("youtube-analytics",),
         "demo_capture": ("demo-capture",),
         "motion_graphics": ("motion-graphics",),
         "public_tools": ("public-tools",),

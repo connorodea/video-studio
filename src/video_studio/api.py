@@ -3972,9 +3972,11 @@ from video_studio.upload_api import router as _upload_router  # noqa: E402
 from video_studio.visual_styles_api import router as _visual_styles_router  # noqa: E402
 from video_studio.voice_cloning_api import router as _voice_cloning_router  # noqa: E402
 from video_studio.webhook_api import router as _webhook_router  # noqa: E402
+from video_studio.youtube_analytics_api import router as _youtube_analytics_router  # noqa: E402
 
 app.include_router(_upload_router)
 app.include_router(_post_analytics_router)
+app.include_router(_youtube_analytics_router)
 app.include_router(_agent_memory_router)
 app.include_router(_caption_router)
 app.include_router(_clips_router)

@@ -74,6 +74,12 @@ from video_studio.gql.usage import (
     UsageQuery,
     WebhookSubscription,
     WebhookSubscriptionDelivery,
+    YouTubeAnalyticsIngestResult,
+    YouTubeAnalyticsListResult,
+    YouTubeJobAnalyticsResult,
+    YouTubeMetricDefinitionsResult,
+    YouTubeSeparatedAnalyticsSummary,
+    YouTubeVideoAnalyticsRecord,
 )
 from video_studio.gql.voice_cloning import (
     CustomVoice as GqlCustomVoice,
@@ -1515,3 +1521,139 @@ def test_self_avatars_gql_types_ignore_future_rest_fields():
         )
     )
     assert del_rend.deleted is True and del_rend.render_id == rid
+def test_youtube_analytics_graphql_types_ignore_extra_rest_fields():
+    short_bucket = {
+        "video_format": "short",
+        "video_count": 1,
+        "total_views": 400,
+        "total_watch_time_minutes": 18.0,
+        "weighted_avg_view_duration_seconds": 35.0,
+        "total_subscribers_gained": 5,
+        "total_subscribers_lost": 1,
+        "net_subscribers_gained": 4,
+        "videos_with_retention": 0,
+        "total_impressions": None,
+        "weighted_impressions_ctr": None,
+        "future_bucket_field": True,
+    }
+    long_bucket = {
+        "video_format": "long_form",
+        "video_count": 1,
+        "total_views": 1200,
+        "total_watch_time_minutes": 340.0,
+        "weighted_avg_view_duration_seconds": 170.0,
+        "total_subscribers_gained": 40,
+        "total_subscribers_lost": 2,
+        "net_subscribers_gained": 38,
+        "videos_with_retention": 1,
+        "total_impressions": 15000,
+        "weighted_impressions_ctr": 6.4,
+        "future_bucket_field": True,
+    }
+    summary_raw = {
+        "tenant_id": str(uuid.uuid4()),
+        "shorts": short_bucket,
+        "long_form": long_bucket,
+        "schema_version": "youtube_analytics.v1",
+        "metric_definitions": {"views": {"youtube_metric": "views"}},
+        "future_summary": 1,
+    }
+    rec_raw = {
+        "record_id": str(uuid.uuid4()),
+        "tenant_id": summary_raw["tenant_id"],
+        "external_video_id": "yt_long_01",
+        "publication_id": str(uuid.uuid4()),
+        "job_id": str(uuid.uuid4()),
+        "channel_profile_id": str(uuid.uuid4()),
+        "video_format": "long_form",
+        "period_start": "2026-11-01",
+        "period_end": "2026-11-28",
+        "retrieved_at": NOW.isoformat(),
+        "views": 1200,
+        "watch_time_minutes": 340.0,
+        "avg_view_duration_seconds": 170.0,
+        "avg_view_percentage": 56.0,
+        "subscribers_gained": 40,
+        "subscribers_lost": 2,
+        "net_subscribers_gained": 38,
+        "likes": 110,
+        "comments": 14,
+        "shares": 9,
+        "impressions": 15000,
+        "impressions_ctr": 6.4,
+        "retention_available": True,
+        "retention_curve": [
+            {"elapsed_ratio": 0.0, "audience_watch_ratio": 1.0, "relative_retention_performance": 0.6, "extra": 1}
+        ],
+        "schema_version": "youtube_analytics.v1",
+        "metric_definitions": {"views": {"youtube_metric": "views"}},
+        "future_record_field": "ignored",
+    }
+
+    summary = YouTubeSeparatedAnalyticsSummary.of(summary_raw)
+    assert summary.shorts.weighted_impressions_ctr is None and summary.long_form.weighted_impressions_ctr == 6.4
+
+    rec = YouTubeVideoAnalyticsRecord.of(rec_raw)
+    assert rec.external_video_id == "yt_long_01" and rec.retention_curve[0].audience_watch_ratio == 1.0
+
+    listed = YouTubeAnalyticsListResult.of(
+        {
+            "count": 1,
+            "records": [rec_raw],
+            "summary": summary_raw,
+            "schema_version": "youtube_analytics.v1",
+            "metric_definitions": {},
+            "extra": True,
+        }
+    )
+    assert listed.count == 1 and listed.records[0].views == 1200
+
+    job_res = YouTubeJobAnalyticsResult.of(
+        {
+            "job_id": rec_raw["job_id"],
+            "count": 1,
+            "records": [rec_raw],
+            "summary": summary_raw,
+            "schema_version": "youtube_analytics.v1",
+            "metric_definitions": {},
+            "extra": True,
+        }
+    )
+    assert job_res.job_id == rec_raw["job_id"]
+
+    ingest_res = YouTubeAnalyticsIngestResult.of(
+        {
+            "dry_run": False,
+            "period_start": "2026-11-01",
+            "period_end": "2026-11-28",
+            "retrieved_at": NOW.isoformat(),
+            "targeted_count": 1,
+            "ingested_count": 1,
+            "failed_count": 0,
+            "targets": [],
+            "outcomes": [
+                {
+                    "publication_id": rec_raw["publication_id"],
+                    "job_id": rec_raw["job_id"],
+                    "external_video_id": "yt_long_01",
+                    "video_format": "long_form",
+                    "record_id": rec_raw["record_id"],
+                    "ok": True,
+                    "retention_available": True,
+                    "error": None,
+                    "extra_outcome": 1,
+                }
+            ],
+            "records": [rec_raw],
+            "summary": summary_raw,
+            "schema_version": "youtube_analytics.v1",
+            "metric_definitions": {},
+            "extra_ingest": True,
+        }
+    )
+    assert ingest_res.ingested_count == 1 and ingest_res.outcomes[0].ok is True
+
+    defs = YouTubeMetricDefinitionsResult.of(
+        {"schema_version": "youtube_analytics.v1", "metric_definitions": {}, "extra": 1}
+    )
+    assert defs.schema_version == "youtube_analytics.v1"

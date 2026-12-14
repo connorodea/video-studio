@@ -68,6 +68,7 @@ GROUP_MODULES: tuple[str, ...] = (
     "broll",
     "scene_editor",
     "post_analytics",
+    "youtube_analytics",
     "demo_capture",
     "dialogues",
     "motion_graphics",

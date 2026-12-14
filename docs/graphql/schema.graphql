@@ -782,6 +782,7 @@ type Mutation {
   syncExperimentAnalytics(experimentId: UUID!, days: Int! = 30, startDate: Date = null, endDate: Date = null, platform: String = null, approveLivePull: Boolean! = false, dryRun: Boolean! = false, partialOk: Boolean! = true): PostAnalyticsSyncResult!
   createWebhookSubscription(connector: String!, targetUrl: String!, events: [String!] = null): WebhookSubscription!
   deleteWebhookSubscription(id: String!): Boolean!
+  ingestYoutubeAnalytics(days: Int! = 28, startDate: Date = null, endDate: Date = null, publicationId: UUID = null, jobId: UUID = null, channelProfileId: UUID = null, includeRetention: Boolean! = true, approveLivePull: Boolean! = false, dryRun: Boolean! = false, partialOk: Boolean! = true): YouTubeAnalyticsIngestResult!
   createVisualStyle(slug: String!, name: String!, promptSuffix: String!, description: String! = "", negativePrompt: String = null, defaultQualityTier: String = null): VisualStylePreset!
   updateVisualStyle(id: String!, name: String, description: String, promptSuffix: String, negativePrompt: String, defaultQualityTier: String): VisualStylePreset!
   deleteVisualStyle(id: String!): VisualStylePreset!
@@ -1095,6 +1096,11 @@ type Query {
   webhookSubscriptions(connector: String = null): [WebhookSubscription!]!
   webhookSubscription(id: String!): WebhookSubscription!
   webhookSubscriptionDeliveries(subscriptionId: String!): [WebhookSubscriptionDelivery!]!
+  youtubeAnalytics(videoFormat: String = null, jobId: UUID = null, publicationId: UUID = null, channelProfileId: UUID = null, periodStart: Date = null, periodEnd: Date = null, limit: Int! = 100): YouTubeAnalyticsListResult!
+  youtubeAnalyticsSummary(channelProfileId: UUID = null, periodStart: Date = null, periodEnd: Date = null): YouTubeSeparatedAnalyticsSummary!
+  youtubeJobAnalytics(jobId: UUID!): YouTubeJobAnalyticsResult!
+  youtubeAnalyticsRecord(recordId: UUID!): YouTubeVideoAnalyticsRecord!
+  youtubeAnalyticsDefinitions: YouTubeMetricDefinitionsResult!
   visualStyles(origin: String = null): VisualStylesCatalog!
   visualStyle(id: String!): VisualStylePreset!
   teamWorkspace: TeamWorkspace!
@@ -1591,4 +1597,110 @@ type WebhookSubscriptionDelivery {
   error: String
   targetUrl: String!
   createdAt: String!
+}
+
+type YouTubeAnalyticsIngestOutcome {
+  publicationId: String!
+  jobId: String
+  externalVideoId: String!
+  videoFormat: String!
+  recordId: String
+  ok: Boolean!
+  retentionAvailable: Boolean!
+  error: String
+}
+
+type YouTubeAnalyticsIngestResult {
+  dryRun: Boolean!
+  periodStart: String!
+  periodEnd: String!
+  retrievedAt: String!
+  targetedCount: Int!
+  ingestedCount: Int!
+  failedCount: Int!
+  targets: JSON!
+  outcomes: [YouTubeAnalyticsIngestOutcome!]!
+  records: [YouTubeVideoAnalyticsRecord!]!
+  summary: YouTubeSeparatedAnalyticsSummary!
+  schemaVersion: String!
+  metricDefinitions: JSON!
+}
+
+type YouTubeAnalyticsListResult {
+  count: Int!
+  records: [YouTubeVideoAnalyticsRecord!]!
+  summary: YouTubeSeparatedAnalyticsSummary!
+  schemaVersion: String!
+  metricDefinitions: JSON!
+}
+
+type YouTubeFormatAnalyticsBucket {
+  videoFormat: String!
+  videoCount: Int!
+  totalViews: Int!
+  totalWatchTimeMinutes: Float!
+  weightedAvgViewDurationSeconds: Float!
+  totalSubscribersGained: Int!
+  totalSubscribersLost: Int!
+  netSubscribersGained: Int!
+  videosWithRetention: Int!
+  totalImpressions: Int
+  weightedImpressionsCtr: Float
+}
+
+type YouTubeJobAnalyticsResult {
+  jobId: String!
+  count: Int!
+  records: [YouTubeVideoAnalyticsRecord!]!
+  summary: YouTubeSeparatedAnalyticsSummary!
+  schemaVersion: String!
+  metricDefinitions: JSON!
+}
+
+type YouTubeMetricDefinitionsResult {
+  schemaVersion: String!
+  metricDefinitions: JSON!
+}
+
+type YouTubeRetentionPoint {
+  elapsedRatio: Float!
+  audienceWatchRatio: Float!
+  relativeRetentionPerformance: Float
+}
+
+type YouTubeSeparatedAnalyticsSummary {
+  tenantId: String!
+  shorts: YouTubeFormatAnalyticsBucket!
+  longForm: YouTubeFormatAnalyticsBucket!
+  schemaVersion: String!
+  metricDefinitions: JSON!
+}
+
+type YouTubeVideoAnalyticsRecord {
+  recordId: String!
+  tenantId: String!
+  externalVideoId: String!
+  publicationId: String
+  jobId: String
+  channelProfileId: String
+  videoFormat: String!
+  periodStart: String!
+  periodEnd: String!
+  retrievedAt: String!
+  views: Int!
+  watchTimeMinutes: Float!
+  avgViewDurationSeconds: Float!
+  avgViewPercentage: Float
+  subscribersGained: Int!
+  subscribersLost: Int!
+  netSubscribersGained: Int!
+  likes: Int
+  comments: Int
+  shares: Int
+  impressions: Int
+  impressionsCtr: Float
+  retentionAvailable: Boolean!
+  retentionCurve: [YouTubeRetentionPoint!]
+  schemaVersion: String!
+  metricDefinitions: JSON!
 }
