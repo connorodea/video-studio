@@ -6,7 +6,7 @@ from uuid import UUID
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from tests.test_source_composition import _picture, _sound, _source, needs_ffmpeg
 from video_studio import worker
@@ -508,6 +508,7 @@ def test_mixed_cancel_retries_file_cleanup_before_releasing_storage(client, owne
         assert db.get_one(Upload, upload_id).status == UploadStatus.PENDING
         assert original.is_file()
     assert client.delete(f"/v1/uploads/{upload_id}", headers=auth).status_code == 409
+    _only_this_import_reclaimable(job_id)
     with session_scope() as db:
         direct_upload.expire_waiting_uploads(db)
     with session_scope() as db:
@@ -517,6 +518,21 @@ def test_mixed_cancel_retries_file_cleanup_before_releasing_storage(client, owne
 
 
 @needs_ffmpeg
+def _only_this_import_reclaimable(job_id) -> None:
+    """expire_waiting_uploads reclaims 25 terminal imports of every tenant per pass, and the shard database is shared:
+    retire earlier tests' terminal imports so this job cannot fall outside the batch."""
+    with session_scope() as db:
+        db.execute(
+            update(Job)
+            .where(
+                Job.kind == "studio_import",
+                Job.status.in_((JobStatus.CANCELLED, JobStatus.FAILED)),
+                Job.id != job_id,
+            )
+            .values(status=JobStatus.SUCCEEDED)
+        )
+
+
 def test_terminal_mixed_job_without_cleanup_marker_reclaims_every_reserved_path(client, owned, sources, monkeypatch):
     from video_studio import direct_upload
     from video_studio.db import UploadStatus
@@ -551,6 +567,7 @@ def test_terminal_mixed_job_without_cleanup_marker_reclaims_every_reserved_path(
     work = job_dir(settings.data_dir, tenant, job_id) / "work" / "composition-crashed"
     work.mkdir(parents=True)
     (work / "scratch").write_bytes(b"uncommitted worker scratch")
+    _only_this_import_reclaimable(job_id)
     with session_scope() as db:
         direct_upload.expire_waiting_uploads(db)
     assert not any(path.exists() for path in [*staged, work, source_path(settings.data_dir, tenant, direct_id)])

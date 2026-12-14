@@ -7,7 +7,7 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from tests.test_agent import agent_on, model, text, tool_use  # noqa: F401
 from video_studio import worker
@@ -354,6 +354,13 @@ def test_recovered_delivery_cancels_only_after_live_run_confirms(client, make_te
         # Simulate the original Celery worker dying before it can record its acknowledgement.
         db.get_one(Job, jid).status = JobStatus.FAILED
         db.get_one(AgentRun, run_id).resumed_at = utcnow() - timedelta(hours=1)
+        # recover_deliveries takes the oldest 100 stranded runs of every tenant, and the shard database is shared:
+        # close earlier tests' open runs so this one cannot fall outside the batch.
+        db.execute(
+            update(AgentRun)
+            .where(AgentRun.id != run_id, AgentRun.status.in_(("queued", "running")))
+            .values(status="failed")
+        )
     from video_studio.studio.agent_job import recover_deliveries
 
     recover_deliveries(get_settings())
