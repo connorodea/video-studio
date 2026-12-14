@@ -3261,6 +3261,40 @@
         "Full REST /v1/storyboards, CLI video-studio storyboard (--json, Whop-style help), MCP tools, GraphQL parity, strict 404 tenant isolation, and docs/STORYBOARD.md"
       ],
       "evidence": "Branch feat/storyboard (base origin/main 381c4c7). Implemented Storyboard v1 planning layer on top of canonical Timeline and RenderSpec v1: src/video_studio/storyboard.py (Pydantic v2 models, Draft 2020-12 JSON Schema, RFC 6901 JSON-pointer validation, deterministic RenderSpec v1 compiler, 7-column Markdown/CSV import/export, offline draft planner), src/video_studio/storyboard_api.py (/v1/storyboards CRUD, validate, draft, import, approve, compile, render, export, GET /v1/schemas/storyboard/1, 404 tenant isolation, 409 approval gate), src/video_studio/cli_storyboard.py (12 Whop-style --json subcommands), 13 MCP tools (351 total), GraphQL slice (src/video_studio/gql/storyboards.py + docs/graphql/schema.graphql), agent tools (draft_storyboard paid=False, compile_storyboard/render_storyboard always_ask=True), Alembic migration storyboards_01, and docs/STORYBOARD.md + docs/CLI.md + docs/CLI_REFERENCE.md + docs/API.md + docs/MCP.md + src/video_studio/llms.py. Verified with VS_ENV_FILE=/dev/null VS_GATE_REMOTE=0 (Postgres :55432, Redis :6379): ruff check + format clean; license_check 174 ALLOW / 0 WARN / 0 DENY; alembic single head storyboards_01, upgrade/check/downgrade/upgrade/check clean; SCOPE gate pytest 776 passed / 1 skipped / 0 failed; full tests/test_cli*.py + test_docs + test_agent_surface 1563 passed / 1 skipped / 0 failed; GraphQL parity suite 60 passed / 1 skipped / 0 failed; real MP4 round-trip (/Volumes/GDriveODEA/lanes/video-studio-cli-loop-24h/storyboard/evidence/solis_mini_storyboard.mp4) ffprobe verified: h264 1080x1920 30fps + aac 44100Hz stereo, 4.000000s (4000ms exact), 107891 bytes, SFX onsets at 800ms and 2700ms measured at 0ms delta (<= 33.3ms 1-frame bar)."
+    },
+    {
+      "id": "VS-09-012",
+      "phase": "P8",
+      "title": "Internet clip sourcing agent with transformative fair-use guardrails, provenance, takedowns, and real-time trend trigger",
+      "status": "In Review",
+      "priority": "P1",
+      "effort": "L",
+      "points": 8,
+      "dependencies": [
+        "VS-08-006",
+        "VS-09-008",
+        "VS-12-005"
+      ],
+      "todoist_id": "",
+      "linear_id": "",
+      "needs_decision": false,
+      "acceptance": [
+        "ClipSourcer searches official APIs first (YouTube Data API incl. Creative Commons filter, Wikimedia Commons, NASA/government public-domain feeds, Internet Archive, tenant stock libraries when keys exist) then SSRF-guarded web video pages, ranks by relevance/recency/quality/license, fetches only the needed segment (yt-dlp --download-sections / ffmpeg trim; SSRF guard; no DRM circumvention), and registers each clip in the tenant media library with full provenance (source URL, platform, channel/owner, title, license detected, fetched_at, segment in/out, SHA-256)",
+        "Use-mode classification separates licensed (CC/public domain/licensed stock) from unlicensed fair_use_excerpt with tenant-configurable defaults (excerpt <= 10s, total unlicensed <= 30% runtime, original narration/commentary required, on-screen attribution required, no full-length reposts, no music-only clips); validation rejects violations on storyboards and RenderSpec v1 with RFC 6901 JSON pointers naming the rule and setting; policy changes are logged in an immutable audit trail",
+        "Per-tenant takedown log and endpoint disables taken-down sources for all future renders, updates blocked-source list, and flags existing jobs and published videos that used the source; real-person likeness in news/commentary is allowed while deepfake/face-swap/voice-clone from sourced clips requires verified ConsentAttestation",
+        "Agent flow supports brief -> research (VS-12-005) -> clip search -> storyboard draft -> human approval gate -> render, plus real-time mode triggered from trend research (VS-09-008)",
+        "REST (/v1/clips/sources, /v1/clips/policy, /v1/clips/takedowns, /v1/clips/blocked-sources, /v1/clips/validate, /v1/clips/plans), CLI (video-studio clips search|fetch|list|takedown|policy|plan --json), MCP tools (11 tools in tests/test_mcp_server.py + docs/MCP.md), and agent tools enforce strict 404 cross-tenant isolation",
+        "All network calls mocked in tests; integration test fetches a local fixture via the same code path and renders a verified 9:16 (1080x1920) MP4 with ffprobe + visible attribution overlay frame check; docs/CLIP_SOURCING.md includes plain risk note"
+      ],
+      "evidence": [
+        "src/video_studio/clip_sourcing_models.py + migrations/versions/clip_sourcing_01.py (single Alembic head, alembic check clean)",
+        "src/video_studio/clip_sourcing_guardrails.py + src/video_studio/render_spec.py (fair-use guardrails, JSON-pointer validation, policy audit trail, likeness safety)",
+        "src/video_studio/clip_sourcing.py + src/video_studio/clip_sourcing_api.py + src/video_studio/agent/tools.py",
+        "src/video_studio/client.py + src/video_studio/cli_clip_sourcing.py + src/video_studio/mcp_clip_sourcing.py",
+        "tests/test_clip_sourcing.py (mocked adapters, SSRF/DRM, guardrails, local fixture fetch -> 9:16 MP4 render verified by ffprobe + frame pixel check)",
+        "tests/test_clip_sourcing_api.py + tests/test_cli_clip_sourcing.py + docs/CLIP_SOURCING.md + docs/CLI.md + docs/MCP.md + src/video_studio/llms.py"
+      ],
+      "notes": "Implements Connor's 2026-12-13 owner ruling for transformative commentary internet clip sourcing with configurable guardrails, provenance, takedowns, and real-time trend workflow."
     }
   ],
   "integration": {

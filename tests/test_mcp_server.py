@@ -422,6 +422,19 @@ STORYBOARD_TOOLS = {
     "render_storyboard",
     "export_storyboard",
 }
+CLIP_SOURCING_TOOLS = {
+    "clip_sources_search",
+    "clip_sources_fetch",
+    "clip_sources_list",
+    "clip_source_get",
+    "clip_sources_takedown",
+    "clip_policy_get",
+    "clip_policy_update",
+    "clip_guardrails_validate",
+    "clip_plan_create",
+    "clip_plan_realtime",
+    "clip_plan_approve",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -464,6 +477,7 @@ TOOLS = (
     | MUSIC_GEN_TOOLS
     | LINK_IMPORT_TOOLS
     | STORYBOARD_TOOLS
+    | CLIP_SOURCING_TOOLS
 )
 
 

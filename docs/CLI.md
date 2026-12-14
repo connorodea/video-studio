@@ -2337,3 +2337,22 @@ video-studio storyboard delete <storyboard_id> --yes --json
 
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits non-zero on error (`validate` exits `7` when invalid).
 - `compile` and `render` require prior human approval on the current `content_hash` (`409` otherwise). Cross-tenant IDs always return `404` (exit code `4`). Details: [docs/STORYBOARD.md](STORYBOARD.md).
+
+## Internet clip sourcing & fair-use guardrails (`video-studio clips search|fetch|list|takedown|policy|plan`)
+
+Search official APIs (YouTube Creative Commons & standard, Wikimedia Commons, NASA/gov public domain, Internet Archive, stock libraries) and optional web video pages, fetch bounded segments under SSRF/DRM/fair-use guardrails into the media library with full provenance, manage takedowns and tenant guardrail policies, and build approval-gated commentary storyboard drafts over `/v1/clips/*` (see [docs/CLIP_SOURCING.md](CLIP_SOURCING.md)):
+
+```bash
+video-studio clips search "Artemis rocket launch" [--sources youtube_cc,wikimedia,public_domain,internet_archive] [--cc-only] [--limit 15] [--json]
+video-studio clips fetch "https://www.youtube.com/watch?v=..." --in-s 2 --out-s 8 [--channel "NewsDesk"] [--title "Launch Clip"] [--license standard] [--yes] [--json]
+video-studio clips list [--use-mode licensed|fair_use_excerpt] [--platform youtube] [--include-taken-down] [--limit 50] [--json]
+video-studio clips takedown (--clip-id <uuid> | --url <url> | --domain <domain> | --channel <name>) --reason "Rights holder request" [--claimant "..."] [--no-block-future] [--yes] [--json]
+video-studio clips policy [show | set --max-excerpt-seconds 8 --max-unlicensed-ratio 0.25 --reason "Editorial rule" | audit --limit 50] [--yes] [--json]
+video-studio clips plan create "Breaking Topic" --brief "Editorial analysis" [--clip-id <uuid>] [--trend-report-id <uuid>] [--realtime] [--json]
+video-studio clips plan list [--limit 50] [--json]
+video-studio clips plan approve <plan_id> --hash <content_hash> [--queue-render] [--yes] [--json]
+```
+
+- Preserves existing `video-studio clips <srt>` (local transcript scan) and `video-studio clips suggest` (`POST /v1/clips/suggest`).
+- Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / non-TTY is active, and returns semantic non-zero exit codes on error.
+- Defaults enforce transformative-commentary guardrails (`<= 10 s` per unlicensed excerpt, `<= 30%` total unlicensed runtime, original commentary + on-screen attribution required, no full reposts, no music-only clips). Policy changes are logged in an immutable audit trail; another tenant's clip, blocked source, or plan returns `404` (exit code `4`).

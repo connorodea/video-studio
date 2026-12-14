@@ -1130,6 +1130,130 @@ def _render_storyboard(c: Context, p: CompileStoryboard) -> dict:
     ).model_dump(mode="json")
 
 
+class ClipSourceSearch(_Params):
+    query: str = Field(min_length=2, max_length=500, description="Topic, event, or keyword query to search for clips")
+    sources: list[str] | None = Field(default=None, max_length=16, description="Optional source adapters list")
+    cc_only: bool = Field(default=False, description="Only return Creative Commons / public-domain / licensed clips")
+    limit: int = Field(default=10, ge=1, le=30)
+
+
+class ClipSourceFetch(_Params):
+    source_url: str = Field(min_length=8, max_length=2048, description="Public HTTPS clip source link")
+    segment_in_ms: int = Field(default=0, ge=0, description="Segment start offset in ms")
+    segment_out_ms: int = Field(default=8000, gt=0, description="Segment end offset in ms")
+    platform: str | None = Field(default=None, max_length=64)
+    channel_owner: str | None = Field(default=None, max_length=255)
+    title: str | None = Field(default=None, max_length=500)
+    license_detected: str | None = Field(default=None, max_length=64)
+
+
+class ClipSourceList(_Params):
+    use_mode: Literal["licensed", "fair_use_excerpt"] | None = None
+    platform: str | None = Field(default=None, max_length=64)
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class ClipSourcePlan(_Params):
+    topic: str = Field(min_length=3, max_length=500)
+    brief: str = Field(min_length=3, max_length=4000)
+    clip_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
+    target_duration_ms: int = Field(default=30_000, ge=5000, le=600_000)
+
+
+class ClipSourceRealtime(_Params):
+    trend_report_id: uuid.UUID | None = None
+    breaking_topic: str | None = Field(default=None, max_length=500)
+    suggestion_index: int = Field(default=0, ge=0, le=50)
+
+
+class ClipSourceTakedown(_Params):
+    clip_id: uuid.UUID | None = None
+    source_url: str | None = Field(default=None, max_length=2048)
+    domain: str | None = Field(default=None, max_length=255)
+    channel_owner: str | None = Field(default=None, max_length=255)
+    reason: str = Field(min_length=3, max_length=2000)
+    claimant: str | None = Field(default=None, max_length=255)
+    block_future: bool = True
+
+
+def _clip_source_search(c: Context, p: ClipSourceSearch) -> dict:
+    from video_studio import clip_sourcing_api
+
+    body = clip_sourcing_api.ClipSearchRequest(
+        query=p.query,
+        sources=p.sources,
+        cc_only=p.cc_only,
+        limit=p.limit,
+    )
+    return clip_sourcing_api.search_sources_route(body, c.tenant_id, c.db)
+
+
+def _clip_source_fetch(c: Context, p: ClipSourceFetch) -> dict:
+    from video_studio import clip_sourcing_api
+
+    body = clip_sourcing_api.ClipFetchRequest(
+        source_url=p.source_url,
+        segment_in_ms=p.segment_in_ms,
+        segment_out_ms=p.segment_out_ms,
+        platform=p.platform,
+        channel_owner=p.channel_owner,
+        title=p.title,
+        license_detected=p.license_detected,
+    )
+    return clip_sourcing_api.fetch_source_route(body, c.tenant_id, c.db, None)  # type: ignore[arg-type]
+
+
+def _clip_source_list(c: Context, p: ClipSourceList) -> dict:
+    from video_studio import clip_sourcing_api
+
+    return clip_sourcing_api.list_sources_route(
+        c.tenant_id,
+        c.db,
+        use_mode=p.use_mode,
+        platform=p.platform,
+        include_taken_down=False,
+        limit=p.limit,
+    )
+
+
+def _clip_source_plan(c: Context, p: ClipSourcePlan) -> dict:
+    from video_studio import clip_sourcing_api
+
+    body = clip_sourcing_api.ClipPlanCreateRequest(
+        topic=p.topic,
+        brief=p.brief,
+        clip_ids=p.clip_ids,
+        target_duration_ms=p.target_duration_ms,
+    )
+    return clip_sourcing_api.create_plan_route(body, c.tenant_id, c.db)
+
+
+def _clip_source_realtime(c: Context, p: ClipSourceRealtime) -> dict:
+    from video_studio import clip_sourcing_api
+
+    body = clip_sourcing_api.ClipRealtimePlanRequest(
+        trend_report_id=p.trend_report_id,
+        breaking_topic=p.breaking_topic,
+        suggestion_index=p.suggestion_index,
+    )
+    return clip_sourcing_api.create_realtime_plan_route(body, c.tenant_id, c.db)
+
+
+def _clip_source_takedown(c: Context, p: ClipSourceTakedown) -> dict:
+    from video_studio import clip_sourcing_api
+
+    body = clip_sourcing_api.ClipTakedownRequest(
+        clip_id=p.clip_id,
+        source_url=p.source_url,
+        domain=p.domain,
+        channel_owner=p.channel_owner,
+        reason=p.reason,
+        claimant=p.claimant,
+        block_future=p.block_future,
+    )
+    return clip_sourcing_api.takedown_source_route(body, c.tenant_id, c.db, None)  # type: ignore[arg-type]
+
+
 @dataclass(frozen=True)
 class Tool:
     name: str
@@ -1557,6 +1681,46 @@ _TOOLS = (
         _render_storyboard,
         paid=True,
         always_ask=True,
+    ),
+    Tool(
+        "clip_source_search",
+        "Search official APIs (YouTube CC/standard, Wikimedia, NASA/gov public domain, Internet Archive, stock) "
+        "and rank candidate internet video clips with license detection.",
+        ClipSourceSearch,
+        _clip_source_search,
+    ),
+    Tool(
+        "clip_source_fetch",
+        "Fetch a bounded segment of a public HTTPS video clip under SSRF, DRM, and fair-use guardrails, "
+        "registering it in the tenant media library with full provenance.",
+        ClipSourceFetch,
+        _clip_source_fetch,
+    ),
+    Tool(
+        "clip_source_list",
+        "List this workspace's sourced internet clips, license modes, and provenance.",
+        ClipSourceList,
+        _clip_source_list,
+    ),
+    Tool(
+        "clip_source_plan",
+        "Build a fair-use commentary storyboard draft from a brief, research sources, and sourced clips; "
+        "parks at the human approval gate before rendering.",
+        ClipSourcePlan,
+        _clip_source_plan,
+    ),
+    Tool(
+        "clip_source_realtime",
+        "Trigger a real-time breaking-news commentary storyboard draft from a saved trend report or topic.",
+        ClipSourceRealtime,
+        _clip_source_realtime,
+    ),
+    Tool(
+        "clip_source_takedown",
+        "Record a takedown for a sourced clip or source, block future sourcing, and flag affected videos.",
+        ClipSourceTakedown,
+        _clip_source_takedown,
+        needs_grant=True,
     ),
 )
 TOOLS = tuple(sorted(_TOOLS, key=lambda t: t.name))

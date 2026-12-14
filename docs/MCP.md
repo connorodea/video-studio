@@ -737,6 +737,22 @@ The server registers **439 tools** (expanded from the original 46). Every REST r
 | `POST /v1/storyboards/{storyboard_id}/render` | `render_storyboard` | Covered |
 | `GET /v1/storyboards/{storyboard_id}/export` | `export_storyboard` | Covered |
 
+### Internet Clip Sourcing & Fair-Use Guardrails
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `POST /v1/clips/sources/search` | `clip_sources_search` | Covered |
+| `POST /v1/clips/sources/fetch` | `clip_sources_fetch` | Covered |
+| `GET /v1/clips/sources` | `clip_sources_list` | Covered |
+| `GET /v1/clips/sources/{clip_id}` | `clip_source_get` | Covered |
+| `POST /v1/clips/sources/takedown` | `clip_sources_takedown` | Covered |
+| `GET /v1/clips/policy` | `clip_policy_get` | Covered |
+| `PUT /v1/clips/policy` | `clip_policy_update` | Covered |
+| `POST /v1/clips/validate` | `clip_guardrails_validate` | Covered |
+| `POST /v1/clips/plans` | `clip_plan_create` | Covered |
+| `POST /v1/clips/plans/realtime` | `clip_plan_realtime` | Covered |
+| `POST /v1/clips/plans/{plan_id}/approve` | `clip_plan_approve` | Covered |
+
 ### Intentionally Excluded Routes
 
 | Route family | Reason excluded from MCP |
