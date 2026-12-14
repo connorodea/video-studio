@@ -928,6 +928,9 @@ def render_motion_scene(
             frames_dir = scene_stage / "frames"
             frames_dir.mkdir(parents=True, exist_ok=True)
             total_frames = max(1, int(round(dur * fps)))
+            # A fixed cap fails long scenes on a loaded machine (live run 2026-12-14: 120s at frame 308).
+            per_frame_s = float(os.environ.get("VS_AGENTIC_DIRECTOR_FRAME_BUDGET_S", "0.75"))
+            timeout_s = max(timeout_s, 30.0 + total_frames * per_frame_s)
             if chromium_capture_fn is not None:
                 captured_count = chromium_capture_fn(
                     stage_html, frames_dir, width, height, fps, total_frames, timeout_s
