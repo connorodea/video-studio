@@ -41,6 +41,7 @@ from video_studio.agentic_director.models import (
     CostLogEntry,
     DirectorRunSpec,
     FactCheckReport,
+    FrameCritique,
     ProductionLog,
     StoryboardScene,
     StyleFrame,
@@ -50,7 +51,10 @@ from video_studio.agentic_director.models import (
     utc_iso,
 )
 from video_studio.agentic_director.motion_sandbox import (
+    _STILL_SCENE_CODE,
     ChromiumCaptureFn,
+    MotionRenderArtifact,
+    MotionSandboxError,
     render_motion_scene,
     validate_motion_code,
 )
@@ -416,7 +420,17 @@ class FakeDirectorBrain:
         ]
         return short_title, beats
 
-    def write_motion_code(self, scene: StoryboardScene, style_frame: StyleFrame) -> str:
+    def write_motion_code(
+        self,
+        scene: StoryboardScene,
+        style_frame: StyleFrame,
+        *,
+        defects: list[str] | None = None,
+        fix_notes: str = "",
+        runtime_error: str | None = None,
+        console_errors: list[str] | None = None,
+    ) -> str:
+        del scene, style_frame, defects, fix_notes, runtime_error, console_errors
         return DEFAULT_CANVAS_MOTION_CODE
 
     def refine_scene(
@@ -562,6 +576,28 @@ def _supports_kwarg(fn: Callable[..., Any], kwarg: str) -> bool:
     except (TypeError, ValueError):
         return False
     return kwarg in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+
+
+def _call_write_motion_code(
+    brain: DirectorBrain,
+    scene: StoryboardScene,
+    style_frame: StyleFrame,
+    *,
+    defects: list[str] | None = None,
+    fix_notes: str = "",
+    runtime_error: str | None = None,
+    console_errors: list[str] | None = None,
+) -> str:
+    kwargs: dict[str, Any] = {}
+    if defects is not None and _supports_kwarg(brain.write_motion_code, "defects"):
+        kwargs["defects"] = defects
+    if fix_notes and _supports_kwarg(brain.write_motion_code, "fix_notes"):
+        kwargs["fix_notes"] = fix_notes
+    if runtime_error and _supports_kwarg(brain.write_motion_code, "runtime_error"):
+        kwargs["runtime_error"] = runtime_error
+    if console_errors and _supports_kwarg(brain.write_motion_code, "console_errors"):
+        kwargs["console_errors"] = console_errors
+    return brain.write_motion_code(scene, style_frame, **kwargs)
 
 
 def _linear_word_timings(text: str, duration_s: float) -> list[dict[str, Any]]:
@@ -710,6 +746,212 @@ class AgenticDirectorEngine:
                 run_id=run_id,
             )
         return DeterministicVisionCritic()
+
+    def _render_scene_with_resilience(
+        self,
+        scene: StoryboardScene,
+        style_frame: StyleFrame,
+        *,
+        brain: DirectorBrain,
+        spec: DirectorRunSpec,
+        output_dir: Path,
+        width: int,
+        height: int,
+        log: ProductionLog,
+        emit: Callable[[str, str | None, dict[str, Any]], None],
+        fallback_records: dict[str, dict[str, Any]],
+        generate_initial_code: bool = True,
+        max_repair_attempts: int = 2,
+        stage: str = "motion_graphics",
+    ) -> MotionRenderArtifact:
+        """Render a scene with bounded error-guided repair (max 2 attempts) and deterministic still fallback.
+
+        Guarantees that one bad scene (runtime JS crash, pre-flight exception, registration failure,
+        sandbox violation, or capture failure) never kills the entire director run.
+        """
+
+        def _render_once(
+            *,
+            renderer_override: str | None = None,
+            capture_override: ChromiumCaptureFn | None = None,
+            use_default_capture: bool = True,
+        ) -> MotionRenderArtifact:
+            return render_motion_scene(
+                scene,
+                style_frame,
+                output_dir=output_dir,
+                width=width,
+                height=height,
+                fps=spec.fps,
+                local_tmp_dir=self.settings.agentic_director_local_tmp_dir,
+                renderer=renderer_override
+                if renderer_override is not None
+                else self.settings.agentic_director_renderer,
+                offline_fixture=spec.offline_fixture,
+                chromium_capture_fn=self.chromium_capture_fn if use_default_capture else capture_override,
+            )
+
+        last_error: Exception | None = None
+        captured_console_errors: list[str] = []
+        captured_exceptions: list[str] = []
+        budget_halted = False
+        repairs_tried = 0
+
+        # Initial attempt
+        if generate_initial_code and scene.kind == "code_graphics":
+            try:
+                code = _call_write_motion_code(brain, scene, style_frame)
+                scene.motion_code = code
+                validate_motion_code(code)
+            except BudgetCapExceeded:
+                budget_halted = True
+                last_error = MotionSandboxError("Budget cap exceeded before generating motion code", stage="budget")
+                log.decisions.append(
+                    {
+                        "stage": stage,
+                        "scene_id": scene.scene_id,
+                        "action": "budget_halted_motion_code",
+                    }
+                )
+            except (MotionSandboxError, BrainError) as exc:
+                last_error = exc
+                captured_console_errors = list(getattr(exc, "console_errors", []) or [])
+                captured_exceptions = list(getattr(exc, "exceptions", []) or [])
+        elif scene.motion_code:
+            try:
+                validate_motion_code(scene.motion_code)
+            except MotionSandboxError as exc:
+                last_error = exc
+                captured_console_errors = list(exc.console_errors)
+                captured_exceptions = list(exc.exceptions)
+
+        if last_error is None:
+            try:
+                return _render_once()
+            except MotionSandboxError as exc:
+                last_error = exc
+                captured_console_errors = list(exc.console_errors)
+                captured_exceptions = list(exc.exceptions)
+
+        # Bounded repair loop: feed captured console errors + exceptions + failing code back to write_motion_code
+        can_repair = (
+            not budget_halted
+            and max_repair_attempts > 0
+            and (
+                scene.kind == "code_graphics"
+                or (scene.motion_code is not None and scene.motion_code.strip() != _STILL_SCENE_CODE.strip())
+            )
+        )
+        if can_repair:
+            for repair_idx in range(1, max_repair_attempts + 1):
+                repairs_tried = repair_idx
+                err_summary = str(last_error)
+                diag_errors = [*captured_exceptions, *captured_console_errors]
+                repair_defects = ["motion_runtime_error", *[e[:180] for e in diag_errors[:4]]]
+                repair_notes = (
+                    f"Motion sandbox/Chromium execution failed (repair attempt {repair_idx}/{max_repair_attempts}): "
+                    f"{err_summary[:800]}. Fix the JavaScript runtime/registration error while preserving "
+                    "`function frame(t, api)` and zero-network sandbox rules."
+                )
+                log.decisions.append(
+                    {
+                        "stage": stage,
+                        "scene_id": scene.scene_id,
+                        "action": "motion_repair_attempt",
+                        "attempt": repair_idx,
+                        "error": err_summary[:500],
+                        "console_errors": list(captured_console_errors[:6]),
+                        "exceptions": list(captured_exceptions[:6]),
+                    }
+                )
+                emit(
+                    "motion.repair_attempt",
+                    stage,
+                    {
+                        "scene_id": scene.scene_id,
+                        "attempt": repair_idx,
+                        "error": err_summary[:300],
+                        "console_errors": list(captured_console_errors[:4]),
+                        "exceptions": list(captured_exceptions[:4]),
+                    },
+                )
+                scene.revision += 1
+                try:
+                    repaired_code = _call_write_motion_code(
+                        brain,
+                        scene,
+                        style_frame,
+                        defects=repair_defects,
+                        fix_notes=repair_notes,
+                        runtime_error=err_summary,
+                        console_errors=diag_errors,
+                    )
+                except BudgetCapExceeded:
+                    budget_halted = True
+                    log.decisions.append(
+                        {
+                            "stage": stage,
+                            "scene_id": scene.scene_id,
+                            "action": "budget_halted_motion_repair",
+                            "attempt": repair_idx,
+                        }
+                    )
+                    break
+                except (MotionSandboxError, BrainError) as exc:
+                    last_error = exc
+                    captured_console_errors = list(getattr(exc, "console_errors", []) or [])
+                    captured_exceptions = list(getattr(exc, "exceptions", []) or [])
+                    continue
+
+                scene.motion_code = repaired_code
+                try:
+                    validate_motion_code(repaired_code)
+                    art = _render_once()
+                except MotionSandboxError as exc:
+                    last_error = exc
+                    captured_console_errors = list(exc.console_errors)
+                    captured_exceptions = list(exc.exceptions)
+                    continue
+
+                log.decisions.append(
+                    {
+                        "stage": stage,
+                        "scene_id": scene.scene_id,
+                        "action": "motion_repair_succeeded",
+                        "attempt": repair_idx,
+                        "new_revision": scene.revision,
+                    }
+                )
+                emit(
+                    "motion.repair_succeeded",
+                    stage,
+                    {"scene_id": scene.scene_id, "attempt": repair_idx, "revision": scene.revision},
+                )
+                fallback_records.pop(scene.scene_id, None)
+                return art
+
+        # Deterministic still / Ken-Burns fallback so the run always continues and finishes cleanly.
+        scene.revision += 1
+        scene.motion_code = _STILL_SCENE_CODE
+        try:
+            art = _render_once()
+        except MotionSandboxError:
+            art = _render_once(renderer_override="pillow", use_default_capture=False)
+
+        fb_record: dict[str, Any] = {
+            "scene_id": scene.scene_id,
+            "stage": stage,
+            "repair_attempts": repairs_tried,
+            "budget_halted": budget_halted,
+            "renderer_kind": art.renderer_kind,
+            "error": str(last_error)[:500] if last_error else "unknown motion sandbox error",
+            "console_errors": list(captured_console_errors[:6]),
+            "exceptions": list(captured_exceptions[:6]),
+        }
+        fallback_records[scene.scene_id] = fb_record
+        log.decisions.append({"action": "motion_fallback_still_scene", **fb_record})
+        emit("motion.fallback_still", stage, fb_record)
+        return art
 
     def run(
         self,
@@ -1075,24 +1317,24 @@ class AgenticDirectorEngine:
 
         _start_task("motion_graphics")
         scene_clips: dict[str, Path] = {}
+        fallback_records: dict[str, dict[str, Any]] = {}
         used_ssd_staging = False
         renderers_used: set[str] = set()
         for scene in scenes:
-            if scene.kind == "code_graphics":
-                code = brain.write_motion_code(scene, style_frame)
-                validate_motion_code(code)
-                scene.motion_code = code
-            art = render_motion_scene(
+            art = self._render_scene_with_resilience(
                 scene,
                 style_frame,
+                brain=brain,
+                spec=spec,
                 output_dir=output_dir,
                 width=width,
                 height=height,
-                fps=spec.fps,
-                local_tmp_dir=self.settings.agentic_director_local_tmp_dir,
-                renderer=self.settings.agentic_director_renderer,
-                offline_fixture=spec.offline_fixture,
-                chromium_capture_fn=self.chromium_capture_fn,
+                log=log,
+                emit=_emit,
+                fallback_records=fallback_records,
+                generate_initial_code=True,
+                max_repair_attempts=2,
+                stage="motion_graphics",
             )
             renderers_used.add(art.renderer_kind)
             used_ssd_staging = used_ssd_staging or art.used_local_ssd_staging
@@ -1104,6 +1346,10 @@ class AgenticDirectorEngine:
             )
         if renderers_used:
             log.ops_notes.append(f"Motion renderer(s) used: {', '.join(sorted(renderers_used))}.")
+        if fallback_records:
+            log.ops_notes.append(
+                f"Deterministic still/Ken-Burns fallback used for scene(s): {', '.join(sorted(fallback_records))}."
+            )
         _finish_task(
             "motion_graphics",
             "render_sandboxed_motion_scenes",
@@ -1152,6 +1398,18 @@ class AgenticDirectorEngine:
                         }
                     )
                     break
+                if scene.scene_id in fallback_records:
+                    fb = fallback_records[scene.scene_id]
+                    if "motion_fallback_still_scene" not in critique.defects:
+                        critique.defects.append("motion_fallback_still_scene")
+                    fb_note = (
+                        f"Fallback to deterministic still/Ken-Burns scene (_STILL_SCENE_CODE) "
+                        f"after {fb['repair_attempts']} repair attempt(s): {fb['error'][:200]}"
+                    )
+                    if fb_note not in critique.fix_notes:
+                        critique.fix_notes = (
+                            f"{critique.fix_notes}; {fb_note}".strip("; ") if critique.fix_notes else fb_note
+                        )
                 review_pass.critiques.append(critique)
                 _emit(
                     "vision.critique",
@@ -1165,7 +1423,7 @@ class AgenticDirectorEngine:
                         "action": critique.action,
                     },
                 )
-                if not critique.passed and pass_num < spec.max_review_passes:
+                if not critique.passed and pass_num < spec.max_review_passes and scene.scene_id not in fallback_records:
                     try:
                         if brain_refine_takes_sf:
                             brain.refine_scene(scene, critique.defects, critique.fix_notes, style_frame=style_frame)
@@ -1220,23 +1478,56 @@ class AgenticDirectorEngine:
                             )
                             continue
                     else:
-                        if scene.motion_code:
-                            validate_motion_code(scene.motion_code)
                         review_pass.scenes_reedited.append(scene.scene_id)
-                    art = render_motion_scene(
+                    art = self._render_scene_with_resilience(
                         scene,
                         style_frame,
+                        brain=brain,
+                        spec=spec,
                         output_dir=output_dir,
                         width=width,
                         height=height,
-                        fps=spec.fps,
-                        local_tmp_dir=self.settings.agentic_director_local_tmp_dir,
-                        renderer=self.settings.agentic_director_renderer,
-                        offline_fixture=spec.offline_fixture,
-                        chromium_capture_fn=self.chromium_capture_fn,
+                        log=log,
+                        emit=_emit,
+                        fallback_records=fallback_records,
+                        generate_initial_code=False,
+                        max_repair_attempts=2,
+                        stage="pixel_review",
                     )
                     scene.review_frame_paths = [str(p) for p in art.review_frames]
                     scene_clips[scene.scene_id] = art.clip_path
+                    if scene.scene_id in fallback_records:
+                        fb = fallback_records[scene.scene_id]
+                        if "motion_fallback_still_scene" not in critique.defects:
+                            critique.defects.append("motion_fallback_still_scene")
+                        fb_note = (
+                            f"Fallback to deterministic still/Ken-Burns scene (_STILL_SCENE_CODE) "
+                            f"after {fb['repair_attempts']} repair attempt(s): {fb['error'][:200]}"
+                        )
+                        if fb_note not in critique.fix_notes:
+                            critique.fix_notes = (
+                                f"{critique.fix_notes}; {fb_note}".strip("; ") if critique.fix_notes else fb_note
+                            )
+
+            if pass_num == 1 and fallback_records:
+                critiqued_ids = {c.scene_id for c in review_pass.critiques}
+                for fb_scene_id, fb in fallback_records.items():
+                    if fb_scene_id not in critiqued_ids:
+                        review_pass.critiques.append(
+                            FrameCritique(
+                                pass_number=pass_num,
+                                scene_id=fb_scene_id,
+                                scores={},
+                                overall_score=0.0,
+                                defects=["motion_fallback_still_scene"],
+                                passed=False,
+                                action="keep",
+                                fix_notes=(
+                                    f"Fallback to deterministic still/Ken-Burns scene (_STILL_SCENE_CODE) "
+                                    f"after {fb['repair_attempts']} repair attempt(s): {fb['error'][:200]}"
+                                ),
+                            )
+                        )
 
             log.vision_passes.append(review_pass)
             if review_pass.all_passed or review_pass.budget_halted:
@@ -1405,6 +1696,11 @@ class AgenticDirectorEngine:
         if used_linear_asr_fallback:
             log.not_verified.append(
                 "Whisper ASR was unavailable for live narration; word timestamps were estimated linearly."
+            )
+        for fb in fallback_records.values():
+            log.not_verified.append(
+                f"Scene {fb['scene_id']} fell back to deterministic still/Ken-Burns scene (_STILL_SCENE_CODE) "
+                f"after {fb['repair_attempts']} repair attempt(s): {fb['error'][:240]}"
             )
         _finish_task(
             "publish_kit", "build_publish_kit", f"Wrote publish kit (description {kit.description_chars} chars)."

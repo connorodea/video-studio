@@ -18,13 +18,13 @@ Remotion (paid company license). Every director-written scene script is statical
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
@@ -62,6 +62,7 @@ _FORBIDDEN_CODE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("sendBeacon", re.compile(r"\bsendBeacon\b")),
     ("external URL", re.compile(r"https?://", re.IGNORECASE)),
     ("WebSocket URL", re.compile(r"wss?://", re.IGNORECASE)),
+    ("file URL", re.compile(r"file://", re.IGNORECASE)),
     ("dynamic import()", re.compile(r"\bimport\s*\(")),
     ("importScripts()", re.compile(r"\bimportScripts\s*\(")),
     ("eval()", re.compile(r"\beval\s*\(")),
@@ -79,13 +80,28 @@ _ENTRY_POINT_RE = re.compile(
 
 SANDBOX_CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    "img-src data:; connect-src 'none'; worker-src 'none'; child-src 'none'; "
+    "img-src data: blob: file:; connect-src 'none'; worker-src 'none'; child-src 'none'; "
     "frame-src 'none'; object-src 'none'; form-action 'none'"
 )
 
 
 class MotionSandboxError(ValueError):
     """Raised when director motion-graphics code violates sandbox or licensing rules."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        console_errors: list[str] | None = None,
+        exceptions: list[str] | None = None,
+        log_entries: list[str] | None = None,
+        stage: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.console_errors: list[str] = list(console_errors or [])
+        self.exceptions: list[str] = list(exceptions or [])
+        self.log_entries: list[str] = list(log_entries or [])
+        self.stage: str | None = stage
 
 
 @dataclass(frozen=True)
@@ -301,6 +317,7 @@ def build_sandboxed_html(
     source_line: str | None = None,
     ai_badge_text: str | None = None,
     base_image_data_uri: str | None = None,
+    base_image_src: str | None = None,
 ) -> str:
     """Wrap validated director Canvas/SVG JS in a deterministic, zero-network HTML5 runtime document.
 
@@ -332,10 +349,12 @@ def build_sandboxed_html(
     cues_json = _safe_json(cue_anchors or [])
     palette_json = _safe_json(palette)
 
+    effective_base_src = base_image_src or base_image_data_uri
     bg_img_html = (
-        f'<img id="base-image" src="{_html_escape_attr(base_image_data_uri)}" alt="" '
-        f'style="position:absolute;inset:0;width:{width}px;height:{height}px;object-fit:cover;z-index:0;" />'
-        if base_image_data_uri
+        f'<img id="base-image" src="{_html_escape_attr(effective_base_src)}" alt="" '
+        f'style="position:absolute;inset:0;width:{width}px;height:{height}px;'
+        f'object-fit:cover;transform-origin:center center;z-index:0;" />'
+        if effective_base_src
         else ""
     )
     ai_badge_html = (
@@ -698,8 +717,32 @@ def render_data_graphic_frame(
 
 _STILL_SCENE_CODE = """
 function frame(t, api) {
-  const { ctx, width, height, palette, params, ramp } = api;
-  ctx.clearRect(0, 0, width, height);
+  const { ctx, width, height, duration, palette, params, clamp, ramp } = api;
+  const baseImg = document.getElementById("base-image");
+  const dur = Math.max(1, Number(duration) || 4);
+  const prog = clamp(t / dur, 0, 1);
+
+  if (baseImg) {
+    const scale = 1.0 + 0.04 * prog;
+    baseImg.style.transform = `scale(${scale.toFixed(5)})`;
+    ctx.clearRect(0, 0, width, height);
+  } else {
+    ctx.fillStyle = palette.bg || "#0B1120";
+    ctx.fillRect(0, 0, width, height);
+    ctx.save();
+    ctx.strokeStyle = "rgba(248,250,252,0.05)";
+    ctx.lineWidth = 1;
+    const step = 96;
+    const offsetY = (t * 5) % step;
+    for (let x = 0; x < width; x += step) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
+    }
+    for (let y = offsetY; y < height; y += step) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   const topH = Math.round(height * 0.22);
   const botY = Math.round(height * 0.84);
   const gTop = ctx.createLinearGradient(0, 0, 0, topH);
@@ -712,6 +755,7 @@ function frame(t, api) {
   gBot.addColorStop(1, "rgba(11,14,20,0.92)");
   ctx.fillStyle = gBot;
   ctx.fillRect(0, botY, width, height - botY);
+
   const padX = Math.max(48, Math.round(width * 0.05));
   const padY = Math.max(42, Math.round(height * 0.05));
   const titleSize = Math.max(26, Math.round(Math.min(width, height) * 0.045));
@@ -723,9 +767,38 @@ function frame(t, api) {
   ctx.fillText(String(params.title || "").slice(0, 56), padX, padY + titleSize);
   ctx.fillStyle = palette.accent || "#F59E0B";
   ctx.fillRect(padX, padY + titleSize + 14, Math.round(width * 0.18 * alpha), 6);
+
+  if (!baseImg) {
+    const bodyText = String(params.narration || "").trim();
+    if (bodyText) {
+      const bodySize = Math.max(22, Math.round(Math.min(width, height) * 0.032));
+      ctx.font = `600 ${bodySize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.fillStyle = palette.ink || "#F8FAFC";
+      const maxW = width - padX * 2;
+      const words = bodyText.split(/\\s+/);
+      const lines = [];
+      let cur = "";
+      for (const w of words) {
+        const trial = cur ? `${cur} ${w}` : w;
+        if (cur && ctx.measureText(trial).width > maxW) {
+          lines.push(cur);
+          cur = w;
+        } else {
+          cur = trial;
+        }
+      }
+      if (cur) lines.push(cur);
+      const startY = Math.round(height * 0.42);
+      lines.slice(0, 5).forEach((ln, idx) => {
+        ctx.fillText(ln, padX, startY + idx * Math.round(bodySize * 1.45));
+      });
+    }
+  }
   ctx.restore();
 }
 """.strip()
+
+STILL_SCENE_CODE = _STILL_SCENE_CODE
 
 
 def _sanitized_chromium_env(stage_dir: Path) -> dict[str, str]:
@@ -760,6 +833,9 @@ def _run_chromium_capture_bounded(
     staged_exe, _ = stage_chromium_to_local_ssd(exe_path, local_tmp_dir=local_tmp_dir)
 
     user_data_dir = stage_dir / "chromium_profile"
+    error_report_path = stage_dir / "capture_error.json"
+    if error_report_path.exists():
+        error_report_path.unlink(missing_ok=True)
     cfg_path = stage_dir / "capture_cfg.json"
     cfg_path.write_text(
         json.dumps(
@@ -769,6 +845,7 @@ def _run_chromium_capture_bounded(
                 "html_path": str(html_path),
                 "frames_dir": str(frames_dir),
                 "user_data_dir": str(user_data_dir),
+                "error_report_path": str(error_report_path),
                 "width": width,
                 "height": height,
                 "fps": fps,
@@ -778,20 +855,42 @@ def _run_chromium_capture_bounded(
         ),
         encoding="utf-8",
     )
-    res = proc.run_bounded(
-        [sys.executable, str(_CAPTURE_SCRIPT), str(cfg_path)],
-        timeout=timeout_s + 10.0,
-        cpu_limit=True,
-        env=_sanitized_chromium_env(stage_dir),
-        text=True,
-    )
-    if res.returncode != 0:
+    try:
+        res = proc.run_bounded(
+            [sys.executable, str(_CAPTURE_SCRIPT), str(cfg_path)],
+            timeout=timeout_s + 10.0,
+            cpu_limit=True,
+            env=_sanitized_chromium_env(stage_dir),
+            text=True,
+        )
+    except subprocess.TimeoutExpired as exc:
         raise MotionSandboxError(
-            f"Headless Chromium frame capture failed (exit {res.returncode}): {(res.stderr or res.stdout)[-400:]}"
+            f"Headless Chromium frame capture timed out after {timeout_s:.1f}s",
+            stage="timeout",
+        ) from exc
+    if res.returncode != 0:
+        report: dict[str, Any] = {}
+        if error_report_path.is_file():
+            try:
+                parsed = json.loads(error_report_path.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    report = parsed
+            except (OSError, ValueError):
+                report = {}
+        tail = (res.stderr or res.stdout)[-800:]
+        raise MotionSandboxError(
+            f"Headless Chromium frame capture failed (exit {res.returncode}): {tail}",
+            console_errors=list(report.get("console_errors") or []),
+            exceptions=list(report.get("exceptions") or []),
+            log_entries=list(report.get("log_entries") or []),
+            stage=str(report.get("stage") or "capture"),
         )
     captured = sorted(frames_dir.glob("frame_*.png"))
     if len(captured) < total_frames:
-        raise MotionSandboxError(f"Headless Chromium produced {len(captured)} frames, expected {total_frames}")
+        raise MotionSandboxError(
+            f"Headless Chromium produced {len(captured)} frames, expected {total_frames}",
+            stage="capture",
+        )
     return len(captured)
 
 
@@ -884,10 +983,13 @@ def render_motion_scene(
 
     dur = max(1.0, float(scene.target_duration_s))
     base_img = Path(scene.asset_path) if scene.asset_path and Path(scene.asset_path).is_file() else None
-    base_data_uri: str | None = None
+    base_image_src: str | None = None
     if base_img is not None:
-        mime = "image/jpeg" if base_img.suffix.lower() in (".jpg", ".jpeg") else "image/png"
-        base_data_uri = f"data:{mime};base64," + base64.b64encode(base_img.read_bytes()).decode("ascii")
+        ext = base_img.suffix.lower() if base_img.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") else ".png"
+        base_filename = f"{scene.scene_id}_v{scene.revision}_base{ext}"
+        shutil.copy2(base_img, scene_stage / base_filename)
+        shutil.copy2(base_img, final_scene_dir / base_filename)
+        base_image_src = f"./{base_filename}"
 
     effective_code = scene.motion_code or (_STILL_SCENE_CODE if chosen_renderer == "chromium" else None)
 
@@ -911,7 +1013,7 @@ def render_motion_scene(
                 style_frame=style_frame,
                 source_line=scene.source_line or scene.licensed_media_source,
                 ai_badge_text=(scene.ai_badge_text or "ILLUSTRATION · AI-GENERATED") if scene.ai_generated else None,
-                base_image_data_uri=base_data_uri,
+                base_image_src=base_image_src,
             )
             html_bundle_path = final_scene_dir / f"{scene.scene_id}_v{scene.revision}.html"
             html_bundle_path.write_text(html_doc, encoding="utf-8")

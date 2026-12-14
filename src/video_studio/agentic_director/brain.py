@@ -719,6 +719,8 @@ class OpenRouterDirectorBrain:
         *,
         defects: list[str] | None = None,
         fix_notes: str = "",
+        runtime_error: str | None = None,
+        console_errors: list[str] | None = None,
     ) -> str:
         self._active_style_frame = style_frame
         system = (
@@ -759,8 +761,11 @@ class OpenRouterDirectorBrain:
         if defects or fix_notes:
             payload["vision_critic_defects"] = list(defects or [])
             payload["vision_critic_fix_notes"] = fix_notes
-            if scene.motion_code:
-                payload["previous_code"] = scene.motion_code[:12_000]
+        if runtime_error or console_errors:
+            payload["runtime_error"] = str(runtime_error or "")[:2000]
+            payload["console_errors"] = [str(e)[:400] for e in (console_errors or [])[:10]]
+        if (defects or fix_notes or runtime_error or console_errors) and scene.motion_code:
+            payload["previous_code"] = scene.motion_code[:12_000]
 
         def _validate_code(model: MotionCodeSchema) -> None:
             validate_motion_code(model.code, require_entry=True)
