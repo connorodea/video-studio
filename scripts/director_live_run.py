@@ -25,7 +25,21 @@ from typing import Any
 import httpx
 
 from video_studio.agentic_director.brain import BrainError, OpenRouterDirectorBrain
-from video_studio.agentic_director.engine import AgenticDirectorEngine, DirectorRunResult, TopicGateError
+from video_studio.agentic_director.engine import (
+    AgenticDirectorEngine,
+    DirectorRunResult,
+    FactCheckerProtocol,
+    TopicGateError,
+)
+from video_studio.agentic_director.factcheck import IndependentFactChecker
+from video_studio.agentic_director.live_audio import (
+    ActMusicBedProvider,
+    LiveASRProvider,
+    LiveTTSProvider,
+    resolve_live_asr_provider,
+    resolve_live_music_provider,
+    resolve_live_tts_provider,
+)
 from video_studio.agentic_director.models import LONGFORM_MAX_S, SHORTS_MAX_S, DirectorRunSpec
 from video_studio.agentic_director.motion_sandbox import ChromiumCaptureFn, MotionSandboxError
 from video_studio.agentic_director.providers import (
@@ -35,6 +49,7 @@ from video_studio.agentic_director.providers import (
 )
 from video_studio.agentic_director.vision_critic import OpenRouterVisionCritic
 from video_studio.config import Settings
+from video_studio.providers.base import ProviderError
 from video_studio.providers.budget import BudgetCapExceeded, CostBudget
 
 
@@ -84,8 +99,29 @@ def build_parser() -> argparse.ArgumentParser:
         dest="providers",
         help="Preferred premium media provider (fal, higgsfield, gemini); repeatable",
     )
-    p.add_argument("--voice-model", dest="voice_model", default="fal-ai/gemini-tts:gemini-2.5-pro-tts")
+    p.add_argument(
+        "--voice-model",
+        dest="voice_model",
+        default="fal-ai/gemini-tts:gemini-2.5-pro-tts",
+        help=(
+            "TTS voice model: fal-ai/gemini-tts:gemini-2.5-pro-tts (default), "
+            "fish_audio:s2-pro, deepgram:aura-2-thalia-en, gemini:gemini-2.5-pro-tts"
+        ),
+    )
     p.add_argument("--voice", default="Charon", help="Stock synthetic voice ID (no marketplace clones)")
+    p.add_argument(
+        "--music",
+        choices=("auto", "fal", "cc0", "off"),
+        default="auto",
+        help="Act music beds: auto (fal elevenlabs/music with CC0 fallback), fal, cc0, or off",
+    )
+    p.add_argument(
+        "--max-narration-attempts",
+        dest="max_narration_attempts",
+        type=int,
+        default=3,
+        help="Bounded TTS attempts per scene when Whisper transcript-vs-script diff fails (1-5)",
+    )
     p.add_argument("--style", default=None, help="Optional style frame name hint")
     p.add_argument("--max-review-passes", dest="max_review_passes", type=int, default=3)
     p.add_argument("--fps", type=int, default=30)
@@ -106,7 +142,13 @@ def run_live_director(
     *,
     settings: Settings | None = None,
     http_client: httpx.Client | None = None,
+    audio_http_client: httpx.Client | None = None,
+    research_http_client: httpx.Client | None = None,
     media_provider: PremiumGenerator | None = None,
+    tts_provider: LiveTTSProvider | None = None,
+    asr_provider: LiveASRProvider | None = None,
+    music_provider: ActMusicBedProvider | None = None,
+    fact_checker: FactCheckerProtocol | None = None,
     chromium_capture_fn: ChromiumCaptureFn | None = None,
 ) -> DirectorRunResult:
     """Execute one in-process Agentic Director run and write publish kit + production log to disk."""
@@ -149,6 +191,8 @@ def run_live_director(
         provider_preferences=list(args.providers) if args.providers else ["fal", "higgsfield", "gemini"],
         voice_model=args.voice_model,
         voice_id=args.voice,
+        music_mode=args.music,
+        max_narration_attempts=max(1, min(5, int(args.max_narration_attempts))),
         knowledge_cutoff=args.knowledge_cutoff,
         max_review_passes=max(1, min(5, int(args.max_review_passes))),
         fps=int(args.fps),
@@ -164,6 +208,10 @@ def run_live_director(
 
     brain = None
     critic = None
+    resolved_fact_checker = fact_checker
+    resolved_tts = tts_provider
+    resolved_asr = asr_provider
+    resolved_music = music_provider
     if not spec.offline_fixture:
         brain = OpenRouterDirectorBrain(
             api_key,
@@ -175,13 +223,46 @@ def run_live_director(
             model=chosen_vision,
             http_client=http_client,
         )
+        if resolved_fact_checker is None:
+            resolved_fact_checker = IndependentFactChecker(
+                api_key=api_key,
+                model=chosen_model,
+                http_client=http_client,
+                research_http_client=research_http_client,
+                cache_dir=out_dir / "research_cache",
+            )
+        if resolved_tts is None:
+            resolved_tts = resolve_live_tts_provider(
+                cfg,
+                voice_model=spec.voice_model,
+                voice_id=spec.voice_id,
+                http_client=audio_http_client,
+                offline_fixture=False,
+            )
+        if resolved_asr is None:
+            resolved_asr = resolve_live_asr_provider(
+                cfg,
+                http_client=audio_http_client,
+                offline_fixture=False,
+            )
+        if resolved_music is None:
+            resolved_music = resolve_live_music_provider(
+                cfg,
+                music_mode=spec.music_mode,
+                http_client=audio_http_client,
+                offline_fixture=False,
+            )
 
     engine = AgenticDirectorEngine(
         settings=cfg,
         brain=brain,
+        fact_checker=resolved_fact_checker,
         media_provider=media_provider,
         vision_critic=critic,
         chromium_capture_fn=chromium_capture_fn,
+        tts_provider=resolved_tts,
+        asr_provider=resolved_asr,
+        music_provider=resolved_music,
     )
 
     events: list[dict[str, Any]] = []
@@ -221,7 +302,13 @@ def main(
     *,
     settings: Settings | None = None,
     http_client: httpx.Client | None = None,
+    audio_http_client: httpx.Client | None = None,
+    research_http_client: httpx.Client | None = None,
     media_provider: PremiumGenerator | None = None,
+    tts_provider: LiveTTSProvider | None = None,
+    asr_provider: LiveASRProvider | None = None,
+    music_provider: ActMusicBedProvider | None = None,
+    fact_checker: FactCheckerProtocol | None = None,
     chromium_capture_fn: ChromiumCaptureFn | None = None,
 ) -> int:
     parser = build_parser()
@@ -231,7 +318,13 @@ def main(
             args,
             settings=settings,
             http_client=http_client,
+            audio_http_client=audio_http_client,
+            research_http_client=research_http_client,
             media_provider=media_provider,
+            tts_provider=tts_provider,
+            asr_provider=asr_provider,
+            music_provider=music_provider,
+            fact_checker=fact_checker,
             chromium_capture_fn=chromium_capture_fn,
         )
     except (
@@ -241,6 +334,7 @@ def main(
         VoicePolicyError,
         CommercialLicenseError,
         BudgetCapExceeded,
+        ProviderError,
         ValueError,
     ) as exc:
         err_doc = {"error": str(exc), "type": type(exc).__name__}

@@ -3682,6 +3682,7 @@ video-studio director run <brief> --json
 | `--provider` | `string` | no | — | — | Preferred media provider (fal, higgsfield, gemini, colab); repeatable |
 | `--voice-model` | `string` | no | `fal-ai/gemini-tts:gemini-2.5-pro-tts` | — | — |
 | `--voice` | `string` | no | `Charon` | — | Stock synthetic voice id (no marketplace clones) |
+| `--music` | `string` | no | `auto` | `auto`, `fal`, `cc0`, `off` | Act music bed mode: auto (fal elevenlabs/music with CC0 fallback), fal, cc0, or off |
 | `--max-review-passes` | `integer` | no | `3` | — | — |
 | `--research-confirmed` | `boolean` | no | `false` | — | — |
 | `--allow-colab` | `boolean` | no | `false` | — | Owner-only Colab GPU backend |

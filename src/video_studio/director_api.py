@@ -79,6 +79,7 @@ class DirectorRunCreate(BaseModel):
     providers: list[str] = Field(default_factory=lambda: ["fal", "higgsfield", "gemini"])
     voice_model: str = Field(default="fal-ai/gemini-tts:gemini-2.5-pro-tts", max_length=160)
     voice_id: str = Field(default="Charon", max_length=80)
+    music_mode: Literal["auto", "fal", "cc0", "off"] = "auto"
     knowledge_cutoff: str = Field(default="2026-06-01", max_length=20)
     research_confirmed: bool = False
     max_review_passes: int = Field(default=3, ge=1, le=5)
@@ -286,6 +287,7 @@ async def create_director_run(
         provider_preferences=list(body.providers),
         voice_model=body.voice_model,
         voice_id=body.voice_id,
+        music_mode=body.music_mode,
         knowledge_cutoff=body.knowledge_cutoff,
         max_review_passes=min(body.max_review_passes, settings.agentic_director_max_review_passes),
         offline_fixture=body.offline_fixture or (not settings.openrouter_api_key.strip()),

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from video_studio.agentic_director.audio_qc import (
+    diff_transcript_vs_script,
     mix_master_audio,
     normalize_scene_audio,
     synthesize_deterministic_speech_wav,
@@ -26,11 +27,19 @@ from video_studio.agentic_director.brain import (
     OpenRouterDirectorBrain,
     parse_and_repair_json,
 )
+from video_studio.agentic_director.factcheck import IndependentFactChecker
+from video_studio.agentic_director.live_audio import (
+    ActMusicBedProvider,
+    LiveASRProvider,
+    LiveTTSProvider,
+    resolve_live_asr_provider,
+    resolve_live_music_provider,
+    resolve_live_tts_provider,
+)
 from video_studio.agentic_director.models import (
     BeatItem,
     CostLogEntry,
     DirectorRunSpec,
-    FactCheckClaim,
     FactCheckReport,
     ProductionLog,
     StoryboardScene,
@@ -150,55 +159,6 @@ def evaluate_topic_gate(
 
 class FactCheckerProtocol(Protocol):
     def check_claims(self, brief: str, beats: list[BeatItem]) -> FactCheckReport: ...
-
-
-class IndependentFactChecker:
-    """Independent pre-narration fact-checker producing URL + excerpt per claim and narrowing rewrites.
-
-    Can call `video_studio.research.general` SSRF-safe web fetchers in live mode or use deterministic
-    verified primary-source fixtures in offline/test mode.
-    """
-
-    def __init__(self, verifier_fn: Callable[[str, list[BeatItem]], FactCheckReport] | None = None) -> None:
-        self._verifier_fn = verifier_fn
-
-    def check_claims(self, brief: str, beats: list[BeatItem]) -> FactCheckReport:
-        if self._verifier_fn is not None:
-            return self._verifier_fn(brief, beats)
-        claims: list[FactCheckClaim] = []
-        rewrites: list[dict[str, str]] = []
-        for idx, beat in enumerate(beats, 1):
-            if beat.scene_kind == "code_graphics" or beat.source_line:
-                claim_text = beat.narration.strip()
-                rewrite = None
-                verdict: Any = "true"
-                # Demonstrate honest narrowing when superlative "highest in the world" appears without qualifier
-                if "highest in the world" in claim_text.lower():
-                    verdict = "partly"
-                    rewrite = re.sub(
-                        r"highest in the world",
-                        "highest among major democracies except India",
-                        claim_text,
-                        flags=re.IGNORECASE,
-                    )
-                    rewrites.append({"beat_id": beat.beat_id, "before": claim_text, "after": rewrite})
-                claims.append(
-                    FactCheckClaim(
-                        claim_id=f"C{idx:02d}",
-                        claim_text=claim_text,
-                        verdict=verdict,
-                        source_url=f"https://www.census.gov/data/tables/apportionment-ref-{idx}.html",
-                        source_title=beat.source_line or "Primary Statistical Archive",
-                        excerpt=f"Verified figure supporting '{beat.title}' from primary dataset.",
-                        script_rewrite=rewrite,
-                    )
-                )
-        return FactCheckReport(
-            claims=claims,
-            rewrites_applied=rewrites,
-            checked_before_narration=True,
-            checker_role="independent_web_checker",
-        )
 
 
 class DirectorBrain(Protocol):
@@ -604,6 +564,16 @@ def _supports_kwarg(fn: Callable[..., Any], kwarg: str) -> bool:
     return kwarg in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
 
 
+def _linear_word_timings(text: str, duration_s: float) -> list[dict[str, Any]]:
+    words = [m.group(0) for m in re.finditer(r"[A-Za-z0-9']+", text or "")] or ["scene"]
+    dur = max(0.5, float(duration_s))
+    step = dur / len(words)
+    return [
+        {"word": w, "start_s": round(idx * step, 4), "end_s": round((idx + 0.85) * step, 4)}
+        for idx, w in enumerate(words)
+    ]
+
+
 class AgenticDirectorEngine:
     """Executes the full open Agentic Director production loop with live event callbacks and budget ledger."""
 
@@ -616,6 +586,9 @@ class AgenticDirectorEngine:
         media_provider: PremiumGenerator | None = None,
         vision_critic: VisionCriticProtocol | None = None,
         chromium_capture_fn: ChromiumCaptureFn | None = None,
+        tts_provider: LiveTTSProvider | None = None,
+        asr_provider: LiveASRProvider | None = None,
+        music_provider: ActMusicBedProvider | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.brain = brain
@@ -623,6 +596,66 @@ class AgenticDirectorEngine:
         self.media_provider = media_provider
         self.vision_critic = vision_critic
         self.chromium_capture_fn = chromium_capture_fn
+        self.tts_provider = tts_provider
+        self.asr_provider = asr_provider
+        self.music_provider = music_provider
+
+    def _resolve_fact_checker(
+        self,
+        spec: DirectorRunSpec,
+        *,
+        budget: CostBudget,
+        cost_log: list[CostLogEntry],
+        run_id: str,
+    ) -> FactCheckerProtocol:
+        checker = self.fact_checker
+        bind = getattr(checker, "bind_run_context", None)
+        if callable(bind):
+            approved_urls = tuple(
+                str(u) for u in (spec.style_profile.get("approved_source_urls") or []) if str(u).strip()
+            )
+            api_key = "" if spec.offline_fixture else self.settings.openrouter_api_key.strip()
+            bind(
+                budget=budget if getattr(checker, "_budget", None) is None else None,
+                cost_log=cost_log if getattr(checker, "_cost_log", None) is None else None,
+                run_id=run_id,
+                api_key=api_key,
+                model=spec.model,
+                approved_urls=approved_urls,
+                offline_fixture=spec.offline_fixture,
+            )
+        return checker
+
+    def _resolve_tts_provider(
+        self, spec: DirectorRunSpec, voice_policy: VoicePolicyValidator
+    ) -> LiveTTSProvider | None:
+        if self.tts_provider is not None:
+            return self.tts_provider
+        return resolve_live_tts_provider(
+            self.settings,
+            voice_model=voice_policy.voice_model,
+            voice_id=voice_policy.voice_id,
+            offline_fixture=spec.offline_fixture,
+        )
+
+    def _resolve_asr_provider(self, spec: DirectorRunSpec) -> LiveASRProvider | None:
+        if self.asr_provider is not None:
+            return self.asr_provider
+        return resolve_live_asr_provider(
+            self.settings,
+            offline_fixture=spec.offline_fixture,
+        )
+
+    def _resolve_music_provider(self, spec: DirectorRunSpec) -> ActMusicBedProvider | None:
+        if spec.music_mode == "off":
+            return None
+        if self.music_provider is not None:
+            return self.music_provider
+        return resolve_live_music_provider(
+            self.settings,
+            music_mode=spec.music_mode,
+            offline_fixture=spec.offline_fixture,
+        )
 
     def _resolve_brain(
         self,
@@ -773,7 +806,8 @@ class AgenticDirectorEngine:
 
         # 4. Independent Fact-Check BEFORE Narration (Fable b)
         _start_task("factcheck")
-        factcheck = self.fact_checker.check_claims(spec.brief, beats)
+        fact_checker = self._resolve_fact_checker(spec, budget=cost_budget, cost_log=log.cost_log, run_id=rid)
+        factcheck = fact_checker.check_claims(spec.brief, beats)
         log.factcheck = factcheck
         rewrite_map = {r["beat_id"]: r["after"] for r in factcheck.rewrites_applied if "beat_id" in r and "after" in r}
         for beat in beats:
@@ -791,8 +825,8 @@ class AgenticDirectorEngine:
                 )
         _finish_task(
             "factcheck",
-            "independent_factcheck",
-            f"Checked {len(factcheck.claims)} claims; "
+            f"independent_factcheck:{factcheck.checker_role}",
+            f"Checked {len(factcheck.claims)} claims ({factcheck.checker_role}); "
             f"applied {len(factcheck.rewrites_applied)} pre-narration rewrites.",
         )
 
@@ -838,22 +872,148 @@ class AgenticDirectorEngine:
         _start_task("narration")
         audio_dir = output_dir / "audio"
         audio_dir.mkdir(parents=True, exist_ok=True)
+        live_tts = self._resolve_tts_provider(spec, voice_policy)
+        live_asr = self._resolve_asr_provider(spec)
+        max_tts_attempts = max(1, min(5, int(spec.max_narration_attempts)))
+        used_linear_asr_fallback = False
         scene_wavs: list[tuple[StoryboardScene, Path, float]] = []
         scene_qcs = []
+
+        if live_tts is not None:
+            log.ops_notes.append(
+                f"Live TTS enabled via {live_tts.name} ({live_tts.model_id}); "
+                f"ASR={live_asr.model_id if live_asr is not None else 'linear_fallback'}."
+            )
+
         for scene in scenes:
             voice_policy.record_scene_voice(scene.scene_id, voice_policy.voice_model, voice_policy.voice_id)
             raw_wav = audio_dir / f"{scene.scene_id}_raw.wav"
-            # Offline/deterministic WAV + word timings; in live runs fal-ai/gemini-tts + fal-ai/whisper plug in here
-            raw_wpm = 122.0 if scene.scene_id == "S01" else 148.0  # exercises pace normalization!
-            _, word_timings, raw_dur = synthesize_deterministic_speech_wav(
-                scene.narration_text,
-                raw_wav,
-                wpm=raw_wpm,
-            )
-            # In offline fixture mode cap duration cleanly to spec.target_duration_s scale
-            if spec.offline_fixture:
-                raw_dur = min(raw_dur, max(1.4, spec.target_duration_s / max(1, len(scenes))))
-            transcript_text = " ".join(w["word"] for w in word_timings)
+            attempts_used = 1
+            rerecord_reasons: list[str] = []
+            tts_provider_name: str | None = None
+            tts_req_id: str | None = None
+            asr_provider_name: str | None = None
+            asr_req_id: str | None = None
+
+            if live_tts is not None:
+                best_candidate: (
+                    tuple[tuple[bool, float], Path, list[dict[str, Any]], str, float, str, str | None] | None
+                ) = None
+                attempt_style = style_instructions
+                for attempt in range(1, max_tts_attempts + 1):
+                    attempt_wav = audio_dir / f"{scene.scene_id}_raw_a{attempt}.wav"
+                    try:
+                        tts_res = live_tts.synthesize_scene(
+                            scene.narration_text,
+                            voice_id=voice_policy.voice_id,
+                            style_instructions=attempt_style,
+                            out_path=attempt_wav,
+                            budget=cost_budget,
+                            cost_log=log.cost_log,
+                            idempotency_key=f"{rid}:{scene.scene_id}:tts:a{attempt}",
+                        )
+                    except BudgetCapExceeded:
+                        if best_candidate is not None:
+                            log.decisions.append(
+                                {
+                                    "stage": "narration",
+                                    "scene_id": scene.scene_id,
+                                    "attempt": attempt,
+                                    "action": "budget_halted_narration_rerecord",
+                                }
+                            )
+                            break
+                        raise
+
+                    attempts_used = attempt
+                    tts_provider_name = tts_res.provider
+                    tts_req_id = tts_res.provider_request_id
+
+                    if live_asr is not None:
+                        try:
+                            asr_res = live_asr.transcribe_words(
+                                tts_res.path,
+                                budget=cost_budget,
+                                cost_log=log.cost_log,
+                                idempotency_key=f"{rid}:{scene.scene_id}:asr:a{attempt}",
+                            )
+                            transcript_text = asr_res.transcript_text
+                            word_timings = asr_res.word_timings or _linear_word_timings(
+                                scene.narration_text, tts_res.duration_s
+                            )
+                            asr_provider_name = asr_res.provider
+                            asr_req_id = asr_res.provider_request_id
+                        except BudgetCapExceeded:
+                            if best_candidate is not None:
+                                log.decisions.append(
+                                    {
+                                        "stage": "narration",
+                                        "scene_id": scene.scene_id,
+                                        "attempt": attempt,
+                                        "action": "budget_halted_asr_rerecord",
+                                    }
+                                )
+                                break
+                            raise
+                    else:
+                        used_linear_asr_fallback = True
+                        word_timings = _linear_word_timings(scene.narration_text, tts_res.duration_s)
+                        transcript_text = scene.narration_text
+
+                    diff = diff_transcript_vs_script(
+                        scene.narration_text,
+                        transcript_text,
+                        style_instructions=style_instructions,
+                    )
+                    rank = (not diff.spoken_style_prompt_detected, diff.match_ratio)
+                    if best_candidate is None or rank >= best_candidate[0]:
+                        best_candidate = (
+                            rank,
+                            tts_res.path,
+                            word_timings,
+                            transcript_text,
+                            tts_res.duration_s,
+                            tts_res.provider_request_id,
+                            asr_req_id,
+                        )
+                    if diff.passed:
+                        break
+                    reason = (
+                        "spoken_style_prompt_detected"
+                        if diff.spoken_style_prompt_detected
+                        else f"transcript_mismatch(ratio={diff.match_ratio:.2f},missing={len(diff.missing_words)})"
+                    )
+                    rerecord_reasons.append(reason)
+                    log.decisions.append(
+                        {
+                            "stage": "narration",
+                            "scene_id": scene.scene_id,
+                            "attempt": attempt,
+                            "action": "rerecord_transcript_mismatch",
+                            "match_ratio": diff.match_ratio,
+                            "missing_words": diff.missing_words[:10],
+                            "spoken_style_prompt_detected": diff.spoken_style_prompt_detected,
+                        }
+                    )
+                    if diff.spoken_style_prompt_detected:
+                        # Drop style instructions on retry so the TTS model cannot speak them aloud.
+                        attempt_style = ""
+
+                assert best_candidate is not None
+                _, raw_wav, word_timings, transcript_text, raw_dur, tts_req_id, asr_req_id = best_candidate
+            else:
+                # Offline/deterministic WAV + word timings fallback
+                raw_wpm = 122.0 if scene.scene_id == "S01" else 148.0  # exercises pace normalization!
+                _, word_timings, raw_dur = synthesize_deterministic_speech_wav(
+                    scene.narration_text,
+                    raw_wav,
+                    wpm=raw_wpm,
+                )
+                # In offline fixture mode cap duration cleanly to spec.target_duration_s scale
+                if spec.offline_fixture:
+                    raw_dur = min(raw_dur, max(1.4, spec.target_duration_s / max(1, len(scenes))))
+                transcript_text = " ".join(w["word"] for w in word_timings)
+
             norm_wav = audio_dir / f"{scene.scene_id}_norm.wav"
             norm_path, scaled_timings, norm_dur, qc = normalize_scene_audio(
                 scene,
@@ -863,6 +1023,12 @@ class AgenticDirectorEngine:
                 norm_wav,
                 style_instructions=style_instructions,
                 raw_duration_s=raw_dur,
+                attempts=attempts_used,
+                rerecord_reasons=rerecord_reasons,
+                tts_provider=tts_provider_name,
+                tts_request_id=tts_req_id,
+                asr_provider=asr_provider_name,
+                asr_request_id=asr_req_id,
             )
             scene.audio_path = str(norm_path)
             scene.word_timings = scaled_timings
@@ -877,7 +1043,7 @@ class AgenticDirectorEngine:
             scene_qcs.append(qc)
         _finish_task(
             "narration",
-            "narrate_and_align_scenes",
+            f"narrate_and_align_scenes:{live_tts.name if live_tts is not None else 'deterministic'}",
             f"Narrated {len(scenes)} scenes on {voice_policy.voice_model} "
             f"({voice_policy.voice_id}); pace & -17 LUFS QC done.",
         )
@@ -1083,6 +1249,40 @@ class AgenticDirectorEngine:
 
         # 9. Master Audio Mix + TV-Range bt709 Publish Master Encode (Fable f & h)
         _start_task("edit")
+        live_music = self._resolve_music_provider(spec)
+        music_fallback_notes: list[str] = []
+
+        def _live_music_bed(act_idx: int, mood: str, bed_dur: float, bed_path: Path) -> dict[str, Any]:
+            assert live_music is not None
+            bed_res = live_music.generate_act_bed(
+                act_idx,
+                mood,
+                bed_dur,
+                bed_path,
+                brief=spec.brief,
+                budget=cost_budget,
+                cost_log=log.cost_log,
+                idempotency_key=f"{rid}:music:act{act_idx}",
+            )
+            if bed_res.fallback_used:
+                music_fallback_notes.append(f"Act {act_idx} music fell back to CC0 ({bed_res.fallback_reason})")
+                log.decisions.append(
+                    {
+                        "stage": "edit",
+                        "action": "music_fallback_cc0",
+                        "act_index": act_idx,
+                        "reason": bed_res.fallback_reason,
+                    }
+                )
+            return {
+                "provider": bed_res.provider,
+                "model": bed_res.model,
+                "provider_request_id": bed_res.provider_request_id,
+                "commercial_license": bed_res.commercial_license,
+                "commercial_allowed": bed_res.commercial_allowed,
+                "fallback_used": bed_res.fallback_used,
+            }
+
         master_wav, audio_report = mix_master_audio(
             scene_wavs,
             output_dir / "audio" / "master_mix.wav",
@@ -1092,8 +1292,16 @@ class AgenticDirectorEngine:
             voice_is_stock=True,
             single_model_consistent=voice_policy.is_consistent,
             scene_qcs=scene_qcs,
+            music_bed_fn=_live_music_bed if live_music is not None else None,
+            include_music=(spec.music_mode != "off"),
         )
         log.audio_qc = audio_report
+        if live_music is not None:
+            log.ops_notes.append(
+                f"Music mode={spec.music_mode} via {live_music.name} ({len(audio_report.act_music_beds)} act beds)."
+            )
+        for note in music_fallback_notes:
+            log.ops_notes.append(note)
 
         ordered_clips = [scene_clips[s.scene_id] for s in scenes]
         master_mp4, master_probe = encode_publish_master(
@@ -1189,6 +1397,14 @@ class AgenticDirectorEngine:
         if any(c.paywalled_note for c in factcheck.claims):
             log.not_verified.append(
                 "One or more cited academic papers were paywalled and verified via secondary summaries."
+            )
+        if any(c.verdict == "unverified" for c in factcheck.claims):
+            log.not_verified.append(
+                "One or more claims could not be verified against fetched primary sources and were flagged unverified."
+            )
+        if used_linear_asr_fallback:
+            log.not_verified.append(
+                "Whisper ASR was unavailable for live narration; word timestamps were estimated linearly."
             )
         _finish_task(
             "publish_kit", "build_publish_kit", f"Wrote publish kit (description {kit.description_chars} chars)."

@@ -16,16 +16,19 @@ Brief + Format (16:9 | 9:16) + Channel/Style + Budget Cap
    ├─ Dynamic Task List written & tracked by Director model (VS_AGENTIC_DIRECTOR_MODEL, default anthropic/claude-opus-5.5)
    ├─ Topic Gate (Fable a): evergreen + verifiable + no living-person likeness + knowledge-cutoff gate
    ├─ Beat Sheet + Style Frame Lock (one consistent palette, typography, lighting & seed per video/channel)
-   ├─ Independent Fact-Check BEFORE Narration (Fable b): claims -> web verifier -> URL + excerpt -> pre-TTS script rewrites
+   ├─ Independent Fact-Check BEFORE Narration (src/video_studio/agentic_director/factcheck.py, Fable b):
+   │    • Live `IndependentFactChecker` gathers real evidence via `video_studio.research` (OpenAlex, Crossref, VS-12-005 SSRF-safe `ApprovedWebPageAdapter`)
+   │    • Independent OpenRouter LLM verifier on the app key produces per-claim verdict + grounded URL + excerpt, rejects hallucinated URLs, and rewrites beats BEFORE narration
    ├─ Storyboard & Media Policy (Fable c):
    │    • Code-drawn data graphics = backbone (charts, maps, counters, kinetic type; on-screen Source line)
    │    • AI illustrations/video = generic scenes ONLY, always tagged "ILLUSTRATION · AI-GENERATED"
    │    • Real people = public-domain / cleared licensed media ONLY (AI generation blocked)
-   ├─ Per-Scene Narration & Audio QC (Fable d, e, f, j):
+   ├─ Per-Scene Live Narration & Audio QC (src/video_studio/agentic_director/live_audio.py + audio_qc.py, Fable d, e, f, j):
    │    • Stock synthetic voices ONLY (marketplace real-person clones blocked)
-   │    • Single consistent TTS model for the whole video (defaults to paid fal-ai/gemini-tts, avoiding free-tier 10/day quota)
-   │    • Whisper word timestamps + transcript-vs-script diff (catches skipped lines & TTS speaking style prompts aloud)
+   │    • Single consistent TTS model for the whole video: paid `fal-ai/gemini-tts:gemini-2.5-pro-tts` default (`style_instructions` sent in its own field, never spoken), or existing Fish Audio (`fish_audio:s2-pro`), Deepgram Aura (`deepgram:aura-2-thalia-en`), and paid Gemini (`gemini:gemini-2.5-pro-tts`) providers; unwraps double-wrapped WAVs
+   │    • Whisper word timestamps (`fal-ai/whisper` or existing local `video_studio.align.WhisperAligner`) + transcript-vs-script diff triggering bounded rerecording on skipped words or leaked style prompts
    │    • Per-scene pace normalize (132–158 wpm, max ±13% pitch-preserving stretch) with rescaled word timestamps + -17 LUFS
+   │    • Every paid TTS, ASR, music, and fact-check call reserved/settled in `CostBudget` with `provider_request_id`
    ├─ Swappable Premium Generators (src/video_studio/agentic_director/providers.py):
    │    • Higgsfield (`HIGGSFIELD_API_KEY_ID` / `HIGGSFIELD_API_KEY_SECRET`): Nano Banana Pro + Seedance i2v
    │    • fal.ai (`FAL_KEY` / `VS_FAL_API_KEY`): Nano Banana Pro, Seedance i2v, Gemini 2.5 Pro TTS, Whisper, ElevenLabs Music
@@ -44,8 +47,8 @@ Brief + Format (16:9 | 9:16) + Channel/Style + Budget Cap
    │    • Detects defects (overlaps, clipped_labels, wrapped_headlines, unreadable_text_on_bright_art)
    │    • Triggers bounded `refine_scene` -> `write_motion_code` / prompt rewrite + re-render (up to 3 passes, budget-aware)
    ├─ Multi-Act Audio Mix & Publish Master (Fable f, h):
-   │    • VO chain (HPF + compression + presence EQ) + distinct music bed per story act + side-chain ducking + `apad`
-   │    • Procedural zero-license SFX (sub boom on reveals, ticks, whooshes) + loudnorm -14.0 LUFS / -1.2 dBTP
+   │    • Distinct act-based music beds via paid `fal-ai/elevenlabs/music` (commercial license recorded) with bundled CC0 1.0 (`ambient-pulse.m4a`) fallback (`--music auto|fal|cc0|off`)
+   │    • VO chain (HPF + compression + presence EQ) + side-chain ducking + `apad` + procedural zero-license SFX -> loudnorm -14.0 LUFS / -1.2 dBTP via the unified `video_studio.audio_polish` mix path
    │    • Publish master: H.264 High@4.2, `yuv420p`, TV range (`color_range=tv`), `bt709` tags, CRF 18, `+faststart`
    │    • Strict `ffprobe` gate REJECTS full-range (`yuvj420p` / `pc`) masters; `blackdetect` verifies 0 black frames
    ├─ Whole-Video Review (60-frame `overview.jpg` + full transcript)
@@ -75,7 +78,8 @@ All routes require tenant authentication (`Authorization: Bearer <api-key>`) and
 
 ```bash
 video-studio director run "Why the U.S. House has been frozen at 435 seats since 1929" \
-  --format 16:9 --duration 300 --style "Editorial Engraving" --budget 10 --json
+  --format 16:9 --duration 300 --style "Editorial Engraving" --budget 10 \
+  --voice-model fal-ai/gemini-tts:gemini-2.5-pro-tts --voice Charon --music auto --json
 
 video-studio director list --status awaiting_approval --json
 video-studio director status <run_id> --events --json
@@ -118,7 +122,9 @@ Run the engine directly against real providers without starting the HTTP server:
 ```bash
 uv run python scripts/director_live_run.py \
   --brief "Why the U.S. House has been frozen at 435 seats since 1929" \
-  --format 16:9 --duration 180 --budget 15 --out-dir ./var/director-live-run
+  --format 16:9 --duration 180 --budget 15 \
+  --voice-model fal-ai/gemini-tts:gemini-2.5-pro-tts --voice Charon --music auto \
+  --out-dir ./var/director-live-run
 ```
 | `VS_HIGGSFIELD_API_KEY_ID` / `HIGGSFIELD_API_KEY_ID` | `""` | Higgsfield API key ID (Nano Banana, Seedance) |
 | `VS_HIGGSFIELD_API_KEY_SECRET` / `HIGGSFIELD_API_KEY_SECRET` | `""` | Higgsfield API secret |

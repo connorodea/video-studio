@@ -264,6 +264,45 @@ def _make_full_openrouter_mock(*, fail_s01_pass1: bool = True) -> tuple[httpx.Cl
                 cost=0.015,
             )
 
+        if schema_name == "director_factcheck":
+            return _or_response(
+                {
+                    "claims": [
+                        {
+                            "claim_id": "C01",
+                            "beat_id": "B01",
+                            "claim_text": (
+                                "In 1929 Congress froze the House at 435 seats, "
+                                "making districts the highest in the world."
+                            ),
+                            "verdict": "partly",
+                            "source_url": "https://openalex.org/W4351929",
+                            "source_title": "Reapportionment Act of 1929 and Representation Ratios",
+                            "excerpt": (
+                                "The Permanent Apportionment Act of 1929 fixed the House at 435 seats; "
+                                "U.S. districts are the largest among major democracies except India."
+                            ),
+                            "script_rewrite": (
+                                "In 1929 Congress froze the House at 435 seats, "
+                                "making districts the largest among major democracies except India."
+                            ),
+                        },
+                        {
+                            "claim_id": "C02",
+                            "beat_id": "B02",
+                            "claim_text": "After the 1920 census, lawmakers stalled for nearly a decade.",
+                            "verdict": "true",
+                            "source_url": "https://openalex.org/W4351929",
+                            "source_title": "Reapportionment Act of 1929 and Representation Ratios",
+                            "excerpt": "Following the 1920 Census, Congress failed to reapportion until 1929.",
+                            "script_rewrite": None,
+                        },
+                    ]
+                },
+                req_id=rid,
+                cost=0.01,
+            )
+
         if schema_name == "director_whole_video_review":
             return _or_response(
                 {
@@ -749,6 +788,30 @@ def _load_live_script():
 def test_director_live_run_script_in_process_with_mock_transport_and_fake_chromium(tmp_path: Path, capsys):
     mod = _load_live_script()
     http, calls = _make_full_openrouter_mock(fail_s01_pass1=False)
+
+    def _research_handler(req: httpx.Request) -> httpx.Response:
+        if "openalex.org" in req.url.host:
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "id": "https://openalex.org/W4351929",
+                            "display_name": "Reapportionment Act of 1929 and Representation Ratios",
+                            "publication_year": 2021,
+                            "type": "article",
+                            "abstract": (
+                                "The Permanent Apportionment Act of 1929 fixed the House at 435 seats; "
+                                "following the 1920 Census, Congress failed to reapportion until 1929, "
+                                "leaving U.S. districts the largest among major democracies except India."
+                            ),
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(200, json={"message": {"items": []}})
+
+    research_http = httpx.Client(transport=httpx.MockTransport(_research_handler))
     out_dir = tmp_path / "script_out"
     settings = Settings(
         _env_file=None,
@@ -774,6 +837,7 @@ def test_director_live_run_script_in_process_with_mock_transport_and_fake_chromi
         ],
         settings=settings,
         http_client=http,
+        research_http_client=research_http,
         media_provider=OfflineFixtureMediaProvider(simulated_cost_usd=0.05),
         chromium_capture_fn=_fake_chromium_capture,
     )
