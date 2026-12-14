@@ -517,22 +517,24 @@ def test_mixed_cancel_retries_file_cleanup_before_releasing_storage(client, owne
     assert not original.exists()
 
 
-@needs_ffmpeg
 def _only_this_import_reclaimable(job_id) -> None:
     """expire_waiting_uploads reclaims 25 terminal imports of every tenant per pass, and the shard database is shared:
-    retire earlier tests' terminal imports so this job cannot fall outside the batch."""
+    retire earlier tests' reclaimable imports (only those the sweep could pick) so this job stays inside the batch."""
     with session_scope() as db:
         db.execute(
             update(Job)
             .where(
                 Job.kind == "studio_import",
                 Job.status.in_((JobStatus.CANCELLED, JobStatus.FAILED)),
+                Job.options["_composition_digest"].as_string().is_not(None),
+                Job.options["_direct_artifact"].as_string().is_not(None),
                 Job.id != job_id,
             )
             .values(status=JobStatus.SUCCEEDED)
         )
 
 
+@needs_ffmpeg
 def test_terminal_mixed_job_without_cleanup_marker_reclaims_every_reserved_path(client, owned, sources, monkeypatch):
     from video_studio import direct_upload
     from video_studio.db import UploadStatus

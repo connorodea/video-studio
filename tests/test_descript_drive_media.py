@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from PIL import Image
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from tests.upload_fixtures import needs_ffmpeg
 from video_studio import worker
@@ -275,6 +275,13 @@ def test_mixed_signed_put_integrity_and_expiry(client, setup, monkeypatch):
     # The sweep closes only the missing artifact; accepted files and URL sources still complete.
     with session_scope() as db:
         db.get_one(Job, jid).created_at = utcnow() - timedelta(hours=4)
+        # requeue_lost expires 100 waiting Drive jobs of every tenant per pass, and the shard database is shared: make
+        # earlier tests' waiting jobs too young to be picked, so this job stays inside the batch.
+        db.execute(
+            update(Job)
+            .where(Job.kind == drive_import.KIND, Job.stage == drive_import.WAIT, Job.id != jid)
+            .values(created_at=utcnow())
+        )
     assert jid in requeue_lost(lost_after_s=0)
     assert run(jid) == JobStatus.SUCCEEDED
     result = client.get(f"{JOBS}/{jid}", headers=auth).json()["result"]

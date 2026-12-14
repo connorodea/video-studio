@@ -356,9 +356,13 @@ def test_recovered_delivery_cancels_only_after_live_run_confirms(client, make_te
         db.get_one(AgentRun, run_id).resumed_at = utcnow() - timedelta(hours=1)
         # recover_deliveries takes the oldest 100 stranded runs of every tenant, and the shard database is shared:
         # close earlier tests' open runs so this one cannot fall outside the batch.
+        from video_studio.db import TERMINAL
+        from video_studio.studio import agent_job
+
+        eligible = select(Job.agent_run_id).where(Job.kind == agent_job.KIND, Job.status.in_(TERMINAL))
         db.execute(
             update(AgentRun)
-            .where(AgentRun.id != run_id, AgentRun.status.in_(("queued", "running")))
+            .where(AgentRun.id.in_(eligible), AgentRun.id != run_id, AgentRun.status.in_(("queued", "running")))
             .values(status="failed")
         )
     from video_studio.studio.agent_job import recover_deliveries
