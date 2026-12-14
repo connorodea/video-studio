@@ -591,3 +591,16 @@ the model to send that caption's present words.
 | `GET /v1/analytics/retention/timeline/{snapshot_id}` | `get_retention_timeline_snapshot` | |
 | `GET /v1/analytics/retention/timeline/jobs/{job_id}` | `get_job_retention_timeline` | |
 | `DELETE /v1/analytics/retention/timeline/{snapshot_id}` | none | Deleting a stored retention timeline snapshot is driven via the CLI (`retention-timeline delete --yes`), GraphQL, and MCP (`delete_retention_timeline_snapshot`). |
+| `POST /v1/auth/magic-link/request` | none | Self-serve passwordless email login request belongs to the web auth flow, never an editing agent tool. |
+| `POST /v1/auth/magic-link/verify` | none | Redeeming a single-use magic-link login token sets a browser session cookie and belongs to the web auth flow. |
+| `POST /v1/auth/welcome/exchange` | none | Exchanging a completed Polar checkout session for a first-run browser session belongs to the web onboarding funnel. |
+| `POST /v1/billing/public-checkout` | none | Starting a public Polar checkout session belongs to the web pricing funnel, never an editing agent tool. |
+| `POST /v1/billing/polar/webhook` | none | Inbound signed Polar Standard Webhook endpoint called by Polar, never an agent tool. |
+| `PUT /v1/intel/format-envelopes/{format_name}` | none | Configuring format cost envelopes for opportunity ranking is driven via the CLI (`opportunities envelopes set`), GraphQL, and MCP (`upsert_format_envelope`). |
+| `GET /v1/intel/format-envelopes` | none | Listing tenant format cost envelopes is exposed via the CLI (`opportunities envelopes list`), GraphQL, and MCP (`list_format_envelopes`). |
+| `GET /v1/intel/format-envelopes/{format_name}` | none | Inspecting one format cost envelope is exposed via the CLI (`opportunities envelopes show`), GraphQL, and MCP (`get_format_envelope`). |
+| `DELETE /v1/intel/format-envelopes/{format_name}` | none | Deleting a format cost envelope is driven via the CLI (`opportunities envelopes delete --yes`), GraphQL, and MCP (`delete_format_envelope`). |
+| `POST /v1/intel/opportunities/rank` | none | Running the opportunity ranker is driven via the CLI (`opportunities rank`), GraphQL, and MCP (`rank_opportunities`). |
+| `GET /v1/intel/opportunities` | none | Listing saved opportunity ranking reports is exposed via the CLI (`opportunities list`), GraphQL, and MCP (`list_opportunity_reports`). |
+| `GET /v1/intel/opportunities/{report_id}` | none | Inspecting one opportunity ranking report is exposed via the CLI (`opportunities show`), GraphQL, and MCP (`get_opportunity_report`). |
+| `DELETE /v1/intel/opportunities/{report_id}` | none | Deleting a saved opportunity ranking report is driven via the CLI (`opportunities delete --yes`), GraphQL, and MCP (`delete_opportunity_report`). |

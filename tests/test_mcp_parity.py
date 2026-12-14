@@ -1074,6 +1074,9 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ),
         ("get_voice_change", {}, "run_id"),
         ("delete_voice_change", {}, "run_id"),
+        ("get_researched_script", {}, "run_id"),
+        ("delete_researched_script", {}, "run_id"),
+        ("render_researched_script", {}, "run_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.
