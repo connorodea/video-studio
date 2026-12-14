@@ -286,6 +286,14 @@ INTEL_TOOLS = {
     "delete_outlier_report",
     "inspect_reference_video",
     "get_research_quota",
+    "upsert_format_envelope",
+    "list_format_envelopes",
+    "get_format_envelope",
+    "delete_format_envelope",
+    "rank_opportunities",
+    "list_opportunity_reports",
+    "get_opportunity_report",
+    "delete_opportunity_report",
 }
 TOOLS = (
     VIDEO_TOOLS

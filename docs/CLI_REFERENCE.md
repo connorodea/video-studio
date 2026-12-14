@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **542** `video-studio` commands.
+Auto-generated reference for all **550** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -107,6 +107,7 @@ Global flags work both before and after any subcommand.
 | [`menu`](#menu) | 1 | Open the interactive full-screen app (the default with no command) |
 | [`model3d`](#model3d) | 3 | 3D modeling with Sculta (eval) and Three.js camera shots (shot) |
 | [`motion-graphics`](#motion-graphics) | 11 | Create, preview, and render animated text & diagram motion-graphics scenes |
+| [`opportunities`](#opportunities) | 8 | Rank video opportunities by outlier score, competition, seasonality, and format cost envelopes |
 | [`pilot`](#pilot) | 1 | [server] Render a channel pilot short from a brief and keep a verified package (docs/PILOTS.md) |
 | [`pilot-register`](#pilot-register) | 1 | [server] Register a verified pilot package as a job and a publication awaiting review |
 | [`post-analytics`](#post-analytics) | 6 | Pull YouTube, TikTok, and Instagram post metrics into A/B experiments and stats |
@@ -4865,6 +4866,114 @@ video-studio motion-graphics validate <spec> --json
 | Argument | Type | Required | Default | Choices | Help |
 |---|---|---|---|---|---|
 | `spec` | `string` | yes | — | — | Path to spec JSON file, inline JSON object, or '-' for stdin |
+
+
+## opportunities
+
+Rank video opportunities by outlier score, competition, seasonality, and format cost envelopes
+
+### `video-studio opportunities delete`
+
+Delete one saved opportunity ranking report (DELETE /v1/intel/opportunities/{id})
+
+```bash
+video-studio opportunities delete <report-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `REPORT_ID` | `string` | yes | — | — | opportunity report UUID |
+| `--yes` | `boolean` | no | `false` | — | skip interactive confirmation |
+
+### `video-studio opportunities envelopes delete`
+
+Delete one format cost envelope (DELETE /v1/intel/format-envelopes/{format})
+
+```bash
+video-studio opportunities envelopes delete <format> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `FORMAT` | `string` | yes | — | — | format identifier |
+| `--yes` | `boolean` | no | `false` | — | skip interactive confirmation |
+
+### `video-studio opportunities envelopes list`
+
+List declared format cost envelopes (GET /v1/intel/format-envelopes)
+
+```bash
+video-studio opportunities envelopes list --json
+```
+
+No command-specific arguments.
+
+### `video-studio opportunities envelopes set`
+
+Declare or update a format cost envelope (PUT /v1/intel/format-envelopes/{format})
+
+```bash
+video-studio opportunities envelopes set <format> --prog-min 1.0 --prog-max 1.0 --gen-min 1.0 --gen-max 1.0 --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `FORMAT` | `string` | yes | — | — | format identifier (e.g. illustrated-explainer) |
+| `--prog-min` | `number` | yes | — | — | minimum programmatic cost (USD) |
+| `--prog-max` | `number` | yes | — | — | maximum programmatic cost (USD) |
+| `--gen-min` | `number` | yes | — | — | minimum generative cost (USD) |
+| `--gen-max` | `number` | yes | — | — | maximum generative cost (USD) |
+| `--preferred-mode` | `string` | no | — | `programmatic`, `generative`, `hybrid` | optional preferred production mode |
+| `--max-budget` | `number` | no | — | — | optional per-video budget ceiling |
+
+### `video-studio opportunities envelopes show`
+
+Inspect one format cost envelope (GET /v1/intel/format-envelopes/{format})
+
+```bash
+video-studio opportunities envelopes show <format> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `FORMAT` | `string` | yes | — | — | format identifier |
+
+### `video-studio opportunities list`
+
+List saved opportunity ranking reports (GET /v1/intel/opportunities)
+
+```bash
+video-studio opportunities list --json
+```
+
+No command-specific arguments.
+
+### `video-studio opportunities rank`
+
+Score and rank candidates from a JSON payload (POST /v1/intel/opportunities/rank)
+
+```bash
+video-studio opportunities rank --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--input` | `string` | no | — | — | path to JSON ranking payload file |
+| `--input-stdin` | `boolean` | no | `false` | — | read JSON ranking payload from stdin |
+| `--channel-id` | `string` | no | — | — | optional tenant channel profile UUID for default audience |
+| `--use-offline-provider` | `boolean` | no | `false` | — | fill missing demand series / comparable videos with the deterministic offline hash provider |
+
+### `video-studio opportunities show`
+
+Inspect one saved opportunity ranking report (GET /v1/intel/opportunities/{id})
+
+```bash
+video-studio opportunities show <report-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `REPORT_ID` | `string` | yes | — | — | opportunity report UUID |
 
 
 ## pilot

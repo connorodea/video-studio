@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **338 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **346 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -550,6 +550,14 @@ The server registers **338 tools** (expanded from the original 46). Every REST r
 | `DELETE /v1/intel/outliers/{report_id}` | `delete_outlier_report` | Covered |
 | `GET /v1/intel/reference` | `inspect_reference_video` | Covered |
 | `GET /v1/intel/quota` | `get_research_quota` | Covered |
+| `PUT /v1/intel/format-envelopes/{format_name}` | `upsert_format_envelope` | Covered |
+| `GET /v1/intel/format-envelopes` | `list_format_envelopes` | Covered |
+| `GET /v1/intel/format-envelopes/{format_name}` | `get_format_envelope` | Covered |
+| `DELETE /v1/intel/format-envelopes/{format_name}` | `delete_format_envelope` | Covered |
+| `POST /v1/intel/opportunities/rank` | `rank_opportunities` | Covered |
+| `GET /v1/intel/opportunities` | `list_opportunity_reports` | Covered |
+| `GET /v1/intel/opportunities/{report_id}` | `get_opportunity_report` | Covered |
+| `DELETE /v1/intel/opportunities/{report_id}` | `delete_opportunity_report` | Covered |
 
 ### Intentionally Excluded Routes
 

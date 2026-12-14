@@ -2022,3 +2022,24 @@ video-studio intel youtube-key clear --yes --json
 - Every command calls the live HTTP API via `Client` (no local DB shortcuts), supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits with semantic non-zero codes on error.
 - Every suggested topic includes explicit `source` attribution (`provider`, `license_type`, `video_id`, `video_url`, `channel_title`, `views`, `outlier_score`, `views_per_sub`).
 - Saved trend and outlier reports are strictly tenant-isolated (another tenant's key receives `404` / exit code `4`) and expire after 30 days per YouTube API Services policy.
+
+## Opportunity ranker & format cost envelopes (`video-studio opportunities`)
+
+Rank candidate video opportunities against comparable videos (same format, age bucket, and channel scale), stored search-demand series (competition and seasonality), and declared programmatic/generative format cost envelopes over `/v1/intel/format-envelopes` and `/v1/intel/opportunities`:
+
+```bash
+video-studio opportunities envelopes set illustrated-explainer --prog-min 5 --prog-max 25 --gen-min 40 --gen-max 120 --preferred-mode programmatic --max-budget 100 --json
+video-studio opportunities envelopes list --json
+video-studio opportunities envelopes show illustrated-explainer --json
+video-studio opportunities envelopes delete illustrated-explainer --yes --json
+
+video-studio opportunities rank --input ./candidates.json [--channel-id <uuid>] [--use-offline-provider] --json
+cat ./candidates.json | video-studio opportunities rank --input-stdin --json
+video-studio opportunities list --json
+video-studio opportunities show <report_id> --json
+video-studio opportunities delete <report_id> --yes --json
+```
+
+- Every command calls the live HTTP API via `Client` (no local DB shortcuts), supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / non-TTY is active, and exits non-zero on error.
+- Candidates whose format declares no cost envelope are returned under `unranked` with `reason: "format declares no cost envelope"`, never defaulted.
+- All format envelopes and opportunity ranking reports are strictly tenant-isolated (`404` / exit code `4` across tenants).

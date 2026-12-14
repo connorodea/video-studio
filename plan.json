@@ -3111,14 +3111,18 @@
       "id": "VS-15-008",
       "title": "Opportunity ranker: outlier score, competition, seasonality, production suitability and ranked-opportunity record",
       "phase": "P12",
-      "status": "Backlog",
+      "status": "In Review",
       "dependencies": [
         "VS-09-011"
       ],
       "todoist_id": "",
       "linear_id": "",
       "needs_decision": false,
-      "evidence": [],
+      "evidence": [
+        "2026-12-13 feat/p2-vs-15-008: implemented opportunity ranker reusing intel/cohort.py (DEFAULT_CHANNEL_SCALE_BANDS, channel_scale_bucket, comparable_outlier_stats) and intel/topic_demand.py (seasonality_metrics), plus intel/opportunities.py (FormatCostEnvelope, OfflineOpportunityProvider hash-keyed determinism, production suitability leaving formats without a declared cost envelope unranked, strict RankedOpportunityRecord schema with extra='forbid' requiring topic, audience, original_angle, comparable_evidence_ids, estimated_effort, format, confidence with basis, and rationale).",
+        "2026-12-13 feat/p2-vs-15-008: wired tenant-isolated REST (/v1/intel/format-envelopes*, /v1/intel/opportunities*), GraphQL (gql/intel.py + docs/graphql/schema.graphql), HTTP Client (client.py), CLI group (cli_opportunities.py: video-studio opportunities envelopes|rank|list|show|delete with --json and Whop-style help + docs/CLI_REFERENCE.md), MCP server (8 tools, 346 total in docs/MCP.md + tests/test_mcp_server.py + tests/test_mcp_parity.py), docs/INTEL.md, docs/API.md, docs/CLI.md, and src/video_studio/llms.py.",
+        "2026-12-13 verification (VS_GATE_REMOTE=0 VS_ENV_FILE=/dev/null): ruff check + ruff format --check clean; alembic upgrade head + alembic check clean (single head, No new upgrade operations detected); unit/API/CLI/GraphQL/MCP/docs/migration/security suites passing with positive and negative tests for all 5 acceptance criteria and strict 404 cross-tenant isolation."
+      ],
       "acceptance": [
         "Outlier score is video views divided by the median views of comparable videos (same format, age bucket and channel scale); the score, the median and the comparable count n are stored with each candidate",
         "Competition and seasonality are computed from stored inputs (a demand series and comparable-video counts); the offline provider gives identical output for identical input hashes, asserted by a test",

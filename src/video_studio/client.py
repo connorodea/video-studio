@@ -4277,3 +4277,75 @@ class Client:
         r = self.http.put("/v1/intel/youtube-key", json={"api_key": api_key})
         if r.is_error:
             self._check(r)
+
+    def intel_format_envelope_upsert(
+        self,
+        format_name: str,
+        *,
+        programmatic_min_usd: float,
+        programmatic_max_usd: float,
+        generative_min_usd: float,
+        generative_max_usd: float,
+        preferred_mode: str | None = None,
+        max_budget_usd: float | None = None,
+    ) -> dict:
+        """Create or update a format cost envelope (PUT /v1/intel/format-envelopes/{format_name})."""
+        body: dict[str, object] = {
+            "programmatic_min_usd": programmatic_min_usd,
+            "programmatic_max_usd": programmatic_max_usd,
+            "generative_min_usd": generative_min_usd,
+            "generative_max_usd": generative_max_usd,
+        }
+        if preferred_mode is not None:
+            body["preferred_mode"] = preferred_mode
+        if max_budget_usd is not None:
+            body["max_budget_usd"] = max_budget_usd
+        return self._check(self.http.put(f"/v1/intel/format-envelopes/{quote(str(format_name), safe='')}", json=body))
+
+    def intel_format_envelopes_list(self) -> list[dict]:
+        """List declared format cost envelopes for this tenant (GET /v1/intel/format-envelopes)."""
+        return self._check(self._get("/v1/intel/format-envelopes"))
+
+    def intel_format_envelope_get(self, format_name: str) -> dict:
+        """Inspect one format cost envelope (GET /v1/intel/format-envelopes/{format_name})."""
+        return self._check(self._get(f"/v1/intel/format-envelopes/{quote(str(format_name), safe='')}"))
+
+    def intel_format_envelope_delete(self, format_name: str) -> None:
+        """Delete one format cost envelope (DELETE /v1/intel/format-envelopes/{format_name})."""
+        r = self.http.delete(f"/v1/intel/format-envelopes/{quote(str(format_name), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def intel_opportunities_rank(
+        self,
+        candidates: list[dict],
+        *,
+        comparable_videos: list[dict] | None = None,
+        format_envelopes: list[dict] | None = None,
+        channel_id: str | None = None,
+        use_offline_provider: bool = False,
+    ) -> dict:
+        """Rank opportunity candidates against comparable videos, demand, and format envelopes."""
+        body: dict[str, object] = {
+            "candidates": list(candidates),
+            "comparable_videos": list(comparable_videos or []),
+            "format_envelopes": list(format_envelopes or []),
+            "use_offline_provider": bool(use_offline_provider),
+        }
+        if channel_id is not None:
+            body["channel_id"] = str(channel_id)
+        return self._check(self.http.post("/v1/intel/opportunities/rank", json=body))
+
+    def intel_opportunities_list(self) -> list[dict]:
+        """List saved opportunity ranking reports for this tenant (GET /v1/intel/opportunities)."""
+        return self._check(self._get("/v1/intel/opportunities"))
+
+    def intel_opportunities_get(self, report_id: str) -> dict:
+        """Inspect one saved opportunity ranking report (GET /v1/intel/opportunities/{report_id})."""
+        return self._check(self._get(f"/v1/intel/opportunities/{quote(str(report_id), safe='')}"))
+
+    def intel_opportunities_delete(self, report_id: str) -> None:
+        """Delete one saved opportunity ranking report (DELETE /v1/intel/opportunities/{report_id})."""
+        r = self.http.delete(f"/v1/intel/opportunities/{quote(str(report_id), safe='')}")
+        if r.is_error:
+            self._check(r)

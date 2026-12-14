@@ -60,6 +60,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "research": "CREATE",
     "sources": "CREATE",
     "intel": "CREATE",
+    "opportunities": "CREATE",
     "scout": "CREATE",
     "commissioning": "CREATE",
     "production": "CREATE",

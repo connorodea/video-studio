@@ -941,6 +941,24 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("delete_trend_report", {}, "report_id"),
         ("get_outlier_report", {}, "report_id"),
         ("delete_outlier_report", {}, "report_id"),
+        (
+            "rank_opportunities",
+            {
+                "candidates": [
+                    {
+                        "topic": "x",
+                        "original_angle": "y",
+                        "format": "f",
+                        "views": 1,
+                        "age_days": 1,
+                        "channel_subscribers": 100,
+                    }
+                ]
+            },
+            "channel_id",
+        ),
+        ("get_opportunity_report", {}, "report_id"),
+        ("delete_opportunity_report", {}, "report_id"),
         # Multi-speaker dialogues (VS-10-011)
         ("get_dialogue", {}, "dialogue_id"),
         ("update_dialogue", {"title": "Updated"}, "dialogue_id"),

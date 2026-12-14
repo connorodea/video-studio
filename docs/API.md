@@ -4330,3 +4330,51 @@ Responses: `200` — `ResearchQuota`; `401` — unauthorized.
 Store a tenant-owned YouTube Data API v3 key (sealed at rest with AES-256-GCM bound to the tenant UUID), or pass `{"api_key": null}` to clear it. The key is never returned or logged.
 
 Responses: `204` — stored or cleared; `401` — unauthorized; `422` — invalid key format; `503` — key could not be sealed.
+
+### `PUT /v1/intel/format-envelopes/{format_name}`
+
+Declare or update the programmatic and generative cost envelope for one production format (`programmatic_min_usd`, `programmatic_max_usd`, `generative_min_usd`, `generative_max_usd`, optional `preferred_mode`, optional `max_budget_usd`), scoped strictly to the authenticated tenant.
+
+Responses: `200` — `FormatCostEnvelope`; `401` — unauthorized; `422` — invalid format name or inverted cost bounds.
+
+### `GET /v1/intel/format-envelopes`
+
+List all declared format cost envelopes belonging to the authenticated tenant.
+
+Responses: `200` — array of `FormatCostEnvelope`; `401` — unauthorized.
+
+### `GET /v1/intel/format-envelopes/{format_name}`
+
+Inspect one declared format cost envelope belonging to the authenticated tenant.
+
+Responses: `200` — `FormatCostEnvelope`; `401` — unauthorized; `404` — envelope not found or belongs to another tenant; `422` — invalid format name.
+
+### `DELETE /v1/intel/format-envelopes/{format_name}`
+
+Delete one declared format cost envelope belonging to the authenticated tenant.
+
+Responses: `204` — deleted; `401` — unauthorized; `404` — envelope not found or belongs to another tenant; `422` — invalid format name.
+
+### `POST /v1/intel/opportunities/rank`
+
+Score and rank candidate video opportunities using comparable outlier score (`views / median(comparable views)` matched by format, age bucket, and channel scale), competition and seasonality from stored demand series and comparable counts (or the deterministic hash-keyed offline provider when `use_offline_provider: true`), and production suitability against the format's declared cost envelope. Candidates whose format declares no cost envelope are left unranked rather than defaulted. Persists the report under the authenticated tenant for 30 days.
+
+Responses: `201` — `OpportunityReportOut`; `401` — unauthorized; `404` — `channel_id` not found or belongs to another tenant; `422` — invalid request body.
+
+### `GET /v1/intel/opportunities`
+
+List saved opportunity ranking reports for the authenticated tenant (newest first, 30-day retention).
+
+Responses: `200` — array of `OpportunityReportSummary`; `401` — unauthorized.
+
+### `GET /v1/intel/opportunities/{report_id}`
+
+Inspect one saved opportunity ranking report belonging to the authenticated tenant.
+
+Responses: `200` — `OpportunityReportOut`; `401` — unauthorized; `404` — report not found, expired, or belongs to another tenant; `422` — invalid UUID.
+
+### `DELETE /v1/intel/opportunities/{report_id}`
+
+Delete one saved opportunity ranking report belonging to the authenticated tenant.
+
+Responses: `204` — deleted; `401` — unauthorized; `404` — report not found or belongs to another tenant; `422` — invalid UUID.

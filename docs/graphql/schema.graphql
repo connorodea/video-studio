@@ -254,11 +254,29 @@ type ClaudeCosts {
   cacheReadTokens: Int!
 }
 
+input ComparableVideoInput {
+  videoId: String!
+  format: String!
+  views: Int!
+  ageDays: Float = null
+  ageBucket: String = null
+  channelSubscribers: Int = null
+  channelScale: String = null
+  title: String! = ""
+  channelId: String = null
+}
+
 """Date (isoformat)"""
 scalar Date
 
 """Date with time (isoformat)"""
 scalar DateTime
+
+input DemandPointInput {
+  date: String!
+  value: Float!
+  partial: Boolean! = false
+}
 
 type DialogueScript {
   id: UUID!
@@ -303,6 +321,16 @@ type DialogueTurnItem {
   sourceIds: [String!]!
 }
 
+type EstimatedEffort {
+  productionMode: String!
+  effortTier: String!
+  estimatedProgrammaticCostUsd: Float!
+  estimatedGenerativeCostUsd: Float!
+  estimatedTotalCostUsd: Float!
+  estimatedHours: Float
+  summary: String!
+}
+
 type ExperimentPublicationBinding {
   publicationId: String!
   experimentId: String!
@@ -332,6 +360,27 @@ type ExportCapabilities {
   maxUploadSeconds: Int!
   monthlyRenderSeconds: Int!
   presets: JSON!
+}
+
+type FormatCostEnvelope {
+  format: String!
+  programmaticMinUsd: Float!
+  programmaticMaxUsd: Float!
+  generativeMinUsd: Float!
+  generativeMaxUsd: Float!
+  preferredMode: String
+  maxBudgetUsd: Float
+  updatedAt: DateTime
+}
+
+input FormatCostEnvelopeInput {
+  format: String!
+  programmaticMinUsd: Float!
+  programmaticMaxUsd: Float!
+  generativeMinUsd: Float!
+  generativeMaxUsd: Float!
+  preferredMode: String = null
+  maxBudgetUsd: Float = null
 }
 
 """
@@ -465,6 +514,10 @@ type Mutation {
   deleteTrendReport(id: UUID!): Boolean!
   discoverOutliers(queries: [String!]!, perQuery: Int! = 25, minViews: Int! = 100000, shorts: String! = "include"): OutlierReport!
   deleteOutlierReport(id: UUID!): Boolean!
+  upsertFormatEnvelope(format: String!, programmaticMinUsd: Float!, programmaticMaxUsd: Float!, generativeMinUsd: Float!, generativeMaxUsd: Float!, preferredMode: String = null, maxBudgetUsd: Float = null): FormatCostEnvelope!
+  deleteFormatEnvelope(format: String!): Boolean!
+  rankOpportunities(candidates: [OpportunityCandidateInput!]!, comparableVideos: [ComparableVideoInput!] = null, formatEnvelopes: [FormatCostEnvelopeInput!] = null, channelId: UUID = null, useOfflineProvider: Boolean! = false): OpportunityReport!
+  deleteOpportunityReport(id: UUID!): Boolean!
 }
 
 type OidcConfig {
@@ -486,6 +539,54 @@ type OidcConfig {
   callbackUrl: String!
   createdAt: DateTime!
   updatedAt: DateTime!
+}
+
+input OpportunityCandidateInput {
+  topic: String!
+  originalAngle: String!
+  format: String!
+  views: Int!
+  candidateId: String = null
+  audience: String = null
+  ageDays: Float = null
+  ageBucket: String = null
+  channelSubscribers: Int = null
+  channelScale: String = null
+  productionMode: String! = "programmatic"
+  estimatedProgrammaticCostUsd: Float = null
+  estimatedGenerativeCostUsd: Float = null
+  generativeShare: Float = null
+  estimatedHours: Float = null
+  competingVideoCount: Int = null
+  demandSeries: [DemandPointInput!] = null
+  comparableVideos: [ComparableVideoInput!] = null
+}
+
+type OpportunityConfidence {
+  score: Float!
+  level: String!
+  basis: String!
+}
+
+type OpportunityReport {
+  id: UUID!
+  createdAt: DateTime!
+  generatedAt: String!
+  channelId: UUID
+  provider: String!
+  inputHash: String!
+  ranked: [RankedOpportunity!]!
+  unranked: [UnrankedOpportunity!]!
+}
+
+type OpportunityReportSummary {
+  id: UUID!
+  createdAt: DateTime!
+  channelId: UUID
+  provider: String!
+  inputHash: String!
+  rankedCount: Int!
+  unrankedCount: Int!
 }
 
 type OriginalityReport {
@@ -723,6 +824,35 @@ type Query {
   outlierReport(id: UUID!): OutlierReport!
   referenceVideo(url: String!): ReferenceMetadata!
   researchQuota: ResearchQuota!
+  formatEnvelopes: [FormatCostEnvelope!]!
+  formatEnvelope(format: String!): FormatCostEnvelope!
+  opportunityReports: [OpportunityReportSummary!]!
+  opportunityReport(id: UUID!): OpportunityReport!
+}
+
+type RankedOpportunity {
+  rank: Int!
+  overallScore: Float!
+  topic: String!
+  audience: String!
+  originalAngle: String!
+  comparableEvidenceIds: [String!]!
+  estimatedEffort: EstimatedEffort!
+  format: String!
+  confidence: OpportunityConfidence!
+  rationale: String!
+  outlierScore: Float!
+  comparableMedianViews: Float!
+  comparableCount: Int!
+  ageBucket: String!
+  channelScale: String!
+  competitionScore: Float!
+  competingVideoCount: Int!
+  demandLevel: Float!
+  seasonalityScore: Float!
+  seasonalityIndex: Float!
+  productionSuitabilityScore: Float!
+  inputHash: String!
 }
 
 type ReferenceMetadata {
@@ -882,6 +1012,24 @@ type TrendReportSummary {
 }
 
 scalar UUID
+
+type UnrankedOpportunity {
+  topic: String!
+  format: String!
+  audience: String
+  originalAngle: String!
+  reason: String!
+  outlierScore: Float
+  comparableMedianViews: Float
+  comparableCount: Int!
+  comparableEvidenceIds: [String!]!
+  ageBucket: String
+  channelScale: String
+  competitionScore: Float
+  seasonalityScore: Float
+  productionSuitabilityScore: Float
+  inputHash: String!
+}
 
 type VideoChapter {
   startS: Int!

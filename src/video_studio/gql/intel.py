@@ -190,6 +190,206 @@ class ResearchQuota:
 
 
 @strawberry.type
+class FormatCostEnvelope:
+    format: str
+    programmatic_min_usd: float
+    programmatic_max_usd: float
+    generative_min_usd: float
+    generative_max_usd: float
+    preferred_mode: str | None
+    max_budget_usd: float | None
+    updated_at: datetime | None
+
+    @classmethod
+    def of(cls, out: Any) -> FormatCostEnvelope:
+        return from_rest(cls, out)
+
+
+@strawberry.type
+class EstimatedEffort:
+    production_mode: str
+    effort_tier: str
+    estimated_programmatic_cost_usd: float
+    estimated_generative_cost_usd: float
+    estimated_total_cost_usd: float
+    estimated_hours: float | None
+    summary: str
+
+    @classmethod
+    def of(cls, out: Any) -> EstimatedEffort:
+        return from_rest(cls, out)
+
+
+@strawberry.type
+class OpportunityConfidence:
+    score: float
+    level: str
+    basis: str
+
+    @classmethod
+    def of(cls, out: Any) -> OpportunityConfidence:
+        return from_rest(cls, out)
+
+
+@strawberry.type
+class RankedOpportunity:
+    rank: int
+    overall_score: float
+    topic: str
+    audience: str
+    original_angle: str
+    comparable_evidence_ids: list[str]
+    estimated_effort: EstimatedEffort
+    format: str
+    confidence: OpportunityConfidence
+    rationale: str
+    outlier_score: float
+    comparable_median_views: float
+    comparable_count: int
+    age_bucket: str
+    channel_scale: str
+    competition_score: float
+    competing_video_count: int
+    demand_level: float
+    seasonality_score: float
+    seasonality_index: float
+    production_suitability_score: float
+    input_hash: str
+
+    @classmethod
+    def of(cls, out: Any) -> RankedOpportunity:
+        return from_rest(
+            cls,
+            out,
+            comparable_evidence_ids=list(out.comparable_evidence_ids),
+            estimated_effort=EstimatedEffort.of(out.estimated_effort),
+            confidence=OpportunityConfidence.of(out.confidence),
+        )
+
+
+@strawberry.type
+class UnrankedOpportunity:
+    topic: str
+    format: str
+    audience: str | None
+    original_angle: str
+    reason: str
+    outlier_score: float | None
+    comparable_median_views: float | None
+    comparable_count: int
+    comparable_evidence_ids: list[str]
+    age_bucket: str | None
+    channel_scale: str | None
+    competition_score: float | None
+    seasonality_score: float | None
+    production_suitability_score: float | None
+    input_hash: str
+
+    @classmethod
+    def of(cls, out: Any) -> UnrankedOpportunity:
+        return from_rest(cls, out, comparable_evidence_ids=list(out.comparable_evidence_ids))
+
+
+@strawberry.type
+class OpportunityReportSummary:
+    id: uuid.UUID
+    created_at: datetime
+    channel_id: uuid.UUID | None
+    provider: str
+    input_hash: str
+    ranked_count: int
+    unranked_count: int
+
+    @classmethod
+    def of(cls, out: intel_service.OpportunityReportSummary) -> OpportunityReportSummary:
+        return from_rest(cls, out)
+
+
+@strawberry.type
+class OpportunityReport:
+    id: uuid.UUID
+    created_at: datetime
+    generated_at: str
+    channel_id: uuid.UUID | None
+    provider: str
+    input_hash: str
+    ranked: list[RankedOpportunity]
+    unranked: list[UnrankedOpportunity]
+
+    @classmethod
+    def of(cls, out: intel_api.OpportunityReportOut) -> OpportunityReport:
+        return from_rest(
+            cls,
+            out,
+            ranked=[RankedOpportunity.of(item) for item in out.ranked],
+            unranked=[UnrankedOpportunity.of(item) for item in out.unranked],
+        )
+
+
+@strawberry.input
+class FormatCostEnvelopeInput:
+    format: str
+    programmatic_min_usd: float
+    programmatic_max_usd: float
+    generative_min_usd: float
+    generative_max_usd: float
+    preferred_mode: str | None = None
+    max_budget_usd: float | None = None
+
+
+@strawberry.input
+class ComparableVideoInput:
+    video_id: str
+    format: str
+    views: int
+    age_days: float | None = None
+    age_bucket: str | None = None
+    channel_subscribers: int | None = None
+    channel_scale: str | None = None
+    title: str = ""
+    channel_id: str | None = None
+
+
+@strawberry.input
+class DemandPointInput:
+    date: str
+    value: float
+    partial: bool = False
+
+
+@strawberry.input
+class OpportunityCandidateInput:
+    topic: str
+    original_angle: str
+    format: str
+    views: int
+    candidate_id: str | None = None
+    audience: str | None = None
+    age_days: float | None = None
+    age_bucket: str | None = None
+    channel_subscribers: int | None = None
+    channel_scale: str | None = None
+    production_mode: str = "programmatic"
+    estimated_programmatic_cost_usd: float | None = None
+    estimated_generative_cost_usd: float | None = None
+    generative_share: float | None = None
+    estimated_hours: float | None = None
+    competing_video_count: int | None = None
+    demand_series: list[DemandPointInput] | None = None
+    comparable_videos: list[ComparableVideoInput] | None = None
+
+
+def _input_dict(obj: Any) -> Any:
+    if obj is None:
+        return None
+    if isinstance(obj, list):
+        return [_input_dict(item) for item in obj]
+    if hasattr(obj, "__dataclass_fields__"):
+        return {k: _input_dict(getattr(obj, k)) for k in obj.__dataclass_fields__}
+    return obj
+
+
+@strawberry.type
 class IntelQuery:
     @strawberry.field
     def trend_reports(self, info: Info) -> list[TrendReportSummary]:
@@ -220,6 +420,25 @@ class IntelQuery:
     @strawberry.field
     def research_quota(self, info: Info) -> ResearchQuota:
         return ResearchQuota.of(rest(intel_api.get_research_quota, info.context.tenant_id, info.context.db))
+
+    @strawberry.field
+    def format_envelopes(self, info: Info) -> list[FormatCostEnvelope]:
+        return [FormatCostEnvelope.of(item) for item in rest(intel_api.list_format_envelopes, info.context.tenant_id)]
+
+    @strawberry.field
+    def format_envelope(self, info: Info, format: str) -> FormatCostEnvelope:
+        return FormatCostEnvelope.of(rest(intel_api.get_format_envelope, format, info.context.tenant_id))
+
+    @strawberry.field
+    def opportunity_reports(self, info: Info) -> list[OpportunityReportSummary]:
+        return [
+            OpportunityReportSummary.of(item)
+            for item in rest(intel_api.list_opportunity_reports, info.context.tenant_id)
+        ]
+
+    @strawberry.field
+    def opportunity_report(self, info: Info, id: uuid.UUID) -> OpportunityReport:
+        return OpportunityReport.of(rest(intel_api.get_opportunity_report, id, info.context.tenant_id))
 
 
 @strawberry.type
@@ -272,6 +491,61 @@ class IntelMutation:
     @strawberry.mutation
     def delete_outlier_report(self, info: Info, id: uuid.UUID) -> bool:
         rest(intel_api.delete_outlier_report, id, info.context.tenant_id)
+        return True
+
+    @strawberry.mutation
+    def upsert_format_envelope(
+        self,
+        info: Info,
+        format: str,
+        programmatic_min_usd: float,
+        programmatic_max_usd: float,
+        generative_min_usd: float,
+        generative_max_usd: float,
+        preferred_mode: str | None = None,
+        max_budget_usd: float | None = None,
+    ) -> FormatCostEnvelope:
+        req = body(
+            intel_service.FormatEnvelopeUpsertRequest,
+            programmatic_min_usd=programmatic_min_usd,
+            programmatic_max_usd=programmatic_max_usd,
+            generative_min_usd=generative_min_usd,
+            generative_max_usd=generative_max_usd,
+            preferred_mode=preferred_mode,
+            max_budget_usd=max_budget_usd,
+        )
+        return FormatCostEnvelope.of(rest(intel_api.put_format_envelope, format, req, info.context.tenant_id))
+
+    @strawberry.mutation
+    def delete_format_envelope(self, info: Info, format: str) -> bool:
+        rest(intel_api.delete_format_envelope, format, info.context.tenant_id)
+        return True
+
+    @strawberry.mutation
+    def rank_opportunities(
+        self,
+        info: Info,
+        candidates: list[OpportunityCandidateInput],
+        comparable_videos: list[ComparableVideoInput] | None = None,
+        format_envelopes: list[FormatCostEnvelopeInput] | None = None,
+        channel_id: uuid.UUID | None = None,
+        use_offline_provider: bool = False,
+    ) -> OpportunityReport:
+        req = body(
+            intel_service.RankOpportunitiesRequest,
+            candidates=_input_dict(candidates),
+            comparable_videos=_input_dict(comparable_videos or []),
+            format_envelopes=_input_dict(format_envelopes or []),
+            channel_id=channel_id,
+            use_offline_provider=use_offline_provider,
+        )
+        return OpportunityReport.of(
+            rest(intel_api.rank_opportunities_route, req, info.context.tenant_id, info.context.db)
+        )
+
+    @strawberry.mutation
+    def delete_opportunity_report(self, info: Info, id: uuid.UUID) -> bool:
+        rest(intel_api.delete_opportunity_report, id, info.context.tenant_id)
         return True
 
 
