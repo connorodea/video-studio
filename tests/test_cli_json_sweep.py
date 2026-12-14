@@ -3128,6 +3128,115 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             },
         )
 
+    if path == "/v1/link-imports" or path.startswith("/v1/link-imports/"):
+        li_item = {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "job_id": "22222222-2222-4222-8222-222222222222",
+            "upload_id": "33333333-3333-4333-8333-333333333333",
+            "project_id": None,
+            "platform": "youtube",
+            "source_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "external_video_id": "dQw4w9WgXcQ",
+            "source_title": "Owner Demo",
+            "source_author": "Creator",
+            "filename": "youtube_dQw4w9WgXcQ.mp4",
+            "downloader": "yt-dlp",
+            "rights_attested": True,
+            "rights_statement": "I own the copyright to this video and authorize Video Studio to import it.",
+            "license_basis": "owner",
+            "attested_by": "creator@example.com",
+            "attested_at": "2026-12-13T00:00:00Z",
+            "attribution": None,
+            "provenance": {"source": "link_import:youtube", "rights_attested": True},
+            "status": "succeeded",
+            "error": None,
+            "size_bytes": 12345,
+            "duration_ms": 4000,
+            "width": 1080,
+            "height": 1920,
+            "sha256": "a" * 64,
+            "created_at": "2026-12-13T00:00:00Z",
+            "completed_at": "2026-12-13T00:00:05Z",
+        }
+        if path == "/v1/link-imports/platforms":
+            return httpx.Response(
+                200,
+                json={
+                    "platforms": [
+                        {
+                            "id": "youtube",
+                            "label": "YouTube",
+                            "hosts": ["youtube.com"],
+                            "downloader": "yt-dlp",
+                            "requires_rights_attestation": True,
+                            "drm_circumvention_allowed": False,
+                            "notes": "ok",
+                        }
+                    ],
+                    "license_bases": ["owner", "authorized-license", "public-domain", "creative-commons"],
+                    "rights_attestation_required": True,
+                    "drm_circumvention_allowed": False,
+                    "ssrf_guard_enabled": True,
+                    "limits": {"plan": "pro", "max_video_bytes": 536870912, "max_video_seconds": 600},
+                },
+            )
+        if path == "/v1/link-imports/inspect":
+            return httpx.Response(
+                200,
+                json={
+                    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    "platform": "youtube",
+                    "downloader": "yt-dlp",
+                    "external_video_id": "dQw4w9WgXcQ",
+                    "ssrf_checked": True,
+                    "rights_attestation_required": True,
+                    "drm_circumvention_allowed": False,
+                    "limits": {"plan": "pro", "max_video_bytes": 536870912, "max_video_seconds": 600},
+                },
+            )
+        if path == "/v1/link-imports":
+            return httpx.Response(202 if method == "POST" else 200, json=li_item if method == "POST" else [li_item])
+        if path.endswith("/provenance"):
+            return httpx.Response(
+                200,
+                json={
+                    "link_import_id": li_item["id"],
+                    "upload_id": li_item["upload_id"],
+                    "platform": "youtube",
+                    "source_url": li_item["source_url"],
+                    "external_video_id": "dQw4w9WgXcQ",
+                    "source_title": "Owner Demo",
+                    "source_author": "Creator",
+                    "downloader": "yt-dlp",
+                    "drm_checked": True,
+                    "rights_attested": True,
+                    "rights_statement": li_item["rights_statement"],
+                    "license_basis": "owner",
+                    "attested_by": "creator@example.com",
+                    "attested_at": "2026-12-13T00:00:00Z",
+                    "attribution": None,
+                    "sha256": "a" * 64,
+                    "size_bytes": 12345,
+                    "duration_ms": 4000,
+                    "provenance": li_item["provenance"],
+                },
+            )
+        if path.endswith("/caption"):
+            return httpx.Response(
+                202,
+                json={
+                    "id": "44444444-4444-4444-8444-444444444444",
+                    "topic": "Uploaded video",
+                    "template": "bold",
+                    "status": "queued",
+                    "progress": 0.0,
+                    "source_upload_id": li_item["upload_id"],
+                },
+            )
+        if method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json=li_item)
+
     # Fallback for any other JSON route
     # Voice Studio (VS-10-006)
     vs_voice = {
@@ -5068,6 +5177,42 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     (
         "music delete",
         lambda f: ["music", "delete", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "--yes", "--json"],
+    ),
+    ("link-imports platforms", lambda _f: ["link-imports", "platforms", "--json"]),
+    (
+        "link-imports inspect",
+        lambda _f: ["link-imports", "inspect", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "--json"],
+    ),
+    (
+        "link-imports create",
+        lambda _f: [
+            "link-imports",
+            "create",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "--rights-attested",
+            "--rights-statement",
+            "I own the copyright to this video and authorize Video Studio to import it.",
+            "--attested-by",
+            "creator@example.com",
+            "--json",
+        ],
+    ),
+    ("link-imports list", lambda _f: ["link-imports", "list", "--json"]),
+    (
+        "link-imports show",
+        lambda _f: ["link-imports", "show", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "link-imports provenance",
+        lambda _f: ["link-imports", "provenance", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "link-imports caption",
+        lambda _f: ["link-imports", "caption", "11111111-1111-4111-8111-111111111111", "--json"],
+    ),
+    (
+        "link-imports delete",
+        lambda _f: ["link-imports", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
     ),
 ]
 

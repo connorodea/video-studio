@@ -1277,12 +1277,16 @@ def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dic
     from video_studio.caption_pipeline import CaptionOptions, run_caption_pipeline
     from video_studio.db import Upload, UploadStatus
     from video_studio.ingest import source_path
+    from video_studio.link_import import lookup_upload_provenance
 
     with session_scope() as db:
         upload = db.get(Upload, job.source_upload_id)
         if upload is None or upload.tenant_id != job.tenant_id or upload.status != UploadStatus.READY:
             raise RenderError("the uploaded video is no longer available")
         container, sha = upload.container, upload.sha256
+        link_prov = lookup_upload_provenance(db, job.tenant_id, job.source_upload_id)
+    source_provenance = link_prov[0] if link_prov is not None else None
+    provenance_record = link_prov[1] if link_prov is not None else None
     source = source_path(settings.data_dir, job.tenant_id, job.source_upload_id)
     if not source.exists() and settings.storage_backend == "s3":
         from video_studio.objectstore import from_settings, upload_key
@@ -1302,6 +1306,8 @@ def _run_upload_job(job: Job, settings: Settings, directory, on_progress) -> dic
         on_progress=on_progress,
         max_output_ms=_max_duration_ms(job.tenant_id),
         asset_dir=library_dir(settings.data_dir, job.tenant_id),
+        source_provenance=source_provenance,
+        provenance_record=provenance_record,
     )
 
 

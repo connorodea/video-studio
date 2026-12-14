@@ -41,6 +41,7 @@ def test_every_slice_is_mounted_on_the_root_types():
         "voice_cloning",
         "self_avatars",
         "music",
+        "link_imports",
     )
     sdl = str(build_schema())
     queries = _root_fields(sdl, "Query")
@@ -94,6 +95,10 @@ def test_every_slice_is_mounted_on_the_root_types():
         "musicModels",
         "musicTracks",
         "musicTrack",
+        "linkImportPlatforms",
+        "linkImports",
+        "linkImport",
+        "linkImportProvenance",
     } <= queries
     mutations = _root_fields(sdl, "Mutation")
     assert {
@@ -139,6 +144,10 @@ def test_every_slice_is_mounted_on_the_root_types():
         "estimateMusic",
         "generateMusicTrack",
         "deleteMusicTrack",
+        "inspectLinkImport",
+        "createLinkImport",
+        "captionLinkImport",
+        "deleteLinkImport",
     } <= mutations
 
 

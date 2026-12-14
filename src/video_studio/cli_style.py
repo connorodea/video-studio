@@ -116,6 +116,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "assets": "ASSETS",
     "media": "ASSETS",
     "uploads": "ASSETS",
+    "link-imports": "ASSETS",
     "ingest": "ASSETS",
     "serve": "ASSETS",
     "templates": "ASSETS",

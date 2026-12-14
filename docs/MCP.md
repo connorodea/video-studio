@@ -706,6 +706,19 @@ The server registers **439 tools** (expanded from the original 46). Every REST r
 | `POST /v1/music/tracks/{track_id}/render` | `render_video_with_music_track` | Covered |
 | `DELETE /v1/music/tracks/{track_id}` | `delete_music_track` | Covered |
 
+### Owner-Attested YouTube & Social Link Imports
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/link-imports/platforms` | `list_link_import_platforms` | Covered |
+| `POST /v1/link-imports/inspect` | `inspect_link_import` | Covered |
+| `POST /v1/link-imports` | `create_link_import` | Covered |
+| `GET /v1/link-imports` | `list_link_imports` | Covered |
+| `GET /v1/link-imports/{import_id}` | `get_link_import` | Covered |
+| `GET /v1/link-imports/{import_id}/provenance` | `get_link_import_provenance` | Covered |
+| `POST /v1/link-imports/{import_id}/caption` | `caption_link_import` | Covered |
+| `DELETE /v1/link-imports/{import_id}` | `delete_link_import` | Covered |
+
 ### Intentionally Excluded Routes
 
 | Route family | Reason excluded from MCP |

@@ -5880,3 +5880,105 @@ class Client:
     def delete_music_track(self, track_id: str) -> dict:
         """Delete an owned AI music track and its stored audio bytes."""
         return self._check(self.http.delete(f"/v1/music/tracks/{quote(str(track_id), safe='')}"))
+
+    # ---------- owner-attested YouTube & social link imports (VS-09-007) ----------
+
+    def link_import_platforms(self) -> dict:
+        """List supported link-import platforms, policy rules, and plan limits (GET /v1/link-imports/platforms)."""
+        return self._check(self._get("/v1/link-imports/platforms"))
+
+    def link_import_inspect(self, url: str) -> dict:
+        """Validate a video link against HTTPS, SSRF, and platform policy (POST /v1/link-imports/inspect)."""
+        return self._check(self.http.post("/v1/link-imports/inspect", json={"url": url}))
+
+    def link_import_create(
+        self,
+        url: str,
+        *,
+        rights_attested: bool,
+        rights_statement: str,
+        attested_by: str,
+        license_basis: str = "owner",
+        attested_at: str | None = None,
+        attribution: str | None = None,
+        filename: str | None = None,
+        create_project: bool = False,
+        name: str | None = None,
+        folder: str = "/",
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a rights-attested YouTube or social video link import (POST /v1/link-imports)."""
+        body: dict[str, object] = {
+            "url": url,
+            "rights_attested": rights_attested,
+            "rights_statement": rights_statement,
+            "attested_by": attested_by,
+            "license_basis": license_basis,
+            "create_project": create_project,
+            "folder": folder,
+        }
+        if attested_at is not None:
+            body["attested_at"] = attested_at
+        if attribution is not None:
+            body["attribution"] = attribution
+        if filename is not None:
+            body["filename"] = filename
+        if name is not None:
+            body["name"] = name
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/link-imports", json=body, headers=headers))
+
+    def link_imports(
+        self,
+        *,
+        status: str | None = None,
+        platform: str | None = None,
+        limit: int = 50,
+    ) -> list[dict]:
+        """List this tenant's link imports (GET /v1/link-imports)."""
+        params: dict[str, object] = {"limit": limit}
+        if status is not None:
+            params["status"] = status
+        if platform is not None:
+            params["platform"] = platform
+        return self._check(self._get("/v1/link-imports", params=params))
+
+    def link_import(self, import_id: str) -> dict:
+        """Inspect one tenant-owned link import (GET /v1/link-imports/{import_id})."""
+        return self._check(self._get(f"/v1/link-imports/{quote(str(import_id), safe='')}"))
+
+    def link_import_provenance(self, import_id: str) -> dict:
+        """Inspect rights attestation and provenance for a link import (GET /v1/link-imports/{id}/provenance)."""
+        return self._check(self._get(f"/v1/link-imports/{quote(str(import_id), safe='')}/provenance"))
+
+    def link_import_caption(
+        self,
+        import_id: str,
+        *,
+        captions: dict | None = None,
+        webhook_url: str | None = None,
+        webhook_events: list[str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Queue a 9:16 captioned render job from a succeeded link import (POST /v1/link-imports/{id}/caption)."""
+        body: dict[str, object] = {}
+        if captions is not None:
+            body["captions"] = captions
+        if webhook_url is not None:
+            body["webhook_url"] = webhook_url
+        if webhook_events is not None:
+            body["webhook_events"] = webhook_events
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(
+            self.http.post(
+                f"/v1/link-imports/{quote(str(import_id), safe='')}/caption",
+                json=body,
+                headers=headers,
+            )
+        )
+
+    def link_import_delete(self, import_id: str) -> None:
+        """Soft-delete a tenant-owned link import (DELETE /v1/link-imports/{import_id})."""
+        r = self.http.delete(f"/v1/link-imports/{quote(str(import_id), safe='')}")
+        if r.is_error:
+            self._check(r)

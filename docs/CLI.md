@@ -2291,3 +2291,26 @@ video-studio music delete <track_id> [--yes] [--json]
 - Only commercial-use models listed in `docs/licenses/AI_MUSIC_MODELS.md` are accepted (non-commercial weights such as Meta MusicGen CC-BY-NC-4.0 are rejected with `422`).
 - Paid hosted models require `--approve-paid`, server provider credentials, and operator-configured per-second pricing (`VS_MUSIC_*_USD_PER_SECOND`), and reserve/settle through the shared `agent_ledger`.
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
+
+## Owner-attested YouTube & social link imports (`video-studio link-imports`)
+
+Import videos from YouTube, TikTok, Instagram, X, Vimeo, LinkedIn, Reddit, Twitch, Facebook, or direct HTTPS links **only** when you explicitly attest ownership or licensed rights, with SSRF protection, no-DRM enforcement, dynamic plan limits, stored provenance, and 9:16 captioned rendering over `/v1/link-imports*`:
+
+```bash
+video-studio link-imports platforms --json
+video-studio link-imports inspect "https://www.youtube.com/watch?v=dQw4w9WgXcQ" --json
+video-studio link-imports create "https://www.youtube.com/watch?v=dQw4w9WgXcQ" \
+  --rights-attested \
+  --rights-statement "I own the copyright to this video and authorize Video Studio to import and process it." \
+  --attested-by "creator@example.com" \
+  --license-basis owner [--create-project] [--wait] --json
+video-studio link-imports list [--status succeeded] [--platform youtube] [--limit 50] --json
+video-studio link-imports show <import_id> --json
+video-studio link-imports provenance <import_id> --json
+video-studio link-imports caption <import_id> [--style pop] [--aspect 9:16] [--wait] [--download ./out] --json
+video-studio link-imports delete <import_id> --yes --json
+```
+
+- Every command calls the live HTTP API via `Client` (no local DB shortcuts), supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
+- `create` requires `--rights-attested`, `--rights-statement` (10–1000 chars), and `--attested-by`; server-side validation rejects missing/false attestations (`422`), private/loopback/link-local SSRF URLs (`422`), and DRM-protected media.
+- `caption` queues a 9:16 captioned render job whose `timeline.json` and `provenance.json` preserve the exact stored rights attestation statement. Another tenant's key always receives `404` (exit code `4`).

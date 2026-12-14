@@ -1611,16 +1611,16 @@
       "id": "VS-09-007",
       "phase": "P8",
       "title": "Import video from a YouTube or social link",
-      "status": "Backlog",
+      "status": "In Review",
       "priority": "P3",
-      "owner": "",
+      "owner": "p3-vs-09-007",
       "dependencies": [
         "branch:feat/upload-captions"
       ],
       "points": 5,
       "linear_id": "",
       "todoist_id": "6hqcWjxC2GhggmWC",
-      "evidence": "",
+      "evidence": "2026-12-13 (feat/p3-vs-09-007): Implemented owner-attested YouTube & social video link imports with immutable rights provenance (src/video_studio/link_import.py, src/video_studio/link_import_api.py, DB model LinkImport + single-head Alembic migration link_imports_01 revising train12_merge_01, alembic upgrade head & alembic check clean on Postgres :55432). Server-side enforces rights_attested=true, 10-1000 char rights_statement, attested_by, license_basis, timezone-aware attested_at, public-HTTPS SSRF guard via netguard.public_addresses (pinned IP + redirect re-checking), strict no-DRM circumvention guard, yt-dlp via video_studio.proc.run_bounded (scrubbed env, --no-playlist, --no-exec, --proto https, no preexec_fn), dynamic per-plan byte/duration caps, and strict 404 cross-tenant isolation across all 8 /v1/link-imports* endpoints. Wired GraphQL slice (src/video_studio/gql/link_imports.py + docs/graphql/schema.graphql), appended 8 Client methods (src/video_studio/client.py), Whop-style CLI group `video-studio link-imports` (src/video_studio/cli_link_imports.py, 8 leaf commands with --json/--yes), 8 MCP tools (346 total in docs/MCP.md + tests/test_mcp_server.py + tests/test_mcp_parity.py), and docs (docs/API.md, docs/CLI.md, docs/CLI_REFERENCE.md, docs/MCP.md, README.md, src/video_studio/llms.py). Verified real playable 1080x1920 H.264 (yuv420p) + AAC MP4 rendered through POST /v1/link-imports -> POST /v1/link-imports/{id}/caption (duration 4000 ms vs timeline 4000 ms, 0 ms drift, mean_volume_db=-16.3, sha256=3b77857fbc458d0f18d6bbe2e83cf4d366b4b0b552137c70dbc69d91046e43f5, timeline.json & provenance.json preserve exact recorded rights_statement). Verified ruff check+format clean and pytest green across link-import, CLI, GraphQL, MCP, security, docs, and migration-head suites.",
       "acceptance": [
         "Link import only for content the user states they own or have rights to; the statement is stored as provenance",
         "Tenant isolation: another tenant's key gets 404 for every new resource",

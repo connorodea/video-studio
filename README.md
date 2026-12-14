@@ -216,6 +216,7 @@ uv run video-studio caption talk.mp4 --style pop --open   # captions for your ow
 uv run video-studio magic-clips list --json               # Magic Clips long-video-to-shorts: create | list | show (POST/GET /v1/clips)
 uv run video-studio broll layouts --json                  # auto B-roll for uploaded footage: layouts | plan | compose | manifest
 uv run video-studio uploads list                          # source/voiceover/PDF files: list | show | add | put | delete
+uv run video-studio link-imports platforms --json         # owner-attested YouTube & social link imports: platforms | inspect | create | list | show | provenance | caption | delete
 uv run video-studio sources url https://example.com/post --json   # multimodal sources: url | pdf | social | audio -> 9:16 MP4
 uv run video-studio desktop proxy master.mov review.mp4 --host M1Desktop   # encode a review copy on the Mac desktop
 uv run video-studio record                                  # record yourself with Cap and send it to FilmFusion (import: record import <file>)
