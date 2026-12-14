@@ -5299,6 +5299,7 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
             "--yes",
             "--json",
         ],
+    ),
     # Researched script mode (VS-15-004)
     (
         "researched-scripts generate",
@@ -5320,6 +5321,7 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
     (
         "researched-scripts delete",
         lambda _f: ["researched-scripts", "delete", "11111111-1111-4111-8111-111111111111", "--yes", "--json"],
+    ),
     # Opportunity ranker & format cost envelopes (VS-15-008)
     (
         "opportunities envelopes set",

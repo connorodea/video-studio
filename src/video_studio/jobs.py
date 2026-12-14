@@ -2361,10 +2361,8 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                     library_media=library_media,
                     brand_kit_id=brand_kit_id,
                     speaker_tts_factory=speaker_tts_factory,
-<<<<<<< HEAD
                     character_id=character_id,
                     character_identity_hash=character_identity_hash,
-=======
                     research_outline=opts_map.get("research_outline"),
                     extra_research_sources=tuple(extra_research_sources),
                     research_domain=(
@@ -2372,7 +2370,6 @@ def _execute(job_id: uuid.UUID, settings: Settings, providers: Providers | None,
                         or ("general" if opts_map.get("research_mode") == "researched" else None)
                     ),
                     research_rubric_threshold=opts_map.get("research_rubric_threshold"),
->>>>>>> origin/feat/p1-vs-15-004
                     **({"captions": captions} if captions is not None else {}),
                 )
             if (

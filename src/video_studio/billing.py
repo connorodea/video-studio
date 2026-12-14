@@ -278,6 +278,7 @@ class PolarClient:
         headers = {
             "Authorization": f"Bearer {self._access_token}",
             "Accept": "application/json",
+            "User-Agent": "aividio-video-studio/1.0 (+https://aividio.com)",
         }
         kwargs: dict[str, Any] = {"headers": headers}
         if params is not None:

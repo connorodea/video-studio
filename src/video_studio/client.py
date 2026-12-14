@@ -5737,6 +5737,7 @@ class Client:
                 f"/v1/self-avatars/{quote(str(avatar_id), safe='')}/renders/{quote(str(render_id), safe='')}"
             )
         )
+
     # ---------- Researched script mode (VS-15-004) ----------
 
     def generate_researched_script(
@@ -5868,6 +5869,7 @@ class Client:
         if brand_kit_id is not None:
             body["brand_kit_id"] = str(brand_kit_id)
         return self._check(self.http.post(f"/v1/researched-scripts/{quote(str(run_id), safe='')}/render", json=body))
+
     # ---------- Job-linked YouTube Analytics v2 ingestion (VS-12-007) ----------
 
     def youtube_analytics(
@@ -5995,6 +5997,9 @@ class Client:
     def delete_retention_timeline_snapshot(self, snapshot_id: str) -> None:
         """Delete one retention timeline snapshot (DELETE /v1/analytics/retention/timeline/{snapshot_id})."""
         r = self.http.delete(f"/v1/analytics/retention/timeline/{quote(str(snapshot_id), safe='')}")
+        if r.is_error:
+            self._check(r)
+
     def intel_format_envelope_upsert(
         self,
         format_name: str,

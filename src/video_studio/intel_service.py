@@ -713,6 +713,8 @@ def research_niche(db: Session, settings: Settings, tenant_id: UUID, request: Ni
     with _paid_provider(db, settings, tenant_id, len(set([request.niche, *request.seeds]))) as provider:
         ranked = niche_research.research_niche(channel, provider=provider, lang=request.language)
         return [NicheCandidate(topic=_redact_intel_text(settings, topic), score=score) for topic, score in ranked[:10]]
+
+
 # ---------------------------------------------------------------------------
 # Format cost envelopes & opportunity ranking (VS-15-008)
 # ---------------------------------------------------------------------------

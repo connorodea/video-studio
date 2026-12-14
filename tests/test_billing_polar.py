@@ -498,7 +498,7 @@ def test_passwordless_welcome_exchange_and_magic_link_return_login(client, make_
     # Start a public checkout (no account beforehand)
     chk = client.post(
         "/v1/billing/public-checkout",
-        json={"plan": "pro", "customer_email": "creator@aividio.test"},
+        json={"plan": "pro", "customer_email": "creator@aividio.com"},
     )
     assert chk.status_code == 200
     checkout_id = chk.json()["checkout_id"]
@@ -510,7 +510,7 @@ def test_passwordless_welcome_exchange_and_magic_link_return_login(client, make_
     assert body["ok"] is True
     assert body["active"] is True
     assert body["plan"] == "pro"
-    assert body["email"] == "creator@aividio.test"
+    assert body["email"] == "creator@aividio.com"
     assert body["magic_link_sent"] is True
     assert "vs_session" in ex.cookies
 
@@ -523,9 +523,9 @@ def test_passwordless_welcome_exchange_and_magic_link_return_login(client, make_
     assert polar_env["emails"][0]["kind"] == "magic_login"
     assert "/auth/magic?token=" in polar_env["emails"][0]["link"]
     with session_scope() as db:
-        u = db.execute(select(User).where(User.email == "creator@aividio.test")).scalar_one()
+        u = db.execute(select(User).where(User.email == "creator@aividio.com")).scalar_one()
         assert u.password_hash == "!passwordless"
-    bad_pw = client.post("/v1/auth/login", json={"email": "creator@aividio.test", "password": "!passwordless"})
+    bad_pw = client.post("/v1/auth/login", json={"email": "creator@aividio.com", "password": "!passwordless"})
     assert bad_pw.status_code == 401
 
     # Cross-tenant negative test: exchanging a checkout owned by another tenant returns 404
@@ -535,7 +535,7 @@ def test_passwordless_welcome_exchange_and_magic_link_return_login(client, make_
         "status": "succeeded",
         "product_id": "prod_pro_sbx",
         "customer_id": "pcus_other_t",
-        "customer_email": "other@aividio.test",
+        "customer_email": "other@aividio.com",
         "metadata": {"tenant_id": other_tid},
     }
     r_cross = client.post(
@@ -546,17 +546,30 @@ def test_passwordless_welcome_exchange_and_magic_link_return_login(client, make_
     assert r_cross.status_code == 404
 
     # Returning user requests a fresh magic link (anti-enumeration 202 for unknown email too)
-    req_unknown = client.post("/v1/auth/magic-link/request", json={"email": "nobody@aividio.test"})
-    req_known = client.post("/v1/auth/magic-link/request", json={"email": "creator@aividio.test"})
+    req_unknown = client.post("/v1/auth/magic-link/request", json={"email": "nobody@aividio.com"})
+    req_known = client.post("/v1/auth/magic-link/request", json={"email": "creator@aividio.com"})
     assert req_unknown.status_code == req_known.status_code == 202
     assert req_unknown.json() == req_known.json()
 
     magic_token = polar_env["emails"][-1]["link"].split("token=", 1)[1]
     verify_ok = client.post("/v1/auth/magic-link/verify", json={"token": magic_token})
     assert verify_ok.status_code == 200
-    assert verify_ok.json()["email"] == "creator@aividio.test"
+    assert verify_ok.json()["email"] == "creator@aividio.com"
     assert "vs_session" in verify_ok.cookies
 
     # Single-use token replay rejected
     verify_replay = client.post("/v1/auth/magic-link/verify", json={"token": magic_token})
     assert verify_replay.status_code == 400
+
+
+def test_polar_client_sends_real_user_agent():
+    seen_ua: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_ua.append(request.headers.get("user-agent", ""))
+        return httpx.Response(200, json={"id": "prod_1", "prices": []})
+
+    client = PolarClient("polar_tok", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    client.get_product("prod_1")
+    assert seen_ua and "aividio-video-studio" in seen_ua[0]
+    assert "python-urllib" not in seen_ua[0].lower()

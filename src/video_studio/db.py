@@ -1855,6 +1855,10 @@ class SelfAvatarRender(Base):
     disclosure: Mapped[dict] = mapped_column(JSON)
     provenance: Mapped[dict] = mapped_column(JSON)
     error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class ResearchedScriptRun(Base):
     """Tenant-scoped researched script run with fact sheet, verification, citations, and rubric (VS-15-004)."""
 
@@ -1878,6 +1882,8 @@ class ResearchedScriptRun(Base):
     job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class YouTubeVideoAnalytics(Base):
     """Idempotent job-linked YouTube Analytics v2 snapshots per (tenant, video, period) (VS-12-007)."""
 

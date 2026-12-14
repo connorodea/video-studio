@@ -1532,6 +1532,8 @@ def test_self_avatars_gql_types_ignore_future_rest_fields():
         )
     )
     assert del_rend.deleted is True and del_rend.render_id == rid
+
+
 def test_youtube_analytics_graphql_types_ignore_extra_rest_fields():
     short_bucket = {
         "video_format": "short",

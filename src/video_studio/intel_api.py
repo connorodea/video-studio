@@ -305,6 +305,8 @@ def research_niche(
 ) -> list[intel_service.NicheCandidate]:
     with _research_errors():
         return intel_service.research_niche(db, get_settings(), tenant_id, body)
+
+
 @router.put("/v1/intel/format-envelopes/{format_name}", response_model=FormatCostEnvelope)
 def put_format_envelope(
     format_name: str,
