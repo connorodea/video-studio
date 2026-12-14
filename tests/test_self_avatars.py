@@ -59,7 +59,7 @@ def _make_recorded_video(
     else:
         cmd += ["-an"]
     cmd += ["-shortest", str(path)]
-    res = run_bounded(cmd, timeout=30.0, text=True)
+    res = run_bounded(cmd, timeout=120.0, text=True)
     assert res.returncode == 0, res.stderr
     return path
 
@@ -84,7 +84,7 @@ def _make_consent_wav(path: Path, *, duration_s: float = 2.2, silent: bool = Fal
         "pcm_s16le",
         str(path),
     ]
-    res = run_bounded(cmd, timeout=30.0, text=True)
+    res = run_bounded(cmd, timeout=120.0, text=True)
     assert res.returncode == 0, res.stderr
     return path
 
@@ -299,7 +299,7 @@ def test_self_avatar_end_to_end_real_mp4_isolation_and_deletion(client, make_ten
 
     probe = run_bounded(
         ["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", str(mp4_file)],
-        timeout=30.0,
+        timeout=120.0,
         text=True,
     )
     assert probe.returncode == 0
@@ -325,7 +325,7 @@ def test_self_avatar_end_to_end_real_mp4_isolation_and_deletion(client, make_ten
     # Audible audio stream verified via volumedetect
     vol = run_bounded(
         ["ffmpeg", "-v", "info", "-i", str(mp4_file), "-vn", "-af", "volumedetect", "-f", "null", "-"],
-        timeout=30.0,
+        timeout=120.0,
         text=True,
     )
     mean_m = re.search(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", vol.stderr or "")

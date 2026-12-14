@@ -528,7 +528,7 @@ def _run_ffprobe_json(path: Path) -> dict[str, Any]:
         "json",
         str(path),
     ]
-    res = run_bounded(cmd, timeout=30.0, text=True)
+    res = run_bounded(cmd, timeout=180.0, text=True)
     if res.returncode != 0:
         raise SelfAvatarValidationError("uploaded media could not be decoded by ffprobe")
     try:
@@ -554,7 +554,7 @@ def _measure_audio_volume_db(path: Path) -> tuple[float, float]:
         "null",
         "-",
     ]
-    res = run_bounded(cmd, timeout=30.0, text=True)
+    res = run_bounded(cmd, timeout=180.0, text=True)
     stderr = res.stderr or ""
     mean_m = re.search(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", stderr)
     max_m = re.search(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", stderr)
@@ -672,7 +672,7 @@ def extract_portrait_frame(video_path: Path, out_png: Path, *, duration_ms: int)
         "scale=720:720:force_original_aspect_ratio=increase,crop=720:720",
         str(out_png),
     ]
-    res = run_bounded(cmd, timeout=30.0, text=True)
+    res = run_bounded(cmd, timeout=180.0, text=True)
     if res.returncode != 0 or not out_png.is_file() or out_png.stat().st_size == 0:
         raise SelfAvatarValidationError("could not extract reference portrait frame from source video")
     return _sha256_file(out_png)
