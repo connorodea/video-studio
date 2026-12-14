@@ -99,6 +99,7 @@ def test_readme_env_vars_and_cli_commands_exist_in_the_repo():
         "scene_editor": ("scene-editor",),
         "post_analytics": ("post-analytics",),
         "youtube_analytics": ("youtube-analytics",),
+        "retention_timeline": ("retention-timeline",),
         "demo_capture": ("demo-capture",),
         "motion_graphics": ("motion-graphics",),
         "public_tools": ("public-tools",),

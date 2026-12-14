@@ -5929,3 +5929,71 @@ class Client:
     def ingest_youtube_analytics(self, body: dict) -> dict:
         """Trigger idempotent YouTube Analytics v2 ingestion (POST /v1/analytics/youtube/ingest)."""
         return self._check(self.http.post("/v1/analytics/youtube/ingest", json=body, timeout=120))
+
+    # ---------- Retention at timeline events (VS-15-011) ----------
+
+    def retention_timeline_definitions(self) -> dict:
+        """Return retention-at-timeline-events metric definitions (GET /v1/analytics/retention/definitions)."""
+        return self._check(self._get("/v1/analytics/retention/definitions"))
+
+    def list_retention_format_specs(self) -> dict:
+        """List this tenant's per-format retention window specs (GET /v1/analytics/retention/format-specs)."""
+        return self._check(self._get("/v1/analytics/retention/format-specs"))
+
+    def get_retention_format_spec(self, format_key: str) -> dict:
+        """Inspect one per-format retention spec (GET /v1/analytics/retention/format-specs/{format_key})."""
+        return self._check(self._get(f"/v1/analytics/retention/format-specs/{quote(str(format_key), safe='')}"))
+
+    def upsert_retention_format_spec(self, format_key: str, body: dict) -> dict:
+        """Upsert one per-format retention spec (PUT /v1/analytics/retention/format-specs/{format_key})."""
+        return self._check(
+            self.http.put(f"/v1/analytics/retention/format-specs/{quote(str(format_key), safe='')}", json=body)
+        )
+
+    def delete_retention_format_spec(self, format_key: str) -> None:
+        """Delete one per-format retention spec (DELETE /v1/analytics/retention/format-specs/{format_key})."""
+        r = self.http.delete(f"/v1/analytics/retention/format-specs/{quote(str(format_key), safe='')}")
+        if r.is_error:
+            self._check(r)
+
+    def map_retention_timeline(self, body: dict) -> dict:
+        """Map authorized retention points onto timeline events (POST /v1/analytics/retention/timeline/map)."""
+        return self._check(self.http.post("/v1/analytics/retention/timeline/map", json=body))
+
+    def list_retention_timeline_snapshots(
+        self,
+        *,
+        job_id: str | None = None,
+        publication_id: str | None = None,
+        format_key: str | None = None,
+        retention_status: str | None = None,
+        external_video_id: str | None = None,
+        limit: int = 100,
+    ) -> dict:
+        """List stored retention-at-timeline-events snapshots (GET /v1/analytics/retention/timeline)."""
+        params: dict[str, object] = {"limit": limit}
+        if job_id:
+            params["job_id"] = job_id
+        if publication_id:
+            params["publication_id"] = publication_id
+        if format_key:
+            params["format_key"] = format_key
+        if retention_status:
+            params["retention_status"] = retention_status
+        if external_video_id:
+            params["external_video_id"] = external_video_id
+        return self._check(self._get("/v1/analytics/retention/timeline", params=params))
+
+    def get_retention_timeline_snapshot(self, snapshot_id: str) -> dict:
+        """Inspect one retention timeline snapshot (GET /v1/analytics/retention/timeline/{snapshot_id})."""
+        return self._check(self._get(f"/v1/analytics/retention/timeline/{quote(str(snapshot_id), safe='')}"))
+
+    def get_job_retention_timeline(self, job_id: str) -> dict:
+        """List retention timeline snapshots for one job (GET /v1/analytics/retention/timeline/jobs/{job_id})."""
+        return self._check(self._get(f"/v1/analytics/retention/timeline/jobs/{quote(str(job_id), safe='')}"))
+
+    def delete_retention_timeline_snapshot(self, snapshot_id: str) -> None:
+        """Delete one retention timeline snapshot (DELETE /v1/analytics/retention/timeline/{snapshot_id})."""
+        r = self.http.delete(f"/v1/analytics/retention/timeline/{quote(str(snapshot_id), safe='')}")
+        if r.is_error:
+            self._check(r)

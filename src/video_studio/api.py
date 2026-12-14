@@ -3956,6 +3956,7 @@ from video_studio.render_spec_api import router as _render_spec_router  # noqa: 
 from video_studio.render_template_api import router as _render_template_router  # noqa: E402
 from video_studio.research_api import router as _research_router  # noqa: E402
 from video_studio.researched_scripts_api import router as _researched_scripts_router  # noqa: E402
+from video_studio.retention_timeline_api import router as _retention_timeline_router  # noqa: E402
 from video_studio.scene_editor_api import router as _scene_editor_router  # noqa: E402
 from video_studio.scorecard_api import router as _scorecard_router  # noqa: E402
 from video_studio.self_avatars_api import router as _self_avatars_router  # noqa: E402
@@ -3977,6 +3978,7 @@ from video_studio.youtube_analytics_api import router as _youtube_analytics_rout
 app.include_router(_upload_router)
 app.include_router(_post_analytics_router)
 app.include_router(_youtube_analytics_router)
+app.include_router(_retention_timeline_router)
 app.include_router(_agent_memory_router)
 app.include_router(_caption_router)
 app.include_router(_clips_router)

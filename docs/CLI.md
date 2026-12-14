@@ -1923,6 +1923,30 @@ video-studio youtube-analytics definitions [--json]
 - Shorts vs long-form stay strictly separated in `summary.shorts` and `summary.long_form`; Shorts always keep `impressions: null` and `impressions_ctr: null`, and long-form never synthesizes CTR from `views / impressions` or defaults missing CTR to `0.0`.
 - Another tenant's `job_id`, `publication_id`, `channel_id`, or `record_id` always returns HTTP `404` (exit code `4`).
 
+## Retention at timeline events (`video-studio retention-timeline`)
+
+Configure per-format hook/opening retention window specs (never hardcoded constants) and deterministically map authorized retention curves onto production timeline scenes or shots over `/v1/analytics/retention/*`:
+
+```bash
+video-studio retention-timeline definitions [--json]
+video-studio retention-timeline format-specs list [--json]
+video-studio retention-timeline format-specs show <format_key> [--json]
+video-studio retention-timeline format-specs set <format_key> --hook-window-s 3.0 [--opening-window-s 10.0] [--description "..."] [--json]
+video-studio retention-timeline format-specs delete <format_key> --yes [--json]
+video-studio retention-timeline map --record-id <record_id> --format-key short [--json]
+video-studio retention-timeline map --external-video-id <id> --format-spec-file spec.json --events-file events.json --retention-file ret.json --duration-ms 30000 --retrieved-at 2026-12-13T18:00:00+00:00 [--json]
+video-studio retention-timeline map --record-id <record_id> --format-key short --retention-unavailable [--json]
+video-studio retention-timeline list [--job-id <id>] [--publication-id <id>] [--format-key <key>] [--retention-status available|unavailable] [--external-video-id <id>] [--limit 100] [--json]
+video-studio retention-timeline show <snapshot_id> [--json]
+video-studio retention-timeline job <job_id> [--json]
+video-studio retention-timeline delete <snapshot_id> --yes [--json]
+```
+
+- Hook windows are strictly per-format settings from a saved `format_key`, an inline `--format-spec-file` (supporting both direct format specs and `intel.format_spec` JSON), or a tenant `--intel-format-spec-id`.
+- Points beyond `video_duration_ms` or with negative time are rejected with HTTP `422` (exit code `7`).
+- Missing retention curves are stored explicitly as `retention_status: "unavailable"` with `null` ratios (never `0.0`), while preserving `retrieved_at` and `metric_definitions`.
+- Destructive deletes require `--yes` (exiting `2` without prompting otherwise); cross-tenant lookups return `404` (exit code `4`).
+
 ## Repeatable Playwright demo capture (`video-studio demo-capture`)
 
 Capture scripted product workflows against deterministic synthetic fixtures (`@synthetic.invalid` / `@example.test`, zero live credentials), fail visibly with high-contrast red-bannered `diagnostic_frame.png` + `failure_report.json` on broken assertions, keep target controls 100% inside the `1080x1920` vertical frame, sync narration & captions, and record canonical `Timeline` `Asset` `Provenance` over `/v1/demo-captures/*`:

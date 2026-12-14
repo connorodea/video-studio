@@ -54,6 +54,14 @@ from video_studio.gql.jobs import Job
 from video_studio.gql.motion_graphics import MotionGraphicsScene, MotionGraphicsTemplate
 from video_studio.gql.music_videos import MusicVideoProject, MusicVideoQuery
 from video_studio.gql.research import ClaimAudit, OriginalityReport, ResearchSource, ResearchSourceDetail
+from video_studio.gql.retention_timeline import (
+    RetentionFormatSpecListResult,
+    RetentionFormatSpecRecord,
+    RetentionTimelineDefinitionsResult,
+    RetentionTimelineJobResult,
+    RetentionTimelineListResult,
+    RetentionTimelineSnapshot,
+)
 from video_studio.gql.self_avatars import (
     SelfAvatarConsent,
     SelfAvatarConsentTemplate,
@@ -1657,3 +1665,158 @@ def test_youtube_analytics_graphql_types_ignore_extra_rest_fields():
         {"schema_version": "youtube_analytics.v1", "metric_definitions": {}, "extra": 1}
     )
     assert defs.schema_version == "youtube_analytics.v1"
+
+
+def test_retention_timeline_graphql_mappers_ignore_extra_fields():
+    spec_raw = {
+        "id": str(uuid.uuid4()),
+        "tenant_id": str(uuid.uuid4()),
+        "format_key": "short",
+        "hook_window_s": 3.0,
+        "opening_segment_window_s": 10.0,
+        "description": "Shorts",
+        "spec_metadata": {},
+        "spec_version": "retention_format_spec.v1",
+        "created_at": NOW.isoformat(),
+        "updated_at": NOW.isoformat(),
+        "extra_spec": 1,
+    }
+    spec = RetentionFormatSpecRecord.of(spec_raw)
+    assert spec.format_key == "short" and spec.hook_window_s == 3.0
+
+    spec_list = RetentionFormatSpecListResult.of(
+        {"count": 1, "format_specs": [spec_raw], "spec_version": "retention_format_spec.v1", "extra": 1}
+    )
+    assert spec_list.count == 1 and spec_list.format_specs[0].format_key == "short"
+
+    snap_raw = {
+        "snapshot_id": str(uuid.uuid4()),
+        "tenant_id": spec_raw["tenant_id"],
+        "external_video_id": "yt_1",
+        "publication_id": None,
+        "job_id": str(uuid.uuid4()),
+        "youtube_analytics_record_id": None,
+        "format_key": "short",
+        "format_spec": {"format_key": "short", "hook_window_s": 3.0},
+        "video_duration_ms": 30_000,
+        "video_duration_s": 30.0,
+        "configured_hook_window_s": 3.0,
+        "effective_hook_window_s": 3.0,
+        "opening_segment_window_s": 10.0,
+        "retention_status": "available",
+        "retention_available": True,
+        "source": "youtube_analytics_v2",
+        "retrieved_at": NOW.isoformat(),
+        "period_start": "2026-11-01",
+        "period_end": "2026-11-28",
+        "point_count": 1,
+        "hook_retention_ratio": 0.9,
+        "opening_segment_retention_ratio": 0.8,
+        "hook_summary": {
+            "status": "available",
+            "window_start_s": 0.0,
+            "window_end_s": 3.0,
+            "configured_window_s": 3.0,
+            "derived_from_timeline": False,
+            "point_count": 1,
+            "start_watch_ratio": 0.9,
+            "end_watch_ratio": 0.9,
+            "mean_watch_ratio": 0.9,
+            "min_watch_ratio": 0.9,
+            "drop_off_ratio": 0.0,
+            "covered_event_ids": ["scene_0"],
+            "extra_win": 1,
+        },
+        "opening_segment_summary": None,
+        "timeline_events": [
+            {
+                "event_id": "scene_0",
+                "event_kind": "scene",
+                "start_ms": 0,
+                "end_ms": 3_000,
+                "start_s": 0.0,
+                "end_s": 3.0,
+                "label": "Hook",
+                "asset_id": "a0",
+                "beat_id": None,
+                "extra_ev": 1,
+            }
+        ],
+        "event_summaries": [
+            {
+                "event_id": "scene_0",
+                "event_kind": "scene",
+                "start_ms": 0,
+                "end_ms": 3_000,
+                "start_s": 0.0,
+                "end_s": 3.0,
+                "label": "Hook",
+                "asset_id": "a0",
+                "beat_id": None,
+                "in_hook_window": True,
+                "in_opening_segment": True,
+                "retention_status": "available",
+                "point_count": 1,
+                "start_watch_ratio": 0.9,
+                "end_watch_ratio": 0.9,
+                "mean_watch_ratio": 0.9,
+                "min_watch_ratio": 0.9,
+                "drop_off_ratio": 0.0,
+                "extra_sum": 1,
+            }
+        ],
+        "mapped_points": [
+            {
+                "time_ms": 1_000,
+                "time_s": 1.0,
+                "elapsed_ratio": 0.033333,
+                "audience_watch_ratio": 0.9,
+                "relative_retention_performance": 0.7,
+                "timeline_event_id": "scene_0",
+                "timeline_event_kind": "scene",
+                "in_hook_window": True,
+                "in_opening_segment": True,
+                "retrieved_at": NOW.isoformat(),
+                "metric_definition": {"name": "audience_watch_ratio"},
+                "extra_pt": 1,
+            }
+        ],
+        "schema_version": "retention_timeline.v1",
+        "metric_definitions": {"audience_watch_ratio": {"name": "audience_watch_ratio"}},
+        "extra_snap": 1,
+    }
+    snap = RetentionTimelineSnapshot.of(snap_raw)
+    assert snap.format_key == "short" and snap.mapped_points[0].timeline_event_id == "scene_0"
+
+    listed = RetentionTimelineListResult.of(
+        {
+            "count": 1,
+            "snapshots": [snap_raw],
+            "schema_version": "retention_timeline.v1",
+            "metric_definitions": {},
+            "x": 1,
+        }
+    )
+    assert listed.count == 1
+
+    by_job = RetentionTimelineJobResult.of(
+        {
+            "job_id": snap_raw["job_id"],
+            "count": 1,
+            "snapshots": [snap_raw],
+            "schema_version": "retention_timeline.v1",
+            "metric_definitions": {},
+            "x": 1,
+        }
+    )
+    assert by_job.count == 1
+
+    rt_defs = RetentionTimelineDefinitionsResult.of(
+        {
+            "schema_version": "retention_timeline.v1",
+            "format_spec_schema_version": "retention_format_spec.v1",
+            "metric_definitions": {},
+            "x": 1,
+        }
+    )
+    assert rt_defs.schema_version == "retention_timeline.v1"

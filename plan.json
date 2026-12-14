@@ -3202,14 +3202,14 @@
       "id": "VS-15-011",
       "title": "Retention at timeline events: hook and opening-segment retention mapped to the timeline",
       "phase": "P12",
-      "status": "Backlog",
+      "status": "In Review",
       "dependencies": [
         "VS-12-007"
       ],
       "todoist_id": "",
       "linear_id": "",
       "needs_decision": false,
-      "evidence": [],
+      "evidence": "Branch feat/p2-vs-15-011 (base origin/feat/p2-vs-12-007 95ce436): implemented per-format hook/opening retention window specs and deterministic retention-at-timeline-events mapping in src/video_studio/retention_timeline.py (never hardcoding a hook-window constant; supporting inline format specs, tenant-saved retention_format_specs, and tenant-scoped intel/specs/<id>.json; rejecting negative times and points beyond video duration with 422; storing missing curves explicitly as unavailable with null ratios and DB-level CHECK constraint rather than 0.0; persisting UTC retrieved_at and canonical metric_definitions on snapshots and every point row), Postgres ORM models in src/video_studio/db.py (RetentionFormatSpecRow, RetentionTimelineSnapshotRow, RetentionTimelinePointRow) + Alembic migration migrations/versions/retention_timeline_01.py (revises youtube_analytics_01), tenant-isolated REST API (/v1/analytics/retention/* in retention_timeline_api.py, strict 404 cross-tenant), GraphQL parity (gql/retention_timeline.py + regenerated docs/graphql/schema.graphql), 6 read-only conversational agent tools (agent/tools.py + docs/agent/EDIT-SURFACE.md), Client methods (client.py), Whop-style CLI group `video-studio retention-timeline definitions|format-specs|map|list|show|job|delete` (cli_retention_timeline.py + cli_style.py + docs/CLI.md + regenerated docs/CLI_REFERENCE.md), 10 MCP tools (mcp_retention_timeline.py; 354 total in docs/MCP.md + tests/test_mcp_server.py), and docs (API.md, README.md, llms.py). Verified with VS_GATE_REMOTE=0 VS_ENV_FILE=/dev/null: ruff check + ruff format --check clean (1076 files); alembic heads = retention_timeline_01 (single head), fresh Postgres alembic upgrade head + alembic check clean (No new upgrade operations detected); pytest unit/CLI/MCP/migration/docs/GraphQL/JSON-sweep suite 625 passed; Postgres API/security/agent-surface/route-auth/CLI-whop/catalog/groups suite 94 passed, 1 skipped (0 failed). Offline fixtures only, zero live API calls.",
       "acceptance": [
         "Each authorized retention point of a published video is stored with its time and mapped to the timeline event (scene or shot id) that covers it; the hook window is a per-format setting in the format spec, not a constant (tests)",
         "The mapping is deterministic and tested against a fixture timeline with known event times; points beyond the video duration are rejected (positive and negative tests)",

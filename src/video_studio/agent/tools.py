@@ -39,6 +39,7 @@ from video_studio import (
     intel_api,
     intel_service,
     reference_service,
+    retention_timeline_api,
     studio_api,
     upload_api,
     youtube_analytics_api,
@@ -328,6 +329,23 @@ class YouTubeAnalyticsSummaryQuery(_Params):
 
 class YouTubeAnalyticsRecordRef(_Params):
     record_id: uuid.UUID
+
+
+class RetentionFormatSpecRef(_Params):
+    format_key: str = Field(min_length=1, max_length=64)
+
+
+class ListRetentionTimelineSnapshots(_Params):
+    job_id: uuid.UUID | None = None
+    publication_id: uuid.UUID | None = None
+    format_key: str | None = Field(default=None, min_length=1, max_length=64)
+    retention_status: Literal["available", "unavailable"] | None = None
+    external_video_id: str | None = Field(default=None, min_length=1, max_length=128)
+    limit: int = Field(default=50, ge=1, le=500)
+
+
+class RetentionTimelineSnapshotRef(_Params):
+    snapshot_id: uuid.UUID
 
 
 class Remember(_Params):
@@ -782,6 +800,39 @@ def _get_youtube_analytics_record(c: Context, p: YouTubeAnalyticsRecordRef) -> d
 
 def _get_youtube_analytics_definitions(c: Context, _p: Nothing) -> dict:
     return youtube_analytics_api.get_youtube_analytics_definitions(c.tenant_id)
+
+
+def _list_retention_format_specs(c: Context, _p: Nothing) -> dict:
+    return retention_timeline_api.list_retention_format_specs(c.tenant_id, c.db)
+
+
+def _get_retention_format_spec(c: Context, p: RetentionFormatSpecRef) -> dict:
+    return retention_timeline_api.get_retention_format_spec(p.format_key, c.tenant_id, c.db)
+
+
+def _list_retention_timeline_snapshots(c: Context, p: ListRetentionTimelineSnapshots) -> dict:
+    return retention_timeline_api.list_retention_timeline_snapshots(
+        c.tenant_id,
+        c.db,
+        job_id=p.job_id,
+        publication_id=p.publication_id,
+        format_key=p.format_key,
+        retention_status=p.retention_status,
+        external_video_id=p.external_video_id,
+        limit=p.limit,
+    )
+
+
+def _get_retention_timeline_snapshot(c: Context, p: RetentionTimelineSnapshotRef) -> dict:
+    return retention_timeline_api.get_retention_timeline_snapshot(p.snapshot_id, c.tenant_id, c.db)
+
+
+def _get_job_retention_timeline(c: Context, p: JobRef) -> dict:
+    return retention_timeline_api.get_job_retention_timeline(p.job_id, c.tenant_id, c.db)
+
+
+def _get_retention_timeline_definitions(c: Context, _p: Nothing) -> dict:
+    return retention_timeline_api.get_retention_timeline_definitions(c.tenant_id)
 
 
 def _get_account(c: Context, _p: Nothing) -> dict:
@@ -1267,6 +1318,42 @@ _TOOLS = (
         "Canonical metric definitions and schema version for stored YouTube Analytics records.",
         Nothing,
         _get_youtube_analytics_definitions,
+    ),
+    Tool(
+        "list_retention_format_specs",
+        "Per-format hook and opening-segment retention window specs configured for this account.",
+        Nothing,
+        _list_retention_format_specs,
+    ),
+    Tool(
+        "get_retention_format_spec",
+        "One configured per-format retention window spec by format key.",
+        RetentionFormatSpecRef,
+        _get_retention_format_spec,
+    ),
+    Tool(
+        "list_retention_timeline_snapshots",
+        "Stored retention-at-timeline-events snapshots with hook, opening-segment, and per-event summaries.",
+        ListRetentionTimelineSnapshots,
+        _list_retention_timeline_snapshots,
+    ),
+    Tool(
+        "get_retention_timeline_snapshot",
+        "One stored retention-at-timeline-events snapshot including mapped points, retrieval time, and definitions.",
+        RetentionTimelineSnapshotRef,
+        _get_retention_timeline_snapshot,
+    ),
+    Tool(
+        "get_job_retention_timeline",
+        "Retention-at-timeline-events snapshots linked to one production job.",
+        JobRef,
+        _get_job_retention_timeline,
+    ),
+    Tool(
+        "get_retention_timeline_definitions",
+        "Canonical metric definitions and schema version for retention-at-timeline-events snapshots.",
+        Nothing,
+        _get_retention_timeline_definitions,
     ),
     Tool("get_costs", "This month's Claude and video provider spending on this account.", Nothing, _get_costs),
     Tool("get_account", "This account's plan, limits and usage this period.", Nothing, _get_account),

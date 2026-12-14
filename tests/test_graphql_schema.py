@@ -40,6 +40,7 @@ def test_every_slice_is_mounted_on_the_root_types():
         "avatars",
         "voice_cloning",
         "self_avatars",
+        "retention_timeline",
     )
     sdl = str(build_schema())
     queries = _root_fields(sdl, "Query")
@@ -90,6 +91,12 @@ def test_every_slice_is_mounted_on_the_root_types():
         "selfAvatarConsent",
         "selfAvatarRenders",
         "selfAvatarRender",
+        "retentionTimelineDefinitions",
+        "retentionFormatSpecs",
+        "retentionFormatSpec",
+        "retentionTimelineSnapshots",
+        "retentionTimelineSnapshot",
+        "retentionTimelineJobSnapshots",
     } <= queries
     mutations = _root_fields(sdl, "Mutation")
     assert {
@@ -132,6 +139,10 @@ def test_every_slice_is_mounted_on_the_root_types():
         "deleteVoiceChangeRun",
         "deleteSelfAvatar",
         "deleteSelfAvatarRender",
+        "upsertRetentionFormatSpec",
+        "deleteRetentionFormatSpec",
+        "mapRetentionTimeline",
+        "deleteRetentionTimelineSnapshot",
     } <= mutations
 
 

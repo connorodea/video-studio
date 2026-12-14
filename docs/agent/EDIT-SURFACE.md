@@ -581,3 +581,13 @@ the model to send that caption's present words.
 | `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/provenance` | none | Reading AI-generated disclosure and provenance metadata for a self-avatar render is exposed via the CLI (`self-avatars provenance`) and MCP (`get_self_avatar_render_provenance`). |
 | `GET /v1/self-avatars/{avatar_id}/renders/{render_id}/artifacts/{filename}` | none | Binary artifact download for a custom self-avatar render stays on the CLI (`self-avatars download`) and HTTP API. |
 | `DELETE /v1/self-avatars/{avatar_id}/renders/{render_id}` | none | Deleting one custom self-avatar render and its artifacts is driven via the CLI (`self-avatars render-delete`) and MCP (`delete_self_avatar_render`). |
+| `GET /v1/analytics/retention/definitions` | `get_retention_timeline_definitions` | |
+| `GET /v1/analytics/retention/format-specs` | `list_retention_format_specs` | |
+| `GET /v1/analytics/retention/format-specs/{format_key}` | `get_retention_format_spec` | |
+| `PUT /v1/analytics/retention/format-specs/{format_key}` | none | Configuring per-format hook and opening-segment window specs is driven via the CLI (`retention-timeline format-specs set`), GraphQL, and MCP (`upsert_retention_format_spec`). |
+| `DELETE /v1/analytics/retention/format-specs/{format_key}` | none | Deleting a per-format retention window spec is driven via the CLI (`retention-timeline format-specs delete --yes`), GraphQL, and MCP (`delete_retention_format_spec`). |
+| `POST /v1/analytics/retention/timeline/map` | none | Writing mapped retention-at-timeline-events snapshots is driven via the CLI (`retention-timeline map`), GraphQL, and MCP (`map_retention_timeline`). |
+| `GET /v1/analytics/retention/timeline` | `list_retention_timeline_snapshots` | |
+| `GET /v1/analytics/retention/timeline/{snapshot_id}` | `get_retention_timeline_snapshot` | |
+| `GET /v1/analytics/retention/timeline/jobs/{job_id}` | `get_job_retention_timeline` | |
+| `DELETE /v1/analytics/retention/timeline/{snapshot_id}` | none | Deleting a stored retention timeline snapshot is driven via the CLI (`retention-timeline delete --yes`), GraphQL, and MCP (`delete_retention_timeline_snapshot`). |
