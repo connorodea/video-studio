@@ -2966,6 +2966,7 @@ def build_server(
         mcp_post_analytics,
         mcp_retention_timeline,
         mcp_social,
+        mcp_unit_economics,
         mcp_youtube_analytics,
     )
 
@@ -2974,6 +2975,7 @@ def build_server(
     mcp_youtube_analytics.register(server, make_client, _validate_uuid)
     mcp_retention_timeline.register(server, make_client, _validate_uuid)
     mcp_film_manifest.register(server, make_client, _validate_uuid)
+    mcp_unit_economics.register(server, make_client, _validate_uuid)
 
     # ---------- Audio polish (VS-08-010) ----------
 

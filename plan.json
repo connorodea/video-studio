@@ -3247,7 +3247,7 @@
       "id": "VS-15-012",
       "title": "Unit economics per production: cost per completed video and per usable minute, joined to authorized revenue and metrics",
       "phase": "P12",
-      "status": "Backlog",
+      "status": "In Review",
       "dependencies": [
         "VS-12-007",
         "VS-13-006"
@@ -3255,7 +3255,11 @@
       "todoist_id": "",
       "linear_id": "",
       "needs_decision": false,
-      "evidence": [],
+      "evidence": [
+        "Branch feat/p1-vs-15-012 (base origin/main 5db4ca7): PostgreSQL model ProductionUnitEconomicsRow (db.py) + Alembic migration migrations/versions/unit_economics_01.py (single head unit_economics_01, alembic upgrade head + alembic check clean) with DB-level CHECK constraints enforcing exact microdollar sums (job + provider + llm = reconciled + estimated), missing-QA -> NULL usable minutes, and authenticated-only revenue.",
+        "Core domain + offline Section 7 feedback-loop fixture in src/video_studio/unit_economics.py; tenant-isolated REST API (/v1/analytics/unit-economics/*, 8 routes) in src/video_studio/unit_economics_api.py; Client methods appended in src/video_studio/client.py; Whop-style CLI group `video-studio unit-economics definitions|record|list|summary|production|publication|show|delete` in src/video_studio/cli_unit_economics.py + cli.py + cli_style.py; 8 MCP tools in src/video_studio/mcp_unit_economics.py + mcp_server.py; docs updated in docs/API.md, docs/CLI.md, docs/CLI_REFERENCE.md, docs/MCP.md, docs/agent/EDIT-SURFACE.md, README.md, src/video_studio/llms.py.",
+        "Verified (VS_GATE_REMOTE=0 VS_ENV_FILE=/dev/null): ruff check + ruff format --check clean (1,276 files); alembic heads = unit_economics_01, alembic check clean; tests/test_unit_economics.py + tests/test_unit_economics_api.py + tests/test_cli_unit_economics.py (38 passed); tests/test_agent_surface.py + tests/test_unit_economics_api.py + tests/test_docs.py (49 passed, 1 skipped); tests/test_director_*.py (573 passed); tests/test_migration_heads.py + tests/test_env_example.py + tests/test_docs.py + tests/test_route_auth_coverage.py + tests/test_security.py + tests/test_mcp*.py (154 passed); tests/test_cli_unit_economics.py + tests/test_cli_json_sweep.py -k unit-economics (12 passed) and core CLI contract suite (798 passed across test_cli_json_sweep, test_cli_whop_style, test_cli_catalog, test_cli_groups)."
+      ],
       "acceptance": [
         "For each published production the total cost is the sum of recorded job, provider and LLM costs, each flagged as estimated or reconciled; cost per completed video and cost per usable minute are stored with their denominators (fixture tests)",
         "Usable minutes are the measured duration of the delivered MP4 less any defect recorded by the final QA gate; a production with no final QA record has no usable-minute value (positive and negative tests)",

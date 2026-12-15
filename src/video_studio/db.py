@@ -2548,6 +2548,171 @@ class FilmManifestVersionRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ProductionUnitEconomicsRow(Base):
+    """Per-production unit economics joined to receipt, QA usable minutes, revenue, and metrics (VS-15-012)."""
+
+    __tablename__ = "production_unit_economics"
+    __table_args__ = (
+        Index(
+            "uq_prod_unit_econ_tenant_prod_pub",
+            "tenant_id",
+            "production_id",
+            "publication_receipt_id",
+            unique=True,
+            postgresql_where=text("publication_receipt_id IS NOT NULL"),
+            sqlite_where=text("publication_receipt_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_prod_unit_econ_tenant_prod_nopub",
+            "tenant_id",
+            "production_id",
+            unique=True,
+            postgresql_where=text("publication_receipt_id IS NULL"),
+            sqlite_where=text("publication_receipt_id IS NULL"),
+        ),
+        CheckConstraint("job_cost_micros >= 0", name="job_cost_nonneg"),
+        CheckConstraint("job_reconciled_micros >= 0", name="job_reconciled_nonneg"),
+        CheckConstraint("job_estimated_micros >= 0", name="job_estimated_nonneg"),
+        CheckConstraint("job_cost_micros = job_reconciled_micros + job_estimated_micros", name="job_cost_sum"),
+        CheckConstraint("job_cost_status IN ('reconciled', 'estimated', 'mixed')", name="job_cost_status_valid"),
+        CheckConstraint("provider_cost_micros >= 0", name="provider_cost_nonneg"),
+        CheckConstraint("provider_reconciled_micros >= 0", name="provider_reconciled_nonneg"),
+        CheckConstraint("provider_estimated_micros >= 0", name="provider_estimated_nonneg"),
+        CheckConstraint(
+            "provider_cost_micros = provider_reconciled_micros + provider_estimated_micros",
+            name="provider_cost_sum",
+        ),
+        CheckConstraint(
+            "provider_cost_status IN ('reconciled', 'estimated', 'mixed')",
+            name="provider_cost_status_valid",
+        ),
+        CheckConstraint("llm_cost_micros >= 0", name="llm_cost_nonneg"),
+        CheckConstraint("llm_reconciled_micros >= 0", name="llm_reconciled_nonneg"),
+        CheckConstraint("llm_estimated_micros >= 0", name="llm_estimated_nonneg"),
+        CheckConstraint("llm_cost_micros = llm_reconciled_micros + llm_estimated_micros", name="llm_cost_sum"),
+        CheckConstraint("llm_cost_status IN ('reconciled', 'estimated', 'mixed')", name="llm_cost_status_valid"),
+        CheckConstraint(
+            "total_cost_micros = job_cost_micros + provider_cost_micros + llm_cost_micros",
+            name="total_cost_category_sum",
+        ),
+        CheckConstraint(
+            "total_cost_micros = reconciled_cost_micros + estimated_cost_micros",
+            name="total_cost_status_sum",
+        ),
+        CheckConstraint("cost_status IN ('reconciled', 'estimated', 'mixed')", name="cost_status_valid"),
+        CheckConstraint("completed_videos_denominator >= 0", name="completed_videos_nonneg"),
+        CheckConstraint(
+            "(completed_videos_denominator = 0 AND cost_per_completed_video_usd IS NULL) OR "
+            "(completed_videos_denominator > 0 AND cost_per_completed_video_usd IS NOT NULL "
+            "AND cost_per_completed_video_usd >= 0)",
+            name="cost_per_video_denom_consistent",
+        ),
+        CheckConstraint("qa_status IN ('verified', 'missing')", name="qa_status_valid"),
+        CheckConstraint(
+            "(qa_status = 'missing' AND measured_duration_s IS NULL AND defect_duration_s IS NULL AND "
+            "usable_duration_s IS NULL AND usable_minutes_denominator IS NULL AND "
+            "cost_per_usable_minute_usd IS NULL) OR "
+            "(qa_status = 'verified' AND measured_duration_s IS NOT NULL AND measured_duration_s > 0 AND "
+            "defect_duration_s IS NOT NULL AND defect_duration_s >= 0 AND "
+            "usable_duration_s IS NOT NULL AND usable_duration_s >= 0 AND "
+            "usable_minutes_denominator IS NOT NULL AND usable_minutes_denominator >= 0)",
+            name="qa_usable_minutes_consistent",
+        ),
+        CheckConstraint(
+            "((usable_minutes_denominator IS NULL OR usable_minutes_denominator <= 0) "
+            "AND cost_per_usable_minute_usd IS NULL) OR "
+            "(usable_minutes_denominator > 0 AND cost_per_usable_minute_usd IS NOT NULL "
+            "AND cost_per_usable_minute_usd >= 0)",
+            name="cost_per_usable_minute_denom_consistent",
+        ),
+        CheckConstraint("revenue_status IN ('available', 'unavailable')", name="revenue_status_valid"),
+        CheckConstraint(
+            "(revenue_status = 'unavailable' AND revenue_authenticated = false AND "
+            "revenue_micros IS NULL AND revenue_usd IS NULL AND "
+            "net_margin_usd IS NULL AND roi_ratio IS NULL) OR "
+            "(revenue_status = 'available' AND revenue_authenticated = true AND "
+            "revenue_micros IS NOT NULL AND revenue_micros >= 0 AND "
+            "revenue_usd IS NOT NULL AND revenue_usd >= 0 AND "
+            "revenue_source IS NOT NULL AND revenue_retrieved_at IS NOT NULL)",
+            name="revenue_authenticated_only",
+        ),
+        Index("ix_prod_unit_econ_tenant_prod", "tenant_id", "production_id"),
+        Index("ix_prod_unit_econ_tenant_pub", "tenant_id", "publication_receipt_id"),
+        Index("ix_prod_unit_econ_tenant_format", "tenant_id", "video_format"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    production_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    publication_receipt_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("publications.id", ondelete="SET NULL"), index=True
+    )
+    director_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("director_runs.id", ondelete="SET NULL"), index=True
+    )
+    channel_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("channel_profiles.id", ondelete="SET NULL"), index=True
+    )
+    youtube_analytics_record_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("youtube_video_analytics.id", ondelete="SET NULL"), index=True
+    )
+    retention_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("retention_timeline_snapshots.id", ondelete="SET NULL"), index=True
+    )
+    external_video_id: Mapped[str | None] = mapped_column(String(128))
+    platform: Mapped[str | None] = mapped_column(String(32))
+    artifact_sha256: Mapped[str | None] = mapped_column(String(64))
+    metadata_version: Mapped[int | None] = mapped_column(Integer)
+    video_format: Mapped[str] = mapped_column(String(32), default="unknown", server_default="unknown")
+    format_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
+    job_cost_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    job_reconciled_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    job_estimated_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    job_cost_status: Mapped[str] = mapped_column(String(16), default="reconciled", server_default="reconciled")
+    provider_cost_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    provider_reconciled_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    provider_estimated_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    provider_cost_status: Mapped[str] = mapped_column(String(16), default="reconciled", server_default="reconciled")
+    llm_cost_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    llm_reconciled_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    llm_estimated_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    llm_cost_status: Mapped[str] = mapped_column(String(16), default="reconciled", server_default="reconciled")
+    total_cost_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    reconciled_cost_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    estimated_cost_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    cost_status: Mapped[str] = mapped_column(String(16), default="reconciled", server_default="reconciled")
+    cost_items: Mapped[list] = mapped_column(JSON, default=list)
+    completed_videos_denominator: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cost_per_completed_video_usd: Mapped[float | None] = mapped_column(Float)
+    qa_status: Mapped[str] = mapped_column(String(16), default="missing", server_default="missing")
+    measured_duration_s: Mapped[float | None] = mapped_column(Float)
+    defect_duration_s: Mapped[float | None] = mapped_column(Float)
+    usable_duration_s: Mapped[float | None] = mapped_column(Float)
+    usable_minutes_denominator: Mapped[float | None] = mapped_column(Float)
+    cost_per_usable_minute_usd: Mapped[float | None] = mapped_column(Float)
+    qa_record: Mapped[dict | None] = mapped_column(JSON)
+    revenue_status: Mapped[str] = mapped_column(String(16), default="unavailable", server_default="unavailable")
+    revenue_authenticated: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    revenue_micros: Mapped[int | None] = mapped_column(BigInteger)
+    revenue_usd: Mapped[float | None] = mapped_column(Float)
+    revenue_currency: Mapped[str | None] = mapped_column(String(8))
+    revenue_source: Mapped[str | None] = mapped_column(String(64))
+    revenue_retrieved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revenue_period_start: Mapped[date | None] = mapped_column(Date)
+    revenue_period_end: Mapped[date | None] = mapped_column(Date)
+    net_margin_usd: Mapped[float | None] = mapped_column(Float)
+    roi_ratio: Mapped[float | None] = mapped_column(Float)
+    platform_metrics: Mapped[dict | None] = mapped_column(JSON)
+    feedback_loop_complete: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    schema_version: Mapped[str] = mapped_column(
+        String(64), default="unit_economics.v1", server_default="unit_economics.v1"
+    )
+    metric_definitions: Mapped[dict] = mapped_column(JSON, default=dict)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()

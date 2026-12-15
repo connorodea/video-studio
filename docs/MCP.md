@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **558 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **566 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -293,6 +293,14 @@ The server registers **558 tools** (expanded from the original 46). Every REST r
 | `GET /v1/analytics/retention/timeline/jobs/{job_id}` | `get_job_retention_timeline` | Covered |
 | `GET /v1/analytics/retention/timeline/{snapshot_id}` | `get_retention_timeline_snapshot` | Covered |
 | `DELETE /v1/analytics/retention/timeline/{snapshot_id}` | `delete_retention_timeline_snapshot` | Covered |
+| `GET /v1/analytics/unit-economics/definitions` | `get_unit_economics_definitions` | Covered |
+| `POST /v1/analytics/unit-economics/record` | `record_unit_economics` | Covered |
+| `GET /v1/analytics/unit-economics` | `list_unit_economics` | Covered |
+| `GET /v1/analytics/unit-economics/summary` | `get_unit_economics_summary` | Covered |
+| `GET /v1/analytics/unit-economics/productions/{production_id}` | `get_production_unit_economics` | Covered |
+| `GET /v1/analytics/unit-economics/publications/{publication_id}` | `get_publication_unit_economics` | Covered |
+| `GET /v1/analytics/unit-economics/{record_id}` | `get_unit_economics` | Covered |
+| `DELETE /v1/analytics/unit-economics/{record_id}` | `delete_unit_economics` | Covered |
 | `GET /v1/experiments/{experiment_id}/publications` | `list_experiment_publications` | Covered |
 | `POST /v1/experiments/{experiment_id}/publications` | `bind_experiment_publication` | Covered |
 | `POST /v1/experiments/{experiment_id}/sync-analytics` | `sync_experiment_analytics` | Covered |

@@ -234,6 +234,16 @@ RETENTION_TIMELINE_TOOLS = {
     "get_job_retention_timeline",
     "delete_retention_timeline_snapshot",
 }
+UNIT_ECONOMICS_TOOLS = {
+    "get_unit_economics_definitions",
+    "record_unit_economics",
+    "list_unit_economics",
+    "get_unit_economics_summary",
+    "get_production_unit_economics",
+    "get_publication_unit_economics",
+    "get_unit_economics",
+    "delete_unit_economics",
+}
 DEMO_CAPTURE_TOOLS = {
     "demo_capture_fixture",
     "demo_capture_script",
@@ -537,6 +547,7 @@ TOOLS = (
     | POST_ANALYTICS_TOOLS
     | YOUTUBE_ANALYTICS_TOOLS
     | RETENTION_TIMELINE_TOOLS
+    | UNIT_ECONOMICS_TOOLS
     | DEMO_CAPTURE_TOOLS
     | RESEARCH_SOURCE_TOOLS
     | DIALOGUE_TOOLS
@@ -1749,3 +1760,31 @@ def test_retention_timeline_mcp_tools_delegate_to_client():
         "snapshot_id": sid,
     }
     assert _call(server, "get_retention_timeline_snapshot", snapshot_id="bad-uuid").isError
+
+
+def test_unit_economics_mcp_tools_delegate_to_client():
+    rid = "55555555-5555-4555-8555-555555555555"
+    pid = "11111111-1111-4111-8111-111111111111"
+    pub = "22222222-2222-4222-8222-222222222222"
+    api = mock.Mock()
+    api.unit_economics_definitions.return_value = {"schema_version": "unit_economics.v1", "metric_definitions": {}}
+    api.record_unit_economics.return_value = {"record_id": rid, "production_id": pid, "feedback_loop_complete": True}
+    api.list_unit_economics.return_value = {"count": 1, "records": [{"record_id": rid}]}
+    api.unit_economics_summary.return_value = {"overall": {"production_count": 1}, "by_format": {}}
+    api.get_production_unit_economics.return_value = {"production_id": pid, "count": 1, "records": [{"record_id": rid}]}
+    api.get_publication_unit_economics.return_value = {"record_id": rid, "publication_receipt_id": pub}
+    api.get_unit_economics.return_value = {"record_id": rid, "production_id": pid}
+    api.delete_unit_economics.return_value = None
+
+    server = build_server(lambda: api)
+    assert _json(_call(server, "get_unit_economics_definitions"))["schema_version"] == "unit_economics.v1"
+    assert (
+        _json(_call(server, "record_unit_economics", production_id=pid, publication_receipt_id=pub))["record_id"] == rid
+    )
+    assert _json(_call(server, "list_unit_economics", video_format="long_form"))["count"] == 1
+    assert _json(_call(server, "get_unit_economics_summary"))["overall"]["production_count"] == 1
+    assert _json(_call(server, "get_production_unit_economics", production_id=pid))["count"] == 1
+    assert _json(_call(server, "get_publication_unit_economics", publication_id=pub))["record_id"] == rid
+    assert _json(_call(server, "get_unit_economics", record_id=rid))["record_id"] == rid
+    assert _json(_call(server, "delete_unit_economics", record_id=rid)) == {"deleted": True, "record_id": rid}
+    assert _call(server, "get_unit_economics", record_id="bad-uuid").isError
