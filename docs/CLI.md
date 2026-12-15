@@ -2333,10 +2333,15 @@ video-studio music download <track_id> -o track.wav [--json]
 video-studio music save-to-library <track_id> [--json]
 video-studio music render <track_id> "How ocean tides work" [--template bold] [--script TEXT|--script-file FILE] [--music-gain-db -18] [--no-music-duck] [--wait] [-o ./out] [--json]
 video-studio music delete <track_id> [--yes] [--json]
+video-studio music library add <url> --license <youtube-audio-library|cc0|cc-by-4.0|pixabay|other-royalty-free> [--attribution "<text>"] [--mood "curious,investigative"] [--license-url URL] [--title TITLE] [--channel CHANNEL] [--bpm BPM] [--local] [--library-dir DIR] [--json]
+video-studio music library list [--mood TAG] [--license ID] [--q TEXT] [--local] [--library-dir DIR] [--json]
+video-studio music library remove-from-index <track_id> [--delete-audio] [--yes] [--local] [--library-dir DIR] [--json]
+video-studio music library verify [--track-id ID] [--local] [--library-dir DIR] [--json]
 ```
 
 - Only commercial-use models listed in `docs/licenses/AI_MUSIC_MODELS.md` are accepted (non-commercial weights such as Meta MusicGen CC-BY-NC-4.0 are rejected with `422`).
 - Paid hosted models require `--approve-paid`, server provider credentials, and operator-configured per-second pricing (`VS_MUSIC_*_USD_PER_SECOND`), and reserve/settle through the shared `agent_ledger`.
+- `video-studio music library` manages the copyright-free local background music library under `VS_MUSIC_LIBRARY_DIR` (used by Agentic Director with zero per-video network fetches and zero paid music calls). `add` downloads via `yt-dlp` (`uv tool run --from 'yt-dlp[default]' yt-dlp --remote-components ejs:github -x --audio-format m4a`) or `curl` (direct audio URLs), normalizes to 48 kHz stereo, measures loudness/BPM/duration, and records full source/license/attribution/Content-ID-risk metadata. Missing license id, missing source URL, missing `cc-by-4.0` attribution, missing `other-royalty-free` license URL, or any non-commercial (NC) / no-derivatives (ND) license is refused. Batch seeding is supported via `scripts/music_library_seed.py` (template: `scripts/music_library_seed.example.yaml`).
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error.
 
 ## Owner-attested YouTube & social link imports (`video-studio link-imports`)
@@ -2513,7 +2518,7 @@ video-studio opportunities delete <report_id> --yes --json
 Run the frontier-model Agentic Director production mode (`/v1/director/runs`) with open task planning, evergreen/cutoff topic gate, pre-narration independent fact-check, code-drawn sandboxed HTML5 Canvas motion graphics (never Remotion), swappable premium generators (Higgsfield, fal.ai, Gemini, owner-only Colab GPU), per-scene audio QC + multi-act ducked mix, pixel vision critic with bounded retries, publish-grade TV-range `yuv420p` `bt709` master kit, and human approval gate:
 
 ```bash
-video-studio director run "Why the U.S. House has been frozen at 435 seats since 1929" --format 16:9 --duration 300 --style "Editorial Engraving" --budget 10 [--provider fal --provider higgsfield] [--voice-model fal-ai/gemini-tts:gemini-2.5-pro-tts] [--voice Charon] [--music auto|fal|cc0|off] [--offline-fixture] [--json]
+video-studio director run "Why the U.S. House has been frozen at 435 seats since 1929" --format 16:9 --duration 300 --style "Editorial Engraving" --budget 10 [--provider fal --provider higgsfield] [--voice-model fal-ai/gemini-tts:gemini-2.5-pro-tts] [--voice Charon] [--music library|auto|cc0|fal] [--offline-fixture] [--json]
 video-studio director list [--status awaiting_approval] [--limit 50] [--json]
 video-studio director status <run_id> [--events] [--after 0] [--json]
 video-studio director log <run_id> [--section all|topic_gate|factcheck|critiques|costs|audio|publish|not_verified] [--json]
@@ -2525,8 +2530,8 @@ video-studio director download <run_id> output.mp4 -o ./final.mp4 [--json]
 - Live `OpenRouterDirectorBrain` implements all `DirectorBrain` methods (`plan_tasks`, `design_style_frame`, `write_beat_sheet`, `write_motion_code`, `refine_scene`) with strict JSON schemas, error-guided retries, per-call `CostBudget` reservation, and sandboxed headless Chromium execution (`VS_AGENTIC_DIRECTOR_RENDERER=chromium|pillow|auto`; defaults to `chromium` when Playwright Chromium is installed, with Pillow as the offline/test fallback).
 - Live audio, music, and fact-check paths:
   - Per-scene narration via `fal-ai/gemini-tts:gemini-2.5-pro-tts` (default paid fal, dedicated `style_instructions` field never spoken), Fish Audio (`fish_audio:s2-pro`), Deepgram Aura (`deepgram:aura-2-thalia-en`), or paid Gemini (`gemini:gemini-2.5-pro-tts`) — stock synthetic voices only, single model per video, Whisper word alignment (`fal-ai/whisper` or local `WhisperAligner`), bounded transcript-mismatch rerecording, pace normalize + `-17 LUFS` per-scene QC.
-  - Multi-act music beds via `fal-ai/elevenlabs/music` (commercial license recorded) with bundled CC0 1.0 fallback (`--music auto|fal|cc0|off`), mixed with side-chain ducking + `apad` + `-14 LUFS` master via the unified `video_studio.audio_polish` path.
+  - Multi-act copyright-free background music from the pre-populated local library (`VS_MUSIC_LIBRARY_DIR`, `--music library` default; `--music auto` aliases `library`; never calls ElevenLabs in the default path). Fails fast at plan time if the library is empty ("add tracks with `video-studio music library add`"), selects distinct tracks per act by mood/BPM/duration, loops/crossfades to length, writes every required attribution line into `SOURCES.md` and the YouTube description, and enforces an audibility QC gate (`-20` to `-24 LUFS` under VO with ducking, `>= -30 LUFS` in music-only gaps/intro/outro, auto re-mixing on failure).
   - Live `IndependentFactChecker` using `video_studio.research` (OpenAlex, Crossref, VS-12-005 `ApprovedWebPageAdapter`) + OpenRouter LLM verifier on the app key, rewriting narrowed/corrected beats before narration.
 - For standalone in-process live runs without starting the HTTP server:
-  `uv run python scripts/director_live_run.py --brief "..." --format 16:9 --duration 180 --budget 15 --voice-model fal-ai/gemini-tts:gemini-2.5-pro-tts --voice Charon --music auto --out-dir ./var/director-live-run [--json]`
+  `uv run python scripts/director_live_run.py --brief "..." --format 16:9 --duration 180 --budget 15 --voice-model fal-ai/gemini-tts:gemini-2.5-pro-tts --voice Charon --music library --out-dir ./var/director-live-run [--json]`
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error. Details: `docs/AGENTIC_DIRECTOR.md`.

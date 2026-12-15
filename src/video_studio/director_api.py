@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from video_studio import spend
+from video_studio.agentic_director.audio_qc import MusicAudibilityError
 from video_studio.agentic_director.engine import (
     AgenticDirectorEngine,
     RealPersonVisualPolicyError,
@@ -45,6 +46,7 @@ from video_studio.agentic_director.providers import (
 from video_studio.api import DbSession, TenantId
 from video_studio.config import Settings, get_settings
 from video_studio.db import ChannelProfile, DirectorRun, DirectorRunEvent, Tenant, utcnow
+from video_studio.music_library import MusicLibraryEmptyError, MusicLibraryValidationError
 from video_studio.observability import audit
 from video_studio.providers.budget import CostBudget
 
@@ -79,7 +81,7 @@ class DirectorRunCreate(BaseModel):
     providers: list[str] = Field(default_factory=lambda: ["fal", "higgsfield", "gemini"])
     voice_model: str = Field(default="fal-ai/gemini-tts:gemini-2.5-pro-tts", max_length=160)
     voice_id: str = Field(default="Charon", max_length=80)
-    music_mode: Literal["auto", "fal", "cc0", "off"] = "auto"
+    music_mode: Literal["library", "auto", "cc0", "fal"] = "library"
     knowledge_cutoff: str = Field(default="2026-06-01", max_length=20)
     research_confirmed: bool = False
     max_review_passes: int = Field(default=3, ge=1, le=5)
@@ -395,7 +397,15 @@ async def create_director_run(
             db.add(DirectorRunEvent(run_id=run_id, tenant_id=tenant_id, event_type=etype, stage=stg, payload=pl))
         db.commit()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-    except (VoicePolicyError, RealPersonVisualPolicyError, MotionSandboxError, CommercialLicenseError) as exc:
+    except (
+        VoicePolicyError,
+        RealPersonVisualPolicyError,
+        MotionSandboxError,
+        CommercialLicenseError,
+        MusicLibraryEmptyError,
+        MusicLibraryValidationError,
+        MusicAudibilityError,
+    ) as exc:
         row.status = "failed"
         row.error = str(exc)
         row.finished_at = utcnow()

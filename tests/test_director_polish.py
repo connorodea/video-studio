@@ -863,6 +863,8 @@ def test_production_log_and_run_summary_record_per_step_cost_and_cost_per_finish
             "6",
             "--out-dir",
             str(out_dir),
+            "--music",
+            "cc0",
             "--json",
         ],
         settings=settings,

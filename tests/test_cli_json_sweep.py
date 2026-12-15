@@ -2231,6 +2231,61 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json={"deleted": True, "track_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"})
         return httpx.Response(200, json=_music_track)
 
+    # Copyright-free Director music library (/v1/music/library/*)
+    _music_lib_track = {
+        "id": "ml_sweep01",
+        "source_url": "https://www.youtube.com/watch?v=sweepMusic01",
+        "title": "Sweep Ambient Track",
+        "channel": "YouTube Audio Library",
+        "license_id": "youtube-audio-library",
+        "license_text": "YouTube Audio Library (No attribution required)",
+        "license_url": "https://studio.youtube.com/",
+        "attribution": "",
+        "mood": ["analytical", "curious"],
+        "bpm": 100.0,
+        "duration_s": 90.0,
+        "loudness_lufs": -16.0,
+        "true_peak_dbtp": -1.5,
+        "sample_rate": 48000,
+        "channels": 2,
+        "audio_file": "tracks/ml_sweep01.m4a",
+        "sha256": "0" * 64,
+        "downloader": "yt-dlp",
+        "content_id_risk": "low",
+        "added_at": "2026-12-15T00:00:00+00:00",
+    }
+    if path == "/v1/music/library/tracks":
+        return httpx.Response(
+            200 if method == "GET" else 201,
+            json=[_music_lib_track] if method == "GET" else _music_lib_track,
+        )
+    if path.startswith("/v1/music/library/tracks/") and method == "DELETE":
+        return httpx.Response(
+            200,
+            json={"removed": True, "track_id": "ml_sweep01", "audio_deleted": False},
+        )
+    if path == "/v1/music/library/verify":
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "library_dir": "/data/music_library",
+                "total_tracks": 1,
+                "valid_tracks": 1,
+                "invalid_tracks": 0,
+                "tracks": [
+                    {
+                        "id": "ml_sweep01",
+                        "title": "Sweep Ambient Track",
+                        "license_id": "youtube-audio-library",
+                        "audio_file": "tracks/ml_sweep01.m4a",
+                        "ok": True,
+                        "problems": [],
+                    }
+                ],
+            },
+        )
+
     # Public tools (VS-09-005)
     if path == "/v1/public-tools":
         return httpx.Response(
@@ -5915,6 +5970,26 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         "music delete",
         lambda f: ["music", "delete", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "--yes", "--json"],
     ),
+    (
+        "music library add",
+        lambda _f: [
+            "music",
+            "library",
+            "add",
+            "https://www.youtube.com/watch?v=sweepMusic01",
+            "--license",
+            "youtube-audio-library",
+            "--mood",
+            "analytical,curious",
+            "--json",
+        ],
+    ),
+    ("music library list", lambda _f: ["music", "library", "list", "--json"]),
+    (
+        "music library remove-from-index",
+        lambda _f: ["music", "library", "remove-from-index", "ml_sweep01", "--yes", "--json"],
+    ),
+    ("music library verify", lambda _f: ["music", "library", "verify", "--json"]),
     ("link-imports platforms", lambda _f: ["link-imports", "platforms", "--json"]),
     (
         "link-imports inspect",

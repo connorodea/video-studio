@@ -1,0 +1,64 @@
+# Example YAML for seeding the copyright-free Director background music library.
+#
+# IMPORTANT: All URLs below are PLACEHOLDERS ONLY. Copy this file to a local
+# untracked file (e.g. `var/my_music_tracks.yaml`), replace every placeholder
+# with real verified tracks you have audited, and run:
+#
+#   uv run python scripts/music_library_seed.py var/my_music_tracks.yaml
+#   video-studio music library verify --local
+#
+# ---------------------------------------------------------------------------
+# HOW TO PICK SAFE, COPYRIGHT-FREE TRACKS FOR COMMERCIAL YOUTUBE VIDEOS
+# ---------------------------------------------------------------------------
+# 1. YouTube Audio Library (RECOMMENDED — lowest Content ID risk):
+#    - Open YouTube Studio -> Audio Library.
+#    - Filter by License -> "Attribution not required" (or "Attribution required"
+#      if you copy the exact credit string into `attribution:`).
+#    - Filter by Mood (e.g. Dark, Calm, Dramatic, Inspirational) and Genre
+#      (Cinematic, Ambient, Classical, Electronic).
+#    - Prefer instrumental tracks >= 2 minutes so acts loop smoothly.
+#    - Use `license: youtube-audio-library`.
+#
+# 2. Channels' own license pages (CC0 / CC-BY-4.0 / royalty-free):
+#    - Verify the creator's official license page BEFORE adding any track.
+#    - Confirm BOTH:
+#        (a) Commercial use / YouTube monetization is explicitly permitted.
+#        (b) Derivative works / synchronization with video is permitted.
+#    - Allowed license IDs:
+#        - youtube-audio-library
+#        - cc0
+#        - cc-by-4.0            (MUST include exact `attribution:` string)
+#        - pixabay              (save the Pixabay license certificate locally)
+#        - other-royalty-free   (MUST include `license_url:` to terms page)
+#    - NEVER add tracks marked "Non-Commercial" (NC / BY-NC) or
+#      "No-Derivatives" (ND / BY-ND) — the CLI and seed script reject them.
+# ---------------------------------------------------------------------------
+
+tracks:
+  - url: "https://www.youtube.com/watch?v=REPLACE_WITH_YT_AUDIO_LIBRARY_ID_1"
+    license: youtube-audio-library
+    attribution: ""
+    mood: [curious, investigative, documentary, analytical]
+    title: "REPLACE_WITH_TRACK_TITLE_1"
+    channel: "REPLACE_WITH_ARTIST_OR_CHANNEL_1"
+
+  - url: "https://www.youtube.com/watch?v=REPLACE_WITH_CC_BY_4_TRACK_ID_2"
+    license: cc-by-4.0
+    attribution: "REPLACE_WITH_TRACK_TITLE_2 by REPLACE_WITH_ARTIST (CC-BY-4.0) — https://creativecommons.org/licenses/by/4.0/"
+    mood: [tension, dramatic, suspense, dark]
+    title: "REPLACE_WITH_TRACK_TITLE_2"
+    channel: "REPLACE_WITH_ARTIST_2"
+
+  - url: "https://example.invalid/replace-with-direct-cc0-audio.mp3"
+    license: cc0
+    attribution: ""
+    mood: [warm, resolving, calm, ambient]
+    title: "REPLACE_WITH_CC0_TRACK_TITLE_3"
+    channel: "REPLACE_WITH_CC0_CREATOR_3"
+
+  - url: "https://example.invalid/replace-with-direct-royalty-free-audio.m4a"
+    license: other-royalty-free
+    license_url: "https://example.invalid/replace-with-official-license-terms-page"
+    attribution: "Music: REPLACE_WITH_TRACK_TITLE_4 by REPLACE_WITH_CREATOR_4"
+    mood: [energetic, upbeat, modern, explainer]
+    content_id_risk: "low - creator license page confirms YouTube monetization without Content ID claims"

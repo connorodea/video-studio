@@ -31,8 +31,9 @@ from typing import Any, Literal, Protocol
 
 import httpx
 
+from video_studio import music_library as ml
 from video_studio import proc
-from video_studio.agentic_director.audio_qc import SAMPLE_RATE, synthesize_act_music_bed
+from video_studio.agentic_director.audio_qc import SAMPLE_RATE, media_timeout, synthesize_act_music_bed
 from video_studio.agentic_director.models import CostLogEntry
 from video_studio.agentic_director.providers import (
     VoicePolicyValidator,
@@ -48,7 +49,7 @@ from video_studio.providers.deepgram_tts import DeepgramTTS
 from video_studio.providers.fish_audio_tts import MODELS as FISH_MODELS
 from video_studio.providers.fish_audio_tts import FishAudioTTS
 
-MusicMode = Literal["auto", "fal", "cc0", "off"]
+MusicMode = Literal["library", "auto", "cc0", "fal", "off"]
 
 FAL_RUN_BASE_URL = "https://fal.run"
 GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -95,6 +96,18 @@ class MusicBedResult:
     fallback_used: bool = False
     fallback_reason: str = ""
     prompt: str = ""
+    track_id: str = ""
+    title: str = ""
+    channel: str = ""
+    source_url: str = ""
+    license_id: str = ""
+    license_url: str = ""
+    attribution: str = ""
+    attribution_required: bool = False
+    bpm: float | None = None
+    track_duration_s: float | None = None
+    mood_tags: tuple[str, ...] = ()
+    content_id_risk: str = ""
 
 
 class LiveTTSProvider(Protocol):
@@ -902,7 +915,7 @@ def resolve_live_asr_provider(
     return None
 
 
-# ---------- Live Act-Based Music Bed Providers (fal elevenlabs/music + CC0 fallback) ----------
+# ---------- Live Act-Based Music Bed Providers (copyright-free library default + legacy opt-ins) ----------
 
 
 def _prepare_music_bed_wav(
@@ -911,20 +924,62 @@ def _prepare_music_bed_wav(
     *,
     duration_s: float,
     loop: bool = False,
+    crossfade_s: float = 0.0,
+    src_duration_s: float | None = None,
     act_index: int = 1,
     timeout_s: float = 90.0,
 ) -> Path:
-    """Decode, loop/trim, fade, and conform a music bed to 48 kHz stereo PCM WAV."""
+    """Decode, loop/crossfade or trim, fade, and conform a music bed to 48 kHz stereo PCM WAV."""
     dur = max(1.0, float(duration_s))
     fade_out_start = max(0.0, dur - 0.5)
-    # Subtle act-specific spectral coloring when looping a shared CC0 bed so acts remain tonally distinct.
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Smooth crossfaded looping when source track is shorter than the act duration.
+    if loop and crossfade_s > 0 and src_duration_s is not None and 0.8 <= src_duration_s < dur:
+        cf = min(float(crossfade_s), max(0.15, src_duration_s * 0.25))
+        step = max(0.25, src_duration_s - cf)
+        repeats = min(24, max(2, int((dur - src_duration_s) / step) + 2))
+        cmd = ["ffmpeg", "-y"]
+        for _ in range(repeats):
+            cmd.extend(["-i", str(src_path)])
+        filters: list[str] = []
+        for idx in range(repeats):
+            filters.append(f"[{idx}:a]aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo[s{idx}]")
+        cur = "[s0]"
+        for idx in range(1, repeats):
+            nxt = f"[cf{idx}]"
+            filters.append(f"{cur}[s{idx}]acrossfade=d={cf:.3f}:c1=tri:c2=tri{nxt}")
+            cur = nxt
+        filters.append(
+            f"{cur}atrim=duration={dur:.3f},afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out_start:.3f}:d=0.5[outa]"
+        )
+        cmd.extend(
+            [
+                "-filter_complex",
+                ";".join(filters),
+                "-map",
+                "[outa]",
+                "-ar",
+                str(SAMPLE_RATE),
+                "-ac",
+                "2",
+                "-c:a",
+                "pcm_s16le",
+                str(out_path),
+            ]
+        )
+        res = proc.run_bounded(cmd, timeout=media_timeout(timeout_s), cpu_limit=True, text=True)
+        if res.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 44:
+            return out_path
+
+    # Subtle act-specific spectral coloring when looping a single shared CC0 bed without crossfade.
     eq_by_act = {
         1: "equalizer=f=320:t=q:w=1.2:g=1.5",
         2: "equalizer=f=1200:t=q:w=1.2:g=1.5",
         3: "equalizer=f=220:t=q:w=1.0:g=2.0",
     }
     af_parts = [f"afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out_start:.3f}:d=0.5"]
-    if loop:
+    if loop and crossfade_s <= 0:
         af_parts.insert(0, eq_by_act.get(act_index, eq_by_act[((act_index - 1) % 3) + 1]))
     cmd = ["ffmpeg", "-y"]
     if loop:
@@ -947,10 +1002,113 @@ def _prepare_music_bed_wav(
             str(out_path),
         ]
     )
-    res = proc.run_bounded(cmd, timeout=timeout_s, cpu_limit=True, text=True)
+    res = proc.run_bounded(cmd, timeout=media_timeout(timeout_s), cpu_limit=True, text=True)
     if res.returncode != 0 or not out_path.is_file():
         raise ProviderError(f"Music bed ffmpeg conversion failed: {res.stderr[-240:]}", retryable=False)
     return out_path
+
+
+class LibraryActMusicProvider:
+    """Selects pre-downloaded copyright-free tracks per story act from `VS_MUSIC_LIBRARY_DIR` ($0.00 spend).
+
+    Picks by mood, BPM, and duration with zero repeats within a video unless the library has fewer
+    valid tracks than acts. Loops with crossfade to match act length and records full track, license,
+    and attribution metadata for `production_log.json`, `SOURCES.md`, and YouTube descriptions.
+    """
+
+    name = "music_library"
+
+    def __init__(self, library_dir: Path) -> None:
+        self.library_dir = Path(library_dir).expanduser().resolve()
+        self._candidates = ml.load_valid_tracks(self.library_dir)
+        if not self._candidates:
+            raise ml.MusicLibraryEmptyError(
+                f"Music library at {self.library_dir} is empty (0 valid tracks); "
+                "add tracks with `video-studio music library add <url> --license <id> --mood <tags>` "
+                "(or seed with `scripts/music_library_seed.py`). Director never ships without music."
+            )
+        self._used_track_ids: list[str] = []
+
+    @property
+    def track_count(self) -> int:
+        return len(self._candidates)
+
+    def generate_act_bed(
+        self,
+        act_index: int,
+        mood: str,
+        duration_s: float,
+        out_path: Path,
+        *,
+        brief: str,
+        budget: CostBudget | None,
+        cost_log: list[CostLogEntry],
+        idempotency_key: str,
+    ) -> MusicBedResult:
+        del brief, budget
+        track, audio_path = ml.select_track_for_act(
+            self._candidates,
+            act_index=act_index,
+            mood=mood,
+            duration_s=duration_s,
+            used_track_ids=self._used_track_ids,
+        )
+        self._used_track_ids.append(track.id)
+
+        needs_loop = track.duration_s <= 0 or track.duration_s < float(duration_s)
+        _prepare_music_bed_wav(
+            audio_path,
+            out_path,
+            duration_s=duration_s,
+            loop=needs_loop,
+            crossfade_s=1.5 if needs_loop else 0.0,
+            src_duration_s=track.duration_s if track.duration_s > 0 else None,
+            act_index=act_index,
+        )
+        req_id = f"lib_{track.id[:20]}_act{act_index}_{idempotency_key[-6:]}"
+        commercial_license = f"{track.license_id}: {track.license_text}".strip(": ")
+        cost_log.append(
+            CostLogEntry(
+                provider=self.name,
+                model=track.id,
+                operation="director_music_library",
+                estimated_usd=0.0,
+                settled_usd=0.0,
+                provider_request_id=req_id,
+                commercial_license=commercial_license,
+                commercial_allowed=True,
+                status="settled",
+                notes=(
+                    f"Act {act_index} ({mood}) -> '{track.title}' [{track.license_id}] "
+                    f"({track.bpm} BPM, {track.duration_s}s)"
+                ),
+            )
+        )
+        return MusicBedResult(
+            path=out_path,
+            act_index=act_index,
+            mood=mood,
+            provider=self.name,
+            model=track.id,
+            provider_request_id=req_id,
+            commercial_license=commercial_license,
+            commercial_allowed=True,
+            cost_usd=0.0,
+            fallback_used=False,
+            fallback_reason="",
+            track_id=track.id,
+            title=track.title,
+            channel=track.channel,
+            source_url=track.source_url,
+            license_id=track.license_id,
+            license_url=track.license_url,
+            attribution=track.attribution,
+            attribution_required=track.attribution_required,
+            bpm=track.bpm,
+            track_duration_s=track.duration_s,
+            mood_tags=tuple(track.mood),
+            content_id_risk=track.content_id_risk,
+        )
 
 
 class FalElevenLabsMusicProvider:
@@ -1188,36 +1346,41 @@ class FallbackActMusicProvider:
 def resolve_live_music_provider(
     settings: Settings,
     *,
-    music_mode: MusicMode = "auto",
+    music_mode: MusicMode = "library",
     http_client: httpx.Client | None = None,
     offline_fixture: bool = False,
 ) -> ActMusicBedProvider | None:
-    """Resolve act-based music provider according to `music_mode` (`auto`, `fal`, `cc0`, `off`).
+    """Resolve act-based music provider according to `music_mode` (`library` default, `auto` = `library`, `cc0`, `fal`).
 
-    Returns `None` in offline fixture mode (preserving deterministic synthesis) or when `music_mode="off"`.
+    Owner policy (2026-12-14):
+      - Background music is required for every Director video (`music_mode='off'` is refused).
+      - Default (`library`) and `auto` select pre-downloaded copyright-free tracks from `VS_MUSIC_LIBRARY_DIR`
+        and NEVER call ElevenLabs or paid music generators.
+      - If the library is empty in non-offline runs, fails fast at plan time with `MusicLibraryEmptyError`.
+      - In `offline_fixture=True` mode, uses the library if populated, else returns `None` for deterministic
+        audible synthesis so offline fixture tests remain zero-dependency.
     """
     if music_mode == "off":
-        return None
-    if offline_fixture and music_mode == "auto":
-        return None
+        raise ml.MusicLibraryEmptyError(
+            "Background music is required for every Director video (music_mode='off' is not allowed); "
+            "use --music library and add tracks with `video-studio music library add`."
+        )
     if music_mode == "cc0":
         return CC0BundledMusicBedProvider()
 
-    fal_key = settings.fal_api_key.strip() or os.environ.get("FAL_KEY", "").strip()
     if music_mode == "fal":
+        fal_key = settings.fal_api_key.strip() or os.environ.get("FAL_KEY", "").strip()
         if not fal_key:
             raise ProviderError(
-                "music_mode='fal' requires FAL_KEY or VS_FAL_API_KEY (or use --music cc0 / --music auto).",
+                "music_mode='fal' requires FAL_KEY or VS_FAL_API_KEY (recommended default: --music library).",
                 retryable=False,
             )
         return FalElevenLabsMusicProvider(fal_key, http_client=http_client)
 
-    # music_mode == "auto" in live mode
-    cc0 = CC0BundledMusicBedProvider()
-    if fal_key:
-        return FallbackActMusicProvider(
-            FalElevenLabsMusicProvider(fal_key, http_client=http_client),
-            cc0,
-            allow_fallback=True,
-        )
-    return cc0
+    # Default path: music_mode in ("library", "auto") -> copyright-free local library (never ElevenLabs!)
+    lib_dir = ml.resolve_library_dir(settings)
+    if offline_fixture:
+        if ml.load_valid_tracks(lib_dir):
+            return LibraryActMusicProvider(lib_dir)
+        return None
+    return LibraryActMusicProvider(lib_dir)

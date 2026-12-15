@@ -7141,3 +7141,64 @@ class Client:
         if cancel_path is not None:
             body["cancel_path"] = cancel_path
         return self._check(self.http.post("/v1/billing/checkout", json=body))
+
+    # ---------- Copyright-Free Music Library (/v1/music/library/*) ----------
+
+    def music_library_add(
+        self,
+        source_url: str,
+        *,
+        license_id: str,
+        attribution: str = "",
+        mood: list[str] | None = None,
+        title: str | None = None,
+        channel: str | None = None,
+        license_url: str = "",
+        license_text: str = "",
+        content_id_risk: str = "",
+        bpm: float | None = None,
+    ) -> dict:
+        """Download, normalize, measure, and index a copyright-free track via POST /v1/music/library/tracks."""
+        body: dict[str, object] = {
+            "source_url": source_url,
+            "license_id": license_id,
+            "attribution": attribution,
+            "mood": list(mood or []),
+            "license_url": license_url,
+            "license_text": license_text,
+            "content_id_risk": content_id_risk,
+        }
+        if title is not None:
+            body["title"] = title
+        if channel is not None:
+            body["channel"] = channel
+        if bpm is not None:
+            body["bpm"] = bpm
+        return self._check(self.http.post("/v1/music/library/tracks", json=body, timeout=300))
+
+    def music_library_list(
+        self,
+        *,
+        mood: str | None = None,
+        license_id: str | None = None,
+        q: str | None = None,
+    ) -> list[dict]:
+        """List copyright-free music library tracks via GET /v1/music/library/tracks."""
+        params: dict[str, object] = {}
+        if mood:
+            params["mood"] = mood
+        if license_id:
+            params["license_id"] = license_id
+        if q:
+            params["q"] = q
+        return self._check(self._get("/v1/music/library/tracks", params=params or None))
+
+    def music_library_remove_from_index(self, track_id: str, *, delete_audio: bool = False) -> dict:
+        """Remove a track record from the music library index via DELETE /v1/music/library/tracks/{track_id}."""
+        params = {"delete_audio": "true"} if delete_audio else None
+        return self._check(self.http.delete(f"/v1/music/library/tracks/{quote(str(track_id), safe='')}", params=params))
+
+    def music_library_verify(self, *, track_id: str | None = None) -> dict:
+        """Verify indexed music library tracks via POST /v1/music/library/verify."""
+        params = {"track_id": track_id} if track_id else None
+        return self._check(self.http.post("/v1/music/library/verify", params=params, timeout=300))

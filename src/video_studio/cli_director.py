@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 FORMATS: tuple[str, ...] = ("16:9", "9:16")
-MUSIC_MODES: tuple[str, ...] = ("auto", "fal", "cc0", "off")
+MUSIC_MODES: tuple[str, ...] = ("library", "auto", "cc0", "fal")
 DECISIONS: tuple[str, ...] = ("approve", "reject", "revise")
 LOG_SECTIONS: tuple[str, ...] = (
     "all",
@@ -252,9 +252,9 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--voice", default="Charon", help="Stock synthetic voice id (no marketplace clones)")
     p.add_argument(
         "--music",
-        default="auto",
+        default="library",
         choices=MUSIC_MODES,
-        help="Act music bed mode: auto (fal elevenlabs/music with CC0 fallback), fal, cc0, or off",
+        help="Act music bed mode: library (default, copyright-free VS_MUSIC_LIBRARY_DIR), auto (=library), cc0, or fal",
     )
     p.add_argument("--max-review-passes", dest="max_review_passes", type=int, default=3)
     p.add_argument("--research-confirmed", dest="research_confirmed", action="store_true")

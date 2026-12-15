@@ -334,6 +334,8 @@ class Settings(BaseSettings):
     music_tracks_free_monthly: int = Field(default=10, ge=0)
     music_tracks_pro_monthly: int = Field(default=200, ge=0)
     music_tracks_business_monthly: int = Field(default=2000, ge=0)
+    # Local copyright-free Director background music library (48 kHz normalized audio + JSON license index).
+    music_library_dir: Path | None = None
 
     # Sentry error tracking; off unless a DSN is set. See video_studio.telemetry for what is scrubbed.
     sentry_dsn: str = Field(default="", repr=False)
@@ -429,6 +431,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "effects_dir",
+        "music_library_dir",
         "agentic_director_local_tmp_dir",
         "agent_tenant_monthly_budget_usd",
         "provider_monthly_budget_usd",
