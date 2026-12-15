@@ -6209,3 +6209,33 @@ Responses: `200` — `{ok, film_id, version, manifest_sha256, errors, shot_readi
 Validate and build a locked `ShotGenerationRequestContract` (with deterministic `input_sha256`) for one shot in a `FilmManifest`. Rejects any generative or hybrid shot missing `start_anchor` or `end_anchor` or citing a missing/changed reference asset.
 
 Responses: `200` — `ShotGenerationRequestContract`; `401` — unauthorized; `404` — unknown film, version, shot, or cross-tenant read; `422` — missing anchors or reference hash mismatch.
+
+## Copyright-Free Music Library
+
+Manage the operator's copyright-free background music library stored under `VS_MUSIC_LIBRARY_DIR` (used by Agentic Director's default `--music library` mode). All routes require tenant authentication via Bearer API key.
+
+### `POST /v1/music/library/tracks`
+
+Download, normalize to 48 kHz, measure loudness/BPM/duration, and index a copyright-free track in `VS_MUSIC_LIBRARY_DIR`.
+
+Request body (`application/json`, required): `source_url`, `license_id`, and optional `attribution`, `mood` (list of tags), `title`, `channel`, `license_url`, `license_text`, `content_id_risk`, `bpm`.
+
+Responses: `201` — `MusicLibraryTrackOut`; `401` — unauthorized; `422` — invalid URL, license, or missing required attribution; `502` — download or transcode failure.
+
+### `GET /v1/music/library/tracks`
+
+List indexed copyright-free music library tracks in `VS_MUSIC_LIBRARY_DIR`. Optional query parameters: `mood`, `license_id`, `q`.
+
+Responses: `200` — list of `MusicLibraryTrackOut`; `401` — unauthorized.
+
+### `DELETE /v1/music/library/tracks/{track_id}`
+
+Remove a track record from the music library index. Optional query parameter: `delete_audio=true` to also delete the stored audio file.
+
+Responses: `200` — `MusicLibraryRemoveOut`; `401` — unauthorized; `404` — unknown `track_id`.
+
+### `POST /v1/music/library/verify`
+
+Verify SHA-256 integrity, 48 kHz audio format, and license/attribution metadata for all tracks (or one track via optional `track_id` query parameter) in `VS_MUSIC_LIBRARY_DIR`.
+
+Responses: `200` — `MusicLibraryVerifyOut`; `401` — unauthorized; `404` — unknown `track_id`.

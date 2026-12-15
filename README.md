@@ -262,6 +262,7 @@ uv run video-studio subtitles validate <id>               # Netflix-style subtit
 uv run video-studio dub languages                         # multi-language video dubbing: languages | create | status
 uv run video-studio audio capabilities --json             # audio polish: capabilities | measure | normalize | denoise | waveform | verify | download
 uv run video-studio music models --json                   # commercial-licensed AI music generation: models | estimate | generate | list | show | download | save-to-library | render | delete
+uv run video-studio music library list --json             # copyright-free background music library for Agentic Director: add | list | remove-from-index | verify
 uv run video-studio model3d status                        # 3D modeling: status | eval | shot (Sculta + Three.js camera shots, see docs/3D.md)
 uv run video-studio demo-capture run --seed 42 --json     # repeatable Playwright demo capture: fixture | script | plan-crop | run | list | show | timeline | verify | download
 uv run video-studio avatars stock --json                  # talking AI avatar presenters: stock | providers | custom-* | create | list | show | update | render | disclosure | download | delete
