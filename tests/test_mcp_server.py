@@ -497,6 +497,20 @@ DIRECTOR_TOOLS = {
     "director_log",
     "director_approve",
 }
+FILM_MANIFEST_TOOLS = {
+    "register_film_reference",
+    "list_film_references",
+    "get_film_reference",
+    "list_film_reference_versions",
+    "add_film_reference_version",
+    "create_film_manifest",
+    "list_film_manifests",
+    "get_film_manifest",
+    "list_film_manifest_versions",
+    "create_film_manifest_version",
+    "validate_film_manifest",
+    "validate_film_generation_request",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -546,6 +560,7 @@ TOOLS = (
     | CHANNEL_STUDIO_TOOLS
     | COLAB_TOOLS
     | DIRECTOR_TOOLS
+    | FILM_MANIFEST_TOOLS
     | {
         "list_billing_plans",
         "get_billing_status",

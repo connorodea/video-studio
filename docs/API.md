@@ -6045,3 +6045,79 @@ Responses: `200` — updated `DirectorRunOut`; `401` — unauthorized; `404` —
 Download a single publish-kit artifact (`output.mp4`, `thumbnail.png`, `captions.srt`, `SOURCES.md`, `storyboard.json`, etc.) for a tenant-owned run.
 
 Responses: `200` — binary file stream; `401` — unauthorized; `404` — unknown run, cross-tenant run, or missing artifact.
+
+## Film manifest & locked references (VS-15-009)
+
+Immutable, versioned persistent Film State (`FilmManifest`) with SHA-256-locked character sheet, location, prop, wardrobe, and shot start/end anchor frame reference assets. Every change writes a new version and never mutates an earlier version; cross-tenant reads return `404`.
+
+### `POST /v1/film-manifests/references`
+
+Register immutable version 1 of a locked reference asset (`character_sheet`, `location`, `prop`, `wardrobe`, or `anchor_frame`) with renderable rights metadata (`basis`, `record_id`, `license`, `source`, optional `author`, `human_checked`, `consent_attestation_sha256`) and a 64-hex SHA-256 content hash (`content_sha256` or base64 `content_b64`).
+
+Responses: `201` — `FilmReferenceAsset`; `401` — unauthorized; `422` — invalid category, rights metadata, or content hash.
+
+### `GET /v1/film-manifests/references`
+
+List this tenant's locked reference assets. Query parameters: `category`, `reference_id`, `latest_only` (default `true`), `limit` (1–500, default `100`).
+
+Responses: `200` — `{count, references, schema_version}`; `401` — unauthorized.
+
+### `GET /v1/film-manifests/references/{reference_id}`
+
+Read one locked reference asset (latest version by default, or `?version=N`).
+
+Responses: `200` — `FilmReferenceAsset`; `401` — unauthorized; `404` — unknown, missing version, or cross-tenant reference.
+
+### `GET /v1/film-manifests/references/{reference_id}/versions`
+
+List all immutable versions of one locked reference asset in ascending version order.
+
+Responses: `200` — `{reference_id, count, versions}`; `401` — unauthorized; `404` — unknown or cross-tenant reference.
+
+### `POST /v1/film-manifests/references/{reference_id}/versions`
+
+Append a new immutable version (`latest + 1`) to an existing locked reference asset without mutating earlier versions.
+
+Responses: `201` — new `FilmReferenceAsset` version; `401` — unauthorized; `404` — unknown or cross-tenant reference; `422` — validation error.
+
+### `POST /v1/film-manifests`
+
+Create immutable version 1 of a `FilmManifest` (`tenant_id`, `brief`/`brief_hash`, `format_version`, `shot_plan`, canonical `timeline`/`timeline_revision`, optional `timeline_job_id`, `film_record_id`, `pipeline_chain_ref`, and locked `asset_references` with `sha256`). Rejects any shot citing a missing, cross-tenant, wrong-category, or hash-mismatched reference.
+
+Responses: `201` — `FilmManifest`; `401` — unauthorized; `404` — unknown or cross-tenant linked job/film; `422` — validation or reference integrity error.
+
+### `GET /v1/film-manifests`
+
+List this tenant's film manifests (latest immutable version per film). Query: `limit` (1–500, default `100`).
+
+Responses: `200` — `{count, manifests, schema_version}`; `401` — unauthorized.
+
+### `GET /v1/film-manifests/{film_id}`
+
+Read immutable Film State for one film (latest version by default, or `?version=N`).
+
+Responses: `200` — `FilmManifest`; `401` — unauthorized; `404` — unknown film, missing version, or cross-tenant read.
+
+### `GET /v1/film-manifests/{film_id}/versions`
+
+List every immutable version of one `FilmManifest` in ascending version order.
+
+Responses: `200` — `{film_id, count, versions}`; `401` — unauthorized; `404` — unknown or cross-tenant film.
+
+### `POST /v1/film-manifests/{film_id}/versions`
+
+Write a new immutable `FilmManifest` version (`latest + 1`) without mutating any earlier version. Unspecified fields inherit from the parent version; all shot citations and anchors are re-verified against the tenant's reference registry.
+
+Responses: `201` — new `FilmManifest` version; `401` — unauthorized; `404` — unknown or cross-tenant film; `422` — validation or reference integrity error.
+
+### `POST /v1/film-manifests/{film_id}/validate`
+
+Re-verify an immutable `FilmManifest` version (optional `?version=N`) against the live tenant reference registry and check per-shot anchor readiness.
+
+Responses: `200` — `{ok, film_id, version, manifest_sha256, errors, shot_readiness}`; `401` — unauthorized; `404` — unknown or cross-tenant film.
+
+### `POST /v1/film-manifests/{film_id}/generation-requests/validate`
+
+Validate and build a locked `ShotGenerationRequestContract` (with deterministic `input_sha256`) for one shot in a `FilmManifest`. Rejects any generative or hybrid shot missing `start_anchor` or `end_anchor` or citing a missing/changed reference asset.
+
+Responses: `200` — `ShotGenerationRequestContract`; `401` — unauthorized; `404` — unknown film, version, shot, or cross-tenant read; `422` — missing anchors or reference hash mismatch.

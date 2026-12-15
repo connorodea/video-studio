@@ -586,6 +586,179 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
                 "metric_definitions": {},
             },
         )
+    if path == "/v1/film-manifests/references":
+        ref_doc = {
+            "id": "55555555-5555-4555-8555-555555555555",
+            "reference_id": "66666666-6666-4666-8666-666666666666",
+            "tenant_id": "99999999-9999-4999-8999-999999999999",
+            "version": 1,
+            "category": "character_sheet",
+            "name": "Hero Sheet",
+            "description": "",
+            "content_sha256": "a" * 64,
+            "media_type": "image/png",
+            "size_bytes": 128,
+            "storage_uri": "hero.png",
+            "rights": {
+                "basis": "original",
+                "record_id": "orig-001",
+                "license": "original",
+                "source": "tenant-registered",
+                "author": None,
+                "human_checked": False,
+                "consent_attestation_sha256": None,
+            },
+            "metadata": {},
+            "created_at": "2026-12-14T00:00:00+00:00",
+        }
+        if method == "POST":
+            return httpx.Response(201, json=ref_doc)
+        return httpx.Response(200, json={"count": 1, "references": [ref_doc], "schema_version": "film_manifest.v1"})
+    if path.startswith("/v1/film-manifests/references/"):
+        ref_id = path.split("/")[4]
+        ref_doc = {
+            "id": "55555555-5555-4555-8555-555555555555",
+            "reference_id": ref_id,
+            "tenant_id": "99999999-9999-4999-8999-999999999999",
+            "version": 2 if method == "POST" else 1,
+            "category": "character_sheet",
+            "name": "Hero Sheet",
+            "description": "",
+            "content_sha256": "b" * 64 if method == "POST" else "a" * 64,
+            "media_type": "image/png",
+            "size_bytes": 128,
+            "storage_uri": "hero.png",
+            "rights": {
+                "basis": "original",
+                "record_id": "orig-001",
+                "license": "original",
+                "source": "tenant-registered",
+                "author": None,
+                "human_checked": False,
+                "consent_attestation_sha256": None,
+            },
+            "metadata": {},
+            "created_at": "2026-12-14T00:00:00+00:00",
+        }
+        if path.endswith("/versions") and method == "GET":
+            return httpx.Response(200, json={"reference_id": ref_id, "count": 1, "versions": [ref_doc]})
+        if path.endswith("/versions") and method == "POST":
+            return httpx.Response(201, json=ref_doc)
+        return httpx.Response(200, json=ref_doc)
+    if path == "/v1/film-manifests":
+        manifest_doc = {
+            "schema_version": "film_manifest.v1",
+            "film_id": "77777777-7777-4777-8777-777777777777",
+            "version": 1,
+            "latest_version": 1,
+            "parent_version": None,
+            "tenant_id": "99999999-9999-4999-8999-999999999999",
+            "title": "Sweep Film",
+            "brief": {"topic": "Sweep"},
+            "brief_hash": "a" * 64,
+            "format_version": "film_manifest.v1",
+            "shot_plan": [
+                {
+                    "shot_id": "shot_01",
+                    "scene_id": None,
+                    "mode": "generative",
+                    "prompt": "Opening shot",
+                    "duration_ms": 4000,
+                    "start_ms": 0,
+                    "camera": "locked",
+                    "character_refs": [],
+                    "location_refs": [],
+                    "prop_refs": [],
+                    "wardrobe_refs": [],
+                    "start_anchor": {
+                        "reference_id": "88888888-8888-4888-8888-888888888881",
+                        "version": 1,
+                        "sha256": "c" * 64,
+                    },
+                    "end_anchor": {
+                        "reference_id": "88888888-8888-4888-8888-888888888882",
+                        "version": 1,
+                        "sha256": "d" * 64,
+                    },
+                    "timeline_clip_id": None,
+                    "notes": "",
+                }
+            ],
+            "timeline_revision": "tl-rev-1",
+            "timeline_job_id": None,
+            "film_record_id": None,
+            "asset_references": [],
+            "pipeline_chain_ref": None,
+            "manifest_sha256": "e" * 64,
+            "change_note": "initial version",
+            "created_at": "2026-12-14T00:00:00+00:00",
+        }
+        if method == "POST":
+            return httpx.Response(201, json=manifest_doc)
+        return httpx.Response(200, json={"count": 1, "manifests": [manifest_doc], "schema_version": "film_manifest.v1"})
+    if path.startswith("/v1/film-manifests/"):
+        film_id = path.split("/")[3]
+        if path.endswith("/generation-requests/validate"):
+            return httpx.Response(
+                200,
+                json={
+                    "manifest_id": film_id,
+                    "manifest_version": 1,
+                    "manifest_sha256": "e" * 64,
+                    "shot_id": "shot_01",
+                    "mode": "generative",
+                    "prompt": "Opening shot",
+                    "duration_ms": 4000,
+                    "width": 1920,
+                    "height": 1080,
+                    "tier": "draft",
+                    "provider": "unassigned",
+                    "model": "unassigned",
+                    "config": {},
+                    "start_anchor": None,
+                    "end_anchor": None,
+                    "references": [],
+                    "input_sha256": "f" * 64,
+                },
+            )
+        if path.endswith("/validate"):
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "film_id": film_id,
+                    "version": 1,
+                    "manifest_sha256": "e" * 64,
+                    "errors": [],
+                    "shot_readiness": [],
+                },
+            )
+        manifest_doc = {
+            "schema_version": "film_manifest.v1",
+            "film_id": film_id,
+            "version": 2 if method == "POST" else 1,
+            "latest_version": 2 if method == "POST" else 1,
+            "parent_version": 1 if method == "POST" else None,
+            "tenant_id": "99999999-9999-4999-8999-999999999999",
+            "title": "Sweep Film",
+            "brief": {"topic": "Sweep"},
+            "brief_hash": "a" * 64,
+            "format_version": "film_manifest.v1",
+            "shot_plan": [],
+            "timeline_revision": "tl-rev-1",
+            "timeline_job_id": None,
+            "film_record_id": None,
+            "asset_references": [],
+            "pipeline_chain_ref": None,
+            "manifest_sha256": "e" * 64,
+            "change_note": "v2" if method == "POST" else "initial version",
+            "created_at": "2026-12-14T00:00:00+00:00",
+        }
+        if path.endswith("/versions") and method == "GET":
+            return httpx.Response(200, json={"film_id": film_id, "count": 1, "versions": [manifest_doc]})
+        if path.endswith("/versions") and method == "POST":
+            return httpx.Response(201, json=manifest_doc)
+        return httpx.Response(200, json=manifest_doc)
     if path == "/v1/analytics/retention/format-specs":
         return httpx.Response(
             200,
@@ -4367,6 +4540,89 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
         ],
     ),
     ("retention-timeline list", lambda f: ["retention-timeline", "list", "--json"]),
+    ("film-manifest list", lambda f: ["film-manifest", "list", "--json"]),
+    (
+        "film-manifest show",
+        lambda f: ["film-manifest", "show", "77777777-7777-4777-8777-777777777777", "--json"],
+    ),
+    (
+        "film-manifest versions",
+        lambda f: ["film-manifest", "versions", "77777777-7777-4777-8777-777777777777", "--json"],
+    ),
+    (
+        "film-manifest create",
+        lambda f: ["film-manifest", "create", "--file", str(f["film_manifest_json"]), "--json"],
+    ),
+    (
+        "film-manifest update",
+        lambda f: [
+            "film-manifest",
+            "update",
+            "77777777-7777-4777-8777-777777777777",
+            "--change-note",
+            "v2",
+            "--json",
+        ],
+    ),
+    (
+        "film-manifest validate",
+        lambda f: ["film-manifest", "validate", "77777777-7777-4777-8777-777777777777", "--json"],
+    ),
+    (
+        "film-manifest check-generation",
+        lambda f: [
+            "film-manifest",
+            "check-generation",
+            "77777777-7777-4777-8777-777777777777",
+            "--shot",
+            "shot_01",
+            "--json",
+        ],
+    ),
+    ("film-manifest refs list", lambda f: ["film-manifest", "refs", "list", "--json"]),
+    (
+        "film-manifest refs register",
+        lambda f: [
+            "film-manifest",
+            "refs",
+            "register",
+            "--category",
+            "character_sheet",
+            "--name",
+            "Hero",
+            "--sha256",
+            "a" * 64,
+            "--rights-basis",
+            "original",
+            "--rights-record-id",
+            "orig-001",
+            "--json",
+        ],
+    ),
+    (
+        "film-manifest refs show",
+        lambda f: ["film-manifest", "refs", "show", "66666666-6666-4666-8666-666666666666", "--json"],
+    ),
+    (
+        "film-manifest refs versions",
+        lambda f: ["film-manifest", "refs", "versions", "66666666-6666-4666-8666-666666666666", "--json"],
+    ),
+    (
+        "film-manifest refs add-version",
+        lambda f: [
+            "film-manifest",
+            "refs",
+            "add-version",
+            "66666666-6666-4666-8666-666666666666",
+            "--sha256",
+            "b" * 64,
+            "--rights-basis",
+            "original",
+            "--rights-record-id",
+            "orig-002",
+            "--json",
+        ],
+    ),
     (
         "retention-timeline show",
         lambda f: ["retention-timeline", "show", "44444444-4444-4444-8444-444444444444", "--json"],
@@ -6311,6 +6567,25 @@ def sweep_env(monkeypatch, tmp_path):
         ),
         encoding="utf-8",
     )
+    film_manifest_json = tmp_path / "film-manifest.json"
+    film_manifest_json.write_text(
+        json.dumps(
+            {
+                "title": "Sweep Film",
+                "brief": {"topic": "Sweep"},
+                "timeline_revision": "tl-rev-1",
+                "shot_plan": [
+                    {
+                        "shot_id": "shot_01",
+                        "mode": "generative",
+                        "prompt": "Opening shot",
+                        "duration_ms": 4000,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     return {
@@ -6337,6 +6612,7 @@ def sweep_env(monkeypatch, tmp_path):
         "token": token,
         "demo_boxes": demo_boxes,
         "opportunity_input": opportunity_input,
+        "film_manifest_json": film_manifest_json,
     }
 
 

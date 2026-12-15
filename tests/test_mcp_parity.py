@@ -1137,6 +1137,22 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("director_events", {}, "run_id"),
         ("director_log", {}, "run_id"),
         ("director_approve", {"decision": "approve"}, "run_id"),
+        # Film manifest & locked references (VS-15-009)
+        ("get_film_reference", {}, "reference_id"),
+        ("list_film_reference_versions", {}, "reference_id"),
+        (
+            "add_film_reference_version",
+            {
+                "rights": {"basis": "original", "record_id": "orig-1", "license": "original"},
+                "content_sha256": valid_sha,
+            },
+            "reference_id",
+        ),
+        ("get_film_manifest", {}, "film_id"),
+        ("list_film_manifest_versions", {}, "film_id"),
+        ("create_film_manifest_version", {"change_note": "v2"}, "film_id"),
+        ("validate_film_manifest", {}, "film_id"),
+        ("validate_film_generation_request", {"shot_id": "shot_01"}, "film_id"),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.
@@ -1315,3 +1331,68 @@ def test_agentic_director_mcp_tools_parity():
     assert _json(_call(server, "director_approve", run_id=rid, decision="approve", note="Ship"))["status"] == "approved"
     # Invalid format rejected before HTTP
     assert _err(_call(server, "director_run", brief="Test brief", format="4:3"))["code"] == "invalid_input"
+
+
+def test_film_manifest_mcp_tools_parity():
+    fid = "11111111-1111-4111-8111-111111111111"
+    rid = "22222222-2222-4222-8222-222222222222"
+    sha = "a" * 64
+    api = mock.Mock()
+    api.register_film_reference.return_value = {"reference_id": rid, "version": 1, "content_sha256": sha}
+    api.list_film_references.return_value = {"count": 1, "references": [{"reference_id": rid, "version": 1}]}
+    api.get_film_reference.return_value = {"reference_id": rid, "version": 1, "content_sha256": sha}
+    api.list_film_reference_versions.return_value = {"reference_id": rid, "count": 1, "versions": [{"version": 1}]}
+    api.add_film_reference_version.return_value = {"reference_id": rid, "version": 2, "content_sha256": "b" * 64}
+    api.create_film_manifest.return_value = {"film_id": fid, "version": 1, "manifest_sha256": sha}
+    api.list_film_manifests.return_value = {"count": 1, "manifests": [{"film_id": fid, "version": 1}]}
+    api.get_film_manifest.return_value = {"film_id": fid, "version": 1, "manifest_sha256": sha}
+    api.list_film_manifest_versions.return_value = {"film_id": fid, "count": 1, "versions": [{"version": 1}]}
+    api.create_film_manifest_version.return_value = {"film_id": fid, "version": 2, "manifest_sha256": "c" * 64}
+    api.validate_film_manifest.return_value = {"ok": True, "film_id": fid, "version": 1, "errors": []}
+    api.validate_film_generation_request.return_value = {"manifest_id": fid, "shot_id": "shot_01", "input_sha256": sha}
+
+    server = build_server(lambda: api)
+    rights = {"basis": "original", "record_id": "orig-1", "license": "original"}
+    assert (
+        _json(
+            _call(
+                server,
+                "register_film_reference",
+                category="character_sheet",
+                name="Hero",
+                rights=rights,
+                content_sha256=sha,
+            )
+        )["reference_id"]
+        == rid
+    )
+    assert _json(_call(server, "list_film_references", category="character_sheet"))["count"] == 1
+    assert _json(_call(server, "get_film_reference", reference_id=rid, version=1))["version"] == 1
+    assert _json(_call(server, "list_film_reference_versions", reference_id=rid))["count"] == 1
+    assert (
+        _json(_call(server, "add_film_reference_version", reference_id=rid, rights=rights, content_sha256="b" * 64))[
+            "version"
+        ]
+        == 2
+    )
+    assert (
+        _json(
+            _call(
+                server,
+                "create_film_manifest",
+                title="Test Film",
+                brief_hash=sha,
+                timeline_revision="tl-rev-1",
+                shot_plan=[{"shot_id": "shot_01", "prompt": "Wide shot", "duration_ms": 4000}],
+            )
+        )["film_id"]
+        == fid
+    )
+    assert _json(_call(server, "list_film_manifests"))["count"] == 1
+    assert _json(_call(server, "get_film_manifest", film_id=fid, version=1))["version"] == 1
+    assert _json(_call(server, "list_film_manifest_versions", film_id=fid))["count"] == 1
+    assert _json(_call(server, "create_film_manifest_version", film_id=fid, change_note="v2"))["version"] == 2
+    assert _json(_call(server, "validate_film_manifest", film_id=fid))["ok"] is True
+    assert (
+        _json(_call(server, "validate_film_generation_request", film_id=fid, shot_id="shot_01"))["shot_id"] == "shot_01"
+    )

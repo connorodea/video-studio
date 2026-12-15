@@ -2530,3 +2530,31 @@ video-studio director download <run_id> output.mp4 -o ./final.mp4 [--json]
 - For standalone in-process live runs without starting the HTTP server:
   `uv run python scripts/director_live_run.py --brief "..." --format 16:9 --duration 180 --budget 15 --voice-model fal-ai/gemini-tts:gemini-2.5-pro-tts --voice Charon --music auto --out-dir ./var/director-live-run [--json]`
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error. Details: `docs/AGENTIC_DIRECTOR.md`.
+
+## Film manifest & locked references (`video-studio film-manifest`)
+
+Manage immutable, versioned Film State (`FilmManifest`) with SHA-256-locked character sheet, location, prop, wardrobe, and shot start/end anchor frame reference assets (`/v1/film-manifests/*`):
+
+```bash
+# Register versioned locked references with rights metadata and content SHA-256
+video-studio film-manifest refs register --category character_sheet --name "Hero" --file hero.png --rights-basis original --rights-record-id orig-001 --json
+video-studio film-manifest refs register --category anchor_frame --name "Shot 1 Start" --file start.png --rights-basis original --rights-record-id orig-002 --json
+video-studio film-manifest refs list [--category character_sheet|location|prop|wardrobe|anchor_frame] [--all-versions] [--json]
+video-studio film-manifest refs show <reference_id> [--version N] [--json]
+video-studio film-manifest refs versions <reference_id> [--json]
+video-studio film-manifest refs add-version <reference_id> --file hero_v2.png --rights-basis original --rights-record-id orig-003 --json
+
+# Create, read, version, validate, and check generation contracts on FilmManifest
+video-studio film-manifest create --file manifest.json [--json]
+video-studio film-manifest list [--limit 100] [--json]
+video-studio film-manifest show <film_id> [--version N] [--json]
+video-studio film-manifest versions <film_id> [--json]
+video-studio film-manifest update <film_id> --file manifest_v2.json --change-note "Updated shot 2 anchor" [--json]
+video-studio film-manifest validate <film_id> [--version N] [--json]
+video-studio film-manifest check-generation <film_id> --shot shot_01 [--version N] [--tier draft|final] [--width 1920] [--height 1080] [--json]
+```
+
+- Every change writes a new immutable version (`version = latest + 1`); earlier versions are never mutated.
+- Shots cite references by `(reference_id, version)` and pin their `sha256`; missing, cross-tenant, wrong-category, or hash-mismatched references fail validation.
+- Generative and hybrid shots must carry both `start_anchor` and `end_anchor` hashed reference assets; `check-generation` rejects shots missing either anchor with exit code `7` (`422`).
+- Cross-tenant reads return `404` (exit code `4`). Every command supports `--json`, `--format json|jsonl|table`, `--no-input`, and `--yes`.

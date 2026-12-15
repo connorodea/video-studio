@@ -16,9 +16,9 @@ Baseline: branch `docs/content-engine-spec`, based on `origin/main`. Paths are r
 
 | Status | Rows |
 |---|---:|
-| HAVE | 17 |
-| PARTIAL | 28 |
-| MISSING | 16 |
+| HAVE | 21 |
+| PARTIAL | 27 |
+| MISSING | 13 |
 | Total | 61 |
 
 ## Section 2: production modes
@@ -28,9 +28,9 @@ Baseline: branch `docs/content-engine-spec`, based on `origin/main`. Paths are r
 | Mode A: deterministic programmatic animation (typography, vector graphics, diagrams, characters, explainers, narrated stories) | VS-14-002, VS-14-003, VS-14-005, VS-14-006, VS-10-009, VS-15-005 | `anim/rig.py`, `anim/shot.py`, `graphics/`, `illustrate/`, `render.py` | PARTIAL |
 | Mode A: reuse of approved visual components and channel style rules | VS-14-002, VS-12-002 | `anim/rigs/`, `channels.py` (`visual_style`, `caption_style`) | PARTIAL |
 | Mode B: reference-conditioned image and video generation through provider adapters | VS-11-008, VS-10-008 | `providers/openrouter_images.py` (reference images, at most ten), `providers/fal.py`, `providers/replicate.py`, `director/generated_images.py` | PARTIAL |
-| Mode B: persistent character sheets, locations, props and wardrobes | VS-10-008, VS-15-009 | none for generative references (`anim/rig.py` covers 2D rigs only) | MISSING |
-| Mode B: start and end anchor reference frames per shot | VS-15-009 | none | MISSING |
-| Mode B: persistent, versioned Film State | VS-15-009 | none; `timeline.py` is versioned for the timeline only | MISSING |
+| Mode B: persistent character sheets, locations, props and wardrobes | VS-10-008, VS-15-009 | `film_manifest.py` (`FilmReferenceAsset`, `ReferenceRights`, `ReferenceCitation`), `film_manifest_api.py`, `cli_film_manifest.py`, `characters.py` | HAVE |
+| Mode B: start and end anchor reference frames per shot | VS-15-009 | `film_manifest.py` (`AnchorFrameRef`, `ShotPlanItem`, `ShotGenerationRequestContract`), `film_manifest_api.py` (`/v1/film-manifests/{film_id}/generation-requests/validate`), `cli_film_manifest.py` (`check-generation`) | HAVE |
+| Mode B: persistent, versioned Film State | VS-15-009 | `film_manifest.py` (`FilmManifest`, append-only `film_manifest_versions` + `film_reference_assets`), `film_manifest_api.py`, `cli_film_manifest.py`, `mcp_film_manifest.py`, `timeline.py` | HAVE |
 | Mode B: validate drafts before production rendering | VS-15-010 | `director/runner.py` gates only; no draft-tier generation | MISSING |
 | Mode C: choose deterministic or generative media per shot by requirement, quality and budget | VS-08-012, VS-11-008 | `director/models.py` (`source`: `stock_video`, `stock_photo`, `ai_image`), `director/shots.py`, `pipeline.py` (per-job budget tiers) | PARTIAL |
 
@@ -108,7 +108,7 @@ Baseline: branch `docs/content-engine-spec`, based on `origin/main`. Paths are r
 | Separate draft and final rendering | VS-15-010 | none for render tiers (VS-07-007 is script review only) | MISSING |
 | Per-production spending limits | VS-12-002 | `providers/budget.py` (per-job USD for paid media), `director/runner.py` (per-job cost cap), `llm_budget.py` (per-plan monthly LLM cap); `channels.py` `SpendLimits` is never read | PARTIAL |
 | Bounded retries | VS-13-012 | `director/runner.py` (`max_retries`), `llm_budget.py` | HAVE |
-| Preserve editable timelines and reference assets | VS-01-003, VS-08-006, VS-15-009 | `timeline.py`, `asset_library.py`; no versioned reference-asset store for films | PARTIAL |
+| Preserve editable timelines and reference assets | VS-01-003, VS-08-006, VS-15-009 | `timeline.py`, `asset_library.py`, `film_manifest.py` (immutable append-only `film_reference_assets` and `film_manifest_versions` with SHA-256 locks and rights metadata) | HAVE |
 | Avoid publishing without the authorised approval policy | VS-12-003, VS-15-007 | `publications.py` (`approve`, `test_material_edit_invalidates_approval`) | HAVE |
 | Keep provider credentials server-side and protect media access | VS-02-003, VS-02-005 | `tenant_secrets.py`, `objectstore.py` (signed URLs) | HAVE |
 

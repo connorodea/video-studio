@@ -255,6 +255,7 @@ uv run video-studio director list --json                  # Agentic Director ope
 uv run video-studio gallery list --json                   # first-party example gallery & tenant remixes: list | show | poster | video | use | remix
 uv run video-studio style-bible list                      # versioned style bibles: create | list | show | edit | use | delete
 uv run video-studio film styles                           # no-voiceover animated films: styles | style-test | ideas | plan | approve | render | export (docs/FILM_WORKFLOW.md)
+uv run video-studio film-manifest list --json             # immutable versioned FilmManifest & locked references: list | show | versions | create | update | validate | check-generation | refs
 uv run video-studio translate languages                   # 26-language caption translation and glossaries: languages | job | glossary
 uv run video-studio subtitles validate <id>               # Netflix-style subtitle QA: validate | export | optimize
 uv run video-studio dub languages                         # multi-language video dubbing: languages | create | status

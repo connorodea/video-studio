@@ -7141,3 +7141,80 @@ class Client:
         if cancel_path is not None:
             body["cancel_path"] = cancel_path
         return self._check(self.http.post("/v1/billing/checkout", json=body))
+
+    # ---------- Film manifest & locked references (VS-15-009) ----------
+
+    def register_film_reference(self, body: dict) -> dict:
+        """Register version 1 of a locked film reference asset via POST /v1/film-manifests/references."""
+        return self._check(self.http.post("/v1/film-manifests/references", json=body))
+
+    def list_film_references(
+        self,
+        *,
+        category: str | None = None,
+        reference_id: str | None = None,
+        latest_only: bool = True,
+        limit: int = 100,
+    ) -> dict:
+        """List this tenant's locked film reference assets via GET /v1/film-manifests/references."""
+        params: dict[str, object] = {"latest_only": latest_only, "limit": limit}
+        if category is not None:
+            params["category"] = category
+        if reference_id is not None:
+            params["reference_id"] = reference_id
+        return self._check(self._get("/v1/film-manifests/references", params=params))
+
+    def get_film_reference(self, reference_id: str, *, version: int | None = None) -> dict:
+        """Read one locked film reference asset via GET /v1/film-manifests/references/{reference_id}."""
+        params = {"version": version} if version is not None else None
+        return self._check(
+            self._get(f"/v1/film-manifests/references/{quote(str(reference_id), safe='')}", params=params)
+        )
+
+    def list_film_reference_versions(self, reference_id: str) -> dict:
+        """List all immutable versions of a locked film reference asset."""
+        return self._check(self._get(f"/v1/film-manifests/references/{quote(str(reference_id), safe='')}/versions"))
+
+    def add_film_reference_version(self, reference_id: str, body: dict) -> dict:
+        """Write a new immutable version of an existing locked film reference asset."""
+        return self._check(
+            self.http.post(
+                f"/v1/film-manifests/references/{quote(str(reference_id), safe='')}/versions",
+                json=body,
+            )
+        )
+
+    def create_film_manifest(self, body: dict) -> dict:
+        """Create version 1 of a versioned FilmManifest via POST /v1/film-manifests."""
+        return self._check(self.http.post("/v1/film-manifests", json=body))
+
+    def list_film_manifests(self, *, limit: int = 100) -> dict:
+        """List this tenant's film manifests via GET /v1/film-manifests."""
+        return self._check(self._get("/v1/film-manifests", params={"limit": limit}))
+
+    def get_film_manifest(self, film_id: str, *, version: int | None = None) -> dict:
+        """Read immutable Film State via GET /v1/film-manifests/{film_id}."""
+        params = {"version": version} if version is not None else None
+        return self._check(self._get(f"/v1/film-manifests/{quote(str(film_id), safe='')}", params=params))
+
+    def list_film_manifest_versions(self, film_id: str) -> dict:
+        """List all immutable versions of a FilmManifest via GET /v1/film-manifests/{film_id}/versions."""
+        return self._check(self._get(f"/v1/film-manifests/{quote(str(film_id), safe='')}/versions"))
+
+    def create_film_manifest_version(self, film_id: str, body: dict) -> dict:
+        """Append a new immutable FilmManifest version via POST /v1/film-manifests/{film_id}/versions."""
+        return self._check(self.http.post(f"/v1/film-manifests/{quote(str(film_id), safe='')}/versions", json=body))
+
+    def validate_film_manifest(self, film_id: str, *, version: int | None = None) -> dict:
+        """Re-validate an immutable FilmManifest version via POST /v1/film-manifests/{film_id}/validate."""
+        params = {"version": version} if version is not None else None
+        return self._check(self.http.post(f"/v1/film-manifests/{quote(str(film_id), safe='')}/validate", params=params))
+
+    def validate_film_generation_request(self, film_id: str, body: dict) -> dict:
+        """Validate/build a ShotGenerationRequestContract for one film manifest shot."""
+        return self._check(
+            self.http.post(
+                f"/v1/film-manifests/{quote(str(film_id), safe='')}/generation-requests/validate",
+                json=body,
+            )
+        )
