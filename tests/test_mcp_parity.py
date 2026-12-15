@@ -1137,6 +1137,15 @@ def test_every_path_building_tool_rejects_traversal_and_never_reaches_http(tmp_p
         ("director_events", {}, "run_id"),
         ("director_log", {}, "run_id"),
         ("director_approve", {"decision": "approve"}, "run_id"),
+        # Headless Blender 3D loops
+        ("blender_get_shot", {}, "job_id"),
+        ("blender_get_shot_check", {}, "job_id"),
+        ("blender_download_shot_file", {"filename": "output.mp4", "dest_dir": str(tmp_path / "blender")}, "job_id"),
+        (
+            "blender_download_shot_file",
+            {"job_id": valid_uuid, "dest_dir": str(tmp_path / "blender")},
+            "filename",
+        ),
     ]
 
     # Ensure every tool in mcp_server.py that calls project() or any path-parameterized validator is covered.
