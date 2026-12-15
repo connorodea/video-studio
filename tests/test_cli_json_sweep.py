@@ -2055,6 +2055,39 @@ def _sweep_http_handler(req: httpx.Request) -> httpx.Response:
             return httpx.Response(200, content=b"# Sources\n", headers={"content-type": "text/markdown"})
         return httpx.Response(200, json=run)
 
+    if path.startswith("/v1/blender/"):
+        bjob_id = "11111111-1111-4111-8111-111111111111"
+        bjob = {
+            "id": bjob_id,
+            "topic": "blender3d:Kinetic brass torus",
+            "template": "bold",
+            "source_job_id": None,
+            "status": "succeeded",
+            "stage": "done",
+            "progress": 1.0,
+            "detail": "done",
+            "attempts": 1,
+            "error": None,
+            "result": {"kind": "blender_3d"},
+            "created_at": "2026-12-15T00:00:00Z",
+            "started_at": "2026-12-15T00:00:01Z",
+            "finished_at": "2026-12-15T00:00:05Z",
+            "plan": {"start_frame": 1, "cycle_frames": 90, "fps": 30},
+            "verify": {"ok": True, "seam_check": {"passed": True}, "movie_check": {"passed": True}},
+            "files": {"output.mp4": f"/v1/blender/shots/{bjob_id}/files/output.mp4"},
+        }
+        if path == "/v1/blender/status":
+            return httpx.Response(200, json={"available": True, "version": "Blender 5.2.0 LTS", "max_frames": 450})
+        if path == "/v1/blender/check":
+            return httpx.Response(200, json={"ok": True, "resolution": [360, 640], "plan": bjob["plan"]})
+        if path == "/v1/blender/shots":
+            return httpx.Response(200 if method == "GET" else 202, json=[bjob] if method == "GET" else bjob)
+        if path.endswith("/check"):
+            return httpx.Response(200, json=bjob["verify"])
+        if "/files/" in path:
+            return httpx.Response(200, content=b"\x00\x00\x00\x18ftypmp42", headers={"content-type": "video/mp4"})
+        return httpx.Response(200, json=bjob)
+
     if path == "/v1/brand-kits":
         bk = {
             "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -6223,6 +6256,30 @@ SWEEP_COMMANDS: list[tuple[str, Any]] = [
             str(f["dl"]),
             "--json",
         ],
+    ),
+    (
+        "blender shot",
+        lambda _f: ["blender", "shot", "--subject", "Kinetic torus", "--action", "Rotate 360", "--json"],
+    ),
+    ("blender status", lambda _f: ["blender", "status", "--json"]),
+    ("blender list", lambda _f: ["blender", "list", "--json"]),
+    (
+        "blender download",
+        lambda f: [
+            "blender",
+            "download",
+            "11111111-1111-4111-8111-111111111111",
+            "--file",
+            "output.mp4",
+            "-o",
+            str(f["dl"]),
+            "--yes",
+            "--json",
+        ],
+    ),
+    (
+        "blender check",
+        lambda _f: ["blender", "check", "--subject", "Kinetic torus", "--action", "Rotate 360", "--json"],
     ),
 ]
 

@@ -68,6 +68,15 @@ DOWNLOADABLE = {
     "reference_frame.png": "image/png",
     **{f"thumbnail-{n}.png": "image/png" for n in range(1, 4)},
     **{f"style-{n}.mp4": "video/mp4" for n in range(1, 7)},
+    # Headless Blender 3D cinematic loop deliverables (src/video_studio/blender3d/).
+    "breakdown.mp4": "video/mp4",
+    "scene.blend": "application/octet-stream",
+    "render_settings.json": "application/json",
+    "credits.json": "application/json",
+    "seam_start.png": "image/png",
+    "seam_end.png": "image/png",
+    "manifest.json": "application/json",
+    "scene_render.py": "text/x-python; charset=utf-8",
 }
 OPTIONAL_DOWNLOADS = frozenset(DOWNLOADABLE) - {"output.mp4", "captions.srt", "timeline.json"}
 

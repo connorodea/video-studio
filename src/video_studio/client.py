@@ -7141,3 +7141,50 @@ class Client:
         if cancel_path is not None:
             body["cancel_path"] = cancel_path
         return self._check(self.http.post("/v1/billing/checkout", json=body))
+
+    # ---------- Headless Blender 3D cinematic loops (/v1/blender) ----------
+
+    def blender_status(self) -> dict:
+        """Report headless Blender 3D loop engine availability, version, and plan frame cap."""
+        return self._check(self._get("/v1/blender/status"))
+
+    def blender_check_spec(self, body: dict) -> dict:
+        """Pre-flight validate a Blender ShotSpec, asset licenses, AST safety, and loop frame plan."""
+        return self._check(self.http.post("/v1/blender/check", json=body))
+
+    def blender_create_shot(self, body: dict, *, idempotency_key: str | None = None) -> dict:
+        """Queue an asynchronous headless Blender 3D cinematic loop shot via POST /v1/blender/shots."""
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._check(self.http.post("/v1/blender/shots", json=body, headers=headers))
+
+    def blender_list_shots(self, *, limit: int = 20, before: str | None = None) -> list[dict]:
+        """List this tenant's Blender 3D shot jobs via GET /v1/blender/shots."""
+        params: dict[str, object] = {"limit": limit}
+        if before:
+            params["before"] = before
+        return self._check(self._get("/v1/blender/shots", params=params))
+
+    def blender_get_shot(self, job_id: str, *, wait_s: int = 0) -> dict:
+        """Inspect one tenant-owned Blender 3D shot job via GET /v1/blender/shots/{job_id}."""
+        params = {"wait_s": wait_s} if wait_s > 0 else None
+        return self._check(self._get(f"/v1/blender/shots/{quote(str(job_id), safe='')}", params=params))
+
+    def blender_get_shot_check(self, job_id: str) -> dict:
+        """Read seam continuity & ffprobe movie QA report via GET /v1/blender/shots/{job_id}/check."""
+        return self._check(self._get(f"/v1/blender/shots/{quote(str(job_id), safe='')}/check"))
+
+    def blender_download_file(self, job_id: str, filename: str, dest: Path) -> Path:
+        """Download one artifact from a finished Blender 3D shot job via GET /v1/blender/shots/{job_id}/files/{fn}."""
+        url = f"/v1/blender/shots/{quote(str(job_id), safe='')}/files/{quote(str(filename), safe='')}"
+        dest_path = Path(dest)
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.http.stream("GET", url) as r:
+            if r.is_error:
+                r.read()
+                self._check(r)
+            part = dest_path.with_suffix(dest_path.suffix + ".part")
+            with part.open("wb") as handle:
+                for chunk in r.iter_bytes():
+                    handle.write(chunk)
+            part.replace(dest_path)
+        return dest_path

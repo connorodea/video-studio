@@ -113,6 +113,7 @@ COMMAND_SECTIONS: dict[str, str] = {
     "publish-adapter": "STUDIO",
     "creative": "STUDIO",
     "model3d": "STUDIO",
+    "blender": "STUDIO",
     # AGENT
     "ask": "AGENT",
     "agent": "AGENT",

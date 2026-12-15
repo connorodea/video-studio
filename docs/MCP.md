@@ -85,7 +85,7 @@ If the API returns an explicit structured `code` field, `error.code` preserves t
 
 ## REST-to-MCP Coverage Table
 
-The server registers **546 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
+The server registers **553 tools** (expanded from the original 46). Every REST route family in `src/video_studio/api.py` and `src/video_studio/*_api.py` is mapped below.
 
 ### Videos, Jobs, Scripts, Batches & Experiments
 
@@ -838,6 +838,18 @@ The server registers **546 tools** (expanded from the original 46). Every REST r
 | `GET /v1/billing/plans` | `list_billing_plans` | Covered |
 | `GET /v1/billing/status` | `get_billing_status` | Covered |
 | `GET /v1/billing/usage` | `get_billing_usage` | Covered |
+
+### Headless Blender 3D Cinematic Loops
+
+| REST Route | MCP Tool | Status |
+|---|---|---|
+| `GET /v1/blender/status` | `blender_status` | Covered |
+| `POST /v1/blender/check` | `blender_check_shot_spec` | Covered |
+| `POST /v1/blender/shots` | `blender_create_shot` | Covered |
+| `GET /v1/blender/shots` | `blender_list_shots` | Covered |
+| `GET /v1/blender/shots/{job_id}` | `blender_get_shot` | Covered |
+| `GET /v1/blender/shots/{job_id}/check` | `blender_get_shot_check` | Covered |
+| `GET /v1/blender/shots/{job_id}/files/{filename}` | `blender_download_shot_file` | Covered |
 
 ### Intentionally Excluded Routes
 

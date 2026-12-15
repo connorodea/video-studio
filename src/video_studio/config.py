@@ -421,6 +421,12 @@ class Settings(BaseSettings):
     colab_default_gpu: Literal["T4", "L4", "A100", "H100"] = "L4"
     colab_max_compute_units_per_job: float = Field(default=50.0, gt=0, le=1000.0)
     colab_auto_disconnect: bool = True
+    # Clean-room headless Blender 3D cinematic loops (docs/BLENDER_3D.md; external GPL binary only).
+    blender_bin: str = ""
+    blender_remote: Literal["local", "colab"] = "local"
+    blender_max_frames_free: int = Field(default=180, ge=2, le=900)
+    blender_max_frames_pro: int = Field(default=450, ge=2, le=900)
+    blender_max_frames_business: int = Field(default=900, ge=2, le=900)
     render_timeout_s: int = 900
     render_threads: int = 2
     max_retries: int = 3

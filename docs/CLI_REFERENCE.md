@@ -2,7 +2,7 @@
 
 # Video Studio CLI Reference
 
-Auto-generated reference for all **765** `video-studio` commands.
+Auto-generated reference for all **770** `video-studio` commands.
 For live machine-readable discovery, run `video-studio commands --json`.
 To regenerate this file after changing any CLI parser, run `video-studio commands --markdown --write`.
 
@@ -58,6 +58,7 @@ Global flags work both before and after any subcommand.
 | [`batch`](#batch) | 1 | Render one video per line of a text file, with a live table |
 | [`batches`](#batches) | 1 | Inspect batch campaigns |
 | [`billing`](#billing) | 6 | Plans, usage, credit top-ups, Polar/Stripe checkout and billing portal |
+| [`blender`](#blender) | 5 | Headless Blender 3D cinematic loops: shot, status, list, download, check |
 | [`brand-kits`](#brand-kits) | 10 | Manage tenant brand kits: logo watermarks, caption colors/fonts, and intro/outro clips |
 | [`broll`](#broll) | 4 | Auto B-roll for uploaded footage: layouts, dry-run plan, compose job, and timeline provenance manifest |
 | [`budget`](#budget) | 4 | Inspect persistent provider budget reservations and reconcile unknown outcomes |
@@ -1468,6 +1469,119 @@ video-studio billing usage --json
 |---|---|---|---|---|---|
 | `--month` | `string` | no | — | — | UTC month YYYY-MM (default: current month) |
 | `--ledger-limit` | `integer` | no | `20` | — | Maximum top-up ledger rows (1-100) |
+
+
+## blender
+
+Headless Blender 3D cinematic loops: shot, status, list, download, check
+
+### `video-studio blender check`
+
+Validate a ShotSpec pre-flight or inspect a finished shot's seam/movie QA
+
+```bash
+video-studio blender check --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | no | — | — | Optional finished Blender shot job UUID to inspect verify.json |
+| `--spec` | `string` | no | — | — | Path to a ShotSpec JSON file (or '-' for stdin) |
+| `--subject` | `string` | no | — | — | Primary 3D hero subject description |
+| `--action` | `string` | no | — | — | Primary motion or visual event description |
+| `--mood` | `string` | no | — | — | Lighting/color mood (cinematic, minimal, dramatic, warm, cool, neon, editorial) |
+| `--subject-kind` | `string` | no | — | `kinetic_sculpture`, `monolith`, `orbital_rings`, `prism_array`, `studio_product`, `custom` | Procedural hero archetype |
+| `--camera-move` | `string` | no | — | `orbit`, `dolly`, `reveal`, `crane`, `push_pull`, `figure_eight`, `static` | Camera rig move (repeatable) |
+| `--aspect` | `string` | no | — | `9:16`, `16:9`, `1:1` | Aspect ratio: 9:16, 16:9, or 1:1 |
+| `--duration` | `number` | no | — | — | Loop duration in seconds (0 < duration <= 30) |
+| `--fps` | `integer` | no | — | — | Frames per second (1..60) |
+| `--loop`, `--no-loop` | `boolean` | no | — | — | Seamless loop mode |
+| `--quality` | `string` | no | — | `proxy`, `final` | Render quality: proxy (EEVEE) or final (Cycles) |
+| `--engine` | `string` | no | — | `auto`, `eevee`, `cycles`, `workbench` | Explicit Blender render engine override |
+| `--samples` | `integer` | no | — | — | Render sample count override |
+| `--seed` | `integer` | no | — | — | Deterministic scene seed |
+| `--start-frame` | `integer` | no | — | — | Cycle start frame F (default 1) |
+| `--shutter-handles` | `integer` | no | — | — | Extra handle frames on both ends |
+| `--breakdown` | `boolean` | no | `false` | — | Also render synchronized 4-pass breakdown wipe reel |
+| `--asset` | `string` | no | — | — | Asset credit JSON or 'name\|license_id\|https://url\|attribution' (CC0 / CC-BY-4.0 only) |
+| `--remote` | `string` | no | — | `local`, `colab` | Compute backend: local (default) or colab (owner-only) |
+
+### `video-studio blender download`
+
+Download artifacts from a finished Blender 3D shot job
+
+```bash
+video-studio blender download <job-id> --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | yes | — | — | Blender shot job UUID |
+| `--file` | `string` | no | `output.mp4` | — | Artifact filename (default: output.mp4) |
+| `--all` | `boolean` | no | `false` | — | Download all available artifacts for the shot |
+| `--out`, `-o` | `string` | no | — | — | Output file path (or directory when --all is set) |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Overwrite existing output files without prompting |
+
+### `video-studio blender list`
+
+List this tenant's Blender 3D shot jobs
+
+```bash
+video-studio blender list --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--limit` | `integer` | no | `20` | — | Maximum jobs to return (1..100) |
+| `--before` | `string` | no | — | — | Optional ISO-8601 timestamp cursor |
+
+### `video-studio blender shot`
+
+Queue a headless Blender 3D cinematic loop shot
+
+```bash
+video-studio blender shot --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `--spec` | `string` | no | — | — | Path to a ShotSpec JSON file (or '-' for stdin) |
+| `--subject` | `string` | no | — | — | Primary 3D hero subject description |
+| `--action` | `string` | no | — | — | Primary motion or visual event description |
+| `--mood` | `string` | no | — | — | Lighting/color mood (cinematic, minimal, dramatic, warm, cool, neon, editorial) |
+| `--subject-kind` | `string` | no | — | `kinetic_sculpture`, `monolith`, `orbital_rings`, `prism_array`, `studio_product`, `custom` | Procedural hero archetype |
+| `--camera-move` | `string` | no | — | `orbit`, `dolly`, `reveal`, `crane`, `push_pull`, `figure_eight`, `static` | Camera rig move (repeatable) |
+| `--aspect` | `string` | no | — | `9:16`, `16:9`, `1:1` | Aspect ratio: 9:16, 16:9, or 1:1 |
+| `--duration` | `number` | no | — | — | Loop duration in seconds (0 < duration <= 30) |
+| `--fps` | `integer` | no | — | — | Frames per second (1..60) |
+| `--loop`, `--no-loop` | `boolean` | no | — | — | Seamless loop mode |
+| `--quality` | `string` | no | — | `proxy`, `final` | Render quality: proxy (EEVEE) or final (Cycles) |
+| `--engine` | `string` | no | — | `auto`, `eevee`, `cycles`, `workbench` | Explicit Blender render engine override |
+| `--samples` | `integer` | no | — | — | Render sample count override |
+| `--seed` | `integer` | no | — | — | Deterministic scene seed |
+| `--start-frame` | `integer` | no | — | — | Cycle start frame F (default 1) |
+| `--shutter-handles` | `integer` | no | — | — | Extra handle frames on both ends |
+| `--breakdown` | `boolean` | no | `false` | — | Also render synchronized 4-pass breakdown wipe reel |
+| `--asset` | `string` | no | — | — | Asset credit JSON or 'name\|license_id\|https://url\|attribution' (CC0 / CC-BY-4.0 only) |
+| `--remote` | `string` | no | — | `local`, `colab` | Compute backend: local (default) or colab (owner-only) |
+| `--idempotency-key` | `string` | no | — | — | Optional Idempotency-Key header |
+| `--wait` | `boolean` | no | `false` | — | Wait for the shot job to finish |
+| `--poll-interval` | `number` | no | `2.0` | — | Polling interval seconds |
+| `--download-dir` | `string` | no | — | — | Download finished artifacts into this directory |
+| `--yes`, `-y` | `boolean` | no | `false` | — | Overwrite existing downloaded files without prompting |
+
+### `video-studio blender status`
+
+Show Blender engine status, or inspect one shot job by ID
+
+```bash
+video-studio blender status --json
+```
+
+| Argument | Type | Required | Default | Choices | Help |
+|---|---|---|---|---|---|
+| `job_id` | `string` | no | — | — | Optional Blender shot job UUID |
+| `--wait-s` | `integer` | no | `0` | — | Long-poll seconds (0..30) when job_id is set |
 
 
 ## brand-kits

@@ -497,6 +497,15 @@ DIRECTOR_TOOLS = {
     "director_log",
     "director_approve",
 }
+BLENDER_TOOLS = {
+    "blender_status",
+    "blender_check_shot_spec",
+    "blender_create_shot",
+    "blender_list_shots",
+    "blender_get_shot",
+    "blender_get_shot_check",
+    "blender_download_shot_file",
+}
 TOOLS = (
     VIDEO_TOOLS
     | DRAFT_AND_UPLOAD_TOOLS
@@ -546,6 +555,7 @@ TOOLS = (
     | CHANNEL_STUDIO_TOOLS
     | COLAB_TOOLS
     | DIRECTOR_TOOLS
+    | BLENDER_TOOLS
     | {
         "list_billing_plans",
         "get_billing_status",

@@ -261,6 +261,7 @@ uv run video-studio dub languages                         # multi-language video
 uv run video-studio audio capabilities --json             # audio polish: capabilities | measure | normalize | denoise | waveform | verify | download
 uv run video-studio music models --json                   # commercial-licensed AI music generation: models | estimate | generate | list | show | download | save-to-library | render | delete
 uv run video-studio model3d status                        # 3D modeling: status | eval | shot (Sculta + Three.js camera shots, see docs/3D.md)
+uv run video-studio blender status --json                 # Headless Blender 3D loops: shot | status | list | download | check (see docs/BLENDER_3D.md)
 uv run video-studio demo-capture run --seed 42 --json     # repeatable Playwright demo capture: fixture | script | plan-crop | run | list | show | timeline | verify | download
 uv run video-studio avatars stock --json                  # talking AI avatar presenters: stock | providers | custom-* | create | list | show | update | render | disclosure | download | delete
 uv run video-studio voice-studio models --json            # tenant-private voice cloning (self-only with consent), voice design, and voice changer

@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 DirectorFormat = Literal["16:9", "9:16"]
-SceneKind = Literal["code_graphics", "ai_illustration", "ai_video", "licensed_archive", "stock"]
+SceneKind = Literal["code_graphics", "ai_illustration", "ai_video", "licensed_archive", "stock", "blender_3d"]
 TaskStatus = Literal["pending", "in_progress", "done", "skipped", "failed"]
 CritiqueAction = Literal["keep", "regenerate", "re_edit"]
 ClaimVerdict = Literal["true", "partly", "false", "unverified"]

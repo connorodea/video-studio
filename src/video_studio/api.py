@@ -4111,6 +4111,7 @@ from video_studio.audio_polish_api import router as _audio_polish_router  # noqa
 from video_studio.auth_api import router as _auth_router  # noqa: E402
 from video_studio.automation_api import router as _automation_router  # noqa: E402
 from video_studio.avatars_api import router as _avatars_router  # noqa: E402
+from video_studio.blender_api import router as _blender_router  # noqa: E402
 from video_studio.brand_kit_api import router as _brand_kit_router  # noqa: E402
 from video_studio.broll_api import build_router as _broll_router  # noqa: E402
 from video_studio.budget_api import router as _budget_router  # noqa: E402
@@ -4253,6 +4254,7 @@ app.include_router(_studio_router)
 app.include_router(_studio_workflow_router)
 app.include_router(_tools_router)
 app.include_router(_reframe_router)
+app.include_router(_blender_router)
 app.include_router(_model3d_router)
 app.include_router(_motion_graphics_router)
 app.include_router(_music_video_router)

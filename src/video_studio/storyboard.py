@@ -409,7 +409,11 @@ class AssetRef(_StrictModel):
     asset_name: str | None = Field(default=None, min_length=1, max_length=128)
     generate_prompt: str | None = Field(default=None, min_length=1, max_length=1000)
     solid_color: Color | None = None
-    kind: Literal["video", "image"] | None = None
+    kind: Literal["video", "image", "blender_3d"] | None = None
+    blender_shot: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional ShotSpec payload when kind='blender_3d' (validated against blender3d.ShotSpec).",
+    )
     sha256: Sha256 | None = None
     # Optional secondary visual for split_left_right or picture_in_picture layouts.
     secondary_upload_id: uuid.UUID | None = None
@@ -436,6 +440,10 @@ class AssetRef(_StrictModel):
             raise ValueError("asset_name must be a safe basename without path separators")
         if self.secondary_asset_name is not None and not _SAFE_ASSET_NAME.fullmatch(self.secondary_asset_name):
             raise ValueError("secondary_asset_name must be a safe basename without path separators")
+        if self.blender_shot is not None:
+            from video_studio.blender3d.spec import ShotSpec
+
+            ShotSpec.model_validate(self.blender_shot)
         return self
 
 

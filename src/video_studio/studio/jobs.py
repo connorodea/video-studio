@@ -70,6 +70,7 @@ KINDS = (
     "film_shot_render",
     "tool_run",
     "auto_reframe",
+    "blender_3d",
     TIMELINE_RENDER_KIND,
 )
 WHISPER_MODELS = ("tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en")
@@ -1182,6 +1183,12 @@ def run_link_import_job(ctx: Context) -> dict:
     return _run(ctx)
 
 
+def run_blender_shot(ctx: Context) -> dict:
+    from video_studio.blender_api import run_blender_shot_context as _run
+
+    return _run(ctx)
+
+
 RUNNERS = {
     CREATIVE_RENDER_KIND: run_creative,
     TIMELINE_RENDER_KIND: run_timeline_render,
@@ -1211,6 +1218,7 @@ RUNNERS = {
     "film_shot_render": _run_film,
     "tool_run": run_tool,
     "auto_reframe": run_auto_reframe,
+    "blender_3d": run_blender_shot,
 }
 
 

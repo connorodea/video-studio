@@ -2530,3 +2530,21 @@ video-studio director download <run_id> output.mp4 -o ./final.mp4 [--json]
 - For standalone in-process live runs without starting the HTTP server:
   `uv run python scripts/director_live_run.py --brief "..." --format 16:9 --duration 180 --budget 15 --voice-model fal-ai/gemini-tts:gemini-2.5-pro-tts --voice Charon --music auto --out-dir ./var/director-live-run [--json]`
 - Every command calls the live HTTP API via `Client`, supports `--json` (one JSON document on stdout, nothing else), never prompts when `--yes` / `--no-input` / `--json` / non-TTY is active, and exits with semantic non-zero codes on error. Details: `docs/AGENTIC_DIRECTOR.md`.
+
+## Headless Blender 3D cinematic loops (`video-studio blender`)
+
+Generate seamless procedural 3D motion loops and 4-pass breakdown wipe reels via headless Blender over `/v1/blender/*` (clean-room implementation; external GPL subprocess only):
+
+```bash
+video-studio blender status [--json]
+video-studio blender check --subject "Kinetic brass torus" --action "Seamless 360 orbit" --aspect 9:16 --duration 3 --fps 30 [--spec shot.json] [--json]
+video-studio blender shot --subject "Kinetic brass torus" --action "Seamless 360 orbit" --mood cinematic --subject-kind kinetic_sculpture --camera-move orbit --aspect 9:16 --duration 3 --fps 30 --quality proxy --breakdown [--remote local|colab] [--wait] [--download-dir ./out] [--yes] [--json]
+video-studio blender list [--limit 20] [--json]
+video-studio blender status <job_id> [--wait-s 25] [--json]
+video-studio blender check <job_id> [--json]
+video-studio blender download <job_id> [--file output.mp4 | --all] [-o ./out] [--yes] [--json]
+```
+
+- Every subcommand calls the live HTTP API via `Client`, supports `--json` (one valid JSON document on stdout, nothing else), never prompts when `--yes` / non-TTY is active, and returns non-zero on error or failed seam/movie QA checks.
+- External assets supplied via `--asset` or `--spec` are restricted to `CC0-1.0` (`cc0`) or `CC-BY-4.0` (`cc-by-4.0` with required attribution); all other licenses are rejected with `422`.
+- Details, loop math (`F..F+N` render, `F..F+N-1` export), breakdown wipe passes (`solid`, `wireframe`, `lighting`, `final`), and owner-only Colab GPU hook (`VS_BLENDER_REMOTE=colab`): `docs/BLENDER_3D.md`.

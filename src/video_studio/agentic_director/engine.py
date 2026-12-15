@@ -605,6 +605,12 @@ def director_scenes_to_storyboard(
             overlays.append(OverlaySpec(type="accent_tag", text=sc.title.strip()[:72], position="top"))
         if sc.ai_badge_text:
             overlays.append(OverlaySpec(type="callout", text=sc.ai_badge_text.strip()[:72], position="top"))
+        asset_kwargs: dict[str, Any] = {"generate_prompt": prompt}
+        if sc.kind == "blender_3d":
+            asset_kwargs["kind"] = "blender_3d"
+            raw_shot = (sc.data_spec or {}).get("blender_shot")
+            if isinstance(raw_shot, dict):
+                asset_kwargs["blender_shot"] = raw_shot
         canonical_scenes.append(
             Scene(
                 scene_id=f"SC-{idx:02d}",
@@ -612,8 +618,8 @@ def director_scenes_to_storyboard(
                 end_ms=end_ms,
                 dialogue=[DialogueLine(speaker=(narrator or "Narrator")[:120], text=narration)],
                 visual=VisualSpec(
-                    asset_ref=AssetRef(generate_prompt=prompt),
-                    motion=MotionSpec(type="zoom_in" if sc.kind != "code_graphics" else "none"),
+                    asset_ref=AssetRef(**asset_kwargs),
+                    motion=MotionSpec(type="zoom_in" if sc.kind not in ("code_graphics", "blender_3d") else "none"),
                 ),
                 overlays=overlays,
                 transition_out=TransitionOut(type="cross_fade", duration_ms=250),
@@ -858,6 +864,68 @@ class AgenticDirectorEngine:
         captured_exceptions: list[str] = []
         budget_halted = False
         repairs_tried = 0
+
+        # Headless Blender 3D loop scene path (falls back cleanly when offline_fixture=True or Blender absent).
+        if scene.kind == "blender_3d":
+            from pydantic import ValidationError as PydanticValidationError
+
+            from video_studio.blender3d import (
+                BlenderRenderError,
+                ShotSpec,
+                UnsafeBpyCodeError,
+                find_blender_binary,
+                render_blender_shot,
+            )
+
+            blender_bin = None if spec.offline_fixture else find_blender_binary(self.settings.blender_bin or None)
+            if blender_bin is not None:
+                raw_shot = dict((scene.data_spec or {}).get("blender_shot") or {})
+                raw_shot.setdefault("subject", (scene.title or "3D Studio Subject")[:500])
+                raw_shot.setdefault("action", (scene.visual_prompt or "Smooth cinematic 3D loop")[:500])
+                raw_shot.setdefault("mood", scene.act_mood or "cinematic")
+                raw_shot.setdefault("aspect", spec.format)
+                raw_shot.setdefault("duration_s", max(1.0, min(12.0, float(scene.target_duration_s))))
+                raw_shot.setdefault("fps", spec.fps)
+                raw_shot.setdefault("quality", "proxy")
+                try:
+                    shot_spec = ShotSpec.model_validate(raw_shot)
+                    blender_out = output_dir / "blender" / f"{scene.scene_id}_v{scene.revision}"
+                    bres = render_blender_shot(shot_spec, blender_out, settings=self.settings)
+                    final_dir = blender_out / "frames" / "final"
+                    frame_files = sorted(final_dir.glob("frame_*.png"))
+                    review_frames: list[Path] = []
+                    if frame_files:
+                        picks = sorted({0, len(frame_files) // 2, len(frame_files) - 1})
+                        review_frames = [frame_files[i] for i in picks]
+                    elif bres.seam_start_png is not None:
+                        review_frames = [bres.seam_start_png]
+                    seam_defects = list(bres.seam_check.defects) if bres.seam_check else []
+                    return MotionRenderArtifact(
+                        scene_id=scene.scene_id,
+                        clip_path=bres.output_mp4,
+                        review_frames=review_frames,
+                        staging_dir=blender_out,
+                        used_local_ssd_staging=False,
+                        renderer_kind="blender_3d",
+                        runtime_defects=[*seam_defects, *bres.movie_check.defects],
+                    )
+                except (BlenderRenderError, PydanticValidationError, UnsafeBpyCodeError) as exc:
+                    log.decisions.append(
+                        {
+                            "stage": stage,
+                            "scene_id": scene.scene_id,
+                            "action": "blender_3d_fallback_to_motion",
+                            "error": str(exc)[:300],
+                        }
+                    )
+            else:
+                log.decisions.append(
+                    {
+                        "stage": stage,
+                        "scene_id": scene.scene_id,
+                        "action": "blender_3d_offline_fallback",
+                    }
+                )
 
         # Initial attempt
         if generate_initial_code and scene.kind == "code_graphics":

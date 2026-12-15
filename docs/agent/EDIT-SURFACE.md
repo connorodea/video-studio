@@ -708,3 +708,10 @@ the model to send that caption's present words.
 | `GET /v1/director/runs/{run_id}/log` | none | Inspecting one Agentic Director run's full production log (factcheck, critiques, costs, not_verified) is exposed via the CLI (`director log`) and MCP (`director_log`). |
 | `POST /v1/director/runs/{run_id}/approve` | none | Human editorial approval, rejection, or revision of an Agentic Director run stays with the user via the CLI (`director approve`) and MCP (`director_approve`). |
 | `GET /v1/director/runs/{run_id}/files/{filename}` | none | Binary publish-kit artifact download stays on the CLI (`director download`) and HTTP API. |
+| `GET /v1/blender/status` | none | Headless Blender 3D loop engine availability and plan frame limits are exposed via the CLI (`blender status`) and MCP (`blender_status`). |
+| `POST /v1/blender/check` | none | Pre-flight ShotSpec validation, license verification, and loop math preview are exposed via the CLI (`blender check`) and MCP (`blender_check_shot_spec`). |
+| `POST /v1/blender/shots` | none | Queueing a headless Blender 3D cinematic loop job is driven via the CLI (`blender shot`) and MCP (`blender_create_shot`). |
+| `GET /v1/blender/shots` | none | Listing tenant Blender 3D loop jobs is exposed via the CLI (`blender list`) and MCP (`blender_list_shots`). |
+| `GET /v1/blender/shots/{job_id}` | none | Inspecting a Blender 3D loop job's status, seam check, credits, and links is exposed via the CLI (`blender status <id>`) and MCP (`blender_get_shot`). |
+| `GET /v1/blender/shots/{job_id}/check` | none | Reading seam continuity and ffprobe movie QA telemetry (`verify.json`) is exposed via the CLI (`blender check <id>`) and MCP (`blender_get_shot_check`). |
+| `GET /v1/blender/shots/{job_id}/files/{filename}` | none | Binary Blender artifact download (`output.mp4`, `breakdown.mp4`, `scene.blend`, `credits.json`) stays on the CLI (`blender download`) and MCP (`blender_download_shot_file`). |

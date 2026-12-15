@@ -688,7 +688,7 @@ class OpenRouterDirectorBrain:
         system = (
             "You are an award-winning documentary director writing a Fable 5.2-caliber beat sheet. "
             "Return ONLY valid JSON matching {title, beats: [{beat_id, act_index, act_mood, title, narration, "
-            "scene_kind ('code_graphics'|'ai_illustration'|'licensed_archive'|'stock'), visual_intent, "
+            "scene_kind ('code_graphics'|'ai_illustration'|'licensed_archive'|'stock'|'blender_3d'), visual_intent, "
             "source_line, data_spec, depicts_real_person, licensed_media_source, reveal_cue_word}]}. "
             "Rules: (1) Code-drawn data graphics ('code_graphics') are the backbone — provide concrete numeric "
             "data_spec (chart_type: 'counter'|'bar'|'step_chart'|'hemicycle'|'dot_unit'|'map_dots'|'kinetic_type') "

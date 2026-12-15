@@ -6045,3 +6045,49 @@ Responses: `200` — updated `DirectorRunOut`; `401` — unauthorized; `404` —
 Download a single publish-kit artifact (`output.mp4`, `thumbnail.png`, `captions.srt`, `SOURCES.md`, `storyboard.json`, etc.) for a tenant-owned run.
 
 Responses: `200` — binary file stream; `401` — unauthorized; `404` — unknown run, cross-tenant run, or missing artifact.
+
+## Headless Blender 3D Cinematic Loops
+
+Clean-room procedural Blender 3D loop generation (`docs/BLENDER_3D.md`; GPL-3.0 external headless subprocess only, CC0 / CC-BY-4.0 asset licenses only, strict 404 cross-tenant isolation, per-plan frame caps and CPU concurrency slots).
+
+### `GET /v1/blender/status`
+
+Report headless Blender availability, resolved binary path, version, compute backend (`local` or `colab`), allowed asset licenses (`CC0-1.0`, `CC-BY-4.0`), and the authenticated tenant's plan frame cap.
+
+Responses: `200` — status JSON object; `401` — unauthorized.
+
+### `POST /v1/blender/check`
+
+Pre-flight validate a `ShotSpec`, verify CC0/CC-BY-4.0 asset licenses and optional `custom_bpy_code` AST safety, and preview the exact loop frame schedule (`F..F+N` render, `F..F+N-1` export) without queueing a job.
+
+Responses: `200` — validation & loop plan JSON; `401` — unauthorized; `403`/`503` — Colab owner-only gate when `remote: "colab"`; `422` — invalid spec, disallowed asset license, unsafe bpy code, or frame cap exceeded.
+
+### `POST /v1/blender/shots`
+
+Queue an asynchronous headless Blender 3D loop job (`202 JobOut`, supports `Idempotency-Key`), saving `output.mp4`, optional synchronized 4-pass `breakdown.mp4`, self-contained `scene.blend`, `render_settings.json`, `credits.json`, seam stills, and `verify.json`.
+
+Responses: `202` — `JobOut`; `401` — unauthorized; `403`/`503` — Colab owner-only gate or storage unavailable; `422` — validation/license/safety/frame-cap error; `429` — quota or concurrency limit.
+
+### `GET /v1/blender/shots`
+
+List this tenant's Blender 3D shot jobs, newest first (optional `limit` and `before` cursor).
+
+Responses: `200` — list of `JobOut`; `401` — unauthorized.
+
+### `GET /v1/blender/shots/{job_id}`
+
+Inspect one tenant-owned Blender 3D shot job's status, loop plan, seam & movie QA report (`verify`), credits, render settings, and signed file links (`?wait_s=0..30`).
+
+Responses: `200` — `BlenderShotJobOut`; `401` — unauthorized; `404` — unknown or cross-tenant shot job.
+
+### `GET /v1/blender/shots/{job_id}/check`
+
+Read `verify.json` (pixel + per-object transform seam continuity check and decoded `ffprobe` TV-range BT.709 movie QA report) for a succeeded tenant-owned Blender 3D shot job.
+
+Responses: `200` — `verify.json` object; `401` — unauthorized; `404` — unknown/cross-tenant job or missing report; `409` — job has not succeeded.
+
+### `GET /v1/blender/shots/{job_id}/files/{filename}`
+
+Download an output artifact (`output.mp4`, `breakdown.mp4`, `scene.blend`, `render_settings.json`, `credits.json`, `verify.json`, `seam_start.png`, `seam_end.png`, `manifest.json`, `scene_render.py`) for a succeeded tenant-owned Blender 3D shot job.
+
+Responses: `200` — binary file stream; `401` — unauthorized; `404` — unknown/cross-tenant job or disallowed/missing file; `409` — job has not succeeded.

@@ -6414,6 +6414,120 @@ def build_server(
         """Read render minutes, AI credits, active top-up balances, and credit top-up ledger (GET /v1/billing/usage)."""
         return make_client().billing_usage(month=month, ledger_limit=ledger_limit)
 
+    # ---------- Headless Blender 3D cinematic loops (/v1/blender) ----------
+
+    @server.tool()
+    def blender_status() -> dict:
+        """Report headless Blender 3D loop engine availability, version, and plan frame limits."""
+        return make_client().blender_status()
+
+    @server.tool()
+    def blender_check_shot_spec(
+        spec: Annotated[dict[str, Any], Field(description="ShotSpec JSON object to validate pre-flight.")],
+        remote: Annotated[str | None, Field(description="Optional compute target: 'local' or 'colab'.")] = None,
+    ) -> dict:
+        """Pre-flight validate a Blender ShotSpec, CC0/CC-BY-4.0 asset licenses, AST safety, and loop frame plan."""
+        body: dict[str, Any] = {"spec": spec}
+        if remote is not None:
+            body["remote"] = _validate_choice(remote, ("local", "colab"), "remote")
+        return make_client().blender_check_spec(body)
+
+    @server.tool()
+    def blender_create_shot(
+        subject: Annotated[str, Field(description="Primary 3D hero subject description.")],
+        action: Annotated[str, Field(description="Primary motion or visual event during the loop.")],
+        mood: Annotated[
+            str,
+            Field(description="Lighting/color mood (cinematic, minimal, dramatic, warm, cool, neon)."),
+        ] = "cinematic",
+        subject_kind: Annotated[
+            str,
+            Field(
+                description="Hero archetype: kinetic_sculpture, monolith, orbital_rings, prism_array, studio_product."
+            ),
+        ] = "kinetic_sculpture",
+        camera_moves: Annotated[
+            list[Any] | None,
+            Field(description="Camera move names or CameraMoveSpec dicts."),
+        ] = None,
+        aspect: Annotated[str, Field(description="Aspect ratio: '9:16', '16:9', or '1:1'.")] = "9:16",
+        duration_s: Annotated[float, Field(gt=0, le=30.0, description="Shot duration in seconds.")] = 4.0,
+        fps: Annotated[int, Field(ge=1, le=60, description="Frames per second.")] = 30,
+        loop: Annotated[bool, Field(description="Whether frame F+N must seamlessly match frame F.")] = True,
+        quality: Annotated[str, Field(description="Render quality: 'proxy' (EEVEE) or 'final' (Cycles).")] = "proxy",
+        seed: Annotated[int, Field(ge=0, description="Deterministic scene seed.")] = 42,
+        breakdown: Annotated[bool, Field(description="Also render 4-pass synchronized breakdown wipe reel.")] = False,
+        assets: Annotated[
+            list[dict[str, Any]] | None,
+            Field(description="External asset credits (CC0 / CC-BY-4.0 only)."),
+        ] = None,
+        remote: Annotated[str | None, Field(description="Optional compute target: 'local' or 'colab'.")] = None,
+        idempotency_key: Annotated[str | None, Field(description="Optional Idempotency-Key header.")] = None,
+    ) -> dict:
+        """Queue a headless Blender 3D cinematic loop render job (POST /v1/blender/shots)."""
+        body: dict[str, Any] = {
+            "subject": subject,
+            "action": action,
+            "mood": mood,
+            "subject_kind": _validate_choice(
+                subject_kind,
+                ("kinetic_sculpture", "monolith", "orbital_rings", "prism_array", "studio_product", "custom"),
+                "subject_kind",
+            ),
+            "aspect": _validate_choice(aspect, ("9:16", "16:9", "1:1"), "aspect"),
+            "duration_s": duration_s,
+            "fps": fps,
+            "loop": loop,
+            "quality": _validate_choice(quality, ("proxy", "final"), "quality"),
+            "seed": seed,
+            "breakdown": breakdown,
+            "assets": list(assets or []),
+        }
+        if camera_moves is not None:
+            body["camera_moves"] = camera_moves
+        if remote is not None:
+            body["remote"] = _validate_choice(remote, ("local", "colab"), "remote")
+        return make_client().blender_create_shot(body, idempotency_key=idempotency_key)
+
+    @server.tool()
+    def blender_list_shots(
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
+        before: str | None = None,
+    ) -> list[dict]:
+        """List this tenant's Blender 3D shot jobs, newest first (GET /v1/blender/shots)."""
+        return make_client().blender_list_shots(limit=limit, before=before)
+
+    @server.tool()
+    def blender_get_shot(
+        job_id: Annotated[str, Field(description="Blender shot job UUID.")],
+        wait_s: Annotated[int, Field(ge=0, le=30)] = 0,
+    ) -> dict:
+        """Inspect one Blender 3D shot job's status, seam check, credits, and download links."""
+        return make_client().blender_get_shot(_validate_uuid(job_id, "job_id"), wait_s=wait_s)
+
+    @server.tool()
+    def blender_get_shot_check(
+        job_id: Annotated[str, Field(description="Finished Blender shot job UUID.")],
+    ) -> dict:
+        """Read verify.json (seam diff + ffprobe movie QA) for a finished Blender 3D shot."""
+        return make_client().blender_get_shot_check(_validate_uuid(job_id, "job_id"))
+
+    @server.tool()
+    def blender_download_shot_file(
+        job_id: Annotated[str, Field(description="Finished Blender shot job UUID.")],
+        filename: Annotated[
+            str,
+            Field(description="Artifact filename, e.g. output.mp4, breakdown.mp4, scene.blend."),
+        ] = "output.mp4",
+        dest_dir: Annotated[str, Field(description="Local directory where the downloaded file will be saved.")] = ".",
+    ) -> dict:
+        """Download an artifact from a finished Blender 3D shot job (GET /v1/blender/shots/{id}/files/{filename})."""
+        jid = _validate_uuid(job_id, "job_id")
+        if not _SAFE_ARTIFACT_ID_RE.fullmatch(filename):
+            raise ValueError("invalid filename")
+        saved = make_client().blender_download_file(jid, filename, Path(dest_dir) / filename)
+        return {"job_id": jid, "filename": filename, "path": str(saved)}
+
     return server
 
 
